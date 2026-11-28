@@ -29,7 +29,11 @@ PY
 scratch="$(mktemp -d "$RUNNER_TEMP/irexpro-schema.XXXXXXXX")"
 network=''
 db=''
+redis=''
+api=''
 cleanup() {
+  if [[ -n "$api" ]]; then docker rm -f -v "$api" >/dev/null 2>&1 || true; fi
+  if [[ -n "$redis" ]]; then docker rm -f -v "$redis" >/dev/null 2>&1 || true; fi
   if [[ -n "$db" ]]; then docker rm -f -v "$db" >/dev/null 2>&1 || true; fi
   if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
   rm -rf -- "$scratch"
@@ -41,6 +45,10 @@ tar --no-same-owner -xzf "$artifact/api.tar.gz" -C "$scratch/api"
 pg_image='postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55'
 docker pull "$pg_image"
 docker pull docker.io/library/almalinux:9
+docker pull docker.io/library/redis:7-alpine
+redis_image="$(docker image inspect --format '{{.Id}}' docker.io/library/redis:7-alpine)"
+redis_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' docker.io/library/redis:7-alpine)"
+test -n "$redis_digest"
 node_image="$(docker image inspect --format '{{.Id}}' docker.io/library/almalinux:9)"
 node_bin="$(realpath "$(command -v node)")"
 network="$(docker network create --internal "irexpro-ci-schema-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")"
@@ -101,8 +109,73 @@ source_state="$(grep '^PACKAGED_MIGRATIONS=' "$scratch/install.log")"
 restored_state="$(grep '^PACKAGED_MIGRATIONS=' "$scratch/restore.log")"
 test "$source_state" = "$restored_state"
 test "$(docker exec "$db" psql -At -v ON_ERROR_STOP=1 -U postgres -d irexpro_candidate_restore -c 'SELECT count(*) || chr(58) || sum(amount) FROM public.ci_runtime_restore_probe')" = '2:500'
+# Boot the actual packaged API against the restored synthetic database.
+# All integrations stay unconfigured or explicitly disabled. No published
+# ports, production environment, broker credentials, or external network.
+redis="$(docker run -d --network "$network" --network-alias disposable-redis "$redis_image" redis-server --save '' --appendonly no)"
+for _ in $(seq 1 30); do
+  if [[ "$(docker exec "$redis" redis-cli ping 2>/dev/null || true)" == PONG ]]; then break; fi
+  sleep 1
+done
+test "$(docker exec "$redis" redis-cli ping)" = PONG
+JWT_SECRET="$(openssl rand -hex 32)"
+COOKIE_SECRET="$(openssl rand -hex 32)"
+MFA_ENCRYPTION_KEY="$(openssl rand -hex 16)"
+AUTH_VERIFICATION_PEPPER="$(openssl rand -hex 32)"
+BROKER_ENCRYPTION_KEY="$(openssl rand -hex 16)"
+export JWT_SECRET COOKIE_SECRET MFA_ENCRYPTION_KEY AUTH_VERIFICATION_PEPPER BROKER_ENCRYPTION_KEY
+api="$(docker run -d --network "$network" --cap-drop ALL \
+  --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+  --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  -v "$scratch/api:/candidate:ro" -v "$node_bin:/usr/local/bin/node:ro" \
+  -w /candidate -e HOME=/tmp -e NODE_ENV=production \
+  -e APP_HOST=127.0.0.1 -e APP_PORT=39054 -e API_PREFIX=api/v1 \
+  -e DB_HOST=disposable-db -e DB_PORT=5432 -e DB_USER=postgres \
+  -e DB_PASSWORD -e DB_NAME=irexpro_candidate_restore -e DB_SSL=false \
+  -e DB_SYNCHRONIZE=false -e DB_LOGGING=false \
+  -e REDIS_HOST=disposable-redis -e REDIS_PORT=6379 \
+  -e JWT_SECRET -e COOKIE_SECRET -e MFA_ENCRYPTION_KEY \
+  -e AUTH_VERIFICATION_PEPPER -e BROKER_ENCRYPTION_KEY \
+  -e SWAGGER_ENABLED=false -e IREXPRO_ALLOW_LIVE_CERTIFICATION=false \
+  -e HOSTED_MT5_ENABLED=false -e EXTERNAL_SIGNAL_PROVIDER_ENABLED=false \
+  -e TRADINGVIEW_WEBHOOK_ENABLED=false -e VPS_FOREX_SCANNER_ENABLED=false \
+  -e M1_TACTICAL_CTRADER_COLLECTION_ENABLED=false \
+  -e TWELVEDATA_FAST_MARK_STREAM_ENABLED=false -e FAST_MARK_STREAM_FAILOVER_ENABLED=false \
+  -e MULTIMODEL_BROKER_EXPERT_ENABLED=false -e BROKER_PARITY_V7_ENABLED=false \
+  -e BROKER_PARITY_V7_SIGNAL_EXECUTION_ENABLED=false -e V8_DEDICATED_PAPER_ENABLED=false \
+  -e AI_ENGINE_SCHEDULER_ENABLED=false -e PAYSTACK_ENABLED=false -e STRIPE_ENABLED=false \
+  "$node_image" node dist/main.js)"
+if ! docker exec -i "$api" node - <<'NODE'
+const assert = require('node:assert/strict');
+(async () => {
+  const origin = 'http://127.0.0.1:39054/api/v1';
+  let ready = false;
+  for (let i = 0; i < 60; i++) {
+    try {
+      const response = await fetch(origin + '/health/ready', { signal: AbortSignal.timeout(2000) });
+      ready = response.status === 200 && (await response.json()).status === 'ready';
+      if (ready) break;
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  assert.ok(ready, 'packaged API did not become ready');
+  const live = await fetch(origin + '/health/live', { signal: AbortSignal.timeout(2000) });
+  assert.equal(live.status, 200);
+  assert.equal((await live.json()).status, 'alive');
+  const protectedRoute = await fetch(origin + '/trading/sessions/active', { signal: AbortSignal.timeout(2000) });
+  assert.equal(protectedRoute.status, 401);
+  await protectedRoute.body?.cancel();
+  console.log('Packaged API startup, readiness, and protected route PASS');
+})().catch(error => { console.error(error); process.exitCode = 1; });
+NODE
+then
+  docker logs --tail 60 "$api" >&2
+  exit 1
+fi
 {
   printf 'source_sha=%s\n' "$sha"
+  printf 'redis_image_digest=%s\n' "$redis_digest"
+  printf '%s\n' 'packaged_api_startup=PASS' 'api_dependency_readiness=PASS' 'protected_route_unauthenticated=401'
   printf '%s\n' "$source_state"
   printf 'backup_sha256=%s\n' "$(sha256sum "$scratch/schema.dump" | awk '{print $1}')"
   printf '%s\n' 'scope=disposable_packaged_schema_restore' 'network=internal_no_egress' 'broker_authority=NONE' 'result=PASS' 'not_a_production_release_or_rollback_certification=true'
