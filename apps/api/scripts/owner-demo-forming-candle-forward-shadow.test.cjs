@@ -102,3 +102,10 @@ test('cannot mistake a strategy forecast for an order submission',()=>{
  assert.doesNotMatch(source,/\b(UPDATE|DELETE|INSERT)\s+(INTO|trading|broker)\b/i);
  assert.match(source,/brokerOrderAuthority:false/);
 });
+
+test('forming-candle scorer uses the adjacent research checkout, not a fixed deployment path',()=>{
+ const source=fs.readFileSync(require.resolve('./owner-demo-forming-candle-forward-shadow.cjs'),'utf8');
+ assert.doesNotMatch(source,/\/home\/lightworld\/webapps\/irexpro-staging\//);
+ assert.match(source,/path\.resolve\(__dirname,'\.\.\/\.\.\/\.\.\/services\/ai-engine'\)/);
+ assert.match(source,/path\.join\(ENGINE,'\.venv','bin','python'\)/);
+});

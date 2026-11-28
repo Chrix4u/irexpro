@@ -10,8 +10,10 @@ const {latestTail,pruneSnapshots}=require('./collect-owner-demo-forming-candle-s
 const ARTIFACT='irexpro-owner-demo-prospective-candle-shadow-v1';
 const ROOT='/home/lightworld/webapps/irexpro-research/forming-candle-predictions';
 const SOURCE='/home/lightworld/webapps/irexpro-research/forming-candle-snapshots';
-const ENGINE='/home/lightworld/webapps/irexpro-staging/services/ai-engine';
-const PYTHON=ENGINE+'/.venv/bin/python';
+// Research checkout only, not the packaged core AI runtime. Preserve the
+// existing scorer interpreter and private model paths; do not select a new model.
+const ENGINE=path.resolve(__dirname,'../../../services/ai-engine');
+const PYTHON=path.join(ENGINE,'.venv','bin','python');
 const MODEL_ROOT='/home/lightworld/webapps/irexpro-research/forming-candle-models/v1';
 const REPORT=MODEL_ROOT+'/frozen-model-manifest.json';
 const FOCUS=['EURUSD','AUDUSD','USDJPY','USDCAD'];

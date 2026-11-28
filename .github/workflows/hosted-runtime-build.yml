@@ -59,6 +59,8 @@ jobs:
           cache: pnpm
       - name: Install locked dependencies on hosted runner
         run: pnpm install --frozen-lockfile
+      - name: Test relocation of research-only script references
+        run: node --test apps/api/scripts/audit-owner-demo-weak-reversal-ceiling-forward.test.cjs apps/api/scripts/owner-demo-forming-candle-forward-shadow.test.cjs
       - name: Compile server and browser applications
         run: |
           pnpm --filter @irexpro/api build
