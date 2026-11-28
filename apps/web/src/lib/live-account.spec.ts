@@ -261,6 +261,32 @@ describe('loadLiveAccountPositions runtime guards', () => {
     );
   });
 
+  it('accepts measured path telemetry without a current P&L observation', async () => {
+    requestMock.mockResolvedValue({
+      positions: [
+        {
+          ...positionRow(),
+          unrealisedPnl: null,
+          pathDiagnostics: {
+            maxFavorablePnl: '12.00',
+            maxAdversePnl: '-3.00',
+            latestUnrealisedPnl: null,
+            profitGiveback: '2.00',
+            observationCount: 5,
+            sameBarProtectionAmbiguityCount: 0,
+            lastSameBarProtectionAmbiguityAt: null,
+            peakObservedAt: null,
+            lastObservedAt: null,
+          },
+        },
+      ],
+      total: 1,
+    });
+    const result = await loadLiveAccountPositions();
+    expect(result.positions[0].pathDiagnostics?.latestUnrealisedPnl).toBeNull();
+    expect(result.positions[0].pathDiagnostics?.maxFavorablePnl).toBe('12.00');
+  });
+
   it('rejects malformed path diagnostics when they are present', async () => {
     requestMock.mockResolvedValue({
       positions: [

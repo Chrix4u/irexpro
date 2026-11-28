@@ -36,6 +36,7 @@ import { formatAgeSeconds } from "@/lib/duration";
 import { mapApiError } from "@/lib/error-mapping";
 import { loadLiveAccountPositions } from "@/lib/live-account";
 import { resolveAiOpenPositionRows } from "@/lib/ai-open-positions";
+import { describeOpenPositionFeed, type PositionFeedStatus } from "@/lib/open-position-feed";
 import { estimatePepperstoneDemoRoundTripCommission } from "@/lib/open-commission-presentation";
 import { closedTradePathPresentation } from "@/lib/trade-path-diagnostics";
 import { hasPendingClosedTradeSettlement, missingClosedTradeSettlementFields } from "@/lib/closed-trade-settlement";
@@ -1854,7 +1855,7 @@ export default function AiTradingPage() {
     summary: ClosedTradeReportSummaryView;
   } | null>(null);
   const [livePositions, setLivePositions] = useState<LivePositionRowView[]>([]);
-  const [positionsLoaded, setPositionsLoaded] = useState(false);
+  const [positionFeedStatus, setPositionFeedStatus] = useState<PositionFeedStatus>("PENDING");
   const [market, setMarket] = useState<MarketIntelligenceView | null>(null);
   const [chartInstrument, setChartInstrument] = useState("EURUSD");
   const previousAiFocusRef = useRef<string | null>(null);
@@ -1927,6 +1928,21 @@ export default function AiTradingPage() {
   const latestEndedFetchedAt = useRef(0);
   const runtimeStatusInFlight = useRef(false);
   const positionsRefreshInFlight = useRef(false);
+  const positionRequestSequence = useRef(0);
+  const positionAppliedSequence = useRef(0);
+  const applyPositionRead = useCallback(
+    (sequence: number, rows: LivePositionRowView[] | null) => {
+      if (sequence < positionAppliedSequence.current) return;
+      positionAppliedSequence.current = sequence;
+      if (rows === null) {
+        setPositionFeedStatus("STALE");
+        return;
+      }
+      setLivePositions(rows);
+      setPositionFeedStatus("CURRENT");
+    },
+    [],
+  );
   const tacticalRefreshInFlight = useRef(false);
 
   const controlStateReady = Boolean(
@@ -2367,6 +2383,7 @@ export default function AiTradingPage() {
               to: realisedWindowEnd.toISOString(),
             })
           : Promise.resolve(null);
+        const positionReadSequence = ++positionRequestSequence.current;
         const [executionResult, positionsResult, realisedReportResult] =
           await Promise.allSettled([
             brokerId ? loadTraderExecutionSnapshot(brokerId) : Promise.resolve(null),
@@ -2392,10 +2409,7 @@ export default function AiTradingPage() {
           setExecution(snapshot);
           setExecutionScopedBrokerId(brokerId || null);
         }
-        if (positions) {
-          setLivePositions(positions);
-          setPositionsLoaded(true);
-        }
+        applyPositionRead(positionReadSequence, positions);
         if (brokerId && realisedReport && selectedBrokerIdRef.current === brokerId) {
           setRealised24hReport({
             brokerConnectionId: brokerId,
@@ -2437,7 +2451,7 @@ export default function AiTradingPage() {
         if (showSpinner) setLoading(false);
       }
     },
-    [user, emitActivityToasts],
+    [user, emitActivityToasts, applyPositionRead],
   );
 
   useEffect(() => {
@@ -2764,12 +2778,13 @@ export default function AiTradingPage() {
     const refreshPositions = async () => {
       if (positionsRefreshInFlight.current) return;
       positionsRefreshInFlight.current = true;
+      const sequence = ++positionRequestSequence.current;
       try {
         const next = await loadLiveAccountPositions();
-        if (!disposed) setLivePositions(next.positions);
+        if (!disposed) applyPositionRead(sequence, next.positions);
       } catch {
-        // The broader workspace refresh owns the user-facing warning. Keep the
-        // last authoritative snapshot instead of flashing empty/zero state.
+        if (!disposed) applyPositionRead(sequence, null);
+        // Retain last-known positions and label them as stale.
       } finally {
         positionsRefreshInFlight.current = false;
       }
@@ -2790,7 +2805,7 @@ export default function AiTradingPage() {
       document.removeEventListener("visibilitychange", refreshWhenVisible);
       window.removeEventListener("focus", refreshOnFocus);
     };
-  }, [user]);
+  }, [user, applyPositionRead]);
 
   useEffect(() => {
     if (!pendingAutomationAction) return;
@@ -2972,6 +2987,7 @@ export default function AiTradingPage() {
         // Otherwise unresolved/manual-looking rows stay visible until the
         // authoritative positions endpoint says they are gone.
         if (summary.state === "COMPLETE" && summary.targetCount !== null) {
+          positionAppliedSequence.current = ++positionRequestSequence.current;
           setLivePositions((current) => {
             const brokerPositions = current.filter(
               (position) => position.brokerConnectionId === selectedBroker.id,
@@ -2986,6 +3002,7 @@ export default function AiTradingPage() {
         // Refresh the positions resource directly after Stop instead of relying
         // solely on the broader workspace refresh, which can briefly retain its
         // pre-stop snapshot. A short second read absorbs provider persistence lag.
+        const immediateSequence = ++positionRequestSequence.current;
         try {
           const immediate = await loadLiveAccountPositions();
           const remainingForBroker = immediate.positions.filter(
@@ -2995,15 +3012,18 @@ export default function AiTradingPage() {
             summary.state === "COMPLETE" && summary.unresolvedCount === 0;
 
           if (!closureShouldBeComplete || remainingForBroker.length === 0) {
-            setLivePositions(immediate.positions);
+            applyPositionRead(immediateSequence, immediate.positions);
           } else {
+            applyPositionRead(immediateSequence, null);
             window.setTimeout(() => {
+              const sequence = ++positionRequestSequence.current;
               void loadLiveAccountPositions()
-                .then((latest) => setLivePositions(latest.positions))
-                .catch(() => undefined);
+                .then((latest) => applyPositionRead(sequence, latest.positions))
+                .catch(() => applyPositionRead(sequence, null));
             }, 500);
           }
         } catch {
+          applyPositionRead(immediateSequence, null);
           // The optimistic COMPLETE update above remains visible. The normal
           // polling loop will reconcile against the server on its next pass.
         }
@@ -3076,9 +3096,8 @@ export default function AiTradingPage() {
     }
   }
 
-  const aiOpenPositions = useMemo(
-    () =>
-      resolveAiOpenPositionRows({
+  const aiOpenPositions = useMemo(() => {
+    const rows = resolveAiOpenPositionRows({
         executionMode: terminal?.session?.executionMode ?? null,
         executionOpenPositions: execution?.openPositions ?? null,
         livePositions,
@@ -3090,9 +3109,11 @@ export default function AiTradingPage() {
           terminal?.primaryBroker?.displayName ??
           terminal?.primaryBroker?.brokerName ??
           null,
-      }),
-    [execution?.openPositions, livePositions, terminal],
-  );
+      });
+    return positionFeedStatus === "CURRENT"
+      ? rows
+      : rows.map((row) => ({ ...row, markIsStale: true }));
+  }, [execution?.openPositions, livePositions, terminal, positionFeedStatus]);
 
   async function closePositionNow(tradeId: string) {
     if (closingTradeId || closingAllPositions) return;
@@ -3230,24 +3251,23 @@ export default function AiTradingPage() {
   const averageLossDisplay = realised24hAverageLoss
     ? signedMoney(`-${realised24hAverageLoss}`, realisedCurrency)
     : "—";
-  const positionCurrencies = Array.from(
-    new Set(
-      aiOpenPositions
-        .map((position) => position.accountCurrency ?? "")
-        .filter(Boolean),
-    ),
-  );
-  const positionCurrency =
-    positionCurrencies.length === 1 ? positionCurrencies[0] : null;
-  const totalUnrealisedPnl =
-    aiOpenPositions.length > 0 && positionCurrencies.length === 1
-      ? sumDecimalStrings(
-          aiOpenPositions.map((position) => position.unrealisedPnl),
-        )
+  const positionDisplay = describeOpenPositionFeed(aiOpenPositions, positionFeedStatus);
+  const positionCurrency = positionDisplay.currency;
+  const totalUnrealisedPnl = positionDisplay.emptyConfirmed
+    ? "0"
+    : positionCurrency !== null
+      ? sumDecimalStrings(aiOpenPositions.map((position) => position.unrealisedPnl))
       : null;
-  const totalUnrealisedPnlUnavailable =
-    aiOpenPositions.length > 0 &&
-    (positionCurrencies.length !== 1 || totalUnrealisedPnl === null);
+  const totalUnrealisedPnlUnavailable = totalUnrealisedPnl === null;
+  const openPositionPnlLabel = positionDisplay.emptyConfirmed
+    ? money("0", allocation?.accountCurrency)
+    : aiOpenPositions.length === 0
+      ? positionFeedStatus === "PENDING" ? "Checking positions" : "Positions unavailable"
+      : positionCurrency === null
+        ? "Mixed or unknown currencies"
+        : totalUnrealisedPnlUnavailable
+          ? "Awaiting complete broker marks"
+          : `${positionDisplay.lastKnown ? "Last known · " : ""}${signedMoney(totalUnrealisedPnl, positionCurrency)}`;
   const tradeReadiness = deriveTradeReadinessUiState({
     automationOn,
     brokerAccountType: selectedBroker?.accountType ?? null,
@@ -3283,7 +3303,7 @@ export default function AiTradingPage() {
     watchedInstruments,
   });
   const activeModelUi = deriveActiveModelUiState(m1TacticalStatus);
-  const openPnlTone = totalUnrealisedPnlUnavailable || totalUnrealisedPnl == null
+  const openPnlTone = positionDisplay.lastKnown || totalUnrealisedPnlUnavailable || totalUnrealisedPnl == null
     ? "neutral"
     : Number(totalUnrealisedPnl) < 0
       ? "negative"
@@ -3503,15 +3523,9 @@ export default function AiTradingPage() {
               />
               <FinancialKpi
                 label="Open P&L"
-                loading={!positionsLoaded && !activityWarning}
-                value={
-                  aiOpenPositions.length === 0
-                    ? money("0", allocation?.accountCurrency)
-                    : totalUnrealisedPnlUnavailable
-                      ? "Awaiting marks"
-                      : signedMoney(totalUnrealisedPnl, positionCurrency ?? allocation?.accountCurrency)
-                }
-                hint={`${aiOpenPositions.length} open position${aiOpenPositions.length === 1 ? "" : "s"}`}
+                loading={positionFeedStatus === "PENDING"}
+                value={openPositionPnlLabel}
+                hint={positionDisplay.countLabel}
                 tone={openPnlTone}
               />
             </section>
@@ -4161,10 +4175,10 @@ export default function AiTradingPage() {
                 <Card className="ai-overview-card ai-overview-card--compact">
                   <span className="ai-control-card__label">Open positions</span>
                   <strong className="ai-overview-card__value">
-                    {aiOpenPositions.length}
+                    {positionDisplay.countLabel}
                   </strong>
                   <span className="muted text-sm">
-                    Live AI-managed positions
+                    AI-managed positions
                   </span>
                 </Card>
                 <Card className="ai-overview-card ai-overview-card--compact">
@@ -5916,21 +5930,14 @@ export default function AiTradingPage() {
                     <span>Total unrealized P&amp;L</span>
                     <strong
                       className={
-                        totalUnrealisedPnlUnavailable
+                        totalUnrealisedPnlUnavailable || positionDisplay.lastKnown
                           ? ""
                           : totalUnrealisedPnl?.startsWith("-")
                             ? "is-negative"
                             : "is-positive"
                       }
                     >
-                      {aiOpenPositions.length === 0
-                        ? money("0", allocation?.accountCurrency)
-                        : totalUnrealisedPnlUnavailable
-                          ? "Awaiting complete broker marks"
-                          : `${totalUnrealisedPnl!.startsWith("-") ? "" : "+"}${money(
-                              totalUnrealisedPnl,
-                              positionCurrency ?? allocation?.accountCurrency,
-                            )}`}
+                      {openPositionPnlLabel}
                     </strong>
                   </div>
                   <div
@@ -5955,8 +5962,8 @@ export default function AiTradingPage() {
                       Grid
                     </button>
                   </div>
-                  <Badge variant={aiOpenPositions.length ? "success" : "info"}>
-                    {aiOpenPositions.length} open
+                  <Badge variant={aiOpenPositions.length && !positionDisplay.lastKnown ? "success" : "info"}>
+                    {positionDisplay.countLabel}
                   </Badge>
                   {aiOpenPositions.length > 0 && (
                     <Button
@@ -5974,7 +5981,7 @@ export default function AiTradingPage() {
               </div>
               {aiOpenPositions.length === 0 ? (
                 <Card className="ai-empty-card">
-                  <strong>No positions open right now</strong>
+                  <strong>{positionDisplay.emptyConfirmed ? "No positions open right now" : "Current positions not verified"}</strong>
                   {recentExecutionActivity.executionCount > 0 ? (
                     <p className="muted">
                       <strong>AI traded in the last 24 hours:</strong>{" "}
@@ -6006,8 +6013,8 @@ export default function AiTradingPage() {
                     </p>
                   ) : null}
                   <p className="muted">
-                    Current unrealized P&amp;L:{" "}
-                    {money("0", allocation?.accountCurrency)}.
+                    {positionDisplay.emptyConfirmed ? "Current unrealized P&L: " : "Position feed: "}
+                    {openPositionPnlLabel}.
                   </p>
                   {latestClosedTrade ? (
                     <>
@@ -6322,7 +6329,7 @@ export default function AiTradingPage() {
                 </div>
                 <div>
                   <span>Open positions shown</span>
-                  <strong>{aiOpenPositions.length}</strong>
+                  <strong>{positionDisplay.countLabel}</strong>
                 </div>
               </div>
 

@@ -108,3 +108,32 @@ it('leaves DEMO/LIVE position authority on the live-account feed', () => {
   });
   expect(rows).toEqual([]);
 });
+
+
+it('retains measured PAPER path values without inventing a missing latest P&L', () => {
+  const { resolveAiOpenPositionRows } = require('./ai-open-positions');
+  const measured = {
+    ...OPEN_EXECUTION,
+    maxFavorablePnl: '12.00',
+    maxAdversePnl: '-4.00',
+    profitGiveback: '2.00',
+    pathObservationCount: 5,
+  };
+  const resolve = (trade: typeof measured) =>
+    resolveAiOpenPositionRows({
+      executionMode: 'PAPER_ONLY',
+      executionOpenPositions: [trade],
+      livePositions: [],
+      paperBrokerConnectionId: 'paper-connection-1',
+      paperBrokerName: 'Paper Broker',
+    })[0];
+  expect(resolve(measured).pathDiagnostics).toEqual(
+    expect.objectContaining({
+      latestUnrealisedPnl: null,
+      maxFavorablePnl: '12.00',
+      observationCount: 5,
+    }),
+  );
+  expect(resolve({ ...measured, pathObservationCount: 0 }).pathDiagnostics).toBeNull();
+  expect(resolve({ ...measured, currentPrice: '0.69400' } as typeof measured).markIsStale).toBe(true);
+});

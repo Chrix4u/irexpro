@@ -11,6 +11,7 @@ on:
       - 'package.json'
       - '.github/workflows/backup-restore-rehearsal.yml'
       - 'docs/runbooks/sprint-48-operational-security-readiness.md'
+      - 'docs/runbooks/runtime-customer-handover.md'
   pull_request:
     paths:
       - 'apps/api/src/database/**'
@@ -19,6 +20,7 @@ on:
       - 'package.json'
       - '.github/workflows/backup-restore-rehearsal.yml'
       - 'docs/runbooks/sprint-48-operational-security-readiness.md'
+      - 'docs/runbooks/runtime-customer-handover.md'
 
 permissions:
   contents: read
