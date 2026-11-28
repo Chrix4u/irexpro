@@ -1,0 +1,87 @@
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("binder", Path(__file__).with_name("bind-runtime-candidates.py"))
+binder = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(binder)
+
+
+class BindingTests(unittest.TestCase):
+    sha = "a" * 40
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.node = self.root / "node"
+        self.ai = self.root / "ai"
+        for kind, path in (("node", self.node), ("ai", self.ai)):
+            path.mkdir()
+            for name in binder.COMPONENTS[kind]:
+                value = "synthetic fixture"
+                if name == "SOURCE_SHA":
+                    value = self.sha
+                elif name == "STATUS":
+                    value = binder.STATUSES[kind]
+                elif name == "TARGET_ABI_SMOKE":
+                    value = ("AlmaLinux 9 isolated Node runtime smoke PASS" if kind == "node"
+                             else "Native imports PASS\nOffline AI health PASS")
+                (path / name).write_text(value + "\n")
+            self.manifest(path, kind)
+
+    def manifest(self, path, kind):
+        (path / "SHA256SUMS").write_text("".join(
+            f"{binder.digest(path / name)}  {name}\n" for name in sorted(binder.COMPONENTS[kind])))
+
+    def test_bind_and_keep_candidate_only(self):
+        record = binder.bind(self.sha, self.node, self.ai)
+        self.assertEqual(record["sourceSha"], self.sha)
+        self.assertEqual(record["status"], "CANDIDATE_ONLY_NOT_DEPLOYABLE")
+        self.assertEqual(set(record["components"]), {"node", "ai"})
+
+    def test_reject_mixed_revisions_even_with_valid_checksums(self):
+        (self.ai / "SOURCE_SHA").write_text("b" * 40)
+        self.manifest(self.ai, "ai")
+        with self.assertRaisesRegex(ValueError, "revision mismatch"):
+            binder.bind(self.sha, self.node, self.ai)
+
+    def test_reject_tampered_payload(self):
+        (self.ai / "ai-runtime.tar").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            binder.bind(self.sha, self.node, self.ai)
+
+    def test_reject_extra_file(self):
+        (self.node / ".env").write_text("synthetic fixture")
+        with self.assertRaisesRegex(ValueError, "unexpected"):
+            binder.bind(self.sha, self.node, self.ai)
+
+    def test_reject_missing_manifest_entry(self):
+        path = self.node / "SHA256SUMS"
+        path.write_text("\n".join(path.read_text().splitlines()[1:]) + "\n")
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            binder.bind(self.sha, self.node, self.ai)
+
+    def test_reject_escaping_manifest_entry(self):
+        path = self.node / "SHA256SUMS"
+        path.write_text(path.read_text() + f'{"0"*64}  ../external\n')
+        with self.assertRaisesRegex(ValueError, "invalid manifest"):
+            binder.bind(self.sha, self.node, self.ai)
+
+    def test_reject_symlink(self):
+        p = self.ai / "ai-runtime.tar"
+        p.unlink()
+        p.symlink_to(self.node / "api.tar.gz")
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            binder.bind(self.sha, self.node, self.ai)
+
+    def test_reject_missing_smoke_even_with_valid_checksums(self):
+        (self.ai / "TARGET_ABI_SMOKE").write_text("no proof")
+        self.manifest(self.ai, "ai")
+        with self.assertRaisesRegex(ValueError, "missing target smoke"):
+            binder.bind(self.sha, self.node, self.ai)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -104,3 +104,42 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
+
+  bind-runtime:
+    name: Bind exact-revision runtime candidates (not deployable)
+    needs: [build, ai-runtime]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+      - name: Test fail-closed manifest binding
+        run: python3 scripts/deployment/test-bind-runtime-candidates.py
+      - name: Download exact Node candidate
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: irexpro-node-runtime-candidate-${{ env.CANDIDATE_SHA }}
+          path: ${{ runner.temp }}/node-candidate
+      - name: Download exact AI candidate
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: irexpro-ai-runtime-candidate-${{ env.CANDIDATE_SHA }}
+          path: ${{ runner.temp }}/ai-candidate
+      - name: Verify both manifests and bind component digests
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          python3 scripts/deployment/bind-runtime-candidates.py \
+            --sha "$CANDIDATE_SHA" --node "$RUNNER_TEMP/node-candidate" \
+            --ai "$RUNNER_TEMP/ai-candidate" --output "$RUNNER_TEMP/runtime-manifest.json"
+      - name: Retain combined candidate manifest
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: irexpro-combined-runtime-manifest-${{ env.CANDIDATE_SHA }}
+          path: ${{ runner.temp }}/runtime-manifest.json
+          if-no-files-found: error
+          retention-days: 3
