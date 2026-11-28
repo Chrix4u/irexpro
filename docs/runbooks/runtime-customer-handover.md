@@ -37,3 +37,16 @@ A failed health check must not silently enable trading, discard data, retry unce
 ## Evidence boundaries
 
 Do not put customer data, credentials, account identifiers, real statements or raw operational logs into public artifacts. Use synthetic tests and aggregate verification evidence. The existing Champion remains unchanged; Challenger research is not a supported trading release.
+
+## Staged installation candidate
+
+The hosted runtime rehearsal now stages verified component archives into one
+revision-specific disposable directory, rejects unsafe archive paths, escaping
+links, special files and embedded configuration, and checks required launch
+entrypoints before recording the source marker and candidate-only launch plan.
+The four services boot from that extracted layout. This is not an authorized
+customer or VPS installer: the launch plan deliberately omits private settings,
+models, supervision, live execution and production service-control commands.
+A production deployment must verify trusted-main attestation and separately
+approved configuration/model compatibility, enforce the shared lock and
+quiescence, and preserve approved observation-worker placement and rollback.

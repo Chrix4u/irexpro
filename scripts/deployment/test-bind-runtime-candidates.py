@@ -90,6 +90,7 @@ class BindingTests(unittest.TestCase):
         evidence.write_text("\n".join([
             f"source_sha={self.sha}",
             "packaged_api_startup=PASS",
+            "clean_candidate_layout=PASS",
             "concurrent_core_services=PASS",
             "ai_paper_scheduler_disabled=PASS",
             "web_login=PASS",

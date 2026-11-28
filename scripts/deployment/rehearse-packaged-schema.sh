@@ -45,12 +45,11 @@ cleanup() {
   rm -rf -- "$scratch"
 }
 trap cleanup EXIT
-for component in api web admin; do
-  mkdir "$scratch/$component"
-  tar --no-same-owner -xzf "$artifact/$component.tar.gz" -C "$scratch/$component"
-done
-mkdir "$scratch/ai" "$scratch/ai-image"
-tar --no-same-owner -xzf "$RUNNER_TEMP/ai-candidate/ai-runtime.tar.gz" -C "$scratch/ai"
+release="$scratch/$sha"
+python3 scripts/deployment/stage-runtime-candidate.py \
+  --sha "$sha" --node "$artifact" --ai "$RUNNER_TEMP/ai-candidate" \
+  --manifest "$manifest" --release "$release"
+mkdir "$scratch/ai-image"
 # Pull known images before creating the isolated, no-egress network.
 pg_image='postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55'
 docker pull "$pg_image"
@@ -83,7 +82,7 @@ run_migrations() {
   local db_name="$1" operation="$2"
   docker run --rm -i --network "$network" --cap-drop ALL \
     --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
-    -v "$scratch/api:/candidate:ro" -v "$node_bin:/usr/local/bin/node:ro" \
+    -v "$release/api:/candidate:ro" -v "$node_bin:/usr/local/bin/node:ro" \
     -w /candidate -e HOME=/tmp -e DB_HOST=disposable-db -e DB_PORT=5432 \
     -e DB_USER=postgres -e DB_PASSWORD -e DB_NAME="$db_name" -e DB_SSL=false \
     -e DB_LOGGING=false -e OPERATION="$operation" "$node_image" node - <<'NODE'
@@ -143,7 +142,7 @@ export JWT_SECRET COOKIE_SECRET MFA_ENCRYPTION_KEY AUTH_VERIFICATION_PEPPER BROK
 api="$(docker run -d --network "$network" --cap-drop ALL \
   --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
-  -v "$scratch/api:/candidate:ro" -v "$node_bin:/usr/local/bin/node:ro" \
+  -v "$release/api:/candidate:ro" -v "$node_bin:/usr/local/bin/node:ro" \
   -w /candidate -e HOME=/tmp -e NODE_ENV=production \
   -e APP_HOST=127.0.0.1 -e APP_PORT=39054 -e API_PREFIX=api/v1 \
   -e DB_HOST=disposable-db -e DB_PORT=5432 -e DB_USER=postgres \
@@ -195,7 +194,7 @@ fi
 ai="$(docker run -d --network "container:$api" --cap-drop ALL \
   --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
-  -v "$scratch/ai:/candidate:ro" -w /candidate \
+  -v "$release/ai:/candidate:ro" -w /candidate \
   -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONNOUSERSITE=1 \
   -e PYTHONPATH=/candidate/deps -e AI_ENGINE_ENV=production \
   -e AI_SIGNAL_MODE=paper -e AI_SCHEDULER_ENABLED=false -e AI_ALLOW_MOCK_MARKET_DATA=false \
@@ -206,7 +205,7 @@ start_frontend() {
   local component="$1" port="$2"
   docker run -d --network "container:$api" --cap-drop ALL \
     --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
-    -v "$scratch/$component:/candidate:rw" -v "$node_bin:/usr/local/bin/node:ro" \
+    -v "$release/$component:/candidate:rw" -v "$node_bin:/usr/local/bin/node:ro" \
     -w "/candidate/apps/$component" -e HOME=/tmp -e NODE_ENV=production \
     -e HOSTNAME=127.0.0.1 -e PORT="$port" -e NEXT_TELEMETRY_DISABLED=1 \
     "$node_image" node server.js
@@ -256,7 +255,7 @@ for service in "$api" "$ai" "$web" "$admin"; do
 done
 {
   printf 'source_sha=%s\n' "$sha"
-  printf '%s\n' 'concurrent_core_services=PASS' 'ai_paper_scheduler_disabled=PASS' 'web_login=PASS' 'admin_route=PASS'
+  printf '%s\n' 'clean_candidate_layout=PASS' 'concurrent_core_services=PASS' 'ai_paper_scheduler_disabled=PASS' 'web_login=PASS' 'admin_route=PASS'
   printf 'redis_image_digest=%s\n' "$redis_digest"
   printf '%s\n' 'packaged_api_startup=PASS' 'api_dependency_readiness=PASS' 'protected_route_unauthenticated=401'
   printf '%s\n' "$source_state"
