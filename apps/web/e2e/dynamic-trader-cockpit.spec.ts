@@ -867,7 +867,13 @@ test.describe("AI Trader novice workflow", () => {
       page.getByRole("button", { name: "Start AI Trading" }),
     ).toBeVisible();
     await expect(page.getByText(/Unable to reach the server/i)).toHaveCount(0);
-    await expect(page.getByText(/No positions open right now/i)).toBeVisible();
+    const unknownPositionCard = page.locator(".ai-empty-card").filter({
+      hasText: "Current positions not verified",
+    });
+    await expect(unknownPositionCard).toBeVisible();
+    await expect(unknownPositionCard.getByText(/Position feed:.*Positions unavailable/i)).toBeVisible();
+    await expect(page.getByText(/No positions open right now/i)).toHaveCount(0);
+    await expect(unknownPositionCard.getByText(/Current unrealized P&L:.*0\.00/i)).toHaveCount(0);
     await expect(page.getByText(/No execution activity yet/i)).toBeVisible();
 
     assertNoExternalRequests(page);
