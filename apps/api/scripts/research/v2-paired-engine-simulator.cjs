@@ -27,8 +27,9 @@ const { mulberry32 } = require('./v2-synthetic-market.cjs');
 const finiteNumber = (v) => typeof v === 'number' && Number.isFinite(v);
 
 const DEFAULT_COST_MODEL = Object.freeze({
-  // Calibrated to the broker evidence window (statement-09): implied
-  // round-turn cost ~0.6-1.0 pip per lot on the observed deals.
+  // Frozen RESEARCH cost model (ECN-style assumptions; not derived from
+  // any account statement — the broker-derived fixture was replaced by a
+  // synthetic structure-preserving fixture in RH-9).
   spreadPips: 0.8,
   commissionUsdPerLotPerSide: 3.0,
   slippagePips: 0.1,
@@ -43,7 +44,7 @@ const PAIRED_SIMULATOR_REFUSALS = Object.freeze([
 
 /**
  * Run one paired replay. config: { market (generateMarketPath output),
- * startingBalanceUsd (default 50000), leverage (default 30),
+ * startingBalanceUsd (default 100000), leverage (default 30),
  * costModel (partial override of DEFAULT_COST_MODEL),
  * slippageSeed (default market.seed),
  * challengerExitPreset, challengerEntryGate, challengerConfidenceFloor
@@ -56,7 +57,7 @@ function runPairedReplay(config) {
     throw new Error('PAIRED_MARKET_REQUIRED');
   }
   const startingBalanceUsd = finiteNumber(config.startingBalanceUsd)
-    ? config.startingBalanceUsd : 50000;
+    ? config.startingBalanceUsd : 100000;
   const leverage = finiteNumber(config.leverage) ? config.leverage : 30;
   if (!(startingBalanceUsd > 0)) {
     throw new Error('PAIRED_STARTING_BALANCE_INVALID');

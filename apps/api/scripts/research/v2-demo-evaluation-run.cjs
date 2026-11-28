@@ -7,7 +7,7 @@
  *   environment assembly (R1/R2/R4, fail-closed)
  *     -> paired campaign (7 metric families + ledger)
  *     -> null / known-edge / exit-dominance validation campaigns
- *     -> V1 broker evidence window (real data)
+ *     -> V1 evidence window (SYNTHETIC statement fixture — RH-9)
  *     -> comparative dashboard (read-only ledger projection)
  *     -> artifacts: results.json, attribution-ledger.jsonl,
  *        comparative-dashboard.html, REVIEW-CHECKLIST.md
@@ -78,7 +78,7 @@ console.log(`[audit] P1-6 inventory reconciled (${redundancy.deadImports.length}
 
 // 1. Environment assembly — fail-closed (R1/R2/R4).
 const environment = assembleDemoEvaluationEnvironment({
-  startingBalanceUsd: 50000,
+  startingBalanceUsd: 100000,
   leverage: 30,
   instruments: ['EURUSD'],
 });
@@ -99,7 +99,7 @@ for (const c of edgeCampaign.campaigns) {
 const dominance = runExitDominanceCampaign({ seed: seed + 2, nBars: Math.max(1500, campaignBars / 2) });
 console.log(`[dominance] truncation share=${dominance.controlledTruncation.attributionShare.toFixed(4)} extension share=${dominance.controlledExtension.attributionShare.toFixed(4)}`);
 
-// 4. V1 broker evidence window (real data).
+// 4. V1 evidence window (synthetic statement fixture, RH-9 completion).
 const evidence = loadBrokerEvidenceWindow(repoRoot);
 console.log(`[evidence] ${evidence.dealCount} deals, net=${evidence.netUsd} USD, verification=${JSON.stringify(evidence.verification)}`);
 
@@ -118,7 +118,7 @@ const dashboard = renderComparativeDashboard({
 const ledgerJsonl = exportLedgerJSONL(campaign.ledger);
 const checklist = renderReviewChecklist(environment, {
   seed,
-  startingBalanceUsd: 50000,
+  startingBalanceUsd: 100000,
   leverage: 30,
   instruments: ['EURUSD'],
 });

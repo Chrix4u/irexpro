@@ -39,10 +39,10 @@ ul { margin: 6px 0; padding-left: 18px; }
 <h2>1 · Constraint compliance and comparison semantics</h2>
 <div class="panel"><ul>
 <li>Champion side fidelity (<code>SIMPLIFIED_S1_MIRROR</code>): the paired campaign runs a RESEARCH MIRROR of S1 (9-term composite, B1 confidence, fixed stop/target geometry, fixed 0.2 lot) — NOT the complete deployed V1 Champion (M1 orchestration, six-pair routing, reliability gates, calibration layers, X1..X6 exits). All campaign deltas are mirror-relative.</li>
-<li>The only actual deployed-V1 performance datum is the broker-confirmed evidence window in section 3 (single day, descriptive only).</li>
+<li>The statement-evidence window in section 3 is a fully synthetic fixture (structure-preserving); it contains no deployed-V1 performance datum.</li>
 <li>V1 champion baseline frozen (policy mirror hash-pinned; exits are hard stop/target only).</li>
 <li>All engine identities carry execution authority <code>RESEARCH_SHADOW</code>; no order authority exists in the research stack.</li>
-<li>Execution costs calibrated to the broker evidence window (median implied friction 0.600 pips/lot); every cost is charged, never waived.</li>
+<li>Execution costs use a frozen research cost model (ECN-style spread/commission/slippage/swap assumptions); every cost is charged, never waived.</li>
 <li>Attribution ledger is append-only, duplicate-refusing; the dashboard is a read-only projection of it (R6).</li>
 </ul></div>
 
@@ -57,23 +57,22 @@ ul { margin: 6px 0; padding-left: 18px; }
 <h3>Challenger calibration reliability</h3>
 <table><tr><th>Bin</th><th>Count</th><th>Mean predicted</th><th>Mean observed</th><th>Gap</th></tr><tr><td>bin 2 [0.59]</td><td>3</td><td>59.2%</td><td>33.3%</td><td>-25.9%</td></tr><tr><td>bin 3 [0.68]</td><td>432</td><td>67.7%</td><td>49.8%</td><td>-17.9%</td></tr></table>
 
-<h2>3 · V1 broker-confirmed evidence window (REAL data — not simulation)</h2>
+<h2>3 · V1 evidence window (SYNTHETIC statement fixture — structure-preserving)</h2>
 <div class="panel">
 <table>
-<tr><th>Measure</th><th>Value (broker statement, 2026-11-10 window)</th></tr>
+<tr><th>Measure</th><th>Value (synthetic statement fixture, 15 Jan 2025 window)</th></tr>
 <tr><td>Deals in window</td><td>19</td></tr>
-<tr><td>Net USD (window)</td><td class="neg">-442.49</td></tr>
-<tr><td>Win rate / profit factor</td><td>26.3% / 0.79</td></tr>
-<tr><td>Expectancy per trade</td><td>-23.29 USD</td></tr>
-<tr><td>Balance chain in window</td><td>50000 → 49557.51 (0 breaks)</td></tr>
-<tr><td>Account state at export (28 Nov)</td><td>equity 42404.16 / balance 42404.16</td></tr>
-<tr><td>Window-vs-account gap</td><td>-7153.35 USD (window covers only the 10 Nov deals)</td></tr>
+<tr><td>Net USD (window)</td><td class="neg">-528.20</td></tr>
+<tr><td>Win rate / profit factor</td><td>31.6% / 0.50</td></tr>
+<tr><td>Expectancy per trade</td><td>-27.80 USD</td></tr>
+<tr><td>Balance chain in window</td><td>100000 → 99471.8 (0 breaks)</td></tr>
+<tr><td>Account state at export (synthetic)</td><td>equity 96344.3 / balance 96344.3</td></tr>
+<tr><td>Window-vs-account gap</td><td>-3127.50 USD (window covers only the synthetic-day deals)</td></tr>
 <tr><td>Verification</td><td>netTotalMatchesDeals=true; balanceChainContinuous=true; realizedMatches=true; duplicateDealIds=false</td></tr>
-<tr><td>Median implied friction</td><td>0.600 pips/lot (theoretical mid P&amp;L vs broker Net)</td></tr>
-<tr><td>Split-second EURUSD pair</td><td>DID-S00001 + DID-S00002 (prior investigation)</td></tr>
+<tr><td>Median implied friction</td><td>0.550 pips/lot (theoretical mid P&amp;L vs statement Net)</td></tr>
+<tr><td>Split-second EURUSD pair</td><td>DID-S00001 + DID-S00002 (identical economics, structural property)</td></tr>
 </table>
-<p class="note">This is the V1 champion's only broker-confirmed performance datum in the V2 track.
-No profitability claim of any kind is derived from it; it is reported exactly as the broker stated it.</p>
+<p class="note">This block is a fully SYNTHETIC statement fixture (deterministic generator, RH-9 completion): it preserves the structural properties the research tooling needs and contains no real account economics. The original evidence is preserved offline by the operator.</p>
 </div>
 
 <h2>4 · Null-campaign calibration (framework validation, P3-1)</h2>
@@ -127,12 +126,12 @@ them as detections that failed to produce a new match.</p>
 
 <h2>8 · Attribution ledger summary (single source of truth)</h2>
 <table><tr><th>Engine</th><th>Trades</th><th>Total net (USD)</th><th>Commission (USD)</th><th>Swap (USD)</th><th>Net per lot</th></tr><tr><td>V2-CHALLENGER</td><td>676</td><td>-2947.30</td><td>811.20</td><td>0.44</td><td>-21.80</td></tr><tr><td>V1-CHAMPION-MIRROR</td><td>473</td><td>-1637.05</td><td>567.60</td><td>0.77</td><td>-17.30</td></tr></table>
-<p class="note">1149 frozen rows; every dashboard figure above is derived from these rows and the campaign metric objects. Provenance: SYNTHETIC_CAMPAIGN for simulation rows; the broker evidence block is the only real-data section.</p>
+<p class="note">1149 frozen rows; every dashboard figure above is derived from these rows and the campaign metric objects. Provenance: SYNTHETIC_CAMPAIGN for simulation rows; the evidence block is the synthetic statement fixture (RH-9).</p>
 
 <h2>9 · Evidential limits (binding)</h2>
 <div class="panel"><ul>
 <li>All engine comparisons run on deterministic synthetic markets; they validate the measurement machinery and paired policy deltas — nothing more.</li>
-<li>The only broker-confirmed performance datum is the V1 evidence window above; it is negative and is reported as-is.</li>
+<li>No real broker performance datum appears in this dashboard: the statement-evidence block is synthetic; all campaign rows are SYNTHETIC_CAMPAIGN provenance.</li>
 <li>No out-of-sample, walk-forward or broker-confirmed evaluation of the challenger exists yet; no profitability claim is made or implied.</li>
 <li>P5 (broker-connected DEMO) remains blocked on independent architecture review; nothing here provisions or connects a broker.</li>
 </ul></div>

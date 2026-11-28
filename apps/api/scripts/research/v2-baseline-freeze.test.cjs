@@ -18,11 +18,18 @@ const {
   baselineFingerprint,
 } = require('./v2-baseline-freeze.cjs');
 
-test('V2-G1 baseline is intact: every pinned artifact matches the frozen hash', () => {
+test('V2-G2 baseline is intact: every pinned artifact matches the frozen hash', () => {
   const manifest = verifyBaselineIntegrity();
   assert.strictEqual(manifest.entries.length, BASELINE_FILES.length);
-  assert.strictEqual(manifest.generation.generationId, 'V2-G1');
-  assert.strictEqual(manifest.generation.freezeCommit, '559d4d06d8a6fa8b35e27b2e1058f9bd5ae7d638');
+  assert.strictEqual(manifest.generation.generationId, 'V2-G2');
+  // Documented succession from V2-G1 (RH-9 sanitization completion).
+  assert.strictEqual(manifest.generation.superseded.generationId, 'V2-G1');
+  assert.strictEqual(manifest.generation.superseded.freezeCommit, '559d4d06d8a6fa8b35e27b2e1058f9bd5ae7d638');
+  assert.strictEqual(manifest.generation.succession.changedArtifacts.length, 2);
+  // The E-10 results artifact is byte-identical to V2-G1 through the
+  // succession — the honest negative record is frozen, not regenerated.
+  const e10Entry = manifest.entries.find((e) => e.path.endsWith('e10-results.json'));
+  assert.strictEqual(e10Entry.sha256.slice(0, 16), '50c7ef8b97205ca8');
   for (const entry of manifest.entries) {
     assert.match(entry.sha256, /^[0-9a-f]{64}$/);
     assert.ok(entry.bytes > 0);
@@ -34,13 +41,16 @@ test('freeze record: six pinned runnable artifacts, generation identity frozen',
   assert.strictEqual(FROZEN_MANIFEST.length, BASELINE_FILES.length);
   const pinned = new Set(BASELINE_FILES);
   for (const e of FROZEN_MANIFEST) assert.ok(pinned.has(e.path));
-  // The E-10 results artifact carries the recorded campaign SHA-256 prefix.
+  // The E-10 results artifact carries the recorded campaign SHA-256 prefix
+  // (unchanged through the V2-G2 succession).
   const e10 = FROZEN_MANIFEST.find((e) => e.path.endsWith('e10-results.json'));
   assert.strictEqual(e10.sha256.slice(0, 16), '50c7ef8b97205ca8');
-  // The frozen commit is the exact E-10 review head.
+  // The frozen commits are exact 40-hex heads.
   assert.strictEqual(BASELINE_GENERATION.freezeCommit.length, 40);
+  assert.strictEqual(BASELINE_GENERATION.superseded.freezeCommit.length, 40);
   assert.strictEqual(BASELINE_GENERATION.frozenAt, '2026-11-28');
   assert.ok(BASELINE_GENERATION.description.includes('honest negative'));
+  assert.ok(BASELINE_GENERATION.succession.directive.includes('RH-9'));
 });
 
 test('baseline fingerprint is a stable deterministic generation id', () => {

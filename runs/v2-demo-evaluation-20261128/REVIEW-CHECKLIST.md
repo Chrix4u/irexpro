@@ -7,7 +7,7 @@ nothing in this environment connects to, provisions or authorizes a broker.
 
 - [x] R1 account isolation: asserted (research stub connections A/B).
 - [x] R2 engine identities: champion `V1-CHAMPION-MIRROR` and challenger `V2-CHALLENGER`, generation 1 frozen, authority RESEARCH_SHADOW.
-- [x] R4 equivalent starting conditions: balance 50000, leverage 30, instruments EURUSD, identical cost basis.
+- [x] R4 equivalent starting conditions: balance 100000, leverage 30, instruments EURUSD, identical cost basis.
 - [x] R5/R6 ledger: append-only, duplicate-refusing; dashboard derived from it.
 
 ## What the reviewer should verify
@@ -23,5 +23,5 @@ nothing in this environment connects to, provisions or authorizes a broker.
 ## Binding limits
 
 - All engine comparisons are synthetic; no profitability claim is derivable.
-- The only real performance datum is the V1 broker evidence window (reported as-is, negative).
+- No real performance datum appears: the statement-evidence block is a synthetic fixture (RH-9 completion); real account evidence stays offline.
 - V2 is NOT promoted to LIVE; V1 remains the baseline; P5 stays blocked on this review.

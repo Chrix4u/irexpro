@@ -11,7 +11,7 @@
  *   2. known-edge detection-power campaign (>= 1,000 trials per target);
  *   3. multi-instrument paired replay matrix — EURUSD + GBPUSD ×
  *      { TREND_REGIMES, EDGE_ZERO, REVERSION, PLANTED_DRIFT } with the
- *      broker-calibrated frozen cost model; per-cell per-replay
+ *      frozen research cost model; per-cell per-replay
  *      aggregation with t-based 95% intervals and typed refusals for
  *      insufficient replay counts (< 30);
  *   4. chronological walk-forward variant — long paths split into folds,
@@ -165,7 +165,7 @@ function runMultiInstrumentMatrix(config) {
       cells.push(Object.freeze({
         instrument: instruments[ii],
         scenario: scenarios[si],
-        costModel: 'frozen broker-calibrated (spread 0.8 pip, commission $3/lot/side, slippage 0.1 pip, swap -0.55/lot/night)',
+        costModel: 'frozen research cost model (spread 0.8 pip, commission $3/lot/side, slippage 0.1 pip, swap -0.55/lot/night)',
         aggregate: aggregateCell(stats),
       }));
     }

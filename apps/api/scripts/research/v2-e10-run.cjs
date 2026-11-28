@@ -136,7 +136,7 @@ const results = {
     'family 47xxxxx is untouched by this campaign (no optimization against ' +
     'the held-out dataset; ablation arms are experimental and the frozen ' +
     'pre-registered challenger preset/policy is never modified).',
-  constraintSemantics: 'All markets synthetic; broker-calibrated costs ' +
+  constraintSemantics: 'All markets synthetic; frozen research cost model ' +
     'always charged; champion side is the simplified S1 mirror ' +
     '(SIMPLIFIED_S1_MIRROR), not the deployed V1 Champion; the only ' +
     'actual-V1 datum is the broker-confirmed evidence window (E-7). ' +

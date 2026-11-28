@@ -49,16 +49,19 @@ test('dashboard carries the binding banners and evidence limits', () => {
   assert.strictEqual((html.match(/<h2>/g) || []).length, 11);
 });
 
-test('dashboard includes the sanitized broker evidence window verbatim', () => {
+test('dashboard includes the synthetic evidence window verbatim', () => {
   const campaign = runCampaign({ seed: 911, nBars: 1200, scenario: 'TREND_REGIMES' });
   const evidence = loadBrokerEvidenceWindow(repoRoot);
   const html = renderComparativeDashboard({ campaign, evidence });
-  assert.ok(html.includes('broker-confirmed evidence window (REAL data'));
-  assert.ok(html.includes('-442.49'));
+  assert.ok(html.includes('evidence window (SYNTHETIC statement fixture'));
+  assert.ok(html.includes('-528.2'));
   assert.ok(html.includes('DID-S00001'));
   assert.ok(html.includes('Window-vs-account gap'));
-  // Sanitization guard: raw broker identifiers never render.
+  // Sanitization guard: raw broker identifiers never render, and no
+  // original account economics appear in the dashboard.
   assert.strictEqual(html.includes('DID3'), false);
+  assert.strictEqual(html.includes('-442.49'), false);
+  assert.strictEqual(html.includes('42404.16'), false);
 });
 
 test('dashboard is deterministic for the same inputs', () => {

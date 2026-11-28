@@ -90,8 +90,10 @@ The two public fixtures that still carry original broker financial values
 and statement provenance, and will be replaced by deterministic synthetic
 economics with the originals kept offline:
 
-- `apps/api/scripts/research/fixtures/v2-broker-evidence-statement-09-20261110.csv`
-  (19 real deal rows + real account summary block);
+- the former `v2-broker-evidence-statement-09-20261110.csv`
+  (19 real deal rows + real account summary block) — REMOVED and replaced by
+  the fully synthetic `v2-synthetic-broker-statement-2026.csv` (RH-9
+  completion; see the remediation doc §6);
 - `apps/api/scripts/fixtures/pepperstone-demo-deal-fingerprints.csv`
   (424 real DEMO deal fingerprints).
 

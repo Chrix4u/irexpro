@@ -1,17 +1,22 @@
 'use strict';
 /**
- * V2 Champion broker-confirmed evidence window (P4-0 documented-evidence
- * slice). Parses the sanitized Pepperstone statement fixture derived from
- * the operator upload (`statement-09_44 28.11.2026.csv`) and computes the
- * V1 champion's REAL performance statistics for the 2026-11-10 deal
- * window. Broker deal/order identifiers are replaced with synthetic
- * sequence IDs; all economic values are broker-confirmed and unchanged
- * (sanitization record: AI_ENGINE_V2_SENSITIVE_DATA_REMEDIATION_20261128.md).
+ * V2 Champion broker-statement evidence window (RH-9 completion,
+ * directive 2026-11-28 item 9). Parses the SYNTHETIC statement fixture
+ * (deterministic generator: v2-synthetic-broker-statement-fixture.cjs)
+ * and computes the window statistics for the research dashboard and
+ * evaluation tooling.
  *
- * This is the ONLY real (broker-confirmed) performance data in the V2
- * track. It is a descriptive evidence record — never a profitability
- * claim, never mixed with synthetic results, and never used to calibrate
- * the challenger's parameters.
+ * The fixture is STRUCTURE-PRESERVING (19 deals, one split-second EURUSD
+ * micro-lot pair with identical economics first, total row, summary and
+ * balance blocks, window-vs-account gap, per-deal commission model) but
+ * its economics are fully synthetic. The original broker-derived fixture
+ * and the raw upload are preserved OFFLINE by the operator; no real
+ * account economics remain in this repository (see
+ * AI_ENGINE_V2_SENSITIVE_DATA_REMEDIATION_20261128.md, RH-9 record).
+ *
+ * Descriptive evidence tooling only — never a profitability claim, never
+ * mixed with campaign results, and never used to calibrate the
+ * challenger's parameters.
  */
 
 const fs = require('node:fs');
@@ -19,26 +24,22 @@ const path = require('node:path');
 
 const nonEmptyString = (v) => typeof v === 'string' && v.trim() !== '';
 
-const EVIDENCE_FILE = 'fixtures/v2-broker-evidence-statement-09-20261110.csv';
+const EVIDENCE_FILE = 'fixtures/v2-synthetic-broker-statement-2026.csv';
 const EVIDENCE_PROVENANCE = Object.freeze({
-  source: 'operator upload statement-09_44 28.11.2026.csv (2026-11-28)',
-  window: '2026-11-10 00:24:39 UTC .. 13:30:01 UTC',
-  accountBalanceAtExport: 42404.16,
-  // SHA-256 of the operator upload AS RECEIVED (CRLF line endings,
-  // broker-native format). The committed fixture is line-ending
-  // normalized to LF and identifier-sanitized per house convention;
-  // economic content is otherwise byte-identical.
-  originalUploadSha256: '174980af474cbc2f2a27eb937bc3ba00955b7d36765094de37a8b7cec895b261',
-  normalization: 'CRLF -> LF line endings only (commit house convention); ' +
-    'all deal values unchanged',
-  sanitization: 'broker deal and order identifiers replaced with deterministic ' +
-    'synthetic sequence IDs (DID-S#####, ORD-S#####); every economic field ' +
-    '(symbol, direction, timestamps, prices, quantity, net USD, balance USD, ' +
-    'summary block) is byte-identical to the operator upload; the real-to-' +
-    'synthetic identifier mapping is retained offline by the operator and is ' +
-    'never committed (see AI_ENGINE_V2_SENSITIVE_DATA_REMEDIATION_20261128.md)',
-  note: 'deals section covers only the 10 Nov 2026 window while the ' +
-    'summary block reflects the account state at the 28 Nov 2026 export.',
+  source: 'deterministic synthetic statement fixture '
+    + '(v2-synthetic-broker-statement-fixture.cjs; RH-9 completion 2026-11-28)',
+  window: '15 Jan 2025 08:02 UTC .. 20:30 UTC (synthetic)',
+  generator: 'structure-preserving replacement of the original '
+    + 'broker-derived fixture: 19 deals, one split-second EURUSD micro-lot '
+    + 'pair with identical economics first, total row, summary + balance '
+    + 'blocks, window-vs-account gap, per-deal commission model',
+  syntheticEconomics: 'synthetic dates, prices, commission (5.5 USD/lot '
+    + 'round turn), balances; nothing derived from any real account',
+  offlineOriginals: 'the identifier-sanitized original fixture and the raw '
+    + 'operator upload are preserved OFFLINE (workspace scripts directory '
+    + 'and upload area); never committed',
+  note: 'deals section covers only the synthetic window while the summary '
+    + 'block reflects the synthetic account state at the synthetic export.',
 });
 
 /** Pip size and quote currency conversion per instrument. */
@@ -83,7 +84,7 @@ function loadBrokerEvidenceWindow(repoRoot, fileName) {
     const cols = lines[i].split(',');
     if (cols[0] === 'Deals') continue;
     if (cols[0] === '') {
-      // Total row: ,,,,,,,,,-442.49,
+      // Total row: ,,,,,,,,,<net>,
       if (cols.length >= 11 && cols[9] !== '') windowNetTotal = Number(cols[9]);
       continue;
     }

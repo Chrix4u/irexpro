@@ -60,6 +60,7 @@ Full test suite (CI-verified, 13 workflow steps for the V2 stack):
   modified. V2 is not promoted to LIVE and cannot be — no order
   authority exists in this stack.
 - All paired results are synthetic and are NOT evidence of
-  profitability; the only real performance datum (the V1 broker evidence
-  window: 19 deals, net −442.49 USD) is reported exactly as the broker
-  stated it.
+  profitability; no real performance datum appears in the evaluation
+  artifacts (RH-9 completion: the statement-evidence block is a fully
+  synthetic structure-preserving fixture; real account evidence stays
+  offline).

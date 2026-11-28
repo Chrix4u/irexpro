@@ -2,9 +2,10 @@
 /**
  * V2 comparative performance dashboard (P2-4, R6). A read-only projection
  * of the attribution ledger, the campaign metric blocks and the
- * broker-confirmed evidence window. Single code path: every number in the
- * HTML is derived from the objects passed in — the dashboard itself
- * computes nothing, so it cannot diverge from the ledger.
+ * statement-evidence window (SYNTHETIC fixture — RH-9 completion).
+ * Single code path: every number in the HTML is derived from the objects
+ * passed in — the dashboard itself computes nothing, so it cannot diverge
+ * from the ledger.
  *
  * Self-contained static HTML (inline CSS + inline SVG sparklines; no
  * scripts, no external assets) so an independent reviewer can open it
@@ -124,25 +125,24 @@ function renderComparativeDashboard(inputs) {
 
   const notIncluded = '<h2>SECTION</h2><p class="note">not included in this render (input not supplied).</p>';
 const evidenceBlock = evidence ? `
-<h2>3 · V1 broker-confirmed evidence window (REAL data — not simulation)</h2>
+<h2>3 · V1 evidence window (SYNTHETIC statement fixture — structure-preserving)</h2>
 <div class="panel">
 <table>
-<tr><th>Measure</th><th>Value (broker statement, 2026-11-10 window)</th></tr>
+<tr><th>Measure</th><th>Value (synthetic statement fixture, 15 Jan 2025 window)</th></tr>
 <tr><td>Deals in window</td><td>${evidence.dealCount}</td></tr>
 <tr><td>Net USD (window)</td><td class="${evidence.netUsd < 0 ? 'neg' : 'pos'}">${fmt(evidence.netUsd)}</td></tr>
 <tr><td>Win rate / profit factor</td><td>${pct(evidence.winRate)} / ${fmt(evidence.profitFactor)}</td></tr>
 <tr><td>Expectancy per trade</td><td>${fmt(evidence.expectancyUsdPerTrade)} USD</td></tr>
 <tr><td>Balance chain in window</td><td>${evidence.firstBalanceUsd} → ${evidence.lastBalanceUsd} (${evidence.chainBreaks.length} breaks)</td></tr>
-<tr><td>Account state at export (28 Nov)</td><td>equity ${evidence.summaryEquityUsd} / balance ${evidence.summaryBalanceUsd}</td></tr>
-<tr><td>Window-vs-account gap</td><td>${fmt(evidence.windowVsAccountGapUsd)} USD (window covers only the 10 Nov deals)</td></tr>
+<tr><td>Account state at export (synthetic)</td><td>equity ${evidence.summaryEquityUsd} / balance ${evidence.summaryBalanceUsd}</td></tr>
+<tr><td>Window-vs-account gap</td><td>${fmt(evidence.windowVsAccountGapUsd)} USD (window covers only the synthetic-day deals)</td></tr>
 <tr><td>Verification</td><td>${['netTotalMatchesDeals', 'balanceChainContinuous', 'realizedMatches', 'duplicateDealIds']
     .map((k) => `${k}=${evidence.verification[k]}`).join('; ')}</td></tr>
-<tr><td>Median implied friction</td><td>${fmt(evidence.medianImpliedFrictionPipsPerLot, 3)} pips/lot (theoretical mid P&amp;L vs broker Net)</td></tr>
-<tr><td>Split-second EURUSD pair</td><td>${evidence.splitSecondPair ? esc(evidence.splitSecondPair.join(' + ')) + ' (prior investigation)' : '—'}</td></tr>
+<tr><td>Median implied friction</td><td>${fmt(evidence.medianImpliedFrictionPipsPerLot, 3)} pips/lot (theoretical mid P&amp;L vs statement Net)</td></tr>
+<tr><td>Split-second EURUSD pair</td><td>${evidence.splitSecondPair ? esc(evidence.splitSecondPair.join(' + ')) + ' (identical economics, structural property)' : '—'}</td></tr>
 </table>
-<p class="note">This is the V1 champion's only broker-confirmed performance datum in the V2 track.
-No profitability claim of any kind is derived from it; it is reported exactly as the broker stated it.</p>
-</div>` : notIncluded.replace('SECTION', '3 · V1 broker-confirmed evidence window (REAL data — not simulation)');
+<p class="note">This block is a fully SYNTHETIC statement fixture (deterministic generator, RH-9 completion): it preserves the structural properties the research tooling needs and contains no real account economics. The original evidence is preserved offline by the operator.</p>
+</div>` : notIncluded.replace('SECTION', '3 · V1 evidence window (SYNTHETIC statement fixture — structure-preserving)');
 
   const nullBlock = nullCampaign ? `
 <h2>4 · Null-campaign calibration (framework validation, P3-1)</h2>
@@ -226,10 +226,10 @@ them as detections that failed to produce a new match.</p>` : notIncluded.replac
 <h2>1 · Constraint compliance and comparison semantics</h2>
 <div class="panel"><ul>
 <li>Champion side fidelity (<code>${campaign.comparisonSemantics ? esc(campaign.comparisonSemantics.championSide) : 'SIMPLIFIED_S1_MIRROR'}</code>): the paired campaign runs a RESEARCH MIRROR of S1 (9-term composite, B1 confidence, fixed stop/target geometry, fixed 0.2 lot) — NOT the complete deployed V1 Champion (M1 orchestration, six-pair routing, reliability gates, calibration layers, X1..X6 exits). All campaign deltas are mirror-relative.</li>
-<li>The only actual deployed-V1 performance datum is the broker-confirmed evidence window in section 3 (single day, descriptive only).</li>
+<li>The statement-evidence window in section 3 is a fully synthetic fixture (structure-preserving); it contains no deployed-V1 performance datum.</li>
 <li>V1 champion baseline frozen (policy mirror hash-pinned; exits are hard stop/target only).</li>
 <li>All engine identities carry execution authority <code>RESEARCH_SHADOW</code>; no order authority exists in the research stack.</li>
-<li>Execution costs calibrated to the broker evidence window (median implied friction ${evidence ? fmt(evidence.medianImpliedFrictionPipsPerLot, 3) : '—'} pips/lot); every cost is charged, never waived.</li>
+<li>Execution costs use a frozen research cost model (ECN-style spread/commission/slippage/swap assumptions); every cost is charged, never waived.</li>
 <li>Attribution ledger is append-only, duplicate-refusing; the dashboard is a read-only projection of it (R6).</li>
 </ul></div>
 
@@ -252,12 +252,12 @@ ${entryIntelligenceBlock}
 
 <h2>8 · Attribution ledger summary (single source of truth)</h2>
 <table><tr><th>Engine</th><th>Trades</th><th>Total net (USD)</th><th>Commission (USD)</th><th>Swap (USD)</th><th>Net per lot</th></tr>${ledgerTotals}</table>
-<p class="note">${ledgerRows.length} frozen rows; every dashboard figure above is derived from these rows and the campaign metric objects. Provenance: SYNTHETIC_CAMPAIGN for simulation rows; the broker evidence block is the only real-data section.</p>
+<p class="note">${ledgerRows.length} frozen rows; every dashboard figure above is derived from these rows and the campaign metric objects. Provenance: SYNTHETIC_CAMPAIGN for simulation rows; the evidence block is the synthetic statement fixture (RH-9).</p>
 
 <h2>9 · Evidential limits (binding)</h2>
 <div class="panel"><ul>
 <li>All engine comparisons run on deterministic synthetic markets; they validate the measurement machinery and paired policy deltas — nothing more.</li>
-<li>The only broker-confirmed performance datum is the V1 evidence window above; it is negative and is reported as-is.</li>
+<li>No real broker performance datum appears in this dashboard: the statement-evidence block is synthetic; all campaign rows are SYNTHETIC_CAMPAIGN provenance.</li>
 <li>No out-of-sample, walk-forward or broker-confirmed evaluation of the challenger exists yet; no profitability claim is made or implied.</li>
 <li>P5 (broker-connected DEMO) remains blocked on independent architecture review; nothing here provisions or connects a broker.</li>
 </ul></div>
