@@ -9,11 +9,11 @@ from pathlib import Path
 COMPONENTS = {
     "node": {"api.tar.gz", "web.tar.gz", "admin.tar.gz", "SOURCE_SHA",
              "STATUS", "BUILD_ABI", "TARGET_ABI_SMOKE"},
-    "ai": {"ai-runtime.tar", "SOURCE_SHA", "STATUS", "TARGET_ABI_SMOKE"},
+    "ai": {"ai-runtime.tar.gz", "SOURCE_SHA", "STATUS", "TARGET_ABI_SMOKE"},
 }
 STATUSES = {
     "node": "node-runtime-candidate-not-certified",
-    "ai": "offline-ai-runtime-candidate-no-models-no-production-certification",
+    "ai": "preinstalled-ai-runtime-candidate-no-models-no-production-certification",
 }
 
 
@@ -56,7 +56,7 @@ def verify_component(root, kind, sha):
     smoke = (root / "TARGET_ABI_SMOKE").read_text()
     if kind == "node" and "AlmaLinux 9 isolated Node runtime smoke PASS" not in smoke:
         raise ValueError("node: missing target smoke evidence")
-    if kind == "ai" and not all(x in smoke for x in ("Native imports PASS", "Offline AI health PASS")):
+    if kind == "ai" and not all(x in smoke for x in ("Native imports PASS", "Relocated preinstalled dependency inventory PASS", "Offline AI health PASS")):
         raise ValueError("ai: missing target smoke evidence")
     return {name: {"sha256": expected[name], "bytes": (root / name).stat().st_size}
             for name in sorted(expected)}
@@ -73,7 +73,7 @@ def bind(sha, node, ai):
         "status": "CANDIDATE_ONLY_NOT_DEPLOYABLE",
         "components": {"node": verify_component(node, "node", sha),
                        "ai": verify_component(ai, "ai", sha)},
-        "outstanding": ["artifact authenticity and approval", "preinstalled relocatable Python runtime",
+        "outstanding": ["artifact authenticity and approval", "target interpreter and OS-library compatibility",
                         "approved external models and configuration", "database compatibility",
                         "clean-host service integration", "verified release rollback"],
     }

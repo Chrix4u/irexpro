@@ -27,7 +27,7 @@ class BindingTests(unittest.TestCase):
                     value = binder.STATUSES[kind]
                 elif name == "TARGET_ABI_SMOKE":
                     value = ("AlmaLinux 9 isolated Node runtime smoke PASS" if kind == "node"
-                             else "Native imports PASS\nOffline AI health PASS")
+                             else "Native imports PASS\nRelocated preinstalled dependency inventory PASS\nOffline AI health PASS")
                 (path / name).write_text(value + "\n")
             self.manifest(path, kind)
 
@@ -48,7 +48,7 @@ class BindingTests(unittest.TestCase):
             binder.bind(self.sha, self.node, self.ai)
 
     def test_reject_tampered_payload(self):
-        (self.ai / "ai-runtime.tar").write_text("changed")
+        (self.ai / "ai-runtime.tar.gz").write_text("changed")
         with self.assertRaisesRegex(ValueError, "checksum mismatch"):
             binder.bind(self.sha, self.node, self.ai)
 
@@ -70,7 +70,7 @@ class BindingTests(unittest.TestCase):
             binder.bind(self.sha, self.node, self.ai)
 
     def test_reject_symlink(self):
-        p = self.ai / "ai-runtime.tar"
+        p = self.ai / "ai-runtime.tar.gz"
         p.unlink()
         p.symlink_to(self.node / "api.tar.gz")
         with self.assertRaisesRegex(ValueError, "regular file"):

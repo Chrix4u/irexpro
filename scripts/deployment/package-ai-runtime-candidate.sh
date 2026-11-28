@@ -11,7 +11,7 @@ test "$out" = "$RUNNER_TEMP/irexpro-ai-runtime"
 mkdir -m 700 "$out"
 scratch="$(mktemp -d "$RUNNER_TEMP/irexpro-ai.XXXXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
-mkdir "$scratch/candidate" "$scratch/image" "$scratch/install"
+mkdir "$scratch/candidate" "$scratch/image" "$scratch/install" "$scratch/relocated"
 # git archive confines payload to tracked runtime source and dependency contract.
 git archive "$sha" services/ai-engine/app services/ai-engine/requirements.lock services/ai-engine/pyproject.toml |
   tar -x --strip-components=2 -C "$scratch/candidate"
@@ -38,30 +38,87 @@ docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-
   -v "$scratch/candidate:/candidate:rw" "$image" \
   python3.11 -m pip download --require-hashes --only-binary=:all: \
     -r /candidate/requirements.lock --dest /candidate/wheels
-# Install and run from a separate environment without external network.
-# The app source and downloaded dependencies are mounted read-only.
+# Assemble preinstalled dependencies on the hosted runner. The verified
+# target needs only the matching Python interpreter and runtime OS libraries.
+# Keep the wheelhouse and pip/venv tooling outside the published payload.
+docker run --rm -i --network none --user "$(id -u):$(id -g)" \
+  --cap-drop ALL --security-opt no-new-privileges \
+  -e HOME=/tmp -e PIP_DISABLE_PIP_VERSION_CHECK=1 -e PIP_NO_CACHE_DIR=1 \
+  -v "$scratch/candidate:/candidate:ro" -v "$scratch/install:/install:rw" \
+  "$image" /bin/bash -se <<'INSTALL'
+set -Eeuo pipefail
+python3.11 -m venv /install/venv
+py=/install/venv/bin/python
+"$py" -m pip install --no-index --find-links=/candidate/wheels --require-hashes --only-binary=:all: --no-compile --target /install/deps -r /candidate/requirements.lock
+PYTHONPATH=/install/deps "$py" -m pip check
+INSTALL
+# Omit generated console scripts whose shebangs point into the build venv.
+# The target launches uvicorn via python -m, not an installed wrapper.
+mkdir "$scratch/install/payload"
+cp -a "$scratch/candidate/app" "$scratch/candidate/requirements.lock" "$scratch/candidate/pyproject.toml" "$scratch/install/payload/"
+mv "$scratch/install/deps" "$scratch/install/payload/deps"
+python3 - "$scratch/install/payload" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+for p in root.rglob("*"):
+    if p.is_symlink() or not (p.is_file() or p.is_dir()):
+        raise SystemExit(f"unexpected runtime file type: {p.relative_to(root)}")
+    if p.name.startswith(".env") or p.name in {".npmrc", ".git", ".venv"}:
+        raise SystemExit(f"unexpected runtime file: {p.relative_to(root)}")
+PY
+tar --exclude=deps/bin -C "$scratch/install/payload" -czf "$out/ai-runtime.tar.gz" app requirements.lock pyproject.toml deps
+# Test the actual published archive after relocation. No pip, wheelhouse,
+# build venv or source checkout is mounted in this verification container.
+tar --no-same-owner -xzf "$out/ai-runtime.tar.gz" -C "$scratch/relocated"
 {
   printf 'Base: %s\nImage: %s\n' "$base" "$image"
   docker run --rm -i --network none --user "$(id -u):$(id -g)" \
     --cap-drop ALL --security-opt no-new-privileges \
     -e HOME=/tmp -e PIP_DISABLE_PIP_VERSION_CHECK=1 -e PIP_NO_CACHE_DIR=1 \
     -e PYTHONDONTWRITEBYTECODE=1 -e AI_SIGNAL_MODE=paper -e AI_SCHEDULER_ENABLED=false \
-    -v "$scratch/candidate:/candidate:ro" -v "$scratch/install:/install:rw" \
+    -v "$scratch/relocated:/relocated:ro" \
     "$image" /bin/bash -se <<'VERIFY'
 set -Eeuo pipefail
 test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.34"
 test "$(uname -m)" = x86_64
 python3.11 --version
-python3.11 -m venv /install/venv
-py=/install/venv/bin/python
-"$py" -m pip install --no-index --find-links=/candidate/wheels --require-hashes --only-binary=:all: -r /candidate/requirements.lock
-"$py" -m pip check
-cd /candidate
-"$py" -c 'import numpy, pandas, pyarrow, sklearn, xgboost; print("Native imports PASS")'
-"$py" -m uvicorn app.main:app --host 127.0.0.1 --port 39053 >/tmp/ai-smoke.log 2>&1 &
+py="$(command -v python3.11)"
+cd /relocated
+unset PYTHONHOME
+export PYTHONPATH=/relocated/deps
+export PYTHONNOUSERSITE=1
+test ! -e deps/bin
+test ! -e wheels
+test ! -e /install
+# -S prevents host site-packages or .pth processing from satisfying imports.
+"$py" -S - <<'PY'
+import importlib.metadata as metadata
+import re
+import sys
+from pathlib import Path
+import numpy, pandas, pyarrow, sklearn, xgboost, uvicorn
+root = Path("/relocated/deps").resolve()
+for module in (numpy, pandas, pyarrow, sklearn, xgboost, uvicorn):
+    assert Path(module.__file__).resolve().is_relative_to(root), module.__name__
+expected = {}
+for line in Path("requirements.lock").read_text().splitlines():
+    match = re.match(r"^([A-Za-z0-9_.-]+)==([^ ;\\\\]+)", line)
+    if match:
+        expected[re.sub(r"[-_.]+", "-", match[1]).lower()] = match[2]
+actual = {
+    re.sub(r"[-_.]+", "-", d.metadata["Name"]).lower(): d.version
+    for d in metadata.distributions(path=[str(root)])
+}
+assert expected and actual == expected, "dependency inventory differs from lock"
+assert not any("site-packages" in p for p in sys.path), sys.path
+print("Native imports PASS")
+print("Relocated preinstalled dependency inventory PASS")
+PY
+"$py" -S -m uvicorn app.main:app --host 127.0.0.1 --port 39053 >/tmp/ai-smoke.log 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
-if ! "$py" - <<'PY'
+if ! "$py" -S - <<'PY'
 import json, time, urllib.request
 for _ in range(45):
     try:
@@ -84,12 +141,10 @@ fi
 VERIFY
 } > "$out/TARGET_ABI_SMOKE" 2>&1 || { cat "$out/TARGET_ABI_SMOKE" >&2; exit 1; }
 cat "$out/TARGET_ABI_SMOKE"
-# Avoid recompressing already-compressed wheel payloads.
-tar -C "$scratch/candidate" -cf "$out/ai-runtime.tar" app requirements.lock pyproject.toml wheels
 printf '%s\n' "$sha" > "$out/SOURCE_SHA"
-printf '%s\n' 'offline-ai-runtime-candidate-no-models-no-production-certification' > "$out/STATUS"
+printf '%s\n' 'preinstalled-ai-runtime-candidate-no-models-no-production-certification' > "$out/STATUS"
 (
   cd "$out"
-  sha256sum ai-runtime.tar SOURCE_SHA STATUS TARGET_ABI_SMOKE > SHA256SUMS
+  sha256sum ai-runtime.tar.gz SOURCE_SHA STATUS TARGET_ABI_SMOKE > SHA256SUMS
   sha256sum -c SHA256SUMS
 )
