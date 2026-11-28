@@ -109,7 +109,7 @@ jobs:
     name: Bind exact-revision runtime candidates (not deployable)
     needs: [build, ai-runtime]
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 25
     env:
       CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
     steps:
@@ -136,10 +136,19 @@ jobs:
           python3 scripts/deployment/bind-runtime-candidates.py \
             --sha "$CANDIDATE_SHA" --node "$RUNNER_TEMP/node-candidate" \
             --ai "$RUNNER_TEMP/ai-candidate" --output "$RUNNER_TEMP/runtime-manifest.json"
+      - name: Setup target Node interpreter for isolated schema rehearsal
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Rehearse compiled migration chain and backup restore from bound artifact
+        run: bash scripts/deployment/rehearse-packaged-schema.sh "$CANDIDATE_SHA" "$RUNNER_TEMP/node-candidate" "$RUNNER_TEMP/runtime-manifest.json" "$RUNNER_TEMP/packaged-schema-evidence.txt"
       - name: Retain combined candidate manifest
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: irexpro-combined-runtime-manifest-${{ env.CANDIDATE_SHA }}
-          path: ${{ runner.temp }}/runtime-manifest.json
+          path: |
+            ${{ runner.temp }}/runtime-manifest.json
+            ${{ runner.temp }}/packaged-schema-evidence.txt
           if-no-files-found: error
           retention-days: 3
