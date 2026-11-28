@@ -377,6 +377,53 @@ artifacts.
   private historical export (P4) and any broker provisioning (P5) remain
   outside this phase; V2 stays research-only with no LIVE authority.
 
+## RH — Real historical market intelligence phase (directive 2026-11-28)
+
+Milestone: independently reproducible performance on genuine unseen
+historical market data — not another synthetic-only campaign. Sources are
+legitimately free public market data (HistData.com Generic ASCII ticks;
+Dukascopy public datafeed was probed and answered 503); the operator's
+private broker-account records are NOT used (no specific authorization),
+never uploaded, and real account evidence stays offline.
+
+- [ ] **RH-1** Audit of the existing historical market-data infrastructure:
+  `collect_dukascopy.py`, `import_histdata_ticks.py`,
+  `m1_materialized_cache.py`, `multitimeframe_corpus.py`,
+  `dataset_builder.py` and their tests reused (not duplicated); audit
+  results recorded in the provenance doc.
+- [ ] **RH-2** Inventory of previously acquired market datasets: provenance,
+  completeness, chronological integrity, permitted research usage —
+  documented conclusion (none previously acquired in this environment;
+  broker statements are account evidence, not market data).
+- [ ] **RH-3** Acquisition of legitimate free tick history for all six
+  supported pairs, recorded with SHA-256 provenance and fetch log;
+  subscription-free sources only.
+- [ ] **RH-4** M1, M5, M15, H1, H4 research datasets built with strict
+  closed-candle and anti-lookahead controls (PI-1 contract semantics:
+  full-window buckets only, closedBarAt no-future-peek, gap accounting),
+  chronological integrity verified, no private data in-repo.
+- [ ] **RH-5** Chronological development/validation/untouched-test
+  partitions on the real data; the untouched test partition is sealed
+  from all tuning exactly like the PI held-out.
+- [ ] **RH-6** Candidate evaluation on the common prediction-opportunity
+  grid (trend continuation, reversal, regime classification,
+  expected-return) against simple statistical baselines; unsuccessful
+  model families from the v-series history are NOT repeated without a
+  documented new hypothesis (see the failure-analysis doc).
+- [ ] **RH-7** Realistic after-cost evaluation with real measured spreads:
+  after-cost expectancy, profit factor, drawdown, calibration, stability
+  across instruments and market regimes; honest reporting whatever the
+  sign.
+- [ ] **RH-8** Failure analysis: why previously developed iRexPro models
+  failed to generalize (v11..v39, v73..v75 history), documented with the
+  new hypotheses that gate any reuse.
+- [ ] **RH-9** Completion of the removal of original broker financial
+  values and statement provenance from public fixtures, parsers and
+  generated artifacts; real account evidence preserved securely offline.
+- [ ] **RH-10** Reproducibility maintained end-to-end: deterministic
+  scripts, automated tests, committed run artifacts with SHA-256,
+  frequent commits, backlog checkpoints.
+
 ## P4 — Historical replay (BLOCKED: data authorization)
 
 Blocked on the separately authorized anonymized per-trade exports
