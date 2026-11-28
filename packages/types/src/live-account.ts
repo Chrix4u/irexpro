@@ -287,7 +287,8 @@ export interface LivePositionRowView {
   pathDiagnostics?: {
     maxFavorablePnl: string;
     maxAdversePnl: string;
-    latestUnrealisedPnl: string;
+    /** Null when the latest observed P&L is unavailable. */
+    latestUnrealisedPnl: string | null;
     profitGiveback: string;
     observationCount: number;
     sameBarProtectionAmbiguityCount: number;

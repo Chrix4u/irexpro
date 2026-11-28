@@ -29,7 +29,9 @@ function fromExecutionPosition(
   const hasPathDiagnostics =
     typeof trade.maxFavorablePnl === 'string' &&
     typeof trade.maxAdversePnl === 'string' &&
-    typeof trade.profitGiveback === 'string';
+    typeof trade.profitGiveback === 'string' &&
+    typeof trade.pathObservationCount === 'number' &&
+    trade.pathObservationCount > 0;
 
   return {
     id: trade.id,
@@ -45,13 +47,13 @@ function fromExecutionPosition(
     currentPrice: trade.currentPrice ?? null,
     markSource: null,
     markObservedAt: trade.markObservedAt ?? null,
-    markIsStale: false,
+    markIsStale: trade.currentPrice != null || trade.unrealisedPnl != null,
     unrealisedPnl: trade.unrealisedPnl ?? null,
     pathDiagnostics: hasPathDiagnostics
       ? {
           maxFavorablePnl: trade.maxFavorablePnl!,
           maxAdversePnl: trade.maxAdversePnl!,
-          latestUnrealisedPnl: trade.unrealisedPnl ?? '0',
+          latestUnrealisedPnl: trade.accountCurrency ? (trade.unrealisedPnl ?? null) : null,
           profitGiveback: trade.profitGiveback!,
           observationCount: trade.pathObservationCount ?? 0,
           sameBarProtectionAmbiguityCount: 0,

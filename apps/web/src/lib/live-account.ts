@@ -389,7 +389,7 @@ function isLivePositionPathDiagnostics(value: unknown): boolean {
   return (
     isString(value.maxFavorablePnl) &&
     isString(value.maxAdversePnl) &&
-    isString(value.latestUnrealisedPnl) &&
+    isNullableString(value.latestUnrealisedPnl) &&
     isString(value.profitGiveback) &&
     isNonNegativeInteger(value.observationCount) &&
     isNonNegativeInteger(value.sameBarProtectionAmbiguityCount) &&

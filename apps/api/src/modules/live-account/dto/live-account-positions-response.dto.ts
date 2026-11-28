@@ -9,7 +9,7 @@ import { LiveAccountEnvironment, LivePositionStatus } from './live-account.enums
 export class LiveTradePathDiagnosticsDto {
   @ApiProperty() maxFavorablePnl: string;
   @ApiProperty() maxAdversePnl: string;
-  @ApiProperty() latestUnrealisedPnl: string;
+  @ApiProperty({ nullable: true, type: String }) latestUnrealisedPnl: string | null;
   @ApiProperty() profitGiveback: string;
   @ApiProperty({ minimum: 0 }) observationCount: number;
   @ApiProperty({ minimum: 0 }) sameBarProtectionAmbiguityCount: number;
@@ -187,15 +187,19 @@ export function toLivePositionRowView(
           peakObservedAt: toIsoString(providerPosition.pathDiagnostics.peakObservedAt),
           lastObservedAt: toIsoString(providerPosition.pathDiagnostics.lastObservedAt),
         }
-      : trade.maxFavorablePnl != null ||
-          trade.maxAdversePnl != null ||
-          trade.pathObservationCount != null
+      : trade.maxFavorablePnl != null &&
+          trade.maxAdversePnl != null &&
+          trade.profitGiveback != null &&
+          trade.pathObservationCount != null &&
+          trade.pathObservationCount > 0
         ? {
-            maxFavorablePnl: trade.maxFavorablePnl ?? '0',
-            maxAdversePnl: trade.maxAdversePnl ?? '0',
-            latestUnrealisedPnl: providerPosition?.unrealisedPnl ?? '0',
-            profitGiveback: trade.profitGiveback ?? '0',
-            observationCount: trade.pathObservationCount ?? 0,
+            maxFavorablePnl: trade.maxFavorablePnl,
+            maxAdversePnl: trade.maxAdversePnl,
+            latestUnrealisedPnl: trade.accountCurrency
+              ? (providerPosition?.unrealisedPnl ?? null)
+              : null,
+            profitGiveback: trade.profitGiveback,
+            observationCount: trade.pathObservationCount,
             sameBarProtectionAmbiguityCount: trade.sameBarProtectionAmbiguityCount ?? 0,
             lastSameBarProtectionAmbiguityAt: toIsoString(trade.lastSameBarProtectionAmbiguityAt),
             peakObservedAt: toIsoString(trade.pathPeakObservedAt),
