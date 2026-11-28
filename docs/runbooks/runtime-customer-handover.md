@@ -65,3 +65,15 @@ simply to accept a changed model or configuration. This check does not certify
 the model registry, configuration semantics, attestation, authorization,
 compatibility with the live database, or production service readiness. No
 production permission changes are implied by a failed check.
+
+## Previous-version package recovery rehearsal
+
+The unified candidate's branch-scoped hosted rehearsal uses a pinned prior
+successful run and exact SHA, compares every compiled migration module, boots
+both four-service runtime layouts against the same synthetic restored database,
+injects a disposable frontend failure, restores the previous runtime pointer,
+and verifies all four services and the synthetic data probe. This is stronger
+than a pointer-only fixture, but it is not certification of a production
+PM2 cutover or rollback. The baseline is retained only for its artifact
+retention window; never silently select an unverified replacement. Main
+attestation does not depend on that temporary PR artifact.

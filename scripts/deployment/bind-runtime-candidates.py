@@ -130,6 +130,13 @@ def verify_bound(sha, node, ai, manifest, evidence):
     }
     if any(fields.get(key) != value for key, value in required.items()):
         raise ValueError("rehearsal evidence mismatch")
+    prior_keys = {"prior_source_sha", "prior_runtime_rollback", "prior_compiled_migrations_identical"}
+    if prior_keys.intersection(fields):
+        previous = fields.get("prior_source_sha", "")
+        if (not re.fullmatch(r"[0-9a-f]{40}", previous) or previous == sha
+                or fields.get("prior_runtime_rollback") != "PASS"
+                or fields.get("prior_compiled_migrations_identical") != "PASS"):
+            raise ValueError("invalid prior-runtime rollback evidence")
     if not re.fullmatch(r"[0-9a-f]{64}", fields.get("backup_sha256", "")):
         raise ValueError("invalid rehearsal backup digest")
     migrations = re.fullmatch(r"([1-9][0-9]*):[0-9a-f]{64}", fields.get("PACKAGED_MIGRATIONS", ""))

@@ -149,6 +149,7 @@ AUTH_VERIFICATION_PEPPER="$(openssl rand -hex 32)"
 BROKER_ENCRYPTION_KEY="$(openssl rand -hex 16)"
 NESTJS_INTERNAL_API_KEY="$(openssl rand -hex 32)"
 export JWT_SECRET COOKIE_SECRET MFA_ENCRYPTION_KEY AUTH_VERIFICATION_PEPPER BROKER_ENCRYPTION_KEY NESTJS_INTERNAL_API_KEY
+start_core() {
 api="$(docker run -d --network "$network" --cap-drop ALL \
   --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
@@ -224,6 +225,15 @@ start_frontend() {
 }
 web="$(start_frontend web 39051)"
 admin="$(start_frontend admin 39052)"
+}
+stop_core() {
+  # Only IDs created by this disposable rehearsal, never host processes.
+  for service in "$admin" "$web" "$ai" "$api"; do
+    test -n "$service"
+    docker rm -f -v "$service" >/dev/null
+  done
+  admin=''; web=''; ai=''; api=''
+}
 verify_core_services() {
 if ! docker exec -i "$api" node - <<'NODE'
 const assert = require('node:assert/strict');
@@ -267,6 +277,7 @@ for service in "$api" "$ai" "$web" "$admin"; do
   test "$(docker inspect --format '{{.State.Running}}' "$service")" = true
 done
 }
+start_core
 verify_core_services
 # Rehearse process recovery only inside the disposable hosted network. No
 # production supervisor or API restart is implied by this check.
@@ -274,8 +285,76 @@ for service in "$ai" "$web" "$admin"; do
   docker restart -t 15 "$service" >/dev/null
   verify_core_services
 done
+# Rehearse an actual previous package against the same restored synthetic
+# database. The pinned PR baseline is deliberately not a production release.
+prior_sha="${PRIOR_SHA:-}"
+if [[ -n "$prior_sha" ]]; then
+  [[ "$prior_sha" =~ ^[0-9a-f]{40}$ && "$prior_sha" != "$sha" ]]
+  candidate_release="$release"
+  prior_release="$scratch/$prior_sha"
+  python3 scripts/deployment/stage-runtime-candidate.py \
+    --sha "$prior_sha" --node "$RUNNER_TEMP/prior-node" --ai "$RUNNER_TEMP/prior-ai" \
+    --manifest "$RUNNER_TEMP/prior-manifest/runtime-manifest.json" --release "$prior_release"
+  # Require identical compiled migration bytes, not merely identical names.
+  python3 - "$candidate_release" "$prior_release" <<'PY'
+import hashlib, sys
+from pathlib import Path
+def migrations(root):
+    directory = Path(root) / "api/dist/database/migrations"
+    records = {str(p.relative_to(directory)): hashlib.sha256(p.read_bytes()).hexdigest()
+               for p in directory.rglob("*.js") if p.is_file()}
+    if len(records) < 20:
+        raise SystemExit("incomplete rollback migration inventory")
+    return records
+if migrations(sys.argv[1]) != migrations(sys.argv[2]):
+    raise SystemExit("rollback migration contents differ")
+print("Previous and candidate compiled migrations identical")
+PY
+  for service in api web admin ai; do
+    python3 scripts/deployment/candidate-service-contract.py \
+      --release "$prior_release" --sha "$prior_sha" --service "$service" > "$scratch/prior-$service.argv"
+    cmp "$scratch/$service.argv" "$scratch/prior-$service.argv"
+  done
+  # Prove the previous compiled DataSource accepts the restored schema.
+  release="$prior_release"
+  run_migrations irexpro_candidate_restore verify | tee "$scratch/prior-verify.log"
+  test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/prior-verify.log")" = "$source_state"
+  stop_core
+  ln -s "$prior_sha" "$scratch/current"
+  test "$(realpath "$scratch/current")" = "$prior_release"
+  start_core
+  verify_core_services
+  stop_core
+  # Atomic pointer change in the disposable fixture, then launch the candidate.
+  ln -s "$sha" "$scratch/.next-runtime"
+  mv -T "$scratch/.next-runtime" "$scratch/current"
+  release="$(realpath "$scratch/current")"
+  test "$release" = "$candidate_release"
+  start_core
+  verify_core_services
+  # Deliberately fail one frontend in this isolated fixture to exercise rollback.
+  docker stop --time 15 "$web" >/dev/null
+  test "$(docker inspect --format '{{.State.Running}}' "$web")" = false
+  docker exec "$api" node -e 'fetch("http://127.0.0.1:39051/login",{signal:AbortSignal.timeout(2000)}).then(r=>{if(r.status===200)process.exitCode=1;}).catch(()=>{})'
+  test "$(realpath "$scratch/current")" = "$candidate_release"
+  stop_core
+  ln -s "$prior_sha" "$scratch/.next-runtime"
+  mv -T "$scratch/.next-runtime" "$scratch/current"
+  release="$(realpath "$scratch/current")"
+  test "$release" = "$prior_release"
+  start_core
+  verify_core_services
+  run_migrations irexpro_candidate_restore verify | tee "$scratch/prior-restored.log"
+  test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/prior-restored.log")" = "$source_state"
+  test "$(docker exec "$db" psql -At -v ON_ERROR_STOP=1 -U postgres -d irexpro_candidate_restore -c 'SELECT count(*) || chr(58) || sum(amount) FROM public.ci_runtime_restore_probe')" = '2:500'
+  echo 'Previous packaged revision restored and all four services healthy; synthetic data preserved'
+fi
 {
   printf 'source_sha=%s\n' "$sha"
+  if [[ -n "$prior_sha" ]]; then
+    printf 'prior_source_sha=%s\n' "$prior_sha"
+    printf '%s\n' 'prior_runtime_rollback=PASS' 'prior_compiled_migrations_identical=PASS'
+  fi
   printf '%s\n' 'launch_contract=PASS' 'auxiliary_core_restart_rehearsal=PASS' 'observation_runtime_static_closure=PASS'
   printf '%s\n' 'clean_candidate_layout=PASS' 'concurrent_core_services=PASS' 'ai_paper_scheduler_disabled=PASS' 'web_login=PASS' 'admin_route=PASS'
   printf 'redis_image_digest=%s\n' "$redis_digest"

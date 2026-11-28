@@ -140,6 +140,19 @@ class BindingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "rehearsal evidence mismatch"):
             binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
 
+    def test_prior_rollback_evidence_requires_distinct_revision_and_both_checks(self):
+        manifest, evidence = self.write_bound()
+        original = evidence.read_text()
+        valid = "prior_source_sha=" + "b" * 40 + "\nprior_runtime_rollback=PASS\nprior_compiled_migrations_identical=PASS\n"
+        evidence.write_text(original + valid)
+        binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
+        for invalid in (valid.replace("b" * 40, self.sha),
+                        valid.replace("prior_runtime_rollback=PASS", "prior_runtime_rollback=FAIL"),
+                        valid.replace("prior_compiled_migrations_identical=PASS\n", "")):
+            evidence.write_text(original + invalid)
+            with self.assertRaisesRegex(ValueError, "invalid prior-runtime rollback evidence"):
+                binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
+
     def test_refuse_duplicate_manifest_key(self):
         manifest, evidence = self.write_bound()
         manifest.write_text(manifest.read_text().replace('"sourceSha":', '"sourceSha": "bad", "sourceSha":'))
