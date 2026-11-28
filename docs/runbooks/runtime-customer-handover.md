@@ -50,3 +50,18 @@ models, supervision, live execution and production service-control commands.
 A production deployment must verify trusted-main attestation and separately
 approved configuration/model compatibility, enforce the shared lock and
 quiescence, and preserve approved observation-worker placement and rollback.
+
+## Private compatibility preflight
+
+Use the read-only `scripts/deployment/private-runtime-preflight.py` under the
+intended service identity with a canonical, service-owned, mode-0700 private
+directory. An independently approved inventory (schema 1, exact sourceSha,
+configuration mapping with api and ai, and nonempty models list) identifies
+each private regular file by its relative file and SHA-256 digest. All inventory
+files must be owner-only, nonempty, distinct and free of symlink traversal.
+The check emits only counts, source revision and LOCAL_INTEGRITY_ONLY_NOT_DEPLOYABLE.
+Keep the inventory and assets off GitHub; never generate a new approved digest
+simply to accept a changed model or configuration. This check does not certify
+the model registry, configuration semantics, attestation, authorization,
+compatibility with the live database, or production service readiness. No
+production permission changes are implied by a failed check.
