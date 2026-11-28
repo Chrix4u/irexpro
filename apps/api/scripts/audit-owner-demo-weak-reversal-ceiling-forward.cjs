@@ -235,12 +235,12 @@ function analyze(rows,asOf=new Date()){
 }
 async function run(){
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
- const env='/home/lightworld/webapps/irexpro-staging/apps/api/.env';
- require('/home/lightworld/webapps/irexpro-staging/apps/api/node_modules/dotenv').config({path:env,quiet:true});
+ const env=path.resolve(__dirname,'../.env');
+ require('dotenv').config({path:env,quiet:true});
  const owner=process.env.VPS_FOREX_SCANNER_USER_ID,
   conn=process.env.IREXPRO_OWNER_PEPPERSTONE_DEMO_NOON_TRIAL_BROKER_CONNECTION_ID;
  if(!uuid.test(owner||'')||!uuid.test(conn||''))throw Error('INVALID_EXACT_OWNER_DEMO_SCOPE');
- const {Client}=require('/home/lightworld/webapps/irexpro-staging/apps/api/node_modules/pg');
+ const {Client}=require('pg');
  const db=new Client({host:process.env.DB_HOST||'localhost',
   port:Number(process.env.DB_PORT||5432),database:process.env.DB_NAME,
   user:process.env.DB_USER,password:process.env.DB_PASSWORD,

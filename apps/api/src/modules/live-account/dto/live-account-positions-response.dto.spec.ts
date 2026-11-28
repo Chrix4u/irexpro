@@ -46,8 +46,42 @@ it('projects persisted cTrader path telemetry when the provider position has no 
     swap: '0',
   };
 
+  const missingMark = toLivePositionRowView(trade, 'Spotware', LiveAccountEnvironment.DEMO);
+  expect(missingMark.unrealisedPnl).toBeNull();
+  expect(missingMark.pathDiagnostics).toBeNull();
+  expect(missingMark.pathDiagnosticsV2).toEqual(
+    expect.objectContaining({
+      maxFavorablePnl: '10.00000000',
+      latestUnrealisedPnl: null,
+      observationCount: 6,
+    }),
+  );
+
+  // The old browser validator accepts null or a string-valued latest P&L.
+  // Never send a null latest value inside the legacy field.
+  for (const row of [missingMark]) {
+    const wire = JSON.parse(JSON.stringify(row));
+    expect(
+      wire.pathDiagnostics === null || typeof wire.pathDiagnostics.latestUnrealisedPnl === 'string',
+    ).toBe(true);
+    expect(wire.pathDiagnosticsV2.latestUnrealisedPnl).toBeNull();
+  }
+
+  for (const unmeasured of [
+    { ...trade, pathObservationCount: 0 },
+    { ...trade, pathObservationCount: null },
+    { ...trade, maxAdversePnl: null },
+    { ...trade, profitGiveback: null },
+  ]) {
+    expect(
+      toLivePositionRowView(unmeasured as Trade, 'Spotware', LiveAccountEnvironment.DEMO, provider)
+        .pathDiagnostics,
+    ).toBeNull();
+  }
+
   const view = toLivePositionRowView(trade, 'Spotware', LiveAccountEnvironment.DEMO, provider);
 
+  expect(view.pathDiagnosticsV2).toBeUndefined();
   expect(view.pathDiagnostics).toEqual(
     expect.objectContaining({
       maxFavorablePnl: '10.00000000',

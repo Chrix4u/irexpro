@@ -6,10 +6,9 @@ import {
 } from '../../broker/interfaces/broker-adapter.interface';
 import { LiveAccountEnvironment, LivePositionStatus } from './live-account.enums';
 
-export class LiveTradePathDiagnosticsDto {
+class LiveTradePathDiagnosticsBaseDto {
   @ApiProperty() maxFavorablePnl: string;
   @ApiProperty() maxAdversePnl: string;
-  @ApiProperty() latestUnrealisedPnl: string;
   @ApiProperty() profitGiveback: string;
   @ApiProperty({ minimum: 0 }) observationCount: number;
   @ApiProperty({ minimum: 0 }) sameBarProtectionAmbiguityCount: number;
@@ -19,6 +18,16 @@ export class LiveTradePathDiagnosticsDto {
   peakObservedAt: string | null;
   @ApiPropertyOptional({ nullable: true, type: String, format: 'date-time' })
   lastObservedAt: string | null;
+}
+
+/** Legacy wire contract: cached clients require a string here. */
+export class LiveTradePathDiagnosticsDto extends LiveTradePathDiagnosticsBaseDto {
+  @ApiProperty() latestUnrealisedPnl: string;
+}
+
+/** Additive telemetry contract when there is no latest P&L observation. */
+export class LivePartialTradePathDiagnosticsDto extends LiveTradePathDiagnosticsBaseDto {
+  @ApiProperty({ nullable: true, type: String }) latestUnrealisedPnl: string | null;
 }
 
 /**
@@ -95,6 +104,13 @@ export class LivePositionRowViewDto {
   pathDiagnostics: LiveTradePathDiagnosticsDto | null;
 
   @ApiPropertyOptional({
+    type: LivePartialTradePathDiagnosticsDto,
+    description:
+      'Additive partial path telemetry when the latest P&L is unknown; legacy pathDiagnostics is null.',
+  })
+  pathDiagnosticsV2?: LivePartialTradePathDiagnosticsDto;
+
+  @ApiPropertyOptional({
     nullable: true,
     description: 'Provider-reported commission in account currency.',
   })
@@ -156,6 +172,40 @@ export function toLivePositionRowView(
   environment: LiveAccountEnvironment,
   providerPosition: BrokerPositionDisplay | null = null,
 ): LivePositionRowViewDto {
+  const diagnostics: LivePartialTradePathDiagnosticsDto | null = providerPosition?.pathDiagnostics
+    ? {
+        maxFavorablePnl: providerPosition.pathDiagnostics.maxFavorablePnl,
+        maxAdversePnl: providerPosition.pathDiagnostics.maxAdversePnl,
+        latestUnrealisedPnl: providerPosition.pathDiagnostics.latestUnrealisedPnl,
+        profitGiveback: providerPosition.pathDiagnostics.profitGiveback,
+        observationCount: providerPosition.pathDiagnostics.observationCount,
+        sameBarProtectionAmbiguityCount:
+          providerPosition.pathDiagnostics.sameBarProtectionAmbiguityCount,
+        lastSameBarProtectionAmbiguityAt: toIsoString(
+          providerPosition.pathDiagnostics.lastSameBarProtectionAmbiguityAt,
+        ),
+        peakObservedAt: toIsoString(providerPosition.pathDiagnostics.peakObservedAt),
+        lastObservedAt: toIsoString(providerPosition.pathDiagnostics.lastObservedAt),
+      }
+    : trade.maxFavorablePnl != null &&
+        trade.maxAdversePnl != null &&
+        trade.profitGiveback != null &&
+        trade.pathObservationCount != null &&
+        trade.pathObservationCount > 0
+      ? {
+          maxFavorablePnl: trade.maxFavorablePnl,
+          maxAdversePnl: trade.maxAdversePnl,
+          latestUnrealisedPnl: trade.accountCurrency
+            ? (providerPosition?.unrealisedPnl ?? null)
+            : null,
+          profitGiveback: trade.profitGiveback,
+          observationCount: trade.pathObservationCount,
+          sameBarProtectionAmbiguityCount: trade.sameBarProtectionAmbiguityCount ?? 0,
+          lastSameBarProtectionAmbiguityAt: toIsoString(trade.lastSameBarProtectionAmbiguityAt),
+          peakObservedAt: toIsoString(trade.pathPeakObservedAt),
+          lastObservedAt: toIsoString(trade.pathLastObservedAt),
+        }
+      : null;
   return {
     id: trade.id,
     brokerConnectionId: trade.brokerConnectionId,
@@ -172,36 +222,13 @@ export function toLivePositionRowView(
     markObservedAt: toIsoString(providerPosition?.markObservedAt ?? null),
     markIsStale: providerPosition?.markIsStale ?? false,
     unrealisedPnl: trade.accountCurrency ? (providerPosition?.unrealisedPnl ?? null) : null,
-    pathDiagnostics: providerPosition?.pathDiagnostics
-      ? {
-          maxFavorablePnl: providerPosition.pathDiagnostics.maxFavorablePnl,
-          maxAdversePnl: providerPosition.pathDiagnostics.maxAdversePnl,
-          latestUnrealisedPnl: providerPosition.pathDiagnostics.latestUnrealisedPnl,
-          profitGiveback: providerPosition.pathDiagnostics.profitGiveback,
-          observationCount: providerPosition.pathDiagnostics.observationCount,
-          sameBarProtectionAmbiguityCount:
-            providerPosition.pathDiagnostics.sameBarProtectionAmbiguityCount,
-          lastSameBarProtectionAmbiguityAt: toIsoString(
-            providerPosition.pathDiagnostics.lastSameBarProtectionAmbiguityAt,
-          ),
-          peakObservedAt: toIsoString(providerPosition.pathDiagnostics.peakObservedAt),
-          lastObservedAt: toIsoString(providerPosition.pathDiagnostics.lastObservedAt),
-        }
-      : trade.maxFavorablePnl != null ||
-          trade.maxAdversePnl != null ||
-          trade.pathObservationCount != null
-        ? {
-            maxFavorablePnl: trade.maxFavorablePnl ?? '0',
-            maxAdversePnl: trade.maxAdversePnl ?? '0',
-            latestUnrealisedPnl: providerPosition?.unrealisedPnl ?? '0',
-            profitGiveback: trade.profitGiveback ?? '0',
-            observationCount: trade.pathObservationCount ?? 0,
-            sameBarProtectionAmbiguityCount: trade.sameBarProtectionAmbiguityCount ?? 0,
-            lastSameBarProtectionAmbiguityAt: toIsoString(trade.lastSameBarProtectionAmbiguityAt),
-            peakObservedAt: toIsoString(trade.pathPeakObservedAt),
-            lastObservedAt: toIsoString(trade.pathLastObservedAt),
-          }
+    pathDiagnostics:
+      diagnostics && diagnostics.latestUnrealisedPnl !== null
+        ? { ...diagnostics, latestUnrealisedPnl: diagnostics.latestUnrealisedPnl }
         : null,
+    ...(diagnostics && diagnostics.latestUnrealisedPnl === null
+      ? { pathDiagnosticsV2: diagnostics }
+      : {}),
     commission: trade.accountCurrency
       ? (providerPosition?.commission ?? trade.commission ?? null)
       : null,

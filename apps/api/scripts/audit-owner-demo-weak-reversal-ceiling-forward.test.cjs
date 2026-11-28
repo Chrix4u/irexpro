@@ -147,3 +147,11 @@ test('sampled gross peak below actual final commissions cannot be called protect
  assert.equal(g.lossesWithSampledPeakAtOrBelowFinalBrokerCosts,2);
  assert.equal(g.sampledPeakNotExecutableBrokerExit,true);
 });
+
+test('scorecard resolves its API configuration and dependencies without a fixed checkout path',()=>{
+ const source=require('node:fs').readFileSync(require.resolve('./audit-owner-demo-weak-reversal-ceiling-forward.cjs'),'utf8');
+ assert.doesNotMatch(source,/\/home\/lightworld\/webapps\/irexpro-staging\//);
+ assert.match(source,/path\.resolve\(__dirname,'\.\.\/\.env'\)/);
+ assert.match(source,/require\('dotenv'\)/);
+ assert.match(source,/require\('pg'\)/);
+});
