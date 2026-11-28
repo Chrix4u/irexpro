@@ -62,6 +62,7 @@ const WORKFLOW_RULES = [
       'package.json',
       '.github/workflows/backup-restore-rehearsal.yml',
       'docs/runbooks/sprint-48-operational-security-readiness.md',
+      'docs/runbooks/runtime-customer-handover.md',
     ],
   },
   {
@@ -275,6 +276,11 @@ export function runSelfTests() {
     ]),
     ['Release Security', 'Backup Restore Rehearsal'],
     'restore runbook change',
+  );
+  assertEqual(
+    requiredWorkflowNames(['docs/runbooks/runtime-customer-handover.md']),
+    ['Release Security', 'Backup Restore Rehearsal'],
+    'customer handover restore rehearsal',
   );
 
   const rateLimited = new GitHubApiError({

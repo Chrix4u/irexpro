@@ -1,0 +1,39 @@
+# iRexPro customer runtime handover — acceptance checklist
+
+Status: engineering checklist, not a certified release or customer installer.
+
+## Distribution scope
+
+One versioned release, one canonical application runtime path per installation, and at most one independently verified compatible rollback. Keep persistent configuration, model assets, data and backups distinct from replaceable application files. Do not deliver historical worktrees, research folders, source caches, build tools, credentials or customer records.
+
+| Component | Required evidence |
+| --- | --- |
+| API, web, admin | Exact source SHA; hosted build, tests, ABI smoke and artifact digest |
+| AI engine | Locked dependencies; offline/native smoke; installed relocatable runtime and compatible interpreter |
+| Models | Approved model identity, version, digest, provenance and compatibility; no unauthorized model promotion |
+| Database | Supported schema version, migration compatibility, isolated restore rehearsal and recovery plan |
+| Mobile | Independently verified Android/iOS release where supported; signed distribution and platform-specific acceptance |
+| Windows integration | Separate optional connector, documented supported broker/platform boundaries, signed installer where applicable |
+
+The Node and AI candidates are not a deployable product yet. A wheelhouse that passes offline installation is not the same as a preinstalled runtime. A checksum manifest alone is not release approval or authenticity proof.
+
+## Handover gates
+
+- [ ] Exact candidate source and required CI/review approved; version and artifact manifest pinned.
+- [ ] Clean-host installation with no compilation or dependency resolution on customer VPS.
+- [ ] Private configuration provisioned separately; authorization, encryption and operator access tested without exposing secrets.
+- [ ] Approved model registry and asset hashes verified without changing trading authority.
+- [ ] Database restore, migration and compatible rollback tested in a disposable environment.
+- [ ] Deployment guard verifies no active sessions, positions or recent uncertain orders; maintenance lock and operator approval enforced.
+- [ ] Runtime identity, web/API/AI health, authorization and responsive UI verified.
+- [ ] Controlled DEMO lifecycle acceptance: open, observe, close and reconcile using native broker evidence; distinguish unavailable metrics from zero.
+- [ ] Backup retention, restore instructions, incident response, support contacts and customer-specific configuration guide delivered privately.
+- [ ] Versioned release and rollback retained; old source copies removed only after verified preservation and authorized cleanup.
+
+## Rollback contract
+
+A failed health check must not silently enable trading, discard data, retry uncertain broker orders or roll back schema without compatibility evidence. Preserve the previous approved runtime and its digest; require compatible database/model state and guarded quiescence. Verify the restored revision and health before allowing any subsequent session. A simulated rollback is not proof of customer-host recovery.
+
+## Evidence boundaries
+
+Do not put customer data, credentials, account identifiers, real statements or raw operational logs into public artifacts. Use synthetic tests and aggregate verification evidence. The existing Champion remains unchanged; Challenger research is not a supported trading release.
