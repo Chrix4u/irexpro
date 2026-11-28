@@ -46,6 +46,28 @@ it('projects persisted cTrader path telemetry when the provider position has no 
     swap: '0',
   };
 
+  const missingMark = toLivePositionRowView(trade, 'Spotware', LiveAccountEnvironment.DEMO);
+  expect(missingMark.unrealisedPnl).toBeNull();
+  expect(missingMark.pathDiagnostics).toEqual(
+    expect.objectContaining({
+      maxFavorablePnl: '10.00000000',
+      latestUnrealisedPnl: null,
+      observationCount: 6,
+    }),
+  );
+
+  for (const unmeasured of [
+    { ...trade, pathObservationCount: 0 },
+    { ...trade, pathObservationCount: null },
+    { ...trade, maxAdversePnl: null },
+    { ...trade, profitGiveback: null },
+  ]) {
+    expect(
+      toLivePositionRowView(unmeasured as Trade, 'Spotware', LiveAccountEnvironment.DEMO, provider)
+        .pathDiagnostics,
+    ).toBeNull();
+  }
+
   const view = toLivePositionRowView(trade, 'Spotware', LiveAccountEnvironment.DEMO, provider);
 
   expect(view.pathDiagnostics).toEqual(
