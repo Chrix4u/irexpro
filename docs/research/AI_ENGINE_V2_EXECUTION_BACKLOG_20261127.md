@@ -424,7 +424,7 @@ never uploaded, and real account evidence stays offline.
   family).
 - [x] **RH-7** Realistic after-cost evaluation with real measured spreads:
   delivered → full-scale campaign
-  `runs/v2-rh-campaign-20261128/rh-results.json` (SHA-256 `ee9301fe…`,
+  `runs/v2-rh-campaign-20261128/rh-results.json` (file SHA-256 `f2f4dfcf…`,
   deterministic rerun verified byte-identical). Honest results: direction
   AUC on untouched test — logistic 0.5182 (z 2.50; family-wise candidate),
   others ≤0.51; vol-expansion AUC ≈ 0.60 (robust, non-directional);

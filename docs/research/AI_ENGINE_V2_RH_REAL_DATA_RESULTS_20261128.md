@@ -2,8 +2,9 @@
 
 Phase: **Real historical market intelligence** (directive 2026-11-28).
 Campaign artifact: `runs/v2-rh-campaign-20261128/rh-results.json`
-(SHA-256 `ee9301fec64cc8071aaba45bc9f29c53097db3ca1964eab22d71b3a12b064e19`,
-154,828 bytes; deterministic — a rerun over the same offline data produced a
+(file SHA-256 `f2f4dfcf7c612696042e7f50fe6c01c4c52f039ca3e33112a7f4a08504545bf3`,
+154,829 bytes; the runner's content hash excluding the trailing newline is
+`ee9301fe…`; deterministic — a rerun over the same offline data produced a
 byte-identical file).
 Branch: `research/ai-engine-v2-champion-challenger-20261127`.
 Authority: research-only (`executionAuthority: NONE`); V1 Champion untouched.
