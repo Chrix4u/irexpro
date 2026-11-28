@@ -49,6 +49,9 @@ release="$scratch/$sha"
 python3 scripts/deployment/stage-runtime-candidate.py \
   --sha "$sha" --node "$artifact" --ai "$RUNNER_TEMP/ai-candidate" \
   --manifest "$manifest" --release "$release"
+# Verify observation-only code in the actual extracted runtime, without
+# invoking any worker main function or reading private files.
+node scripts/deployment/bundle-observation-runtime.cjs verify "$release/api" "$sha"
 # Validate the generated plan and consume its exact allowlisted argv tokens.
 for service in api web admin ai; do
   python3 scripts/deployment/candidate-service-contract.py \
@@ -273,7 +276,7 @@ for service in "$ai" "$web" "$admin"; do
 done
 {
   printf 'source_sha=%s\n' "$sha"
-  printf '%s\n' 'launch_contract=PASS' 'auxiliary_core_restart_rehearsal=PASS'
+  printf '%s\n' 'launch_contract=PASS' 'auxiliary_core_restart_rehearsal=PASS' 'observation_runtime_static_closure=PASS'
   printf '%s\n' 'clean_candidate_layout=PASS' 'concurrent_core_services=PASS' 'ai_paper_scheduler_disabled=PASS' 'web_login=PASS' 'admin_route=PASS'
   printf 'redis_image_digest=%s\n' "$redis_digest"
   printf '%s\n' 'packaged_api_startup=PASS' 'api_dependency_readiness=PASS' 'protected_route_unauthenticated=401'

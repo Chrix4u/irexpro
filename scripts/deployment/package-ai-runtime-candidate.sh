@@ -13,7 +13,10 @@ scratch="$(mktemp -d "$RUNNER_TEMP/irexpro-ai.XXXXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir "$scratch/candidate" "$scratch/image" "$scratch/install" "$scratch/relocated"
 # git archive confines payload to tracked runtime source and dependency contract.
-git archive "$sha" services/ai-engine/app services/ai-engine/requirements.lock services/ai-engine/pyproject.toml |
+git archive "$sha" services/ai-engine/app services/ai-engine/requirements.lock services/ai-engine/pyproject.toml \
+  services/ai-engine/scripts/research_forming_candle_forward_score.py \
+  services/ai-engine/scripts/research_forming_candle_learning.py \
+  services/ai-engine/scripts/research_candle_formation_expert.py |
   tar -x --strip-components=2 -C "$scratch/candidate"
 mkdir "$scratch/candidate/wheels"
 python3 - "$scratch/candidate" <<'PY'
@@ -55,7 +58,7 @@ INSTALL
 # Omit generated console scripts whose shebangs point into the build venv.
 # The target launches uvicorn via python -m, not an installed wrapper.
 mkdir "$scratch/install/payload"
-cp -a "$scratch/candidate/app" "$scratch/candidate/requirements.lock" "$scratch/candidate/pyproject.toml" "$scratch/install/payload/"
+cp -a "$scratch/candidate/app" "$scratch/candidate/scripts" "$scratch/candidate/requirements.lock" "$scratch/candidate/pyproject.toml" "$scratch/install/payload/"
 mv "$scratch/install/deps" "$scratch/install/payload/deps"
 python3 - "$scratch/install/payload" <<'PY'
 from pathlib import Path
@@ -67,7 +70,7 @@ for p in root.rglob("*"):
     if p.name.startswith(".env") or p.name in {".npmrc", ".git", ".venv"}:
         raise SystemExit(f"unexpected runtime file: {p.relative_to(root)}")
 PY
-tar --exclude=deps/bin -C "$scratch/install/payload" -czf "$out/ai-runtime.tar.gz" app requirements.lock pyproject.toml deps
+tar --exclude=deps/bin -C "$scratch/install/payload" -czf "$out/ai-runtime.tar.gz" app scripts requirements.lock pyproject.toml deps
 # Test the actual published archive after relocation. No pip, wheelhouse,
 # build venv or source checkout is mounted in this verification container.
 tar --no-same-owner -xzf "$out/ai-runtime.tar.gz" -C "$scratch/relocated"
@@ -115,6 +118,10 @@ assert not any("site-packages" in p for p in sys.path), sys.path
 print("Native imports PASS")
 print("Relocated preinstalled dependency inventory PASS")
 PY
+# Import the scorer and validate its CLI in the installed runtime only.
+# No model loading, database reads or worker execution.
+"$py" -S -m scripts.research_forming_candle_forward_score --help >/dev/null
+echo 'Offline research scorer import PASS'
 "$py" -S -m uvicorn app.main:app --host 127.0.0.1 --port 39053 >/tmp/ai-smoke.log 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT

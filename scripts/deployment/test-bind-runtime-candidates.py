@@ -93,6 +93,7 @@ class BindingTests(unittest.TestCase):
             "clean_candidate_layout=PASS",
             "launch_contract=PASS",
             "auxiliary_core_restart_rehearsal=PASS",
+            "observation_runtime_static_closure=PASS",
             "concurrent_core_services=PASS",
             "ai_paper_scheduler_disabled=PASS",
             "web_login=PASS",

@@ -26,6 +26,7 @@ cp -a "$scratch/pruned/package.json" "$scratch/pruned/node_modules" "$scratch/ap
 cp -a apps/api/dist "$scratch/api/dist"
 test -f "$scratch/api/dist/main.js"
 test -f "$scratch/api/dist/database/data-source.js"
+node scripts/deployment/bundle-observation-runtime.cjs assemble "$scratch/api" "$sha"
 
 # Legacy pnpm deploy may hoist a self-reference to the original workspace
 # package. Retarget only that exact, verified API alias to the assembled API
@@ -103,6 +104,9 @@ for component in ("api", "web", "admin"):
             if p.name in {".git", ".env", ".npmrc", ".venv"} or p.name.startswith(".env."):
                 raise SystemExit(f"unexpected configuration file: {p.relative_to(root)}")
 PY
+
+# Verify static dependency closure; do not execute monitoring workers.
+node scripts/deployment/bundle-observation-runtime.cjs verify "$scratch/api" "$sha"
 
 # Smoke the native API dependency without starting the backend or using credentials.
 (
