@@ -143,6 +143,13 @@ jobs:
           package-manager-cache: false
       - name: Rehearse compiled migration chain and backup restore from bound artifact
         run: bash scripts/deployment/rehearse-packaged-schema.sh "$CANDIDATE_SHA" "$RUNNER_TEMP/node-candidate" "$RUNNER_TEMP/runtime-manifest.json" "$RUNNER_TEMP/packaged-schema-evidence.txt"
+      - name: Recheck bound artifacts and exact rehearsal evidence
+        run: |
+          python3 scripts/deployment/bind-runtime-candidates.py \
+            --sha "$CANDIDATE_SHA" --node "$RUNNER_TEMP/node-candidate" \
+            --ai "$RUNNER_TEMP/ai-candidate" \
+            --verify-manifest "$RUNNER_TEMP/runtime-manifest.json" \
+            --evidence "$RUNNER_TEMP/packaged-schema-evidence.txt"
       - name: Retain combined candidate manifest
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
@@ -189,7 +196,13 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       SOURCE_SHA: ${{ github.sha }}
+      CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
     steps:
+      - name: Checkout exact candidate verification source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
       - name: Download same-run main candidate manifest
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
@@ -206,3 +219,21 @@ jobs:
               --source-ref refs/heads/main --source-digest "$SOURCE_SHA" \
               --deny-self-hosted-runners
           done
+      - name: Download same-run Node component
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: irexpro-node-runtime-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/node-candidate
+      - name: Download same-run AI component
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: irexpro-ai-runtime-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/ai-candidate
+      - name: Recompute component integrity against authenticated manifest
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python3 scripts/deployment/bind-runtime-candidates.py \
+            --sha "$SOURCE_SHA" --node "$RUNNER_TEMP/node-candidate" \
+            --ai "$RUNNER_TEMP/ai-candidate" \
+            --verify-manifest "$RUNNER_TEMP/trusted-main-manifest/runtime-manifest.json" \
+            --evidence "$RUNNER_TEMP/trusted-main-manifest/packaged-schema-evidence.txt"

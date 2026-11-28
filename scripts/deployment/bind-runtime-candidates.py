@@ -79,13 +79,75 @@ def bind(sha, node, ai):
     }
 
 
+def verify_bound(sha, node, ai, manifest, evidence):
+    """Recompute the bound record; authentication is a separate prerequisite.
+
+    The caller must verify both manifest and evidence attestations before this
+    function is used for a trusted main delivery. A successful local comparison
+    alone proves consistency, not provenance or deployment approval.
+    """
+    manifest, evidence = Path(manifest), Path(evidence)
+    for path in (manifest, evidence):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("bound manifest and evidence must be regular files")
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate bound manifest key")
+            result[key] = value
+        return result
+    expected = json.loads(manifest.read_text(encoding="utf-8"),
+                          object_pairs_hook=unique_object)
+    actual = bind(sha, node, ai)
+    # Canonical serialization distinguishes numeric types and boolean values.
+    if json.dumps(expected, sort_keys=True) != json.dumps(actual, sort_keys=True):
+        raise ValueError("bound manifest mismatch")
+    fields = {}
+    for line in evidence.read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        if not sep or not key or not value or key in fields:
+            raise ValueError("invalid rehearsal evidence")
+        fields[key] = value
+    required = {
+        "source_sha": sha,
+        "packaged_api_startup": "PASS",
+        "api_dependency_readiness": "PASS",
+        "protected_route_unauthenticated": "401",
+        "scope": "disposable_packaged_schema_restore",
+        "network": "internal_no_egress",
+        "broker_authority": "NONE",
+        "result": "PASS",
+        "not_a_production_release_or_rollback_certification": "true",
+    }
+    if any(fields.get(key) != value for key, value in required.items()):
+        raise ValueError("rehearsal evidence mismatch")
+    if not re.fullmatch(r"[0-9a-f]{64}", fields.get("backup_sha256", "")):
+        raise ValueError("invalid rehearsal backup digest")
+    migrations = re.fullmatch(r"([1-9][0-9]*):[0-9a-f]{64}", fields.get("PACKAGED_MIGRATIONS", ""))
+    if not migrations or int(migrations[1]) < 20:
+        raise ValueError("invalid rehearsal migration inventory")
+    return actual
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--node", required=True, type=Path)
     parser.add_argument("--ai", required=True, type=Path)
-    parser.add_argument("--output", required=True, type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--output", type=Path)
+    mode.add_argument("--verify-manifest", type=Path)
+    parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
+    if args.verify_manifest:
+        if not args.evidence:
+            parser.error("--verify-manifest requires --evidence")
+        verify_bound(args.sha, args.node, args.ai, args.verify_manifest, args.evidence)
+        print("Bound component integrity and rehearsal evidence PASS (candidate only)")
+        return
+    if args.evidence:
+        parser.error("--evidence is only supported with --verify-manifest")
     record = bind(args.sha, args.node, args.ai)
     with args.output.open("x", encoding="utf-8") as handle:
         json.dump(record, handle, indent=2, sort_keys=True)

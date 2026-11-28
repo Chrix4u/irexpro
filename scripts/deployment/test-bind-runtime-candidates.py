@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -81,6 +82,61 @@ class BindingTests(unittest.TestCase):
         self.manifest(self.ai, "ai")
         with self.assertRaisesRegex(ValueError, "missing target smoke"):
             binder.bind(self.sha, self.node, self.ai)
+
+    def write_bound(self):
+        manifest = self.root / "bound.json"
+        evidence = self.root / "evidence.txt"
+        manifest.write_text(json.dumps(binder.bind(self.sha, self.node, self.ai)))
+        evidence.write_text("\n".join([
+            f"source_sha={self.sha}",
+            "packaged_api_startup=PASS",
+            "api_dependency_readiness=PASS",
+            "protected_route_unauthenticated=401",
+            "scope=disposable_packaged_schema_restore",
+            "network=internal_no_egress",
+            "broker_authority=NONE",
+            "result=PASS",
+            "not_a_production_release_or_rollback_certification=true",
+            "backup_sha256=" + "a" * 64,
+            "PACKAGED_MIGRATIONS=82:" + "b" * 64,
+        ]) + "\n")
+        return manifest, evidence
+
+    def test_verify_exact_bound_record_and_evidence(self):
+        manifest, evidence = self.write_bound()
+        result = binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
+        self.assertEqual(result["status"], "CANDIDATE_ONLY_NOT_DEPLOYABLE")
+
+    def test_refuse_replaced_component_even_with_recomputed_local_manifest(self):
+        manifest, evidence = self.write_bound()
+        (self.node / "api.tar.gz").write_text("different payload")
+        self.manifest(self.node, "node")
+        with self.assertRaisesRegex(ValueError, "bound manifest mismatch"):
+            binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
+
+    def test_refuse_different_rehearsal_source(self):
+        manifest, evidence = self.write_bound()
+        evidence.write_text(evidence.read_text().replace(self.sha, "b" * 40))
+        with self.assertRaisesRegex(ValueError, "rehearsal evidence mismatch"):
+            binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
+
+    def test_refuse_duplicate_evidence(self):
+        manifest, evidence = self.write_bound()
+        evidence.write_text(evidence.read_text() + "result=PASS\n")
+        with self.assertRaisesRegex(ValueError, "invalid rehearsal evidence"):
+            binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
+
+    def test_refuse_incomplete_rehearsal(self):
+        manifest, evidence = self.write_bound()
+        evidence.write_text(evidence.read_text().replace("packaged_api_startup=PASS", "packaged_api_startup=FAIL"))
+        with self.assertRaisesRegex(ValueError, "rehearsal evidence mismatch"):
+            binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
+
+    def test_refuse_duplicate_manifest_key(self):
+        manifest, evidence = self.write_bound()
+        manifest.write_text(manifest.read_text().replace('"sourceSha":', '"sourceSha": "bad", "sourceSha":'))
+        with self.assertRaisesRegex(ValueError, "duplicate bound manifest key"):
+            binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
 
 
 if __name__ == "__main__":
