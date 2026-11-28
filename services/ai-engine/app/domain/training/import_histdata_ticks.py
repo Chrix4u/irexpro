@@ -1,9 +1,20 @@
 """Import HistData Generic ASCII tick ZIP/CSV into iRexPro causal raw M1 schema.
 
-HistData Generic ASCII tick timestamps are fixed EST (UTC-05:00) without
-daylight-saving adjustments. Tick rows provide bid/ask quotes. This importer
-streams time-ordered ticks, converts them to UTC, validates bid/ask geometry,
-and aggregates midpoint OHLC with last-tick spread and tick count.
+HistData Generic ASCII tick timestamps are documented as fixed EST
+(UTC-05:00) without daylight-saving adjustments. MEASURED DEFECT
+(2026-11-29, five-year six-pair corpus): the documentation is wrong for
+summer vintages, which carry NY-local-style EDT labels while winter
+vintages stay EST, and the provider's clock switches land at
+unpredictable points. A fixed +5h conversion therefore stamps every
+EDT-labeled segment ONE HOUR LATE. This importer runs the fail-closed
+label-clock verification/repair (histdata_label_clock) on the
+aggregated M1 bars: anchored per segment by US 8:30 ET release spikes
+and the true 17:00 ET weekly close, first segment must anchor, later
+segments inherit only when both anchors are unavailable, and ambiguous
+or unanchorable segments fail closed. Tick rows provide bid/ask quotes;
+this importer streams time-ordered ticks, converts them to UTC,
+validates bid/ask geometry, and aggregates midpoint OHLC with
+last-tick spread and tick count.
 """
 from __future__ import annotations
 
@@ -18,6 +29,18 @@ from pathlib import Path
 from typing import IO
 from zipfile import ZipFile
 
+try:  # package import
+    from .histdata_label_clock import (
+        LabelClockError,
+        repair_label_clocks_with_indices,
+    )
+except ImportError:  # direct script execution
+    from histdata_label_clock import (  # type: ignore[no-redef]
+        LabelClockError,
+        repair_label_clocks_with_indices,
+    )
+
+LABEL_CLOCK_POLICIES = ("repair", "verify")
 EST_TO_UTC = timedelta(hours=5)
 OUTPUT_COLUMNS = (
     "timestamp",
@@ -207,11 +230,50 @@ def import_histdata_ticks(
     *,
     instrument: str,
     price_digits: int,
+    label_clock_policy: str = "repair",
 ) -> dict[str, object]:
+    if label_clock_policy not in LABEL_CLOCK_POLICIES:
+        raise ValueError(
+            f"label_clock_policy must be one of {LABEL_CLOCK_POLICIES}; "
+            f"got {label_clock_policy!r}"
+        )
     source = Path(input_path)
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_suffix(output.suffix + ".tmp")
+
+    rows: list[dict[str, object]] = list(
+        aggregate_histdata_ticks(
+            reorder_histdata_ticks(
+                iter_histdata_ticks(source),
+                max_backward_seconds=1.0,
+            ),
+            price_digits=price_digits,
+        )
+    )
+
+    # --- fail-closed label-clock verification/repair (HX-2) -------------
+    pip = 10.0 ** -(price_digits - 1)
+    timestamps = [datetime.fromisoformat(str(r["timestamp"])) for r in rows]
+    highs = [float(r["high"]) for r in rows]
+    lows = [float(r["low"]) for r in rows]
+    repaired_ts, kept, report = repair_label_clocks_with_indices(
+        timestamps, highs, lows, pip
+    )
+    if label_clock_policy == "verify" and report.defect_found:
+        raise LabelClockError(
+            "HistData label-clock defect detected (EDT-labeled vintage "
+            f"stamped one hour late; {report.shifted_segments} segment(s)) "
+            "and label_clock_policy=verify refuses to import; rerun with "
+            "label_clock_policy=repair to realign and disclose"
+        )
+    if report.defect_found:
+        repaired_rows = []
+        for idx, new_t in zip(kept, repaired_ts):
+            row = dict(rows[idx])
+            row["timestamp"] = new_t.isoformat()
+            repaired_rows.append(row)
+        rows = repaired_rows
 
     row_count = 0
     start_timestamp: str | None = None
@@ -220,13 +282,7 @@ def import_histdata_ticks(
     with temporary.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=OUTPUT_COLUMNS)
         writer.writeheader()
-        for row in aggregate_histdata_ticks(
-            reorder_histdata_ticks(
-                iter_histdata_ticks(source),
-                max_backward_seconds=1.0,
-            ),
-            price_digits=price_digits,
-        ):
+        for row in rows:
             writer.writerow(row)
             row_count += 1
             timestamp = str(row["timestamp"])
@@ -256,6 +312,20 @@ def import_histdata_ticks(
         "tick_volume_semantics": "number of quote ticks per minute",
         "quote_volume_available": False,
         "friction_data_complete": True,
+        "label_clock_policy": label_clock_policy,
+        "label_clock_verification": {
+            "verified_clean": not report.defect_found,
+            "defect_found": report.defect_found,
+            "shifted_segments": report.shifted_segments,
+            "dropped_boundary_bars": report.dropped_boundary_bars,
+            "segments": report.segments,
+            "method": (
+                "per-segment anchoring via unanimous US 8:30 ET release-"
+                "spike votes and the true 17:00 ET weekly close; first "
+                "segment must anchor; later segments inherit only when "
+                "both anchors are unavailable; fail-closed on ambiguity"
+            ),
+        },
         "row_count": row_count,
         "start_timestamp": start_timestamp,
         "end_timestamp": end_timestamp,
@@ -279,6 +349,16 @@ def main() -> None:
     parser.add_argument("--output", required=True)
     parser.add_argument("--instrument", required=True)
     parser.add_argument("--price-digits", type=int, required=True)
+    parser.add_argument(
+        "--label-clock-policy",
+        choices=list(LABEL_CLOCK_POLICIES),
+        default="repair",
+        help=(
+            "repair (default): realign EDT-labeled segments -1h and "
+            "disclose in the manifest; verify: refuse to import when any "
+            "label-clock defect is detected"
+        ),
+    )
     args = parser.parse_args()
 
     report = import_histdata_ticks(
@@ -286,6 +366,7 @@ def main() -> None:
         args.output,
         instrument=args.instrument,
         price_digits=args.price_digits,
+        label_clock_policy=args.label_clock_policy,
     )
     print(json.dumps(report, indent=2, sort_keys=True))
 

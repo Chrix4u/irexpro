@@ -234,21 +234,19 @@ def detect_label_clock_offsets(
     return decisions
 
 
-def repair_label_clocks(
+def repair_label_clocks_with_indices(
     timestamps: list[datetime],
     highs: list[float],
     lows: list[float],
     pip: float,
-) -> tuple[list[datetime], LabelClockReport]:
-    """Shift +1h-late segments back by 3600s, dropping overlap bars.
-
-    Returns the repaired timestamp list (aligned by index with the input
-    EXCEPT dropped boundary bars, which are removed) and a full report.
-    """
+) -> tuple[list[datetime], list[int], LabelClockReport]:
+    """Variant of :func:`repair_label_clocks` that also returns the indices
+    of the original rows that survive (boundary drops removed)."""
     decisions = detect_label_clock_offsets(timestamps, highs, lows, pip)
     segments = split_label_clock_segments(timestamps)
     report = LabelClockReport(segments=decisions)
     repaired: list[datetime] = []
+    kept: list[int] = []
     last_t: datetime | None = None
     for (a, b), decision in zip(segments, decisions):
         shift = timedelta(seconds=-3600) if decision["offset_hours"] == 1 else timedelta()
@@ -261,7 +259,25 @@ def repair_label_clocks(
                 report.dropped_boundary_bars += 1
                 continue
             repaired.append(new_t)
+            kept.append(i)
             last_t = new_t
+    return repaired, kept, report
+
+
+def repair_label_clocks(
+    timestamps: list[datetime],
+    highs: list[float],
+    lows: list[float],
+    pip: float,
+) -> tuple[list[datetime], LabelClockReport]:
+    """Shift +1h-late segments back by 3600s, dropping overlap bars.
+
+    Returns the repaired timestamp list (aligned by index with the input
+    EXCEPT dropped boundary bars, which are removed) and a full report.
+    """
+    repaired, _kept, report = repair_label_clocks_with_indices(
+        timestamps, highs, lows, pip
+    )
     return repaired, report
 
 
@@ -362,6 +378,7 @@ def repair_m1_csv(csv_path: str | Path) -> dict:
 
 __all__ = [
     "LabelClockError",
+    "repair_label_clocks_with_indices",
     "LabelClockUnanchorableError",
     "LabelClockAmbiguousError",
     "SegmentAnchor",
