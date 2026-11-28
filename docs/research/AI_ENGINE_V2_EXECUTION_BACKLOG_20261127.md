@@ -386,43 +386,75 @@ Dukascopy public datafeed was probed and answered 503); the operator's
 private broker-account records are NOT used (no specific authorization),
 never uploaded, and real account evidence stays offline.
 
-- [ ] **RH-1** Audit of the existing historical market-data infrastructure:
-  `collect_dukascopy.py`, `import_histdata_ticks.py`,
-  `m1_materialized_cache.py`, `multitimeframe_corpus.py`,
-  `dataset_builder.py` and their tests reused (not duplicated); audit
-  results recorded in the provenance doc.
-- [ ] **RH-2** Inventory of previously acquired market datasets: provenance,
-  completeness, chronological integrity, permitted research usage —
-  documented conclusion (none previously acquired in this environment;
-  broker statements are account evidence, not market data).
-- [ ] **RH-3** Acquisition of legitimate free tick history for all six
-  supported pairs, recorded with SHA-256 provenance and fetch log;
-  subscription-free sources only.
-- [ ] **RH-4** M1, M5, M15, H1, H4 research datasets built with strict
-  closed-candle and anti-lookahead controls (PI-1 contract semantics:
-  full-window buckets only, closedBarAt no-future-peek, gap accounting),
-  chronological integrity verified, no private data in-repo.
-- [ ] **RH-5** Chronological development/validation/untouched-test
-  partitions on the real data; the untouched test partition is sealed
-  from all tuning exactly like the PI held-out.
-- [ ] **RH-6** Candidate evaluation on the common prediction-opportunity
-  grid (trend continuation, reversal, regime classification,
-  expected-return) against simple statistical baselines; unsuccessful
-  model families from the v-series history are NOT repeated without a
-  documented new hypothesis (see the failure-analysis doc).
-- [ ] **RH-7** Realistic after-cost evaluation with real measured spreads:
-  after-cost expectancy, profit factor, drawdown, calibration, stability
-  across instruments and market regimes; honest reporting whatever the
-  sign.
-- [ ] **RH-8** Failure analysis: why previously developed iRexPro models
-  failed to generalize (v11..v39, v73..v75 history), documented with the
-  new hypotheses that gate any reuse.
-- [ ] **RH-9** Completion of the removal of original broker financial
-  values and statement provenance from public fixtures, parsers and
-  generated artifacts; real account evidence preserved securely offline.
-- [ ] **RH-10** Reproducibility maintained end-to-end: deterministic
-  scripts, automated tests, committed run artifacts with SHA-256,
-  frequent commits, backlog checkpoints.
+- [x] **RH-1** Audit of the existing historical market-data infrastructure:
+  delivered — `collect_dukascopy.py` (13/13 tests), `import_histdata_ticks.py`
+  + `m1_materialized_cache.py` + `multitimeframe_corpus.py` (29/29), the
+  PI-1 Node ingestion contract reused for aggregation; 42/42 infra tests
+  green with zero code changes (research-env deps installed only). Record:
+  `AI_ENGINE_V2_RH_DATA_PROVENANCE_20261128.md` §2.
+- [x] **RH-2** Inventory of previously acquired market datasets: documented
+  conclusion — NONE previously acquired in this environment; broker
+  statements are account evidence, not market data. Record §3.
+- [x] **RH-3** Acquisition of legitimate free tick history for all six pairs:
+  HistData.com Generic ASCII tick ZIPs, 6 pairs × 12 complete months
+  (2025-11 .. 2026-10), 72 archives, SHA-256 fetch log; Dukascopy datafeed
+  probed (503) and recorded; pre-clean dropped 353 crossed-quote ticks of
+  ~123.5M (0.0003%) with documented provenance; imported via the in-repo
+  importer → 2,217,622 canonical M1 bars. Record §4.
+- [x] **RH-4** M1, M5, M15, H1, H4 research datasets with strict
+  closed-candle and anti-lookahead controls: delivered →
+  `v2-rh-data-loader.cjs` (+6 tests, CI step) — month-file chronology and
+  overlap refusals, minute alignment, PI-1-contract ingestion with
+  PUBLIC_MARKET_DATA provenance (contract extended), full-window-only
+  aggregates, measured real spreads per symbol. The real data stays
+  offline; only synthetic inputs appear in tests.
+- [x] **RH-5** Chronological partitions: delivered in `v2-rh-campaign.cjs`
+  (+4 tests, CI step) — dev (2025-11 .. 2026-06, 24,416 rows) / validation
+  (2026-07 .. 08, 6,336) / untouched test (2026-09 .. 10, 6,317), sealed
+  from all tuning: thresholds and fits frozen on dev+val before the single
+  test read.
+- [x] **RH-6** Candidate evaluation on the common prediction grid against
+  simple statistical baselines: delivered — PI-4 families reused (prior,
+  logistic-L2, recency logistic, stumps 25/100, ridge, AR(5), regression
+  stumps) on the identical fixed-horizon outcome definitions; vol-expansion
+  regime task added (pure forward 24h outcome); unsuccessful v-series
+  families NOT repeated — failure analysis delivered →
+  `AI_ENGINE_V2_RH_FAILURE_ANALYSIS_20261128.md` (8 documented failure
+  mechanisms; registered new hypothesis + reuse gate for any future
+  family).
+- [x] **RH-7** Realistic after-cost evaluation with real measured spreads:
+  delivered → full-scale campaign
+  `runs/v2-rh-campaign-20261128/rh-results.json` (SHA-256 `ee9301fe…`,
+  deterministic rerun verified byte-identical). Honest results: direction
+  AUC on untouched test — logistic 0.5182 (z 2.50; family-wise candidate),
+  others ≤0.51; vol-expansion AUC ≈ 0.60 (robust, non-directional);
+  ridge IC +0.031; Layer B after-cost — logistic 173 trades +0.26R/trade
+  CI95 [−0.14, +0.66] (NOT significant); high-commission sensitivity same
+  conclusion; per-symbol heterogeneity disclosed; calibration
+  Brier-skill +0.0011/ECE 0.008. **Gate NOT_RECOMMENDED** — no candidate
+  has statistically credible positive after-cost expectancy. Doc:
+  `AI_ENGINE_V2_RH_REAL_DATA_RESULTS_20261128.md`.
+- [x] **RH-8** Failure analysis: why previously developed iRexPro models
+  failed to generalize — delivered (see RH-6) with code-grounded mechanisms
+  (multiple-comparisons treadmill D2, validation contamination D1, holdout
+  re-purposing, unreproducible state A6, exit-policy confounding A7, cost
+  optimism, tiny samples, correlated selection) and the registered new
+  hypothesis that gated this campaign.
+- [x] **RH-9** Completion of the removal of original broker financial
+  values and statement provenance: delivered — statement-09 fixture REMOVED
+  and replaced by the deterministic synthetic structure-preserving
+  statement (generator + byte-identical pin); pepperstone fingerprints
+  corpus replaced by the synthetic 424-row corpus (generator + byte-identical
+  pin); parser/tests/docs de-provenanced and re-pinned; demo-evaluation run
+  artifacts regenerated; e10/pi frozen artifacts audited (no account values;
+  live-code labels corrected; artifacts left byte-intact per the V2-G1
+  freeze — recorded as the V2-G2 documented generation succession);
+  originals preserved offline. Record:
+  `AI_ENGINE_V2_SENSITIVE_DATA_REMEDIATION_20261128.md` §6/§7.
+- [x] **RH-10** Reproducibility maintained end-to-end: deterministic
+  scripts, 291/291 research tests + 22/22 statement suites green, committed
+  run artifacts with SHA-256, 6 phase commits, this backlog checkpoint,
+  WORKLOG updated.
 
 ## P4 — Historical replay (BLOCKED: data authorization)
 
