@@ -66,6 +66,25 @@ for component in web admin; do
   fi
 done
 
+# The locked MetaAPI SDK ships three development-only .env.example files.
+# Omit only those exact dependency templates; do not allow arbitrary dotenv
+# files or silently discard application configuration. The clean installer
+# independently rejects all remaining dotenv-style files.
+python3 - "$scratch/api" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+sdk = root / "node_modules/.pnpm/metaapi.cloud-sdk@29.3.3/node_modules/metaapi.cloud-sdk"
+for relative in ("examples/node/.env.example", "examples/vue/app/.env.example",
+                 "examples/react/app/.env.example"):
+    file = sdk / relative
+    if file.exists() or file.is_symlink():
+        if file.is_symlink() or not file.is_file() or not file.resolve().is_relative_to(root.resolve()):
+            raise SystemExit("unexpected MetaAPI example template file type")
+        file.unlink()
+        print("Omitted non-runtime dependency template:", relative)
+PY
+
 # Reject dangling, absolute or escaping links; do not rely on the build checkout.
 python3 - "$scratch" <<'PY'
 import os, pathlib, sys
@@ -81,7 +100,7 @@ for component in ("api", "web", "admin"):
                 target = p.resolve(strict=True)
                 if not target.is_relative_to(root):
                     raise SystemExit(f"escaping runtime symlink: {p.relative_to(root)}")
-            if p.name in {".env", ".env.local", ".env.production", ".env.production.local", ".npmrc"}:
+            if p.name in {".git", ".env", ".npmrc", ".venv"} or p.name.startswith(".env."):
                 raise SystemExit(f"unexpected configuration file: {p.relative_to(root)}")
 PY
 
