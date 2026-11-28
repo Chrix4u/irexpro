@@ -346,6 +346,16 @@ jobs:
         env:
           NODE_ENV: test
 
+      - name: Verify V2 RH real-market-data loader (RH-4)
+        run: node --test apps/api/scripts/research/v2-rh-data-loader.test.cjs
+        env:
+          NODE_ENV: test
+
+      - name: Verify V2 RH real historical market-data campaign (RH-5..7)
+        run: node --test apps/api/scripts/research/v2-rh-campaign.test.cjs
+        env:
+          NODE_ENV: test
+
   build:
     name: Build
     runs-on: ubuntu-24.04

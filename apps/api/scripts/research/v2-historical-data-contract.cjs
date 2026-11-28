@@ -11,10 +11,14 @@
  * time.
  *
  * Privacy enforcement: raw broker records are REFUSED at ingestion
- * (DATA_PROVENANCE_REFUSED). Only synthetic fixtures and explicitly
- * operator-authorized exports may enter the research pipeline; the
- * authorized-export path is for offline use once authorization exists (P4),
- * never for publishing broker records in this repository.
+ * (DATA_PROVENANCE_REFUSED). Only synthetic fixtures, explicitly
+ * operator-authorized exports, and legitimately free PUBLIC market-data
+ * archives (RH phase: HistData.com Generic ASCII ticks; no subscription,
+ * no account) may enter the research pipeline. The authorized-export path
+ * is for offline use once authorization exists (P4), never for publishing
+ * broker records in this repository. Public market data is NOT
+ * broker-account data; it carries no account economics and never
+ * requires operator authorization under the private-evidence rules.
  */
 
 const SUPPORTED_SYMBOLS = Object.freeze([
@@ -37,7 +41,9 @@ const TIMEFRAME_MINUTES = Object.freeze({
 
 const PI_TIMEFRAMES = Object.freeze(['M1', 'M5', 'M15', 'H1', 'H4']);
 
-const ALLOWED_PROVENANCE = Object.freeze(['SYNTHETIC_FIXTURE', 'OPERATOR_AUTHORIZED_EXPORT']);
+const ALLOWED_PROVENANCE = Object.freeze([
+  'SYNTHETIC_FIXTURE', 'OPERATOR_AUTHORIZED_EXPORT', 'PUBLIC_MARKET_DATA',
+]);
 
 const finitePositive = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const finiteNumber = (v) => typeof v === 'number' && Number.isFinite(v);

@@ -99,6 +99,10 @@ function buildPredictionOpportunities(fixture, options = {}) {
     throw new Error('DATASET_SAMPLE_INVALID');
   }
   const warmupM5 = Math.max(14, lookbackM5 + 1); // ATR14 + lookback
+  // RH phase: real-data fixtures carry measured per-symbol specs (real
+  // spreads). Synthetic fixtures keep the frozen SYMBOL_SPECS defaults.
+  const specBySymbol = fixture.specsBySymbol && typeof fixture.specsBySymbol === 'object'
+    ? fixture.specsBySymbol : null;
   const rows = [];
   for (const symbol of fixture.symbols) {
     const sym = fixture.series[symbol];
@@ -107,7 +111,7 @@ function buildPredictionOpportunities(fixture, options = {}) {
     const m15 = sym.M15.bars;
     const h1 = sym.H1.bars;
     const h4 = sym.H4.bars;
-    const spec = SYMBOL_SPECS[symbol];
+    const spec = (specBySymbol && specBySymbol[symbol]) || SYMBOL_SPECS[symbol];
     const episodes = sym.groundTruth.regimeEpisodes || [];
     // Advancing pointers for closed higher-TF context (no future peek).
     let m1Ptr = -1;

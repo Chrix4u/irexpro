@@ -861,6 +861,12 @@ module.exports = {
   layerB,
   breakevenThresholds,
   tradesStats,
+  // Exported for the RH real-data campaign (reuse of the identical
+  // Layer-A/Layer-B primitives; no behavior change).
+  regressionThresholds,
+  layerBRegression,
+  regressionLayerA,
+  buildLagMap,
   brokerConnectedGate,
   runPiCampaign,
 };

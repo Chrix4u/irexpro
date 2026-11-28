@@ -29,12 +29,14 @@ function mkM1Bar(t, base = 1.1) {
   };
 }
 
-test('six supported symbols, five timeframes, synthetic-only provenance vocabulary', () => {
+test('six supported symbols, five timeframes, provenance vocabulary (RH adds PUBLIC_MARKET_DATA)', () => {
   assert.deepStrictEqual([...SUPPORTED_SYMBOLS], [
     'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF',
   ]);
   assert.deepStrictEqual([...PI_TIMEFRAMES], ['M1', 'M5', 'M15', 'H1', 'H4']);
-  assert.deepStrictEqual([...ALLOWED_PROVENANCE], ['SYNTHETIC_FIXTURE', 'OPERATOR_AUTHORIZED_EXPORT']);
+  assert.deepStrictEqual([...ALLOWED_PROVENANCE], [
+    'SYNTHETIC_FIXTURE', 'OPERATOR_AUTHORIZED_EXPORT', 'PUBLIC_MARKET_DATA',
+  ]);
   for (const s of SUPPORTED_SYMBOLS) {
     assert.ok(SYMBOL_SPECS[s].spreadPips > 0 && SYMBOL_SPECS[s].dailyVolPercent > 0);
   }
@@ -79,6 +81,10 @@ test('ingestBarSeries enforces provenance: raw broker records are refused', () =
     symbol: 'EURUSD', timeframe: 'M1', bars, sourceTag: 'OPERATOR_AUTHORIZED_EXPORT',
   });
   assert.strictEqual(authorized.provenance, 'OPERATOR_AUTHORIZED_EXPORT');
+  const publicMarket = ingestBarSeries({
+    symbol: 'EURUSD', timeframe: 'M1', bars, sourceTag: 'PUBLIC_MARKET_DATA',
+  });
+  assert.strictEqual(publicMarket.provenance, 'PUBLIC_MARKET_DATA');
   assert.throws(() => ingestBarSeries({
     symbol: 'EURUSD', timeframe: 'M1', bars, sourceTag: 'RAW_BROKER_RECORD',
   }), /DATA_PROVENANCE_REFUSED/);
