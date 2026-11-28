@@ -31,7 +31,13 @@ network=''
 db=''
 redis=''
 api=''
+ai=''
+web=''
+admin=''
 cleanup() {
+  for service in "$admin" "$web" "$ai"; do
+    if [[ -n "$service" ]]; then docker rm -f -v "$service" >/dev/null 2>&1 || true; fi
+  done
   if [[ -n "$api" ]]; then docker rm -f -v "$api" >/dev/null 2>&1 || true; fi
   if [[ -n "$redis" ]]; then docker rm -f -v "$redis" >/dev/null 2>&1 || true; fi
   if [[ -n "$db" ]]; then docker rm -f -v "$db" >/dev/null 2>&1 || true; fi
@@ -39,8 +45,12 @@ cleanup() {
   rm -rf -- "$scratch"
 }
 trap cleanup EXIT
-mkdir "$scratch/api"
-tar --no-same-owner -xzf "$artifact/api.tar.gz" -C "$scratch/api"
+for component in api web admin; do
+  mkdir "$scratch/$component"
+  tar --no-same-owner -xzf "$artifact/$component.tar.gz" -C "$scratch/$component"
+done
+mkdir "$scratch/ai" "$scratch/ai-image"
+tar --no-same-owner -xzf "$RUNNER_TEMP/ai-candidate/ai-runtime.tar.gz" -C "$scratch/ai"
 # Pull known images before creating the isolated, no-egress network.
 pg_image='postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55'
 docker pull "$pg_image"
@@ -51,6 +61,11 @@ redis_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' docker.
 test -n "$redis_digest"
 node_image="$(docker image inspect --format '{{.Id}}' docker.io/library/almalinux:9)"
 node_bin="$(realpath "$(command -v node)")"
+base_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' docker.io/library/almalinux:9)"
+test -n "$base_digest"
+printf 'FROM %s\nRUN dnf -y install python3.11 libgomp && dnf clean all\n' "$base_digest" > "$scratch/ai-image/Dockerfile"
+docker build --iidfile "$scratch/ai-image-id" "$scratch/ai-image"
+ai_image="$(cat "$scratch/ai-image-id")"
 network="$(docker network create --internal "irexpro-ci-schema-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")"
 POSTGRES_PASSWORD="$(openssl rand -hex 24)"
 export POSTGRES_PASSWORD
@@ -123,7 +138,8 @@ COOKIE_SECRET="$(openssl rand -hex 32)"
 MFA_ENCRYPTION_KEY="$(openssl rand -hex 16)"
 AUTH_VERIFICATION_PEPPER="$(openssl rand -hex 32)"
 BROKER_ENCRYPTION_KEY="$(openssl rand -hex 16)"
-export JWT_SECRET COOKIE_SECRET MFA_ENCRYPTION_KEY AUTH_VERIFICATION_PEPPER BROKER_ENCRYPTION_KEY
+NESTJS_INTERNAL_API_KEY="$(openssl rand -hex 32)"
+export JWT_SECRET COOKIE_SECRET MFA_ENCRYPTION_KEY AUTH_VERIFICATION_PEPPER BROKER_ENCRYPTION_KEY NESTJS_INTERNAL_API_KEY
 api="$(docker run -d --network "$network" --cap-drop ALL \
   --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
@@ -144,6 +160,7 @@ api="$(docker run -d --network "$network" --cap-drop ALL \
   -e MULTIMODEL_BROKER_EXPERT_ENABLED=false -e BROKER_PARITY_V7_ENABLED=false \
   -e BROKER_PARITY_V7_SIGNAL_EXECUTION_ENABLED=false -e V8_DEDICATED_PAPER_ENABLED=false \
   -e AI_ENGINE_SCHEDULER_ENABLED=false -e PAYSTACK_ENABLED=false -e STRIPE_ENABLED=false \
+  -e NESTJS_INTERNAL_API_KEY -e AI_ENGINE_BASE_URL=http://127.0.0.1:39053/api/v1 \
   "$node_image" node dist/main.js)"
 if ! docker exec -i "$api" node - <<'NODE'
 const assert = require('node:assert/strict');
@@ -172,8 +189,74 @@ then
   docker logs --tail 60 "$api" >&2
   exit 1
 fi
+# Start all four exact-revision packages at the same time. Sharing the API's
+# isolated network namespace preserves localhost service addressing; nothing
+# is published on the host. Extracted payloads contain no live configuration.
+ai="$(docker run -d --network "container:$api" --cap-drop ALL \
+  --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+  --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  -v "$scratch/ai:/candidate:ro" -w /candidate \
+  -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONNOUSERSITE=1 \
+  -e PYTHONPATH=/candidate/deps -e AI_ENGINE_ENV=production \
+  -e AI_SIGNAL_MODE=paper -e AI_SCHEDULER_ENABLED=false -e AI_ALLOW_MOCK_MARKET_DATA=false \
+  -e REDIS_HOST=disposable-redis -e REDIS_PORT=6379 -e REDIS_PASSWORD= \
+  -e NESTJS_INTERNAL_API_KEY -e NESTJS_API_BASE_URL=http://127.0.0.1:39054/api/v1 \
+  "$ai_image" python3.11 -S -m uvicorn app.main:app --host 127.0.0.1 --port 39053)"
+start_frontend() {
+  local component="$1" port="$2"
+  docker run -d --network "container:$api" --cap-drop ALL \
+    --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+    -v "$scratch/$component:/candidate:rw" -v "$node_bin:/usr/local/bin/node:ro" \
+    -w "/candidate/apps/$component" -e HOME=/tmp -e NODE_ENV=production \
+    -e HOSTNAME=127.0.0.1 -e PORT="$port" -e NEXT_TELEMETRY_DISABLED=1 \
+    "$node_image" node server.js
+}
+web="$(start_frontend web 39051)"
+admin="$(start_frontend admin 39052)"
+if ! docker exec -i "$api" node - <<'NODE'
+const assert = require('node:assert/strict');
+async function waitFor(url, validate) {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    try {
+      const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(2000) });
+      if (await validate(response)) return;
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  throw new Error('unavailable packaged endpoint ' + url);
+}
+(async () => {
+  await Promise.all([
+    waitFor('http://127.0.0.1:39053/api/v1/health', async r => {
+      if (r.status !== 200) return false;
+      const state = await r.json();
+      return state.status === 'ok' && state.signal_mode === 'paper' && state.scheduler_enabled === false;
+    }),
+    waitFor('http://127.0.0.1:39051/login', async r => {
+      await r.body?.cancel();
+      return r.status === 200;
+    }),
+    waitFor('http://127.0.0.1:39052/', async r => {
+      await r.body?.cancel();
+      return [200, 307, 308].includes(r.status);
+    }),
+  ]);
+  const api = await fetch('http://127.0.0.1:39054/api/v1/health/ready', { signal: AbortSignal.timeout(2000) });
+  assert.equal(api.status, 200);
+  assert.equal((await api.json()).status, 'ready');
+  console.log('All four packaged services concurrently healthy in isolated network');
+})().catch(error => { console.error(error); process.exitCode = 1; });
+NODE
+then
+  for service in "$ai" "$web" "$admin"; do docker logs --tail 40 "$service" >&2; done
+  exit 1
+fi
+for service in "$api" "$ai" "$web" "$admin"; do
+  test "$(docker inspect --format '{{.State.Running}}' "$service")" = true
+done
 {
   printf 'source_sha=%s\n' "$sha"
+  printf '%s\n' 'concurrent_core_services=PASS' 'ai_paper_scheduler_disabled=PASS' 'web_login=PASS' 'admin_route=PASS'
   printf 'redis_image_digest=%s\n' "$redis_digest"
   printf '%s\n' 'packaged_api_startup=PASS' 'api_dependency_readiness=PASS' 'protected_route_unauthenticated=401'
   printf '%s\n' "$source_state"

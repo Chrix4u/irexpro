@@ -112,6 +112,10 @@ def verify_bound(sha, node, ai, manifest, evidence):
     required = {
         "source_sha": sha,
         "packaged_api_startup": "PASS",
+        "concurrent_core_services": "PASS",
+        "ai_paper_scheduler_disabled": "PASS",
+        "web_login": "PASS",
+        "admin_route": "PASS",
         "api_dependency_readiness": "PASS",
         "protected_route_unauthenticated": "401",
         "scope": "disposable_packaged_schema_restore",
