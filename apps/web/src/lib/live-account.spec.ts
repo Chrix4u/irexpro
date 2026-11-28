@@ -267,7 +267,8 @@ describe('loadLiveAccountPositions runtime guards', () => {
         {
           ...positionRow(),
           unrealisedPnl: null,
-          pathDiagnostics: {
+          pathDiagnostics: null,
+          pathDiagnosticsV2: {
             maxFavorablePnl: '12.00',
             maxAdversePnl: '-3.00',
             latestUnrealisedPnl: null,
@@ -285,6 +286,25 @@ describe('loadLiveAccountPositions runtime guards', () => {
     const result = await loadLiveAccountPositions();
     expect(result.positions[0].pathDiagnostics?.latestUnrealisedPnl).toBeNull();
     expect(result.positions[0].pathDiagnostics?.maxFavorablePnl).toBe('12.00');
+  });
+
+  it('rejects malformed or conflicting additive telemetry rather than masking the position feed', async () => {
+    const partial = {
+      maxFavorablePnl: '12.00', maxAdversePnl: '-3.00',
+      latestUnrealisedPnl: null, profitGiveback: '2.00',
+      observationCount: 5, sameBarProtectionAmbiguityCount: 0,
+      lastSameBarProtectionAmbiguityAt: null, peakObservedAt: null, lastObservedAt: null,
+    };
+    for (const invalid of [
+      { pathDiagnostics: null, pathDiagnosticsV2: { ...partial, observationCount: 'bad' } },
+      { pathDiagnostics: null, pathDiagnosticsV2: { ...partial, latestUnrealisedPnl: '10.00' } },
+      { pathDiagnostics: { ...partial, latestUnrealisedPnl: '10.00' }, pathDiagnosticsV2: partial },
+    ]) {
+      requestMock.mockResolvedValue({
+        positions: [{ ...positionRow(), ...invalid }], total: 1,
+      });
+      await expect(loadLiveAccountPositions()).rejects.toThrow('Live account positions contract mismatch');
+    }
   });
 
   it('rejects malformed path diagnostics when they are present', async () => {

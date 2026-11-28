@@ -423,6 +423,11 @@ function isLivePositionRowView(value: unknown): value is LivePositionRowView {
     (value.pathDiagnostics === undefined ||
       value.pathDiagnostics === null ||
       isLivePositionPathDiagnostics(value.pathDiagnostics)) &&
+    (value.pathDiagnosticsV2 === undefined ||
+      ((value.pathDiagnostics === undefined || value.pathDiagnostics === null) &&
+        isRecord(value.pathDiagnosticsV2) &&
+        value.pathDiagnosticsV2.latestUnrealisedPnl === null &&
+        isLivePositionPathDiagnostics(value.pathDiagnosticsV2))) &&
     isNullableString(value.commission) &&
     isNullableString(value.swap) &&
     isString(value.stopLoss) &&
@@ -523,7 +528,16 @@ export async function loadLiveAccountPositions(connectionId?: string): Promise<L
   if (connectionId && payload.positions.some((position) => position.brokerConnectionId !== connectionId)) {
     throw new Error('Live account positions connection scope mismatch');
   }
-  return payload;
+  // Preserve the old wire field for cached clients; normalize the additive
+  // partial diagnostics only after validating the complete row and scope.
+  return {
+    ...payload,
+    positions: payload.positions.map((position) =>
+      position.pathDiagnosticsV2
+        ? { ...position, pathDiagnostics: position.pathDiagnosticsV2 }
+        : position,
+    ),
+  };
 }
 
 /** GET /live-account/activity?limit=&offset= — audit activity timeline page. */

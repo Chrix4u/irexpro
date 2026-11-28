@@ -296,6 +296,8 @@ export interface LivePositionRowView {
     peakObservedAt: string | null;
     lastObservedAt: string | null;
   } | null;
+  /** Additive partial wire telemetry. Updated loaders normalize it for display. */
+  pathDiagnosticsV2?: NonNullable<LivePositionRowView['pathDiagnostics']>;
   commission: string | null;
   swap: string | null;
   stopLoss: string;
