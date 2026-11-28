@@ -14,3 +14,28 @@ The VPS retains the active deployed application, at most one independently verif
 - Keep read-only production health and reconciliation diagnostics distinct from development jobs. Do not turn off runtime safeguards.
 
 The active application must remain unchanged until the replacement passes all applicable release and recovery gates. This policy does not certify any candidate for live trading.
+
+## Main-only cryptographic provenance
+
+The hosted candidate workflow now includes two narrowly scoped jobs that are
+eligible only on a push to the exact repository's main branch and after the
+successful same-run manifest binding and packaged schema/API startup rehearsal.
+The signing job does not check out or execute candidate source. It uses pinned
+GitHub actions and job-local OIDC/attestation-write permissions. An independent
+read-only job verifies the signed manifest and rehearsal evidence using GitHub's
+attestation verification, constrained to the repository, workflow, main ref,
+exact source digest and GitHub-hosted runners. Pull requests and manual dispatches
+remain unsigned candidate builds; they cannot use the signing permissions.
+The first eligible trusted-main run must succeed before this mechanism is
+considered operationally verified. Do not merge this infrastructure hold merely
+to exercise signing.
+
+The signed manifest binds the component archive digests, not approval to deploy.
+The delivery verifier must check the exact approved main SHA and successful run,
+verify these attestations before trusting manifest contents, then recompute each
+component size and digest against that authenticated manifest. Missing, expired,
+mixed-revision or mismatched artifacts and missing provenance must fail closed.
+Keep the signed evidence and approved manifest with the eventual release.
+No production credentials, customer records, private models, or raw backups
+belong in public attestations or artifacts. Review and operational release gates
+remain separate.

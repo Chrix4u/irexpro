@@ -152,3 +152,57 @@ jobs:
             ${{ runner.temp }}/packaged-schema-evidence.txt
           if-no-files-found: error
           retention-days: 3
+
+  attest-main-candidate:
+    name: Attest trusted main runtime manifest (candidate only)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Chrix4u/irexpro'
+    needs: [bind-runtime]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      # Never run candidate source or checkout in the signing job.
+      - name: Download manifest from this successful main build
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: irexpro-combined-runtime-manifest-${{ github.sha }}
+          path: ${{ runner.temp }}/trusted-main-manifest
+      - name: Sign bound manifest and rehearsal evidence
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: |
+            ${{ runner.temp }}/trusted-main-manifest/runtime-manifest.json
+            ${{ runner.temp }}/trusted-main-manifest/packaged-schema-evidence.txt
+
+  verify-main-provenance:
+    name: Verify signed main candidate provenance (not release approval)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Chrix4u/irexpro'
+    needs: [attest-main-candidate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: ${{ github.sha }}
+    steps:
+      - name: Download same-run main candidate manifest
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: irexpro-combined-runtime-manifest-${{ github.sha }}
+          path: ${{ runner.temp }}/trusted-main-manifest
+      - name: Verify signer workflow, main ref, exact commit and hosted runner
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for file in runtime-manifest.json packaged-schema-evidence.txt; do
+            gh attestation verify "$RUNNER_TEMP/trusted-main-manifest/$file" \
+              --repo Chrix4u/irexpro \
+              --signer-workflow Chrix4u/irexpro/.github/workflows/hosted-runtime-build.yml \
+              --source-ref refs/heads/main --source-digest "$SOURCE_SHA" \
+              --deny-self-hosted-runners
+          done
