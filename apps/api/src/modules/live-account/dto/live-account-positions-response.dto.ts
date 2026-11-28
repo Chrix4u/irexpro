@@ -195,7 +195,9 @@ export function toLivePositionRowView(
         ? {
             maxFavorablePnl: trade.maxFavorablePnl,
             maxAdversePnl: trade.maxAdversePnl,
-            latestUnrealisedPnl: trade.accountCurrency ? (providerPosition?.unrealisedPnl ?? null) : null,
+            latestUnrealisedPnl: trade.accountCurrency
+              ? (providerPosition?.unrealisedPnl ?? null)
+              : null,
             profitGiveback: trade.profitGiveback,
             observationCount: trade.pathObservationCount,
             sameBarProtectionAmbiguityCount: trade.sameBarProtectionAmbiguityCount ?? 0,
