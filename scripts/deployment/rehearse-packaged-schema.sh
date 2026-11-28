@@ -44,11 +44,12 @@ docker pull docker.io/library/almalinux:9
 node_image="$(docker image inspect --format '{{.Id}}' docker.io/library/almalinux:9)"
 node_bin="$(realpath "$(command -v node)")"
 network="$(docker network create --internal "irexpro-ci-schema-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")"
-export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+export POSTGRES_PASSWORD
 export DB_PASSWORD="$POSTGRES_PASSWORD"
 db="$(docker run -d --network "$network" --network-alias disposable-db \
   -e POSTGRES_PASSWORD -e POSTGRES_DB=irexpro_candidate_schema "$pg_image")"
-for attempt in $(seq 1 45); do
+for _ in $(seq 1 45); do
   if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d irexpro_candidate_schema >/dev/null; then break; fi
   sleep 1
 done
