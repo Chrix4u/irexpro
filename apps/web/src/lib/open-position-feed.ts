@@ -2,6 +2,22 @@ import type { LivePositionRowView } from '@irexpro/types/live-account';
 
 export type PositionFeedStatus = 'PENDING' | 'CURRENT' | 'STALE';
 
+/** PAPER positions require a complete execution read for the active account
+ * as well as the live-account position read. A stale or wrong-scope fallback
+ * can enrich presentation, but cannot establish an empty current snapshot.
+ */
+export function effectiveOpenPositionFeedStatus(
+  live: PositionFeedStatus,
+  paper: { status: PositionFeedStatus; scopeMatches: boolean } | null,
+): PositionFeedStatus {
+  if (!paper) return live;
+  if (live === 'STALE' || paper.status === 'STALE') return 'STALE';
+  if (!paper.scopeMatches || live === 'PENDING' || paper.status === 'PENDING') {
+    return 'PENDING';
+  }
+  return 'CURRENT';
+}
+
 type DisplayRow = Pick<LivePositionRowView, 'accountCurrency' | 'markIsStale'>;
 
 /** A failed read is not an empty position snapshot. Never combine unknown currencies. */

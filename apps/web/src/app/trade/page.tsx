@@ -36,7 +36,7 @@ import { formatAgeSeconds } from "@/lib/duration";
 import { mapApiError } from "@/lib/error-mapping";
 import { loadLiveAccountPositions } from "@/lib/live-account";
 import { resolveAiOpenPositionRows } from "@/lib/ai-open-positions";
-import { describeOpenPositionFeed, type PositionFeedStatus } from "@/lib/open-position-feed";
+import { describeOpenPositionFeed, effectiveOpenPositionFeedStatus, type PositionFeedStatus } from "@/lib/open-position-feed";
 import { estimatePepperstoneDemoRoundTripCommission } from "@/lib/open-commission-presentation";
 import { closedTradePathPresentation } from "@/lib/trade-path-diagnostics";
 import { hasPendingClosedTradeSettlement, missingClosedTradeSettlementFields } from "@/lib/closed-trade-settlement";
@@ -1856,6 +1856,8 @@ export default function AiTradingPage() {
   } | null>(null);
   const [livePositions, setLivePositions] = useState<LivePositionRowView[]>([]);
   const [positionFeedStatus, setPositionFeedStatus] = useState<PositionFeedStatus>("PENDING");
+  const [executionPositionReadStatus, setExecutionPositionReadStatus] =
+    useState<PositionFeedStatus>("PENDING");
   const [market, setMarket] = useState<MarketIntelligenceView | null>(null);
   const [chartInstrument, setChartInstrument] = useState("EURUSD");
   const previousAiFocusRef = useRef<string | null>(null);
@@ -2256,6 +2258,7 @@ export default function AiTradingPage() {
           setAllocationAmount("");
           setExecution(null);
           setExecutionScopedBrokerId(null);
+          setExecutionPositionReadStatus("PENDING");
           setRealised24hReport(null);
           setPendingAutomationAction(null);
         }
@@ -2405,9 +2408,15 @@ export default function AiTradingPage() {
         // Secondary read failures must never erase the last authoritative UI
         // snapshot. Keep the previous data on screen and let the existing
         // polling loops retry automatically.
-        if (snapshot && selectedBrokerIdRef.current === brokerId) {
-          setExecution(snapshot);
-          setExecutionScopedBrokerId(brokerId || null);
+        if (selectedBrokerIdRef.current === brokerId) {
+          setExecutionPositionReadStatus(
+            snapshot && !snapshot.degradedFeeds.includes("OPEN_POSITIONS")
+              ? "CURRENT" : "STALE",
+          );
+          if (snapshot) {
+            setExecution(snapshot);
+            setExecutionScopedBrokerId(brokerId || null);
+          }
         }
         applyPositionRead(positionReadSequence, positions);
         if (brokerId && realisedReport && selectedBrokerIdRef.current === brokerId) {
@@ -2831,6 +2840,7 @@ export default function AiTradingPage() {
     setPendingAutomationAction(null);
     setExecution(null);
     setExecutionScopedBrokerId(null);
+    setExecutionPositionReadStatus("PENDING");
     setRealised24hReport(null);
     selectedBrokerIdRef.current = nextId;
     setSelectedBrokerId(nextId);
@@ -3096,13 +3106,23 @@ export default function AiTradingPage() {
     }
   }
 
+  const paperBrokerConnectionId =
+    terminal?.sessionBroker?.id ?? terminal?.primaryBroker?.id ?? null;
+  const paperScopeMatches =
+    paperBrokerConnectionId !== null && executionScopedBrokerId === paperBrokerConnectionId;
+  const effectivePositionFeedStatus = effectiveOpenPositionFeedStatus(
+    positionFeedStatus,
+    terminal?.session?.executionMode === "PAPER_ONLY"
+      ? { status: executionPositionReadStatus, scopeMatches: paperScopeMatches }
+      : null,
+  );
+
   const aiOpenPositions = useMemo(() => {
     const rows = resolveAiOpenPositionRows({
         executionMode: terminal?.session?.executionMode ?? null,
-        executionOpenPositions: execution?.openPositions ?? null,
+        executionOpenPositions: paperScopeMatches ? execution?.openPositions ?? null : null,
         livePositions,
-        paperBrokerConnectionId:
-          terminal?.sessionBroker?.id ?? terminal?.primaryBroker?.id ?? null,
+        paperBrokerConnectionId,
         paperBrokerName:
           terminal?.sessionBroker?.displayName ??
           terminal?.sessionBroker?.brokerName ??
@@ -3110,10 +3130,11 @@ export default function AiTradingPage() {
           terminal?.primaryBroker?.brokerName ??
           null,
       });
-    return positionFeedStatus === "CURRENT"
+    return effectivePositionFeedStatus === "CURRENT"
       ? rows
       : rows.map((row) => ({ ...row, markIsStale: true }));
-  }, [execution?.openPositions, livePositions, terminal, positionFeedStatus]);
+  }, [execution?.openPositions, livePositions, terminal, effectivePositionFeedStatus,
+    paperScopeMatches, paperBrokerConnectionId]);
 
   async function closePositionNow(tradeId: string) {
     if (closingTradeId || closingAllPositions) return;
@@ -3251,7 +3272,7 @@ export default function AiTradingPage() {
   const averageLossDisplay = realised24hAverageLoss
     ? signedMoney(`-${realised24hAverageLoss}`, realisedCurrency)
     : "—";
-  const positionDisplay = describeOpenPositionFeed(aiOpenPositions, positionFeedStatus);
+  const positionDisplay = describeOpenPositionFeed(aiOpenPositions, effectivePositionFeedStatus);
   const positionCurrency = positionDisplay.currency;
   const totalUnrealisedPnl = positionDisplay.emptyConfirmed
     ? "0"
@@ -3262,7 +3283,7 @@ export default function AiTradingPage() {
   const openPositionPnlLabel = positionDisplay.emptyConfirmed
     ? money("0", allocation?.accountCurrency)
     : aiOpenPositions.length === 0
-      ? positionFeedStatus === "PENDING" ? "Checking positions" : "Positions unavailable"
+      ? effectivePositionFeedStatus === "PENDING" ? "Checking positions" : "Positions unavailable"
       : positionCurrency === null
         ? "Mixed or unknown currencies"
         : totalUnrealisedPnlUnavailable
@@ -3523,7 +3544,7 @@ export default function AiTradingPage() {
               />
               <FinancialKpi
                 label="Open P&L"
-                loading={positionFeedStatus === "PENDING"}
+                loading={effectivePositionFeedStatus === "PENDING"}
                 value={openPositionPnlLabel}
                 hint={positionDisplay.countLabel}
                 tone={openPnlTone}
