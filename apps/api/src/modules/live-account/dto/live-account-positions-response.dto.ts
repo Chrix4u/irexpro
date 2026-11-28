@@ -105,7 +105,8 @@ export class LivePositionRowViewDto {
 
   @ApiPropertyOptional({
     type: LivePartialTradePathDiagnosticsDto,
-    description: 'Additive partial path telemetry when the latest P&L is unknown; legacy pathDiagnostics is null.',
+    description:
+      'Additive partial path telemetry when the latest P&L is unknown; legacy pathDiagnostics is null.',
   })
   pathDiagnosticsV2?: LivePartialTradePathDiagnosticsDto;
 
@@ -172,39 +173,39 @@ export function toLivePositionRowView(
   providerPosition: BrokerPositionDisplay | null = null,
 ): LivePositionRowViewDto {
   const diagnostics: LivePartialTradePathDiagnosticsDto | null = providerPosition?.pathDiagnostics
+    ? {
+        maxFavorablePnl: providerPosition.pathDiagnostics.maxFavorablePnl,
+        maxAdversePnl: providerPosition.pathDiagnostics.maxAdversePnl,
+        latestUnrealisedPnl: providerPosition.pathDiagnostics.latestUnrealisedPnl,
+        profitGiveback: providerPosition.pathDiagnostics.profitGiveback,
+        observationCount: providerPosition.pathDiagnostics.observationCount,
+        sameBarProtectionAmbiguityCount:
+          providerPosition.pathDiagnostics.sameBarProtectionAmbiguityCount,
+        lastSameBarProtectionAmbiguityAt: toIsoString(
+          providerPosition.pathDiagnostics.lastSameBarProtectionAmbiguityAt,
+        ),
+        peakObservedAt: toIsoString(providerPosition.pathDiagnostics.peakObservedAt),
+        lastObservedAt: toIsoString(providerPosition.pathDiagnostics.lastObservedAt),
+      }
+    : trade.maxFavorablePnl != null &&
+        trade.maxAdversePnl != null &&
+        trade.profitGiveback != null &&
+        trade.pathObservationCount != null &&
+        trade.pathObservationCount > 0
       ? {
-          maxFavorablePnl: providerPosition.pathDiagnostics.maxFavorablePnl,
-          maxAdversePnl: providerPosition.pathDiagnostics.maxAdversePnl,
-          latestUnrealisedPnl: providerPosition.pathDiagnostics.latestUnrealisedPnl,
-          profitGiveback: providerPosition.pathDiagnostics.profitGiveback,
-          observationCount: providerPosition.pathDiagnostics.observationCount,
-          sameBarProtectionAmbiguityCount:
-            providerPosition.pathDiagnostics.sameBarProtectionAmbiguityCount,
-          lastSameBarProtectionAmbiguityAt: toIsoString(
-            providerPosition.pathDiagnostics.lastSameBarProtectionAmbiguityAt,
-          ),
-          peakObservedAt: toIsoString(providerPosition.pathDiagnostics.peakObservedAt),
-          lastObservedAt: toIsoString(providerPosition.pathDiagnostics.lastObservedAt),
+          maxFavorablePnl: trade.maxFavorablePnl,
+          maxAdversePnl: trade.maxAdversePnl,
+          latestUnrealisedPnl: trade.accountCurrency
+            ? (providerPosition?.unrealisedPnl ?? null)
+            : null,
+          profitGiveback: trade.profitGiveback,
+          observationCount: trade.pathObservationCount,
+          sameBarProtectionAmbiguityCount: trade.sameBarProtectionAmbiguityCount ?? 0,
+          lastSameBarProtectionAmbiguityAt: toIsoString(trade.lastSameBarProtectionAmbiguityAt),
+          peakObservedAt: toIsoString(trade.pathPeakObservedAt),
+          lastObservedAt: toIsoString(trade.pathLastObservedAt),
         }
-      : trade.maxFavorablePnl != null &&
-          trade.maxAdversePnl != null &&
-          trade.profitGiveback != null &&
-          trade.pathObservationCount != null &&
-          trade.pathObservationCount > 0
-        ? {
-            maxFavorablePnl: trade.maxFavorablePnl,
-            maxAdversePnl: trade.maxAdversePnl,
-            latestUnrealisedPnl: trade.accountCurrency
-              ? (providerPosition?.unrealisedPnl ?? null)
-              : null,
-            profitGiveback: trade.profitGiveback,
-            observationCount: trade.pathObservationCount,
-            sameBarProtectionAmbiguityCount: trade.sameBarProtectionAmbiguityCount ?? 0,
-            lastSameBarProtectionAmbiguityAt: toIsoString(trade.lastSameBarProtectionAmbiguityAt),
-            peakObservedAt: toIsoString(trade.pathPeakObservedAt),
-            lastObservedAt: toIsoString(trade.pathLastObservedAt),
-          }
-        : null;
+      : null;
   return {
     id: trade.id,
     brokerConnectionId: trade.brokerConnectionId,
@@ -221,9 +222,10 @@ export function toLivePositionRowView(
     markObservedAt: toIsoString(providerPosition?.markObservedAt ?? null),
     markIsStale: providerPosition?.markIsStale ?? false,
     unrealisedPnl: trade.accountCurrency ? (providerPosition?.unrealisedPnl ?? null) : null,
-    pathDiagnostics: diagnostics && diagnostics.latestUnrealisedPnl !== null
-      ? { ...diagnostics, latestUnrealisedPnl: diagnostics.latestUnrealisedPnl }
-      : null,
+    pathDiagnostics:
+      diagnostics && diagnostics.latestUnrealisedPnl !== null
+        ? { ...diagnostics, latestUnrealisedPnl: diagnostics.latestUnrealisedPnl }
+        : null,
     ...(diagnostics && diagnostics.latestUnrealisedPnl === null
       ? { pathDiagnosticsV2: diagnostics }
       : {}),

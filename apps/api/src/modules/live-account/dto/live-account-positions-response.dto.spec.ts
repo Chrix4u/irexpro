@@ -61,8 +61,9 @@ it('projects persisted cTrader path telemetry when the provider position has no 
   // Never send a null latest value inside the legacy field.
   for (const row of [missingMark]) {
     const wire = JSON.parse(JSON.stringify(row));
-    expect(wire.pathDiagnostics === null ||
-      typeof wire.pathDiagnostics.latestUnrealisedPnl === 'string').toBe(true);
+    expect(
+      wire.pathDiagnostics === null || typeof wire.pathDiagnostics.latestUnrealisedPnl === 'string',
+    ).toBe(true);
     expect(wire.pathDiagnosticsV2.latestUnrealisedPnl).toBeNull();
   }
 
