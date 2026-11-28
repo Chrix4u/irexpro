@@ -15,6 +15,32 @@ const SCOPED_WRITE_APPROVALS = new Map([
     },
   ],
 ]);
+// Exact candidate-only signing job. Any changed command, action, permission,
+// guard, dependency or artifact requires new security review.
+const MAIN_ATTEST_JOB = [
+  "  attest-main-candidate:",
+  "    name: Attest trusted main runtime manifest (candidate only)",
+  "    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Chrix4u/irexpro'",
+  "    needs: [bind-runtime]",
+  "    runs-on: ubuntu-24.04",
+  "    timeout-minutes: 5",
+  "    permissions:",
+  "      contents: read",
+  "      id-token: write",
+  "      attestations: write",
+  "    steps:",
+  "      - name: Download manifest from this successful main build",
+  "        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0",
+  "        with:",
+  "          name: irexpro-combined-runtime-manifest-${{ github.sha }}",
+  "          path: ${{ runner.temp }}/trusted-main-manifest",
+  "      - name: Sign bound manifest and rehearsal evidence",
+  "        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3",
+  "        with:",
+  "          subject-path: |",
+  "            ${{ runner.temp }}/trusted-main-manifest/runtime-manifest.json",
+  "            ${{ runner.temp }}/trusted-main-manifest/packaged-schema-evidence.txt"
+];
 const FLOATING_GITHUB_RUNNER = /^(?:ubuntu|windows|macos)-latest$/i;
 
 function stripMatchingQuotes(value) {
@@ -68,6 +94,14 @@ function jobBoundsForLine(lines, lineIndex) {
 }
 
 function isApprovedScopedWrite(workflowName, lines, lineIndex, permission) {
+  if (workflowName === 'hosted-runtime-build.yml' && ['id-token', 'attestations'].includes(permission)) {
+    const bounds = jobBoundsForLine(lines, lineIndex);
+    if (!bounds || bounds.job !== 'attest-main-candidate') return false;
+    const actual = lines.slice(bounds.start, bounds.end)
+      .filter((line) => line.trim() && !line.trimStart().startsWith('#'))
+      .map((line) => line.trimEnd());
+    return JSON.stringify(actual) === JSON.stringify(MAIN_ATTEST_JOB);
+  }
   const approval = SCOPED_WRITE_APPROVALS.get(workflowName);
   if (!approval || approval.permission !== permission) return false;
 
@@ -315,6 +349,23 @@ export function runSelfTests() {
     'MT5 contents write outside the approved publish-tag-release job must fail',
   );
 
+  const fixture = goodWorkflow() + MAIN_ATTEST_JOB.join('\n') + '\n';
+  assert(auditWorkflowText('hosted-runtime-build.yml', fixture).failures.length === 0,
+    'exact main-only signing job must pass');
+  for (const changed of [
+    fixture.replace("github.event_name == 'push'", "github.event_name == 'pull_request'"),
+    fixture.replace('    needs: [bind-runtime]', '    needs: [test]'),
+    fixture.replace('  attest-main-candidate:', '  other-job:'),
+    fixture.replace('      contents: read\n      id-token', '      contents: write\n      id-token'),
+    fixture.replace('    steps:\n      - name: Download manifest', '    steps:\n      - run: echo injected\n      - name: Download manifest'),
+    fixture.replace('irexpro-combined-runtime-manifest-', 'unreviewed-artifact-'),
+    fixture.replace('977bb373ede98d70efdf65b84cb5f73e068dcc2a', 'v3'),
+  ]) {
+    assert(auditWorkflowText('hosted-runtime-build.yml', changed).failures.some((f) =>
+      f.includes('unapproved token write permission')), 'modified signing job must fail closed');
+  }
+  assert(auditWorkflowText('other.yml', fixture).failures.some((f) =>
+    f.includes('unapproved token write permission')), 'another workflow must not sign');
   const codeqlWrite = auditWorkflowText(
     'codeql.yml',
     goodWorkflow('  security-events: write\n'),
