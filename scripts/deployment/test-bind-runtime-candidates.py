@@ -91,6 +91,8 @@ class BindingTests(unittest.TestCase):
             f"source_sha={self.sha}",
             "packaged_api_startup=PASS",
             "clean_candidate_layout=PASS",
+            "launch_contract=PASS",
+            "auxiliary_core_restart_rehearsal=PASS",
             "concurrent_core_services=PASS",
             "ai_paper_scheduler_disabled=PASS",
             "web_login=PASS",

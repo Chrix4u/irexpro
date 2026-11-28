@@ -123,7 +123,9 @@ jobs:
       - name: Test fail-closed manifest binding
         run: python3 scripts/deployment/test-bind-runtime-candidates.py
       - name: Test clean candidate layout and unsafe archive refusal
-        run: python3 scripts/deployment/test-stage-runtime-candidate.py
+        run: |
+          python3 scripts/deployment/test-stage-runtime-candidate.py
+          python3 scripts/deployment/test-candidate-service-contract.py
       - name: Download exact Node candidate
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:

@@ -113,6 +113,8 @@ def verify_bound(sha, node, ai, manifest, evidence):
         "source_sha": sha,
         "packaged_api_startup": "PASS",
         "clean_candidate_layout": "PASS",
+        "launch_contract": "PASS",
+        "auxiliary_core_restart_rehearsal": "PASS",
         "concurrent_core_services": "PASS",
         "ai_paper_scheduler_disabled": "PASS",
         "web_login": "PASS",

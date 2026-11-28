@@ -49,6 +49,13 @@ release="$scratch/$sha"
 python3 scripts/deployment/stage-runtime-candidate.py \
   --sha "$sha" --node "$artifact" --ai "$RUNNER_TEMP/ai-candidate" \
   --manifest "$manifest" --release "$release"
+# Validate the generated plan and consume its exact allowlisted argv tokens.
+for service in api web admin ai; do
+  python3 scripts/deployment/candidate-service-contract.py \
+    --release "$release" --sha "$sha" --service "$service" > "$scratch/$service.argv"
+done
+mapfile -t api_argv < "$scratch/api.argv"
+mapfile -t ai_argv < "$scratch/ai.argv"
 mkdir "$scratch/ai-image"
 # Pull known images before creating the isolated, no-egress network.
 pg_image='postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55'
@@ -160,7 +167,7 @@ api="$(docker run -d --network "$network" --cap-drop ALL \
   -e BROKER_PARITY_V7_SIGNAL_EXECUTION_ENABLED=false -e V8_DEDICATED_PAPER_ENABLED=false \
   -e AI_ENGINE_SCHEDULER_ENABLED=false -e PAYSTACK_ENABLED=false -e STRIPE_ENABLED=false \
   -e NESTJS_INTERNAL_API_KEY -e AI_ENGINE_BASE_URL=http://127.0.0.1:39053/api/v1 \
-  "$node_image" node dist/main.js)"
+  "$node_image" "${api_argv[@]}")"
 if ! docker exec -i "$api" node - <<'NODE'
 const assert = require('node:assert/strict');
 (async () => {
@@ -200,18 +207,21 @@ ai="$(docker run -d --network "container:$api" --cap-drop ALL \
   -e AI_SIGNAL_MODE=paper -e AI_SCHEDULER_ENABLED=false -e AI_ALLOW_MOCK_MARKET_DATA=false \
   -e REDIS_HOST=disposable-redis -e REDIS_PORT=6379 -e REDIS_PASSWORD= \
   -e NESTJS_INTERNAL_API_KEY -e NESTJS_API_BASE_URL=http://127.0.0.1:39054/api/v1 \
-  "$ai_image" python3.11 -S -m uvicorn app.main:app --host 127.0.0.1 --port 39053)"
+  "$ai_image" "${ai_argv[@]}" --host 127.0.0.1 --port 39053)"
 start_frontend() {
   local component="$1" port="$2"
+  local -a argv
+  mapfile -t argv < "$scratch/$component.argv"
   docker run -d --network "container:$api" --cap-drop ALL \
     --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
     -v "$release/$component:/candidate:rw" -v "$node_bin:/usr/local/bin/node:ro" \
     -w "/candidate/apps/$component" -e HOME=/tmp -e NODE_ENV=production \
     -e HOSTNAME=127.0.0.1 -e PORT="$port" -e NEXT_TELEMETRY_DISABLED=1 \
-    "$node_image" node server.js
+    "$node_image" "${argv[@]}"
 }
 web="$(start_frontend web 39051)"
 admin="$(start_frontend admin 39052)"
+verify_core_services() {
 if ! docker exec -i "$api" node - <<'NODE'
 const assert = require('node:assert/strict');
 async function waitFor(url, validate) {
@@ -253,8 +263,17 @@ fi
 for service in "$api" "$ai" "$web" "$admin"; do
   test "$(docker inspect --format '{{.State.Running}}' "$service")" = true
 done
+}
+verify_core_services
+# Rehearse process recovery only inside the disposable hosted network. No
+# production supervisor or API restart is implied by this check.
+for service in "$ai" "$web" "$admin"; do
+  docker restart -t 15 "$service" >/dev/null
+  verify_core_services
+done
 {
   printf 'source_sha=%s\n' "$sha"
+  printf '%s\n' 'launch_contract=PASS' 'auxiliary_core_restart_rehearsal=PASS'
   printf '%s\n' 'clean_candidate_layout=PASS' 'concurrent_core_services=PASS' 'ai_paper_scheduler_disabled=PASS' 'web_login=PASS' 'admin_route=PASS'
   printf 'redis_image_digest=%s\n' "$redis_digest"
   printf '%s\n' 'packaged_api_startup=PASS' 'api_dependency_readiness=PASS' 'protected_route_unauthenticated=401'
