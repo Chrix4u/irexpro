@@ -75,11 +75,11 @@ const splits = result.splits;
 console.log('[rh-run] rows: dev=%d val=%d test(untouched)=%d',
   splits.devRows, splits.valRows, splits.testRows);
 for (const sym of result.provenance.perSymbol) {
-  console.log('[rh-run] %s: M1=%d spread median %.2f pips (p10 %.2f p90 %.2f)',
+  console.log('[rh-run] %s: M1=%d spread median %s pips (p10 %s p90 %s)',
     sym.symbol, sym.m1Bars,
-    sym.measuredSpread.medianSpreadPips,
-    sym.measuredSpread.p10SpreadPips,
-    sym.measuredSpread.p90SpreadPips);
+    sym.measuredSpread.medianSpreadPips.toFixed(2),
+    sym.measuredSpread.p10SpreadPips.toFixed(2),
+    sym.measuredSpread.p90SpreadPips.toFixed(2));
 }
 const dirTest = result.testEvaluation.direction;
 for (const [modelId, block] of Object.entries(dirTest)) {

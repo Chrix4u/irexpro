@@ -1,0 +1,4878 @@
+{
+  "phase": "RH real historical market intelligence campaign",
+  "campaignDate": "2026-11-28",
+  "config": {
+    "dataDir": "/home/z/my-project/data/m1",
+    "symbols": [
+      "EURUSD",
+      "GBPUSD",
+      "USDJPY",
+      "AUDUSD",
+      "USDCAD",
+      "USDCHF"
+    ],
+    "months": [
+      "202511",
+      "202512",
+      "202601",
+      "202602",
+      "202603",
+      "202604",
+      "202605",
+      "202606",
+      "202607",
+      "202608",
+      "202609",
+      "202610"
+    ],
+    "commissionPips": 0.2,
+    "commissionPipsHigh": 0.6,
+    "devEndSec": 1782864000,
+    "valEndSec": 1788220800,
+    "nFolds": 5,
+    "stumpsSmall": 25,
+    "stumpsLarge": 100
+  },
+  "provenance": {
+    "sourceTag": "PUBLIC_MARKET_DATA",
+    "description": "HistData.com Generic ASCII tick archives (legitimately free; no subscription; no account), imported by the in-repo import_histdata_ticks.py into canonical UTC M1, aggregated through the PI-1 contract. Offline data directory; not part of the repository. Operator private broker-account records NOT used.",
+    "perSymbol": [
+      {
+        "symbol": "EURUSD",
+        "m1Bars": 369573,
+        "firstT": 1762120800,
+        "lastT": 1793393940,
+        "monthFiles": [
+          {
+            "month": "202511",
+            "file": "EURUSD_202511_M1.csv",
+            "rows": 29087,
+            "firstT": 1762120800,
+            "lastT": 1764565140
+          },
+          {
+            "month": "202512",
+            "file": "EURUSD_202512_M1.csv",
+            "rows": 31348,
+            "firstT": 1764565200,
+            "lastT": 1767218280
+          },
+          {
+            "month": "202601",
+            "file": "EURUSD_202601_M1.csv",
+            "rows": 30150,
+            "firstT": 1767305040,
+            "lastT": 1769810340
+          },
+          {
+            "month": "202602",
+            "file": "EURUSD_202602_M1.csv",
+            "rows": 28704,
+            "firstT": 1769983200,
+            "lastT": 1772229540
+          },
+          {
+            "month": "202603",
+            "file": "EURUSD_202603_M1.csv",
+            "rows": 31980,
+            "firstT": 1772402400,
+            "lastT": 1775019540
+          },
+          {
+            "month": "202604",
+            "file": "EURUSD_202604_M1.csv",
+            "rows": 31532,
+            "firstT": 1775019600,
+            "lastT": 1777611540
+          },
+          {
+            "month": "202605",
+            "file": "EURUSD_202605_M1.csv",
+            "rows": 29546,
+            "firstT": 1777611600,
+            "lastT": 1780289940
+          },
+          {
+            "month": "202606",
+            "file": "EURUSD_202606_M1.csv",
+            "rows": 31521,
+            "firstT": 1780290000,
+            "lastT": 1782881940
+          },
+          {
+            "month": "202607",
+            "file": "EURUSD_202607_M1.csv",
+            "rows": 32534,
+            "firstT": 1782882000,
+            "lastT": 1785535140
+          },
+          {
+            "month": "202608",
+            "file": "EURUSD_202608_M1.csv",
+            "rows": 30497,
+            "firstT": 1785708000,
+            "lastT": 1788238740
+          },
+          {
+            "month": "202609",
+            "file": "EURUSD_202609_M1.csv",
+            "rows": 31505,
+            "firstT": 1788238800,
+            "lastT": 1790830740
+          },
+          {
+            "month": "202610",
+            "file": "EURUSD_202610_M1.csv",
+            "rows": 31169,
+            "firstT": 1790830800,
+            "lastT": 1793393940
+          }
+        ],
+        "aggregates": {
+          "M5": 74262,
+          "M15": 24763,
+          "H1": 6192,
+          "H4": 1603
+        },
+        "gapBuckets": {
+          "M5": 1230,
+          "M15": 977,
+          "H1": 620,
+          "H4": 459
+        },
+        "measuredSpread": {
+          "n": 369573,
+          "medianPoints": 3,
+          "p10Points": 1,
+          "p90Points": 6,
+          "medianSpreadPips": 0.3,
+          "p10SpreadPips": 0.1,
+          "p90SpreadPips": 0.6
+        }
+      },
+      {
+        "symbol": "GBPUSD",
+        "m1Bars": 369194,
+        "firstT": 1762120860,
+        "lastT": 1793393940,
+        "monthFiles": [
+          {
+            "month": "202511",
+            "file": "GBPUSD_202511_M1.csv",
+            "rows": 29039,
+            "firstT": 1762120860,
+            "lastT": 1764565140
+          },
+          {
+            "month": "202512",
+            "file": "GBPUSD_202512_M1.csv",
+            "rows": 31295,
+            "firstT": 1764565200,
+            "lastT": 1767218280
+          },
+          {
+            "month": "202601",
+            "file": "GBPUSD_202601_M1.csv",
+            "rows": 30108,
+            "firstT": 1767304800,
+            "lastT": 1769810340
+          },
+          {
+            "month": "202602",
+            "file": "GBPUSD_202602_M1.csv",
+            "rows": 28669,
+            "firstT": 1769983440,
+            "lastT": 1772229540
+          },
+          {
+            "month": "202603",
+            "file": "GBPUSD_202603_M1.csv",
+            "rows": 31946,
+            "firstT": 1772402400,
+            "lastT": 1775019540
+          },
+          {
+            "month": "202604",
+            "file": "GBPUSD_202604_M1.csv",
+            "rows": 31477,
+            "firstT": 1775019600,
+            "lastT": 1777611540
+          },
+          {
+            "month": "202605",
+            "file": "GBPUSD_202605_M1.csv",
+            "rows": 29385,
+            "firstT": 1777611600,
+            "lastT": 1780289940
+          },
+          {
+            "month": "202606",
+            "file": "GBPUSD_202606_M1.csv",
+            "rows": 31533,
+            "firstT": 1780290000,
+            "lastT": 1782881940
+          },
+          {
+            "month": "202607",
+            "file": "GBPUSD_202607_M1.csv",
+            "rows": 32533,
+            "firstT": 1782882000,
+            "lastT": 1785535140
+          },
+          {
+            "month": "202608",
+            "file": "GBPUSD_202608_M1.csv",
+            "rows": 30522,
+            "firstT": 1785708120,
+            "lastT": 1788238740
+          },
+          {
+            "month": "202609",
+            "file": "GBPUSD_202609_M1.csv",
+            "rows": 31522,
+            "firstT": 1788238800,
+            "lastT": 1790830740
+          },
+          {
+            "month": "202610",
+            "file": "GBPUSD_202610_M1.csv",
+            "rows": 31165,
+            "firstT": 1790830800,
+            "lastT": 1793393940
+          }
+        ],
+        "aggregates": {
+          "M5": 74240,
+          "M15": 24755,
+          "H1": 6190,
+          "H4": 1602
+        },
+        "gapBuckets": {
+          "M5": 1281,
+          "M15": 989,
+          "H1": 635,
+          "H4": 460
+        },
+        "measuredSpread": {
+          "n": 369194,
+          "medianPoints": 7,
+          "p10Points": 4,
+          "p90Points": 10,
+          "medianSpreadPips": 0.7,
+          "p10SpreadPips": 0.4,
+          "p90SpreadPips": 1
+        }
+      },
+      {
+        "symbol": "USDJPY",
+        "m1Bars": 370178,
+        "firstT": 1762121040,
+        "lastT": 1793393940,
+        "monthFiles": [
+          {
+            "month": "202511",
+            "file": "USDJPY_202511_M1.csv",
+            "rows": 29120,
+            "firstT": 1762121040,
+            "lastT": 1764565140
+          },
+          {
+            "month": "202512",
+            "file": "USDJPY_202512_M1.csv",
+            "rows": 31565,
+            "firstT": 1764565200,
+            "lastT": 1767218280
+          },
+          {
+            "month": "202601",
+            "file": "USDJPY_202601_M1.csv",
+            "rows": 30129,
+            "firstT": 1767305040,
+            "lastT": 1769810340
+          },
+          {
+            "month": "202602",
+            "file": "USDJPY_202602_M1.csv",
+            "rows": 28732,
+            "firstT": 1769983200,
+            "lastT": 1772229540
+          },
+          {
+            "month": "202603",
+            "file": "USDJPY_202603_M1.csv",
+            "rows": 31932,
+            "firstT": 1772402400,
+            "lastT": 1775019540
+          },
+          {
+            "month": "202604",
+            "file": "USDJPY_202604_M1.csv",
+            "rows": 31472,
+            "firstT": 1775019600,
+            "lastT": 1777611540
+          },
+          {
+            "month": "202605",
+            "file": "USDJPY_202605_M1.csv",
+            "rows": 30055,
+            "firstT": 1777611600,
+            "lastT": 1780289940
+          },
+          {
+            "month": "202606",
+            "file": "USDJPY_202606_M1.csv",
+            "rows": 31249,
+            "firstT": 1780290000,
+            "lastT": 1782881940
+          },
+          {
+            "month": "202607",
+            "file": "USDJPY_202607_M1.csv",
+            "rows": 32584,
+            "firstT": 1782882000,
+            "lastT": 1785535140
+          },
+          {
+            "month": "202608",
+            "file": "USDJPY_202608_M1.csv",
+            "rows": 30564,
+            "firstT": 1785708000,
+            "lastT": 1788238740
+          },
+          {
+            "month": "202609",
+            "file": "USDJPY_202609_M1.csv",
+            "rows": 31588,
+            "firstT": 1788238800,
+            "lastT": 1790830740
+          },
+          {
+            "month": "202610",
+            "file": "USDJPY_202610_M1.csv",
+            "rows": 31188,
+            "firstT": 1790830800,
+            "lastT": 1793393940
+          }
+        ],
+        "aggregates": {
+          "M5": 74346,
+          "M15": 24785,
+          "H1": 6197,
+          "H4": 1602
+        },
+        "gapBuckets": {
+          "M5": 984,
+          "M15": 739,
+          "H1": 469,
+          "H4": 382
+        },
+        "measuredSpread": {
+          "n": 370178,
+          "medianPoints": 4,
+          "p10Points": 3,
+          "p90Points": 8,
+          "medianSpreadPips": 0.4,
+          "p10SpreadPips": 0.3,
+          "p90SpreadPips": 0.8
+        }
+      },
+      {
+        "symbol": "AUDUSD",
+        "m1Bars": 369327,
+        "firstT": 1762120800,
+        "lastT": 1793393940,
+        "monthFiles": [
+          {
+            "month": "202511",
+            "file": "AUDUSD_202511_M1.csv",
+            "rows": 29099,
+            "firstT": 1762120800,
+            "lastT": 1764565140
+          },
+          {
+            "month": "202512",
+            "file": "AUDUSD_202512_M1.csv",
+            "rows": 31379,
+            "firstT": 1764565200,
+            "lastT": 1767218280
+          },
+          {
+            "month": "202601",
+            "file": "AUDUSD_202601_M1.csv",
+            "rows": 30103,
+            "firstT": 1767305040,
+            "lastT": 1769810340
+          },
+          {
+            "month": "202602",
+            "file": "AUDUSD_202602_M1.csv",
+            "rows": 28695,
+            "firstT": 1769983200,
+            "lastT": 1772229540
+          },
+          {
+            "month": "202603",
+            "file": "AUDUSD_202603_M1.csv",
+            "rows": 31970,
+            "firstT": 1772402400,
+            "lastT": 1775019540
+          },
+          {
+            "month": "202604",
+            "file": "AUDUSD_202604_M1.csv",
+            "rows": 31506,
+            "firstT": 1775019600,
+            "lastT": 1777611540
+          },
+          {
+            "month": "202605",
+            "file": "AUDUSD_202605_M1.csv",
+            "rows": 29587,
+            "firstT": 1777611600,
+            "lastT": 1780289940
+          },
+          {
+            "month": "202606",
+            "file": "AUDUSD_202606_M1.csv",
+            "rows": 31529,
+            "firstT": 1780290000,
+            "lastT": 1782881940
+          },
+          {
+            "month": "202607",
+            "file": "AUDUSD_202607_M1.csv",
+            "rows": 32509,
+            "firstT": 1782882000,
+            "lastT": 1785535140
+          },
+          {
+            "month": "202608",
+            "file": "AUDUSD_202608_M1.csv",
+            "rows": 30423,
+            "firstT": 1785708000,
+            "lastT": 1788238740
+          },
+          {
+            "month": "202609",
+            "file": "AUDUSD_202609_M1.csv",
+            "rows": 31403,
+            "firstT": 1788238800,
+            "lastT": 1790830740
+          },
+          {
+            "month": "202610",
+            "file": "AUDUSD_202610_M1.csv",
+            "rows": 31124,
+            "firstT": 1790830800,
+            "lastT": 1793393940
+          }
+        ],
+        "aggregates": {
+          "M5": 74282,
+          "M15": 24770,
+          "H1": 6193,
+          "H4": 1603
+        },
+        "gapBuckets": {
+          "M5": 1380,
+          "M15": 1044,
+          "H1": 633,
+          "H4": 454
+        },
+        "measuredSpread": {
+          "n": 369327,
+          "medianPoints": 9,
+          "p10Points": 7,
+          "p90Points": 11,
+          "medianSpreadPips": 0.9,
+          "p10SpreadPips": 0.7,
+          "p90SpreadPips": 1.1
+        }
+      },
+      {
+        "symbol": "USDCAD",
+        "m1Bars": 369730,
+        "firstT": 1762121040,
+        "lastT": 1793393940,
+        "monthFiles": [
+          {
+            "month": "202511",
+            "file": "USDCAD_202511_M1.csv",
+            "rows": 29153,
+            "firstT": 1762121040,
+            "lastT": 1764565140
+          },
+          {
+            "month": "202512",
+            "file": "USDCAD_202512_M1.csv",
+            "rows": 31406,
+            "firstT": 1764565200,
+            "lastT": 1767218280
+          },
+          {
+            "month": "202601",
+            "file": "USDCAD_202601_M1.csv",
+            "rows": 30182,
+            "firstT": 1767304860,
+            "lastT": 1769810340
+          },
+          {
+            "month": "202602",
+            "file": "USDCAD_202602_M1.csv",
+            "rows": 28667,
+            "firstT": 1769983440,
+            "lastT": 1772229540
+          },
+          {
+            "month": "202603",
+            "file": "USDCAD_202603_M1.csv",
+            "rows": 31941,
+            "firstT": 1772402640,
+            "lastT": 1775019540
+          },
+          {
+            "month": "202604",
+            "file": "USDCAD_202604_M1.csv",
+            "rows": 31450,
+            "firstT": 1775019600,
+            "lastT": 1777611540
+          },
+          {
+            "month": "202605",
+            "file": "USDCAD_202605_M1.csv",
+            "rows": 30054,
+            "firstT": 1777611600,
+            "lastT": 1780289940
+          },
+          {
+            "month": "202606",
+            "file": "USDCAD_202606_M1.csv",
+            "rows": 31540,
+            "firstT": 1780290000,
+            "lastT": 1782881940
+          },
+          {
+            "month": "202607",
+            "file": "USDCAD_202607_M1.csv",
+            "rows": 32428,
+            "firstT": 1782882000,
+            "lastT": 1785535140
+          },
+          {
+            "month": "202608",
+            "file": "USDCAD_202608_M1.csv",
+            "rows": 30446,
+            "firstT": 1785708180,
+            "lastT": 1788238740
+          },
+          {
+            "month": "202609",
+            "file": "USDCAD_202609_M1.csv",
+            "rows": 31361,
+            "firstT": 1788238800,
+            "lastT": 1790830740
+          },
+          {
+            "month": "202610",
+            "file": "USDCAD_202610_M1.csv",
+            "rows": 31102,
+            "firstT": 1790830800,
+            "lastT": 1793393940
+          }
+        ],
+        "aggregates": {
+          "M5": 74379,
+          "M15": 24800,
+          "H1": 6201,
+          "H4": 1603
+        },
+        "gapBuckets": {
+          "M5": 1398,
+          "M15": 1033,
+          "H1": 632,
+          "H4": 453
+        },
+        "measuredSpread": {
+          "n": 369730,
+          "medianPoints": 12,
+          "p10Points": 9,
+          "p90Points": 15,
+          "medianSpreadPips": 1.2,
+          "p10SpreadPips": 0.9,
+          "p90SpreadPips": 1.5
+        }
+      },
+      {
+        "symbol": "USDCHF",
+        "m1Bars": 369620,
+        "firstT": 1762121040,
+        "lastT": 1793393940,
+        "monthFiles": [
+          {
+            "month": "202511",
+            "file": "USDCHF_202511_M1.csv",
+            "rows": 29028,
+            "firstT": 1762121040,
+            "lastT": 1764565140
+          },
+          {
+            "month": "202512",
+            "file": "USDCHF_202512_M1.csv",
+            "rows": 31414,
+            "firstT": 1764565200,
+            "lastT": 1767218280
+          },
+          {
+            "month": "202601",
+            "file": "USDCHF_202601_M1.csv",
+            "rows": 30074,
+            "firstT": 1767305040,
+            "lastT": 1769810340
+          },
+          {
+            "month": "202602",
+            "file": "USDCHF_202602_M1.csv",
+            "rows": 28650,
+            "firstT": 1769983200,
+            "lastT": 1772229540
+          },
+          {
+            "month": "202603",
+            "file": "USDCHF_202603_M1.csv",
+            "rows": 31942,
+            "firstT": 1772402400,
+            "lastT": 1775019540
+          },
+          {
+            "month": "202604",
+            "file": "USDCHF_202604_M1.csv",
+            "rows": 31423,
+            "firstT": 1775019600,
+            "lastT": 1777611540
+          },
+          {
+            "month": "202605",
+            "file": "USDCHF_202605_M1.csv",
+            "rows": 29998,
+            "firstT": 1777611600,
+            "lastT": 1780289940
+          },
+          {
+            "month": "202606",
+            "file": "USDCHF_202606_M1.csv",
+            "rows": 31511,
+            "firstT": 1780290000,
+            "lastT": 1782881940
+          },
+          {
+            "month": "202607",
+            "file": "USDCHF_202607_M1.csv",
+            "rows": 32444,
+            "firstT": 1782882000,
+            "lastT": 1785535140
+          },
+          {
+            "month": "202608",
+            "file": "USDCHF_202608_M1.csv",
+            "rows": 30436,
+            "firstT": 1785708180,
+            "lastT": 1788238740
+          },
+          {
+            "month": "202609",
+            "file": "USDCHF_202609_M1.csv",
+            "rows": 31533,
+            "firstT": 1788238800,
+            "lastT": 1790830740
+          },
+          {
+            "month": "202610",
+            "file": "USDCHF_202610_M1.csv",
+            "rows": 31167,
+            "firstT": 1790830800,
+            "lastT": 1793393940
+          }
+        ],
+        "aggregates": {
+          "M5": 74375,
+          "M15": 24801,
+          "H1": 6201,
+          "H4": 1603
+        },
+        "gapBuckets": {
+          "M5": 1517,
+          "M15": 1211,
+          "H1": 760,
+          "H4": 520
+        },
+        "measuredSpread": {
+          "n": 369620,
+          "medianPoints": 8,
+          "p10Points": 7,
+          "p90Points": 11,
+          "medianSpreadPips": 0.8,
+          "p10SpreadPips": 0.7,
+          "p90SpreadPips": 1.1
+        }
+      }
+    ]
+  },
+  "taskCaveats": {
+    "direction": "Label = forward 60-minute return > 0 (pure forward outcome); gate-eligible.",
+    "trendContinuation": "CAVEAT: continuation label embeds the past return sign; Layer-A AUC partially feature-determined — reported for completeness only, excluded from gate claims.",
+    "reversal": "CAVEAT: reversal label embeds the |past| > 0.5*sigma_W threshold — partially tautological — reported for completeness only, excluded from gate claims.",
+    "volExpansion": "Label = forward 24h realized vol exceeds trailing 24h realized vol (pure forward outcome), computed from the same M5 closes; rows sampled every 12 M5 bars overlap within the 288-bar label window — statistics are autocorrelated through overlapping labels; reported with caveat, excluded from gate claims."
+  },
+  "splits": {
+    "devEndSec": 1782864000,
+    "valEndSec": 1788220800,
+    "devRows": 24416,
+    "valRows": 6336,
+    "testRows": 6317,
+    "devRange": [
+      1762172100,
+      1782861600
+    ],
+    "valRange": [
+      1782865800,
+      1788218400
+    ],
+    "testRange": [
+      1788222900,
+      1793388000
+    ]
+  },
+  "layerSemantics": {
+    "layerA": "prediction quality on the FULL common grid (identical outcome definitions; 100% coverage; the only layer where improvement claims may be made)",
+    "layerB": "one identical standardized fixed-horizon policy for every candidate — direction-quality differences only, constant sizing, train-only breakeven thresholds, REAL measured spreads"
+  },
+  "devWalkForward": {
+    "direction": {
+      "prior-baseline": {
+        "layerA": {
+          "n": 19524,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.4981557142441508,
+            "se": 0.004132545228527296,
+            "z": -0.4462832597978512,
+            "n1": 9906,
+            "n0": 9618
+          },
+          "brier": 0.2499484649224218,
+          "accuracy": 0.5073755377996312
+        }
+      },
+      "logistic-l2": {
+        "layerA": {
+          "n": 19524,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5210208335143864,
+            "se": 0.0041271860506344685,
+            "z": 5.093260457971097,
+            "n1": 9906,
+            "n0": 9618
+          },
+          "brier": 0.2500290598548301,
+          "accuracy": 0.5179778733866011
+        }
+      },
+      "recency-logistic": {
+        "layerA": {
+          "n": 19524,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5038627078736421,
+            "se": 0.004132196952558134,
+            "z": 0.9347830991576449,
+            "n1": 9906,
+            "n0": 9618
+          },
+          "brier": 0.2530842452786222,
+          "accuracy": 0.5057877484122106
+        }
+      },
+      "stumps-25": {
+        "layerA": {
+          "n": 19524,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5202788516064313,
+            "se": 0.004127525861437138,
+            "z": 4.913076813374711,
+            "n1": 9906,
+            "n0": 9618
+          },
+          "brier": 0.24975653632010825,
+          "accuracy": 0.5185925015365703
+        }
+      },
+      "stumps-100": {
+        "layerA": {
+          "n": 19524,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5221502638421457,
+            "se": 0.004126647419253474,
+            "z": 5.367617242704189,
+            "n1": 9906,
+            "n0": 9618
+          },
+          "brier": 0.24962296671007056,
+          "accuracy": 0.5181827494365908
+        }
+      }
+    },
+    "trendContinuation": {
+      "prior-baseline": {
+        "layerA": {
+          "n": 19524,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.49003342071567857,
+            "se": 0.004131398466507554,
+            "z": -2.412398456628804,
+            "n1": 9555,
+            "n0": 9969
+          },
+          "brier": 0.24998475232003511,
+          "accuracy": 0.5106023355869699
+        }
+      },
+      "logistic-l2": {
+        "layerA": {
+          "n": 19524,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.509072032248164,
+            "se": 0.004132682722476649,
+            "z": 2.195192047728086,
+            "n1": 9555,
+            "n0": 9969
+          },
+          "brier": 0.2502047549197178,
+          "accuracy": 0.5110120876869494
+        }
+      },
+      "recency-logistic": {
+        "layerA": {
+          "n": 19524,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5071551847356843,
+            "se": 0.004132885038126007,
+            "z": 1.731280853369378,
+            "n1": 9555,
+            "n0": 9969
+          },
+          "brier": 0.251391083735482,
+          "accuracy": 0.5072730997746363
+        }
+      },
+      "stumps-25": {
+        "layerA": {
+          "n": 19524,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5067681870312883,
+            "se": 0.004132916873385495,
+            "z": 1.637629606071451,
+            "n1": 9555,
+            "n0": 9969
+          },
+          "brier": 0.24989075498348312,
+          "accuracy": 0.5033292358123336
+        }
+      },
+      "stumps-100": {
+        "layerA": {
+          "n": 19524,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5097214866872233,
+            "se": 0.004132597329356899,
+            "z": 2.352391465329651,
+            "n1": 9555,
+            "n0": 9969
+          },
+          "brier": 0.24991513898446827,
+          "accuracy": 0.5049170251997541
+        }
+      }
+    },
+    "reversal": {
+      "prior-baseline": {
+        "layerA": {
+          "n": 19524,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.49289909006426286,
+            "se": 0.00444226833578191,
+            "z": -1.5984873940505149,
+            "n1": 6135,
+            "n0": 13389
+          },
+          "brier": 0.21555880133994365,
+          "accuracy": 0.6857713583282115
+        }
+      },
+      "logistic-l2": {
+        "layerA": {
+          "n": 19524,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5284582467221356,
+            "se": 0.00447306907426593,
+            "z": 6.362129949179433,
+            "n1": 6135,
+            "n0": 13389
+          },
+          "brier": 0.2161103814699579,
+          "accuracy": 0.6832104077033395
+        }
+      },
+      "recency-logistic": {
+        "layerA": {
+          "n": 19524,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5157543417600711,
+            "se": 0.0044652786999547995,
+            "z": 3.5281877837167346,
+            "n1": 6135,
+            "n0": 13389
+          },
+          "brier": 0.21681653803663764,
+          "accuracy": 0.6824421225158779
+        }
+      },
+      "stumps-25": {
+        "layerA": {
+          "n": 19524,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.655236033813109,
+            "se": 0.004347725696892424,
+            "z": 35.70511219787057,
+            "n1": 6135,
+            "n0": 13389
+          },
+          "brier": 0.22055525419138028,
+          "accuracy": 0.6857713583282115
+        }
+      },
+      "stumps-100": {
+        "layerA": {
+          "n": 19524,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.6639682625770903,
+            "se": 0.004324788420199173,
+            "z": 37.913591751972675,
+            "n1": 6135,
+            "n0": 13389
+          },
+          "brier": 0.20361098960537977,
+          "accuracy": 0.6857713583282115
+        }
+      }
+    },
+    "volExpansion": {
+      "prior-baseline": {
+        "layerA": {
+          "n": 19476,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.4912875640361042,
+            "se": 0.004143203119325707,
+            "z": -2.102826174091541,
+            "n1": 9120,
+            "n0": 10356
+          },
+          "brier": 0.2495507244477431,
+          "accuracy": 0.5144280139659068
+        }
+      },
+      "logistic-l2": {
+        "layerA": {
+          "n": 19476,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.6108573066380707,
+            "se": 0.0040391901207421895,
+            "z": 27.445429238102065,
+            "n1": 9120,
+            "n0": 10356
+          },
+          "brier": 0.24024001280710774,
+          "accuracy": 0.581022797288971
+        }
+      },
+      "recency-logistic": {
+        "layerA": {
+          "n": 19476,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5910248550717272,
+            "se": 0.004076917899644581,
+            "z": 22.326879596879444,
+            "n1": 9120,
+            "n0": 10356
+          },
+          "brier": 0.2434861187750112,
+          "accuracy": 0.564489628260423
+        }
+      },
+      "stumps-25": {
+        "layerA": {
+          "n": 19476,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5730429124484153,
+            "se": 0.004103983075137818,
+            "z": 17.798054015113703,
+            "n1": 9120,
+            "n0": 10356
+          },
+          "brier": 0.24562476863570545,
+          "accuracy": 0.562589854179503
+        }
+      },
+      "stumps-100": {
+        "layerA": {
+          "n": 19476,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.595380157193389,
+            "se": 0.004069344644798485,
+            "z": 23.438702179061128,
+            "n1": 9120,
+            "n0": 10356
+          },
+          "brier": 0.24281926721841282,
+          "accuracy": 0.5699835695214623
+        }
+      }
+    },
+    "perFoldDirection": [
+      {
+        "fold": 1,
+        "trainRows": 4869,
+        "testRows": 4881,
+        "models": {
+          "prior-baseline": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5,
+                "se": 0.00826534874399086,
+                "z": 0,
+                "n1": 2470,
+                "n0": 2411
+              },
+              "brier": 0.24997436849891558,
+              "accuracy": 0.5060438434746978
+            }
+          },
+          "logistic-l2": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5115068083698702,
+                "se": 0.008261907482693715,
+                "z": 1.392754444899507,
+                "n1": 2470,
+                "n0": 2411
+              },
+              "brier": 0.2511667994952982,
+              "accuracy": 0.505838967424708
+            }
+          },
+          "recency-logistic": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.48066839401729927,
+                "se": 0.008259084136248297,
+                "z": -2.3406476630812167,
+                "n1": 2470,
+                "n0": 2411
+              },
+              "brier": 0.25911708671650674,
+              "accuracy": 0.4812538414259373
+            }
+          },
+          "stumps-25": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5111084990017077,
+                "se": 0.00826211600168679,
+                "z": 1.3445101714185366,
+                "n1": 2470,
+                "n0": 2411
+              },
+              "brier": 0.24987129731226185,
+              "accuracy": 0.5119852489244008
+            }
+          },
+          "stumps-100": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5111357862160106,
+                "se": 0.008262101921147905,
+                "z": 1.3478151591796717,
+                "n1": 2470,
+                "n0": 2411
+              },
+              "brier": 0.24996670073838087,
+              "accuracy": 0.5113706207744315
+            }
+          }
+        }
+      },
+      {
+        "fold": 2,
+        "trainRows": 9750,
+        "testRows": 4881,
+        "models": {
+          "prior-baseline": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5,
+                "se": 0.008265669374075123,
+                "z": 0,
+                "n1": 2477,
+                "n0": 2404
+              },
+              "brier": 0.24994418030061485,
+              "accuracy": 0.5074779758246261
+            }
+          },
+          "logistic-l2": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5173304887494063,
+                "se": 0.008258172895157952,
+                "z": 2.098586330103091,
+                "n1": 2477,
+                "n0": 2404
+              },
+              "brier": 0.2501290736842221,
+              "accuracy": 0.52099979512395
+            }
+          },
+          "recency-logistic": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5046272629992941,
+                "se": 0.008264855524389669,
+                "z": 0.5598722186539087,
+                "n1": 2477,
+                "n0": 2404
+              },
+              "brier": 0.25234835108727716,
+              "accuracy": 0.5138291333743086
+            }
+          },
+          "stumps-25": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.518057728439413,
+                "se": 0.008257592905776512,
+                "z": 2.1868029394838424,
+                "n1": 2477,
+                "n0": 2404
+              },
+              "brier": 0.24979916854717066,
+              "accuracy": 0.5148535136242574
+            }
+          },
+          "stumps-100": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5189324984533247,
+                "se": 0.008256866920167485,
+                "z": 2.292939759884206,
+                "n1": 2477,
+                "n0": 2404
+              },
+              "brier": 0.24967522143279644,
+              "accuracy": 0.5136242573243188
+            }
+          }
+        }
+      },
+      {
+        "fold": 3,
+        "trainRows": 14631,
+        "testRows": 4881,
+        "models": {
+          "prior-baseline": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5,
+                "se": 0.008266514850461986,
+                "z": 0,
+                "n1": 2491,
+                "n0": 2390
+              },
+              "brier": 0.24989965687832155,
+              "accuracy": 0.5103462405244827
+            }
+          },
+          "logistic-l2": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5170201008148162,
+                "se": 0.008258720758468506,
+                "z": 2.0608640626774744,
+                "n1": 2491,
+                "n0": 2390
+              },
+              "brier": 0.24980675540938943,
+              "accuracy": 0.5115754968244213
+            }
+          },
+          "recency-logistic": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5167417766721705,
+                "se": 0.008258942389815439,
+                "z": 2.0271090270366443,
+                "n1": 2491,
+                "n0": 2390
+              },
+              "brier": 0.25126804812963194,
+              "accuracy": 0.506658471624667
+            }
+          },
+          "stumps-25": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5185858210898145,
+                "se": 0.00825741558412865,
+                "z": 2.250803644367596,
+                "n1": 2491,
+                "n0": 2390
+              },
+              "brier": 0.24977538495323798,
+              "accuracy": 0.51259987707437
+            }
+          },
+          "stumps-100": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5144757948698998,
+                "se": 0.008260630244845517,
+                "z": 1.7523838303902342,
+                "n1": 2491,
+                "n0": 2390
+              },
+              "brier": 0.24969686583732179,
+              "accuracy": 0.5132145052243393
+            }
+          }
+        }
+      },
+      {
+        "fold": 4,
+        "trainRows": 19512,
+        "testRows": 4881,
+        "models": {
+          "prior-baseline": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5,
+                "se": 0.008265269633215777,
+                "z": 0,
+                "n1": 2468,
+                "n0": 2413
+              },
+              "brier": 0.2499756540117994,
+              "accuracy": 0.5056340913747183
+            }
+          },
+          "logistic-l2": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5486238775514316,
+                "se": 0.008214430710464194,
+                "z": 5.919324085294267,
+                "n1": 2468,
+                "n0": 2413
+              },
+              "brier": 0.24901361083041076,
+              "accuracy": 0.5334972341733252
+            }
+          },
+          "recency-logistic": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5257858399364329,
+                "se": 0.008250232478627963,
+                "z": 3.1254682826490683,
+                "n1": 2468,
+                "n0": 2413
+              },
+              "brier": 0.24960349518106684,
+              "accuracy": 0.5214095472239295
+            }
+          },
+          "stumps-25": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.542195804599747,
+                "se": 0.00822664911827361,
+                "z": 5.129160608785265,
+                "n1": 2468,
+                "n0": 2413
+              },
+              "brier": 0.24958029446775984,
+              "accuracy": 0.5349313665232535
+            }
+          },
+          "stumps-100": {
+            "layerA": {
+              "n": 4881,
+              "coverageOfGrid": 1,
+              "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+              "auc": {
+                "value": 0.5438214197677222,
+                "se": 0.008223717919136512,
+                "z": 5.328662801742047,
+                "n1": 2468,
+                "n0": 2413
+              },
+              "brier": 0.24915307883184457,
+              "accuracy": 0.534521614423274
+            }
+          }
+        }
+      }
+    ],
+    "regression": {
+      "prior-mean": {
+        "layerA": {
+          "n": 19524,
+          "nValid": 19524,
+          "ic": -0.008433833039368382,
+          "icSe": 0.00715729584889812,
+          "icZ": -1.1783546771601996,
+          "rmse": 2.8634894847789742
+        }
+      },
+      "ridge": {
+        "layerA": {
+          "n": 19524,
+          "nValid": 19524,
+          "ic": 0.017398556660686,
+          "icSe": 0.00715729584889812,
+          "icZ": 2.4308840975694115,
+          "rmse": 2.8650200277477125
+        }
+      },
+      "ar-5": {
+        "layerA": {
+          "n": 19524,
+          "nValid": 19524,
+          "ic": -0.015494211422115562,
+          "icSe": 0.00715729584889812,
+          "icZ": -2.1648136040793853,
+          "rmse": 2.867254274163475
+        }
+      },
+      "stumps-reg-25": {
+        "layerA": {
+          "n": 19524,
+          "nValid": 19524,
+          "ic": 0.027503856231117705,
+          "icSe": 0.00715729584889812,
+          "icZ": 3.8427720205742197,
+          "rmse": 2.862368849370874
+        }
+      }
+    }
+  },
+  "valEvaluation": {
+    "direction": {
+      "prior-baseline": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5,
+            "se": 0.007259104805180931,
+            "z": 0,
+            "n1": 3289,
+            "n0": 3047
+          },
+          "brier": 0.24976426384564307,
+          "accuracy": 0.5190972222222222
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.24976426384564307,
+          "brierSkillScore": -0.0005166246290533305,
+          "expectedCalibrationError": 0.011356396534225266,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6336,
+              "meanPredicted": 0.5077408256879969,
+              "meanObserved": 0.5190972222222222,
+              "gap": 0.011356396534225266
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.5190972222222222
+        }
+      },
+      "logistic-l2": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.527186273865117,
+            "se": 0.007240963638158513,
+            "z": 3.754510480048598,
+            "n1": 3289,
+            "n0": 3047
+          },
+          "brier": 0.2493098388577471,
+          "accuracy": 0.5194128787878788
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.2493098388577471,
+          "brierSkillScore": 0.0013037308855280427,
+          "expectedCalibrationError": 0.010352323957913225,
+          "reliability": [
+            {
+              "bin": 1,
+              "count": 3,
+              "meanPredicted": 0.3631944624591427,
+              "meanObserved": 0.6666666666666666,
+              "gap": 0.3034722042075239
+            },
+            {
+              "bin": 2,
+              "count": 6319,
+              "meanPredicted": 0.50851500737847,
+              "meanObserved": 0.518594714353537,
+              "gap": 0.010079706975066993
+            },
+            {
+              "bin": 3,
+              "count": 14,
+              "meanPredicted": 0.6436971707666224,
+              "meanObserved": 0.7142857142857143,
+              "gap": 0.07058854351909194
+            }
+          ],
+          "resolution": 0.0000947451900003439,
+          "baseRate": 0.5190972222222222
+        }
+      },
+      "recency-logistic": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5295523671260319,
+            "se": 0.0072381430352148135,
+            "z": 4.082865865216337,
+            "n1": 3289,
+            "n0": 3047
+          },
+          "brier": 0.24982068624921824,
+          "accuracy": 0.5265151515151515
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.24982068624921824,
+          "brierSkillScore": -0.0007426439638824611,
+          "expectedCalibrationError": 0.011023129930290183,
+          "reliability": [
+            {
+              "bin": 0,
+              "count": 1,
+              "meanPredicted": 0.14467686926782367,
+              "meanObserved": 1,
+              "gap": 0.8553231307321764
+            },
+            {
+              "bin": 1,
+              "count": 68,
+              "meanPredicted": 0.37074430986511003,
+              "meanObserved": 0.5,
+              "gap": 0.12925569013488997
+            },
+            {
+              "bin": 2,
+              "count": 6151,
+              "meanPredicted": 0.5097743092891059,
+              "meanObserved": 0.5181271337993822,
+              "gap": 0.008352824510276302
+            },
+            {
+              "bin": 3,
+              "count": 111,
+              "meanPredicted": 0.6441405772501804,
+              "meanObserved": 0.5675675675675675,
+              "gap": -0.07657300968261282
+            },
+            {
+              "bin": 4,
+              "count": 5,
+              "meanPredicted": 0.86400270818687,
+              "meanObserved": 0.8,
+              "gap": -0.06400270818686993
+            }
+          ],
+          "resolution": 0.00014475509572269322,
+          "baseRate": 0.5190972222222222
+        }
+      },
+      "stumps-25": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5241738256321381,
+            "se": 0.007244266781058624,
+            "z": 3.336959607195128,
+            "n1": 3289,
+            "n0": 3047
+          },
+          "brier": 0.24962448255478334,
+          "accuracy": 0.5254103535353535
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.24962448255478334,
+          "brierSkillScore": 0.00004331738652552097,
+          "expectedCalibrationError": 0.015510276678519896,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6336,
+              "meanPredicted": 0.5035869455437023,
+              "meanObserved": 0.5190972222222222,
+              "gap": 0.015510276678519896
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.5190972222222222
+        }
+      },
+      "stumps-100": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5247854056589663,
+            "se": 0.007243622275869004,
+            "z": 3.4216866527586567,
+            "n1": 3289,
+            "n0": 3047
+          },
+          "brier": 0.24940343402742687,
+          "accuracy": 0.525094696969697
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.24940343402742687,
+          "brierSkillScore": 0.0009288032565401005,
+          "expectedCalibrationError": 0.011731436266073425,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6336,
+              "meanPredicted": 0.5073657859561488,
+              "meanObserved": 0.5190972222222222,
+              "gap": 0.011731436266073425
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.5190972222222222
+        }
+      }
+    },
+    "trendContinuation": {
+      "prior-baseline": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5,
+            "se": 0.007264522824489802,
+            "z": 0,
+            "n1": 2996,
+            "n0": 3340
+          },
+          "brier": 0.24949872022478967,
+          "accuracy": 0.5271464646464646
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.24949872022478967,
+          "brierSkillScore": -0.0009453898168894082,
+          "expectedCalibrationError": 0.01535092074085953,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6336,
+              "meanPredicted": 0.4882044560943949,
+              "meanObserved": 0.47285353535353536,
+              "gap": -0.01535092074085953
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.47285353535353536
+        }
+      },
+      "logistic-l2": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5227183150388143,
+            "se": 0.0072613224992002946,
+            "z": 3.1286745687602076,
+            "n1": 2996,
+            "n0": 3340
+          },
+          "brier": 0.24910711699126023,
+          "accuracy": 0.5296717171717171
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.24910711699126023,
+          "brierSkillScore": 0.000625654118267982,
+          "expectedCalibrationError": 0.016615408559154887,
+          "reliability": [
+            {
+              "bin": 1,
+              "count": 2,
+              "meanPredicted": 0.3600216398766652,
+              "meanObserved": 0,
+              "gap": -0.3600216398766652
+            },
+            {
+              "bin": 2,
+              "count": 6326,
+              "meanPredicted": 0.4890216987793621,
+              "meanObserved": 0.47265254505216564,
+              "gap": -0.01636915372719644
+            },
+            {
+              "bin": 3,
+              "count": 8,
+              "meanPredicted": 0.6245101408990786,
+              "meanObserved": 0.75,
+              "gap": 0.12548985910092136
+            }
+          ],
+          "resolution": 0.00016760066079283788,
+          "baseRate": 0.47285353535353536
+        }
+      },
+      "recency-logistic": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5158465778722928,
+            "se": 0.007264227057741654,
+            "z": 2.181454096400354,
+            "n1": 2996,
+            "n0": 3340
+          },
+          "brier": 0.24980830536858445,
+          "accuracy": 0.5232007575757576
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.24980830536858445,
+          "brierSkillScore": -0.0021873914678718354,
+          "expectedCalibrationError": 0.0025971566442881916,
+          "reliability": [
+            {
+              "bin": 0,
+              "count": 1,
+              "meanPredicted": 0.17961354351729183,
+              "meanObserved": 1,
+              "gap": 0.8203864564827081
+            },
+            {
+              "bin": 1,
+              "count": 119,
+              "meanPredicted": 0.37803248255599603,
+              "meanObserved": 0.46218487394957986,
+              "gap": 0.08415239139358383
+            },
+            {
+              "bin": 2,
+              "count": 6170,
+              "meanPredicted": 0.47187058135764354,
+              "meanObserved": 0.4721231766612642,
+              "gap": 0.00025259530362065075
+            },
+            {
+              "bin": 3,
+              "count": 43,
+              "meanPredicted": 0.6621647895761238,
+              "meanObserved": 0.627906976744186,
+              "gap": -0.03425781283193774
+            },
+            {
+              "bin": 4,
+              "count": 3,
+              "meanPredicted": 0.8631548302593534,
+              "meanObserved": 0,
+              "gap": -0.8631548302593534
+            }
+          ],
+          "resolution": 0.0003155426348469943,
+          "baseRate": 0.47285353535353536
+        }
+      },
+      "stumps-25": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.519089624489339,
+            "se": 0.007263065759286451,
+            "z": 2.6283149735951823,
+            "n1": 2996,
+            "n0": 3340
+          },
+          "brier": 0.24960524027886077,
+          "accuracy": 0.5271464646464646
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.24960524027886077,
+          "brierSkillScore": -0.001372729712458609,
+          "expectedCalibrationError": 0.02127863133691199,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6336,
+              "meanPredicted": 0.49413216669044735,
+              "meanObserved": 0.47285353535353536,
+              "gap": -0.02127863133691199
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.47285353535353536
+        }
+      },
+      "stumps-100": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5201877953039182,
+            "se": 0.007262587667019555,
+            "z": 2.779697296542648,
+            "n1": 2996,
+            "n0": 3340
+          },
+          "brier": 0.24928547505317608,
+          "accuracy": 0.5296717171717171
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.24928547505317608,
+          "brierSkillScore": -0.00008988734683645916,
+          "expectedCalibrationError": 0.01634820087902583,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6336,
+              "meanPredicted": 0.4892017362325612,
+              "meanObserved": 0.47285353535353536,
+              "gap": -0.01634820087902583
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.47285353535353536
+        }
+      }
+    },
+    "reversal": {
+      "prior-baseline": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5,
+            "se": 0.007786890958937873,
+            "z": 0,
+            "n1": 2016,
+            "n0": 4320
+          },
+          "brier": 0.21694535617971566,
+          "accuracy": 0.6818181818181818
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.21694535617971566,
+          "brierSkillScore": -0.000014784676022561172,
+          "expectedCalibrationError": 0.0017909269629873825,
+          "reliability": [
+            {
+              "bin": 1,
+              "count": 6336,
+              "meanPredicted": 0.3163908912188308,
+              "meanObserved": 0.3181818181818182,
+              "gap": 0.0017909269629873825
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.3181818181818182
+        }
+      },
+      "logistic-l2": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5343903861699001,
+            "se": 0.007828920918853035,
+            "z": 4.392736435373063,
+            "n1": 2016,
+            "n0": 4320
+          },
+          "brier": 0.21654443102457713,
+          "accuracy": 0.6816603535353535
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.21654443102457713,
+          "brierSkillScore": 0.0018332893724255506,
+          "expectedCalibrationError": 0.006071708600747495,
+          "reliability": [
+            {
+              "bin": 0,
+              "count": 2,
+              "meanPredicted": 0.12353428259547496,
+              "meanObserved": 1,
+              "gap": 0.8764657174045251
+            },
+            {
+              "bin": 1,
+              "count": 6309,
+              "meanPredicted": 0.3125060603560003,
+              "meanObserved": 0.31779996829925505,
+              "gap": 0.005293907943254739
+            },
+            {
+              "bin": 2,
+              "count": 24,
+              "meanPredicted": 0.45752822360946593,
+              "meanObserved": 0.3333333333333333,
+              "gap": -0.12419489027613262
+            },
+            {
+              "bin": 3,
+              "count": 1,
+              "meanPredicted": 0.6625283210942539,
+              "meanObserved": 1,
+              "gap": 0.33747167890574614
+            }
+          ],
+          "resolution": 0.0002211265233787172,
+          "baseRate": 0.3181818181818182
+        }
+      },
+      "recency-logistic": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5332017471340388,
+            "se": 0.007828235371376077,
+            "z": 4.2412811520002185,
+            "n1": 2016,
+            "n0": 4320
+          },
+          "brier": 0.21670479452542418,
+          "accuracy": 0.6811868686868687
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.21670479452542418,
+          "brierSkillScore": 0.0010940899970924844,
+          "expectedCalibrationError": 0.004175766237785195,
+          "reliability": [
+            {
+              "bin": 0,
+              "count": 22,
+              "meanPredicted": 0.15137027922387591,
+              "meanObserved": 0.4090909090909091,
+              "gap": 0.2577206298670332
+            },
+            {
+              "bin": 1,
+              "count": 6229,
+              "meanPredicted": 0.31949245854248615,
+              "meanObserved": 0.3170653395408573,
+              "gap": -0.0024271190016288413
+            },
+            {
+              "bin": 2,
+              "count": 81,
+              "meanPredicted": 0.43429774416023204,
+              "meanObserved": 0.3950617283950617,
+              "gap": -0.03923601576517033
+            },
+            {
+              "bin": 3,
+              "count": 4,
+              "meanPredicted": 0.6227898718518542,
+              "meanObserved": 0,
+              "gap": -0.6227898718518542
+            }
+          ],
+          "resolution": 0.00016939609045262484,
+          "baseRate": 0.3181818181818182
+        }
+      },
+      "stumps-25": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.653072526271311,
+            "se": 0.007610338706138117,
+            "z": 20.113760002278262,
+            "n1": 2016,
+            "n0": 4320
+          },
+          "brier": 0.22114574848879398,
+          "accuracy": 0.6818181818181818
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.22114574848879398,
+          "brierSkillScore": -0.019376593034059697,
+          "expectedCalibrationError": 0.10665772355115301,
+          "reliability": [
+            {
+              "bin": 1,
+              "count": 3831,
+              "meanPredicted": 0.39407445839091854,
+              "meanObserved": 0.23022709475332812,
+              "gap": -0.16384736363759042
+            },
+            {
+              "bin": 2,
+              "count": 2505,
+              "meanPredicted": 0.43349936673672795,
+              "meanObserved": 0.45269461077844314,
+              "gap": 0.019195244041715187
+            }
+          ],
+          "resolution": 0.011831035470429995,
+          "baseRate": 0.3181818181818182
+        }
+      },
+      "stumps-100": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.6576480172508818,
+            "se": 0.007590022480425856,
+            "z": 20.770428237524353,
+            "n1": 2016,
+            "n0": 4320
+          },
+          "brier": 0.2061276586704711,
+          "accuracy": 0.6818181818181818
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.2061276586704711,
+          "brierSkillScore": 0.04984964955706672,
+          "expectedCalibrationError": 0.025864381775063044,
+          "reliability": [
+            {
+              "bin": 1,
+              "count": 5396,
+              "meanPredicted": 0.306057551151605,
+              "meanObserved": 0.28910303928836173,
+              "gap": -0.01695451186324326
+            },
+            {
+              "bin": 2,
+              "count": 940,
+              "meanPredicted": 0.40809555647580975,
+              "meanObserved": 0.4851063829787234,
+              "gap": 0.07701082650291363
+            }
+          ],
+          "resolution": 0.004853962511615648,
+          "baseRate": 0.3181818181818182
+        }
+      }
+    },
+    "volExpansion": {
+      "prior-baseline": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5,
+            "se": 0.00728856124590823,
+            "z": 0,
+            "n1": 2859,
+            "n0": 3477
+          },
+          "brier": 0.24821801271398497,
+          "accuracy": 0.5487689393939394
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.24821801271398497,
+          "brierSkillScore": -0.0024086032331389617,
+          "expectedCalibrationError": 0.02442175594836965,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6336,
+              "meanPredicted": 0.47565281655443026,
+              "meanObserved": 0.4512310606060606,
+              "gap": -0.02442175594836965
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.4512310606060606
+        }
+      },
+      "logistic-l2": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.6077007523481897,
+            "se": 0.0071306846431225,
+            "z": 15.103844544866579,
+            "n1": 2859,
+            "n0": 3477
+          },
+          "brier": 0.24331282558601797,
+          "accuracy": 0.5591856060606061
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.24331282558601797,
+          "brierSkillScore": 0.017400602890867534,
+          "expectedCalibrationError": 0.05782073961035976,
+          "reliability": [
+            {
+              "bin": 0,
+              "count": 51,
+              "meanPredicted": 0.12162449059707331,
+              "meanObserved": 0.19607843137254902,
+              "gap": 0.07445394077547571
+            },
+            {
+              "bin": 1,
+              "count": 466,
+              "meanPredicted": 0.34032757704387234,
+              "meanObserved": 0.30686695278969955,
+              "gap": -0.03346062425417279
+            },
+            {
+              "bin": 2,
+              "count": 5725,
+              "meanPredicted": 0.5212210371146994,
+              "meanObserved": 0.4616593886462882,
+              "gap": -0.059561648468411166
+            },
+            {
+              "bin": 3,
+              "count": 94,
+              "meanPredicted": 0.6066812041745557,
+              "meanObserved": 0.6702127659574468,
+              "gap": 0.0635315617828911
+            }
+          ],
+          "resolution": 0.002866528525470982,
+          "baseRate": 0.4512310606060606
+        }
+      },
+      "recency-logistic": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.605636319136306,
+            "se": 0.007137704587500759,
+            "z": 14.799760601089007,
+            "n1": 2859,
+            "n0": 3477
+          },
+          "brier": 0.24235465720974772,
+          "accuracy": 0.5662878787878788
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.24235465720974772,
+          "brierSkillScore": 0.021270089287996785,
+          "expectedCalibrationError": 0.049155136487447654,
+          "reliability": [
+            {
+              "bin": 0,
+              "count": 73,
+              "meanPredicted": 0.11440731852870101,
+              "meanObserved": 0.2328767123287671,
+              "gap": 0.1184693938000661
+            },
+            {
+              "bin": 1,
+              "count": 638,
+              "meanPredicted": 0.3395140293103857,
+              "meanObserved": 0.3072100313479624,
+              "gap": -0.032303997962423336
+            },
+            {
+              "bin": 2,
+              "count": 5390,
+              "meanPredicted": 0.5166166691055262,
+              "meanObserved": 0.4645640074211503,
+              "gap": -0.05205266168437589
+            },
+            {
+              "bin": 3,
+              "count": 235,
+              "meanPredicted": 0.6111697100351122,
+              "meanObserved": 0.6042553191489362,
+              "gap": -0.0069143908861760695
+            }
+          ],
+          "resolution": 0.0036576701203869365,
+          "baseRate": 0.4512310606060606
+        }
+      },
+      "stumps-25": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.545744467993992,
+            "se": 0.007272831249965551,
+            "z": 6.2897744250849605,
+            "n1": 2859,
+            "n0": 3477
+          },
+          "brier": 0.24739755700694463,
+          "accuracy": 0.5146780303030303
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.24739755700694463,
+          "brierSkillScore": 0.000904741557259614,
+          "expectedCalibrationError": 0.046309324054691625,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6336,
+              "meanPredicted": 0.49754038466075223,
+              "meanObserved": 0.4512310606060606,
+              "gap": -0.046309324054691625
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.4512310606060606
+        }
+      },
+      "stumps-100": {
+        "layerA": {
+          "n": 6336,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.595645063955481,
+            "se": 0.007169426891697961,
+            "z": 13.340684743746518,
+            "n1": 2859,
+            "n0": 3477
+          },
+          "brier": 0.24566636128282027,
+          "accuracy": 0.5315656565656566
+        },
+        "calibration": {
+          "n": 6336,
+          "brierScore": 0.24566636128282027,
+          "brierSkillScore": 0.00789603710736253,
+          "expectedCalibrationError": 0.047343113485244524,
+          "reliability": [
+            {
+              "bin": 1,
+              "count": 406,
+              "meanPredicted": 0.3532711314553257,
+              "meanObserved": 0.3226600985221675,
+              "gap": -0.0306110329331582
+            },
+            {
+              "bin": 2,
+              "count": 5930,
+              "meanPredicted": 0.5085224093881361,
+              "meanObserved": 0.4600337268128162,
+              "gap": -0.04848868257531991
+            }
+          ],
+          "resolution": 0.0011317672631059393,
+          "baseRate": 0.4512310606060606
+        }
+      }
+    }
+  },
+  "testEvaluation": {
+    "direction": {
+      "prior-baseline": {
+        "layerA": {
+          "n": 6317,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5,
+            "se": 0.007264966110222967,
+            "z": 0,
+            "n1": 3185,
+            "n0": 3132
+          },
+          "brier": 0.2500170422035296,
+          "accuracy": 0.5041950292860535
+        },
+        "calibration": {
+          "n": 6317,
+          "brierScore": 0.2500170422035296,
+          "brierSkillScore": -0.0001385716514474833,
+          "expectedCalibrationError": 0.005885615875281136,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6317,
+              "meanPredicted": 0.5100806451613347,
+              "meanObserved": 0.5041950292860535,
+              "gap": -0.005885615875281136
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.5041950292860535
+        }
+      },
+      "logistic-l2": {
+        "layerA": {
+          "n": 6317,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5181666536346339,
+            "se": 0.007258366747073232,
+            "z": 2.502856946703494,
+            "n1": 3185,
+            "n0": 3132
+          },
+          "brier": 0.24971986867197984,
+          "accuracy": 0.5162260566724711
+        },
+        "calibration": {
+          "n": 6317,
+          "brierScore": 0.24971986867197984,
+          "brierSkillScore": 0.0010502061564862109,
+          "expectedCalibrationError": 0.008047712632701567,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6303,
+              "meanPredicted": 0.5120147483355486,
+              "meanObserved": 0.5042043471362843,
+              "gap": -0.00781040119926435
+            },
+            {
+              "bin": 3,
+              "count": 14,
+              "meanPredicted": 0.6148887101294712,
+              "meanObserved": 0.5,
+              "gap": -0.11488871012947122
+            }
+          ],
+          "resolution": 3.90886546012766e-8,
+          "baseRate": 0.5041950292860535
+        }
+      },
+      "recency-logistic": {
+        "layerA": {
+          "n": 6317,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5045763486650187,
+            "se": 0.007264408284185979,
+            "z": 0.629968537834113,
+            "n1": 3185,
+            "n0": 3132
+          },
+          "brier": 0.25120496475875864,
+          "accuracy": 0.504036726294127
+        },
+        "calibration": {
+          "n": 6317,
+          "brierScore": 0.25120496475875864,
+          "brierSkillScore": -0.004890596382034262,
+          "expectedCalibrationError": 0.011562819088868114,
+          "reliability": [
+            {
+              "bin": 1,
+              "count": 7,
+              "meanPredicted": 0.36614674744290504,
+              "meanObserved": 0.42857142857142855,
+              "gap": 0.06242468112852351
+            },
+            {
+              "bin": 2,
+              "count": 6166,
+              "meanPredicted": 0.5129030872740085,
+              "meanObserved": 0.50373013298735,
+              "gap": -0.00917295428665843
+            },
+            {
+              "bin": 3,
+              "count": 141,
+              "meanPredicted": 0.63482693121131,
+              "meanObserved": 0.524822695035461,
+              "gap": -0.11000423617584898
+            },
+            {
+              "bin": 4,
+              "count": 3,
+              "meanPredicted": 0.8447739947165428,
+              "meanObserved": 0.6666666666666666,
+              "gap": -0.17810732804987617
+            }
+          ],
+          "resolution": 0.000028581895567573818,
+          "baseRate": 0.5041950292860535
+        }
+      },
+      "stumps-25": {
+        "layerA": {
+          "n": 6317,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.509007590657837,
+            "se": 0.00726315932887901,
+            "z": 1.2401752804763524,
+            "n1": 3185,
+            "n0": 3132
+          },
+          "brier": 0.25003701381643595,
+          "accuracy": 0.49802121260091814
+        },
+        "calibration": {
+          "n": 6317,
+          "brierScore": 0.25003701381643595,
+          "brierSkillScore": -0.00021846372692246874,
+          "expectedCalibrationError": 0.0005566314784796189,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6317,
+              "meanPredicted": 0.5047516607645331,
+              "meanObserved": 0.5041950292860535,
+              "gap": -0.0005566314784796189
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.5041950292860535
+        }
+      },
+      "stumps-100": {
+        "layerA": {
+          "n": 6317,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5103600149166652,
+            "se": 0.007262639224516654,
+            "z": 1.4264807319207908,
+            "n1": 3185,
+            "n0": 3132
+          },
+          "brier": 0.2499639206590792,
+          "accuracy": 0.5070444831407314
+        },
+        "calibration": {
+          "n": 6317,
+          "brierScore": 0.2499639206590792,
+          "brierSkillScore": 0.00007392948496420804,
+          "expectedCalibrationError": 0.00547029249470643,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6317,
+              "meanPredicted": 0.50966532178076,
+              "meanObserved": 0.5041950292860535,
+              "gap": -0.00547029249470643
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.5041950292860535
+        }
+      }
+    },
+    "trendContinuation": {
+      "prior-baseline": {
+        "layerA": {
+          "n": 6317,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5,
+            "se": 0.00727101479439629,
+            "z": 0,
+            "n1": 3027,
+            "n0": 3290
+          },
+          "brier": 0.2496009806619111,
+          "accuracy": 0.520816843438341
+        },
+        "calibration": {
+          "n": 6317,
+          "brierScore": 0.2496009806619111,
+          "brierSkillScore": -0.00013752491130425426,
+          "expectedCalibrationError": 0.005858466747373503,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6317,
+              "meanPredicted": 0.4850416233090325,
+              "meanObserved": 0.479183156561659,
+              "gap": -0.005858466747373503
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.479183156561659
+        }
+      },
+      "logistic-l2": {
+        "layerA": {
+          "n": 6317,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.4995898112529283,
+            "se": 0.00727092903548197,
+            "z": -0.05641490173676623,
+            "n1": 3027,
+            "n0": 3290
+          },
+          "brier": 0.24970572031638247,
+          "accuracy": 0.5163843596643977
+        },
+        "calibration": {
+          "n": 6317,
+          "brierScore": 0.24970572031638247,
+          "brierSkillScore": -0.0005572109978944084,
+          "expectedCalibrationError": 0.006420899213137496,
+          "reliability": [
+            {
+              "bin": 1,
+              "count": 7,
+              "meanPredicted": 0.38759036611467784,
+              "meanObserved": 0.2857142857142857,
+              "gap": -0.10187608040039214
+            },
+            {
+              "bin": 2,
+              "count": 6308,
+              "meanPredicted": 0.4854258587020616,
+              "meanObserved": 0.4792327203551046,
+              "gap": -0.006193138346957006
+            },
+            {
+              "bin": 3,
+              "count": 2,
+              "meanPredicted": 0.6093144630089857,
+              "meanObserved": 1,
+              "gap": 0.39068553699101427
+            }
+          ],
+          "resolution": 0.0001273590775317438,
+          "baseRate": 0.479183156561659
+        }
+      },
+      "recency-logistic": {
+        "layerA": {
+          "n": 6317,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5146860625193923,
+            "se": 0.007270143284576627,
+            "z": 2.020051317358258,
+            "n1": 3027,
+            "n0": 3290
+          },
+          "brier": 0.25000036409671733,
+          "accuracy": 0.5122684818743074
+        },
+        "calibration": {
+          "n": 6317,
+          "brierScore": 0.25000036409671733,
+          "brierSkillScore": -0.0017378325660195593,
+          "expectedCalibrationError": 0.003347686719243465,
+          "reliability": [
+            {
+              "bin": 1,
+              "count": 63,
+              "meanPredicted": 0.368559807666049,
+              "meanObserved": 0.4126984126984127,
+              "gap": 0.044138605032363665
+            },
+            {
+              "bin": 2,
+              "count": 6154,
+              "meanPredicted": 0.48010211913714257,
+              "meanObserved": 0.47871303217419564,
+              "gap": -0.0013890869629469282
+            },
+            {
+              "bin": 3,
+              "count": 100,
+              "meanPredicted": 0.6481816371844666,
+              "meanObserved": 0.55,
+              "gap": -0.0981816371844666
+            }
+          ],
+          "resolution": 0.00012368792198785215,
+          "baseRate": 0.479183156561659
+        }
+      },
+      "stumps-25": {
+        "layerA": {
+          "n": 6317,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5005751177598171,
+            "se": 0.007271124962869812,
+            "z": 0.07909611824222053,
+            "n1": 3027,
+            "n0": 3290
+          },
+          "brier": 0.24977067221251786,
+          "accuracy": 0.520816843438341
+        },
+        "calibration": {
+          "n": 6317,
+          "brierScore": 0.24977067221251786,
+          "brierSkillScore": -0.0008174697054799118,
+          "expectedCalibrationError": 0.013720496338726684,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6317,
+              "meanPredicted": 0.4929036529003857,
+              "meanObserved": 0.479183156561659,
+              "gap": -0.013720496338726684
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.479183156561659
+        }
+      },
+      "stumps-100": {
+        "layerA": {
+          "n": 6317,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5000870584195132,
+            "se": 0.007271032226397333,
+            "z": 0.011973323291995786,
+            "n1": 3027,
+            "n0": 3290
+          },
+          "brier": 0.24971864511778097,
+          "accuracy": 0.5195504195029286
+        },
+        "calibration": {
+          "n": 6317,
+          "brierScore": 0.24971864511778097,
+          "brierSkillScore": -0.0006089999726268669,
+          "expectedCalibrationError": 0.006961225511325719,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6317,
+              "meanPredicted": 0.4861443820729847,
+              "meanObserved": 0.479183156561659,
+              "gap": -0.006961225511325719
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.479183156561659
+        }
+      }
+    },
+    "reversal": {
+      "prior-baseline": {
+        "layerA": {
+          "n": 6317,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5,
+            "se": 0.007818443466031375,
+            "z": 0,
+            "n1": 1991,
+            "n0": 4326
+          },
+          "brier": 0.21584452427673073,
+          "accuracy": 0.6848187430742441
+        },
+        "calibration": {
+          "n": 6317,
+          "brierScore": 0.21584452427673073,
+          "brierSkillScore": -0.000011545796936296426,
+          "expectedCalibrationError": 0.0015786286101633351,
+          "reliability": [
+            {
+              "bin": 1,
+              "count": 6317,
+              "meanPredicted": 0.3167598855359192,
+              "meanObserved": 0.3151812569257559,
+              "gap": -0.0015786286101633351
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.3151812569257559
+        }
+      },
+      "logistic-l2": {
+        "layerA": {
+          "n": 6317,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5330303982344963,
+            "se": 0.007860875101323975,
+            "z": 4.2018729223840605,
+            "n1": 1991,
+            "n0": 4326
+          },
+          "brier": 0.21525419069427362,
+          "accuracy": 0.6846604400823175
+        },
+        "calibration": {
+          "n": 6317,
+          "brierScore": 0.21525419069427362,
+          "brierSkillScore": 0.002723480260856559,
+          "expectedCalibrationError": 0.0008936054132878046,
+          "reliability": [
+            {
+              "bin": 1,
+              "count": 6300,
+              "meanPredicted": 0.3157838522042628,
+              "meanObserved": 0.31507936507936507,
+              "gap": -0.0007044871248977347
+            },
+            {
+              "bin": 2,
+              "count": 17,
+              "meanPredicted": 0.4239197946401961,
+              "meanObserved": 0.35294117647058826,
+              "gap": -0.07097861816960782
+            }
+          ],
+          "resolution": 0.000003847427921991687,
+          "baseRate": 0.3151812569257559
+        }
+      },
+      "recency-logistic": {
+        "layerA": {
+          "n": 6317,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5250114186980571,
+            "se": 0.007854484178541801,
+            "z": 3.184348981997763,
+            "n1": 1991,
+            "n0": 4326
+          },
+          "brier": 0.21585115938376767,
+          "accuracy": 0.6843438340984644
+        },
+        "calibration": {
+          "n": 6317,
+          "brierScore": 0.21585115938376767,
+          "brierSkillScore": -0.00004228636664405094,
+          "expectedCalibrationError": 0.01224365918545417,
+          "reliability": [
+            {
+              "bin": 0,
+              "count": 39,
+              "meanPredicted": 0.17665515265859436,
+              "meanObserved": 0.3076923076923077,
+              "gap": 0.13103715503371335
+            },
+            {
+              "bin": 1,
+              "count": 6149,
+              "meanPredicted": 0.303658728222,
+              "meanObserved": 0.3140348024068954,
+              "gap": 0.01037607418489539
+            },
+            {
+              "bin": 2,
+              "count": 127,
+              "meanPredicted": 0.43409832049650365,
+              "meanObserved": 0.3779527559055118,
+              "gap": -0.05614556459099185
+            },
+            {
+              "bin": 3,
+              "count": 2,
+              "meanPredicted": 0.6498895811107273,
+              "meanObserved": 0,
+              "gap": -0.6498895811107273
+            }
+          ],
+          "resolution": 0.0001122939503415141,
+          "baseRate": 0.3151812569257559
+        }
+      },
+      "stumps-25": {
+        "layerA": {
+          "n": 6317,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.673543544192045,
+            "se": 0.0075475810668339605,
+            "z": 22.99326667117768,
+            "n1": 1991,
+            "n0": 4326
+          },
+          "brier": 0.22025313163256466,
+          "accuracy": 0.6848187430742441
+        },
+        "calibration": {
+          "n": 6317,
+          "brierScore": 0.22025313163256466,
+          "brierSkillScore": -0.02043670261521613,
+          "expectedCalibrationError": 0.09835401130763906,
+          "reliability": [
+            {
+              "bin": 1,
+              "count": 2669,
+              "meanPredicted": 0.3929074496586526,
+              "meanObserved": 0.16560509554140126,
+              "gap": -0.22730235411725133
+            },
+            {
+              "bin": 2,
+              "count": 3648,
+              "meanPredicted": 0.42862727694391783,
+              "meanObserved": 0.42461622807017546,
+              "gap": -0.004011048873742373
+            }
+          ],
+          "resolution": 0.016368862904989893,
+          "baseRate": 0.3151812569257559
+        }
+      },
+      "stumps-100": {
+        "layerA": {
+          "n": 6317,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.6770244765336757,
+            "se": 0.0075289973390605105,
+            "z": 23.512357431084617,
+            "n1": 1991,
+            "n0": 4326
+          },
+          "brier": 0.20335029768482385,
+          "accuracy": 0.6848187430742441
+        },
+        "calibration": {
+          "n": 6317,
+          "brierScore": 0.20335029768482385,
+          "brierSkillScore": 0.057874429719825704,
+          "expectedCalibrationError": 0.04990249645273479,
+          "reliability": [
+            {
+              "bin": 1,
+              "count": 5156,
+              "meanPredicted": 0.31468806094895485,
+              "meanObserved": 0.2740496508921645,
+              "gap": -0.040638410056790364
+            },
+            {
+              "bin": 2,
+              "count": 1161,
+              "meanPredicted": 0.4068023877354741,
+              "meanObserved": 0.49784668389319553,
+              "gap": 0.09104429615772142
+            }
+          ],
+          "resolution": 0.007513322377982493,
+          "baseRate": 0.3151812569257559
+        }
+      }
+    },
+    "volExpansion": {
+      "prior-baseline": {
+        "layerA": {
+          "n": 6179,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5,
+            "se": 0.00734650097211537,
+            "z": 0,
+            "n1": 3143,
+            "n0": 3036
+          },
+          "brier": 0.2513726165226491,
+          "accuracy": 0.4913416410422398
+        },
+        "calibration": {
+          "n": 6179,
+          "brierScore": 0.2513726165226491,
+          "brierSkillScore": -0.005792071671076426,
+          "expectedCalibrationError": 0.038047124759948314,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6179,
+              "meanPredicted": 0.4706112341978118,
+              "meanObserved": 0.5086583589577601,
+              "gap": 0.038047124759948314
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.5086583589577601
+        }
+      },
+      "logistic-l2": {
+        "layerA": {
+          "n": 6179,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.595435430261614,
+            "se": 0.0071740675952581745,
+            "z": 13.302833991234452,
+            "n1": 3143,
+            "n0": 3036
+          },
+          "brier": 0.24247401389312004,
+          "accuracy": 0.5771160381938825
+        },
+        "calibration": {
+          "n": 6179,
+          "brierScore": 0.24247401389312004,
+          "brierSkillScore": 0.029813015698992196,
+          "expectedCalibrationError": 0.02880524074190293,
+          "reliability": [
+            {
+              "bin": 0,
+              "count": 27,
+              "meanPredicted": 0.1727362264533273,
+              "meanObserved": 0.2222222222222222,
+              "gap": 0.0494859957688949
+            },
+            {
+              "bin": 1,
+              "count": 699,
+              "meanPredicted": 0.33837428584768175,
+              "meanObserved": 0.3104434907010014,
+              "gap": -0.027930795146680343
+            },
+            {
+              "bin": 2,
+              "count": 5435,
+              "meanPredicted": 0.5081682177136152,
+              "meanObserved": 0.5361545538178473,
+              "gap": 0.027986336104232068
+            },
+            {
+              "bin": 3,
+              "count": 18,
+              "meanPredicted": 0.6123387846903993,
+              "meanObserved": 0.3333333333333333,
+              "gap": -0.27900545135706595
+            }
+          ],
+          "resolution": 0.005557649852147186,
+          "baseRate": 0.5086583589577601
+        }
+      },
+      "recency-logistic": {
+        "layerA": {
+          "n": 6179,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5827636502808382,
+            "se": 0.0072160430061955425,
+            "z": 11.46939537496923,
+            "n1": 3143,
+            "n0": 3036
+          },
+          "brier": 0.2658414595824471,
+          "accuracy": 0.5062307816798834
+        },
+        "calibration": {
+          "n": 6179,
+          "brierScore": 0.2658414595824471,
+          "brierSkillScore": -0.06368480412981148,
+          "expectedCalibrationError": 0.1418805730265157,
+          "reliability": [
+            {
+              "bin": 0,
+              "count": 574,
+              "meanPredicted": 0.1329260277372772,
+              "meanObserved": 0.3501742160278746,
+              "gap": 0.21724818829059736
+            },
+            {
+              "bin": 1,
+              "count": 2857,
+              "meanPredicted": 0.32336516961134343,
+              "meanObserved": 0.4746237311865593,
+              "gap": 0.1512585615752159
+            },
+            {
+              "bin": 2,
+              "count": 2748,
+              "meanPredicted": 0.46075913747028907,
+              "meanObserved": 0.5771470160116449,
+              "gap": 0.1163878785413558
+            }
+          ],
+          "resolution": 0.0049549671631017615,
+          "baseRate": 0.5086583589577601
+        }
+      },
+      "stumps-25": {
+        "layerA": {
+          "n": 6179,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.5758558240765077,
+            "se": 0.007236437440336286,
+            "z": 10.482481843024486,
+            "n1": 3143,
+            "n0": 3036
+          },
+          "brier": 0.24626463722738207,
+          "accuracy": 0.5766305227383072
+        },
+        "calibration": {
+          "n": 6179,
+          "brierScore": 0.24626463722738207,
+          "brierSkillScore": 0.014645974240645399,
+          "expectedCalibrationError": 0.016542109162125396,
+          "reliability": [
+            {
+              "bin": 2,
+              "count": 6179,
+              "meanPredicted": 0.49211624979563473,
+              "meanObserved": 0.5086583589577601,
+              "gap": 0.016542109162125396
+            }
+          ],
+          "resolution": 0,
+          "baseRate": 0.5086583589577601
+        }
+      },
+      "stumps-100": {
+        "layerA": {
+          "n": 6179,
+          "coverageOfGrid": 1,
+          "coverageNote": "Layer A covers the FULL common grid including rejected opportunities; abstention cannot shrink this denominator.",
+          "auc": {
+            "value": 0.6006010386759878,
+            "se": 0.007155252846460784,
+            "z": 14.059746152191991,
+            "n1": 3143,
+            "n0": 3036
+          },
+          "brier": 0.24366121450989492,
+          "accuracy": 0.5776015536494579
+        },
+        "calibration": {
+          "n": 6179,
+          "brierScore": 0.24366121450989492,
+          "brierSkillScore": 0.025062788787432067,
+          "expectedCalibrationError": 0.0313506967595882,
+          "reliability": [
+            {
+              "bin": 1,
+              "count": 631,
+              "meanPredicted": 0.3670248805945689,
+              "meanObserved": 0.329635499207607,
+              "gap": -0.037389381386961906
+            },
+            {
+              "bin": 2,
+              "count": 5548,
+              "meanPredicted": 0.4983555775734819,
+              "meanObserved": 0.5290194664744052,
+              "gap": 0.03066388890092331
+            }
+          ],
+          "resolution": 0.003645103695310135,
+          "baseRate": 0.5086583589577601
+        }
+      }
+    },
+    "regression": {
+      "prior-mean": {
+        "layerA": {
+          "n": 6317,
+          "nValid": 6317,
+          "ic": -2.230399966379356e-17,
+          "icSe": 0.012584840370807052,
+          "icZ": -1.7722910268716607e-15,
+          "rmse": 2.942349970370329
+        },
+        "layerB": {
+          "stats": {
+            "policy": "STANDARDIZED_FIXED_HORIZON",
+            "policyNote": "One identical policy for every candidate: entry when the train-derived breakeven threshold is crossed, exit at the label horizon, constant sizing, per-symbol train-derived thresholds. Differences reflect direction-prediction quality only, not exit-policy tuning.",
+            "nTrades": 0,
+            "coverageOfGrid": null,
+            "meanRPerTrade": null,
+            "ci95": null,
+            "totalR": 0,
+            "winRate": null,
+            "refusal": "PI_INSUFFICIENT_TRADES"
+          },
+          "afterCost": null
+        }
+      },
+      "ridge": {
+        "layerA": {
+          "n": 6317,
+          "nValid": 6317,
+          "ic": 0.03070065703600099,
+          "icSe": 0.012584840370807052,
+          "icZ": 2.439495149037968,
+          "rmse": 2.941153687350602
+        },
+        "layerB": {
+          "stats": {
+            "policy": "STANDARDIZED_FIXED_HORIZON",
+            "policyNote": "One identical policy for every candidate: entry when the train-derived breakeven threshold is crossed, exit at the label horizon, constant sizing, per-symbol train-derived thresholds. Differences reflect direction-prediction quality only, not exit-policy tuning.",
+            "nTrades": 161,
+            "coverageOfGrid": null,
+            "meanRPerTrade": 0.3679620209722282,
+            "ci95": [
+              -0.06612267688852008,
+              0.8020467188329765
+            ],
+            "totalR": 59.24188537652874,
+            "winRate": 0.5652173913043478,
+            "refusal": null
+          },
+          "afterCost": {
+            "n": 161,
+            "totalNetR": 59.24188537652874,
+            "meanNetR": 0.3679620209722282,
+            "winCount": 91,
+            "lossCount": 70,
+            "winRate": 0.5652173913043478,
+            "winRateWilson95": [
+              0.48800621347984197,
+              0.6393889220796067
+            ],
+            "profitFactor": 1.47460928363207,
+            "avgWinR": 2.0226848142956695,
+            "avgLossR": 1.783177610348244,
+            "payoffRatio": 1.1343148335631308,
+            "stdevNetR": 2.801472563100108,
+            "riskNormalizedExpectancy": 0.13134593064336195,
+            "maxDrawdownR": 16.52402121438825,
+            "uncertaintyStatement": {
+              "note": "Wilson 95% on win rate; R-unit point estimates carry selection and clustering caveats stated in the campaign pre-registration. Win rate alone is never a decision criterion.",
+              "minimumDetectableWinRateShift95": 0.15138270859976477
+            }
+          }
+        }
+      },
+      "ar-5": {
+        "layerA": {
+          "n": 6317,
+          "nValid": 6317,
+          "ic": -0.01750470937217851,
+          "icSe": 0.012584840370807052,
+          "icZ": -1.3909361466978984,
+          "rmse": 2.9448129450015355
+        },
+        "layerB": {
+          "stats": {
+            "policy": "STANDARDIZED_FIXED_HORIZON",
+            "policyNote": "One identical policy for every candidate: entry when the train-derived breakeven threshold is crossed, exit at the label horizon, constant sizing, per-symbol train-derived thresholds. Differences reflect direction-prediction quality only, not exit-policy tuning.",
+            "nTrades": 81,
+            "coverageOfGrid": null,
+            "meanRPerTrade": -0.2623827430170619,
+            "ci95": [
+              -0.7768277622687214,
+              0.25206227623459765
+            ],
+            "totalR": -21.253002184382012,
+            "winRate": 0.49382716049382713,
+            "refusal": null
+          },
+          "afterCost": {
+            "n": 81,
+            "totalNetR": -21.253002184382012,
+            "meanNetR": -0.2623827430170619,
+            "winCount": 40,
+            "lossCount": 41,
+            "winRate": 0.49382716049382713,
+            "winRateWilson95": [
+              0.3877211559729199,
+              0.6004921537321957
+            ],
+            "profitFactor": 0.7285056238975661,
+            "avgWinR": 1.4257138433493646,
+            "avgLossR": 1.9093062419111366,
+            "payoffRatio": 0.7467182644950052,
+            "stdevNetR": 2.3476635973577036,
+            "riskNormalizedExpectancy": -0.11176334774384787,
+            "maxDrawdownR": 28.40073320674795,
+            "uncertaintyStatement": {
+              "note": "Wilson 95% on win rate; R-unit point estimates carry selection and clustering caveats stated in the campaign pre-registration. Win rate alone is never a decision criterion.",
+              "minimumDetectableWinRateShift95": 0.21277099775927577
+            }
+          }
+        }
+      },
+      "stumps-reg-25": {
+        "layerA": {
+          "n": 6317,
+          "nValid": 6317,
+          "ic": 0.010468978307095754,
+          "icSe": 0.012584840370807052,
+          "icZ": 0.8318721571852874,
+          "rmse": 2.942503093922868
+        },
+        "layerB": {
+          "stats": {
+            "policy": "STANDARDIZED_FIXED_HORIZON",
+            "policyNote": "One identical policy for every candidate: entry when the train-derived breakeven threshold is crossed, exit at the label horizon, constant sizing, per-symbol train-derived thresholds. Differences reflect direction-prediction quality only, not exit-policy tuning.",
+            "nTrades": 0,
+            "coverageOfGrid": null,
+            "meanRPerTrade": null,
+            "ci95": null,
+            "totalR": 0,
+            "winRate": null,
+            "refusal": "PI_INSUFFICIENT_TRADES"
+          },
+          "afterCost": null
+        }
+      }
+    }
+  },
+  "layerBAfterCost": {
+    "baselineCommission": {
+      "prior-baseline": {
+        "stats": {
+          "policy": "STANDARDIZED_FIXED_HORIZON",
+          "policyNote": "One identical policy for every candidate: entry when the train-derived breakeven threshold is crossed, exit at the label horizon, constant sizing, per-symbol train-derived thresholds. Differences reflect direction-prediction quality only, not exit-policy tuning.",
+          "nTrades": 0,
+          "coverageOfGrid": null,
+          "meanRPerTrade": null,
+          "ci95": null,
+          "totalR": 0,
+          "winRate": null,
+          "refusal": "PI_INSUFFICIENT_TRADES"
+        },
+        "afterCost": null,
+        "tradeRs": []
+      },
+      "logistic-l2": {
+        "stats": {
+          "policy": "STANDARDIZED_FIXED_HORIZON",
+          "policyNote": "One identical policy for every candidate: entry when the train-derived breakeven threshold is crossed, exit at the label horizon, constant sizing, per-symbol train-derived thresholds. Differences reflect direction-prediction quality only, not exit-policy tuning.",
+          "nTrades": 173,
+          "coverageOfGrid": null,
+          "meanRPerTrade": 0.260501243734537,
+          "ci95": [
+            -0.14282036328014197,
+            0.6638228507492159
+          ],
+          "totalR": 45.0667151660749,
+          "winRate": 0.5664739884393064,
+          "refusal": null
+        },
+        "afterCost": {
+          "n": 173,
+          "totalNetR": 45.0667151660749,
+          "meanNetR": 0.260501243734537,
+          "winCount": 98,
+          "lossCount": 75,
+          "winRate": 0.5664739884393064,
+          "winRateWilson95": [
+            0.49197692922342534,
+            0.6380830699730224
+          ],
+          "profitFactor": 1.327231148024423,
+          "avgWinR": 1.865184329015205,
+          "avgLossR": 1.836284654365536,
+          "payoffRatio": 1.015738123488079,
+          "stdevNetR": 2.698780838343406,
+          "riskNormalizedExpectancy": 0.09652552739126478,
+          "maxDrawdownR": 27.976946128835888,
+          "uncertaintyStatement": {
+            "note": "Wilson 95% on win rate; R-unit point estimates carry selection and clustering caveats stated in the campaign pre-registration. Win rate alone is never a decision criterion.",
+            "minimumDetectableWinRateShift95": 0.1461061407495971
+          }
+        },
+        "tradeRs": [
+          3.3314993122414047,
+          1.6707818930041143,
+          -0.7913505311081172,
+          -0.9857278782107809,
+          2.056303549572614,
+          -1.0081008100809246,
+          -2.4767879548310665,
+          3.266099635479725,
+          -0.25239436619752353,
+          -4.313860252003408,
+          -1.9526916802603307,
+          -9.031980319802896,
+          0.16894609814974565,
+          -0.22524132999646584,
+          0.6270759939607914,
+          -1.228372283722774,
+          2.787765293383029,
+          -2.597233523189747,
+          4.400000000000129,
+          -0.8883888388839217,
+          0.7765273311898864,
+          -1.7516218721040737,
+          0.09123823316406407,
+          -0.9405684754522456,
+          -0.24325323475060695,
+          -1.028112449799334,
+          0.030434782608831437,
+          3.241327300150292,
+          -0.015110631408805593,
+          0.9469387755098957,
+          0.028368794325949048,
+          -0.7070707070707254,
+          1.7641357027465714,
+          0.23566084788047964,
+          -0.6963824289405278,
+          0.021084337349070975,
+          -0.30225711481804773,
+          3.154623154623065,
+          -2.0018331805682905,
+          1.5566298342537985,
+          0.7705466716252168,
+          -2.633449208188342,
+          -0.10892448512598621,
+          2.8219484882390424,
+          0.03006307878141466,
+          0.8179682912506322,
+          1.0608324439700534,
+          -5.367588932806754,
+          0.17495245857095304,
+          -0.31166965888665793,
+          -5.23124783961294,
+          1.0446111330438728,
+          -1.5982721382288643,
+          -1.3663461538462265,
+          -2.468385214008025,
+          -0.8673245614034789,
+          -2.15011977641747,
+          -1.6207896497879286,
+          1.5484563758390348,
+          -2.108366533864529,
+          0.794002607561955,
+          -0.09410548086851579,
+          5.502949852507188,
+          1.1833718244807458,
+          1.1303455354091831,
+          -3.003546099289918,
+          0.019732205778469555,
+          0.02530120481907913,
+          -1.4815590947191157,
+          0.49321453050042713,
+          1.1217038539553799,
+          0.4582959641254813,
+          0.992875647668322,
+          -1.6023121387281745,
+          0.36098654708453515,
+          -1.3167138810197647,
+          1.0905550146063636,
+          -3.6231727125062445,
+          -0.4148910115112996,
+          -3.255993386607863,
+          0.1456736035049772,
+          -0.3761501656237174,
+          1.9762684124388812,
+          0.798479087452547,
+          9.403283369021091,
+          -4.257211538461669,
+          4.574028122415302,
+          -0.33139794551144397,
+          0.6329501915709106,
+          1.5311814478221488,
+          -2.2020972354620083,
+          7.660596026489995,
+          1.8752436647172661,
+          -1.7953290870488305,
+          0.6954076850987221,
+          -0.05626255860702525,
+          -0.3441011235958801,
+          0.11510791366857517,
+          3.5694050991517092,
+          0.5568181818179871,
+          1.5284350352845617,
+          -3.6208469055379,
+          -1.191780821917522,
+          1.1529411764706885,
+          -4.9066107030413315,
+          1.207759060745123,
+          -1.3765144454800193,
+          1.9203539823005538,
+          4.057971014493015,
+          -3.1831275720164958,
+          2.398328690808203,
+          -2.275959279561424,
+          -0.1999999999996322,
+          1.4547429398983651,
+          1.3544124587070208,
+          12.873481781375961,
+          0.01597808719478127,
+          -0.5370051635112092,
+          0.6958250497017948,
+          0.5865680837953834,
+          11.116143170197534,
+          2.696693818878859,
+          0.07086044830100872,
+          -0.8293255131964196,
+          -6.46153846153833,
+          3.0623765170756743,
+          -0.6577663671373079,
+          -2.6222684703430983,
+          1.8777027027027235,
+          -0.8815165876779395,
+          3.0619977037883412,
+          -2.171863117870375,
+          2.6314496314491254,
+          -2.886886886887006,
+          -0.6569476082002119,
+          4.568127490039389,
+          0.735381565906557,
+          -5.112730390055287,
+          1.0395903092376817,
+          1.6235049401971022,
+          2.4946236559137884,
+          -1.775136206042939,
+          0.5121563281071816,
+          1.8189326556542862,
+          1.4745694833804077,
+          0.49575070821568634,
+          1.5961705831155177,
+          1.2793522267208415,
+          1.0929824561407657,
+          -1.7499999999997176,
+          1.8750000000001936,
+          -0.9519492293741134,
+          0.3945670628182994,
+          -0.3021582733808148,
+          4.526258205689729,
+          -1.035633739287662,
+          0.4508733624457355,
+          -5.373422420193142,
+          1.2397619880993285,
+          -2.652945351313173,
+          1.0757946210268363,
+          2.4770531400971167,
+          1.8453914767097368,
+          1.1257597007949354,
+          1.2286527514230514,
+          4.040561622465058,
+          0.42348754448450643,
+          2.0451977401134465,
+          2.0865384615380647,
+          -0.6016177957530785,
+          -0.28013029315959764,
+          -1.376676550535194e-13,
+          0.3254054054051886
+        ]
+      },
+      "recency-logistic": {
+        "stats": {
+          "policy": "STANDARDIZED_FIXED_HORIZON",
+          "policyNote": "One identical policy for every candidate: entry when the train-derived breakeven threshold is crossed, exit at the label horizon, constant sizing, per-symbol train-derived thresholds. Differences reflect direction-prediction quality only, not exit-policy tuning.",
+          "nTrades": 583,
+          "coverageOfGrid": null,
+          "meanRPerTrade": -0.10536552883637904,
+          "ci95": [
+            -0.34353721446544006,
+            0.132806156792682
+          ],
+          "totalR": -61.42810331160898,
+          "winRate": 0.4939965694682676,
+          "refusal": null
+        },
+        "afterCost": {
+          "n": 583,
+          "totalNetR": -61.42810331160898,
+          "meanNetR": -0.10536552883637904,
+          "winCount": 288,
+          "lossCount": 295,
+          "winRate": 0.4939965694682676,
+          "winRateWilson95": [
+            0.4535851156194944,
+            0.5344866201209486
+          ],
+          "profitFactor": 0.8996176673974969,
+          "avgWinR": 1.9115044388681137,
+          "avgLossR": 2.0743775651038177,
+          "payoffRatio": 0.9214833745911861,
+          "stdevNetR": 2.931592002274991,
+          "riskNormalizedExpectancy": -0.03594140274451993,
+          "maxDrawdownR": 78.46713532813905,
+          "uncertaintyStatement": {
+            "note": "Wilson 95% on win rate; R-unit point estimates carry selection and clustering caveats stated in the campaign pre-registration. Win rate alone is never a decision criterion.",
+            "minimumDetectableWinRateShift95": 0.08090150450145422
+          }
+        },
+        "tradeRs": [
+          -2.7680608365026145,
+          -0.4737456242703385,
+          2.4331550802145685,
+          -0.6086956521731581,
+          2.8908554572266647,
+          0.08750000000015255,
+          0.08096740273382597,
+          -0.6650000000000764,
+          -0.7097163548583727,
+          3.3314993122414047,
+          -3.164383561645104,
+          -3.8217270195005666,
+          -1.9012345679011087,
+          0.5332152347202971,
+          1.6707818930041143,
+          -2.1935197514424605,
+          -0.6101694915252154,
+          -3.5000000000002793,
+          -1.2525252525246562,
+          -1.500734214390893,
+          4.762776506483101,
+          -0.6297577854671348,
+          -0.3440860215059468,
+          -5.870435806830789,
+          -0.47630619684116915,
+          1.699421965318204,
+          0.3650586701424464,
+          -0.45597104945774336,
+          2.062972292191475,
+          -0.7045951859932831,
+          -1.247030878859829,
+          -1.213743507790578,
+          0.6851289833084239,
+          -2.1999999999994473,
+          0.7097902097898702,
+          7.56756756756342,
+          0.8995057660621698,
+          1.2573402417969788,
+          -0.7723169508524546,
+          0.5497896213198841,
+          -7.131086142321213,
+          0.9604651162786808,
+          -0.26647144948813645,
+          -1.8818316100453565,
+          -0.6089965397922534,
+          -2.729357798164186,
+          -2.672199170127381,
+          0.8286604361382033,
+          -3.537769784173416,
+          2.4262295081966916,
+          -0.09911504424770876,
+          -0.27701674276980104,
+          -0.24320241691872108,
+          2.093069306930384,
+          -0.44743481917527184,
+          -0.8719384184743474,
+          -0.7884615384610932,
+          0.015021459227312628,
+          -2.620549338759593,
+          -4.4670520231208775,
+          -1.3563777994160395,
+          -1.433417085426951,
+          1.4154411764708235,
+          2.25510204081652,
+          -9.031980319802896,
+          0.16894609814974565,
+          0.6270759939607914,
+          0.6848541862654751,
+          0.42639593908622087,
+          1.0682730923705308,
+          -2.6458715596338056,
+          -2.728597449909712,
+          5.10621242485067,
+          -0.32883558220907794,
+          3.6073027902168717,
+          -7.61266294227262,
+          4.400000000000129,
+          1.6850393700788753,
+          -2.0126849894291308,
+          0.4962025316455444,
+          0.4590163934428715,
+          -2.5872504829365885,
+          -0.6111111111107217,
+          3.461897356143274,
+          -1.6172140430351976,
+          2.624179943767205,
+          0.4081632653065851,
+          -3.250977326035502,
+          0.7623762376238002,
+          0.7765273311898864,
+          -3.2180746561877167,
+          1.1750819672128103,
+          0.09123823316406407,
+          -1.1805555555555263,
+          0.1915184678519436,
+          -1.6330498177398471,
+          0.5350318471330073,
+          1.2905811623245407,
+          -1.5835835835833767,
+          -1.522421524662617,
+          0.6913580246931292,
+          -3.436823104691827,
+          -1.3628318584076504,
+          -1.2428810720267056,
+          0.13974121996317296,
+          0.8674698795181978,
+          4.39649122807001,
+          4.143014301430941,
+          -0.500000000000655,
+          -0.6330434782603165,
+          2.2033067973055105,
+          2.7947598253280526,
+          -1.0870827285918914,
+          0.26000000000055445,
+          6.9087947882760705,
+          -0.5951115834220695,
+          -1.7131931166344485,
+          4.332751599767033,
+          -0.9650205761325347,
+          -0.9762611275968617,
+          1.3211567732114118,
+          -3.658213891951917,
+          0.596463022508131,
+          1.0898203592811104,
+          -0.5756240822308555,
+          -3.406480955088419,
+          0.8684863523554935,
+          -2.088709677419433,
+          -1.253378378378473,
+          -0.04724409448820617,
+          -1.8015503875966368,
+          1.9963669391465537,
+          1.6752136752137816,
+          0.6339622641510746,
+          6.2119205298033675,
+          -1.9380165289247613,
+          1.4092409240928767,
+          1.8619999999999484,
+          -1.2194911599826193,
+          0.1459227467810033,
+          1.1111111111118146,
+          -0.7028806584360273,
+          3.6121794871797586,
+          -0.17561465127992557,
+          1.4876957494411172,
+          -1.8493827160496976,
+          2.2801302931601515,
+          -0.36462289744951987,
+          -0.7647058823533698,
+          -2.8459016393447216,
+          -4.067278287461963,
+          1.1900000000001343,
+          -0.23794212218633837,
+          -1.4338549075394185,
+          2.4113110539841887,
+          -1.7252289758534634,
+          0.1765447667086498,
+          0.4895104895103011,
+          0.522988505747479,
+          3.716675962074628,
+          -2.909437559580412,
+          0.6710239651402184,
+          -0.8411147303655135,
+          -2.5074626865670653,
+          -0.6620305980531266,
+          -7.400715563507016,
+          0.48837209302397583,
+          -1.7121354656637437,
+          -2.6792452830186724,
+          -6.596610169491135,
+          0.5539568345330124,
+          -0.39850187265915304,
+          -0.2936507936507008,
+          -0.6155896069287785,
+          -1.1546391752577185,
+          -3.4500792393022013,
+          4.359281437125834,
+          2.7825099375356777,
+          -4.879807692308082,
+          0.7705466716252168,
+          -0.417171717171827,
+          -0.9874937468734524,
+          2.559733171619232,
+          0.5565081839438695,
+          2.9281867145419405,
+          0.23577235772338126,
+          -1.4692653673166785,
+          -2.3886763580716774,
+          -0.25411230856501243,
+          -0.8061919504644005,
+          -1.0879345603275214,
+          2.1384928716899383,
+          -3.3316455696204472,
+          2.19695756605269,
+          0.9477292202231221,
+          -0.5440414507761541,
+          3.245810055864944,
+          -0.5688073394498677,
+          1.1286307053946192,
+          2.513531353134771,
+          4.433639947438241,
+          -0.9213675213677607,
+          -4.881889763779816,
+          0.30686799805168286,
+          0.7827763496145534,
+          0.899999999999805,
+          3.1186113789775973,
+          2.7059701492539836,
+          3.8800904977374233,
+          -0.2157718982789491,
+          12.664015904574136,
+          -5.636363636363661,
+          2.8219484882390424,
+          1.9210526315780514,
+          1.7156069364161712,
+          -5.796086508750749,
+          0.8179682912506322,
+          -1.2401280683030234,
+          1.2748936170214944,
+          0.7332873880078287,
+          -7.216176470587916,
+          0.8170028818444981,
+          2.2771084337350924,
+          -8.257903494176528,
+          -3.1448874851952624,
+          -5.367588932806754,
+          0.17495245857095304,
+          -5.23124783961294,
+          1.0446111330438728,
+          -1.3663461538462265,
+          -0.8673245614034789,
+          -2.15011977641747,
+          -1.6207896497879286,
+          1.5484563758390348,
+          -2.108366533864529,
+          0.794002607561955,
+          -0.09410548086851579,
+          5.502949852507188,
+          1.1231638418077912,
+          1.228699551569485,
+          -1.0480225988695488,
+          7.069613259667718,
+          -9.296222664016287,
+          2.5317886408588777,
+          0.07603530210463383,
+          1.1966580976865626,
+          1.7146464646464974,
+          -0.7039902280130985,
+          1.1303455354091831,
+          3.649438202247784,
+          3.5990939977341068,
+          -0.14834437086320584,
+          -5.383701188455674,
+          0.02530120481907913,
+          -1.4815590947191157,
+          -0.53927347498295,
+          -1.2352941176470646,
+          0.4582959641254813,
+          -6.637715645449223,
+          0.992875647668322,
+          -1.6023121387281745,
+          0.36098654708453515,
+          -1.3167138810197647,
+          1.0905550146063636,
+          -0.024305555554727853,
+          0.5072463768101988,
+          0.03535353535192287,
+          -1.5312499999992895,
+          -17.703937007867605,
+          -3.6231727125062445,
+          -0.4148910115112996,
+          -3.255993386607863,
+          -0.3761501656237174,
+          1.9762684124388812,
+          3.8827766863130337,
+          7.67996777284452e-14,
+          1.2404145077723912,
+          -0.7024504084016951,
+          -1.5493581230630304,
+          2.463886063072129,
+          1.3103015075374786,
+          9.403283369021091,
+          0.7383761276891171,
+          0.4588969823095585,
+          -3.2706310679611983,
+          -4.257211538461669,
+          -0.33139794551144397,
+          -3.28482797518338,
+          1.0931174089068856,
+          0.6329501915709106,
+          1.9486081370453379,
+          1.0096696212728635,
+          -2.461763273258746,
+          -2.2020972354620083,
+          7.660596026489995,
+          -1.9688109161792526,
+          -0.2882830626451771,
+          -0.34526112185683644,
+          4.676209952283914,
+          1.3096179183134842,
+          -1.9473453268979375,
+          1.717378232110683,
+          1.6526539278131596,
+          -2.6663007683864444,
+          0.30142431268618447,
+          -1.3797101449274491,
+          1.7874109263654432,
+          0.11510791366857517,
+          3.5694050991517092,
+          0.1492007104798386,
+          -1.5407821229044114,
+          1.1576692373607513,
+          -0.1459283387618534,
+          -0.6591107236267315,
+          0.37168141592876947,
+          -6.229697260932391,
+          -0.20840630472849775,
+          -0.1926605504589965,
+          -0.331804281345825,
+          0.5870020964363207,
+          -8.999999999999154,
+          4.010416666667393,
+          0.6479566715904097,
+          1.8314966228226883,
+          0.08064516129003287,
+          1.509964830011855,
+          -3.6208469055379,
+          -0.1414821944174687,
+          1.7602073882047158,
+          -2.1173304628632104,
+          -2.858695652174767,
+          0.13312202852580282,
+          1.5966494845363146,
+          0.08266237251700853,
+          -0.985915492957886,
+          1.1529411764706885,
+          1.7023705004391112,
+          -0.2927180966111975,
+          0.10670731707294567,
+          1.207759060745123,
+          2.8400954653936696,
+          -1.9367588932807644,
+          6.208776595745034,
+          -2.069026548672232,
+          1.4121576486298533,
+          -0.018052869116875134,
+          2.75701429327721,
+          4.057971014493015,
+          1.2881177707676084,
+          0.4006359300477978,
+          14.347884486232639,
+          3.0679012345679335,
+          2.1830726770930484,
+          -2.275959279561424,
+          -1.5763939174508532,
+          1.3544124587070208,
+          -1.1061560833737107,
+          12.873481781375961,
+          -1.223720552396438,
+          -0.09267290572936393,
+          -0.005449591280466751,
+          0.3299663299666835,
+          2.59829059829201,
+          1.4162520729679275,
+          -1.3055848261329974,
+          -3.5531602155800663,
+          1.9323337178006406,
+          -0.05827263267382922,
+          0.27171903881706283,
+          -12.86271324126537,
+          -0.8294234592445362,
+          2.4549019607847,
+          -1.2111225540676256,
+          -1.2421052631583542,
+          -2.3874873864775576,
+          1.2458059810360027,
+          0.036101083032744535,
+          0.4421052631570879,
+          5.125984251968368,
+          -5.898426323318857,
+          -0.5349593495932454,
+          -1.1790295593972207,
+          1.286274509803322,
+          -3.0413416536663878,
+          0.7745039085988094,
+          4.462798634811971,
+          1.145038167938721,
+          -1.5365853658539017,
+          0.26751592356702136,
+          -0.4300059066748138,
+          -0.8012232415899446,
+          -0.584331166609474,
+          -2.0228326792720583,
+          -0.26869252299107177,
+          3.0623765170756743,
+          0.5715019255455319,
+          -2.6222684703430983,
+          1.8777027027027235,
+          -1.1357615894038045,
+          -0.8815165876779395,
+          3.301699716712954,
+          -0.23857024106390745,
+          1.4604614474462179,
+          -0.15155061439441922,
+          3.0619977037883412,
+          0.7277062470194203,
+          -4.382380506092467,
+          2.160884866767388,
+          0.07417218543015411,
+          -1.0419287211741095,
+          -2.171863117870375,
+          -1.2130563798222154,
+          2.6314496314491254,
+          3.950961538461207,
+          0.1998942358538588,
+          -9.55412991178871,
+          -2.8669201520917102,
+          0.735381565906557,
+          0.654249915340579,
+          0.3204819277110193,
+          -0.11023622047255334,
+          -1.4883011190233848,
+          2.014760147602441,
+          1.0467289719626016,
+          0.6931732933238612,
+          3.3790412486062174,
+          1.022727272727606,
+          5.4285714285714075,
+          0.34608593290167167,
+          -0.5298398835519704,
+          -3.707024029575049,
+          1.6235049401971022,
+          2.4946236559137884,
+          -1.775136206042939,
+          -0.5885026130424224,
+          1.8189326556542862,
+          3.672421052631985,
+          -1.6644021739130763,
+          -6.1503448275858394,
+          -0.03212482790319723,
+          -1.6447275300779125,
+          -1.3472041612483774,
+          -0.05421103581747473,
+          0.9096671949280333,
+          1.468879668050347,
+          -5.4605809128627145,
+          1.8097369893679327,
+          3.629629629628867,
+          -13.51538461538546,
+          1.0929824561407657,
+          -8.194678780012344,
+          -0.8670309653916553,
+          1.3645569620249303,
+          -5.389018691588592,
+          4.713178294573288,
+          5.87635574837338,
+          -0.8756674294436448,
+          -1.3829499323409757,
+          -0.01179443976437164,
+          -2.4563758389257444,
+          -0.817977528089741,
+          -2.8378378378369895,
+          1.8750000000001936,
+          -0.9519492293741134,
+          0.22207534699274684,
+          5.702617801046234,
+          1.3736372646183577,
+          -1.530364372469351,
+          -1.4521548575602456,
+          -0.7398373983740829,
+          -0.17983301220236836,
+          -1.7414395527598523,
+          4.526258205689729,
+          0.06505576208218164,
+          -2.95676274944581,
+          -1.2568578553617156,
+          2.9711538461542877,
+          -1.035633739287662,
+          1.9227467811161087,
+          1.1467236467230117,
+          -0.24331550802084895,
+          -1.1683453237415988,
+          -2.5893416927898176,
+          -1.5676646706594763,
+          0.6320845341021979,
+          -0.21896383186750626,
+          -1.914285714284998,
+          -0.7234449760771852,
+          -3.017667844523181,
+          0.06466512701944621,
+          -3.405405405403441,
+          -3.3431034482762887,
+          1.4541751527496158,
+          -1.5372871403399324,
+          0.1369390103566432,
+          3.4951724137927247,
+          -1.9244491080799102,
+          0.3986332574038921,
+          -1.1256281407041389,
+          2.854508196721193,
+          -1.4923857868025927,
+          3.226337448557981,
+          0.501960784313442,
+          -5.373422420193142,
+          -2.652945351313173,
+          1.0757946210268363,
+          1.1920289855072577,
+          -1.304502897904438,
+          -0.8641282565133703,
+          -3.3904235727438916,
+          2.4770531400971167,
+          0.27904328018214897,
+          -0.3935135135125434,
+          -2.4040404040406904,
+          2.497440043115013,
+          -1.7563085796683275,
+          0.7252252252253387,
+          2.653696498054314,
+          -2.6768189509302296,
+          1.8453914767097368,
+          -2.71225071225068,
+          -0.7980997624703663,
+          0.3046237533999001,
+          6.3948598130842,
+          -0.27845303867395005,
+          3.403047091412271,
+          -1.279456193353163,
+          -0.4328358208950422,
+          -2.6125137211849045,
+          1.0017035775126362,
+          -2.1466666666660297,
+          -1.0958302852965083,
+          2.0451977401134465,
+          1.1709401709399423,
+          1.2774098601915955,
+          2.336375488916701,
+          -8.037931034483226,
+          0.6335766423356799,
+          0.03350618268847752,
+          0.29491945477157144,
+          2.0865384615380647,
+          -0.34678899082637715,
+          0.3575418994416545,
+          0.3884264764169809,
+          0.5797691785468854,
+          5.873015873015295,
+          -0.6016177957530785,
+          5.028895184135992,
+          0.8750000000001835,
+          -3.0197044334972984,
+          -1.4871437414853972e-13,
+          2.112738570794262,
+          0.5205059409736403,
+          5.229177444385725,
+          -1.4192534381136261,
+          1.776867963152302,
+          -0.3631484794276144,
+          -0.685459940653055,
+          0.7834549878345729,
+          0.6025824964134416,
+          -1.1509202453987146,
+          -0.05207226354955878,
+          0.3860801050558716,
+          -1.736312849162097,
+          -1.2287234042554132,
+          -0.8585858585860754,
+          -3.001624255549714,
+          -2.7344481605350164,
+          -1.786046511627955,
+          -0.07329842931937414,
+          2.034948371723505,
+          -0.3145057766367994,
+          0.9587242026270019,
+          -4.191035218783462,
+          -2.681818181817976,
+          1.70606694560685,
+          2.2486187845302923,
+          -0.31210191082813565,
+          -0.3184601924758921,
+          0.49698593436030947,
+          1.0592105263155374,
+          0.10558069381603222,
+          -3.4006309148260514
+        ]
+      },
+      "stumps-25": {
+        "stats": {
+          "policy": "STANDARDIZED_FIXED_HORIZON",
+          "policyNote": "One identical policy for every candidate: entry when the train-derived breakeven threshold is crossed, exit at the label horizon, constant sizing, per-symbol train-derived thresholds. Differences reflect direction-prediction quality only, not exit-policy tuning.",
+          "nTrades": 0,
+          "coverageOfGrid": null,
+          "meanRPerTrade": null,
+          "ci95": null,
+          "totalR": 0,
+          "winRate": null,
+          "refusal": "PI_INSUFFICIENT_TRADES"
+        },
+        "afterCost": null,
+        "tradeRs": []
+      },
+      "stumps-100": {
+        "stats": {
+          "policy": "STANDARDIZED_FIXED_HORIZON",
+          "policyNote": "One identical policy for every candidate: entry when the train-derived breakeven threshold is crossed, exit at the label horizon, constant sizing, per-symbol train-derived thresholds. Differences reflect direction-prediction quality only, not exit-policy tuning.",
+          "nTrades": 0,
+          "coverageOfGrid": null,
+          "meanRPerTrade": null,
+          "ci95": null,
+          "totalR": 0,
+          "winRate": null,
+          "refusal": "PI_INSUFFICIENT_TRADES"
+        },
+        "afterCost": null,
+        "tradeRs": []
+      }
+    },
+    "highCommissionSensitivity": {
+      "prior-baseline": {
+        "stats": {
+          "policy": "STANDARDIZED_FIXED_HORIZON",
+          "policyNote": "One identical policy for every candidate: entry when the train-derived breakeven threshold is crossed, exit at the label horizon, constant sizing, per-symbol train-derived thresholds. Differences reflect direction-prediction quality only, not exit-policy tuning.",
+          "nTrades": 0,
+          "coverageOfGrid": null,
+          "meanRPerTrade": null,
+          "ci95": null,
+          "totalR": 0,
+          "winRate": null,
+          "refusal": "PI_INSUFFICIENT_TRADES"
+        },
+        "afterCost": null,
+        "tradeRs": []
+      },
+      "logistic-l2": {
+        "stats": {
+          "policy": "STANDARDIZED_FIXED_HORIZON",
+          "policyNote": "One identical policy for every candidate: entry when the train-derived breakeven threshold is crossed, exit at the label horizon, constant sizing, per-symbol train-derived thresholds. Differences reflect direction-prediction quality only, not exit-policy tuning.",
+          "nTrades": 29,
+          "coverageOfGrid": null,
+          "meanRPerTrade": 0.3724456422339644,
+          "ci95": null,
+          "totalR": 10.800923624784968,
+          "winRate": 0.5517241379310345,
+          "refusal": "PI_INSUFFICIENT_TRADES"
+        },
+        "afterCost": {
+          "n": 29,
+          "totalNetR": 10.800923624784968,
+          "meanNetR": 0.3724456422339644,
+          "winCount": 16,
+          "lossCount": 13,
+          "winRate": 0.5517241379310345,
+          "winRateWilson95": [
+            0.3754796308384869,
+            0.7158683208722871
+          ],
+          "profitFactor": 1.7029239794659765,
+          "avgWinR": 1.6354143885339216,
+          "avgLossR": 1.181977430135214,
+          "payoffRatio": 1.3836257333161057,
+          "stdevNetR": 1.8839397941563283,
+          "riskNormalizedExpectancy": 0.1976950873850797,
+          "maxDrawdownR": 8.704160065090896,
+          "uncertaintyStatement": {
+            "note": "Wilson 95% on win rate; R-unit point estimates carry selection and clustering caveats stated in the campaign pre-registration. Win rate alone is never a decision criterion.",
+            "minimumDetectableWinRateShift95": 0.34038869003380023
+          }
+        },
+        "tradeRs": [
+          0.12389380530984359,
+          -0.28465804066558054,
+          -0.4121687929338604,
+          0.7850851438636691,
+          1.0010672358590635,
+          0.1445259440368603,
+          -0.35188509874302853,
+          -1.615550755939448,
+          -1.3932692307693038,
+          -0.8980263157894431,
+          -2.179930795847865,
+          -1.6457729199195372,
+          1.518389261745074,
+          -2.1381142098273447,
+          0.7574967405476112,
+          5.420353982300704,
+          -1.505029337803775,
+          0.47786154900625283,
+          1.0838404327248183,
+          0.4080717488788488,
+          -0.2390243902435361,
+          -0.009586852316746268,
+          3.030764888512311,
+          1.8398648648648863,
+          2.9977037887481623,
+          4.523505976095167,
+          1.0175300374236174,
+          -2.692689850958311,
+          1.0366748166258575
+        ]
+      },
+      "recency-logistic": {
+        "stats": {
+          "policy": "STANDARDIZED_FIXED_HORIZON",
+          "policyNote": "One identical policy for every candidate: entry when the train-derived breakeven threshold is crossed, exit at the label horizon, constant sizing, per-symbol train-derived thresholds. Differences reflect direction-prediction quality only, not exit-policy tuning.",
+          "nTrades": 184,
+          "coverageOfGrid": null,
+          "meanRPerTrade": -0.04635992604115328,
+          "ci95": [
+            -0.46158658685947607,
+            0.36886673477716947
+          ],
+          "totalR": -8.530226391572203,
+          "winRate": 0.483695652173913,
+          "refusal": null
+        },
+        "afterCost": {
+          "n": 184,
+          "totalNetR": -8.530226391572203,
+          "meanNetR": -0.04635992604115328,
+          "winCount": 89,
+          "lossCount": 95,
+          "winRate": 0.483695652173913,
+          "winRateWilson95": [
+            0.4125636438420932,
+            0.5554945258732964
+          ],
+          "profitFactor": 0.9523457392961245,
+          "avgWinR": 1.915417528998203,
+          "avgLossR": 1.884235647078024,
+          "payoffRatio": 1.016548822844178,
+          "stdevNetR": 2.8659108804965263,
+          "riskNormalizedExpectancy": -0.016176332054373337,
+          "maxDrawdownR": 46.84166480828033,
+          "uncertaintyStatement": {
+            "note": "Wilson 95% on win rate; R-unit point estimates carry selection and clustering caveats stated in the campaign pre-registration. Win rate alone is never a decision criterion.",
+            "minimumDetectableWinRateShift95": 0.1429308820312032
+          }
+        },
+        "tradeRs": [
+          0.009722222222380617,
+          0.02208201892730871,
+          3.2544704264092235,
+          1.6049382716049372,
+          4.677345537756945,
+          -0.612393681652838,
+          -1.2584898122252595,
+          -0.19823008849548582,
+          -0.5416316232122692,
+          -9.100861008609781,
+          0.12389380530984359,
+          -0.38480759620207994,
+          3.5687220117118783,
+          4.315789473684352,
+          1.6220472440946208,
+          0.40168776371304715,
+          0.38251366120243663,
+          -0.6851851851847891,
+          -3.3385457388580146,
+          -3.328094302553129,
+          1.1016393442619927,
+          -1.701093560145676,
+          1.1783567134267412,
+          -1.2897822445560159,
+          0.09833641404819936,
+          -3.470153496305022,
+          -0.173228346456684,
+          0.11158798283250511,
+          1.1200000000001324,
+          2.353727506426345,
+          0.10592686002516927,
+          0.42424242424223607,
+          3.654210819854884,
+          -0.8816503800216846,
+          -0.4823970037452927,
+          0.7288955001860212,
+          -1.0435217608804572,
+          2.5257731958763565,
+          -1.145194274028956,
+          -3.3883544303799416,
+          2.1670669869227197,
+          0.8517566409600623,
+          1.6724470134874627,
+          0.7850851438636691,
+          0.7363112391931999,
+          -8.351081530782185,
+          -3.1891038294510854,
+          -5.269961977186395,
+          1.0225029609159608,
+          -1.3932692307693038,
+          -0.8980263157894431,
+          -2.179930795847865,
+          -1.6457729199195372,
+          1.518389261745074,
+          -2.1381142098273447,
+          0.7574967405476112,
+          -0.1520165460184667,
+          5.420353982300704,
+          1.1569506726457224,
+          6.945856353590381,
+          2.5001412828481397,
+          1.1606683804629119,
+          1.6675084175084531,
+          1.092028737598713,
+          -0.2966887417240892,
+          -0.04216867469899213,
+          -1.505029337803775,
+          -0.5546264564771243,
+          -1.2731575388776262,
+          -6.704342653182718,
+          0.9566062176165082,
+          -1.645472061656882,
+          0.3191330343790061,
+          -1.3801699716713234,
+          0.9814995131457975,
+          -0.21874999999914568,
+          -17.88031496062345,
+          -3.6838115863557217,
+          1.9304418985272591,
+          -0.031584884376687335,
+          1.2113989637309375,
+          -0.7351225204203661,
+          -1.5989375830010584,
+          -3.338592233009757,
+          -0.38142027690938873,
+          -3.3479977439369084,
+          1.0283400809716645,
+          0.5900383141762747,
+          0.9645447219980845,
+          -2.516317584023475,
+          -1.999999999999915,
+          -0.3207656612530654,
+          -0.3994197292069336,
+          1.6500300661455647,
+          -0.707933740191679,
+          -0.2660550458718373,
+          3.937500000000718,
+          0.5928114229444227,
+          1.52448453608271,
+          1.6532045654083816,
+          1.3373413493646653,
+          2.697723663314267,
+          4.016350798959755,
+          -1.6169442433016827,
+          1.3015573383672414,
+          -1.160445952496342,
+          12.816801619432646,
+          -1.241917140536162,
+          -0.04904632152570096,
+          -1.3645943098000162,
+          -3.6080352768245483,
+          1.8892733564011817,
+          2.3921568627454888,
+          -5.9785407725320105,
+          -0.6260162601623456,
+          1.2235294117641071,
+          4.386348122866581,
+          1.0839694656486447,
+          -0.4961606615478231,
+          -0.6226479644199434,
+          -2.0627898679984233,
+          3.030764888512311,
+          -2.6611168921259623,
+          -1.1975717439291864,
+          -0.9573459715641938,
+          1.4383750739498657,
+          0.6742966142106483,
+          2.1045751633988554,
+          -2.2570342205319753,
+          3.8971153846150486,
+          -2.927756653992858,
+          0.253012048192955,
+          -0.1732283464568046,
+          0.9916379734382614,
+          5.382857142857123,
+          1.5652626105039145,
+          -1.8306092124817714,
+          -0.6139513746875027,
+          3.6252631578951426,
+          -0.08352455254752741,
+          -1.4200260078023403,
+          1.0438596491232275,
+          4.651162790697322,
+          0.1480502313285025,
+          1.262636273538088,
+          -1.5951417004045698,
+          -1.533966398831238,
+          4.464989059081408,
+          -0.039033457248671244,
+          -1.0861524582772855,
+          -2.677115987460667,
+          -1.6347305389229556,
+          -0.8306220095700181,
+          -1.6030534351138508,
+          0.07249712312995218,
+          2.739754098360531,
+          -2.692689850958311,
+          1.0366748166258575,
+          1.1413043478261016,
+          -1.354436023183079,
+          -0.9090180360724874,
+          -3.441988950276118,
+          0.21526195899764594,
+          2.467259498787339,
+          -1.7966834895457608,
+          0.6747747747748889,
+          -2.7241962774953716,
+          -2.747704969927159,
+          -0.8646080760095598,
+          -0.01116872756281978,
+          0.3128491620114854,
+          -0.6582406471180966,
+          4.965439093484442,
+          0.8211538461540306,
+          -3.0591133004923696,
+          -0.04344453064405626,
+          0.47757761594489245,
+          5.171236420071194,
+          -0.11158342189174987,
+          0.31254103742619477,
+          -0.8989898989901152,
+          -2.809364548494878,
+          -1.8604651162791155,
+          2.204419889502668
+        ]
+      },
+      "stumps-25": {
+        "stats": {
+          "policy": "STANDARDIZED_FIXED_HORIZON",
+          "policyNote": "One identical policy for every candidate: entry when the train-derived breakeven threshold is crossed, exit at the label horizon, constant sizing, per-symbol train-derived thresholds. Differences reflect direction-prediction quality only, not exit-policy tuning.",
+          "nTrades": 0,
+          "coverageOfGrid": null,
+          "meanRPerTrade": null,
+          "ci95": null,
+          "totalR": 0,
+          "winRate": null,
+          "refusal": "PI_INSUFFICIENT_TRADES"
+        },
+        "afterCost": null,
+        "tradeRs": []
+      },
+      "stumps-100": {
+        "stats": {
+          "policy": "STANDARDIZED_FIXED_HORIZON",
+          "policyNote": "One identical policy for every candidate: entry when the train-derived breakeven threshold is crossed, exit at the label horizon, constant sizing, per-symbol train-derived thresholds. Differences reflect direction-prediction quality only, not exit-policy tuning.",
+          "nTrades": 0,
+          "coverageOfGrid": null,
+          "meanRPerTrade": null,
+          "ci95": null,
+          "totalR": 0,
+          "winRate": null,
+          "refusal": "PI_INSUFFICIENT_TRADES"
+        },
+        "afterCost": null,
+        "tradeRs": []
+      }
+    },
+    "thresholdsBySymbol": {
+      "EURUSD": 0.552415081521528,
+      "GBPUSD": 0.5700764724339819,
+      "USDJPY": 0.5424921193957253,
+      "AUDUSD": 0.6227370455260305,
+      "USDCAD": 0.6496027827136103,
+      "USDCHF": 0.6174837460262564
+    }
+  },
+  "stability": {
+    "perSymbol": {
+      "prior-baseline": {
+        "EURUSD": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "GBPUSD": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "USDJPY": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "AUDUSD": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "USDCAD": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "USDCHF": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        }
+      },
+      "logistic-l2": {
+        "EURUSD": {
+          "nTrades": 35,
+          "meanRPerTrade": -0.16317560069847867
+        },
+        "GBPUSD": {
+          "nTrades": 8,
+          "meanRPerTrade": 0.05705250114381065
+        },
+        "USDJPY": {
+          "nTrades": 128,
+          "meanRPerTrade": 0.3905940294997353
+        },
+        "AUDUSD": {
+          "nTrades": 2,
+          "meanRPerTrade": 0.16270270270252546
+        },
+        "USDCAD": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "USDCHF": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        }
+      },
+      "recency-logistic": {
+        "EURUSD": {
+          "nTrades": 149,
+          "meanRPerTrade": -0.11927839738902013
+        },
+        "GBPUSD": {
+          "nTrades": 63,
+          "meanRPerTrade": -0.07215735578287617
+        },
+        "USDJPY": {
+          "nTrades": 343,
+          "meanRPerTrade": -0.07690856298637508
+        },
+        "AUDUSD": {
+          "nTrades": 10,
+          "meanRPerTrade": -0.16676516299902644
+        },
+        "USDCAD": {
+          "nTrades": 2,
+          "meanRPerTrade": -1.9301050570678946
+        },
+        "USDCHF": {
+          "nTrades": 16,
+          "meanRPerTrade": -0.45013811486694594
+        }
+      },
+      "stumps-25": {
+        "EURUSD": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "GBPUSD": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "USDJPY": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "AUDUSD": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "USDCAD": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "USDCHF": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        }
+      },
+      "stumps-100": {
+        "EURUSD": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "GBPUSD": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "USDJPY": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "AUDUSD": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "USDCAD": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "USDCHF": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        }
+      }
+    },
+    "perMonth": {
+      "prior-baseline": {
+        "2026-09": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "2026-10": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        }
+      },
+      "logistic-l2": {
+        "2026-09": {
+          "nTrades": 111,
+          "meanRPerTrade": 0.29316438196920275
+        },
+        "2026-10": {
+          "nTrades": 62,
+          "meanRPerTrade": 0.20202368979828048
+        }
+      },
+      "recency-logistic": {
+        "2026-09": {
+          "nTrades": 312,
+          "meanRPerTrade": -0.2301272202349515
+        },
+        "2026-10": {
+          "nTrades": 271,
+          "meanRPerTrade": 0.038271547607733776
+        }
+      },
+      "stumps-25": {
+        "2026-09": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "2026-10": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        }
+      },
+      "stumps-100": {
+        "2026-09": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        },
+        "2026-10": {
+          "nTrades": 0,
+          "meanRPerTrade": null
+        }
+      }
+    }
+  },
+  "complexityVsValue": [
+    {
+      "task": "direction",
+      "modelId": "prior-baseline",
+      "family": "classical",
+      "paramCount": 1,
+      "testAuc": 0.5,
+      "testAucSe": 0.007264966110222967,
+      "deltaVsPriorAuc": 0,
+      "deltaVsPriorZ": 0,
+      "gateEligible": false
+    },
+    {
+      "task": "direction",
+      "modelId": "logistic-l2",
+      "family": "classical",
+      "paramCount": 13,
+      "testAuc": 0.5181666536346339,
+      "testAucSe": 0.007258366747073232,
+      "deltaVsPriorAuc": 0.018166653634633878,
+      "deltaVsPriorZ": 2.502856946703494,
+      "gateEligible": true
+    },
+    {
+      "task": "direction",
+      "modelId": "recency-logistic",
+      "family": "temporal",
+      "paramCount": 13,
+      "testAuc": 0.5045763486650187,
+      "testAucSe": 0.007264408284185979,
+      "deltaVsPriorAuc": 0.004576348665018659,
+      "deltaVsPriorZ": 0.629968537834113,
+      "gateEligible": true
+    },
+    {
+      "task": "direction",
+      "modelId": "stumps-25",
+      "family": "boosted",
+      "paramCount": 75,
+      "testAuc": 0.509007590657837,
+      "testAucSe": 0.00726315932887901,
+      "deltaVsPriorAuc": 0.009007590657836961,
+      "deltaVsPriorZ": 1.2401752804763524,
+      "gateEligible": true
+    },
+    {
+      "task": "direction",
+      "modelId": "stumps-100",
+      "family": "boosted",
+      "paramCount": 300,
+      "testAuc": 0.5103600149166652,
+      "testAucSe": 0.007262639224516654,
+      "deltaVsPriorAuc": 0.010360014916665161,
+      "deltaVsPriorZ": 1.4264807319207908,
+      "gateEligible": true
+    },
+    {
+      "task": "expectedReturn",
+      "modelId": "prior-mean",
+      "family": "classical",
+      "paramCount": 1,
+      "testIc": -2.230399966379356e-17,
+      "testIcSe": 0.012584840370807052,
+      "testIcZ": -1.7722910268716607e-15,
+      "deltaVsPriorIc": 0,
+      "gateEligible": false
+    },
+    {
+      "task": "expectedReturn",
+      "modelId": "ridge",
+      "family": "classical",
+      "paramCount": 13,
+      "testIc": 0.03070065703600099,
+      "testIcSe": 0.012584840370807052,
+      "testIcZ": 2.439495149037968,
+      "deltaVsPriorIc": 0.03070065703600101,
+      "gateEligible": true
+    },
+    {
+      "task": "expectedReturn",
+      "modelId": "ar-5",
+      "family": "temporal",
+      "paramCount": 6,
+      "testIc": -0.01750470937217851,
+      "testIcSe": 0.012584840370807052,
+      "testIcZ": -1.3909361466978984,
+      "deltaVsPriorIc": -0.01750470937217849,
+      "gateEligible": true
+    },
+    {
+      "task": "expectedReturn",
+      "modelId": "stumps-reg-25",
+      "family": "boosted",
+      "paramCount": 75,
+      "testIc": 0.010468978307095754,
+      "testIcSe": 0.012584840370807052,
+      "testIcZ": 0.8318721571852874,
+      "deltaVsPriorIc": 0.010468978307095776,
+      "gateEligible": true
+    }
+  ],
+  "gate": {
+    "conditions": [
+      "C1 untouched-test after-cost mean R/trade > 0 AND 95% CI excludes zero (Layer B, baseline commission)",
+      "C2 untouched-test Layer-A AUC improvement vs prior-baseline significant at one-sided alpha=0.05",
+      "C3 evaluation on genuine unseen PUBLIC historical market data (PUBLIC_MARKET_DATA provenance) — satisfied by construction in this phase; the operator-authorized PRIVATE export remains a separate blocked path"
+    ],
+    "evaluated": [
+      {
+        "task": "direction",
+        "modelId": "logistic-l2",
+        "c1AfterCostExpectancy": false,
+        "c2PredictionImprovement": true,
+        "pass": false
+      },
+      {
+        "task": "direction",
+        "modelId": "recency-logistic",
+        "c1AfterCostExpectancy": false,
+        "c2PredictionImprovement": false,
+        "pass": false
+      },
+      {
+        "task": "direction",
+        "modelId": "stumps-25",
+        "c1AfterCostExpectancy": false,
+        "c2PredictionImprovement": false,
+        "pass": false
+      },
+      {
+        "task": "direction",
+        "modelId": "stumps-100",
+        "c1AfterCostExpectancy": false,
+        "c2PredictionImprovement": false,
+        "pass": false
+      },
+      {
+        "task": "expectedReturn",
+        "modelId": "ridge",
+        "c1AfterCostExpectancy": false,
+        "c2PredictionImprovement": true,
+        "pass": false
+      },
+      {
+        "task": "expectedReturn",
+        "modelId": "ar-5",
+        "c1AfterCostExpectancy": false,
+        "c2PredictionImprovement": false,
+        "pass": false
+      },
+      {
+        "task": "expectedReturn",
+        "modelId": "stumps-reg-25",
+        "c1AfterCostExpectancy": false,
+        "c2PredictionImprovement": false,
+        "pass": false
+      }
+    ],
+    "anyModelPasses": false,
+    "recommendation": "NOT_RECOMMENDED",
+    "multiplicityNote": "The untouched test partition is evaluated ONCE for every candidate; per-model C1/C2 evaluations are multiple comparisons. Any single pass must be treated as a family-wise candidate requiring replication before it can support a recommendation.",
+    "antiGateSubstitution": "Improvement claims are evaluated ONLY on Layer A prediction quality on the FULL common grid. No confidence gate, abstention rule or frequency reduction is counted as intelligence improvement. Layer B uses one identical standardized fixed-horizon policy for every candidate — direction quality differences only.",
+    "reason": "No candidate demonstrates statistically credible positive after-cost expectancy with prediction-quality improvement on the untouched test partition. Broker-connected evaluation is NOT recommended from this phase; V2 remains research-only with no LIVE authority."
+  },
+  "refusals": [
+    "RH_DATA_DIR_REQUIRED",
+    "RH_SPLIT_INVALID",
+    "RH_TASK_UNSUPPORTED",
+    "RH_ROWS_REQUIRED"
+  ]
+}
