@@ -30,7 +30,10 @@ import numpy as np
 sys.path.insert(0, "/home/z/my-project/repo/apps/api/scripts/research")
 import v2_sig_core as core
 import v2_tm_engine as tm
-import v2_tm_run as tmr
+
+# v2_tm_run imports sklearn at module level; the CI test environment
+# installs only numpy+pandas, so it is imported lazily at the (non-CI)
+# use sites instead of at module level.
 
 RUNS = "/home/z/my-project/repo/runs/v2-sig-campaign-20261129"
 OUT = f"{RUNS}/sig-tm2-replay.json"
@@ -102,6 +105,7 @@ def build_pair_context(models):
     """Per-pair frozen context: M1 corpus, hourly decision times, model
     predictions and ATR risk units — identical sources to the TM
     campaign (frozen models, frozen eval dataset)."""
+    import v2_tm_run as tmr
     ctx = {}
     for pair in core.SIG_PAIRS:
         d, names = tmr.load_npz(tmr.EVAL_DS, pair)
@@ -301,6 +305,7 @@ def main() -> int:
     args = ap.parse_args()
 
     t0 = time.time()
+    import v2_tm_run as tmr
     export_rows, meta = load_export(args.export_csv, args.export_manifest)
     print(f"export: {len(export_rows)} six-pair rows "
           f"(manifest rows={meta.get('rows')})", flush=True)

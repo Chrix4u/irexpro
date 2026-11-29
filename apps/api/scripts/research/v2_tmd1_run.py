@@ -38,14 +38,17 @@ import numpy as np
 sys.path.insert(0, "/home/z/my-project/repo/apps/api/scripts/research")
 import v2_sig_core as core
 import v2_tm_engine as tm
-import v2_tm_run as tmr
+
+# v2_tm_run imports sklearn at module level; the CI test environment
+# installs only numpy+pandas, so it is imported lazily at the (non-CI)
+# use sites. windows() preserves the single source of the frozen
+# window boundaries.
 
 RUNS = "/home/z/my-project/repo/runs/v2-sig-campaign-20261129"
 OUT = f"{RUNS}/sig-tmd1-20261130.json"
 CACHE = "/home/z/my-project/data/tmd1-cache"
 COST_FLOOR_MULT = 3.0        # frozen from the TM campaign's P5 filter
 COVERAGE_GAP_MAX_S = 100 * 3600   # Amendment #1 safety invariant
-WINDOWS = dict(tmr.WINDOWS)  # test 2026-01..03 (reference), beyond (primary)
 PREREG = "docs/research/AI_ENGINE_V2_TMD1_PREREGISTRATION_20261130.md"
 AMENDMENT = "docs/research/AI_ENGINE_V2_TMD1_AMENDMENT1_20261130.md"
 REASON_CODES = {"sl": 0, "trail": 1, "tp": 2, "time": 3}
@@ -68,6 +71,12 @@ def floored_params(mag, mfe, mae, dur_s, rt_pips, entry_price, pip, atr):
         "max_hold_s": float(min(240 * 60, tm.DURATION_MULT * dur_s)),
         "trailing": True, "take": True,
     }, float(floor)
+
+
+def windows():
+    """The frozen TM-campaign window boundaries (single source)."""
+    import v2_tm_run as tmr
+    return dict(tmr.WINDOWS)
 
 
 def locate_bars(ct, t: int, horizon_s: int,
@@ -98,6 +107,7 @@ def build_rows_for_pair(models, pair: str):
     provably the original construction's dec_idx+1 (prefix alignment
     verified in the amendment). Rows without a decision bar or with a
     >100h coverage gap inside the horizon are excluded and counted."""
+    import v2_tm_run as tmr
     d, names = tmr.load_npz(tmr.EVAL_DS, pair)
     X = np.column_stack([d[n] for n in names])
     pred = {k: models[k].predict(X) for k in models}
@@ -227,6 +237,7 @@ def phase_models():
         print("models already cached", flush=True)
         return
     import joblib
+    import v2_tm_run as tmr
     t0 = time.time()
     models = tmr.frozen_models()
     joblib.dump(models, path)
@@ -235,6 +246,7 @@ def phase_models():
 
 def phase_pair(pair: str):
     import joblib
+    import v2_tm_run as tmr
     os.makedirs(CACHE, exist_ok=True)
     out_path = f"{CACHE}/pair_{pair}.npz"
     if os.path.exists(out_path):
@@ -293,6 +305,7 @@ def stats_block(trades):
 
 
 def phase_aggregate(out_path: str):
+    import v2_tm_run as tmr
     trades_by_policy = {p: [] for p in ("P0", "P4", "P5", "P6")}
     coverage = {}
     for pair in tmr.PAIRS:
@@ -313,7 +326,7 @@ def phase_aggregate(out_path: str):
         "coverage_exclusions": coverage,
         "windows": {},
     }
-    for wname, (lo, hi) in WINDOWS.items():
+    for wname, (lo, hi) in windows().items():
         win = {"label": wname}
         key_sets = {}
         for policy in ("P0", "P4", "P5", "P6"):
@@ -396,6 +409,7 @@ def main() -> int:
     if args.phase == "models":
         phase_models()
     elif args.phase == "pair":
+        import v2_tm_run as tmr
         if args.pair not in tmr.PAIRS:
             sys.exit(f"--pair must be one of {tmr.PAIRS}")
         phase_pair(args.pair)
