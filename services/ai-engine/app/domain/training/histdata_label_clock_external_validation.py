@@ -56,7 +56,7 @@ import argparse
 import csv
 import json
 from collections import Counter
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 try:  # package import
@@ -114,19 +114,19 @@ def expected_utc_minute(day: str, et_hour: int, et_minute: int) -> datetime:
     """
     d = date.fromisoformat(day)
     utc_hour = et_hour + 4 if is_edt(d) else et_hour + 5
-    return datetime(d.year, d.month, d.day, utc_hour, et_minute, tzinfo=timezone.utc)
+    return datetime(d.year, d.month, d.day, utc_hour, et_minute, tzinfo=UTC)
 
 
 def true_friday_last_bar_utc(friday: date) -> datetime:
     """The last M1 bar before the true 17:00 ET weekly close."""
     hour = 20 if is_edt(friday) else 21
-    return datetime(friday.year, friday.month, friday.day, hour, 59, tzinfo=timezone.utc)
+    return datetime(friday.year, friday.month, friday.day, hour, 59, tzinfo=UTC)
 
 
 def true_sunday_first_bar_utc(sunday: date) -> datetime:
     """The first M1 bar at the true 17:00 ET Sunday open."""
     hour = 21 if is_edt(sunday) else 22
-    return datetime(sunday.year, sunday.month, sunday.day, hour, 0, tzinfo=timezone.utc)
+    return datetime(sunday.year, sunday.month, sunday.day, hour, 0, tzinfo=UTC)
 
 
 def _month_days(month_token: str):
