@@ -12,6 +12,8 @@ on:
       - apps/api/scripts/research/v2-hx-campaign.cjs
       - apps/api/scripts/research/v2-hx-campaign.test.cjs
       - apps/api/scripts/research/v2-hx-run.cjs
+      - apps/api/scripts/research/v2-hx-fresh2-replication.cjs
+      - apps/api/scripts/research/v2-hx-fresh2-replication.test.cjs
       - services/ai-engine/app/domain/training/histdata_label_clock.py
       - services/ai-engine/app/domain/training/import_histdata_ticks.py
       - services/ai-engine/tests/test_histdata_label_clock.py
@@ -26,6 +28,8 @@ on:
       - apps/api/scripts/research/v2-hx-campaign.cjs
       - apps/api/scripts/research/v2-hx-campaign.test.cjs
       - apps/api/scripts/research/v2-hx-run.cjs
+      - apps/api/scripts/research/v2-hx-fresh2-replication.cjs
+      - apps/api/scripts/research/v2-hx-fresh2-replication.test.cjs
       - services/ai-engine/app/domain/training/histdata_label_clock.py
       - services/ai-engine/app/domain/training/import_histdata_ticks.py
       - services/ai-engine/tests/test_histdata_label_clock.py
@@ -54,11 +58,13 @@ jobs:
           node --check apps/api/scripts/research/v2-hx-dataset.cjs
           node --check apps/api/scripts/research/v2-hx-campaign.cjs
           node --check apps/api/scripts/research/v2-hx-run.cjs
+          node --check apps/api/scripts/research/v2-hx-fresh2-replication.cjs
       - name: Unit tests (statistics, dataset, campaign)
         run: |
           node --test apps/api/scripts/research/v2-hx-statistics.test.cjs
           node --test apps/api/scripts/research/v2-hx-dataset.test.cjs
           node --test apps/api/scripts/research/v2-hx-campaign.test.cjs
+          node --test apps/api/scripts/research/v2-hx-fresh2-replication.test.cjs
       - name: Offline smoke and research-only invariants
         run: |
           node --input-type=commonjs -e '
