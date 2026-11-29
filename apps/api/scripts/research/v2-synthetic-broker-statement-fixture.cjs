@@ -78,7 +78,6 @@ function grossUsdOf(deal, entry, exit) {
   const quoteAmount = priceDelta * 100000 * deal.lots * directionSign;
   const spec = SYMBOL_PRICES[deal.symbol];
   if (spec.quote === 'JPY' || spec.quote === 'CHF') return quoteAmount / exit;
-  if (spec.quote === 'AUD') return quoteAmount * exit;
   return quoteAmount;
 }
 
@@ -118,6 +117,8 @@ function buildSyntheticStatementFixture() {
       if (deal.split) splitPrices = { entry, exit };
     }
 
+    entry = Number(entry.toFixed(spec.digits));
+    exit = Number(exit.toFixed(spec.digits));
     const grossUsd = grossUsdOf(deal, entry, exit);
     const commissionUsd = SYNTHETIC_COMMISSION_USD_PER_LOT * deal.lots;
     const netCents = Math.round((grossUsd - commissionUsd) * 100);

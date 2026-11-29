@@ -135,6 +135,7 @@ async function gotoAiTrader(
     sessionGenerationString?: boolean;
     failAllocationRead?: boolean;
     recentClosedTradeAt?: string;
+    incompleteSettlement?: boolean;
     marketClosed?: boolean;
     marketClosedReads?: number;
   } = {},
@@ -218,7 +219,15 @@ async function gotoAiTrader(
         : fulfill(200, [
             rejectedExecution,
             executionPosition,
-            options.recentClosedTradeAt
+            options.incompleteSettlement
+              ? {
+                  ...closedExecution,
+                  exitPrice: null,
+                  realisedPnl: null,
+                  commission: null,
+                  swap: null,
+                }
+              : options.recentClosedTradeAt
               ? {
                   ...closedExecution,
                   openedAt: options.recentClosedTradeAt,
@@ -233,7 +242,15 @@ async function gotoAiTrader(
       return options.failExecutionReads
         ? fulfill(500, { statusCode: 500, message: "Internal Server Error" })
         : fulfill(200, [
-            options.recentClosedTradeAt
+            options.incompleteSettlement
+              ? {
+                  ...closedExecution,
+                  exitPrice: null,
+                  realisedPnl: null,
+                  commission: null,
+                  swap: null,
+                }
+              : options.recentClosedTradeAt
               ? {
                   ...closedExecution,
                   openedAt: options.recentClosedTradeAt,
@@ -422,6 +439,22 @@ test.describe("AI Trader market schedule", () => {
   });
 });
 
+test.describe("focused four-pair trader charts", () => {
+  test("shows the current four-pair fallback and excludes paused pairs even when the legacy automation runtime supplies all six", async ({ page }) => {
+    await gotoAiTrader(page);
+    const chartPairs = page.getByLabel("Active trading chart instruments");
+    await expect(chartPairs.getByRole("button")).toHaveText(["EURUSD", "AUDUSD", "USDCAD", "USDJPY"]);
+    await expect(chartPairs.getByRole("button", { name: "EURUSD" })).toHaveClass(/is-active/);
+
+    await chartPairs.getByRole("button", { name: "AUDUSD" }).click();
+    await expect(chartPairs.getByRole("button", { name: "AUDUSD" })).toHaveClass(/is-active/);
+    await expect(chartPairs.getByRole("button", { name: "USDJPY" })).toBeVisible();
+    await expect(chartPairs.getByRole("button", { name: "GBPUSD" })).toHaveCount(0);
+    await expect(chartPairs.getByRole("button", { name: "USDCAD" })).toBeVisible();
+    await expect(chartPairs.getByRole("button", { name: "USDCHF" })).toHaveCount(0);
+  });
+});
+
 test.describe("AI Trader novice workflow", () => {
   test("shows broker, allocation, one automation control, positions and AI activity", async ({
     page,
@@ -438,7 +471,7 @@ test.describe("AI Trader novice workflow", () => {
     await expect(page.getByText("24h Net P&L", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Open P&L", { exact: true }).first()).toBeVisible();
 
-    const readiness = page.getByRole("meter", { name: "Trade readiness" });
+    const readiness = page.getByRole("meter", { name: "Current model entry score, not trade formation progress" });
     await expect(readiness).toBeVisible();
     await expect(page.getByRole("heading", { name: "Trade Readiness" })).toBeVisible();
     await expect(page.getByText(/Setup forming|Waiting for a stronger setup|Final checks in progress/).first()).toBeVisible();
@@ -479,7 +512,8 @@ test.describe("AI Trader novice workflow", () => {
     await expect(
       page.getByRole("heading", { level: 2, name: "Market" }),
     ).toBeVisible();
-    await expect(page.getByText("SCANNING", { exact: true })).toBeVisible();
+    const engine = page.getByRole("region", { name: "Active AI decision engine" });
+    await expect(engine.getByText("SCANNING", { exact: true })).toBeVisible();
     await expect(page.getByText("60.00% gate", { exact: true })).toHaveCount(0);
     await expect(page.getByText(/Candidate .* floor/i)).toHaveCount(0);
     await expect(page.getByText(/Meta .* gate/i)).toHaveCount(0);
@@ -576,6 +610,38 @@ test.describe("AI Trader novice workflow", () => {
     assertNoExternalRequests(page);
   });
 
+  test("history cards keep settlement warnings full-width and details responsive", async ({ page }) => {
+    await gotoAiTrader(page, { incompleteSettlement: true });
+
+    for (const selector of [".ai-section--closed-trades", ".ai-section--activity"]) {
+      const card = page.locator(selector);
+      const row = card.locator(".ai-activity-row").filter({
+        has: page.getByText(/Broker settlement incomplete\. Missing:/),
+      });
+      const warning = row.getByRole("status").filter({
+        hasText: /Broker settlement incomplete/,
+      });
+      await expect(warning).toBeVisible();
+      await expect(warning).toHaveCSS("grid-column-start", "1");
+      await expect(warning).toHaveCSS("grid-column-end", "-1");
+      const layout = await row.evaluate((element) => {
+        const detail = element.querySelector(".ai-order-detail-grid")!;
+        const note = element.querySelector(".ai-activity-row__settlement-note[role='status']")!;
+        return {
+          detailWidth: detail.getBoundingClientRect().width,
+          warningWidth: note.getBoundingClientRect().width,
+          columns: getComputedStyle(detail).gridTemplateColumns.split(" ").length,
+          hasOverflow: element.scrollWidth > element.clientWidth + 1,
+        };
+      });
+      expect(layout.warningWidth).toBeGreaterThanOrEqual(layout.detailWidth - 2);
+      expect(layout.columns).toBeGreaterThanOrEqual(1);
+      expect(layout.columns).toBeLessThanOrEqual(3);
+      expect(layout.hasOverflow).toBe(false);
+    }
+    await assertNoHorizontalOverflow(page);
+  });
+
   test("stacks every position metric on its own desktop row", async ({
     page,
   }) => {
@@ -601,7 +667,7 @@ test.describe("AI Trader novice workflow", () => {
       "Worst excursion",
       "Stop loss",
       "Take profit",
-      "Commission",
+      "Commission charged so far",
       "Swap",
     ];
     for (const label of metricLabels) {

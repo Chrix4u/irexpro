@@ -1,6 +1,7 @@
 import { ModuleRef } from '@nestjs/core';
 import { DataSource, Repository } from 'typeorm';
 import { ExecutionService } from './execution.service';
+import { ExecutionReadService } from './execution-read.service';
 import type { EmergencyFlattenProducer } from './jobs/emergency-flatten.producer';
 import { Trade } from './entities/trade.entity';
 import { TradingSession } from './entities/trading-session.entity';
@@ -29,6 +30,8 @@ import { BrokerMode, IBrokerAdapter } from '../broker/interfaces/broker-adapter.
 import { RiskDecision } from '../risk/interfaces/risk.interface';
 import { RiskGrantService } from '../risk/risk-grant.service';
 import { OrderKind, OrderTimeInForce } from './orders/order.enums';
+import { CreateOrderFillEvidenceLedger1795564800000 } from '../../database/migrations/1795564800000-CreateOrderFillEvidenceLedger';
+import { HardenOrderFillEvidenceLedger1795628400000 } from '../../database/migrations/1795628400000-HardenOrderFillEvidenceLedger';
 
 /**
  * Sprint 50 PR-3 — real-PostgreSQL concurrency proof for the execution
@@ -173,6 +176,7 @@ describe('ExecutionService — real PostgreSQL advisory-lock concurrency', () =>
     });
     await dataSource.initialize();
     await dataSource.query('CREATE SCHEMA IF NOT EXISTS trading');
+    await dataSource.query('DROP TABLE IF EXISTS trading.order_fill_evidence');
     await dataSource.query('DROP TABLE IF EXISTS trading.trades');
     await dataSource.query('DROP TABLE IF EXISTS trading.orders');
     await dataSource.query('DROP TABLE IF EXISTS trading.execution_confirmations');
@@ -316,6 +320,10 @@ describe('ExecutionService — real PostgreSQL advisory-lock concurrency', () =>
       opened_at TIMESTAMPTZ, closed_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`);
     // trading.orders — mirrors migration 1753600000000 (CreateNormalizedOrderDomain)
+    // + 1795220000000 (AddOrderProviderNativeIdentifiers: provider_position_id,
+    // provider_deal_id, empty-string CHECK and the duplicate-deal partial
+    // unique index). Keeping this fixture aligned with the entity columns is
+    // mandatory — order.schema-reconciliation.spec.ts enforces the contract.
     await dataSource.query(`CREATE TABLE trading.orders (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id UUID NOT NULL,
@@ -324,6 +332,8 @@ describe('ExecutionService — real PostgreSQL advisory-lock concurrency', () =>
       signal_id UUID NULL,
       client_order_id VARCHAR(100) NOT NULL,
       provider_order_id VARCHAR(255) NULL,
+      provider_position_id VARCHAR(255) NULL,
+      provider_deal_id VARCHAR(255) NULL,
       idempotency_key VARCHAR(255) NOT NULL,
       order_kind VARCHAR(20) NOT NULL,
       time_in_force VARCHAR(10) NOT NULL,
@@ -361,15 +371,72 @@ describe('ExecutionService — real PostgreSQL advisory-lock concurrency', () =>
     await dataSource.query(
       `CREATE UNIQUE INDEX uq_orders_idempotency_key ON trading.orders (idempotency_key)`,
     );
+    await dataSource.query(`
+      ALTER TABLE trading.orders
+        ADD CONSTRAINT ck_orders_native_identifier_shape CHECK (
+          (provider_position_id IS NULL OR provider_position_id <> '')
+          AND (provider_deal_id IS NULL OR provider_deal_id <> '')
+        )`);
+    await dataSource.query(`
+      CREATE UNIQUE INDEX uq_orders_provider_deal_id
+        ON trading.orders (broker_connection_id, provider_deal_id)
+        WHERE provider_deal_id IS NOT NULL AND provider_deal_id <> ''`);
+    // trading.order_fill_evidence — the immutable per-fill accounting ledger
+    // (applyFill books one row per fill). Applied by running the REAL
+    // migration classes against this fixture schema, so the fixture can never
+    // drift from migrations 1795564800000 + hardening 1795628400000 (the
+    // broker.broker_connections FK target is stood up minimally first).
+    await dataSource.query('CREATE SCHEMA IF NOT EXISTS broker');
+    // Column-compatible stand-in for broker.broker_connections (when another
+    // pg suite has already created the FULL table, this CREATE is a no-op and
+    // the INSERT below must still satisfy its NOT NULL columns).
+    await dataSource.query(
+      `CREATE TABLE IF NOT EXISTS broker.broker_connections (
+         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+         user_id uuid NOT NULL,
+         broker_id varchar(50) NOT NULL,
+         broker_name varchar(100) NOT NULL
+       )`,
+    );
+    // The hardened ledger FK requires the broker connection referenced by
+    // the seeded orders to exist (referential consistency, finding 6).
+    await dataSource.query(
+      `INSERT INTO broker.broker_connections (id, user_id, broker_id, broker_name)
+       VALUES ($1, $2, 'ctrader', 'pg-fixture-connection') ON CONFLICT DO NOTHING`,
+      [connectionId, userId],
+    );
+    await new CreateOrderFillEvidenceLedger1795564800000().up({
+      query: (sql: string) => dataSource.query(sql),
+    } as never);
+    await new HardenOrderFillEvidenceLedger1795628400000().up({
+      query: (sql: string) => dataSource.query(sql),
+    } as never);
   });
 
   afterAll(async () => {
-    if (dataSource?.isInitialized) await dataSource.destroy();
+    // Leave the shared disposable database clean for the other pg suites:
+    // this fixture's ledger table carries the hardening FKs (to
+    // broker.broker_connections and to trading.orders) — dropping IT removes
+    // the dependency that would block another suite's fixture drop.
+    if (dataSource?.isInitialized) {
+      await dataSource.query('DROP TABLE IF EXISTS trading.order_fill_evidence');
+      await dataSource.destroy();
+    }
   });
 
   beforeEach(async () => {
+    // The ledger FK-references orders (ON DELETE RESTRICT), so both tables
+    // must be truncated in ONE statement — PostgreSQL refuses to truncate
+    // a table referenced by a foreign key otherwise. Migration 1795628400000
+    // additionally refuses TRUNCATE of the append-only ledger by default
+    // (statement trigger): the disposable-fixture escape is the session GUC
+    // set INSIDE this transaction (set_config(..., true) = SET LOCAL), the
+    // documented maintenance path for disposable test fixtures only.
+    await dataSource.transaction(async (manager) => {
+      await manager.query("SELECT set_config('irexpro.allow_ledger_truncate', '1', true)");
+      await manager.query('TRUNCATE TABLE trading.order_fill_evidence, trading.orders');
+    });
     await dataSource.query('TRUNCATE TABLE trading.trades');
-    await dataSource.query('TRUNCATE TABLE trading.orders');
     await dataSource.query('TRUNCATE TABLE trading.execution_confirmations');
     await dataSource.query('TRUNCATE TABLE trading.risk_grants');
     await dataSource.query('TRUNCATE TABLE trading.trading_sessions');
@@ -760,5 +827,73 @@ describe('ExecutionService — real PostgreSQL advisory-lock concurrency', () =>
     );
     expect(orders).toHaveLength(1);
     expect(orders[0].status).toBe('FILLED');
+  });
+
+  it('reports only complete settlement rows while preserving incomplete history on PostgreSQL', async () => {
+    // Disposable CI fixture only: no provider calls and no real account data.
+    await dataSource.query(
+      `INSERT INTO trading.trades (
+        user_id, broker_connection_id, idempotency_key, instrument, direction,
+        lot_size, requested_entry_price, fill_price, stop_loss, take_profit,
+        status, account_currency, realised_pnl, commission, swap, exit_price,
+        opened_at, closed_at
+      )
+      SELECT $1::uuid, $2::uuid, v.key, 'EURUSD', 'BUY',
+        1, 1.10, 1.10, 0, 0, 'CLOSED', v.currency,
+        v.gross, v.fee, v.swap, v.exit,
+        '2026-01-01T10:00:00Z'::timestamptz, '2026-01-01T11:00:00Z'::timestamptz
+      FROM (VALUES
+        ('report-complete-win', 'USD', 100::numeric, -20::numeric, 0::numeric, 1.11::numeric),
+        ('report-complete-loss', 'USD', -10, 0, 0, 1.09),
+        ('report-no-fee', 'USD', 500, NULL, 0, 1.11),
+        ('report-no-swap', 'USD', 400, -10, NULL, 1.11),
+        ('report-no-exit', 'USD', 300, -10, 0, NULL),
+        ('report-no-currency', NULL, 200, -10, 0, 1.11),
+        ('report-complete-flat', 'USD', 0, 0, 0, 1.10),
+        ('report-incomplete-loss', 'USD', -500, NULL, 0, 1.09),
+        ('report-incomplete-flat', 'USD', 0, 0, NULL, 1.10),
+        ('report-blank-currency', '   ', 900, 0, 0, 1.11)
+      ) AS v(key, currency, gross, fee, swap, exit)`,
+      [userId, connectionId],
+    );
+    const report = await new ExecutionReadService(tradeRepo).listClosedTradeReport(userId, {
+      brokerConnectionId: connectionId,
+    });
+    expect(report.total).toBe(10);
+    expect(report.trades).toHaveLength(10);
+    expect(report.summary).toMatchObject({
+      totalTrades: 10,
+      pnlTradeCount: 3,
+      unresolvedPnlCount: 7,
+      wins: 1,
+      losses: 1,
+      flats: 1,
+      accountCurrency: 'USD',
+    });
+    expect(Number(report.summary.grossRealisedPnl)).toBe(90);
+    expect(Number(report.summary.totalCommission)).toBe(20);
+    expect(Number(report.summary.netRealisedPnl)).toBe(70);
+    expect(Number(report.summary.expectancyPerTrade)).toBeCloseTo(70 / 3);
+    for (const [outcome, gross, wins, losses, flats] of [
+      ['WIN', 100, 1, 0, 0],
+      ['LOSS', -10, 0, 1, 0],
+      ['FLAT', 0, 0, 0, 1],
+    ] as const) {
+      const filtered = await new ExecutionReadService(tradeRepo).listClosedTradeReport(userId, {
+        brokerConnectionId: connectionId,
+        outcome,
+      });
+      expect(filtered.total).toBe(1);
+      expect(filtered.trades).toHaveLength(1);
+      expect(filtered.summary).toMatchObject({
+        totalTrades: 1,
+        pnlTradeCount: 1,
+        unresolvedPnlCount: 0,
+        wins,
+        losses,
+        flats,
+      });
+      expect(Number(filtered.summary.grossRealisedPnl)).toBe(gross);
+    }
   });
 });

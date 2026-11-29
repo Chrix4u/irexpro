@@ -83,7 +83,10 @@ describe('LiveAccountService', () => {
   let discrepancyRepo: { find: jest.Mock };
   let auditRepo: { find: jest.Mock; count: jest.Mock };
   let riskProfileRepo: { findOne: jest.Mock };
-  let brokerService: { isConnectionExecutable: jest.Mock };
+  let brokerService: {
+    isConnectionExecutable: jest.Mock;
+    getDisplayPositionsForConnection: jest.Mock;
+  };
 
   const connection = (overrides: Partial<BrokerConnection> = {}): BrokerConnection =>
     ({
@@ -301,7 +304,10 @@ describe('LiveAccountService', () => {
     discrepancyRepo = { find: jest.fn().mockResolvedValue([]) };
     auditRepo = { find: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) };
     riskProfileRepo = { findOne: jest.fn().mockResolvedValue(null) };
-    brokerService = { isConnectionExecutable: jest.fn().mockReturnValue(true) };
+    brokerService = {
+      isConnectionExecutable: jest.fn().mockReturnValue(true),
+      getDisplayPositionsForConnection: jest.fn().mockResolvedValue({ positions: [] }),
+    };
 
     service = new LiveAccountService(
       connectionRepo as unknown as Repository<BrokerConnection>,
@@ -381,7 +387,7 @@ describe('LiveAccountService', () => {
 
       const findArgs = tradeRepo.find.mock.calls[0][0];
       expect(findArgs.where.userId).toBe(USER_ID);
-      expect(tradeRepo.count).toHaveBeenCalledWith({ where: findArgs.where });
+      expect(tradeRepo.count).not.toHaveBeenCalled();
     });
 
     it('scopes activity to the authenticated actor', async () => {
@@ -1244,12 +1250,53 @@ describe('LiveAccountService', () => {
   // ─── Positions ────────────────────────────────────────────────────────────
 
   describe('getPositions', () => {
+    it('displays scoped native P&L with no spot quote and does not substitute a mismatched order id', async () => {
+      tradeRepo.find.mockResolvedValue([
+        trade({
+          id: 'matched',
+          accountCurrency: 'USD',
+          externalPositionId: 'p1',
+          externalOrderId: 'o1',
+        }),
+        trade({
+          id: 'missing',
+          accountCurrency: 'USD',
+          externalPositionId: 'p2',
+          externalOrderId: 'p1',
+        }),
+      ]);
+      brokerService.getDisplayPositionsForConnection.mockResolvedValue({
+        positions: [
+          {
+            externalOrderId: 'p1',
+            currentPrice: null,
+            unrealisedPnl: '12.34',
+            markSource: 'PROVIDER',
+            markObservedAt: NOW,
+            commission: '0',
+            swap: '0',
+          },
+        ],
+      });
+      const view = await service.getPositions(USER_ID, 'conn-1');
+      expect(brokerService.getDisplayPositionsForConnection).toHaveBeenCalledWith(
+        'conn-1',
+        USER_ID,
+      );
+      expect(view.positions[0]).toMatchObject({
+        id: 'matched',
+        currentPrice: null,
+        unrealisedPnl: '12.34',
+      });
+      expect(view.positions[1]).toMatchObject({ id: 'missing', unrealisedPnl: null });
+    });
+
     it('scopes provider readback and durable positions by user AND chosen account', async () => {
       await service.getPositions(USER_ID, 'conn-demo');
       const where = tradeRepo.find.mock.calls[0][0].where;
       expect(where.userId).toBe(USER_ID);
       expect(where.brokerConnectionId).toBe('conn-demo');
-      expect(tradeRepo.count.mock.calls[0][0].where.brokerConnectionId).toBe('conn-demo');
+      expect(tradeRepo.count).not.toHaveBeenCalled();
     });
 
     it('rejects invalid connection filter before querying positions', async () => {
@@ -1269,7 +1316,7 @@ describe('LiveAccountService', () => {
         TradeStatus.RECONCILIATION_PENDING,
       ]);
       expect(findArgs.order).toEqual({ openedAt: 'DESC', createdAt: 'DESC' });
-      expect(tradeRepo.count).toHaveBeenCalledWith({ where: findArgs.where });
+      expect(tradeRepo.count).not.toHaveBeenCalled();
     });
 
     it('enriches environment and broker name from the owning connection', async () => {
@@ -1285,7 +1332,7 @@ describe('LiveAccountService', () => {
 
       const view = await service.getPositions(USER_ID);
 
-      expect(view.total).toBe(0); // count mock default
+      expect(view.total).toBe(3); // same filtered snapshot as positions
       expect(view.positions[0].environment).toBe('LIVE');
       expect(view.positions[0].brokerName).toBe('MetaTrader 5');
       expect(view.positions[1].environment).toBe('DEMO');
@@ -1314,6 +1361,26 @@ describe('LiveAccountService', () => {
       expect(position.status).toBe('OPEN');
       expect(position.openedAt).toBe('2026-01-15T10:00:00.000Z');
       expect(typeof position.lotSize).toBe('string');
+    });
+
+    it('excludes proven unsent entries but retains uncertain and previously filled positions', async () => {
+      const pending = {
+        status: TradeStatus.RECONCILIATION_PENDING,
+        dispatchCertainty: 'DEFINITELY_NOT_SENT',
+        externalOrderId: null,
+        externalPositionId: null,
+        fillPrice: null,
+        openedAt: null,
+      };
+      tradeRepo.find.mockResolvedValue([
+        trade({ ...pending, id: 'unsent' }),
+        trade({ ...pending, id: 'uncertain', dispatchCertainty: 'MAY_HAVE_REACHED_PROVIDER' }),
+        trade({ ...pending, id: 'failed-close', fillPrice: '1.10005' }),
+        trade({ id: 'open' }),
+      ]);
+      const view = await service.getPositions(USER_ID);
+      expect(view.positions.map((row) => row.id)).toEqual(['uncertain', 'failed-close', 'open']);
+      expect(view.total).toBe(3);
     });
 
     it('flags RECONCILIATION_PENDING positions as such', async () => {

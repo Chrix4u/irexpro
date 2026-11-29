@@ -28,7 +28,7 @@ const SYMBOL_SPECS = Object.freeze({
   EURUSD: Object.freeze({ start: 1.0842, digits: 5, pip: 0.0001, quote: 'USD' }),
   GBPUSD: Object.freeze({ start: 1.2625, digits: 5, pip: 0.0001, quote: 'USD' }),
   USDJPY: Object.freeze({ start: 146.72, digits: 3, pip: 0.01, quote: 'JPY' }),
-  AUDUSD: Object.freeze({ start: 0.6489, digits: 5, pip: 0.0001, quote: 'AUD' }),
+  AUDUSD: Object.freeze({ start: 0.6489, digits: 5, pip: 0.0001, quote: 'USD' }),
   USDCAD: Object.freeze({ start: 1.3562, digits: 5, pip: 0.0001, quote: 'CAD' }),
   USDCHF: Object.freeze({ start: 0.8962, digits: 5, pip: 0.0001, quote: 'CHF' }),
 });
@@ -57,7 +57,6 @@ function grossUsd(symbol, direction, lots, entry, exit) {
   if (spec.quote === 'JPY' || spec.quote === 'CHF' || spec.quote === 'CAD') {
     return quoteAmount / exit;
   }
-  if (spec.quote === 'AUD') return quoteAmount * exit;
   return quoteAmount;
 }
 
@@ -85,16 +84,18 @@ function buildSyntheticFingerprintsFixture() {
   let clock = START_DATE + 8 * 3600 * 1000; // 08:00 UTC Monday
 
   const rowOut = (seq, symbol, direction, lots, entry, exit, closeMs) => {
-    const grossUsdValue = grossUsd(symbol, direction, lots, entry, exit);
-    const commissionUsd = COMMISSION_USD_PER_LOT * lots;
-    const netCents = Math.round((grossUsdValue - commissionUsd) * 100);
+    // Compute from the exact published prices, not hidden sub-pip precision.
+    entry = Number(entry.toFixed(SYMBOL_SPECS[symbol].digits));
+    exit = Number(exit.toFixed(SYMBOL_SPECS[symbol].digits));
+    const grossCents = Math.round(grossUsd(symbol, direction, lots, entry, exit) * 100);
+    const residualCents = -Math.round(COMMISSION_USD_PER_LOT * lots * 100);
+    const netCents = grossCents + residualCents;
     balanceCents += netCents;
-    const residualCents = -Math.round(commissionUsd * 100);
     return `${seq},${symbol},${direction},${direction === 'Buy' ? 'Sell' : 'Buy'},`
       + `${fmtClock(clock + closeMs)},${entry.toFixed(SYMBOL_SPECS[symbol].digits)},`
       + `${exit.toFixed(SYMBOL_SPECS[symbol].digits)},${lots},`
       + `${money(netCents)},${money(balanceCents)},`
-      + `${(grossUsdValue).toFixed(2)},${money(residualCents)},`
+      + `${money(grossCents)},${money(residualCents)},`
       + `${(-COMMISSION_USD_PER_LOT).toFixed(4)}`;
   };
 
@@ -122,6 +123,7 @@ function buildSyntheticFingerprintsFixture() {
     const exit = entry + pips * spec.pip * (direction === 'Buy' ? 1 : -1);
     priceState[symbol] = exit;
     clock += 11 * 60 * 1000 + Math.floor(rng() * 13 * 60 * 1000);
+    while ([0, 6].includes(new Date(clock).getUTCDay())) clock += 24 * 3600 * 1000;
     lines.push(rowOut(seq, symbol, direction, lots, entry, exit, 0));
   }
 

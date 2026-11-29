@@ -75,6 +75,7 @@
  *   getOrderById (ProtoOAOrderDetailsReq).
  */
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { ExactDecimal } from '../../../../common/utils/exact-decimal';
 import { randomUUID } from 'node:crypto';
 import {
   AdapterMetadata,
@@ -91,6 +92,7 @@ import {
   BrokerOrderResult,
   BrokerOrderState,
   BrokerPosition,
+  BrokerPositionDisplay,
   BrokerPrice,
   DecryptedBrokerCredentials,
   IBrokerAdapter,
@@ -270,6 +272,9 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
    * unsubscribe has been acknowledged.
    */
   private readonly spotQuoteFlights = new Map<string, Promise<CtraderSpotEventPayload>>();
+  // Display only; no trading/quote consumer reads this cache.
+  private readonly displayQuotes = new Map<string, CtraderSpotEventPayload>();
+  private readonly displayQuoteAttempts = new Map<string, number>();
   private currentAccountId: string | null = null;
   /**
    * Unique lease-owner key for the client's account-session refcounting
@@ -335,6 +340,15 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         symbols: emptySymbolCache(),
         assets: new Map<number, string>(),
       };
+      const previousSession = this.sessions.get(accountId);
+      if (
+        this.currentAccountId !== accountId ||
+        previousSession?.env !== env ||
+        previousSession.accessToken !== accessToken
+      ) {
+        this.displayQuotes.clear();
+        this.displayQuoteAttempts.clear();
+      }
       this.sessions.set(accountId, session);
       this.currentAccountId = accountId;
 
@@ -369,6 +383,8 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
    */
   private async releaseAllContextSessions(): Promise<void> {
     this.sessions.clear();
+    this.displayQuotes.clear();
+    this.displayQuoteAttempts.clear();
     this.currentAccountId = null;
     await this.client.releaseOwnerSessions(this.sessionOwnerKey);
   }
@@ -481,6 +497,98 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     try {
       const positions = await this.fetchReconcilePositions(session);
       return await this.enrichPositions(session, positions);
+    } catch (err) {
+      throw this.mapError(err);
+    }
+  }
+
+  /** Dashboard P&L comes straight from the broker, independently of spot subscriptions. */
+  async getOpenPositionDisplay(): Promise<BrokerPositionDisplay[]> {
+    const session = this.requireCurrentSession();
+    try {
+      const positions = await this.fetchReconcilePositions(session);
+      if (positions.length === 0) return [];
+      const pnls = await this.fetchUnrealizedPnl(session);
+      const observedAt = new Date();
+      // Display must not depend on another consumer having warmed its quote
+      // cache. Request at most one stale/missing symbol per refresh, using
+      // the existing account-scoped single flight. Do not await spot here:
+      // independently measured P&L must remain available during a quote timeout.
+      const now = observedAt.getTime();
+      const quoteKeys = [...new Set(positions.map((position) => position.tradeData.symbolId))]
+        .map((symbolId) => ({
+          symbolId,
+          key: `${session.env}:${session.accountId}:${symbolId}`,
+        }))
+        .filter(({ key }) => {
+          const timestamp = Number(this.displayQuotes.get(key)?.timestamp);
+          return (
+            (!Number.isFinite(timestamp) || now - timestamp > 15_000) &&
+            !this.spotQuoteFlights.has(key) &&
+            now - (this.displayQuoteAttempts.get(key) ?? 0) >= 15_000
+          );
+        })
+        .sort(
+          (left, right) =>
+            (this.displayQuoteAttempts.get(left.key) ?? 0) -
+            (this.displayQuoteAttempts.get(right.key) ?? 0),
+        );
+      const refresh = quoteKeys[0];
+      if (refresh) {
+        this.displayQuoteAttempts.set(refresh.key, now);
+        void this.fetchSpotQuote(session, refresh.symbolId).catch(() => undefined);
+      }
+      const byPosition = new Map<number, number>();
+      const duplicates = new Set<number>();
+      for (const entry of pnls.entries) {
+        if (
+          !Number.isSafeInteger(entry.positionId) ||
+          !Number.isSafeInteger(entry.netUnrealizedPnL)
+        ) {
+          continue;
+        }
+        if (byPosition.has(entry.positionId)) duplicates.add(entry.positionId);
+        byPosition.set(entry.positionId, entry.netUnrealizedPnL);
+      }
+      const validDigits =
+        Number.isInteger(pnls.moneyDigits) && pnls.moneyDigits >= 0 && pnls.moneyDigits <= 8;
+      return positions.map<BrokerPositionDisplay>((position) => {
+        const pnl = byPosition.get(position.positionId);
+        const quote = this.displayQuotes.get(
+          `${session.env}:${session.accountId}:${position.tradeData.symbolId}`,
+        );
+        const quoteTime = Number(quote?.timestamp);
+        const age = observedAt.getTime() - quoteTime;
+        const currentPrice =
+          quote?.bid != null &&
+          quote.ask != null &&
+          Number.isFinite(quoteTime) &&
+          age >= -SPOT_EVENT_MAX_CLOCK_AHEAD_MS &&
+          age <= 30_000
+            ? spotMidPrice(quote.bid, quote.ask)
+            : null;
+        const unrealisedPnl =
+          validDigits && pnl !== undefined && !duplicates.has(position.positionId)
+            ? moneyToDecimalString(pnl, pnls.moneyDigits)
+            : null;
+        return {
+          externalOrderId: String(position.positionId),
+          currentPrice,
+          unrealisedPnl,
+          markSource: unrealisedPnl !== null || currentPrice !== null ? 'PROVIDER' : null,
+          markObservedAt:
+            unrealisedPnl !== null || currentPrice !== null
+              ? new Date(
+                  currentPrice !== null
+                    ? Math.min(quoteTime, observedAt.getTime())
+                    : observedAt.getTime(),
+                )
+              : null,
+          markIsStale: false,
+          commission: moneyToDecimalString(position.commission ?? 0, position.moneyDigits ?? 2),
+          swap: moneyToDecimalString(position.swap ?? 0, position.moneyDigits ?? 2),
+        };
+      });
     } catch (err) {
       throw this.mapError(err);
     }
@@ -680,6 +788,21 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
           maxLot: volumeCentsToLotString(symbol.maxVolume ?? 0, symbol.lotSize),
           lotStep: volumeCentsToLotString(symbol.stepVolume ?? 0, symbol.lotSize),
           contractSize: moneyToDecimalString(symbol.lotSize, 2),
+          // An explicitly published 0 is a legitimate zero minimum, not
+          // missing metadata. Keep absent slDistance UNKNOWN/fail-closed.
+          ...(Number.isInteger(symbol.slDistance) &&
+          symbol.slDistance !== undefined &&
+          symbol.slDistance >= 0 &&
+          (symbol.distanceSetIn === undefined ||
+            symbol.distanceSetIn === 1 ||
+            symbol.distanceSetIn === 2)
+            ? {
+                minStopLossDistance: String(symbol.slDistance),
+                minStopLossDistanceUnit: (symbol.distanceSetIn === 2 ? 'PERCENTAGE' : 'POINTS') as
+                  | 'POINTS'
+                  | 'PERCENTAGE',
+              }
+            : {}),
         });
       }
       return instruments;
@@ -866,6 +989,18 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     const session = this.resolveSession(order.connectionReference);
     if (!session) throw this.notConnected();
     try {
+      // Order-direction invariant: a malformed runtime direction must NEVER
+      // fall through the BUY/SELL protobuf ternary and become a SELL order.
+      // This is a local, pre-send rejection (no provider request made).
+      if (order.direction !== 'BUY' && order.direction !== 'SELL') {
+        throw new BrokerAdapterError(
+          BrokerErrorCode.INVALID_REQUEST,
+          'cTrader order direction must be exactly BUY or SELL',
+          undefined,
+          false,
+          ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+        );
+      }
       // Fail-closed order-kind dispatch (Sprint 50 PR-3): never silently
       // downgrade a non-market kind. All four normalized kinds are supported
       // by the ProtoOANewOrderReq surface.
@@ -923,6 +1058,100 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
             ? CtraderTimeInForce.IMMEDIATE_OR_CANCEL
             : CtraderTimeInForce.GOOD_TILL_CANCEL;
 
+      // Spotware ProtoOANewOrderReq supports an atomic relativeStopLoss for
+      // MARKET orders (1/100000 of quote-price units). Unlike an absolute
+      // stopLoss, this is included in the ORIGINAL 2106 request, before any
+      // position can exist. No broker order is submitted on malformed or
+      // ambiguous dual-protection input.
+      let marketRelativeStopLoss: number | null = null;
+      let marketRelativeTakeProfit: number | null = null;
+      let liveFullProtectionAtomic = false;
+      if (order.relativeStopLoss !== undefined) {
+        const raw = order.relativeStopLoss;
+        if (
+          kind !== 'MARKET' ||
+          !/^[1-9]\d*$/.test(raw) ||
+          !Number.isSafeInteger(Number(raw)) ||
+          this.isNonZeroPrice(order.stopLoss) ||
+          this.isNonZeroPrice(order.takeProfit)
+        ) {
+          throw new BrokerAdapterError(
+            BrokerErrorCode.INVALID_REQUEST,
+            'MARKET relativeStopLoss must be a safe positive integer and exclusive of absolute SL/TP',
+            undefined,
+            false,
+            ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+          );
+        }
+        marketRelativeStopLoss = Number(raw);
+      } else if (session.env === 'LIVE' && kind === 'MARKET') {
+        // Production cTrader MARKET entries require BOTH SL and TP in the
+        // ORIGINAL 2106 order. Waiting for a position and then sending 2110
+        // left a real-money exposure interval with no broker stop. Use a
+        // fresh, account+symbol scoped provider quote and the model's ABSOLUTE
+        // stop/target to compute the provider's atomic RELATIVE distances.
+        // fetchSpotQuote enforces broker timestamp freshness; no cache,
+        // midpoint, hypothetical quote or guessed distance is permitted.
+        const sl = ExactDecimal.tryParse(order.stopLoss);
+        const tp = ExactDecimal.tryParse(order.takeProfit);
+        if (!sl?.isPositive() || !tp?.isPositive()) {
+          throw new BrokerAdapterError(
+            BrokerErrorCode.INVALID_REQUEST,
+            'LIVE cTrader MARKET requires positive model SL and TP before broker dispatch',
+            undefined,
+            false,
+            ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+          );
+        }
+        const spot = await this.fetchSpotQuote(session, symbolId);
+        const bid = ExactDecimal.tryParse(spotToPrice(spot.bid ?? 0));
+        const ask = ExactDecimal.tryParse(spotToPrice(spot.ask ?? 0));
+        if (!bid?.isPositive() || !ask?.isPositive() || ask.lt(bid)) {
+          throw new BrokerAdapterError(
+            BrokerErrorCode.INVALID_PRICE,
+            'LIVE broker bid/ask quote invalid; refusing unprotected MARKET order',
+            undefined,
+            false,
+            ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+          );
+        }
+        const reference = order.direction === 'BUY' ? ask : bid;
+        if (
+          order.direction === 'BUY'
+            ? !sl.lt(reference) || !tp.gt(reference)
+            : !sl.gt(reference) || !tp.lt(reference)
+        ) {
+          throw new BrokerAdapterError(
+            BrokerErrorCode.INVALID_PRICE,
+            'LIVE broker quote has crossed model SL or TP; refusing MARKET order',
+            undefined,
+            false,
+            ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+          );
+        }
+        const stopPoints = reference.sub(sl).abs().mulByPowerOfTen(5).toString();
+        const targetPoints = tp.sub(reference).abs().mulByPowerOfTen(5).toString();
+        // Open API requires int64 point distances; JS transports safely encode
+        // only positive safe integers. Never round up the model's risk or
+        // fabricate a missing stop. The risk gate already checked lot size,
+        // stop-cost envelope, spread and margin.
+        if (
+          ![stopPoints, targetPoints].every(
+            (n) => /^[1-9]\d*$/.test(n) && Number.isSafeInteger(Number(n)),
+          )
+        ) {
+          throw new BrokerAdapterError(
+            BrokerErrorCode.INVALID_REQUEST,
+            'LIVE relative SL/TP cannot be represented exactly in broker points',
+            undefined,
+            false,
+            ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+          );
+        }
+        marketRelativeStopLoss = Number(stopPoints);
+        marketRelativeTakeProfit = Number(targetPoints);
+        liveFullProtectionAtomic = true;
+      }
       const payload: Record<string, unknown> = {
         ctidTraderAccountId: ctid,
         symbolId,
@@ -934,6 +1163,12 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         label: idem.label,
         comment: idem.comment,
       };
+      if (marketRelativeStopLoss !== null) {
+        payload.relativeStopLoss = marketRelativeStopLoss;
+      }
+      if (marketRelativeTakeProfit !== null) {
+        payload.relativeTakeProfit = marketRelativeTakeProfit;
+      }
       // DAY time-in-force → GOOD_TILL_DATE needs an expiration timestamp:
       // the end of the current UTC trading day (proto field 6, Unix ms).
       if (protoTif === CtraderTimeInForce.GOOD_TILL_DATE) {
@@ -994,7 +1229,21 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
           idem.comment,
           symbol.lotSize,
         );
-        if (reconciledFill) result = reconciledFill;
+        if (reconciledFill) {
+          // The execution ACK may contain an order ID even when its position
+          // fill is only confirmed later through ReconcileRes. Preserve that
+          // *native order* ID rather than discarding it when replacing the
+          // PENDING order result with the independently observed position.
+          // Reconciled position IDs must never stand in for an order ID.
+          result = {
+            ...reconciledFill,
+            brokerNativeOrderId:
+              result.brokerNativeOrderId ??
+              (result.externalOrderId && /^[1-9]\d*$/.test(result.externalOrderId)
+                ? result.externalOrderId
+                : undefined),
+          };
+        }
       }
 
       // MARKET + SL/TP: attach the protection to the FILLED position (2110).
@@ -1002,8 +1251,12 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         protoOrderType === CtraderOrderType.MARKET &&
         result.status === 'FILLED' &&
         result.externalOrderId &&
-        this.hasProtection(order)
+        this.hasProtection(order) &&
+        !liveFullProtectionAtomic
       ) {
+        // LIVE full protection was included atomically in 2106. Never
+        // overwrite its fill-relative stops with stale absolute pre-fill
+        // prices, which could silently widen live risk after slippage.
         await this.amendPositionProtection(
           session,
           result.externalOrderId,
@@ -1506,10 +1759,11 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         };
         throw mapCtraderError(errorPayload.errorCode, errorPayload.description);
       }
-      const payload = expectCtraderPayload<{ order?: CtraderOrder; deal?: CtraderDeal[] }>(
-        response,
-        CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_RES,
-      );
+      const payload = expectCtraderPayload<{
+        ctidTraderAccountId: number;
+        order?: CtraderOrder;
+        deal?: CtraderDeal[];
+      }>(response, CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_RES);
       if (!payload.order) {
         // A 200-style answer without the order object is malformed — NEVER
         // interpreted as "not found" (null is reserved for the provider's
@@ -1517,6 +1771,25 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         throw new BrokerAdapterError(
           BrokerErrorCode.BROKER_SERVER_ERROR,
           'cTrader order-details response is missing the order payload — outcome cannot be recorded.',
+        );
+      }
+      const relatedDeals = payload.deal ?? [];
+      if (
+        payload.ctidTraderAccountId !== parseCtraderId(session.accountId, 'ctidTraderAccountId') ||
+        String(payload.order.orderId) !== providerOrderId ||
+        (payload.deal !== undefined && !Array.isArray(payload.deal)) ||
+        relatedDeals.some(
+          (deal) =>
+            !deal ||
+            deal.orderId !== payload.order!.orderId ||
+            !Number.isSafeInteger(deal.positionId) ||
+            deal.positionId <= 0,
+        ) ||
+        new Set(relatedDeals.map((deal) => deal.positionId)).size > 1
+      ) {
+        throw new BrokerAdapterError(
+          BrokerErrorCode.BROKER_SERVER_ERROR,
+          'cTrader order-details response identity is inconsistent.',
         );
       }
       await this.fetchSymbolsList(session);
@@ -1541,6 +1814,55 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       // as an error fallback (Directive §AN #7).
       if (mapped.code === BrokerErrorCode.POSITION_NOT_FOUND) return null;
       throw mapped;
+    }
+  }
+
+  /**
+   * Strictly read-only native ORDER identity evidence for a just-opened
+   * certification canary. The cTrader ReconcileRes position snapshot only
+   * carries positionId; DealListRes carries the originating DEAL.orderId.
+   *
+   * Never fabricate an order ID, infer it from a position ID, paginate with
+   * unproven timestamp ordering, or accept ambiguous deals (e.g. scale-ins).
+   * If history is stale/incomplete, return null so certification fails closed.
+   * Not part of IBrokerAdapter, not used for execution or risk authority.
+   */
+  async findOpeningOrderIdForPosition(positionId: string): Promise<string | null> {
+    const session = this.requireCurrentSession();
+    const normalizedPositionId = String(parseCtraderId(positionId, 'positionId'));
+    const now = Date.now();
+    const from = now - 15 * 60_000;
+    const to = now + 15_000;
+    try {
+      const response = await this.client.request(session.env, CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ, {
+        ctidTraderAccountId: parseCtraderId(session.accountId, 'ctidTraderAccountId'),
+        fromTimestamp: from,
+        toTimestamp: to,
+        maxRows: DEAL_LIST_MAX_ROWS,
+      });
+      const payload = expectCtraderPayload<{ deal?: CtraderDeal[]; hasMore?: boolean }>(
+        response,
+        CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES,
+      );
+      // At the 200-row cap, an incomplete or unmarked page could conceal
+      // another opening deal, making a native order identity ambiguous.
+      if (payload.hasMore !== false || !Array.isArray(payload.deal)) return null;
+      const openDeals = payload.deal.filter(
+        (deal) =>
+          String(deal.positionId) === normalizedPositionId &&
+          deal.closePositionDetail == null &&
+          Number.isSafeInteger(Number(deal.executionTimestamp)) &&
+          Number(deal.executionTimestamp) >= from &&
+          Number(deal.executionTimestamp) <= to &&
+          Number.isSafeInteger(Number(deal.orderId)) &&
+          Number(deal.orderId) > 0,
+      );
+      const uniqueOrderIds = [...new Set(openDeals.map((deal) => String(deal.orderId)))];
+      return uniqueOrderIds.length === 1 && openDeals.length === 1 ? uniqueOrderIds[0] : null;
+    } catch {
+      // It is safer to leave the order uncertified than to obscure a native
+      // provider-read failure with a guessed order/position mapping.
+      return null;
     }
   }
 
@@ -1659,14 +1981,42 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       ctidTraderAccountId: parseCtraderId(session.accountId, 'ctidTraderAccountId'),
       returnProtectionOrders: false,
     });
-    const payload = expectCtraderPayload<{ position?: CtraderPosition[]; order?: CtraderOrder[] }>(
-      response,
-      CTRADER_PAYLOAD_TYPE.RECONCILE_RES,
-    );
-    return {
-      positions: Array.isArray(payload.position) ? payload.position : [],
-      orders: Array.isArray(payload.order) ? payload.order : [],
-    };
+    const payload = expectCtraderPayload<{
+      ctidTraderAccountId: number;
+      position?: CtraderPosition[];
+      order?: CtraderOrder[];
+    }>(response, CTRADER_PAYLOAD_TYPE.RECONCILE_RES);
+    // The response account is required by the provider contract. An omitted
+    // repeated field denotes an empty list, but a malformed list is not
+    // evidence that the account has no open positions or working orders.
+    if (
+      payload.ctidTraderAccountId !== parseCtraderId(session.accountId, 'ctidTraderAccountId') ||
+      (payload.position !== undefined && !Array.isArray(payload.position)) ||
+      (payload.order !== undefined && !Array.isArray(payload.order))
+    ) {
+      throw new BrokerAdapterError(
+        BrokerErrorCode.BROKER_SERVER_ERROR,
+        'cTrader reconciliation snapshot account or list structure is invalid.',
+      );
+    }
+    const positions = payload.position ?? [];
+    const positionIds = new Set<number>();
+    for (const position of positions) {
+      if (
+        !position ||
+        !Number.isSafeInteger(position.positionId) ||
+        position.positionId <= 0 ||
+        positionIds.has(position.positionId) ||
+        !Object.values(CtraderPositionStatus).some((status) => status === position.positionStatus)
+      ) {
+        throw new BrokerAdapterError(
+          BrokerErrorCode.BROKER_SERVER_ERROR,
+          'cTrader reconciliation snapshot contains invalid or duplicate position identity.',
+        );
+      }
+      positionIds.add(position.positionId);
+    }
+    return { positions, orders: payload.order ?? [] };
   }
 
   private async reconcileAcceptedMarketFill(
@@ -1851,6 +2201,20 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
 
     const flight = this.fetchSpotQuoteOnce(session, symbolId);
     this.spotQuoteFlights.set(flightKey, flight);
+    // Observe successful native quotes for the dashboard without changing
+    // the strict quote promise, subscription lifecycle or execution gates.
+    void flight
+      .then((quote) => {
+        const active = this.sessions.get(session.accountId);
+        if (
+          this.currentAccountId === session.accountId &&
+          active?.env === session.env &&
+          active.accessToken === session.accessToken
+        ) {
+          this.displayQuotes.set(flightKey, quote);
+        }
+      })
+      .catch(() => undefined);
     void flight
       .finally(() => {
         if (this.spotQuoteFlights.get(flightKey) === flight) {
@@ -2094,6 +2458,12 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       commission: moneyToDecimalString(close.commission, close.moneyDigits ?? 2),
       swap: moneyToDecimalString(close.swap, close.moneyDigits ?? 2),
       closeReason: 'UNKNOWN',
+      // Native identifiers — separated from externalOrderId (the POSITION
+      // id). Never substitute one for the other; absent brokers omit them.
+      ...(Number.isSafeInteger(deal.dealId) ? { providerDealId: String(deal.dealId) } : {}),
+      ...(Number.isSafeInteger(deal.orderId)
+        ? { providerNativeOrderId: String(deal.orderId) }
+        : {}),
     };
   }
 
@@ -2449,6 +2819,12 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         return {
           success: true,
           externalOrderId: externalId !== '' ? externalId : undefined,
+          brokerNativeOrderId:
+            protoOrder?.orderId !== undefined
+              ? String(protoOrder.orderId)
+              : deal?.orderId !== undefined
+                ? String(deal.orderId)
+                : undefined,
           filledPrice:
             deal?.executionPrice !== undefined
               ? wirePriceToDecimalString(deal.executionPrice)

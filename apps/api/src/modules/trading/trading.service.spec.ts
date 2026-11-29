@@ -15,7 +15,10 @@ import { TradingSession, TradingSessionStatus } from '../execution/entities/trad
 import { ExecutionMode } from '../execution/interfaces/execution-authority';
 import { BrokerConnectionRequiredException } from '../execution/execution-session.resolution';
 import { AllowedTradingMode } from '../risk/entities/risk-profile.entity';
-import { BrokerAccountSnapshotService } from '../broker/services/broker-account-snapshot.service';
+import {
+  BrokerAccountSnapshotService,
+  SnapshotNotFreshError,
+} from '../broker/services/broker-account-snapshot.service';
 import { BrokerConnectionStatus, BrokerMode } from '../broker/interfaces/broker-adapter.interface';
 import { BrokerAuthorizationStatus } from '../broker/authorization/broker-authorization-status';
 import { TradeCloseReason, TradeStatus } from '../execution/entities/trade.entity';
@@ -119,12 +122,14 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
       findConnectionsByUser: jest.fn().mockResolvedValue([buildHealthyConnection()]),
       findConnectionsByIds: jest.fn().mockResolvedValue([buildHealthyConnection()]),
       findConnectionById: jest.fn().mockResolvedValue(buildHealthyConnection()),
+      observeAccountSnapshotNow: jest.fn().mockResolvedValue(undefined),
       getBrokerAccountState: jest.fn().mockResolvedValue({
         balance: '10000.00',
         equity: '10000.00',
         freeMargin: '9000.00',
         currency: 'USD',
       }),
+      isProductionLiveEligible: jest.fn().mockReturnValue(false),
       getSupportedInstrumentsForConnection: jest.fn().mockResolvedValue(
         ['EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF'].map((symbol) => ({
           symbol,
@@ -582,6 +587,105 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
       expect(executionService.startSession).not.toHaveBeenCalled();
     });
 
+    it('allows owner-selected Pepperstone LIVE only after provider certification and exact account authorization', async () => {
+      const values: Record<string, unknown> = {
+        'vpsForexScanner.enabled': true,
+        'vpsForexScanner.apiKey': 'real-key-123456',
+        'vpsForexScanner.userId': 'user-1',
+        'vpsForexScanner.brokerConnectionId': 'paper-evidence-1',
+      };
+      configService.get.mockImplementation((key: string, fallback?: unknown) =>
+        key in values ? values[key] : fallback,
+      );
+      brokerService.isProductionLiveEligible.mockReturnValue(true);
+      brokerService.findConnectionById.mockResolvedValue(
+        buildHealthyConnection({
+          id: 'conn-1',
+          brokerId: 'pepperstone-ctrader',
+          accountType: BrokerMode.LIVE,
+          accountCurrency: 'USD',
+          status: BrokerConnectionStatus.CONNECTED,
+          authorizationStatus: BrokerAuthorizationStatus.ACTIVE,
+          demoValidated: false,
+          liveTradingEnabled: true,
+        }),
+      );
+      brokerAccountSnapshotService.resolveFreshSnapshotForNewExposure.mockResolvedValue(
+        buildAcceptedSnapshot({ currency: 'USD', balance: '50.00', equity: '50.00' }),
+      );
+      allocationService.getUserCapitalAllocationState.mockResolvedValue({
+        brokerConnectionId: 'conn-1',
+        logicalAccountKey: 'pepperstone-live-unique',
+        accountCurrency: 'USD',
+        brokerEquity: '50.00',
+        hasAllocation: true,
+        allocatedCapital: '50.00',
+        committedCapital: '0',
+        availableCapital: '50.00',
+      });
+      executionService.startSession.mockResolvedValue(
+        mockSession({ executionMode: ExecutionMode.FULL_AUTO }),
+      );
+
+      const session = await service.startTradingSession(
+        'user-1',
+        'conn-1',
+        ExecutionMode.FULL_AUTO,
+      );
+      expect(session.executionMode).toBe(ExecutionMode.FULL_AUTO);
+      expect(brokerService.isProductionLiveEligible).toHaveBeenCalledWith('pepperstone-ctrader');
+      expect(brokerAccountSnapshotService.resolveFreshSnapshotForNewExposure).toHaveBeenCalledWith(
+        'conn-1',
+      );
+      expect(executionService.startSession).toHaveBeenCalledWith(
+        'user-1',
+        'conn-1',
+        '50.00',
+        expect.any(Object),
+        ExecutionMode.FULL_AUTO,
+        expect.objectContaining({ accountCurrency: 'USD' }),
+      );
+      // User-owned multi-model execution never silently becomes the
+      // unrelated legacy Python scheduler.
+      expect(aiEngineClient.notifySessionStarted).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { certified: false, authorized: true, enabled: true, currency: 'USD' },
+      { certified: true, authorized: false, enabled: true, currency: 'USD' },
+      { certified: true, authorized: true, enabled: false, currency: 'USD' },
+      { certified: true, authorized: true, enabled: true, currency: 'EUR' },
+    ])(
+      'does not start a LIVE scanner session without complete certification and binding %j',
+      async ({ certified, authorized, enabled, currency }) => {
+        const values: Record<string, unknown> = {
+          'vpsForexScanner.enabled': true,
+          'vpsForexScanner.apiKey': 'real-key-123456',
+          'vpsForexScanner.userId': 'user-1',
+          'vpsForexScanner.brokerConnectionId': 'paper-evidence-1',
+        };
+        configService.get.mockImplementation((key: string, fallback?: unknown) =>
+          key in values ? values[key] : fallback,
+        );
+        brokerService.isProductionLiveEligible.mockReturnValue(certified);
+        brokerService.findConnectionById.mockResolvedValue(
+          buildHealthyConnection({
+            brokerId: 'pepperstone-ctrader',
+            accountType: BrokerMode.LIVE,
+            accountCurrency: currency,
+            authorizationStatus: authorized
+              ? BrokerAuthorizationStatus.ACTIVE
+              : BrokerAuthorizationStatus.CONNECTED,
+            liveTradingEnabled: enabled,
+          }),
+        );
+        await expect(
+          service.startTradingSession('user-1', 'conn-1', ExecutionMode.FULL_AUTO),
+        ).rejects.toThrow(ForbiddenException);
+        expect(executionService.startSession).not.toHaveBeenCalled();
+      },
+    );
+
     it('keeps PAPER execution bound while using a connected MT5 DEMO account for market data', async () => {
       brokerService.findConnectionsByUser.mockResolvedValue([
         buildHealthyConnection(),
@@ -806,6 +910,80 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
           metadata: expect.objectContaining({ blockedReason: 'OPENING_SNAPSHOT_UNAVAILABLE' }),
         }),
       );
+    });
+
+    it.each([
+      { code: 'SNAPSHOT_STALE' as const, ageMs: 42581, maxAgeMs: 30000 },
+      { code: 'SNAPSHOT_MISSING' as const },
+    ])(
+      'LIVE opening refreshes $code exactly once and binds the newly accepted state',
+      async (failure) => {
+        brokerService.findConnectionById.mockResolvedValue(
+          buildHealthyConnection({ accountType: 'LIVE' }),
+        );
+        brokerAccountSnapshotService.resolveFreshSnapshotForNewExposure
+          .mockRejectedValueOnce(new SnapshotNotFreshError(failure, 'conn-1'))
+          .mockResolvedValueOnce(
+            buildAcceptedSnapshot({
+              id: 'snap-2',
+              generation: 8,
+              currency: 'USD',
+              balance: '49.93',
+              equity: '49.93',
+            }),
+          );
+        await service.startTradingSession('user-1', 'conn-1');
+        expect(brokerService.observeAccountSnapshotNow).toHaveBeenCalledTimes(1);
+        expect(brokerService.observeAccountSnapshotNow).toHaveBeenCalledWith('user-1', 'conn-1');
+        expect(
+          brokerAccountSnapshotService.resolveFreshSnapshotForNewExposure,
+        ).toHaveBeenCalledTimes(2);
+        expect(executionService.startSession).toHaveBeenCalledWith(
+          'user-1',
+          'conn-1',
+          '49.93',
+          expect.anything(),
+          ExecutionMode.PAPER_ONLY,
+          expect.objectContaining({ openingSnapshotId: 'snap-2', openingSnapshotGeneration: 8 }),
+        );
+      },
+    );
+
+    it.each(['refresh failed', 'still stale'])(
+      'LIVE opening fails closed when %s',
+      async (scenario) => {
+        brokerService.findConnectionById.mockResolvedValue(
+          buildHealthyConnection({ accountType: 'LIVE' }),
+        );
+        const stale = new SnapshotNotFreshError(
+          { code: 'SNAPSHOT_STALE', ageMs: 42581, maxAgeMs: 30000 },
+          'conn-1',
+        );
+        brokerAccountSnapshotService.resolveFreshSnapshotForNewExposure.mockRejectedValue(stale);
+        if (scenario === 'refresh failed')
+          brokerService.observeAccountSnapshotNow.mockRejectedValueOnce(
+            new Error('provider unavailable'),
+          );
+        await expect(service.startTradingSession('user-1', 'conn-1')).rejects.toThrow(
+          ForbiddenException,
+        );
+        expect(brokerService.observeAccountSnapshotNow).toHaveBeenCalledTimes(1);
+        expect(executionService.startSession).not.toHaveBeenCalled();
+      },
+    );
+
+    it('LIVE malformed snapshot is rejected without refresh or fallback', async () => {
+      brokerService.findConnectionById.mockResolvedValue(
+        buildHealthyConnection({ accountType: 'LIVE' }),
+      );
+      brokerAccountSnapshotService.resolveFreshSnapshotForNewExposure.mockRejectedValue(
+        new SnapshotNotFreshError({ code: 'SNAPSHOT_MALFORMED', field: 'equity' }, 'conn-1'),
+      );
+      await expect(service.startTradingSession('user-1', 'conn-1')).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(brokerService.observeAccountSnapshotNow).not.toHaveBeenCalled();
+      expect(executionService.startSession).not.toHaveBeenCalled();
     });
 
     it('LIVE connection with a fresh accepted snapshot binds it as the opening authority', async () => {

@@ -201,6 +201,21 @@ jobs:
         env:
           NODE_ENV: test
 
+      - name: Verify stranded DEMO close orders match owner statement evidence exactly
+        run: node --test apps/api/scripts/verify-closed-demo-statement-match.test.cjs
+        env:
+          NODE_ENV: test
+
+      - name: Verify offline cTrader statement consistency without settlement authority
+        run: node --test apps/api/scripts/verify-ctrader-statement-consistency.test.cjs
+        env:
+          NODE_ENV: test
+
+      - name: Verify synthetic historical reconciliation and independent fixture arithmetic
+        run: node --test apps/api/scripts/audit-unmatched-deal-historical-reconciliation.test.cjs apps/api/scripts/fixtures/synthetic-fixture-pins.test.cjs
+        env:
+          NODE_ENV: test
+
   build:
     name: Build
     runs-on: ubuntu-24.04

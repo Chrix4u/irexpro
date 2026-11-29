@@ -8,6 +8,7 @@ import { BrokerMode, BrokerConnectionStatus } from '../broker/interfaces/broker-
 import { BrokerAuthorizationStatus } from '../broker/authorization/broker-authorization-status';
 import { BrokerCredentialStatus } from '../broker/authorization/broker-credential-status';
 import { Trade, TradeStatus } from '../execution/entities/trade.entity';
+import { isProvenUnsentEntry } from '../execution/trade-read-truth';
 import { TradingSession, TradingSessionStatus } from '../execution/entities/trading-session.entity';
 import { Order } from '../execution/orders/order.entity';
 import { OrderStatus } from '../execution/orders/order.enums';
@@ -336,14 +337,17 @@ export class LiveAccountService {
       status: In([TradeStatus.OPEN, TradeStatus.RECONCILIATION_PENDING]),
     };
 
-    const [trades, total, connectionContext] = await Promise.all([
+    const [candidateTrades, connectionContext] = await Promise.all([
       this.tradeRepo.find({
         where,
         order: { openedAt: 'DESC', createdAt: 'DESC' },
       }),
-      this.tradeRepo.count({ where }),
       this.loadConnectionContext(userId),
     ]);
+
+    // A proven unsent entry is not a broker position. Keep ambiguous entries
+    // and previously filled positions visible, including failed close attempts.
+    const trades = candidateTrades.filter((trade) => !isProvenUnsentEntry(trade));
 
     // Provider marks are best-effort read enrichment. Each connection is
     // isolated: one unavailable provider must not erase the durable open
@@ -351,12 +355,12 @@ export class LiveAccountService {
     const connectionIds = [...new Set(trades.map((trade) => trade.brokerConnectionId))];
     const providerPositionsByConnection = new Map<
       string,
-      Map<string, import('../broker/interfaces/broker-adapter.interface').BrokerPosition>
+      Map<string, import('../broker/interfaces/broker-adapter.interface').BrokerPositionDisplay>
     >();
     await Promise.all(
       connectionIds.map(async (connectionId) => {
         try {
-          const snapshot = await this.brokerService.getOpenPositionsForConnection(
+          const snapshot = await this.brokerService.getDisplayPositionsForConnection(
             connectionId,
             userId,
           );
@@ -375,9 +379,11 @@ export class LiveAccountService {
       const context = connectionContext.get(trade.brokerConnectionId);
       const providerPositions = providerPositionsByConnection.get(trade.brokerConnectionId);
       const providerPosition =
-        (trade.externalPositionId ? providerPositions?.get(trade.externalPositionId) : undefined) ??
-        (trade.externalOrderId ? providerPositions?.get(trade.externalOrderId) : undefined) ??
-        null;
+        (trade.externalPositionId
+          ? providerPositions?.get(trade.externalPositionId)
+          : trade.externalOrderId
+            ? providerPositions?.get(trade.externalOrderId)
+            : undefined) ?? null;
       return toLivePositionRowView(
         trade,
         context?.brokerName ?? null,
@@ -386,7 +392,7 @@ export class LiveAccountService {
       );
     });
 
-    return { positions, total };
+    return { positions, total: positions.length };
   }
 
   // ─── GET /live-account/activity ───────────────────────────────────────────

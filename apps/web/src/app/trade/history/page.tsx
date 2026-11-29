@@ -21,6 +21,7 @@ import {
 import { useAuth } from '@/context/auth-context';
 import { mapApiError } from '@/lib/error-mapping';
 import { loadClosedTradeReport } from '@/lib/trader-execution';
+import { closedTradeCurrencyCoverage, hasPendingClosedTradeSettlement } from '@/lib/closed-trade-settlement';
 import './history.css';
 
 type FilterState = {
@@ -160,6 +161,7 @@ function formatTimestamp(value: string | null | undefined): string {
 }
 
 function formatHoldTime(trade: TradeExecutionView): string {
+  if (hasPendingClosedTradeSettlement(trade)) return 'Unverified';
   if (!trade.openedAt || !trade.closedAt) return '—';
   const start = Date.parse(trade.openedAt);
   const end = Date.parse(trade.closedAt);
@@ -195,12 +197,15 @@ function pnlTone(
 }
 
 function TradePnl({ trade }: { trade: TradeExecutionView }) {
-  const tone = pnlTone(trade.realisedPnl);
+  const currencyMissing = !trade.accountCurrency?.trim();
+  const tone = currencyMissing ? 'neutral' : pnlTone(trade.realisedPnl);
   return (
     <strong className={`history-pnl history-pnl--${tone}`}>
-      {trade.realisedPnl == null
-        ? 'Unavailable'
-        : signedMoney(trade.realisedPnl, trade.accountCurrency)}
+      {currencyMissing
+        ? 'Currency unavailable'
+        : trade.realisedPnl == null
+          ? 'Unavailable'
+          : signedMoney(trade.realisedPnl, trade.accountCurrency)}
     </strong>
   );
 }
@@ -382,12 +387,12 @@ export default function ClosedTradeHistoryPage() {
               Refresh
             </Button>
             <Link
-              href="/trade/history/profit-protection"
+              href="/trade/history/profit-protection" prefetch={false}
               className="btn btn--secondary btn--sm"
             >
               Profit Protection Exit Quality
             </Link>
-            <Link href="/trade" className="btn btn--ghost btn--sm">
+            <Link href="/trade" prefetch={false} className="btn btn--ghost btn--sm">
               Back to AI Trading
             </Link>
           </div>
@@ -504,7 +509,7 @@ export default function ClosedTradeHistoryPage() {
               </select>
             </label>
             <label>
-              <span>Outcome</span>
+              <span>Gross P&amp;L outcome</span>
               <select
                 className="input"
                 value={draft.outcome}
@@ -515,10 +520,10 @@ export default function ClosedTradeHistoryPage() {
                   }))
                 }
               >
-                <option value="ALL">All outcomes</option>
-                <option value="WIN">Profit only</option>
-                <option value="LOSS">Loss only</option>
-                <option value="FLAT">Flat only</option>
+                <option value="ALL">All records (including pending)</option>
+                <option value="WIN">Gross profit — complete fields</option>
+                <option value="LOSS">Gross loss — complete fields</option>
+                <option value="FLAT">Gross flat — complete fields</option>
               </select>
             </label>
             <label>
@@ -573,8 +578,8 @@ export default function ClosedTradeHistoryPage() {
               <Alert variant="warning">
                 {summary.unresolvedPnlCount} closed trade
                 {summary.unresolvedPnlCount === 1 ? '' : 's'} in this result do
-                not have complete currency-bound realized P&amp;L yet. Money
-                totals show only authoritative currency-bound values.
+                not have complete currency-bound settlement fields yet. Money
+                totals cover only records with complete settlement fields.
               </Alert>
             ) : null}
 
@@ -663,9 +668,16 @@ export default function ClosedTradeHistoryPage() {
                   </span>
                 </div>
                 <div className="history-currency-breakdown__grid">
-                  {summary.currencyBreakdown.map((item) => (
-                    <article key={item.accountCurrency}>
-                      <b>{item.accountCurrency}</b>
+                  {summary.currencyBreakdown.map((item) => {
+                    const coverage = closedTradeCurrencyCoverage(item);
+                    return (
+                      <article key={item.accountCurrency}>
+                        <b>{item.accountCurrency}</b>
+                        <span>{coverage.label}</span>
+                        {!coverage.hasKnownTotals ? (
+                          <span>Financial totals unavailable — settlement pending</span>
+                        ) : (
+                          <>
                       <span>
                         Profit{' '}
                         {signedMoney(item.grossProfit, item.accountCurrency)}
@@ -688,8 +700,11 @@ export default function ClosedTradeHistoryPage() {
                         Net after costs{' '}
                         {signedMoney(item.netRealisedPnl, item.accountCurrency)}
                       </span>
-                    </article>
-                  ))}
+                          </>
+                        )}
+                      </article>
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -767,7 +782,7 @@ export default function ClosedTradeHistoryPage() {
                 <strong>Included in executed P&amp;L</strong>
               </div>
               <div>
-                <span>Average hold</span>
+                <span>Average recorded hold</span>
                 <strong>
                   {formatAverageHold(summary?.averageHoldMinutes ?? null)}
                 </strong>
@@ -815,23 +830,30 @@ export default function ClosedTradeHistoryPage() {
                   <table className="history-table">
                     <thead>
                       <tr>
-                        <th>Closed</th>
+                        <th>Recorded close</th>
                         <th>Instrument</th>
                         <th>Side</th>
                         <th>Lot</th>
                         <th>Entry</th>
                         <th>Exit</th>
-                        <th>Realized P&amp;L</th>
+                        <th>Gross realized P&amp;L</th>
                         <th>Commission</th>
                         <th>Swap</th>
-                        <th>Close reason</th>
-                        <th>Hold</th>
+                        <th>Recorded close reason</th>
+                        <th>Recorded hold</th>
                       </tr>
                     </thead>
                     <tbody>
                       {report.trades.map((trade) => (
                         <tr key={trade.id}>
-                          <td>{formatTimestamp(trade.closedAt)}</td>
+                          <td>
+                            {formatTimestamp(trade.closedAt)}
+                            {hasPendingClosedTradeSettlement(trade) && (
+                              <div>
+                                <small>Settlement pending — time unverified</small>
+                              </div>
+                            )}
+                          </td>
                           <td>
                             <strong>{trade.instrument}</strong>
                           </td>
@@ -858,10 +880,10 @@ export default function ClosedTradeHistoryPage() {
                             <TradePnl trade={trade} />
                           </td>
                           <td>
-                            {money(trade.commission, trade.accountCurrency)}
+                            {trade.accountCurrency?.trim() ? money(trade.commission, trade.accountCurrency) : '—'}
                           </td>
                           <td>
-                            {signedMoney(trade.swap, trade.accountCurrency)}
+                            {trade.accountCurrency?.trim() ? signedMoney(trade.swap, trade.accountCurrency) : '—'}
                           </td>
                           <td className="history-table__reason">
                             {labelize(trade.closeReason)}
