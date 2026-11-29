@@ -50,10 +50,12 @@ const PHASE2_CLAIMED_COUNTS = {
 };
 
 const DECLARED_TRAINING_INVENTORY = {
-  pyTotal: 73,
+  // Updated 2026-11-29 (HX-2): histdata_label_clock.py added to the
+  // training domain (fail-closed label-clock verification/repair).
+  pyTotal: 74,
   testSuites: 6,
   readonlySql: 7,
-  nonTestPy: 67,
+  nonTestPy: 68,
 };
 
 const RUNONCE_MIN_SPAN_LINES = 3000;

@@ -100,9 +100,10 @@ authoritative candle store is the TS `provider-quote-candle-store` (map v1
 
 ### 12.8 Training domain inventory (`app/domain/training/`)
 
-Verified by directory listing: **73 `.py` files + 7 `.sql` readonly probes =
-80 entries; of the `.py`, 6 are committed `test_*.py` suites → 67
-research/ops scripts.** This refines the audit's "~30 fenced research
+Verified by directory listing: **74 `.py` files + 7 `.sql` readonly probes =
+81 entries; of the `.py`, 6 are committed `test_*.py` suites → 68
+research/ops scripts** (2026-11-29: +`histdata_label_clock.py`, the
+fail-closed label-clock verification/repair module). This refines the audit's "~30 fenced research
 families" (A5/D-series) into an exact taxonomy:
 
 | Family (prefix) | Count | Examples / notes |
