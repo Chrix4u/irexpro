@@ -221,3 +221,52 @@ no broker provisioning or LIVE promotion; no new broker execution
 authority; private broker records only after specific authorization and
 never on GitHub; no confidence gates or frequency reductions as
 substitutes for intelligence; no shared Git-history rewrite.
+
+## 7. SIG extension (2026-11-29, signal-discovery directive)
+
+Branch `research/ai-engine-v2-signal-discovery-20261129` (from PR #846
+head `0d7dff91`). Pre-registration `b23fc587`, Amendment #1 (SIG-D1
+corpus-coverage finding + partition re-map) `a423cfc1`, results
+`13bf3da0` (full chain in `AI_ENGINE_V2_SIG_RESULTS_20261129.md`).
+
+- [x] **SIG-A1** Advanced market intelligence screens (structure,
+  liquidity, trend, volatility, cross-currency, sessions, regimes,
+  exhaustion, event proxy): ALL directional families below the
+  pre-registered +0.02 dev bar (best +0.0057). Negative, recorded.
+- [x] **SIG-A2** ML alternatives vs simple baselines: XGBoost/LightGBM/
+  CatBoost/HGB all +0.008..+0.009 vs B1 (fail); GRU 0.5011, TCN 0.5039,
+  regime-conditioned ensemble 0.5099 (fail). Complexity is not an
+  achievement — measured, not assumed.
+- [x] **SIG-A3** Beyond-binary objectives: magnitude (H6), MFE/MAE (H8),
+  duration (H9) PASS dev bar and the FULL frozen chain (val → single-shot
+  test 0.28–0.47 Spearman, MBB 9,999 p<0.05 Holm(m=14) → 2023-exclusion
+  → untouched fresh2 replication 0.22–0.47). P(TP before SL) (H7) and
+  after-cost return (H10, per-pair) FAIL. Positive results, replicated.
+- [x] **SIG-A4** M1/M5 entry-timing for 240 m predictions (H11):
+  +0.0009 AUC — no useful micro information. Negative, recorded.
+- [x] **SIG-A5** Verification chain maintained: pre-registration committed
+  before evaluation; purged-fold mask bug, barrier first-hit bug and
+  degenerate centred bootstrap-p construction all caught by permanent
+  controls (shuffled-label AUC 0.75→0.4996 regression test in
+  `v2_sig_tests.py`; CI workflow `v2-sig-research-ci.yml`).
+- [x] **SIG-A6** Data integrity: SIG-D1 coverage discrepancy documented
+  (32–61/61 CSVs per pair vs census claim; HX-pinned months absent);
+  nothing modified silently; fresh2 untouched discipline kept
+  (byte-distinct from m1/202611, read once).
+- [x] **SIG-A7** V1 Champion untouched; gate `NOT_RECOMMENDED` reaffirmed
+  (Stage D unmet: direction-free signals cannot clear after-cost
+  expectancy; no directional signal survived).
+- [ ] **SIG-B1** Re-fetch missing Apr–Sep 2022/2024/2025 + 2026-04..10
+  windows (HistData with sha256 re-verification against pinned
+  manifests, or Dukascopy independently); never splice silently.
+- [ ] **SIG-B2** Pre-register a volatility-conditioned trade-construction
+  study: confirmed magnitude/MFE/MAE/duration signals as exit/sizing
+  intelligence on an existing entry rule (the only legal path from the
+  confirmed signals to expectancy; no threshold loops).
+- [ ] **SIG-B3** Real economic-calendar feed to replace the burst proxy;
+  re-test the event family only after SIG-B1/B3 data completeness.
+- [ ] **SIG-B4** Regime-conditional evaluation of the volatility signals
+  for exit intelligence (pre-register first; no val/test re-use).
+- [ ] **SIG-B5** If SIG-B1 completes the corpus: re-run the directional
+  screens once on the completed five-year coverage (single-shot,
+  pre-registered).
