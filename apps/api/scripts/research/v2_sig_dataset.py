@@ -31,8 +31,10 @@ import v2_sig_features as feat
 
 DATA_DIR = os.environ.get("SIG_DATA_DIR", "/home/z/my-project/data/m1")
 OUT_DIR = os.environ.get("SIG_OUT_DIR", "/home/z/my-project/repo/runs/v2-sig-campaign-20261129/dataset")
-PAIRS = core.SIG_PAIRS
+ALL_PAIRS = tuple(core.SIG_PAIRS)  # pass-0 H1 always needs all six
+PAIRS = tuple(p for p in os.environ.get("SIG_PAIRS", ",".join(core.SIG_PAIRS)).split(",") if p)
 HORIZONS = core.SIG_HORIZONS
+RESUME = os.environ.get("SIG_RESUME", "0") == "1"
 
 
 def build_pair(pair: str, h1_close_by_pair: dict) -> dict:
@@ -124,15 +126,22 @@ def main() -> int:
     os.makedirs(OUT_DIR, exist_ok=True)
     bounds = core.sig_partition_boundaries()
     print("partitions:", bounds, flush=True)
-    # pass 1+2 need H1 closes of all pairs: load H1 per pair first (cheap)
+    # resume support (chunked runs): skip pairs whose npz already exists
+    todo = [p for p in PAIRS
+            if not (RESUME and os.path.exists(
+                os.path.join(OUT_DIR, p, f"{p}.npz")))]
+    if RESUME:
+        print(f"[resume] {len(todo)}/{len(PAIRS)} pairs to build", flush=True)
+    # pass 1+2 need H1 closes of ALL pairs (cross-currency features),
+    # even when only a subset is being built in this chunk
     h1_close_by_pair = {}
-    for pair in PAIRS:
+    for pair in ALL_PAIRS:
         m1 = core.load_pair_m1(DATA_DIR, pair)
         h1 = feat.resample_tf(m1, 60)
         h1_close_by_pair[pair] = h1
         del m1
         print(f"[pass0 {pair}] H1 bars={len(h1)}", flush=True)
-    for pair in PAIRS:
+    for pair in todo:
         res = build_pair(pair, h1_close_by_pair)
         path = save_pair(pair, res)
         print(f"[saved {pair}] {path} ({os.path.getsize(path)//1024} KB)",
@@ -162,8 +171,9 @@ def main() -> int:
                               "preHXSchema": n_prehx}
     for pair in PAIRS:
         p = os.path.join(OUT_DIR, pair, f"{pair}.npz")
-        man["pairs"][pair] = {"sha256": core.sha256_file(p),
-                              "bytes": os.path.getsize(p)}
+        if os.path.exists(p):
+            man["pairs"][pair] = {"sha256": core.sha256_file(p),
+                                  "bytes": os.path.getsize(p)}
     with open(os.path.join(OUT_DIR, "corpus-manifest.json"), "w") as f:
         json.dump(man, f, indent=1)
     print("corpus manifest written:", man["manifestSummary"], flush=True)

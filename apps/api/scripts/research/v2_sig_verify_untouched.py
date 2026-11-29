@@ -51,7 +51,7 @@ import v2_sig_core as core
 from sklearn.ensemble import HistGradientBoostingRegressor
 
 RUNS = "/home/z/my-project/repo/runs/v2-sig-campaign-20261129"
-M1_DIR = "/home/z/my-project/data/m1"
+M1_DIR = os.environ.get("SIG_M1_DIR", "/home/z/my-project/data/m1")
 PAIRS = core.SIG_PAIRS
 SEED = core.SIG_SEED
 HORIZON = 240
@@ -170,7 +170,11 @@ def paired_mbb_diff(y, a, b, n_boot=1999, seed=SEED) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ds", default=f"{RUNS}/dataset")
+    ap.add_argument("--ds", default=f"{RUNS}/dataset",
+                    help="evaluation dataset")
+    ap.add_argument("--train-ds", default=f"{RUNS}/dataset",
+                    help="dataset whose dev partition trains the frozen "
+                         "models (never the evaluation windows)")
     ap.add_argument("--pairs", default=",".join(PAIRS))
     ap.add_argument("--targets", default=",".join(TARGETS),
                     help="comma subset of " + ",".join(TARGETS))
@@ -179,8 +183,9 @@ def main() -> int:
     pairs = [p for p in args.pairs.split(",") if p]
     only = [t for t in args.targets.split(",") if t in TARGETS]
 
+    Ptr = load_pooled(args.train_ds, pairs)
+    dev = Ptr["partition"] == "dev"
     P = load_pooled(args.ds, pairs)
-    dev = P["partition"] == "dev"
     t0 = time.time()
     basel = trailing_baselines(pairs, P["dec_time"], P["pair"])
     print(f"baselines computed in {time.time()-t0:.0f}s", flush=True)
@@ -200,15 +205,17 @@ def main() -> int:
     for key, kind in TARGETS.items():
         if key not in only:
             continue
-        y, ok = target_and_ok(P, kind)
-        tr = ok & dev
+        # frozen model: trained on the TRAIN dataset's dev partition
+        ytr, ok_tr = target_and_ok(Ptr, kind)
+        tr = ok_tr & dev
         m = HistGradientBoostingRegressor(
             max_iter=300, max_depth=4, learning_rate=0.05,
-            random_state=SEED).fit(P["X"][tr], y[tr])
+            random_state=SEED).fit(Ptr["X"][tr], ytr[tr])
+        y, ok = target_and_ok(P, kind)
         entry = {}
         for wname, (lo_t, hi_t) in (("test", W_TEST), ("beyond", W_BEYOND)):
             ev = ok & (P["dec_time"] >= lo_t) & (P["dec_time"] < hi_t) \
-                & np.isin(P["partition"], ("test", "fresh"))
+                & np.isin(P["partition"], ("test", "fresh", "beyond"))
             if ev.sum() < 200:
                 continue
             pred = m.predict(P["X"][ev])
