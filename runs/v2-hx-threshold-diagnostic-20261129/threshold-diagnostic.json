@@ -1,0 +1,951 @@
+{
+ "scenario": "HX_THRESHOLD_TRANSFER_DIAGNOSTIC",
+ "runDate": "2026-11-29",
+ "modelId": "logistic-l2",
+ "question": "Why do dev-optimized confidence thresholds produce zero/few trades on unseen data?",
+ "perCell": [
+  {
+   "symbol": "EURUSD",
+   "horizonMinutes": 15,
+   "thresholdFrozen": 0.15,
+   "devOofTradeRate": 0.0013036502206177295,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.023129710698233184,
+   "valMeanAbsP": 0.02071632015541343,
+   "testMeanAbsP": 0.020154149365030637,
+   "freshMeanAbsP": 0.021703341438197594,
+   "cutoffDevOofQuantile": 0.0013036502206177295,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.455
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.393
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.392
+    }
+   ],
+   "nOofPreds": 19944
+  },
+  {
+   "symbol": "EURUSD",
+   "horizonMinutes": 30,
+   "thresholdFrozen": 0.15,
+   "devOofTradeRate": 0.0007019655034095467,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.0207005157967318,
+   "valMeanAbsP": 0.01759704083322583,
+   "testMeanAbsP": 0.017429992800604536,
+   "freshMeanAbsP": 0.018778684748514275,
+   "cutoffDevOofQuantile": 0.0008022462896109105,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.455
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.393
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.392
+    }
+   ],
+   "nOofPreds": 19944
+  },
+  {
+   "symbol": "EURUSD",
+   "horizonMinutes": 60,
+   "thresholdFrozen": 0.15,
+   "devOofTradeRate": 0.0006518251103088648,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.015460800650178977,
+   "valMeanAbsP": 0.014274074815478167,
+   "testMeanAbsP": 0.01306002841619487,
+   "freshMeanAbsP": 0.014206132626396238,
+   "cutoffDevOofQuantile": 0.0007521058965102287,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.455
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.393
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.392
+    }
+   ],
+   "nOofPreds": 19944
+  },
+  {
+   "symbol": "EURUSD",
+   "horizonMinutes": 120,
+   "thresholdFrozen": 0.15,
+   "devOofTradeRate": 0.00030084235860409147,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.014152240602913185,
+   "valMeanAbsP": 0.014773616909165009,
+   "testMeanAbsP": 0.013837862731631375,
+   "freshMeanAbsP": 0.015399247609456266,
+   "cutoffDevOofQuantile": 0.00030084235860409147,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.455
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.393
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.392
+    }
+   ],
+   "nOofPreds": 19944
+  },
+  {
+   "symbol": "EURUSD",
+   "horizonMinutes": 240,
+   "thresholdFrozen": 0,
+   "devOofTradeRate": 0.9472523064580827,
+   "valTradeRate": 0.9666339548577036,
+   "testTradeRate": 0.9636363636363636,
+   "freshTradeRate": 0.9666666666666667,
+   "devOofMeanAbsP": 0.018660259302299528,
+   "valMeanAbsP": 0.01740948295711157,
+   "testMeanAbsP": 0.012470554517939872,
+   "freshMeanAbsP": 0.01813822112055376,
+   "cutoffDevOofQuantile": 1,
+   "cutoffTestQuantile": 1,
+   "cutoffFreshQuantile": 1,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.455
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.393
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.392
+    }
+   ],
+   "nOofPreds": 19944
+  },
+  {
+   "symbol": "GBPUSD",
+   "horizonMinutes": 15,
+   "thresholdFrozen": 0,
+   "devOofTradeRate": 0.9950818026698786,
+   "valTradeRate": 0.9921607055365017,
+   "testTradeRate": 1,
+   "freshTradeRate": 1,
+   "devOofMeanAbsP": 0.022341544972879587,
+   "valMeanAbsP": 0.01831661273636191,
+   "testMeanAbsP": 0.01780711652766846,
+   "freshMeanAbsP": 0.01811506934519898,
+   "cutoffDevOofQuantile": 1,
+   "cutoffTestQuantile": 1,
+   "cutoffFreshQuantile": 1,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.411
+    },
+    {
+     "feature": "m1Vol",
+     "sdUnits": -0.38
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.368
+    }
+   ],
+   "nOofPreds": 19926
+  },
+  {
+   "symbol": "GBPUSD",
+   "horizonMinutes": 30,
+   "thresholdFrozen": 0.1,
+   "devOofTradeRate": 0.003914483589280337,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.02122600197135608,
+   "valMeanAbsP": 0.018372913146143904,
+   "testMeanAbsP": 0.01642740179710759,
+   "freshMeanAbsP": 0.018852387174695808,
+   "cutoffDevOofQuantile": 0.004265783398574727,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.411
+    },
+    {
+     "feature": "m1Vol",
+     "sdUnits": -0.38
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.368
+    }
+   ],
+   "nOofPreds": 19926
+  },
+  {
+   "symbol": "GBPUSD",
+   "horizonMinutes": 60,
+   "thresholdFrozen": 0.15,
+   "devOofTradeRate": 0.0016059419853457794,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.020146181215181712,
+   "valMeanAbsP": 0.01762734437731407,
+   "testMeanAbsP": 0.0150645040342699,
+   "freshMeanAbsP": 0.018165563699066543,
+   "cutoffDevOofQuantile": 0.0018066847335140017,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.412
+    },
+    {
+     "feature": "m1Vol",
+     "sdUnits": -0.38
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.368
+    }
+   ],
+   "nOofPreds": 19926
+  },
+  {
+   "symbol": "GBPUSD",
+   "horizonMinutes": 120,
+   "thresholdFrozen": 0.15,
+   "devOofTradeRate": 0.0013048278630934458,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.013577679581081714,
+   "valMeanAbsP": 0.013326156550465386,
+   "testMeanAbsP": 0.010666411941590652,
+   "freshMeanAbsP": 0.013394792902886232,
+   "cutoffDevOofQuantile": 0.0013550135501355014,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.412
+    },
+    {
+     "feature": "m1Vol",
+     "sdUnits": -0.38
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.368
+    }
+   ],
+   "nOofPreds": 19926
+  },
+  {
+   "symbol": "GBPUSD",
+   "horizonMinutes": 240,
+   "thresholdFrozen": 0.15,
+   "devOofTradeRate": 0.0027100271002710027,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.018202134052730915,
+   "valMeanAbsP": 0.012365359055085536,
+   "testMeanAbsP": 0.009027180055196524,
+   "freshMeanAbsP": 0.012902733948713116,
+   "cutoffDevOofQuantile": 0.0029107698484392252,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.412
+    },
+    {
+     "feature": "m1Vol",
+     "sdUnits": -0.38
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.368
+    }
+   ],
+   "nOofPreds": 19926
+  },
+  {
+   "symbol": "USDJPY",
+   "horizonMinutes": 15,
+   "thresholdFrozen": 0,
+   "devOofTradeRate": 0.9951310109426764,
+   "valTradeRate": 1,
+   "testTradeRate": 0.9990433673469388,
+   "freshTradeRate": 1,
+   "devOofMeanAbsP": 0.024563530622084828,
+   "valMeanAbsP": 0.01611126706343625,
+   "testMeanAbsP": 0.014301438734280095,
+   "freshMeanAbsP": 0.015610291474777641,
+   "cutoffDevOofQuantile": 1,
+   "cutoffTestQuantile": 1,
+   "cutoffFreshQuantile": 1,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.439
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.421
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.407
+    }
+   ],
+   "nOofPreds": 19922
+  },
+  {
+   "symbol": "USDJPY",
+   "horizonMinutes": 30,
+   "thresholdFrozen": 0.1,
+   "devOofTradeRate": 0.013000702740688685,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.02878897590092659,
+   "valMeanAbsP": 0.0162227456771605,
+   "testMeanAbsP": 0.015899123551115887,
+   "freshMeanAbsP": 0.017526684422625168,
+   "cutoffDevOofQuantile": 0.013000702740688685,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.438
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.419
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.407
+    }
+   ],
+   "nOofPreds": 19922
+  },
+  {
+   "symbol": "USDJPY",
+   "horizonMinutes": 60,
+   "thresholdFrozen": 0.1,
+   "devOofTradeRate": 0.006726232305993374,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.028212101729773877,
+   "valMeanAbsP": 0.017986332454207353,
+   "testMeanAbsP": 0.018275730427974958,
+   "freshMeanAbsP": 0.017783445108935415,
+   "cutoffDevOofQuantile": 0.008734062845095874,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.438
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.419
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.407
+    }
+   ],
+   "nOofPreds": 19922
+  },
+  {
+   "symbol": "USDJPY",
+   "horizonMinutes": 120,
+   "thresholdFrozen": 0,
+   "devOofTradeRate": 0.9678245156108825,
+   "valTradeRate": 0.9818627450980392,
+   "testTradeRate": 0.9824729126832378,
+   "freshTradeRate": 0.9833333333333333,
+   "devOofMeanAbsP": 0.031753581603333074,
+   "valMeanAbsP": 0.019963496843950133,
+   "testMeanAbsP": 0.020476990818915523,
+   "freshMeanAbsP": 0.021338806211996245,
+   "cutoffDevOofQuantile": 1,
+   "cutoffTestQuantile": 1,
+   "cutoffFreshQuantile": 1,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.438
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.417
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.407
+    }
+   ],
+   "nOofPreds": 19922
+  },
+  {
+   "symbol": "USDJPY",
+   "horizonMinutes": 240,
+   "thresholdFrozen": 0.05,
+   "devOofTradeRate": 0.16147977110731854,
+   "valTradeRate": 0.019627085377821395,
+   "testTradeRate": 0.01624203821656051,
+   "freshTradeRate": 0.075,
+   "devOofMeanAbsP": 0.03815764777952789,
+   "valMeanAbsP": 0.029851640776036588,
+   "testMeanAbsP": 0.031890588417289936,
+   "freshMeanAbsP": 0.03269719444646707,
+   "cutoffDevOofQuantile": 0.17282401365324768,
+   "cutoffTestQuantile": 0.017834394904458598,
+   "cutoffFreshQuantile": 0.07916666666666666,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.438
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.412
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.407
+    }
+   ],
+   "nOofPreds": 19922
+  },
+  {
+   "symbol": "AUDUSD",
+   "horizonMinutes": 15,
+   "thresholdFrozen": 0.05,
+   "devOofTradeRate": 0.043362609786700125,
+   "valTradeRate": 0.029887310142087214,
+   "testTradeRate": 0.007341206511330993,
+   "freshTradeRate": 0.008333333333333333,
+   "devOofMeanAbsP": 0.018009671868122388,
+   "valMeanAbsP": 0.018682547024443795,
+   "testMeanAbsP": 0.016257607338026787,
+   "freshMeanAbsP": 0.015688762645176005,
+   "cutoffDevOofQuantile": 0.04341279799247177,
+   "cutoffTestQuantile": 0.007341206511330993,
+   "cutoffFreshQuantile": 0.008333333333333333,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.49
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.478
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.452
+    }
+   ],
+   "nOofPreds": 19925
+  },
+  {
+   "symbol": "AUDUSD",
+   "horizonMinutes": 30,
+   "thresholdFrozen": 0.15,
+   "devOofTradeRate": 0.00005018820577164366,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.01663024613685774,
+   "valMeanAbsP": 0.015460870324175955,
+   "testMeanAbsP": 0.015259332081628317,
+   "freshMeanAbsP": 0.017564532929921727,
+   "cutoffDevOofQuantile": 0.00005018820577164366,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.49
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.478
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.452
+    }
+   ],
+   "nOofPreds": 19925
+  },
+  {
+   "symbol": "AUDUSD",
+   "horizonMinutes": 60,
+   "thresholdFrozen": 0.1,
+   "devOofTradeRate": 0.0008030112923462986,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.012185968473208998,
+   "valMeanAbsP": 0.012679399529688253,
+   "testMeanAbsP": 0.01212594853784845,
+   "freshMeanAbsP": 0.013894399906084992,
+   "cutoffDevOofQuantile": 0.0008030112923462986,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.49
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.478
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.452
+    }
+   ],
+   "nOofPreds": 19925
+  },
+  {
+   "symbol": "AUDUSD",
+   "horizonMinutes": 120,
+   "thresholdFrozen": 0,
+   "devOofTradeRate": 0.9657214554579674,
+   "valTradeRate": 0.9818538499264345,
+   "testTradeRate": 0.980542264752791,
+   "freshTradeRate": 0.9833333333333333,
+   "devOofMeanAbsP": 0.011468945998140249,
+   "valMeanAbsP": 0.01101053496117143,
+   "testMeanAbsP": 0.008678894140240949,
+   "freshMeanAbsP": 0.01293448174271741,
+   "cutoffDevOofQuantile": 1,
+   "cutoffTestQuantile": 1,
+   "cutoffFreshQuantile": 1,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.49
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.478
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.452
+    }
+   ],
+   "nOofPreds": 19925
+  },
+  {
+   "symbol": "AUDUSD",
+   "horizonMinutes": 240,
+   "thresholdFrozen": 0.1,
+   "devOofTradeRate": 0.005821831869510665,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.016764235364385587,
+   "valMeanAbsP": 0.01525356335944195,
+   "testMeanAbsP": 0.010800453520077288,
+   "freshMeanAbsP": 0.015281440745187162,
+   "cutoffDevOofQuantile": 0.006173149309912171,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.49
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.478
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.452
+    }
+   ],
+   "nOofPreds": 19925
+  },
+  {
+   "symbol": "USDCAD",
+   "horizonMinutes": 15,
+   "thresholdFrozen": 0,
+   "devOofTradeRate": 0.976357795402068,
+   "valTradeRate": 0.9916707496325331,
+   "testTradeRate": 0.9990448901623686,
+   "freshTradeRate": 1,
+   "devOofMeanAbsP": 0.02304353637423835,
+   "valMeanAbsP": 0.01554117052313787,
+   "testMeanAbsP": 0.015747677397504142,
+   "freshMeanAbsP": 0.014898367803546456,
+   "cutoffDevOofQuantile": 1,
+   "cutoffTestQuantile": 1,
+   "cutoffFreshQuantile": 1,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.466
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.455
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.435
+    }
+   ],
+   "nOofPreds": 19922
+  },
+  {
+   "symbol": "USDCAD",
+   "horizonMinutes": 30,
+   "thresholdFrozen": 0,
+   "devOofTradeRate": 0.971890372452565,
+   "valTradeRate": 0.9916707496325331,
+   "testTradeRate": 1,
+   "freshTradeRate": 1,
+   "devOofMeanAbsP": 0.024759123731141645,
+   "valMeanAbsP": 0.01758055902404572,
+   "testMeanAbsP": 0.017372167010409188,
+   "freshMeanAbsP": 0.016925436780184582,
+   "cutoffDevOofQuantile": 1,
+   "cutoffTestQuantile": 1,
+   "cutoffFreshQuantile": 1,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.466
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.455
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.435
+    }
+   ],
+   "nOofPreds": 19922
+  },
+  {
+   "symbol": "USDCAD",
+   "horizonMinutes": 60,
+   "thresholdFrozen": 0.15,
+   "devOofTradeRate": 0.0018572432486698123,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.02318893376512104,
+   "valMeanAbsP": 0.01541623683507558,
+   "testMeanAbsP": 0.014626900877057291,
+   "freshMeanAbsP": 0.014672942462724556,
+   "cutoffDevOofQuantile": 0.0021584178295351872,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.466
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.454
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.435
+    }
+   ],
+   "nOofPreds": 19922
+  },
+  {
+   "symbol": "USDCAD",
+   "horizonMinutes": 120,
+   "thresholdFrozen": 0.15,
+   "devOofTradeRate": 0.0009537195060736874,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.01805664681862901,
+   "valMeanAbsP": 0.013257395560531094,
+   "testMeanAbsP": 0.01368063038140941,
+   "freshMeanAbsP": 0.013054072205151009,
+   "cutoffDevOofQuantile": 0.0010039152695512498,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.466
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.454
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.435
+    }
+   ],
+   "nOofPreds": 19922
+  },
+  {
+   "symbol": "USDCAD",
+   "horizonMinutes": 240,
+   "thresholdFrozen": 0.15,
+   "devOofTradeRate": 0.0016564601947595622,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.01826717768400402,
+   "valMeanAbsP": 0.013387990368263016,
+   "testMeanAbsP": 0.014011767288591766,
+   "freshMeanAbsP": 0.014270895805939493,
+   "cutoffDevOofQuantile": 0.0018572432486698123,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.466
+    },
+    {
+     "feature": "h4Vol",
+     "sdUnits": -0.454
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.436
+    }
+   ],
+   "nOofPreds": 19922
+  },
+  {
+   "symbol": "USDCHF",
+   "horizonMinutes": 15,
+   "thresholdFrozen": 0,
+   "devOofTradeRate": 0.9945264637943155,
+   "valTradeRate": 0.9990200881920627,
+   "testTradeRate": 0.9879019420566698,
+   "freshTradeRate": 0.9916666666666667,
+   "devOofMeanAbsP": 0.020288342661915246,
+   "valMeanAbsP": 0.015490444254339132,
+   "testMeanAbsP": 0.01371860490695087,
+   "freshMeanAbsP": 0.013186994705846517,
+   "cutoffDevOofQuantile": 1,
+   "cutoffTestQuantile": 1,
+   "cutoffFreshQuantile": 1,
+   "topFeatureShifts": [
+    {
+     "feature": "m1Vol",
+     "sdUnits": -0.304
+    },
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.239
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.219
+    }
+   ],
+   "nOofPreds": 19914
+  },
+  {
+   "symbol": "USDCHF",
+   "horizonMinutes": 30,
+   "thresholdFrozen": 0.15,
+   "devOofTradeRate": 0.00020086371397007131,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.020552894954999606,
+   "valMeanAbsP": 0.017224467440311378,
+   "testMeanAbsP": 0.016175414869850514,
+   "freshMeanAbsP": 0.015480324820666804,
+   "cutoffDevOofQuantile": 0.00020086371397007131,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m1Vol",
+     "sdUnits": -0.304
+    },
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.239
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.219
+    }
+   ],
+   "nOofPreds": 19914
+  },
+  {
+   "symbol": "USDCHF",
+   "horizonMinutes": 60,
+   "thresholdFrozen": 0,
+   "devOofTradeRate": 0.9557095510695993,
+   "valTradeRate": 0.9901960784313726,
+   "testTradeRate": 0.9914067472947168,
+   "freshTradeRate": 0.9916666666666667,
+   "devOofMeanAbsP": 0.02226095498858871,
+   "valMeanAbsP": 0.017564058641960402,
+   "testMeanAbsP": 0.014952879841418446,
+   "freshMeanAbsP": 0.015876902742587164,
+   "cutoffDevOofQuantile": 1,
+   "cutoffTestQuantile": 1,
+   "cutoffFreshQuantile": 1,
+   "topFeatureShifts": [
+    {
+     "feature": "m1Vol",
+     "sdUnits": -0.304
+    },
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.239
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.219
+    }
+   ],
+   "nOofPreds": 19914
+  },
+  {
+   "symbol": "USDCHF",
+   "horizonMinutes": 120,
+   "thresholdFrozen": 0.15,
+   "devOofTradeRate": 0.0028120919955809984,
+   "valTradeRate": 0,
+   "testTradeRate": 0,
+   "freshTradeRate": 0,
+   "devOofMeanAbsP": 0.022793857470500792,
+   "valMeanAbsP": 0.015606587526136698,
+   "testMeanAbsP": 0.012751522279989548,
+   "freshMeanAbsP": 0.01611685045779484,
+   "cutoffDevOofQuantile": 0.0031133875665361054,
+   "cutoffTestQuantile": 0,
+   "cutoffFreshQuantile": 0,
+   "topFeatureShifts": [
+    {
+     "feature": "m1Vol",
+     "sdUnits": -0.304
+    },
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.239
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.219
+    }
+   ],
+   "nOofPreds": 19914
+  },
+  {
+   "symbol": "USDCHF",
+   "horizonMinutes": 240,
+   "thresholdFrozen": 0.05,
+   "devOofTradeRate": 0.05523752134176961,
+   "valTradeRate": 0.003436426116838488,
+   "testTradeRate": 0.0022257551669316376,
+   "freshTradeRate": 0.004166666666666667,
+   "devOofMeanAbsP": 0.018057638234117924,
+   "valMeanAbsP": 0.011655740530866075,
+   "testMeanAbsP": 0.009126566743607277,
+   "freshMeanAbsP": 0.012917907274673896,
+   "cutoffDevOofQuantile": 0.061313648689364265,
+   "cutoffTestQuantile": 0.002861685214626391,
+   "cutoffFreshQuantile": 0.004166666666666667,
+   "topFeatureShifts": [
+    {
+     "feature": "m1Vol",
+     "sdUnits": -0.304
+    },
+    {
+     "feature": "m5Vol",
+     "sdUnits": -0.239
+    },
+    {
+     "feature": "m15Vol",
+     "sdUnits": -0.219
+    }
+   ],
+   "nOofPreds": 19914
+  }
+ ],
+ "aggregates": {
+  "cells": 30,
+  "meanDevOofTradeRate": 0.3025317028299373,
+  "meanTestTradeRate": 0.29766191626093025,
+  "meanFreshTradeRate": 0.30013888888888896,
+  "zeroTradeTestCells": 18,
+  "zeroTradeFreshCells": 18,
+  "meanOofMeanAbsP": 0.020846702700106808,
+  "meanTestMeanAbsP": 0.015069181378380703,
+  "meanContractionRatioTestVsOof": 0.734130589876713,
+  "meanFreshMeanAbsP": 0.016579230310222764
+ },
+ "note": "thresholds recomputed with campaign mechanics and cross-checked equal to committed checkpoints"
+}
