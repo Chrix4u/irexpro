@@ -610,6 +610,47 @@ test.describe("AI Trader novice workflow", () => {
     assertNoExternalRequests(page);
   });
 
+  test("keeps numbered readiness gauge and live text layout stable", async ({ page }) => {
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      await gotoAiTrader(page, { active: true });
+      const meter = page.getByRole("meter", { name: "Current model entry score, not trade formation progress" });
+      await expect(meter).toBeVisible();
+      await expect(meter.locator("[data-gauge-tick]")).toHaveCount(6);
+      for (const tick of [0, 20, 40, 60, 80, 100]) {
+        await expect(meter.locator(`[data-gauge-tick="${tick}"] text`)).toHaveText(String(tick));
+      }
+      const sizes = await page.evaluate(() => {
+        const panel = document.querySelector<HTMLElement>(".ai-readiness")!;
+        const copy = panel.querySelector<HTMLElement>(".ai-readiness__copy")!;
+        const evidence = panel.querySelector<HTMLElement>(".ai-readiness__entry-evidence")!;
+        const scan = panel.querySelector<HTMLElement>(".ai-readiness__scan-copy")!;
+        const notices = document.querySelector<HTMLElement>(".ai-live-notices")!;
+        const controls = document.querySelector<HTMLElement>(".ai-control-deck")!;
+        const targets = [copy, evidence, scan, notices];
+        const original = targets.map((el) => el.innerHTML);
+        const measure = () => ({
+          panelHeight: panel.getBoundingClientRect().height,
+          controlsTop: controls.getBoundingClientRect().top,
+          heights: targets.map((el) => el.getBoundingClientRect().height),
+        });
+        targets.forEach((el) => { el.textContent = "Short"; });
+        const short = measure();
+        targets.forEach((el) => { el.textContent = "Long diagnostic message with complete details. ".repeat(80); });
+        const long = measure();
+        const scrollable = targets.every((el) => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === "auto");
+        targets.forEach((el, i) => { el.innerHTML = original[i]; });
+        return { short, long, scrollable };
+      });
+      expect(sizes.long.panelHeight).toBeCloseTo(sizes.short.panelHeight, 0);
+      expect(sizes.long.controlsTop).toBeCloseTo(sizes.short.controlsTop, 0);
+      expect(sizes.long.heights).toEqual(sizes.short.heights);
+      expect(sizes.scrollable).toBe(true);
+      await assertNoHorizontalOverflow(page);
+      await page.unrouteAll({ behavior: "wait" });
+    }
+  });
+
   test("history cards keep settlement warnings full-width and details responsive", async ({ page }) => {
     await gotoAiTrader(page, { incompleteSettlement: true });
 
