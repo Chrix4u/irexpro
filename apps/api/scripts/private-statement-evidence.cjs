@@ -11,9 +11,25 @@ function readPrivateEvidence(file) {
   const canonical = fs.realpathSync(file);
   const repo = fs.realpathSync(path.resolve(__dirname, '../../..'));
   if (canonical === repo || canonical.startsWith(repo + path.sep)) throw Error('PRIVATE_EVIDENCE_OUTSIDE_CHECKOUT_REQUIRED');
-  const stat = fs.statSync(canonical);
-  if (!stat.isFile() || stat.size === 0 || stat.size > 32 * 1024 * 1024) throw Error('INVALID_EVIDENCE_FILE');
-  const contents = fs.readFileSync(canonical, 'utf8');
+  // TOCTOU-safe validation and read: open once, stat and read through the
+  // SAME file descriptor so the file cannot change between the size/type
+  // check and the read (CodeQL js/overwritten-file-read).
+  const fd = fs.openSync(canonical, 'r');
+  let contents;
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size === 0 || stat.size > 32 * 1024 * 1024) throw Error('INVALID_EVIDENCE_FILE');
+    const buffer = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < stat.size) {
+      const bytes = fs.readSync(fd, buffer, offset, stat.size - offset, offset);
+      if (bytes <= 0) break;
+      offset += bytes;
+    }
+    contents = buffer.toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
   const normalized = contents.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   for (const candidate of [contents, normalized, normalized.trimEnd() + '\n', normalized.trimEnd()]) {
     if (SYNTHETIC_DIGESTS.has(crypto.createHash('sha256').update(candidate).digest('hex'))) throw Error('KNOWN_SYNTHETIC_FIXTURE_NOT_BROKER_EVIDENCE');
