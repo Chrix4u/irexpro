@@ -392,9 +392,9 @@ def cross_currency_features(h1_close_by_pair: dict, pair: str,
     bar_ct = idx.to_numpy()
     j = np.searchsorted(bar_ct, dec_times, side="right") - 1
     j = np.clip(j, 0, len(bar_ct) - 1)
-    for q in others:
+    for i, q in enumerate(sorted(others)):
         corr = rets[pair].rolling(72, min_periods=48).corr(rets[q])
-        out[f"corr72_{q}"] = corr.to_numpy()[j]
+        out[f"corr72_{i+1}"] = corr.to_numpy()[j]
     out["usdStr24"] = usd_idx.rolling(24).sum().to_numpy()[j]
     out["usdStr6"] = usd_idx.rolling(6).sum().to_numpy()[j]
     cur = other_cur[pair]
@@ -402,7 +402,7 @@ def cross_currency_features(h1_close_by_pair: dict, pair: str,
                           for k, v in cur_strength.items()})
     cur24["USD"] = usd_idx.rolling(24).sum()
     ranks = cur24.rank(axis=1, ascending=False)
-    out[f"curRank_{cur}"] = ranks[cur].to_numpy()[j]
+    out["curRank"] = ranks[cur].to_numpy()[j]
     out["usdRank"] = ranks["USD"].to_numpy()[j]
     out["curSpread"] = cur24[cur].to_numpy()[j] - cur24["USD"].to_numpy()[j]
     # EURUSD lead-lag (past returns of EURUSD — causal for every pair)
