@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - 'apps/api/scripts/research/v2_sig_*.py'
+      - 'apps/api/scripts/research/v2_tm_*.py'
       - '.github/workflows/v2-sig-research-ci.yml'
 
 jobs:
@@ -27,17 +28,21 @@ jobs:
           python3 -m py_compile apps/api/scripts/research/v2_sig_stage_a2.py
           python3 -m py_compile apps/api/scripts/research/v2_sig_stage_a3.py
           python3 -m py_compile apps/api/scripts/research/v2_sig_stage_bc.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm_engine.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm_run.py
       - name: Unit tests (SIG core invariants)
         run: python3 apps/api/scripts/research/v2_sig_tests.py
+      - name: Unit tests (TM engine simulator)
+        run: python3 apps/api/scripts/research/v2_tm_tests.py
       - name: Research-only invariant
         run: |
           python3 - <<'PY'
           import pathlib
           root = pathlib.Path('apps/api/scripts/research')
           banned = ('services/ai-engine', 'services/execution')
-          for f in root.glob('v2_sig_*.py'):
+          for f in list(root.glob('v2_sig_*.py')) + list(root.glob('v2_tm_*.py')):
               text = f.read_text()
               for b in banned:
                   assert b not in text, f'{f.name} references {b}'
-          print('SIG modules are research-only: no production references')
+          print('SIG/TM modules are research-only: no production references')
           PY

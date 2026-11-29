@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""
+V2 TM — the research-only AI Trade Management Engine (SIG-B2).
+
+Implements the frozen pre-registration
+docs/research/AI_ENGINE_V2_TM_PREREGISTRATION_20261130.md:
+
+  - identical entries for every policy (hourly grid, continuation
+    direction, next-M1-open entry, 1xATR24h risk unit);
+  - six pre-registered policies (P0 naive .. P5 cost-aware);
+  - M1-path simulation with first-passage barriers, close-based
+    trailing protection, duration time-exits, Pepperstone Razor RT
+    costs + 2.5% p.a. financing per 22:00 UTC line crossed;
+  - vectorised per-trade walk (numpy first-passage + cummax trailing);
+  - portfolio accounting (1% risk per trade, 1 concurrent position per
+    pair) for max drawdown and profit factor.
+
+Research-only. Never order authority. No production imports.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+import v2_sig_core as core
+
+TRAIL_ACTIVATE_FRAC = 0.5   # activate once favourable >= 0.5 x TP dist
+TRAIL_DIST_FRAC = 0.5       # trail 0.5 x clipped MAE behind best price
+DURATION_MULT = 1.25        # time exit at 1.25 x predicted duration
+TP_CAPTURE_FRAC = 0.8       # target at 80% of predicted MFE
+COST_FILTER_MULT = 3.0      # skip if predicted pips < 3 x RT cost pips
+
+
+def clip01atr(x: float, lo: float, hi: float) -> float:
+    return float(min(hi, max(lo, float(x))))
+
+
+def policy_params(policy: str, mag, mfe, mae, dur_s, rt_cost_pips,
+                  entry_price, pip):
+    """Frozen per-trade parameters. mag in log-return units; mfe/mae in
+    ATR units; dur_s in seconds; rt_cost_pips for the pair."""
+    sl_atr = 1.0
+    tp_atr = 1.0
+    if policy in ("P1", "P2", "P3", "P4", "P5"):
+        sl_atr = clip01atr(mae, 0.5, 2.0)
+        tp_atr = clip01atr(TP_CAPTURE_FRAC * mfe, 0.5, 3.0)
+    max_hold_s = 240 * 60
+    if policy in ("P2", "P4", "P5"):
+        max_hold_s = min(240 * 60, DURATION_MULT * dur_s)
+    trailing = policy in ("P3", "P4", "P5")
+    take = True
+    if policy == "P5":
+        pred_pips = abs(mag) * entry_price / pip
+        take = pred_pips >= COST_FILTER_MULT * rt_cost_pips
+    return {"sl_atr": sl_atr, "tp_atr": tp_atr, "max_hold_s": max_hold_s,
+            "trailing": trailing, "take": take}
+
+
+def simulate_trade(m1, i0, i1, direction_long, atr, params, cost_fn,
+                   dec_time):
+    """Walk one trade on the M1 path.
+
+    i0 = entry bar index (trade opens at its open); the decision bar is
+    i0-1. i1 = last bar of the horizon window (inclusive). Time exits
+    are referenced to the DECISION time (campaign parity: the horizon
+    ends at dec_time + hold). Returns a dict with exit reason/time/
+    price, net pips/ATR, MFE-to-exit and stop distance in ATR.
+    """
+    o = m1["o"].to_numpy(); h = m1["h"].to_numpy()
+    l = m1["l"].to_numpy(); c = m1["c"].to_numpy()
+    ct = m1["ct"].to_numpy()
+    if i1 is None or i1 <= i0 or not (atr > 0):
+        return None
+    s = 1.0 if direction_long else -1.0
+    entry = float(o[i0])
+    entry_t = int(ct[i0])
+    # favourable excursion runs through the HIGH for longs and the LOW
+    # for shorts; adverse through the opposite side.
+    if direction_long:
+        fav = h[i0:i1 + 1].astype("float64") - entry
+        adv = entry - l[i0:i1 + 1].astype("float64")
+    else:
+        fav = entry - l[i0:i1 + 1].astype("float64")
+        adv = h[i0:i1 + 1].astype("float64") - entry
+    cc = s * (c[i0:i1 + 1].astype("float64") - entry)
+    t = ct[i0:i1 + 1]
+    n = len(t)
+
+    sl_d = params["sl_atr"] * atr
+    tp_d = params["tp_atr"] * atr
+    # time exit: last bar whose close time <= dec_time + max_hold
+    t_exit_limit = int(dec_time) + params["max_hold_s"]
+    k_time = int(np.searchsorted(t, t_exit_limit, side="right")) - 1
+    k_time = max(0, min(n - 1, k_time))
+
+    tp_mask = fav >= tp_d
+    sl_mask = adv >= sl_d
+    k_tp = int(np.argmax(tp_mask)) if tp_mask.any() else n
+    k_sl = int(np.argmax(sl_mask)) if sl_mask.any() else n
+
+    k_tr, tr_level = n, None
+    if params["trailing"]:
+        best_prev = np.maximum.accumulate(np.concatenate([[0.0], fav]))[:-1]
+        act = TRAIL_ACTIVATE_FRAC * tp_d
+        active = best_prev >= act
+        hit = active & (cc <= best_prev - TRAIL_DIST_FRAC * sl_d)
+        if hit.any():
+            k_tr = int(np.argmax(hit))
+            tr_level = float(best_prev[k_tr] - TRAIL_DIST_FRAC * sl_d)
+
+    # events strictly within the time-exit bar; same-bar ties resolved
+    # conservatively: SL (0) > trailing (1) > TP (2); time exit wins
+    # against any event after k_time
+    events = []
+    if k_sl <= k_time:
+        events.append((k_sl, 0, "sl", -sl_d))
+    if k_tr <= k_time:
+        events.append((k_tr, 1, "trail", tr_level))
+    if k_tp <= k_time:
+        events.append((k_tp, 2, "tp", tp_d))
+    if events:
+        events.sort(key=lambda e: (e[0], e[1]))
+        k, reason, exit_off = events[0][0], events[0][2], float(events[0][3])
+        exit_t = int(t[k])
+    else:
+        k, reason = k_time, "time"
+        exit_t = int(t[k])
+        exit_off = float(cc[k])
+
+    costs = cost_fn(entry, entry_t, exit_t)
+    pip = costs["pip"]
+    atr_pips = atr / pip
+    net_pips = exit_off / pip - costs["roundTripPips"] \
+        - costs["financingPips"]
+    net_atr = net_pips / atr_pips if atr_pips > 0 else float("nan")
+    mfe_exit = float(np.max(fav[:k + 1])) / atr
+    return {
+        "entry_time": entry_t, "exit_time": exit_t, "reason": reason,
+        "bars_held": int(k + 1),
+        "gross_atr": float(exit_off / atr), "net_atr": float(net_atr),
+        "net_pips": float(net_pips),
+        "cost_pips": float(costs["roundTripPips"] + costs["financingPips"]),
+        "mfe_exit_atr": mfe_exit, "stop_atr": params["sl_atr"],
+        "hold_s": int(exit_t - entry_t),
+    }
+
+
+def portfolio(trades, risk_frac=0.01, start_equity=1.0):
+    """Sequential 1-concurrent-position-per-pair portfolio accounting.
+    trades: list of dicts with pair, entry_time, exit_time, net_atr,
+    stop_atr. Position size normalises the policy's own stop to
+    risk_frac of equity: pnl = net_atr / stop_atr * risk_frac."""
+    eq = start_equity
+    peak = eq
+    max_dd = 0.0
+    busy_until = {}
+    wins, losses = [], []
+    curve = []
+    for tr in sorted(trades, key=lambda x: x["entry_time"]):
+        p = tr["pair"]
+        if tr["entry_time"] < busy_until.get(p, 0):
+            continue  # skipped: identical rule for every policy
+        pnl = tr["net_atr"] / tr["stop_atr"] * risk_frac
+        eq *= (1.0 + pnl)
+        peak = max(peak, eq)
+        max_dd = max(max_dd, (peak - eq) / peak)
+        (wins if pnl > 0 else losses).append(abs(pnl))
+        busy_until[p] = tr["exit_time"]
+        curve.append(eq)
+    pf = (sum(wins) / sum(losses)) if losses and sum(losses) > 0 else \
+        (float("inf") if wins else 0.0)
+    return {"final_equity": eq, "max_drawdown": max_dd, "profit_factor": pf,
+            "taken": len(wins) + len(losses), "wins": len(wins),
+            "losses": len(losses)}
+
+
+def block_boot_mean(x, n_boot=9999, seed=core.SIG_SEED):
+    """Moving-block bootstrap of the mean (dependence-aware)."""
+    v = np.asarray(x, dtype="float64")
+    v = v[np.isfinite(v)]
+    return core.moving_block_bootstrap(v, n_boot=n_boot, seed=seed)
+
+
+def paired_boot_diff(x, y, n_boot=9999, seed=core.SIG_SEED):
+    """Paired moving-block bootstrap of mean(x) - mean(y) on aligned
+    trades (same rows; x/y same length)."""
+    x = np.asarray(x, dtype="float64")
+    y = np.asarray(y, dtype="float64")
+    ok = np.isfinite(x) & np.isfinite(y)
+    x, y = x[ok], y[ok]
+    n = len(x)
+    if n < 8:
+        return {"n": n, "diff": float("nan"), "low": None, "high": None,
+                "p": None}
+    blk = core.choose_block_length(n, core.lag1_autocorr(x - y))
+    rng = np.random.default_rng(seed)
+    nblocks = int(math.ceil(n / blk))
+    stats = np.empty(n_boot)
+    for i in range(n_boot):
+        starts = rng.integers(0, n - blk + 1, size=nblocks)
+        idx = (starts[:, None] + np.arange(blk)[None, :]).ravel()[:n]
+        stats[i] = x[idx].mean() - y[idx].mean()
+    lo, hi = np.quantile(stats, [0.025, 0.975])
+    tail_low = (float(np.count_nonzero(stats <= 0)) + 1) / (n_boot + 1)
+    tail_high = (float(np.count_nonzero(stats >= 0)) + 1) / (n_boot + 1)
+    return {"n": n, "diff": float(x.mean() - y.mean()),
+            "low": float(lo), "high": float(hi),
+            "p": float(min(1.0, 2 * min(tail_low, tail_high))),
+            "blockLength": blk, "nBoot": n_boot}
