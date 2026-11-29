@@ -14,7 +14,10 @@
  *  1. movingBlockBootstrap() / mbbMeanCi() — moving-block bootstrap
  *     CIs for the mean of a serially dependent series (Politis &
  *     Romano-style block resampling; deterministic seeded PRNG so two
- *     runs over the same data produce identical intervals).
+ *     runs over the same data produce identical intervals). Default
+ *     resolution is 9,999 replicates per directive 2026-11-29 (bootstrap
+ *     resolution raised to at least 9,999); callers may raise it, never
+ *     lower it below the module floor.
  *  2. chooseBlockLength() — n^(1/3) block-length guidance with a
  *     serial-correlation-aware floor.
  *  3. holmAdjust() — Holm-Bonferroni step-down family-wise error
@@ -37,6 +40,8 @@ const HX_STAT_REFUSALS = Object.freeze([
   'HX_STAT_BOOT_INVALID',
   'HX_STAT_PVALUES_INVALID',
 ]);
+
+const HX_STAT_MIN_NBOOT = 9999;
 
 /** Deterministic PRNG (mulberry32). */
 function mulberry32(seed) {
@@ -92,7 +97,7 @@ function chooseBlockLength(n, { observedLag1 = 0 } = {}) {
  * Moving-block bootstrap of the mean.
  * Returns { point, ci, low, high, blockLength, nBoot, alpha, method }.
  */
-function mbbMeanCi(values, { nBoot = 2000, alpha = 0.05, blockLength = null, seed = 20261129 } = {}) {
+function mbbMeanCi(values, { nBoot = HX_STAT_MIN_NBOOT, alpha = 0.05, blockLength = null, seed = 20261129 } = {}) {
   requireFiniteSeries(values, 'series');
   if (!Number.isInteger(nBoot) || nBoot < 200) {
     throw new Error(`HX_STAT_BOOT_INVALID:nBoot ${nBoot}`);
@@ -156,7 +161,7 @@ function mbbMeanCi(values, { nBoot = 2000, alpha = 0.05, blockLength = null, see
 }
 
 /** Generic moving-block bootstrap over a custom statistic. */
-function movingBlockBootstrap(values, statistic, { nBoot = 2000, blockLength = null, seed = 20261129 } = {}) {
+function movingBlockBootstrap(values, statistic, { nBoot = HX_STAT_MIN_NBOOT, blockLength = null, seed = 20261129 } = {}) {
   if (typeof statistic !== 'function') {
     throw new Error(`HX_STAT_BOOT_INVALID:statistic`);
   }
@@ -240,6 +245,7 @@ function bhAdjust(pValues) {
 
 module.exports = {
   HX_STAT_REFUSALS,
+  HX_STAT_MIN_NBOOT,
   mulberry32,
   lag1Autocorrelation,
   chooseBlockLength,

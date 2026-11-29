@@ -6,6 +6,7 @@ const assert = require('node:assert');
 
 const {
   HX_STAT_REFUSALS,
+  HX_STAT_MIN_NBOOT,
   chooseBlockLength,
   lag1Autocorrelation,
   mbbMeanCi,
@@ -19,6 +20,19 @@ function iidSeries(n, { seed = 7 } = {}) {
   const rnd = mulberry32(seed);
   return Array.from({ length: n }, () => rnd() - 0.5);
 }
+
+test('mbbMeanCi default bootstrap resolution is at least 9,999 replicates', () => {
+  // Directive 2026-11-29: dependence-aware intervals must be reported at
+  // >= 9,999 bootstrap replicates. The DEFAULT must satisfy it without any
+  // caller argument, and the exported floor must match.
+  assert.ok(HX_STAT_MIN_NBOOT >= 9999, `floor ${HX_STAT_MIN_NBOOT} < 9999`);
+  const x = iidSeries(500);
+  const ci = mbbMeanCi(x);
+  assert.strictEqual(ci.nBoot, HX_STAT_MIN_NBOOT);
+  assert.ok(ci.nBoot >= 9999, `default nBoot ${ci.nBoot} < 9999`);
+  const custom = movingBlockBootstrap(x, (s) => s[0]);
+  assert.strictEqual(custom.length, HX_STAT_MIN_NBOOT);
+});
 
 test('mbbMeanCi is deterministic across identical runs', () => {
   const x = iidSeries(500);

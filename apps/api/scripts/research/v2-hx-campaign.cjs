@@ -23,7 +23,8 @@
  *    outcomes are EXCLUDED from trades in the main evaluation and
  *    reported separately with a financed-inclusive sensitivity arm;
  *  - dependence-aware statistics (HX-7): moving-block bootstrap CIs
- *    (v2-hx-statistics) on every mean-R; Holm-Bonferroni family-wise
+ *    (v2-hx-statistics, 9,999-replicate resolution per the 2026-11-29
+ *    directive) on every mean-R; Holm-Bonferroni family-wise
  *    control over the pre-registered primary family (logistic-L2 test
  *    cells); Benjamini-Hochberg over the full exploratory table.
  *
@@ -46,6 +47,7 @@ const {
 } = require('./v2-pi-models.cjs');
 const { fastAuc } = require('./v2-pi-campaign.cjs');
 const {
+  HX_STAT_MIN_NBOOT,
   mbbMeanCi,
   holmAdjust,
   bhAdjust,
@@ -212,7 +214,7 @@ function tradesFromPreds(preds, { threshold, sigma, costRet, includeClosure = fa
   return trades;
 }
 
-function tradeStats(trades, { nBoot = 2000, seed = 20261129 } = {}) {
+function tradeStats(trades, { nBoot = HX_STAT_MIN_NBOOT, seed = 20261129 } = {}) {
   if (trades.length === 0) {
     return Object.freeze({
       nTrades: 0, meanR: null, ci95: null, hitRate: null,
@@ -494,6 +496,7 @@ function assembleHxCampaign(perSymbolCells, { primaryModelId = 'logistic-l2' } =
 module.exports = {
   HX_CAMPAIGN_REFUSALS,
   HX_MODEL_IDS,
+  HX_STAT_MIN_NBOOT,
   HX_VOL_EXTRA_KEYS,
   HX_VOL_FEATURE_KEYS,
   volExtras,

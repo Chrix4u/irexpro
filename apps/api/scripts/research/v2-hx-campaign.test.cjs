@@ -7,6 +7,7 @@ const assert = require('node:assert');
 
 const {
   HX_MODEL_IDS,
+  HX_STAT_MIN_NBOOT,
   createExtendedLogisticL2,
   createHxModel,
   evaluateHxCell,
@@ -94,6 +95,13 @@ test('tradeStats reports MBB CI, hit rate and dependence', () => {
   assert.ok(stats.blockLength >= 2);
   assert.deepStrictEqual(tradeStats([]).nTrades, 0);
   assert.strictEqual(tradeStats([]).meanR, null);
+});
+
+test('tradeStats default bootstrap resolution is at least 9,999 replicates', () => {
+  const series = Array.from({ length: 200 }, (_, i) => (i % 3 ? 0.4 : -0.8));
+  const stats = tradeStats(series); // no explicit nBoot: must default >= 9999
+  assert.ok(HX_STAT_MIN_NBOOT >= 9999, `floor ${HX_STAT_MIN_NBOOT} < 9999`);
+  assert.ok(stats.ci95[0] <= stats.meanR && stats.meanR <= stats.ci95[1]);
 });
 
 test('walkForwardOof purges train rows whose labels cross the boundary', () => {
