@@ -25,6 +25,11 @@ switches). Anchor every segment independently:
       for that date's DST season), falling back to
   (b) the segment's last Friday bar against the true NY close
       (validated 19:00-23:30 UTC window, offset in {0, 1}).
+When event votes are CONTRADICTORY (a :30 UTC spike can be an unrelated
+market move on a day with NO scheduled 08:30 ET release), the segment's
+Friday-close anchor is the tiebreaker (disclosed as
+``event+close-tiebreak`` with the dissenting vote count); if no close
+anchor exists either, the segment fails closed.
 The FIRST segment MUST be anchored; later segments may inherit the
 previous segment's offset only when both anchors are unavailable.
 Anything else fails closed (``LabelClockUnanchorableError``) — the
@@ -72,6 +77,7 @@ class SegmentAnchor:
     source: str | None
     offset_hours: int | None
     votes: int
+    dissent: int = 0
 
 
 @dataclass
@@ -181,14 +187,30 @@ def anchor_segment(
     a: int,
     b: int,
 ) -> SegmentAnchor:
-    """Anchor one segment: event votes (unanimous), else Friday close."""
+    """Anchor one segment: unanimous event votes, else Friday close.
+
+    Contradictory event votes (a :30 UTC spike can be an unrelated market
+    move — e.g. a large-range minute on a day with NO scheduled 08:30 ET
+    release) are resolved by the segment's Friday-close anchor, with the
+    dissenting vote count disclosed. If neither anchor resolves the
+    segment it fails closed via :class:`LabelClockAmbiguousError`.
+    """
     votes = _event_votes(timestamps, highs, lows, pip, a, b)
     if votes:
-        if len(set(votes)) != 1:
+        if len(set(votes)) == 1:
+            return SegmentAnchor(source="event", offset_hours=votes[0], votes=len(votes))
+        close_offset = _close_offset(timestamps, a, b)
+        if close_offset is None:
             raise LabelClockAmbiguousError(
-                f"contradictory event votes in segment [{a}, {b}): {votes}"
+                f"contradictory event votes in segment [{a}, {b}) with no "
+                f"resolving Friday-close anchor: {votes}"
             )
-        return SegmentAnchor(source="event", offset_hours=votes[0], votes=len(votes))
+        return SegmentAnchor(
+            source="event+close-tiebreak",
+            offset_hours=close_offset,
+            votes=len(votes),
+            dissent=len(votes) - votes.count(close_offset),
+        )
     close_offset = _close_offset(timestamps, a, b)
     if close_offset is not None:
         return SegmentAnchor(source="close", offset_hours=close_offset, votes=1)
@@ -227,6 +249,7 @@ def detect_label_clock_offsets(
                 "anchor": anchor.source,
                 "offset_hours": offset,
                 "votes": anchor.votes,
+                "dissent": anchor.dissent,
                 "inherited": inherited,
             }
         )

@@ -113,6 +113,53 @@ def test_event_anchor_ambiguous_votes_fail_closed() -> None:
         detect_label_clock_offsets(ts, highs, lows, PIP)
 
 
+def test_event_anchor_contradictory_votes_resolved_by_friday_close_tiebreak() -> None:
+    # Friday 2026-07-03 (EDT season): a correct 12:30 UTC release spike and
+    # an unrelated 13:30 UTC large-range minute (no scheduled 08:30 ET
+    # release that day) vote contradictorily. The segment's last Friday bar
+    # at the true 21:00 UTC NY close resolves the tiebreak at offset 0 with
+    # the dissenting vote disclosed (EURUSD 2025-01 case: three documented
+    # 08:30 ET release days at 13:30 UTC vs one 14:30 UTC non-release move
+    # in EST season).
+    start = datetime(2026, 7, 3, 12, 0, tzinfo=UTC)
+    ts = bars(start, 541)  # 12:00 .. 21:00 (last bar = true NY close)
+    highs = [1.0] * len(ts)
+    lows = [1.0] * len(ts)
+    correct_spike = ts.index(start + timedelta(minutes=30))  # 12:30, vote 0
+    unrelated_move = ts.index(start + timedelta(minutes=90))  # 13:30, vote 1
+    for i in (correct_spike, unrelated_move):
+        highs[i] = 1.0012
+        lows[i] = 1.0000
+    decisions = detect_label_clock_offsets(ts, highs, lows, PIP)
+    assert decisions[0]["anchor"] == "event+close-tiebreak"
+    assert decisions[0]["offset_hours"] == 0
+    assert decisions[0]["votes"] == 2
+    assert decisions[0]["dissent"] == 1
+    assert decisions[0]["inherited"] is False
+
+
+def test_close_tiebreak_resolves_a_late_segment_despite_a_correct_vote() -> None:
+    # The Friday close is the tiebreaker, not the event majority: a
+    # genuinely-late (EDT-labeled) Friday segment whose last bar closes
+    # 22:00 UTC (true NY close 21:00, EDT season) resolves at offset 1 even
+    # though the event votes split 1-vs-1 (one unrelated 12:30 UTC move and
+    # the late-stamped 13:30 UTC release).
+    start = datetime(2026, 7, 3, 12, 0, tzinfo=UTC)
+    ts = bars(start, 601)  # 12:00 .. 22:00 (late vintage: close one hour late)
+    highs = [1.0] * len(ts)
+    lows = [1.0] * len(ts)
+    unrelated_move = ts.index(start + timedelta(minutes=30))  # 12:30, vote 0
+    late_release = ts.index(start + timedelta(minutes=90))  # 13:30, vote 1
+    for i in (unrelated_move, late_release):
+        highs[i] = 1.0012
+        lows[i] = 1.0000
+    decisions = detect_label_clock_offsets(ts, highs, lows, PIP)
+    assert decisions[0]["anchor"] == "event+close-tiebreak"
+    assert decisions[0]["offset_hours"] == 1  # close anchor: 22:00 vs 21:00
+    assert decisions[0]["votes"] == 2
+    assert decisions[0]["dissent"] == 1  # the vote-0 spike dissented
+
+
 def test_close_anchor_uses_last_friday_bar() -> None:
     # Segment ending Friday 2026-07-03 (EDT season). True close 21:00 UTC;
     # a late vintage ends 22:00 -> offset +1.
