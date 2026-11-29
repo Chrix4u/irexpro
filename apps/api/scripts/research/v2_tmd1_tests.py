@@ -101,7 +101,7 @@ rows = [{
 }]
 sim = d1.simulate_all(rows, {"EURUSD": m1})
 check("floor binds on exactly the dead-regime row",
-      sim["P6"]["floor_bind"] == 1 and sim["P6"]["floor_bind_frac"] == 0.5)
+      sim["P6"]["floor_bind"] == 1 and sim["P6"]["n_rows"] == 2)
 check("P6 takes every row (no entry filter)",
       len(sim["P6"]["trades"]) == 2)
 check("P5 skips the dead-regime row",
@@ -110,13 +110,27 @@ check("all simulated trades carry net_R and atr_pips",
       all(np.isfinite(t["net_R"]) and t["atr_pips"] > 0
           for t in sim["P6"]["trades"]))
 
-# 6. stats_block shape
+# 6. stats_block shape + floor-bind fraction from per-trade flags
 blk = d1.stats_block(sim["P6"]["trades"])
 check("stats_block has the pre-registered keys",
       {"n", "mean_net_R", "mean_net_atr", "mbb_net_R", "win_rate",
        "avg_loss_R", "profit_factor_per_trade", "retention",
        "mean_cost_pips", "reasons", "portfolio", "median_cost_over_risk",
        "floor_bind_frac"} <= set(blk))
+check("floor_bind_frac counts binding trades", blk["floor_bind_frac"] == 0.5)
+
+# 7. checkpoint round-trip: trades survive the npz serialization exactly
+cols = d1.trades_to_npz(sim["P6"]["trades"])
+import numpy as _np
+rt = d1.npz_to_trades(cols, "EURUSD")
+check("npz round-trip preserves trade fields",
+      len(rt) == 2 and all(
+          a["reason"] == b["reason"]
+          and abs(a["net_R"] - b["net_R"]) < 1e-12
+          and abs(a["net_atr"] - b["net_atr"]) < 1e-12
+          and a["dec_time"] == b["dec_time"]
+          and a["floor_binds"] == b["floor_binds"]
+          for a, b in zip(sim["P6"]["trades"], rt)))
 
 print()
 if failures:
