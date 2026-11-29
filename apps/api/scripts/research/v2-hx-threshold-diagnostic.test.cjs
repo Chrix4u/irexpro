@@ -12,10 +12,10 @@ const {
 } = require('./v2-hx-threshold-diagnostic.cjs');
 
 test('meanAbsP measures distance from the base rate', () => {
-  assert.equal(meanAbsP([{ p: 0.5 }, { p: 0.6 }]), 0.05);
+  assert.ok(Math.abs(meanAbsP([{ p: 0.5 }, { p: 0.6 }]) - 0.05) < 1e-12);
   assert.equal(meanAbsP([{ p: 0.5 }]), 0);
   assert.equal(meanAbsP([]), null);
-  assert.equal(absP(0.42), 0.08);
+  assert.ok(Math.abs(absP(0.42) - 0.08) < 1e-12);
 });
 
 test('tradeRateAt counts non-closure rows beyond the cutoff', () => {
