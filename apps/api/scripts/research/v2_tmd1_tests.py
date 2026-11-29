@@ -132,6 +132,32 @@ check("npz round-trip preserves trade fields",
           and a["floor_binds"] == b["floor_binds"]
           for a, b in zip(sim["P6"]["trades"], rt)))
 
+# 8. Amendment #1 bar location: exact decision bar, i0 = jd+1, gap rule
+ct = np.arange(1, 601) * 60            # 600 minute bars
+i0, i1, why = d1.locate_bars(ct, 3600, 240 * 60)
+check("locate_bars finds entry after the decision bar",
+      i0 == 60 and why is None)        # bar closing at 3600 is index 59
+check("locate_bars horizon ends at last bar <= t+240m",
+      i1 == int(np.searchsorted(ct, 3600 + 14400, "right")) - 1)
+_, _, why_nb = d1.locate_bars(ct, 3601, 240 * 60)
+check("off-grid decision time excluded (no_decision_bar)",
+      why_nb == "no_decision_bar")
+# 8b. gap-rule scope honesty: a >100h hole inside a 4h horizon manifests
+# as horizon truncation (never misaligned bars); the rule fires only for
+# horizons long enough to span the hole (kept as a general invariant).
+ct_gap = ct.copy()
+ct_gap[100:] += 30 * 24 * 3600         # month-sized hole after bar 100
+i0g, i1g, why_g = d1.locate_bars(ct_gap, 3600, 240 * 60)
+check("4h horizon over a month hole truncates (no misalignment)",
+      why_g is None and i1g == 99 and i0g == 60)
+_, _, why_long = d1.locate_bars(ct_gap, 3600, 31 * 24 * 3600)
+check("long horizon over a month hole is excluded (coverage_gap)",
+      why_long == "coverage_gap")
+ct_wk = ct.copy()
+ct_wk[100:] += 48 * 3600               # weekend-sized gap
+i0w, i1w, why_wk = d1.locate_bars(ct_wk, 3600, 240 * 60)
+check("weekend-sized gap passes", why_wk is None)
+
 print()
 if failures:
     print(f"FAILED: {len(failures)} -> {failures}")

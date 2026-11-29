@@ -44,8 +44,10 @@ RUNS = "/home/z/my-project/repo/runs/v2-sig-campaign-20261129"
 OUT = f"{RUNS}/sig-tmd1-20261130.json"
 CACHE = "/home/z/my-project/data/tmd1-cache"
 COST_FLOOR_MULT = 3.0        # frozen from the TM campaign's P5 filter
+COVERAGE_GAP_MAX_S = 100 * 3600   # Amendment #1 safety invariant
 WINDOWS = dict(tmr.WINDOWS)  # test 2026-01..03 (reference), beyond (primary)
 PREREG = "docs/research/AI_ENGINE_V2_TMD1_PREREGISTRATION_20261130.md"
+AMENDMENT = "docs/research/AI_ENGINE_V2_TMD1_AMENDMENT1_20261130.md"
 REASON_CODES = {"sl": 0, "trail": 1, "tp": 2, "time": 3}
 REASON_NAMES = {v: k for k, v in REASON_CODES.items()}
 TRADE_FIELDS = ("dec_time", "entry_time", "exit_time", "reason", "bars_held",
@@ -68,32 +70,59 @@ def floored_params(mag, mfe, mae, dur_s, rt_pips, entry_price, pip, atr):
     }, float(floor)
 
 
+def locate_bars(ct, t: int, horizon_s: int,
+                gap_max_s: int = COVERAGE_GAP_MAX_S):
+    """Amendment #1 bar location for one decision at close time t.
+    Returns (i0, i1, None) or (None, None, reason). Pure — unit-tested:
+    the decision bar must close exactly at t; i0 = jd+1 (the original
+    dec_idx+1 construction wherever the bar exists); the horizon must
+    contain no inter-bar gap above gap_max_s (weekend-safe, month-loss
+    excluding)."""
+    jd = int(np.searchsorted(ct, t, side="right")) - 1
+    if jd < 0 or int(ct[jd]) != t:
+        return None, None, "no_decision_bar"
+    i1 = int(np.searchsorted(ct, t + horizon_s, side="right")) - 1
+    if i1 <= jd + 1:
+        return None, None, "no_path"
+    gaps = np.diff(ct[jd:i1 + 1])
+    if len(gaps) and float(gaps.max()) > gap_max_s:
+        return None, None, "coverage_gap"
+    return jd + 1, i1, None
+
+
 def build_rows_for_pair(models, pair: str):
-    """Per-pair version of tmr.eval_rows — identical field construction
-    (frozen eval dataset + untouched M1 corpus), chunked by pair."""
+    """Per-pair row construction under Amendment #1 (corpus-loss scoping):
+    bars are located by the frozen row's dec_time (the dataset's dec_idx
+    is misaligned after the lost months and is NOT used). Where the
+    decision bar exists on the sha256-verified intact view, i0 = jd+1 is
+    provably the original construction's dec_idx+1 (prefix alignment
+    verified in the amendment). Rows without a decision bar or with a
+    >100h coverage gap inside the horizon are excluded and counted."""
     d, names = tmr.load_npz(tmr.EVAL_DS, pair)
     X = np.column_stack([d[n] for n in names])
     pred = {k: models[k].predict(X) for k in models}
     m1 = core.load_pair_m1(tmr.EVAL_M1, pair)
     ct = m1["ct"].to_numpy()
     o = m1["o"].to_numpy()
-    dec_idx = d[f"L{tmr.HORIZON}_dec_idx"]
     dec_time = d[f"L{tmr.HORIZON}_dec_time"]
     dir_long = d[f"L{tmr.HORIZON}_dirLong"]
     atr = d["atr24h"]
     ret = d[f"L{tmr.HORIZON}_ret"]
     pip = core.SIG_PIP_SIZE[pair]
     rows = []
-    for j in range(len(dec_idx)):
-        di = int(dec_idx[j])
-        if di + 1 >= len(ct) or not np.isfinite(ret[j]):
+    excluded = {"no_decision_bar": 0, "coverage_gap": 0, "no_path": 0,
+                "no_atr": 0}
+    for j in range(len(dec_time)):
+        t = int(dec_time[j])
+        if not np.isfinite(ret[j]) or not np.isfinite(atr[j]) or atr[j] <= 0:
+            excluded["no_atr"] += 1
             continue
-        i1 = int(np.searchsorted(
-            ct, int(dec_time[j]) + tmr.HORIZON * 60, side="right")) - 1
-        if i1 <= di + 1 or not np.isfinite(atr[j]) or atr[j] <= 0:
+        i0, i1, reason = locate_bars(ct, t, tmr.HORIZON * 60)
+        if i0 is None:
+            excluded[reason] += 1
             continue
-        entry_price = float(o[di + 1])
-        entry_t = int(ct[di + 1])
+        entry_price = float(o[i0])
+        entry_t = int(ct[i0])
 
         def cost_fn(e, et, xt, _pair=pair):
             r = core.pepperstone_cost_pips(_pair, float(e),
@@ -103,8 +132,8 @@ def build_rows_for_pair(models, pair: str):
             return r
 
         rows.append({
-            "pair": pair, "dec_time": int(dec_time[j]),
-            "i0": di + 1, "i1": i1, "dir_long": bool(dir_long[j]),
+            "pair": pair, "dec_time": t,
+            "i0": i0, "i1": i1, "dir_long": bool(dir_long[j]),
             "atr": float(atr[j]), "entry_price": entry_price,
             "entry_t": entry_t,
             "mag": float(pred["mag"][j]), "mfe": float(pred["mfe"][j]),
@@ -114,8 +143,9 @@ def build_rows_for_pair(models, pair: str):
             "cost_fn": cost_fn, "atr_pips": float(atr[j]) / pip,
         })
     del m1
-    print(f"[rows {pair}] {len(rows)} evaluable decisions", flush=True)
-    return rows
+    print(f"[rows {pair}] {len(rows)} evaluable decisions "
+          f"(excluded: {excluded})", flush=True)
+    return rows, excluded
 
 
 def simulate_all(rows, m1_by_pair):
@@ -211,7 +241,7 @@ def phase_pair(pair: str):
         print(f"{pair} already checkpointed", flush=True)
         return
     models = joblib.load(f"{CACHE}/models.joblib")
-    rows = build_rows_for_pair(models, pair)
+    rows, excluded = build_rows_for_pair(models, pair)
     m1_by_pair = {pair: core.load_pair_m1(tmr.EVAL_M1, pair)}
     sim = simulate_all(rows, m1_by_pair)
     payload = {}
@@ -220,6 +250,7 @@ def phase_pair(pair: str):
         payload.update({f"{policy}_{k}": v for k, v in cols.items()})
         payload[f"{policy}_n_rows"] = np.array(s["n_rows"])
         payload[f"{policy}_floor_bind"] = np.array(s["floor_bind"])
+    payload["excluded"] = np.array(json.dumps(excluded))
     np.savez_compressed(out_path, **payload)
     print(f"checkpointed {pair}: {out_path} "
           f"({os.path.getsize(out_path)//1024} KB)", flush=True)
@@ -263,8 +294,10 @@ def stats_block(trades):
 
 def phase_aggregate(out_path: str):
     trades_by_policy = {p: [] for p in ("P0", "P4", "P5", "P6")}
+    coverage = {}
     for pair in tmr.PAIRS:
         npz = np.load(f"{CACHE}/pair_{pair}.npz")
+        coverage[pair] = json.loads(str(npz["excluded"]))
         for policy in trades_by_policy:
             sub = {k[len(policy) + 1:]: npz[k]
                    for k in npz.files if k.startswith(f"{policy}_")
@@ -274,8 +307,10 @@ def phase_aggregate(out_path: str):
     res = {
         "scenario": "SIG_TM_D1_COST_DOMINANCE_FLOOR",
         "preregistration": PREREG,
+        "amendment": AMENDMENT,
         "cost_floor_mult": COST_FLOOR_MULT,
         "seed": core.SIG_SEED,
+        "coverage_exclusions": coverage,
         "windows": {},
     }
     for wname, (lo, hi) in WINDOWS.items():
