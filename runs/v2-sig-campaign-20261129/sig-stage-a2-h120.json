@@ -1,0 +1,36 @@
+{
+ "scenario": "SIG_STAGE_A2",
+ "horizon": 120,
+ "devRows": 88950,
+ "seed": 20261129,
+ "H7": {
+  "logistic_auc": 0.4912293161210925,
+  "hgb_auc": 0.49758168827235066,
+  "nDecided": 39256
+ },
+ "H8": {
+  "mfe": {
+   "ridge_spearman": 0.2893728409542701,
+   "hgb_spearman": 0.33919037987253264,
+   "n": 88836
+  },
+  "mae": {
+   "ridge_spearman": 0.27400824527399736,
+   "hgb_spearman": 0.3211755147297396,
+   "n": 88836
+  }
+ },
+ "H9": {
+  "ridge_spearman": 0.30744825541229004,
+  "hgb_spearman": 0.3650712587114213,
+  "n": 39256
+ },
+ "H10": {
+  "ridge_spearman": 0.6679512966135994,
+  "hgb_spearman": 0.7552218668253841,
+  "signRule_trades": 88836,
+  "signRule_meanR": -1.4869655726368847,
+  "signRule_predPos_meanR": -0.07483195704983577,
+  "signRule_predPos_n": 3044
+ }
+}
