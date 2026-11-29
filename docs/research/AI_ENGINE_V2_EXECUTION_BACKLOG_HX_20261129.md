@@ -270,3 +270,10 @@ corpus-coverage finding + partition re-map) `a423cfc1`, results
 - [ ] **SIG-B5** If SIG-B1 completes the corpus: re-run the directional
   screens once on the completed five-year coverage (single-shot,
   pre-registered).
+
+## Operator decision — 2026-11-29: DEMO → LIVE only for broker qualification
+
+- Paper trading is not a mandatory stage in the product's qualification or promotion workflow. Offline/synthetic checks remain research and engineering evidence, not paper-trading prerequisites or broker qualification.
+- Preserve V1 Champion and continue review of SIG candidates. Restore the missing confirmation runner and reconcile corpus/holdout provenance before assessing volatility-conditioned management on a frozen V1-consistent entry rule. The current V2 verdict remains NOT_RECOMMENDED.
+- A candidate that passes independent research/engineering review may proceed to an isolated, authorized broker-connected DEMO comparison with immutable model/strategy/release identity and after-cost settlement evidence. LIVE is a separate explicit operator-authorized promotion from validated DEMO only, subject to existing risk, broker and release certification gates. Do not transfer authority from DEMO to LIVE automatically.
+- Market-open readiness is a priority; a deadline does not convert incomplete or negative evidence into positive validation. No execution authority or production changes are authorized by this research checkpoint.
