@@ -54,11 +54,16 @@ function argValue(name, fallback) {
 }
 
 function monthsOnDisk(dataDir, symbol) {
-  const re = new RegExp(`^${symbol}_(\\d{6})_M1\\.csv$`);
+  // Security: never build a RegExp from command-line input (CodeQL
+  // js/regexp-injection). Match by prefix/suffix and validate the month
+  // component with a constant pattern instead.
+  const prefix = `${symbol}_`;
+  const suffix = '_M1.csv';
   return fs.readdirSync(dataDir)
-    .map((f) => f.match(re))
-    .filter(Boolean)
-    .map((m) => m[1])
+    .filter((f) => f.startsWith(prefix) && f.endsWith(suffix)
+      && f.length === prefix.length + 6 + suffix.length
+      && /^\d{6}$/.test(f.slice(prefix.length, prefix.length + 6)))
+    .map((f) => f.slice(prefix.length, prefix.length + 6))
     .sort();
 }
 
@@ -67,6 +72,11 @@ function utcSec(iso) {
 }
 
 function runSymbol(symbol, dataDir, stateDir, nFolds) {
+  if (!SYMBOLS.includes(symbol)) {
+    console.error('[hx-run] REFUSED: unsupported symbol %s (expected one of %s)',
+      symbol, SYMBOLS.join(', '));
+    process.exit(2);
+  }
   const months = monthsOnDisk(dataDir, symbol);
   if (months.length === 0) {
     console.error('[hx-run] REFUSED: no M1 files for %s in %s', symbol, dataDir);
