@@ -210,7 +210,7 @@ function utcDayBoundary(value) {
   return iso;
 }
 
-async function inspect(db, options) {
+function prepareInspection(options) {
   const from = utcDayBoundary(options.from);
   const to = utcDayBoundary(options.to);
   if (from && to && from >= to) throw new Error('INVALID_UTC_WINDOW');
@@ -227,6 +227,15 @@ async function inspect(db, options) {
     from ? `AND t.closed_at >= ${bind(from)}::timestamptz` : '',
     to ? `AND t.closed_at < ${bind(to)}::timestamptz` : '',
   ].join(' ');
+  const statementRows = parseStatementInput(readPrivateEvidence(options.fingerprints).contents);
+  return { params, filters, statementRows };
+}
+
+async function inspect(db, options) {
+  return inspectPrepared(db, prepareInspection(options));
+}
+
+async function inspectPrepared(db, { params, filters, statementRows }) {
   await db.query('BEGIN READ ONLY');
   try {
     const stranded = (
@@ -261,7 +270,6 @@ async function inspect(db, options) {
       )
     ).rows;
 
-    const statementRows = parseStatementInput(fs.readFileSync(options.fingerprints, 'utf-8'));
     const strandedMatch = matchStranded(stranded, statementRows);
     const closedMatch = matchClosedTrades(closed, statementRows);
     const pnl = checkPnlComposition(closed, statementRows);
@@ -367,7 +375,7 @@ async function main() {
     return;
   }
   // Refuse repository fixtures and copied known synthetic evidence before DB setup.
-  options.fingerprints = readPrivateEvidence(options.fingerprints).canonical;
+  const prepared = prepareInspection(options);
   const api = path.join(process.env.IREXPRO_AUDIT_ROOT || path.resolve(__dirname, '..', '..', '..'), 'apps/api');
   const env = require(path.join(api, 'node_modules/dotenv')).parse(fs.readFileSync(path.join(api, '.env')));
   const { Client } = require(path.join(api, 'node_modules/pg'));
@@ -380,7 +388,7 @@ async function main() {
   });
   try {
     await db.connect();
-    const result = await inspect(db, options);
+    const result = await inspectPrepared(db, prepared);
     console.log(JSON.stringify(result, null, 2));
     if (result.report.status !== 'FULLY_MATCHED') process.exitCode = 10;
   } finally {
