@@ -51,8 +51,14 @@ def sig_partition_boundaries() -> dict:
 
 
 SIG_PIP_SIZE = {
+    # Pip = 10**(-price_digits+1): five-decimal majors (incl. USDCAD and
+    # USDCHF, which are NOT JPY-style pairs) -> 0.0001; USDJPY (3 digits)
+    # -> 0.01. DEFECT FIXED 2026-11-30 (session 3): USDCAD/USDCHF were
+    # wrongly set to 0.01, inflating their simulated round-trip cost
+    # ~100x and contaminating every cost-based result for those two
+    # pairs (TM campaign isolation ladder; H10 computed a fortiori).
     "EURUSD": 0.0001, "GBPUSD": 0.0001, "AUDUSD": 0.0001,
-    "USDJPY": 0.01, "USDCAD": 0.01, "USDCHF": 0.01,
+    "USDJPY": 0.01, "USDCAD": 0.0001, "USDCHF": 0.0001,
 }
 # Pepperstone Razor published average spreads (pips), fetched 2026-11-29.
 SIG_RAZOR_AVG_SPREAD_PIPS = {

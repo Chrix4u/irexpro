@@ -140,6 +140,20 @@ check("auc constant = 0.5", abs(core.auc_score((rng.random(500) > 0.5) * 1,
 check("spearman monotone = 1", abs(core.spearman_score(
     np.arange(100, dtype=float), np.arange(100, dtype=float)) - 1.0) < 1e-9)
 
+# 11. pip-size truth table (regression: USDCAD/USDCHF were wrongly 0.01,
+#     inflating their round-trip cost ~100x — the TM-campaign cost bug)
+EXPECTED_PIPS = {"EURUSD": 0.0001, "GBPUSD": 0.0001, "AUDUSD": 0.0001,
+                 "USDJPY": 0.01, "USDCAD": 0.0001, "USDCHF": 0.0001}
+for p, v in EXPECTED_PIPS.items():
+    check(f"pip size {p} == {v}", core.SIG_PIP_SIZE[p] == v)
+# USDCAD/USDCHF commission must be ~$7 / $10-per-pip = 0.7 pips (not 0.007)
+for p, px in (("USDCAD", 1.37), ("USDCHF", 0.88)):
+    cst = core.pepperstone_cost_pips(p, px, 0)
+    check(f"{p} commission-pips ~0.7 (5-decimal major)",
+          0.5 < cst["commissionPips"] < 1.0)
+    check(f"{p} RT cost 0.8..1.6 pips (not ~0.4 fake pips)",
+          0.8 < cst["roundTripPips"] < 1.6)
+
 print()
 if failures:
     print(f"FAILED: {len(failures)} -> {failures}")

@@ -1,9 +1,48 @@
 # AI Engine V2 — SIG-B2/TM Trade-Management Campaign: Results
 
+> ## CORRECTION 2026-11-30 (session 3) — PARTIAL RETRACTION
+>
+> **Defect found (fixed in `v2_sig_core.py`, permanent regression test in
+> `v2_sig_tests.py` §11):** `SIG_PIP_SIZE` wrongly assigned USDCAD and
+> USDCHF a pip of 0.01 (the JPY-style pip). Both are five-decimal majors
+> with pip 0.0001. Every cost computed for those two pairs was
+> ~100× distorted: their simulated round-trip cost was ~0.4 "fake pips"
+> = ~41 real pips against a ~10-pip ATR risk unit.
+>
+> **Retracted (contaminated by the defect):** the USDCAD/USDCHF trades
+> in every policy; all six-pair aggregates (P0..P5 means, Δs, profit
+> factors, drawdowns); the **P5 "15× per-trade expectancy improvement"
+> claim** (P5's skips were ~exactly the two poisoned pairs — with
+> corrected pips the pre-registered 3×RT filter skips ~0% of trades on
+> every pair); and the **"cost-dominated dead zone" characterization**
+> (corrected round-trip costs are 9–14% of a 1-ATR risk unit at median,
+> not 30–100%+).
+>
+> **Unaffected:** the four confirmed volatility-structure signals
+> (H6/H8/H9 are pip-free ATR/log-return quantities — verified chain,
+> baselines and untouched replication stand); the simulator mechanics
+> (first-passage, ties, trailing, duration — separately tested); the
+> theoretical statement that a zero-edge entry cannot be made positive
+> by exits; and every conclusion that was already negative (H10's FAIL
+> verdict is safe a fortiori — the defect made those pairs MORE
+> negative).
+>
+> **Corrected quantification:** the corrected isolation ladder (P0/P4/P5
+> with the pip fix) is re-measured on the corpus-loss-reproducible
+> subset (Amendment #1: EURUSD/GBPUSD full Apr–Oct, USDJPY from May,
+> AUDUSD April; beyond-window primary) and published in
+> `AI_ENGINE_V2_TMD1_RESULTS_20261130.md` together with the P6 floor
+> study (TM-D1 Amendment #2). The full six-pair, two-window
+> recomputation is impossible: 29 of the view's 78 pair-months were
+> lost from the sandbox and HistData now serves revised vintages
+> (bit-exact restoration impossible — see TM-D1 Amendment #1).
+
 **Date:** 2026-11-30 · **Branch:** `research/ai-engine-v2-signal-discovery-20261129`
 **Pre-registration:** `AI_ENGINE_V2_TM_PREREGISTRATION_20261130.md`
 (committed BEFORE any TM simulation) · **Artifact:**
 `runs/v2-sig-campaign-20261129/sig-tm-campaign-20261130.json`
+**(artifact below reflects the DEFECTIVE pip table — see correction
+above before citing any number in it)**
 
 ## 1. Executive summary
 
