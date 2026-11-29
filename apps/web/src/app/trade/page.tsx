@@ -1474,7 +1474,6 @@ function TradeReadinessGauge({
   entryDiagnostic: DemoFocusedEntryDiagnosticView | null;
 }) {
   const angle = -180 + Math.max(0, Math.min(100, score)) * 1.8;
-  const scanAngle = -180 + scanFrame.sweepPercent * 1.8;
   const tone = band === "READY" ? "ready" : band === "FORMING" ? "forming" : "waiting";
   const entryEvidence = summarizeDemoEntryEvidence(entryDiagnostic);
   const evidenceDelayed = entryEvidence?.delayed === true;
@@ -1502,20 +1501,44 @@ function TradeReadinessGauge({
         aria-valuenow={score}
         aria-valuetext={`${headline}. ${explainTradeReadinessScore(score, tradeExpected)}`}
       >
-        <div className="ai-readiness__arc" aria-hidden="true">
-          <span className="ai-readiness__scan-needle" style={{ transform: `rotate(${scanAngle}deg)` }} />
-          <span className="ai-readiness__needle" style={{ transform: `rotate(${angle}deg)` }} />
-          <span className="ai-readiness__hub" />
-        </div>
+        <svg className="ai-readiness__dial" viewBox="0 0 320 174" aria-hidden="true">
+          {[
+            { start: 0, end: 25, color: "#ef4444" },
+            { start: 25, end: 50, color: "#f97316" },
+            { start: 50, end: 75, color: "#eab308" },
+            { start: 75, end: 100, color: "#22c55e" },
+          ].map(({ start, end, color }) => {
+            const point = (value: number) => {
+              const radians = Math.PI + value * Math.PI / 100;
+              return `${160 + 140 * Math.cos(radians)} ${154 + 140 * Math.sin(radians)}`;
+            };
+            return <path key={start} d={`M ${point(start)} A 140 140 0 0 1 ${point(end)}`} stroke={color} strokeWidth="14" fill="none" />;
+          })}
+          {[0, 20, 40, 60, 80, 100].map((value) => {
+            const radians = Math.PI + value * Math.PI / 100;
+            const x = Math.cos(radians);
+            const y = Math.sin(radians);
+            return (
+              <g key={value} data-gauge-tick={value}>
+                <line x1={160 + 128 * x} y1={154 + 128 * y} x2={160 + 119 * x} y2={154 + 119 * y} stroke="currentColor" strokeWidth="1.5" />
+                <text x={160 + 103 * x} y={154 + 103 * y} textAnchor="middle" dominantBaseline="middle" fill="currentColor" fontSize="12" fontWeight="600">{value}</text>
+              </g>
+            );
+          })}
+          <g className="ai-readiness__dial-pointer" style={{ transform: `rotate(${angle}deg)` }}>
+            <path d="M 160 151 L 268 154 L 160 157 Z" fill="currentColor" />
+          </g>
+          <circle cx="160" cy="154" r="6" fill="var(--bg-card)" stroke="currentColor" strokeWidth="2" />
+        </svg>
         <strong className="ai-readiness__score">{score}</strong>
         <span className="ai-readiness__score-label">/ 100</span>
       </div>
-      <p className="ai-readiness__score-caption">
+      <p className="ai-readiness__score-caption" tabIndex={0}>
         {explainTradeReadinessScore(score, tradeExpected)}
       </p>
       <div className={`ai-readiness__scan-live${evidenceDelayed ? " ai-readiness__scan-live--delayed" : ""}`}>
         <span className="ai-readiness__scan-pulse" aria-hidden="true" />
-        <div>
+        <div className="ai-readiness__scan-copy" tabIndex={0}>
           <span>{evidenceDelayed ? "Scan evidence delayed" : "Scanner activity"}</span>
           <strong>{evidenceDelayed ? "Awaiting fresh model decisions" : scanFrame.stage.label}</strong>
           <small>
@@ -1538,7 +1561,7 @@ function TradeReadinessGauge({
           </div>
         ))}
       </div>
-      <div className="ai-readiness__copy">
+      <div className="ai-readiness__copy" role="region" aria-label="Current trade readiness explanation" tabIndex={0}>
         <strong>{headline}</strong>
         <p>{detail}</p>
         {instrument ? (
@@ -1547,22 +1570,26 @@ function TradeReadinessGauge({
           </span>
         ) : null}
       </div>
-      {entryEvidence ? (
-        <div className="ai-readiness__entry-evidence" role="status">
-          <strong>{entryEvidence.headline}</strong>
-          <small>{entryEvidence.detail}</small>
-          <small>Counts are repeated model checks, not independent opportunities.</small>
-        </div>
-      ) : null}
+      <div className="ai-readiness__entry-evidence" role="status" tabIndex={0}>
+        {entryEvidence ? (
+          <>
+            <strong>{entryEvidence.headline}</strong>
+            <small>{entryEvidence.detail}</small>
+            <small>Counts are repeated model checks, not independent opportunities.</small>
+          </>
+        ) : (
+          <small>No active DEMO entry evidence to display.</small>
+        )}
+      </div>
       <div className="ai-readiness__legend" aria-hidden="true">
         <span><i className="is-waiting" />Wait</span>
         <span><i className="is-forming" />Forming</span>
         <span><i className="is-ready" />Ready</span>
       </div>
-      <p className="ai-readiness__disclaimer">
+      <p className="ai-readiness__disclaimer" tabIndex={0}>
         {tradeExpected
-          ? "Green means the current setup is eligible. Final dispatch checks can still prevent an order if conditions change."
-          : "The white needle is the real readiness score. The moving teal sweep shows continuous scanning activity; it does not change the model score."}
+          ? "The setup is eligible. Final dispatch checks can still prevent an order if conditions change."
+          : "The needle shows the model score. Color bands are visual guides, not execution permission. Scanner activity is shown separately."}
       </p>
     </section>
   );
@@ -3454,6 +3481,10 @@ export default function AiTradingPage() {
           </div>
         </section>
 
+        <section className="ai-live-notices" aria-label="Trading notices" tabIndex={0}>
+        {!error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && (
+          <p className="ai-live-notices__empty">No current trading notices.</p>
+        )}
         {error && <Alert variant="error">{error}</Alert>}
         {terminal?.controlWarnings.map((warning) => (
           <Alert key={warning} variant="warning">
@@ -3490,6 +3521,8 @@ export default function AiTradingPage() {
             </div>
           </Alert>
         )}
+
+        </section>
 
         {loading && !terminal ? (
           <Card title="Loading AI Trader">
@@ -3536,7 +3569,7 @@ export default function AiTradingPage() {
                 <strong>{activeModelUi.label}</strong>
                 <small>{activeModelUi.engineCode}</small>
               </div>
-              <div className="ai-active-model-strip__signals">
+              <div className="ai-active-model-strip__signals" role="region" aria-label="Live model signal details" tabIndex={0}>
                 <span>{activeModelUi.authorityLabel}</span>
                 <span>{activeModelUi.planBLabel}</span>
                 <span>{activeModelUi.trainedExpertLabel}</span>
@@ -3991,7 +4024,7 @@ export default function AiTradingPage() {
                   </div>
                 )}
                 {automationOn && demoEntryDiagnostic?.scope === "ACTIVE_CTRADER_DEMO" && (
-                  <div className="ai-control-card__diagnosis" aria-label="Why no new DEMO trades">
+                  <div className="ai-control-card__diagnosis" role="region" aria-label="Why no new DEMO trades" tabIndex={0}>
                     <strong>Why no new trades? · Last 60 minutes</strong>
                     <small>
                       {demoEntryDiagnostic.evaluatedDecisions} M1 checks ·{" "}
