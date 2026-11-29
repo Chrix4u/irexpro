@@ -97,6 +97,15 @@ denominator structure; per-pair values are the accepted metric — majors
 ≈ 0. USDCAD/USDCHF pooled outliers (n = 1–4 predicted-positive rows) are
 documented as non-tradeable.
 
+**A-fortiori footnote (added 2026-11-30, session 3):** H10's costs were
+computed with the USDCAD/USDCHF pip-size defect (pip 0.01 instead of
+0.0001 — see the TM-campaign correction banner and
+`AI_ENGINE_V2_TMD1_AMENDMENT2_20261130.md`). The defect made those two
+pairs' after-cost returns MORE negative, so H10's per-pair FAIL verdict
+is safe a fortiori; the four passing signals (H6/H8/H9) are pip-free
+and unaffected. The rc denominator structure finding above stands for
+the four clean pairs and is overstated for the two defective ones.
+
 **Leakage controls that changed conclusions:** (a) the purged-fold mask
 bug (train/val overlap) was caught by a shuffled-label control — a
 LightGBM trained on randomly permuted labels returned OOF AUC 0.75

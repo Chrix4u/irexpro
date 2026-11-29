@@ -1,0 +1,369 @@
+{
+ "scenario": "SIG_TM_D1_COST_DOMINANCE_FLOOR",
+ "preregistration": "docs/research/AI_ENGINE_V2_TMD1_PREREGISTRATION_20261130.md",
+ "amendment": "docs/research/AI_ENGINE_V2_TMD1_AMENDMENT1_20261130.md",
+ "cost_floor_mult": 3.0,
+ "seed": 20261129,
+ "coverage_exclusions": {
+  "EURUSD": {
+   "no_decision_bar": 768,
+   "coverage_gap": 0,
+   "no_path": 0,
+   "no_atr": 73
+  },
+  "GBPUSD": {
+   "no_decision_bar": 530,
+   "coverage_gap": 0,
+   "no_path": 0,
+   "no_atr": 74
+  },
+  "USDJPY": {
+   "no_decision_bar": 528,
+   "coverage_gap": 0,
+   "no_path": 0,
+   "no_atr": 70
+  },
+  "AUDUSD": {
+   "no_decision_bar": 3863,
+   "coverage_gap": 0,
+   "no_path": 1,
+   "no_atr": 73
+  },
+  "USDCAD": {
+   "no_decision_bar": 4152,
+   "coverage_gap": 0,
+   "no_path": 0,
+   "no_atr": 73
+  },
+  "USDCHF": {
+   "no_decision_bar": 4160,
+   "coverage_gap": 0,
+   "no_path": 0,
+   "no_atr": 72
+  }
+ },
+ "windows": {
+  "test": {
+   "label": "test",
+   "P0": {
+    "n": 5924,
+    "mean_net_R": -0.13999596477969556,
+    "mean_net_atr": -0.13999596477969556,
+    "mbb_net_R": {
+     "low": -0.1704847486490344,
+     "high": -0.11251520427481512,
+     "p": 0.0002
+    },
+    "win_rate": 0.4473328831870358,
+    "avg_loss_R": -0.8660632698882622,
+    "profit_factor_per_trade": 0.7075158930974967,
+    "retention": -1.119059273858502,
+    "mean_cost_pips": 1.2729724765548007,
+    "mean_hold_hours": 2.2585443394103084,
+    "reasons": {
+     "tp": 1973,
+     "time": 1740,
+     "sl": 2211
+    },
+    "floor_bind_frac": 0.0,
+    "portfolio": {
+     "final_equity": 0.037434237503682695,
+     "max_drawdown": 0.9646412917251822,
+     "profit_factor": 0.7367118313870389,
+     "taken": 2469,
+     "wins": 1122,
+     "losses": 1347
+    },
+    "median_cost_over_risk": 0.09106848278332139
+   },
+   "P4": {
+    "n": 5924,
+    "mean_net_R": -0.10028557332918443,
+    "mean_net_atr": -0.10770794201128725,
+    "mbb_net_R": {
+     "low": -0.11919575236783587,
+     "high": -0.0843015257969479,
+     "p": 0.0002
+    },
+    "win_rate": 0.44294395678595544,
+    "avg_loss_R": -0.5274459071337899,
+    "profit_factor_per_trade": 0.6586800722598863,
+    "retention": -0.8661178158326731,
+    "mean_cost_pips": 1.2116885398102493,
+    "mean_hold_hours": 1.1976085977942832,
+    "reasons": {
+     "tp": 1298,
+     "trail": 1364,
+     "sl": 906,
+     "time": 2356
+    },
+    "floor_bind_frac": 0.0,
+    "portfolio": {
+     "final_equity": 0.02257934529382141,
+     "max_drawdown": 0.9782710747617714,
+     "profit_factor": 0.6608100060870027,
+     "taken": 3693,
+     "wins": 1635,
+     "losses": 2058
+    },
+    "median_cost_over_risk": 0.07667310604236197
+   },
+   "P5": {
+    "n": 5924,
+    "mean_net_R": -0.10028557332918443,
+    "mean_net_atr": -0.10770794201128725,
+    "mbb_net_R": {
+     "low": -0.11919575236783587,
+     "high": -0.0843015257969479,
+     "p": 0.0002
+    },
+    "win_rate": 0.44294395678595544,
+    "avg_loss_R": -0.5274459071337899,
+    "profit_factor_per_trade": 0.6586800722598863,
+    "retention": -0.8661178158326731,
+    "mean_cost_pips": 1.2116885398102493,
+    "mean_hold_hours": 1.1976085977942832,
+    "reasons": {
+     "tp": 1298,
+     "trail": 1364,
+     "sl": 906,
+     "time": 2356
+    },
+    "floor_bind_frac": 0.0,
+    "portfolio": {
+     "final_equity": 0.02257934529382141,
+     "max_drawdown": 0.9782710747617714,
+     "profit_factor": 0.6608100060870027,
+     "taken": 3693,
+     "wins": 1635,
+     "losses": 2058
+    },
+    "median_cost_over_risk": 0.07667310604236197
+   },
+   "P6": {
+    "n": 5924,
+    "mean_net_R": -0.10028557332918443,
+    "mean_net_atr": -0.10770794201128725,
+    "mbb_net_R": {
+     "low": -0.11919575236783587,
+     "high": -0.0843015257969479,
+     "p": 0.0002
+    },
+    "win_rate": 0.44294395678595544,
+    "avg_loss_R": -0.5274459071337899,
+    "profit_factor_per_trade": 0.6586800722598863,
+    "retention": -0.8661178158326731,
+    "mean_cost_pips": 1.2116885398102493,
+    "mean_hold_hours": 1.1976085977942832,
+    "reasons": {
+     "tp": 1298,
+     "trail": 1364,
+     "sl": 906,
+     "time": 2356
+    },
+    "floor_bind_frac": 0.0,
+    "portfolio": {
+     "final_equity": 0.02257934529382141,
+     "max_drawdown": 0.9782710747617714,
+     "profit_factor": 0.6608100060870027,
+     "taken": 3693,
+     "wins": 1635,
+     "losses": 2058
+    },
+    "median_cost_over_risk": 0.07667310604236197
+   },
+   "delta_P6_minus_P4_net_R": {
+    "n": 5924,
+    "diff": 0.0,
+    "low": 0.0,
+    "high": 0.0,
+    "p": 1.0,
+    "blockLength": 19,
+    "nBoot": 9999
+   },
+   "delta_P6_minus_P4_n": 5924,
+   "delta_P6_minus_P0_net_R": {
+    "n": 5924,
+    "diff": 0.0397103914505111,
+    "low": 0.01981654392347793,
+    "high": 0.058037833316121216,
+    "p": 0.0006,
+    "blockLength": 23,
+    "nBoot": 9999
+   },
+   "delta_P6_minus_P0_n": 5924,
+   "P5_contrast": {
+    "P6_mean_net_R_on_P5_taken": -0.10028557332918446,
+    "P6_mean_net_R_on_P5_skipped": null,
+    "n_taken": 5924,
+    "n_skipped": 0
+   }
+  },
+  "beyond": {
+   "label": "beyond",
+   "P0": {
+    "n": 10781,
+    "mean_net_R": -0.10644273234530248,
+    "mean_net_atr": -0.10644273234530248,
+    "mbb_net_R": {
+     "low": -0.1266167810650921,
+     "high": -0.08643388090147604,
+     "p": 0.0002
+    },
+    "win_rate": 0.4655412299415639,
+    "avg_loss_R": -0.8369824820307048,
+    "profit_factor_per_trade": 0.7620501485808677,
+    "retention": -0.9914648841418998,
+    "mean_cost_pips": 1.3394098160452816,
+    "mean_hold_hours": 2.331084005812695,
+    "reasons": {
+     "time": 3513,
+     "tp": 3690,
+     "sl": 3578
+    },
+    "floor_bind_frac": 0.0,
+    "portfolio": {
+     "final_equity": 0.00966167741604899,
+     "max_drawdown": 0.9906919558456105,
+     "profit_factor": 0.78024210886047,
+     "taken": 4381,
+     "wins": 2081,
+     "losses": 2300
+    },
+    "median_cost_over_risk": 0.10267364803384742
+   },
+   "P4": {
+    "n": 10781,
+    "mean_net_R": -0.08037369890719688,
+    "mean_net_atr": -0.08807211866524564,
+    "mbb_net_R": {
+     "low": -0.09249769941019972,
+     "high": -0.06857048226804838,
+     "p": 0.0002
+    },
+    "win_rate": 0.4459697616176607,
+    "avg_loss_R": -0.4802171399922816,
+    "profit_factor_per_trade": 0.6979054919927017,
+    "retention": -0.7866535283825385,
+    "mean_cost_pips": 1.277600394276967,
+    "mean_hold_hours": 1.227676777046038,
+    "reasons": {
+     "trail": 2236,
+     "time": 5009,
+     "tp": 2221,
+     "sl": 1315
+    },
+    "floor_bind_frac": 0.0,
+    "portfolio": {
+     "final_equity": 0.005697022566185878,
+     "max_drawdown": 0.9949447259811124,
+     "profit_factor": 0.7147652073753484,
+     "taken": 6673,
+     "wins": 3000,
+     "losses": 3673
+    },
+    "median_cost_over_risk": 0.08538694230472742
+   },
+   "P5": {
+    "n": 10781,
+    "mean_net_R": -0.08037369890719688,
+    "mean_net_atr": -0.08807211866524564,
+    "mbb_net_R": {
+     "low": -0.09249769941019972,
+     "high": -0.06857048226804838,
+     "p": 0.0002
+    },
+    "win_rate": 0.4459697616176607,
+    "avg_loss_R": -0.4802171399922816,
+    "profit_factor_per_trade": 0.6979054919927017,
+    "retention": -0.7866535283825385,
+    "mean_cost_pips": 1.277600394276967,
+    "mean_hold_hours": 1.227676777046038,
+    "reasons": {
+     "trail": 2236,
+     "time": 5009,
+     "tp": 2221,
+     "sl": 1315
+    },
+    "floor_bind_frac": 0.0,
+    "portfolio": {
+     "final_equity": 0.005697022566185878,
+     "max_drawdown": 0.9949447259811124,
+     "profit_factor": 0.7147652073753484,
+     "taken": 6673,
+     "wins": 3000,
+     "losses": 3673
+    },
+    "median_cost_over_risk": 0.08538694230472742
+   },
+   "P6": {
+    "n": 10781,
+    "mean_net_R": -0.08041985801899341,
+    "mean_net_atr": -0.08814137430540504,
+    "mbb_net_R": {
+     "low": -0.09252729638194424,
+     "high": -0.06861664137984493,
+     "p": 0.0002
+    },
+    "win_rate": 0.4458770058436138,
+    "avg_loss_R": -0.480183674339469,
+    "profit_factor_per_trade": 0.6977615319347068,
+    "retention": -0.7868097436698145,
+    "mean_cost_pips": 1.277600394276967,
+    "mean_hold_hours": 1.2276984200599819,
+    "reasons": {
+     "trail": 2237,
+     "time": 5009,
+     "tp": 2220,
+     "sl": 1315
+    },
+    "floor_bind_frac": 0.0,
+    "portfolio": {
+     "final_equity": 0.005697022566185878,
+     "max_drawdown": 0.9949447259811124,
+     "profit_factor": 0.7147652073753484,
+     "taken": 6673,
+     "wins": 3000,
+     "losses": 3673
+    },
+    "median_cost_over_risk": 0.08538694230472742
+   },
+   "delta_P6_minus_P4_net_R": {
+    "n": 10781,
+    "diff": -4.615911179654819e-05,
+    "low": -0.00013847733538964457,
+    "high": 0.0,
+    "p": 0.7258,
+    "blockLength": 24,
+    "nBoot": 9999
+   },
+   "delta_P6_minus_P4_n": 10781,
+   "delta_P6_minus_P0_net_R": {
+    "n": 10781,
+    "diff": 0.026022874326309037,
+    "low": 0.011868028811325215,
+    "high": 0.040137467053657144,
+    "p": 0.0004,
+    "blockLength": 28,
+    "nBoot": 9999
+   },
+   "delta_P6_minus_P0_n": 10781,
+   "P5_contrast": {
+    "P6_mean_net_R_on_P5_taken": -0.08041985801899343,
+    "P6_mean_net_R_on_P5_skipped": null,
+    "n_taken": 10781,
+    "n_skipped": 0
+   }
+  }
+ },
+ "holm_beyond": {
+  "H2_floor_vs_P0": 0.0008,
+  "H1_floor_vs_P4": 0.7258
+ },
+ "verdict": "MIXED",
+ "expectancy_check_P6_beyond": {
+  "mean_net_R": -0.08041985801899341,
+  "ci_excludes_zero": false,
+  "note": "descriptive only \u2014 not the TM-D1 PASS bar"
+ }
+}

@@ -325,15 +325,46 @@ corpus-coverage finding + partition re-map) `a423cfc1`, results
   runner + 24 CI tests committed (`v2_tm2_run.py` / `v2_tm2_tests.py`:
   export validation, entry mapping, identical-entry invariant, H1/H2
   paired bootstrap, H3 veto-selection bootstrap, INSUFFICIENT_N guard
-  at n<300). **Blocked on the operator export** — run
+  at n<300). Amendment #1 (cost-model defect note): the pip fix
+  applies before first use; H3's filter is expected inert on corrected
+  costs — report as measured. **Blocked on the operator export** — run
   `node apps/api/scripts/research/v1_signal_history_export.cjs
   <user-id> <paper-broker-connection-id>` on the production host and
   copy both artifacts to `data/v1-signal-history/`; the replay then
   executes once, single-shot.
-- [ ] **SIG-TM-D1** Cost-dominance floor study: pre-register a barrier
+- [x] **SIG-TM-D1** Cost-dominance floor study: pre-register a barrier
   construction whose stop distance is max(volatility-scaled,
   cost-multiple) so no trade can be cost-dominated; evaluate on the
-  untouched window (single-shot).
+  untouched window (single-shot). **2026-11-30 EXECUTED** — with two
+  pre-registered amendments (corpus-loss scoping; corrected cost
+  model) committed before the run. Result: **FLOOR structurally
+  unreachable** — a 24h-ATR risk unit never falls below ~5.5–6 pips,
+  so the 3×RT floor binds on 3 of 21,082 SLs (16 TPs); Δ(P6−P4)
+  = −0.00005 R, p=0.73 (FLOOR_INDIFFERENT). The same run delivers the
+  **corrected TM isolation ladder** on the reproducible subset
+  (n=10,781 beyond): AI management +0.026 net-R vs naive (p=0.0004,
+  Holm), avg loss −0.84→−0.48 R; P5 cost filter inert (0 skips);
+  positive after-cost expectancy NOT achieved (−0.080 R) — zero-edge
+  theorem confirmed. See `AI_ENGINE_V2_TMD1_RESULTS_20261130.md`.
+- [ ] **SIG-D2 (NEW — corpus durability, escalated):** the sandbox
+  lost 29/78 untouched-view months + a large part of `data/m1` CSVs;
+  HistData now serves REVISED vintages (pilot GBPUSD 202603: same row
+  count, different source-zip sha256 and coverage tail) — bit-exact
+  provider restoration is impossible. The committed npz datasets are
+  the authoritative frozen evidence; `dec_idx` in them is misaligned
+  with the damaged view (timestamp-derived bars are the safe
+  construction, now standard in the TM stack). Actions: operator-side
+  byte-exact backup of `data/` is the only full-restoration path;
+  re-fetched months may only seed a separately-registered corpus
+  rebuild with its own census. The TM campaign's test-window numbers
+  are no longer reproducible from raw data (202603 lost for all
+  pairs).
+- [ ] **SIG-D3 (NEW — pip-defect follow-ups):** the USDCAD/USDCHF
+  pip defect is fixed with a permanent CI truth-table, and the TM
+  campaign carries a partial-retraction banner. Remaining: (a) H10's
+  per-pair numbers in the SIG results doc get an a-fortiori footnote
+  (verdict unchanged); (b) any future cost study must cite the
+  corrected ladder, not the retracted aggregates.
 - [ ] **SIG-CS / SIG-MI** Phase-4 directional families pre-registered
   (cross-sectional currency strength; tick-rule order flow + tick
   intensity) — same frozen chain; no re-tuning of failed families.
