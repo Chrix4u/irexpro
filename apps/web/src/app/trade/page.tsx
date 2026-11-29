@@ -1582,9 +1582,10 @@ function TradeReadinessGauge({
         )}
       </div>
       <div className="ai-readiness__legend" aria-hidden="true">
-        <span><i className="is-waiting" />Wait</span>
-        <span><i className="is-forming" />Forming</span>
-        <span><i className="is-ready" />Ready</span>
+        <span><i style={{ background: "#ef4444" }} />0–25</span>
+        <span><i style={{ background: "#f97316" }} />25–50</span>
+        <span><i style={{ background: "#eab308" }} />50–75</span>
+        <span><i style={{ background: "#22c55e" }} />75–100</span>
       </div>
       <p className="ai-readiness__disclaimer" tabIndex={0}>
         {tradeExpected
