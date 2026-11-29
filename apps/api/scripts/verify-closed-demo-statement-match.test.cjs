@@ -195,16 +195,30 @@ test('scientific notation from the statement is expanded exactly, with bounded e
   assert.equal(statement.filter((row) => row.net === null).length, 0);
 });
 
-test('UTC date window does not depend on database timezone', async () => {
+test('UTC date window and validated evidence snapshot do not change during queries', async (t) => {
   const { utcDayBoundary, inspect } = require('./verify-closed-demo-statement-match.cjs');
   assert.equal(utcDayBoundary('2026-11-10'), '2026-11-10T00:00:00.000Z');
   assert.equal(utcDayBoundary(null), null);
   assert.throws(() => utcDayBoundary('2026-02-30'), /INVALID_UTC_DAY/);
   assert.throws(() => utcDayBoundary('2026-11-10T05:00:00'), /INVALID_UTC_DAY/);
+  const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'irexpro-snapshot-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const evidence = path.join(temp, 'private.csv');
+  const synthetic = fs.readFileSync(FIXTURE, 'utf8');
+  // A small mock-only input stands in for a private operator file.
+  fs.writeFileSync(evidence, synthetic.split(/\r?\n/).slice(0, 2).join('\n') + '\n');
   const calls = [];
-  const db = { query: async (sql, params) => { calls.push({ sql, params }); return { rows: [] }; } };
+  const db = { query: async (sql, params) => {
+    calls.push({ sql, params });
+    if (sql === 'BEGIN READ ONLY') fs.writeFileSync(evidence, synthetic);
+    return { rows: [] };
+  } };
   const connectionId = '00000000-0000-4000-8000-000000000001';
-  await inspect(db, { connectionId, broker: 'pepperstone-ctrader', from: '2026-11-10', to: '2026-11-24', fingerprints: FIXTURE });
+  const result = await inspect(db, { connectionId, broker: 'pepperstone-ctrader', from: '2026-11-10', to: '2026-11-24', fingerprints: evidence });
+  assert.equal(result.report.statement.deals, 1, 'use only the snapshot validated before queries');
+  const noSql = { query: async () => assert.fail('invalid evidence must not reach SQL') };
+  await assert.rejects(inspect(noSql, { connectionId, fingerprints: FIXTURE }), /PRIVATE_EVIDENCE_OUTSIDE_CHECKOUT_REQUIRED/);
+  await assert.rejects(inspect(noSql, { connectionId, fingerprints: evidence }), /KNOWN_SYNTHETIC_FIXTURE_NOT_BROKER_EVIDENCE/);
   assert.equal(calls[0].sql, 'BEGIN READ ONLY');
   for (const call of calls.slice(1, 3)) {
     assert.deepEqual(call.params, [connectionId, 'pepperstone-ctrader', '2026-11-10T00:00:00.000Z', '2026-11-24T00:00:00.000Z']);
