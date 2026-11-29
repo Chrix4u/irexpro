@@ -1,0 +1,100 @@
+name: Research - V2 HX Elapsed-Time Campaign
+
+on:
+  push:
+    branches:
+      - research/ai-engine-v2-champion-challenger-20261127
+    paths:
+      - apps/api/scripts/research/v2-hx-statistics.cjs
+      - apps/api/scripts/research/v2-hx-statistics.test.cjs
+      - apps/api/scripts/research/v2-hx-dataset.cjs
+      - apps/api/scripts/research/v2-hx-dataset.test.cjs
+      - apps/api/scripts/research/v2-hx-campaign.cjs
+      - apps/api/scripts/research/v2-hx-campaign.test.cjs
+      - apps/api/scripts/research/v2-hx-run.cjs
+      - services/ai-engine/app/domain/training/histdata_label_clock.py
+      - services/ai-engine/app/domain/training/import_histdata_ticks.py
+      - services/ai-engine/tests/test_histdata_label_clock.py
+      - services/ai-engine/tests/test_import_histdata_ticks.py
+      - .github/workflows/v2-hx-research-ci.yml
+  pull_request:
+    paths:
+      - apps/api/scripts/research/v2-hx-statistics.cjs
+      - apps/api/scripts/research/v2-hx-statistics.test.cjs
+      - apps/api/scripts/research/v2-hx-dataset.cjs
+      - apps/api/scripts/research/v2-hx-dataset.test.cjs
+      - apps/api/scripts/research/v2-hx-campaign.cjs
+      - apps/api/scripts/research/v2-hx-campaign.test.cjs
+      - apps/api/scripts/research/v2-hx-run.cjs
+      - services/ai-engine/app/domain/training/histdata_label_clock.py
+      - services/ai-engine/app/domain/training/import_histdata_ticks.py
+      - services/ai-engine/tests/test_histdata_label_clock.py
+      - services/ai-engine/tests/test_import_histdata_ticks.py
+      - .github/workflows/v2-hx-research-ci.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-hx-research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24'
+      - name: Syntax-check the HX research stack
+        run: |
+          node --check apps/api/scripts/research/v2-hx-statistics.cjs
+          node --check apps/api/scripts/research/v2-hx-dataset.cjs
+          node --check apps/api/scripts/research/v2-hx-campaign.cjs
+          node --check apps/api/scripts/research/v2-hx-run.cjs
+      - name: Unit tests (statistics, dataset, campaign)
+        run: |
+          node --test apps/api/scripts/research/v2-hx-statistics.test.cjs
+          node --test apps/api/scripts/research/v2-hx-dataset.test.cjs
+          node --test apps/api/scripts/research/v2-hx-campaign.test.cjs
+      - name: Offline smoke and research-only invariants
+        run: |
+          node --input-type=commonjs -e '
+            const { buildHxDataset, fixtureFromM1Bars, defaultHxPartitionBoundaries,
+              partitionByAvailability } =
+              require("./apps/api/scripts/research/v2-hx-dataset.cjs");
+            const { evaluateHxCell, assembleHxCampaign, HX_MODEL_IDS } =
+              require("./apps/api/scripts/research/v2-hx-campaign.cjs");
+            const T = (iso) => Math.round(Date.parse(iso + "T00:00:00Z") / 1000);
+            const bars = [];
+            let close = 1.2;
+            for (let i = 0; i < 12 * 30 * 24 * 60; i += 1) {
+              const t = T("2025-11-01") + i * 60;
+              const drift = Math.sin((i % 360) / 180) * 0.0004;
+              const open = close; close += drift;
+              bars.push({ t, open, high: Math.max(open, close) + 0.0002,
+                low: Math.min(open, close) - 0.0002, close, volume: 10, spreadPoints: 2 });
+            }
+            const fixture = fixtureFromM1Bars({ EURUSD: bars });
+            const dataset = buildHxDataset(fixture, { horizons: [60] });
+            const parts = partitionByAvailability(dataset, defaultHxPartitionBoundaries())[60];
+            const cell = evaluateHxCell({
+              symbol: "EURUSD", horizonMinutes: 60,
+              devRows: parts.dev, valRows: parts.val, testRows: parts.test, freshRows: parts.fresh,
+              nFolds: 3,
+              foldBoundaries: [T("2025-12-01"), T("2025-12-25")],
+              measuredSpreadPips: 0.2, pip: 0.0001, entryPrice: 1.2,
+            });
+            const assembled = assembleHxCampaign([cell]);
+            if (!["NOT_RECOMMENDED", "BROKER_CONNECTED_DEMO_EVALUATION_ONLY"]
+              .includes(assembled.gate.recommendation)) {
+              throw new Error("gate recommendation out of vocabulary");
+            }
+            for (const id of HX_MODEL_IDS) {
+              if (!cell.models[id]) throw new Error("missing model " + id);
+            }
+            console.log("[hx-smoke] gate:", assembled.gate.recommendation,
+              "| models:", Object.keys(cell.models).join(","));
+          '
+          ! grep -nE "fetch\(|axios|require\(.http.\)" apps/api/scripts/research/v2-hx-*.cjs && echo "[hx-smoke] research-only invariants hold (no network access in the HX stack)"
