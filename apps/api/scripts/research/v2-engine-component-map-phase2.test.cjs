@@ -43,11 +43,11 @@ test('every mapped phase-2 path exists on the branch tree (drift detector)', () 
 test('the Python training-domain inventory reconciles with the directory', () => {
   const result = verifyPythonTrainingInventory(REPO_ROOT);
   assert.equal(result.ok, true, JSON.stringify(result));
-  // Updated 2026-11-29 (HX-2): +histdata_label_clock.py (pyTotal 74).
-  assert.equal(DECLARED_TRAINING_INVENTORY.pyTotal, 74);
+  // HX follow-up: label clock and external anchor validator (pyTotal 75).
+  assert.equal(DECLARED_TRAINING_INVENTORY.pyTotal, 75);
   assert.equal(DECLARED_TRAINING_INVENTORY.testSuites, 6);
   assert.equal(DECLARED_TRAINING_INVENTORY.readonlySql, 7);
-  assert.equal(DECLARED_TRAINING_INVENTORY.nonTestPy, 68);
+  assert.equal(DECLARED_TRAINING_INVENTORY.nonTestPy, 69);
 });
 
 test('the orchestration runOnce span stays a single method of at least 3000 lines', () => {
