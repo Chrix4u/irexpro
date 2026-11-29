@@ -29,8 +29,8 @@ sys.path.insert(0, RESEARCH)
 import v2_sig_core as core
 import v2_sig_features as feat
 
-DATA_DIR = "/home/z/my-project/data/m1"
-OUT_DIR = "/home/z/my-project/repo/runs/v2-sig-campaign-20261129/dataset"
+DATA_DIR = os.environ.get("SIG_DATA_DIR", "/home/z/my-project/data/m1")
+OUT_DIR = os.environ.get("SIG_OUT_DIR", "/home/z/my-project/repo/runs/v2-sig-campaign-20261129/dataset")
 PAIRS = core.SIG_PAIRS
 HORIZONS = core.SIG_HORIZONS
 
@@ -43,7 +43,7 @@ def build_pair(pair: str, h1_close_by_pair: dict) -> dict:
     dec_idx = dec_idx[dec_idx >= 240]
     dec_times = m1["ct"].to_numpy()[dec_idx]
 
-    X = feat.build_pair_features(m1, dec_idx, cross_block=None, micro=False)
+    X = feat.build_pair_features(m1, dec_idx, cross_block=None, micro=True)
 
     # ATR24 on the H1 grid (24-hour ATR) for barrier R units + Stage D risk
     h1 = feat.resample_tf(m1, 60)

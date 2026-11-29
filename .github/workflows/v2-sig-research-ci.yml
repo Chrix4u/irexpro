@@ -1,0 +1,41 @@
+name: Research - V2 SIG Signal Discovery
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'apps/api/scripts/research/v2_sig_*.py'
+      - '.github/workflows/v2-sig-research-ci.yml'
+
+jobs:
+  sig-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax-check the SIG research stack
+        run: |
+          python3 -m py_compile apps/api/scripts/research/v2_sig_core.py
+          python3 -m py_compile apps/api/scripts/research/v2_sig_features.py
+          python3 -m py_compile apps/api/scripts/research/v2_sig_dataset.py
+          python3 -m py_compile apps/api/scripts/research/v2_sig_stage_a.py
+          python3 -m py_compile apps/api/scripts/research/v2_sig_stage_a2.py
+          python3 -m py_compile apps/api/scripts/research/v2_sig_stage_a3.py
+          python3 -m py_compile apps/api/scripts/research/v2_sig_stage_bc.py
+      - name: Unit tests (SIG core invariants)
+        run: python3 apps/api/scripts/research/v2_sig_tests.py
+      - name: Research-only invariant
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          root = pathlib.Path('apps/api/scripts/research')
+          banned = ('services/ai-engine', 'services/execution')
+          for f in root.glob('v2_sig_*.py'):
+              text = f.read_text()
+              for b in banned:
+                  assert b not in text, f'{f.name} references {b}'
+          print('SIG modules are research-only: no production references')
+          PY

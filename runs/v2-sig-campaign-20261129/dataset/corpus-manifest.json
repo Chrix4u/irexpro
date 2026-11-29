@@ -8,28 +8,28 @@
  },
  "pairs": {
   "EURUSD": {
-   "sha256": "be9ce8e260e0025c44affe969e25ac1e3a6ed857948cbab76ce95323203e97da",
-   "bytes": 7176840
+   "sha256": "be3d714ad70bec38b6dc7cb4248f3fe830e887db73c42e293b1332ffd31934d4",
+   "bytes": 8212015
   },
   "GBPUSD": {
-   "sha256": "f31edc7132da1fd93efa8f6be0e8db883fc918dd1206d93775a9a2f0a7b046af",
-   "bytes": 7373213
+   "sha256": "9b5e5c806c89675595e743577399fde88bdc0b79ad11c004c016937012a23f44",
+   "bytes": 8436304
   },
   "USDJPY": {
-   "sha256": "db3634cad435161c1fe6cead664be8165435314f61187ad575d8030ef994bbce",
-   "bytes": 7033256
+   "sha256": "8a5c1332256eb2deac8c99cd16d1117afee1213ee6e6dac88cdf16e1f4d022f7",
+   "bytes": 8037350
   },
   "AUDUSD": {
-   "sha256": "542b36e62c30f68fe17aee101a6ef81c80c6b639b3fd8ca4a255511ba7ca09f3",
-   "bytes": 8417840
+   "sha256": "33bafbaab31c504d3fd885ab183ea397171e387b5c907bfd7d5d216f05d46b87",
+   "bytes": 9647313
   },
   "USDCAD": {
-   "sha256": "e127cb4920ccbbc3cd96b3dbbb811be1b2ae3ab70fb12a34e1f03971a1dc7432",
-   "bytes": 13369967
+   "sha256": "d65aa989b0087cce46c5cf0fb796011687e88ba2b08c8b4c02303fdfd817e287",
+   "bytes": 15394835
   },
   "USDCHF": {
-   "sha256": "9df4f8fe49d22abfa63673502dbb87f0d4ebe69f7dff1e831356f3f0d6fc0d6f",
-   "bytes": 13506941
+   "sha256": "27a8b22c22e17599af73aac75c9ec7af239f3c70b9322da9c97d83b4b598d9c7",
+   "bytes": 15555931
   }
  },
  "inputManifests": [

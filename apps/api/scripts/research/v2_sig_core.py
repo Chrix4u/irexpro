@@ -121,7 +121,7 @@ def decision_grid(m1: pd.DataFrame, grid: str = "h1") -> np.ndarray:
 
 def assign_partition(avail: np.ndarray, bounds: dict) -> np.ndarray:
     """Partition labels by outcome availability (HX rule)."""
-    p = np.empty(len(avail), dtype="<U5")
+    p = np.empty(len(avail), dtype="<U6")
     p[(avail <= bounds["devEnd"]) & (avail > 0)] = "dev"
     p[(avail > bounds["devEnd"]) & (avail <= bounds["valEnd"])] = "val"
     p[(avail > bounds["valEnd"]) & (avail <= bounds["testEnd"])] = "test"
@@ -341,11 +341,15 @@ def moving_block_bootstrap(values: np.ndarray,
         idx = (starts[:, None] + np.arange(b)[None, :]).ravel()[:n]
         stats[i] = v[idx].mean()
     lo, hi = np.quantile(stats, [alpha / 2, 1 - alpha / 2])
+    # H0: mean = 0 -> uncentered tail probability of the bootstrap
+    # distribution (the centred variant is degenerate: it always yields
+    # p ~ 1 because the resampling distribution is centred on the point)
     tail_low = float((stats <= 0).mean())
     tail_high = float((stats >= 0).mean())
     p = min(1.0, 2.0 * min(tail_low, tail_high))
     return {"n": n, "point": point, "low": float(lo), "high": float(hi),
             "p": p, "blockLength": b, "nBoot": n_boot, "alpha": alpha,
+            "ciExcludesZero": bool(lo > 0 or hi < 0),
             "method": "moving-block bootstrap of the mean"}
 
 
@@ -370,17 +374,20 @@ def bootstrap_index_stat(y: np.ndarray, x: np.ndarray, stat: str = "auc",
     nblocks = int(math.ceil(n / b))
     point = _index_stat(y, x, stat)
     stats = np.empty(n_boot)
+    starts_max = n - b  # blocks must fit inside [0, n)
     for i in range(n_boot):
-        starts = rng.integers(0, n, size=nblocks)
+        starts = rng.integers(0, starts_max + 1, size=nblocks)
         idx = (starts[:, None] + np.arange(b)[None, :]).ravel()[:n]
         stats[i] = _index_stat(y[idx], x[idx], stat)
     lo, hi = np.quantile(stats, [alpha / 2, 1 - alpha / 2])
-    centre = point if point != 0 else 1e-12
-    shifted = stats - centre
-    p = min(1.0, 2.0 * min(float((shifted <= 0).mean()),
-                           float((shifted >= 0).mean())))
+    # H0: statistic = 0 -> uncentered tail probability (centred variant is
+    # degenerate, always p ~ 1; see moving_block_bootstrap note)
+    tail_low = float((stats <= 0).mean())
+    tail_high = float((stats >= 0).mean())
+    p = min(1.0, 2.0 * min(tail_low, tail_high))
     return {"n": n, "point": float(point), "low": float(lo), "high": float(hi),
             "p": p, "blockLength": b, "nBoot": n_boot, "alpha": alpha,
+            "ciExcludesZero": bool(lo > 0 or hi < 0),
             "method": f"moving-block bootstrap of {stat}"}
 
 

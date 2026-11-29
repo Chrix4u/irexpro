@@ -1,0 +1,139 @@
+{
+ "scenario": "SIG_STAGE_BCFE",
+ "horizon": 240,
+ "seed": 20261129,
+ "holmFamilySize": 14,
+ "featureCorrection": "decTime excluded (row key, not a signal)",
+ "H6": {
+  "B_val_spearman": 0.37425537170203765,
+  "B_pass": true,
+  "C_test_spearman": 0.3668445858494944,
+  "C_test_mbb": {
+   "n": 8979,
+   "point": 0.3668445858494944,
+   "low": 0.3381203771838108,
+   "high": 0.3956102484537973,
+   "p": 0.0,
+   "blockLength": 40,
+   "nBoot": 9999,
+   "alpha": 0.05,
+   "ciExcludesZero": true,
+   "method": "moving-block bootstrap of spearman"
+  },
+  "C_pass": true,
+  "C_test_perPair": {
+   "EURUSD": 0.3425981165595908,
+   "GBPUSD": 0.36037881795578575,
+   "USDJPY": 0.2380903891880187,
+   "AUDUSD": 0.3298784789287164,
+   "USDCAD": 0.2970597445327204,
+   "USDCHF": 0.35508147952038377
+  },
+  "F_test_spearman_excl2023": 0.3697502434307855,
+  "F_signAgreement": true,
+  "E_fresh_spearman": 0.3097911393853213,
+  "E_fresh_n": 1640,
+  "C_p_raw": 0.0,
+  "C_p_holm": 0.0,
+  "C_pass_holm": true
+ },
+ "H8_mfe": {
+  "B_val_spearman": 0.29062117522354985,
+  "B_pass": true,
+  "C_test_spearman": 0.2817020414459021,
+  "C_test_mbb": {
+   "n": 8979,
+   "point": 0.2817020414459021,
+   "low": 0.2486459980641209,
+   "high": 0.3137579950594568,
+   "p": 0.0,
+   "blockLength": 40,
+   "nBoot": 9999,
+   "alpha": 0.05,
+   "ciExcludesZero": true,
+   "method": "moving-block bootstrap of spearman"
+  },
+  "C_pass": true,
+  "C_test_perPair": {
+   "EURUSD": 0.28320688013328044,
+   "GBPUSD": 0.2958947933769661,
+   "USDJPY": 0.2121488756457458,
+   "AUDUSD": 0.21686404681814048,
+   "USDCAD": 0.3598144947277822,
+   "USDCHF": 0.3207203180112093
+  },
+  "F_test_spearman_excl2023": 0.28433072087788375,
+  "F_signAgreement": true,
+  "E_fresh_spearman": 0.26441750082940463,
+  "E_fresh_n": 1526,
+  "C_p_raw": 0.0,
+  "C_p_holm": 0.0,
+  "C_pass_holm": true
+ },
+ "H8_mae": {
+  "B_val_spearman": 0.2654145850814993,
+  "B_pass": true,
+  "C_test_spearman": 0.29663668054026754,
+  "C_test_mbb": {
+   "n": 8979,
+   "point": 0.29663668054026754,
+   "low": 0.26624407852524673,
+   "high": 0.32765838575033585,
+   "p": 0.0,
+   "blockLength": 40,
+   "nBoot": 9999,
+   "alpha": 0.05,
+   "ciExcludesZero": true,
+   "method": "moving-block bootstrap of spearman"
+  },
+  "C_pass": true,
+  "C_test_perPair": {
+   "EURUSD": 0.31146801757512876,
+   "GBPUSD": 0.38161571924755244,
+   "USDJPY": 0.24191372131158165,
+   "AUDUSD": 0.2986140345114251,
+   "USDCAD": 0.2902301324238832,
+   "USDCHF": 0.28893979991046614
+  },
+  "F_test_spearman_excl2023": 0.28189583923193234,
+  "F_signAgreement": true,
+  "E_fresh_spearman": 0.2218698536984469,
+  "E_fresh_n": 1526,
+  "C_p_raw": 0.0,
+  "C_p_holm": 0.0,
+  "C_pass_holm": true
+ },
+ "H9": {
+  "B_val_spearman": 0.46559774973522805,
+  "B_pass": true,
+  "C_test_spearman": 0.45837621656094363,
+  "C_test_mbb": {
+   "n": 6376,
+   "point": 0.45837621656094363,
+   "low": 0.4363733894936052,
+   "high": 0.4799599007864227,
+   "p": 0.0,
+   "blockLength": 31,
+   "nBoot": 9999,
+   "alpha": 0.05,
+   "ciExcludesZero": true,
+   "method": "moving-block bootstrap of spearman"
+  },
+  "C_pass": true,
+  "C_test_perPair": {
+   "EURUSD": 0.4516619100025602,
+   "GBPUSD": 0.5267978695336659,
+   "USDJPY": 0.395135212972554,
+   "AUDUSD": 0.38537371620421285,
+   "USDCAD": 0.4895496573670373,
+   "USDCHF": 0.49519675686959447
+  },
+  "F_test_spearman_excl2023": 0.4621244835022614,
+  "F_signAgreement": true,
+  "E_fresh_spearman": 0.46450070295957124,
+  "E_fresh_n": 1092,
+  "C_p_raw": 0.0,
+  "C_p_holm": 0.0,
+  "C_pass_holm": true
+ }
+}
