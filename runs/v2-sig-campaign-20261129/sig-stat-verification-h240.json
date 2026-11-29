@@ -1,0 +1,145 @@
+{
+ "scenario": "SIG_STAT_VERIFICATION",
+ "horizon": 240,
+ "seed": 20261129,
+ "A3_worstCase": {
+  "bonferroni_x14": "raw p <= 2/(9999+1) = 0.0002; 14 x 0.0002 = 0.0028 < 0.05 \u2014 all four Holm conclusions survive even under arbitrary dependence"
+ },
+ "A1_crossPairTargetCorr": {
+  "EURUSD|GBPUSD": {
+   "n": 1496,
+   "pearson": 0.7046371057131476,
+   "spearman": 0.6361138093443778
+  },
+  "EURUSD|USDJPY": {
+   "n": 1494,
+   "pearson": 0.44124727992997614,
+   "spearman": 0.33448995849797336
+  },
+  "EURUSD|AUDUSD": {
+   "n": 1495,
+   "pearson": 0.4594621278368705,
+   "spearman": 0.4029531302959101
+  },
+  "EURUSD|USDCAD": {
+   "n": 1496,
+   "pearson": 0.516906733079008,
+   "spearman": 0.3986243382584325
+  },
+  "EURUSD|USDCHF": {
+   "n": 1496,
+   "pearson": 0.7592881768212352,
+   "spearman": 0.6250240802506417
+  },
+  "GBPUSD|USDJPY": {
+   "n": 1495,
+   "pearson": 0.38304164607665236,
+   "spearman": 0.2575041525782639
+  },
+  "GBPUSD|AUDUSD": {
+   "n": 1496,
+   "pearson": 0.5023977995087707,
+   "spearman": 0.42564075749116503
+  },
+  "GBPUSD|USDCAD": {
+   "n": 1497,
+   "pearson": 0.43924788380550234,
+   "spearman": 0.3379974055584095
+  },
+  "GBPUSD|USDCHF": {
+   "n": 1497,
+   "pearson": 0.5958246342344525,
+   "spearman": 0.5108827316777214
+  },
+  "USDJPY|AUDUSD": {
+   "n": 1494,
+   "pearson": 0.24077208839681682,
+   "spearman": 0.1989455828450171
+  },
+  "USDJPY|USDCAD": {
+   "n": 1495,
+   "pearson": 0.2571717128077528,
+   "spearman": 0.16885407107528194
+  },
+  "USDJPY|USDCHF": {
+   "n": 1495,
+   "pearson": 0.4447860325158506,
+   "spearman": 0.31367180988396476
+  },
+  "AUDUSD|USDCAD": {
+   "n": 1496,
+   "pearson": 0.4343946033001122,
+   "spearman": 0.3400673828478988
+  },
+  "AUDUSD|USDCHF": {
+   "n": 1496,
+   "pearson": 0.37129748861748246,
+   "spearman": 0.33215072738183415
+  },
+  "USDCAD|USDCHF": {
+   "n": 1497,
+   "pearson": 0.5337108901493072,
+   "spearman": 0.3829984854743283
+  }
+ },
+ "A1_meanAbsSpearman": 0.3777278948974147,
+ "A2_timeSyncJointBootstrap": {
+  "blockHours": 18,
+  "nTimes": 1498,
+  "nBoot": 1999,
+  "statCorrelationMatrix": {
+   "H6|H8_mfe": 0.040833803013949024,
+   "H6|H8_mae": 0.23175579777825525,
+   "H6|H9": 0.22967113348969634,
+   "H8_mfe|H8_mae": 0.24007616235304954,
+   "H8_mfe|H9": 0.2653136331226326,
+   "H8_mae|H9": 0.42121059759120194
+  },
+  "perStatisticCI90": {
+   "H6": [
+    0.32714899943243186,
+    0.3869246599460894
+   ],
+   "H8_mfe": [
+    0.23228548507272795,
+    0.2910502222955456
+   ],
+   "H8_mae": [
+    0.25185579146076453,
+    0.30722902895281573
+   ],
+   "H9": [
+    0.4210060640416981,
+    0.4835824526897575
+   ]
+  },
+  "note": "blocks of decision TIMES; preserves same-hour cross-pair dependence that the campaign's pair-major row blocking cannot"
+ },
+ "B1_censoringFraction": {
+  "dev": {
+   "rows": 89539,
+   "decided": 60653,
+   "timeoutFrac": 0.32260802555311097
+  },
+  "val": {
+   "rows": 13885,
+   "decided": 9754,
+   "timeoutFrac": 0.2975153042851999
+  },
+  "test": {
+   "rows": 8979,
+   "decided": 6376,
+   "timeoutFrac": 0.2898986524111816
+  }
+ },
+ "B2_decidedness": {
+  "test_auc": 0.7694234670833914,
+  "atrNow_auc": 0.5116325940872201,
+  "note": "if AUC >> 0.5, censoring is state-dependent and the reported H9 Spearman is conditional on a barrier hit"
+ },
+ "B3_sensitivity": {
+  "amongDecided_spearman": 0.4573014599809538,
+  "censoredAtHorizon_spearman": 0.4508419415718763,
+  "interpretation": "H9 ranks time-to-barrier among trades that hit a barrier; the imputed-all-rows figure is the conservative lower bound of its value for unconditional duration ranking"
+ }
+}
