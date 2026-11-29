@@ -123,18 +123,98 @@ evaluation is recommended on this evidence.
 
 - [x] ~~**F-1** Five-year corpus completion~~ — DONE (2026-11-29 #2,
   see HX-1/HX-14).
-- [ ] **F-2** Trade-construction study: does the mild direction signal
-  (test AUC ≈ 0.53) become an edge under lower-cost assumptions or
-  different exit/stop design? Explicitly NOT a threshold-tuning loop —
-  any proposal must use a fresh sealed partition.
+- [x] ~~**F-2** Trade-construction study~~ — DONE (2026-11-29 #4,
+  HX-20/HX-21): six pre-specified arms under realistic Pepperstone
+  costs; no construction converts the signal (all pooled arms decisively
+  negative); breakeven arithmetic recorded.
 - [ ] **F-3** PR #884 review and merge (privacy remediation) — operator
-  gate.
+  gate. Updated 2026-11-29 #4: branch reconciled with current main,
+  accounting corrections verified, private-evidence validation reviewed,
+  CodeQL TOCTOU alert fixed (8e6a93b2), coordination review comment
+  posted; merge remains the operator decision.
 - [ ] **F-4** Provider data-quality escalation (HX-15): consider a
   provider-side inquiry or an alternative tick source for the
   2023-03..2023-07 vintages; any replacement corpus would be a new
   campaign generation, not an edit of this one.
 
-## 4. Standing constraints (inherited, unchanged)
+## 4. Second operator directive (2026-11-29, 10 items) — status
+
+Directive: continue V2 development from the PR #846 remote head
+(after the independent review and its UTC-lint / training-inventory
+  fixes at 47aeeaed).
+
+- [x] **HX-16** Preserve the complete historical dataset and its
+  verified manifests. Delivered: all analysis via hardlink views
+  (2023-exclusion, fresh-2 replication); the committed corpus and
+  `corpus-manifest.json` untouched; Dukascopy fresh-2 source isolated
+  in its own view with a committed source manifest.
+- [x] **HX-17** Independently replicate the promising USDJPY 240m
+  recency-logistic result on genuinely untouched data with predefined
+  acceptance criteria. Delivered as a PRE-REGISTERED protocol
+  (protocol + amendment #1 both committed before any untouched data was
+  fetched): verdict **REPLICATION_NOT_ESTABLISHED** — n=86 trades,
+  meanR −0.0241, MBB 95% CI [−0.1492, +0.0862], AUC 0.459 on 239
+  untouched rows (Dukascopy mid-basis segment, provider-transfer
+  overlap 0.0 median points / 0.999974 return correlation). The
+  exploratory fresh-1 outlier is reclassified as sampling noise.
+- [x] **HX-18** Sensitivity analysis excluding defective 2023 datasets.
+  Delivered (33 defective pair-months removed via hardlink view): gate
+  unchanged (NOT_RECOMMENDED, zero Holm/BH survivors both runs); AUCs
+  within ±0.02; the outlier also fails the corpus-robustness check.
+- [x] **HX-19** Investigate why development-optimized confidence
+  thresholds fail to trade on unseen data. Delivered: three quantified
+  root causes (narrow dev-OOF score scale + argmax-meanR over a
+  4-point grid with n≥1; sealed-score contraction ratio 0.73 driven by
+  2026 covariate shift m5Vol −0.24..−0.49 SD and refit shrinkage);
+  18/30 zero-trade cells; fix direction (rolling-quantile admission)
+  recorded and validated in HX-20.
+- [x] **HX-20** Investigate entry timing / exit intelligence /
+  cost-aware trade construction converting the signal to after-cost
+  expectancy. Delivered (F-2): all six pooled arms decisively negative
+  under realistic Pepperstone costs; best −0.078R vs baseline −0.123R.
+- [x] **HX-21** Evaluate realistic Pepperstone spreads, commission,
+  slippage, financing. Delivered from authoritative provider pages
+  (Razor $3.50/lot/side, published per-pair average spreads crossed
+  once, 0.2-pip slippage assumption, tom-next financing sensitivity);
+  per-pair pip-value conversion documented (USDJPY $6.37/pip → 1.10
+  commission-pips).
+- [x] **HX-22** Research alternatives where evidence supports them
+  rather than re-optimizing unsuccessful strategies. Delivered as
+  evidence-backed guidance: (a) signal-quality work only in the
+  near-breakeven 120–240m regime (+0.01–0.02 AUC changes the
+  conclusion); (b) every future claimed edge must pass the established
+  verification chain (pre-registration → untouched-data replication →
+  corpus-robustness); (c) further trade-construction iteration on the
+  current signal is explicitly discouraged by the measured evidence.
+- [x] **HX-23** Coordinate privacy remediation with PR #884. Delivered:
+  remediation state verified against all three earlier findings;
+  CodeQL TOCTOU fix contributed on the privacy branch (8e6a93b2);
+  coordination review comment posted on the PR; merge left to the
+  operator; research and privacy changes remain strictly separated.
+- [x] **HX-24** Continuous commits, reproducible results, updated
+  backlog. Delivered: 10 research-branch commits this session
+  (86a50502..a41a0f4b), deterministic artifacts (replication.json,
+  threshold-diagnostic.json, trade-construction-study.json — all
+  SHA-256 recorded), tests + CI wiring for every new module, this
+  backlog extension.
+- [x] **HX-25** No production engine modification, no promotion of an
+  unvalidated strategy. Delivered: zero production/runtime files
+  touched; all work research-only on the research branch; V1 Champion
+  frozen; executionAuthority semantics unchanged.
+
+## 5. Gate decision (unchanged after this session)
+
+`NOT_RECOMMENDED` — reaffirmed by every new measurement: the
+pre-registered untouched-data replication failed; the corpus-robustness
+check failed; no trade construction converts the signal under realistic
+costs; zero Holm/BH survivors in every campaign generation. The mild
+direction signal (test AUC 0.50–0.54) is at the realistic cost floor at
+240m and far below it at short horizons. The objective ("demonstrably
+profitable and reliable") is NOT met; the honest path forward is
+signal-quality research in the near-breakeven regime with the
+established verification chain.
+
+## 6. Standing constraints (inherited, unchanged)
 
 V1 Champion frozen; all candidates research-only; no V2 activation;
 no broker provisioning or LIVE promotion; no new broker execution
