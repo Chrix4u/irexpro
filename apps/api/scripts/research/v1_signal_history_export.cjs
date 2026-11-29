@@ -1,30 +1,54 @@
 'use strict';
 
 /**
- * SIG-TM2 — V1 Champion signal-history export (OPERATOR-RUN ONLY).
+ * SIG-TM2 — V1 Champion ACTUAL DEMO trade-history export (OPERATOR-RUN ONLY).
  *
- * Exports the V1 production paper-champion's historical entry signals from
- * the production evidence database (trading.trades + trading.trade_intents,
- * paper-broker scope, external-provider ensemble engine) into a frozen
- * CSV + manifest consumed by the research-only TM2 replay
- * (apps/api/scripts/research/v2_tm2_run.py).
+ * Exports the V1 Champion's actually executed Pepperstone cTrader DEMO
+ * trades and their associated decision history from the production
+ * evidence database into a frozen, pseudonymized CSV + manifest consumed
+ * by the research-only TM2 replay (apps/api/scripts/research/v2_tm2_run.py,
+ * schema v2 per AI_ENGINE_V2_TM2_AMENDMENT2_20261130.md).
  *
  * This script is the ONLY sanctioned path from the production evidence
- * base into research. It is READ-ONLY: no writes, no state changes, no
- * trading authority. Run it on the production host (or wherever the
- * production DB is reachable) and copy BOTH output files into
- * /home/z/my-project/data/v1-signal-history/ in the research sandbox.
+ * base into research. It is READ-ONLY: the session is forced read-only
+ * (`SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY`) and every
+ * query runs inside one `BEGIN READ ONLY` transaction that is always
+ * rolled back. No writes, no state changes, no trading authority.
+ *
+ * Scope (fail-closed):
+ *   - explicit owner <user-id> and broker connection <broker-connection-id>;
+ *   - broker_id = 'pepperstone-ctrader', account_type = 'DEMO';
+ *   - closed, actually executed V1 Champion trades with realized
+ *     economics (entry/exit prices, realized pnl, commission, swap);
+ *   - MFE/MAE only where independently supported (engine path
+ *     observations with their observation basis exported alongside);
+ *   - broker-native fill corroboration from the append-only
+ *     trading.order_fill_evidence ledger when present.
+ *
+ * Safety:
+ *   - pseudonymized identifiers (HMAC-SHA256 under a per-export salt;
+ *     the salt and re-identification map stay in the operator keyring
+ *     directory and are NEVER exported);
+ *   - output files written 0600 inside a 0700 directory;
+ *   - refuses to write inside the repository work tree;
+ *   - SHA-256 of the CSV in the manifest + a .sha256 sidecar for both
+ *     artifacts;
+ *   - no credentials and no private broker records are emitted.
  *
  * Usage:
  *   node apps/api/scripts/research/v1_signal_history_export.cjs \
- *        <user-id> <broker-connection-id> [--out-dir DIR]
+ *        <user-id> <broker-connection-id> \
+ *        [--out-dir DIR] [--keyring-dir DIR]
  *
  * Environment: DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, DB_SSL
  * (same variables as apps/api; see apps/api/.env.example).
  *
  * Output (fail-closed — any anomaly aborts with a non-zero exit):
- *   v1_signal_history_<yyyymmdd>.csv      one row per closed paper trade
- *   v1_signal_history_<yyyymmdd>.manifest.json  scope, counts, sha256
+ *   v1_demo_trade_history_<yyyymmdd>.csv
+ *   v1_demo_trade_history_<yyyymmdd>.manifest.json
+ *   v1_demo_trade_history_<yyyymmdd>.sha256
+ * and, in the SEPARATE keyring dir (do NOT copy to research):
+ *   pseudonym.key, pseudonym-map.json
  */
 
 const fs = require('node:fs');
@@ -32,25 +56,107 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const ACTIVE_ENGINE = 'irexpro-multimodel-ensemble-v1';
-const SUPPORTED_INSTRUMENTS = new Set([
-  'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF',
-]);
+const BROKER_ID = 'pepperstone-ctrader';
+const ACCOUNT_TYPE = 'DEMO';
+const SCHEMA_VERSION = 2;
+const MIN_OPENED_AT = Date.parse('2020-01-01T00:00:00Z');
+const PNL_MATCH_REL_TOL = 0.02;   // 2% relative tolerance, price-implied vs recorded
+const PNL_MATCH_ABS_TOL_USD = 1.0; // + $1.00 absolute allowance (conversion rounding)
+const PNL_MISMATCH_ABORT_FRAC = 0.10;
+
+// Pip size (price units) and quote convention per supported instrument,
+// mirroring the frozen research cost model (v2_sig_core.SIG_PIP_SIZE).
+const INSTRUMENTS = {
+  EURUSD: { pip: 0.0001, usdQuote: true },
+  GBPUSD: { pip: 0.0001, usdQuote: true },
+  AUDUSD: { pip: 0.0001, usdQuote: true },
+  USDJPY: { pip: 0.01, usdQuote: false },
+  USDCAD: { pip: 0.0001, usdQuote: false },
+  USDCHF: { pip: 0.0001, usdQuote: false },
+};
 
 const SCOPE_SQL = `
-  SELECT CURRENT_TIMESTAMP AS "snapshotAt"
-  FROM broker.broker_connections
-  WHERE user_id = $1
-    AND id = $2
-    AND broker_id = 'paper-broker'
-    AND deleted_at IS NULL
+  SELECT CURRENT_TIMESTAMP AS "snapshotAt",
+         bc.status            AS "connectionStatus",
+         bc.authorization_status AS "authorizationStatus",
+         bc.broker_id         AS "brokerId",
+         bc.account_type      AS "accountType"
+  FROM broker.broker_connections bc
+  WHERE bc.user_id = $1
+    AND bc.id = $2
+    AND bc.broker_id = '${BROKER_ID}'
+    AND bc.account_type = '${ACCOUNT_TYPE}'
+    AND bc.deleted_at IS NULL
 `;
 
-// Closed champion-engine paper trades, oldest first. realised_pnl may be
-// zero (legitimate) but must exist; fill_price must exist (the entry was
-// filled). Descriptive exit/management columns are exported for the
-// comparison narrative; the replay itself uses only instrument /
-// direction / opened_at (see the TM2 pre-registration).
-const TRADES_SQL = `
+// Identity diagnostics for EVERY closed trade on the connection (manifest
+// only — lets an empty champion-scoped export be diagnosed without a
+// second DB round trip).
+const IDENTITY_DIAG_SQL = `
+  SELECT COALESCE(ti.metadata->>'signal_source', '(null)') AS "signal_source",
+         COALESCE(ti.metadata->>'external_provider_code', '(null)') AS "provider_code",
+         COALESCE(ti.metadata->>'multimodel_execution_authority_path', '(null)') AS "authority_path",
+         COUNT(*)::int AS "n"
+  FROM trading.trades t
+  JOIN trading.trade_intents ti
+    ON ti.id = t.trade_intent_id AND ti.user_id = t.user_id
+  WHERE t.user_id = $1 AND t.broker_connection_id = $2
+    AND t.status = 'CLOSED'
+  GROUP BY 1, 2, 3
+  ORDER BY 4 DESC
+`;
+
+function tradesSql(hasFillLedger, hasDecisions) {
+  // Entry/exit corroboration VWAPs from the append-only fill ledger.
+  const evidenceSel = hasFillLedger ? `,
+    ent.fills           AS "entryEvidenceFills",
+    ent.vwap            AS "entryEvidenceVwap",
+    ext.fills           AS "exitEvidenceFills",
+    ext.vwap            AS "exitEvidenceVwap"` : `,
+    NULL::int           AS "entryEvidenceFills",
+    NULL::numeric       AS "entryEvidenceVwap",
+    NULL::int           AS "exitEvidenceFills",
+    NULL::numeric       AS "exitEvidenceVwap"`;
+  const evidenceJoin = hasFillLedger ? `
+  LEFT JOIN LATERAL (
+    SELECT COUNT(*)::int AS fills,
+           SUM(e.quantity * e.price) / NULLIF(SUM(e.quantity), 0) AS vwap
+    FROM trading.orders o2
+    JOIN trading.order_fill_evidence e
+      ON e.order_id = o2.id
+     AND e.broker_connection_id = $2
+     AND e.evidence_class = 'PROVIDER_DEAL'
+    WHERE o2.trade_id = t.id AND o2.user_id = $1
+      AND o2.direction = t.direction
+  ) ent ON TRUE
+  LEFT JOIN LATERAL (
+    SELECT COUNT(*)::int AS fills,
+           SUM(e.quantity * e.price) / NULLIF(SUM(e.quantity), 0) AS vwap
+    FROM trading.orders o3
+    JOIN trading.order_fill_evidence e
+      ON e.order_id = o3.id
+     AND e.broker_connection_id = $2
+     AND e.evidence_class = 'PROVIDER_DEAL'
+    WHERE o3.trade_id = t.id AND o3.user_id = $1
+      AND o3.direction <> t.direction
+  ) ext ON TRUE` : '';
+  const decisionSel = hasDecisions ? `,
+    td.route            AS "preEntryDecisionRoute",
+    td.evaluated_at     AS "preEntryDecisionAt"` : `,
+    NULL::text          AS "preEntryDecisionRoute",
+    NULL::timestamptz   AS "preEntryDecisionAt"`;
+  const decisionJoin = hasDecisions ? `
+  LEFT JOIN LATERAL (
+    SELECT d.governance #>> '{multimodelEnsemble,strategyRoute}' AS route,
+           d.evaluated_at AS evaluated_at
+    FROM trading.m1_tactical_decisions d
+    WHERE d.user_id = $1
+      AND d.broker_connection_id = $2
+      AND d.evaluated_at <= t.opened_at
+    ORDER BY d.evaluated_at DESC
+    LIMIT 1
+  ) td ON TRUE` : '';
+  return `
   SELECT
     t.id                                                       AS "tradeId",
     t.instrument,
@@ -64,34 +170,208 @@ const TRADES_SQL = `
     t.take_profit                                              AS "takeProfit",
     t.trailing_stop_pips                                       AS "trailingStopPips",
     t.realised_pnl                                             AS "realisedPnl",
+    t.commission                                               AS "commission",
+    t.swap                                                     AS "swap",
+    t.close_reason                                             AS "closeReason",
     t.max_favorable_pnl                                        AS "maxFavorablePnl",
     t.max_adverse_pnl                                          AS "maxAdversePnl",
-    t.status                                                   AS "status",
+    t.path_observation_count                                   AS "pathObservationCount",
+    t.path_last_observed_at                                    AS "pathLastObservedAt",
     ti.timeframe,
     ti.model_version                                           AS "modelVersion",
-    ti.metadata->>'plan_b_ensemble_strategy_route'             AS "strategyRoute",
-    ti.metadata->>'decision_policy_version'                    AS "decisionPolicyVersion"
+    ti.metadata->>'signal_source'                              AS "signalSource",
+    ti.metadata->>'external_provider_code'                     AS "externalProviderCode",
+    ti.metadata->>'multimodel_execution_authority_path'         AS "executionAuthorityPath",
+    ti.metadata->>'multimodel_plan_b_route'                    AS "strategyRoute",
+    ti.metadata->>'decision_policy_version'                    AS "decisionPolicyVersion"${evidenceSel}${decisionSel}
   FROM trading.trades t
   JOIN trading.trade_intents ti
     ON ti.id = t.trade_intent_id
-    AND ti.user_id = $1
-    AND ti.broker_connection_id = $2
+   AND ti.user_id = $1
+   AND ti.broker_connection_id = $2
+   AND ti.status = 'EXECUTED'
   JOIN broker.broker_connections bc
     ON bc.id = t.broker_connection_id
-    AND bc.user_id = $1
-    AND bc.id = $2
-    AND bc.broker_id = 'paper-broker'
-    AND bc.deleted_at IS NULL
+   AND bc.user_id = $1
+   AND bc.id = $2
+   AND bc.broker_id = '${BROKER_ID}'
+   AND bc.account_type = '${ACCOUNT_TYPE}'
+   AND bc.deleted_at IS NULL${evidenceJoin}${decisionJoin}
   WHERE t.user_id = $1
     AND t.broker_connection_id = $2
     AND t.status = 'CLOSED'
     AND t.realised_pnl IS NOT NULL
     AND t.fill_price IS NOT NULL
-    AND ti.status = 'EXECUTED'
-    AND ti.metadata->>'signal_source' = 'EXTERNAL_PROVIDER'
-    AND ti.metadata->>'external_provider_code' = '${ACTIVE_ENGINE}'
+    AND t.exit_price IS NOT NULL
+    AND t.closed_at IS NOT NULL
+    AND (
+      ti.metadata->>'signal_source' = 'EXTERNAL_PROVIDER'
+      AND ti.metadata->>'external_provider_code' = '${ACTIVE_ENGINE}'
+      OR ti.metadata->>'multimodel_execution_authority_path' = 'PRIMARY_PLAN_B'
+    )
   ORDER BY t.opened_at ASC, t.id ASC
 `;
+}
+
+module.exports = {
+  ACTIVE_ENGINE, BROKER_ID, ACCOUNT_TYPE, SCHEMA_VERSION, INSTRUMENTS,
+  SCOPE_SQL, IDENTITY_DIAG_SQL, tradesSql,
+  PNL_MATCH_REL_TOL, PNL_MATCH_ABS_TOL_USD, PNL_MISMATCH_ABORT_FRAC,
+};
+
+// ── pure helpers (exported for tests) ────────────────────────────────────
+function esc(v) {
+  if (v === null || v === undefined) return '';
+  const s = String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function num(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function iso(v) {
+  return v instanceof Date ? v.toISOString() : String(v);
+}
+
+function priceImpliedNetPnl(row) {
+  // USD-account P&L implied by prices, direction and lot size.
+  const inst = INSTRUMENTS[row.instrument];
+  const entry = num(row.fillPrice);
+  const exit = num(row.exitPrice);
+  const lots = num(row.lotSize);
+  if (!inst || entry === null || exit === null || lots === null
+      || lots <= 0) {
+    return null;
+  }
+  const dir = row.direction === 'BUY' ? 1 : -1;
+  const grossUsd = (exit - entry) * dir * lots * 100000.0;
+  return inst.usdQuote ? grossUsd : grossUsd / exit;
+}
+
+function pnlCompositionCheck(row) {
+  const realised = num(row.realisedPnl);
+  const commission = num(row.commission);
+  const swap = num(row.swap);
+  if (realised === null) return 'MISSING_REALISED';
+  if (commission === null || swap === null) return 'INCOMPLETE_COSTS';
+  const implied = priceImpliedNetPnl(row);
+  if (implied === null) return 'UNVERIFIABLE_PRICES';
+  const net = realised + commission + swap;
+  const tol = PNL_MATCH_ABS_TOL_USD
+    + PNL_MATCH_REL_TOL * Math.max(Math.abs(net), Math.abs(implied));
+  if (Math.abs(net - implied) <= tol) return 'MATCH';
+  return 'MISMATCH';
+}
+
+function pseudonymize(salt, kind, rawId) {
+  const mac = crypto.createHmac('sha256', salt).update(`${kind}:${rawId}`)
+    .digest('hex');
+  return `${kind === 'trade' ? 'T' : 'X'}-${mac.slice(0, 16)}`;
+}
+
+function validateRows(rows) {
+  const seen = new Set();
+  const stats = {
+    rows: rows.length,
+    pnlComposition: {},
+    evidenceCorroboration: { entry_ok: 0, entry_absent: 0, entry_mismatch: 0,
+                             exit_ok: 0, exit_absent: 0, exit_mismatch: 0 },
+    accountingComplete: 0,
+    mfeMaePresent: 0,
+    decisionRoutePresent: 0,
+  };
+  const snapshotMax = Date.now() + 5 * 60 * 1000;
+  for (const row of rows) {
+    if (seen.has(row.tradeId)) fail('DUPLICATE_TRADE_ID', String(row.tradeId));
+    seen.add(row.tradeId);
+    if (!Object.prototype.hasOwnProperty.call(INSTRUMENTS, row.instrument)) {
+      fail('UNSUPPORTED_INSTRUMENT', String(row.instrument));
+    }
+    if (row.direction !== 'BUY' && row.direction !== 'SELL') {
+      fail('INVALID_DIRECTION', String(row.direction));
+    }
+    const t = Date.parse(iso(row.openedAt));
+    if (!Number.isFinite(t)) fail('INVALID_OPENED_AT', String(row.openedAt));
+    if (t < MIN_OPENED_AT || t > snapshotMax) {
+      fail('OPENED_AT_OUT_OF_BOUNDS', iso(row.openedAt));
+    }
+    const tc = Date.parse(iso(row.closedAt));
+    if (!Number.isFinite(tc)) fail('INVALID_CLOSED_AT', String(row.closedAt));
+    if (tc < t) fail('CLOSED_BEFORE_OPENED', String(row.tradeId));
+    const entry = num(row.fillPrice);
+    const exit = num(row.exitPrice);
+    const lots = num(row.lotSize);
+    if (entry === null || entry <= 0) fail('INVALID_FILL_PRICE', String(row.tradeId));
+    if (exit === null || exit <= 0) fail('INVALID_EXIT_PRICE', String(row.tradeId));
+    if (lots === null || lots <= 0) fail('INVALID_LOT_SIZE', String(row.tradeId));
+    if (num(row.realisedPnl) === null) fail('INVALID_REALISED_PNL', String(row.tradeId));
+    for (const [k, v] of Object.entries({ maxFavorablePnl: row.maxFavorablePnl,
+                                          maxAdversePnl: row.maxAdversePnl,
+                                          commission: row.commission,
+                                          swap: row.swap })) {
+      if (v !== null && v !== undefined && v !== '' && num(v) === null) {
+        fail('NON_NUMERIC_FIELD', `${k}:${v}`);
+      }
+    }
+    if (num(row.maxFavorablePnl) !== null || num(row.maxAdversePnl) !== null) {
+      stats.mfeMaePresent += 1;
+    }
+    if (num(row.commission) !== null && num(row.swap) !== null) {
+      stats.accountingComplete += 1;
+    }
+    const comp = pnlCompositionCheck(row);
+    stats.pnlComposition[comp] = (stats.pnlComposition[comp] ?? 0) + 1;
+    if (row.preEntryDecisionRoute) stats.decisionRoutePresent += 1;
+    for (const side of ['entry', 'exit']) {
+      const fills = num(side === 'entry' ? row.entryEvidenceFills
+                                         : row.exitEvidenceFills);
+      const vwap = num(side === 'entry' ? row.entryEvidenceVwap
+                                        : row.exitEvidenceVwap);
+      const price = side === 'entry' ? entry : exit;
+      if (fills === null || fills <= 0 || vwap === null) {
+        stats.evidenceCorroboration[`${side}_absent`] += 1;
+      } else {
+        const tol = 2 * INSTRUMENTS[row.instrument].pip;
+        if (Math.abs(vwap - price) <= tol) {
+          stats.evidenceCorroboration[`${side}_ok`] += 1;
+        } else {
+          stats.evidenceCorroboration[`${side}_mismatch`] += 1;
+        }
+      }
+    }
+  }
+  const n = rows.length;
+  const mismatches = stats.pnlComposition.MISMATCH ?? 0;
+  if (n > 0 && mismatches / n > PNL_MISMATCH_ABORT_FRAC) {
+    fail('PNL_COMPOSITION_MISMATCH', `${mismatches}/${n} rows exceed the `
+      + `price-implied net tolerance (${PNL_MATCH_REL_TOL * 100}% + $`
+      + `${PNL_MATCH_ABS_TOL_USD.toFixed(2)})`);
+  }
+  return stats;
+}
+
+module.exports.esc = esc;
+module.exports.num = num;
+module.exports.iso = iso;
+module.exports.priceImpliedNetPnl = priceImpliedNetPnl;
+module.exports.pnlCompositionCheck = pnlCompositionCheck;
+module.exports.pseudonymize = pseudonymize;
+module.exports.validateRows = validateRows;
+module.exports.COLUMNS = [
+  'tradeRef', 'instrument', 'direction', 'openedAt', 'closedAt',
+  'entryPrice', 'exitPrice', 'lotSize', 'realizedPnlGross', 'commission',
+  'swap', 'impliedNetPnl', 'pnlComposition', 'maxFavorablePnl',
+  'maxAdversePnl', 'mfeMaeSource', 'pathObservationCount',
+  'pathLastObservedAt', 'closeReason', 'stopLoss', 'takeProfit',
+  'trailingStopPips', 'entryEvidenceFills', 'entryEvidenceVwap',
+  'exitEvidenceFills', 'exitEvidenceVwap', 'signalSource',
+  'externalProviderCode', 'executionAuthorityPath', 'strategyRoute',
+  'decisionPolicyVersion', 'modelVersion', 'timeframe',
+  'preEntryDecisionRoute', 'preEntryDecisionAt',
+];
 
 function fail(code, detail) {
   console.error(`EXPORT_ABORTED(${code})${detail ? `: ${detail}` : ''}`);
@@ -102,58 +382,32 @@ function requireArgs() {
   const positional = process.argv.slice(2).filter((a) => !a.startsWith('--'));
   if (positional.length !== 2) {
     console.error(
-      'Usage: node v1_signal_history_export.cjs <user-id> ' +
-      '<broker-connection-id> [--out-dir DIR]',
+      'Usage: node v1_signal_history_export.cjs <user-id> '
+      + '<broker-connection-id> [--out-dir DIR] [--keyring-dir DIR]',
     );
     process.exit(2);
   }
-  const outDirFlag = process.argv.indexOf('--out-dir');
-  const outDir = outDirFlag >= 0 ? process.argv[outDirFlag + 1] : 'export-out';
-  return { userId: positional[0], connectionId: positional[1], outDir };
+  const flag = (name) => {
+    const i = process.argv.indexOf(name);
+    return i >= 0 ? process.argv[i + 1] : undefined;
+  };
+  return {
+    userId: positional[0],
+    connectionId: positional[1],
+    outDir: flag('--out-dir') ?? 'export-out',
+    keyringDir: flag('--keyring-dir') ?? 'export-keyring',
+  };
 }
 
-function esc(v) {
-  if (v === null || v === undefined) return '';
-  const s = String(v);
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
-const COLUMNS = [
-  'tradeId', 'instrument', 'direction', 'openedAt', 'closedAt',
-  'fillPrice', 'exitPrice', 'lotSize', 'stopLoss', 'takeProfit',
-  'trailingStopPips', 'realisedPnl', 'maxFavorablePnl', 'maxAdversePnl',
-  'status', 'timeframe', 'modelVersion', 'strategyRoute',
-  'decisionPolicyVersion',
-];
-
-function validateRows(rows) {
-  const seen = new Set();
-  let n = 0;
-  for (const row of rows) {
-    n += 1;
-    if (seen.has(row.tradeId)) fail('DUPLICATE_TRADE_ID', row.tradeId);
-    seen.add(row.tradeId);
-    if (!SUPPORTED_INSTRUMENTS.has(row.instrument)) {
-      fail('UNSUPPORTED_INSTRUMENT', row.instrument);
-    }
-    if (row.direction !== 'BUY' && row.direction !== 'SELL') {
-      fail('INVALID_DIRECTION', String(row.direction));
-    }
-    const t = Date.parse(row.openedAt);
-    if (!Number.isFinite(t)) fail('INVALID_OPENED_AT', row.openedAt);
-    if (row.closedAt !== null && Date.parse(row.closedAt) < t) {
-      fail('CLOSED_BEFORE_OPENED', row.tradeId);
-    }
-    if (!(Number(row.fillPrice) > 0)) fail('INVALID_FILL_PRICE', row.tradeId);
-  }
-  return n;
+function writeRestricted(filePath, data) {
+  fs.writeFileSync(filePath, data, { encoding: 'utf8', mode: 0o600 });
+  fs.chmodSync(filePath, 0o600);
 }
 
 async function main() {
-  const { userId, connectionId, outDir } = requireArgs();
+  const { userId, connectionId, outDir, keyringDir } = requireArgs();
   if (!userId || !connectionId) fail('INVALID_SCOPE');
 
-  // Same env contract as apps/api (see audit-paper-champion-evidence.cjs).
   const envPath = process.env.IREXPRO_API_ENV_PATH
     || path.join(__dirname, '../../../.env');
   if (fs.existsSync(envPath)) {
@@ -164,8 +418,21 @@ async function main() {
       }
     }
   }
-  const { Client } = require('pg');
 
+  // Refuse to write anywhere inside the repository work tree — exported
+  // evidence must never be committed to GitHub.
+  const repoRoot = path.join(__dirname, '../../..');
+  const absOut = path.resolve(outDir);
+  if (absOut === path.resolve(repoRoot)
+      || absOut.startsWith(path.resolve(repoRoot) + path.sep)) {
+    fail('OUT_DIR_INSIDE_REPO', absOut);
+  }
+  const absKey = path.resolve(keyringDir);
+  if (absKey.startsWith(path.resolve(repoRoot) + path.sep)) {
+    fail('KEYRING_DIR_INSIDE_REPO', absKey);
+  }
+
+  const { Client } = require('pg');
   const client = new Client({
     host: process.env.DB_HOST ?? 'localhost',
     port: Number(process.env.DB_PORT ?? 5432),
@@ -175,81 +442,198 @@ async function main() {
     ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false }
       : undefined,
     connectionTimeoutMillis: 10000,
+    statement_timeout: 120000,
   });
 
   await client.connect();
   try {
-    const scope = (await client.query(SCOPE_SQL, [userId, connectionId]))
-      .rows[0];
-    if (!scope) fail('SCOPE_NOT_FOUND');
-    const snapshotAt = scope.snapshotAt;
+    // Database-enforced read-only: session level + explicit transaction.
+    await client.query('SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY');
+    await client.query('BEGIN READ ONLY');
+    try {
+      const scope = (await client.query(SCOPE_SQL, [userId, connectionId]))
+        .rows[0];
+      if (!scope) fail('SCOPE_NOT_FOUND',
+        `no ${BROKER_ID}/${ACCOUNT_TYPE} connection for the given `
+        + `owner/connection scope`);
+      const snapshotAt = scope.snapshotAt;
 
-    const raw = (await client.query(TRADES_SQL, [userId, connectionId]))
-      .rows;
-    const n = validateRows(raw);
-    if (n === 0) fail('EMPTY_EXPORT');
+      const tExists = async (table) => (await client.query(
+        `SELECT to_regclass($1) IS NOT NULL AS ok`, [table])).rows[0].ok;
+      const hasFillLedger = await tExists('trading.order_fill_evidence');
+      const hasDecisions = await tExists('trading.m1_tactical_decisions');
 
-    const byInstrument = {};
-    const byDirection = { BUY: 0, SELL: 0 };
-    for (const r of raw) {
-      byInstrument[r.instrument] = (byInstrument[r.instrument] ?? 0) + 1;
-      byDirection[r.direction] += 1;
+      let identityDiag = [];
+      try {
+        identityDiag = (await client.query(IDENTITY_DIAG_SQL,
+          [userId, connectionId])).rows;
+      } catch { identityDiag = []; }
+
+      const raw = (await client.query(
+        tradesSql(hasFillLedger, hasDecisions), [userId, connectionId],
+      )).rows;
+      const stats = validateRows(raw);
+      if (raw.length === 0) fail('EMPTY_EXPORT',
+        'no closed champion trades in scope; identity diagnostics: '
+        + JSON.stringify(identityDiag).slice(0, 800));
+
+      // Pseudonymization: per-export salt kept ONLY in the keyring dir.
+      const salt = crypto.randomBytes(32).toString('hex');
+      const scopeFingerprint = crypto.createHash('sha256')
+        .update(`${userId}:${connectionId}`).digest('hex').slice(0, 16);
+      const saltFingerprint = crypto.createHash('sha256')
+        .update(salt).digest('hex').slice(0, 16);
+      const COLUMNS = module.exports.COLUMNS;
+      const byInstrument = {};
+      const byDirection = { BUY: 0, SELL: 0 };
+      const lines = [COLUMNS.join(',')];
+      const idMap = [];
+      for (const r of raw) {
+        const tradeRef = pseudonymize(salt, 'trade', r.tradeId);
+        idMap.push({ tradeRef, tradeId: r.tradeId });
+        byInstrument[r.instrument] = (byInstrument[r.instrument] ?? 0) + 1;
+        byDirection[r.direction] += 1;
+        const out = {
+          tradeRef,
+          instrument: r.instrument,
+          direction: r.direction,
+          openedAt: iso(r.openedAt),
+          closedAt: iso(r.closedAt),
+          entryPrice: r.fillPrice,
+          exitPrice: r.exitPrice,
+          lotSize: r.lotSize,
+          realizedPnlGross: r.realisedPnl,
+          commission: r.commission ?? '',
+          swap: r.swap ?? '',
+          impliedNetPnl: (num(r.realisedPnl) !== null
+            && num(r.commission) !== null && num(r.swap) !== null)
+            ? num(r.realisedPnl) + num(r.commission) + num(r.swap) : '',
+          pnlComposition: pnlCompositionCheck(r),
+          maxFavorablePnl: r.maxFavorablePnl ?? '',
+          maxAdversePnl: r.maxAdversePnl ?? '',
+          mfeMaeSource: (r.maxFavorablePnl !== null
+            || r.maxAdversePnl !== null) ? 'ENGINE_PATH_OBSERVATION' : '',
+          pathObservationCount: r.pathObservationCount ?? '',
+          pathLastObservedAt: r.pathLastObservedAt
+            ? iso(r.pathLastObservedAt) : '',
+          closeReason: r.closeReason ?? '',
+          stopLoss: r.stopLoss ?? '',
+          takeProfit: r.takeProfit ?? '',
+          trailingStopPips: r.trailingStopPips ?? '',
+          entryEvidenceFills: r.entryEvidenceFills ?? '',
+          entryEvidenceVwap: r.entryEvidenceVwap ?? '',
+          exitEvidenceFills: r.exitEvidenceFills ?? '',
+          exitEvidenceVwap: r.exitEvidenceVwap ?? '',
+          signalSource: r.signalSource ?? '',
+          externalProviderCode: r.externalProviderCode ?? '',
+          executionAuthorityPath: r.executionAuthorityPath ?? '',
+          strategyRoute: r.strategyRoute ?? '',
+          decisionPolicyVersion: r.decisionPolicyVersion ?? '',
+          modelVersion: r.modelVersion ?? '',
+          timeframe: r.timeframe ?? '',
+          preEntryDecisionRoute: r.preEntryDecisionRoute ?? '',
+          preEntryDecisionAt: r.preEntryDecisionAt
+            ? iso(r.preEntryDecisionAt) : '',
+        };
+        lines.push(COLUMNS.map((c) => esc(out[c])).join(','));
+      }
+      const csv = `${lines.join('\n')}\n`;
+      const csvSha256 = crypto.createHash('sha256').update(csv, 'utf8')
+        .digest('hex');
+
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.chmodSync(outDir, 0o700);
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const base = `v1_demo_trade_history_${stamp}`;
+      const csvPath = path.join(outDir, `${base}.csv`);
+      const manifestPath = path.join(outDir, `${base}.manifest.json`);
+      const sidecarPath = path.join(outDir, `${base}.sha256`);
+      writeRestricted(csvPath, csv);
+
+      const manifest = {
+        artifact: 'v1-demo-trade-history-export',
+        schemaVersion: SCHEMA_VERSION,
+        purpose: 'SIG-TM2 research replay of the V1 Champion ACTUAL DEMO '
+          + 'entries (Amendment #2: actual Pepperstone cTrader DEMO '
+          + 'outcomes, not paper-broker continuation signals)',
+        engine: ACTIVE_ENGINE,
+        scope: {
+          ownerFingerprint: scopeFingerprint,
+          brokerConnectionFingerprint: scopeFingerprint,
+          brokerId: scope.brokerId,
+          accountType: scope.accountType,
+          connectionStatus: scope.connectionStatus ?? null,
+          authorizationStatus: scope.authorizationStatus ?? null,
+          snapshotAt: iso(snapshotAt),
+        },
+        selection: "status='CLOSED' AND realised_pnl/fill_price/exit_price/"
+          + "closed_at NOT NULL AND ti.status='EXECUTED' AND "
+          + "(signal_source='EXTERNAL_PROVIDER' AND "
+          + `external_provider_code='${ACTIVE_ENGINE}' OR `
+          + "multimodel_execution_authority_path='PRIMARY_PLAN_B')",
+        rows: stats.rows,
+        firstOpenedAt: iso(raw[0].openedAt),
+        lastOpenedAt: iso(raw[raw.length - 1].openedAt),
+        byInstrument,
+        byDirection,
+        columns: COLUMNS,
+        validation: stats,
+        evidenceLedger: hasFillLedger,
+        decisionHistoryAvailable: hasDecisions,
+        identityDiagnostics: identityDiag,
+        pseudonymization: {
+          scheme: 'HMAC-SHA256(trade:<id>) truncated 16 hex, prefixed T-',
+          saltFingerprint,
+          saltLocation: 'operator keyring ONLY (never exported)',
+        },
+        csv: path.basename(csvPath),
+        csvSha256,
+        csvBytes: Buffer.byteLength(csv, 'utf8'),
+        generatedAt: new Date().toISOString(),
+        readOnly: true,
+        note: 'Frozen export for the research-only TM2 replay. Never feeds '
+          + 'execution, orders or production decisions. Copy the CSV, '
+          + 'manifest and .sha256 sidecar to the research sandbox; keep '
+          + 'the keyring directory on the operator host.',
+      };
+      writeRestricted(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+
+      const manifestSha256 = crypto.createHash('sha256')
+        .update(fs.readFileSync(manifestPath)).digest('hex');
+      writeRestricted(sidecarPath,
+        `${csvSha256}  ${path.basename(csvPath)}\n`
+        + `${manifestSha256}  ${path.basename(manifestPath)}\n`);
+
+      // Re-verify the written CSV against the recorded hash.
+      if (crypto.createHash('sha256')
+        .update(fs.readFileSync(csvPath)).digest('hex') !== csvSha256) {
+        fail('SHA256_REVERIFY_FAILED', csvPath);
+      }
+
+      // Keyring (operator host only — NEVER copied to research/GitHub).
+      fs.mkdirSync(keyringDir, { recursive: true });
+      fs.chmodSync(keyringDir, 0o700);
+      writeRestricted(path.join(keyringDir, 'pseudonym.key'), `${salt}\n`);
+      writeRestricted(path.join(keyringDir, 'pseudonym-map.json'),
+        `${JSON.stringify({ scopeFingerprint, saltFingerprint,
+                            generatedAt: manifest.generatedAt, map: idMap },
+                          null, 2)}\n`);
+
+      console.log(`exported ${stats.rows} DEMO trades -> ${csvPath}`);
+      console.log(`manifest -> ${manifestPath}`);
+      console.log(`sha256 sidecar -> ${sidecarPath} (csv ${csvSha256})`);
+      console.log(`keyring (KEEP ON OPERATOR HOST) -> ${keyringDir}`);
+      console.log('copy the CSV + manifest + .sha256 sidecar to '
+        + '/home/z/my-project/data/v1-demo-trade-history/ in the research '
+        + 'sandbox');
+    } finally {
+      await client.query('ROLLBACK');
     }
-    const first = raw[0].openedAt;
-    const last = raw[n - 1].openedAt;
-
-    fs.mkdirSync(outDir, { recursive: true });
-    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const csvPath = path.join(outDir, `v1_signal_history_${stamp}.csv`);
-    const lines = [COLUMNS.join(',')];
-    for (const r of raw) {
-      lines.push(COLUMNS.map((c) => esc(r[c])).join(','));
-    }
-    const csv = `${lines.join('\n')}\n`;
-    fs.writeFileSync(csvPath, csv, 'utf8');
-    const sha256 = crypto.createHash('sha256').update(csv, 'utf8')
-      .digest('hex');
-
-    const manifest = {
-      artifact: 'v1-signal-history-export',
-      purpose: 'SIG-TM2 research replay of the V1 paper champion entries',
-      engine: ACTIVE_ENGINE,
-      scope: {
-        userId,
-        brokerConnectionId: connectionId,
-        brokerId: 'paper-broker',
-        snapshotAt: snapshotAt.toISOString(),
-      },
-      selection: "status='CLOSED' AND realised_pnl IS NOT NULL AND " +
-        "fill_price IS NOT NULL AND ti.status='EXECUTED' AND " +
-        "signal_source='EXTERNAL_PROVIDER' AND " +
-        `external_provider_code='${ACTIVE_ENGINE}'`,
-      rows: n,
-      firstOpenedAt: first,
-      lastOpenedAt: last,
-      byInstrument,
-      byDirection,
-      columns: COLUMNS,
-      csv: path.basename(csvPath),
-      csvSha256: sha256,
-      csvBytes: Buffer.byteLength(csv, 'utf8'),
-      generatedAt: new Date().toISOString(),
-      readOnly: true,
-      note: 'Frozen export for the research-only TM2 replay. Never feeds ' +
-        'execution, orders or production decisions.',
-    };
-    const manifestPath = path.join(
-      outDir, `v1_signal_history_${stamp}.manifest.json`);
-    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-
-    console.log(`exported ${n} trades -> ${csvPath}`);
-    console.log(`manifest -> ${manifestPath}`);
-    console.log(`sha256 ${sha256}`);
-    console.log('copy BOTH files to ' +
-      '/home/z/my-project/data/v1-signal-history/ in the research sandbox');
   } finally {
     await client.end();
   }
 }
 
-main().catch((err) => fail('EXPORT_ERROR', err.message));
+if (require.main === module) {
+  main().catch((err) => fail('EXPORT_ERROR', err.message));
+}
