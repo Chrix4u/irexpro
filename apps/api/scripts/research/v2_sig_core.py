@@ -222,18 +222,21 @@ def barrier_outcomes(m1: pd.DataFrame, dec_idx: np.ndarray,
             if i_tp < 0 and i_sl < 0:
                 hit[(up, dn)][k] = 0
                 continue
-            if i_sl >= 0 and (i_tp < 0 or i_sl <= i_tp):
-                # SL first, or same-bar tie -> conservative SL
-                same_bar = (i_tp == i_sl)
-                if not (conservative_tie and same_bar) and i_tp < i_sl:
-                    hit[(up, dn)][k] = 1
-                    dur[(up, dn)][k] = float(ct[di + 1 + i_tp] - ct[di])
-                else:
-                    hit[(up, dn)][k] = -1
-                    dur[(up, dn)][k] = float(ct[di + 1 + i_sl] - ct[di])
-            else:
+            if i_sl < 0:                      # TP hit only
                 hit[(up, dn)][k] = 1
                 dur[(up, dn)][k] = float(ct[di + 1 + i_tp] - ct[di])
+            elif i_tp < 0:                    # SL hit only
+                hit[(up, dn)][k] = -1
+                dur[(up, dn)][k] = float(ct[di + 1 + i_sl] - ct[di])
+            elif i_sl < i_tp:                 # SL strictly first
+                hit[(up, dn)][k] = -1
+                dur[(up, dn)][k] = float(ct[di + 1 + i_sl] - ct[di])
+            elif i_tp < i_sl:                 # TP strictly first
+                hit[(up, dn)][k] = 1
+                dur[(up, dn)][k] = float(ct[di + 1 + i_tp] - ct[di])
+            else:                             # same bar -> conservative SL
+                hit[(up, dn)][k] = -1
+                dur[(up, dn)][k] = float(ct[di + 1 + i_sl] - ct[di])
     return BarrierResult(mfe=mfe, mae=mae, hit=hit, dur=dur,
                          path_end_idx=out_idx.copy())
 

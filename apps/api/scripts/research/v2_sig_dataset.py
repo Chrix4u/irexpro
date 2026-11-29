@@ -71,6 +71,9 @@ def build_pair(pair: str, h1_close_by_pair: dict) -> dict:
         for (a, b) in core.SIG_BARRIER_GRID:
             lab[f"hit_{a}_{b}"] = br.hit[(a, b)]
             lab[f"dur_{a}_{b}"] = br.dur[(a, b)]
+        # partition by outcome availability (HX rule; SIG Amendment #1 map)
+        lab["partition"] = core.assign_partition(
+            lab["avail_time"].to_numpy(), core.sig_partition_boundaries())
         labels[H] = lab
 
     # pass 2: cross-currency features
@@ -139,21 +142,31 @@ def main() -> int:
     man = {"seed": core.SIG_SEED, "boundaries": bounds,
            "pairs": {}, "inputManifests": []}
     m1_files = sorted(os.listdir(DATA_DIR))
+    n_clean = n_flagged = n_prehx = 0
     for fn in m1_files:
         if fn.endswith(".manifest.json"):
             d = json.load(open(os.path.join(DATA_DIR, fn)))
+            lv = d.get("label_clock_verification")
+            state = ("clean" if lv and lv.get("verified_clean")
+                     else "flagged" if lv else "pre-HX-schema")
+            if state == "clean":
+                n_clean += 1
+            elif state == "flagged":
+                n_flagged += 1
+            else:
+                n_prehx += 1
             man["inputManifests"].append({
                 "file": fn, "sha256": d.get("dataset_sha256"),
-                "verified_clean": d.get("label_clock_verification",
-                                        {}).get("verified_clean")})
+                "clockState": state})
+    man["manifestSummary"] = {"clean": n_clean, "flagged": n_flagged,
+                              "preHXSchema": n_prehx}
     for pair in PAIRS:
         p = os.path.join(OUT_DIR, pair, f"{pair}.npz")
         man["pairs"][pair] = {"sha256": core.sha256_file(p),
                               "bytes": os.path.getsize(p)}
     with open(os.path.join(OUT_DIR, "corpus-manifest.json"), "w") as f:
         json.dump(man, f, indent=1)
-    print("corpus manifest written; all manifests verified_clean =",
-          all(m["verified_clean"] for m in man["inputManifests"]), flush=True)
+    print("corpus manifest written:", man["manifestSummary"], flush=True)
     return 0
 
 
