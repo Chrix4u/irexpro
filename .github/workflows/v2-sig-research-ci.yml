@@ -30,11 +30,15 @@ jobs:
           python3 -m py_compile apps/api/scripts/research/v2_sig_stage_bc.py
           python3 -m py_compile apps/api/scripts/research/v2_tm_engine.py
           python3 -m py_compile apps/api/scripts/research/v2_tm_run.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm2_run.py
           python3 -m py_compile apps/api/scripts/research/hx_dukascopy_altsource.py
+          node --check apps/api/scripts/research/v1_signal_history_export.cjs
       - name: Unit tests (SIG core invariants)
         run: python3 apps/api/scripts/research/v2_sig_tests.py
       - name: Unit tests (TM engine simulator)
         run: python3 apps/api/scripts/research/v2_tm_tests.py
+      - name: Unit tests (TM2 replay machinery)
+        run: python3 apps/api/scripts/research/v2_tm2_tests.py
       - name: Research-only invariant
         run: |
           python3 - <<'PY'

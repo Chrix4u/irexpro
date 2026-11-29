@@ -317,7 +317,19 @@ corpus-coverage finding + partition re-map) `a423cfc1`, results
   actual historical entry signals (requires the V1 signal-history
   export from the production evidence base; identical entries, naive
   vs AI management) — the only setting where management intelligence
-  can legally touch live expectancy. Pre-register before running.
+  can legally touch live expectancy. **2026-11-30:** pre-registered
+  (`AI_ENGINE_V2_TM2_PREREGISTRATION_20261130.md`, committed BEFORE any
+  replay); read-only export tool committed
+  (`v1_signal_history_export.cjs`, operator-run against the production
+  evidence DB, fail-closed, sha256-frozen CSV + manifest); replay
+  runner + 24 CI tests committed (`v2_tm2_run.py` / `v2_tm2_tests.py`:
+  export validation, entry mapping, identical-entry invariant, H1/H2
+  paired bootstrap, H3 veto-selection bootstrap, INSUFFICIENT_N guard
+  at n<300). **Blocked on the operator export** — run
+  `node apps/api/scripts/research/v1_signal_history_export.cjs
+  <user-id> <paper-broker-connection-id>` on the production host and
+  copy both artifacts to `data/v1-signal-history/`; the replay then
+  executes once, single-shot.
 - [ ] **SIG-TM-D1** Cost-dominance floor study: pre-register a barrier
   construction whose stop distance is max(volatility-scaled,
   cost-multiple) so no trade can be cost-dominated; evaluate on the
