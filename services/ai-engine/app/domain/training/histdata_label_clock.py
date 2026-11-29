@@ -42,7 +42,7 @@ import csv
 import hashlib
 import json
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 WEEKEND_GAP_SECONDS = 24 * 3600
@@ -117,7 +117,7 @@ def is_edt(d: date) -> bool:
 def true_ny_close_utc(d: date) -> datetime:
     """17:00 New York close in UTC: 21:00 (EDT) or 22:00 (EST)."""
     hour = 21 if is_edt(d) else 22
-    return datetime(d.year, d.month, d.day, hour, 0, tzinfo=timezone.utc)
+    return datetime(d.year, d.month, d.day, hour, 0, tzinfo=UTC)
 
 
 def split_label_clock_segments(timestamps: list[datetime]) -> list[tuple[int, int]]:
