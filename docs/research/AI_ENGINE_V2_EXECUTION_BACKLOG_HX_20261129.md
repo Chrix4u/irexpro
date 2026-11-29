@@ -256,20 +256,64 @@ corpus-coverage finding + partition re-map) `a423cfc1`, results
 - [x] **SIG-A7** V1 Champion untouched; gate `NOT_RECOMMENDED` reaffirmed
   (Stage D unmet: direction-free signals cannot clear after-cost
   expectancy; no directional signal survived).
-- [ ] **SIG-B1** Re-fetch missing Apr–Sep 2022/2024/2025 + 2026-04..10
+- [x] **SIG-B1** Re-fetch missing Apr–Sep 2022/2024/2025 + 2026-04..10
   windows (HistData with sha256 re-verification against pinned
   manifests, or Dukascopy independently); never splice silently.
-- [ ] **SIG-B2** Pre-register a volatility-conditioned trade-construction
+  **2026-11-30:** 99/110 months restored via the fail-closed importer;
+  **355/366 months verified against the pinned census bar counts
+  exactly.** 11 months are provider-defective at source (tick-ordering
+  jumps ~3,600 s; unanchorable/ambiguous clocks: GBPUSD 202410/202510,
+  USDJPY 202209/202410/202507/202510/202604, AUDUSD 202210/202410/
+  202510, EURUSD 202510) — refused, never spliced; Dukascopy
+  alternative-source fetch queued (separate directory
+  `m1-altsource-*/`, own manifests).
+- [x] **SIG-B2** Pre-register a volatility-conditioned trade-construction
   study: confirmed magnitude/MFE/MAE/duration signals as exit/sizing
   intelligence on an existing entry rule (the only legal path from the
   confirmed signals to expectancy; no threshold loops).
+  **2026-11-30:** executed end-to-end (TM campaign — see
+  `AI_ENGINE_V2_TM_PREREGISTRATION_20261130.md` / `_TM_RESULTS_`).
+  Primary endpoint (positive after-cost expectancy) FAILS for all six
+  policies — theoretically expected for a zero-edge entry. Isolation:
+  cost-aware selection improves per-trade expectancy 15x (−1.261 →
+  −0.083 net-ATR test; skipped subsets' naive mean −3.5/−4.3 ATR);
+  adaptive barriers/trailing add +0.02..+0.04. Discovery: ATR(24×H1)
+  barrier brackets are untradeable at low volatility under retail costs
+  — production-grade constructions need a cost-dominance floor.
 - [ ] **SIG-B3** Real economic-calendar feed to replace the burst proxy;
   re-test the event family only after SIG-B1/B3 data completeness.
+  **2026-11-30:** pre-registered as SIG-EV in
+  `AI_ENGINE_V2_PHASE4_DIRECTIONAL_PREREGISTRATION_20261130.md`
+  (in-repo BLS calendar providers; EV1 momentum / EV2 pre-positioning
+  reversal / EV3 event-conditioned magnitude sharpening).
 - [ ] **SIG-B4** Regime-conditional evaluation of the volatility signals
   for exit intelligence (pre-register first; no val/test re-use).
 - [ ] **SIG-B5** If SIG-B1 completes the corpus: re-run the directional
   screens once on the completed five-year coverage (single-shot,
-  pre-registered).
+  pre-registered). **2026-11-30:** corpus 97% complete (355/366);
+  remaining 11 months blocked on the Dukascopy alternative source —
+  B5 stays closed until then (no partial re-runs).
+
+## New items — 2026-11-30 (independent-review response + TM campaign)
+
+- [x] **SIG-R1..R6 (review findings):** all six resolved/verified —
+  see `AI_ENGINE_V2_SIG_REVIEW_RESPONSE_20261130.md`. Runner
+  reconstructed (Stage B bit-exact; C/F/E deltas recorded), CI green,
+  corpus 355/366, untouched-window replication of all four signals,
+  baselines dominated, p-floor fix + cross-currency + censoring
+  verified.
+- [ ] **SIG-TM2** Replay the TM management layer on the V1 Champion's
+  actual historical entry signals (requires the V1 signal-history
+  export from the production evidence base; identical entries, naive
+  vs AI management) — the only setting where management intelligence
+  can legally touch live expectancy. Pre-register before running.
+- [ ] **SIG-TM-D1** Cost-dominance floor study: pre-register a barrier
+  construction whose stop distance is max(volatility-scaled,
+  cost-multiple) so no trade can be cost-dominated; evaluate on the
+  untouched window (single-shot).
+- [ ] **SIG-CS / SIG-MI** Phase-4 directional families pre-registered
+  (cross-sectional currency strength; tick-rule order flow + tick
+  intensity) — same frozen chain; no re-tuning of failed families.
 
 ## Operator decision — 2026-11-29: DEMO → LIVE only for broker qualification
 
