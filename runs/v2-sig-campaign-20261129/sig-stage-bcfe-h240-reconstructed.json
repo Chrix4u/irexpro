@@ -1,0 +1,299 @@
+{
+ "scenario": "SIG_STAGE_BCFE",
+ "horizon": 240,
+ "seed": 20261129,
+ "holmFamilySize": 14,
+ "featureCorrection": "decTime excluded (row key, not a signal)",
+ "runner": "reconstructed 2026-11-30 (see module docstring)",
+ "stageA_familyVerdicts": {
+  "H1": {
+   "devStat": 0.005651639605375736,
+   "bar": 0.02,
+   "promoted": false
+  },
+  "H2": {
+   "devStat": -0.0010972087310284762,
+   "bar": 0.02,
+   "promoted": false
+  },
+  "H3": {
+   "devStat": 0.004486417690472644,
+   "bar": 0.02,
+   "promoted": false
+  },
+  "H4": {
+   "devStat": 0.0017135205981394508,
+   "bar": 0.02,
+   "promoted": false
+  },
+  "H5": {
+   "devStat": -0.0010972087310284762,
+   "bar": 0.02,
+   "promoted": false
+  },
+  "H6": {
+   "devStat": 0.37439541708324403,
+   "bar": 0.05,
+   "promoted": true
+  },
+  "H7": {
+   "devStat": 0.5030678569456518,
+   "bar": 0.55,
+   "promoted": false
+  },
+  "H8": {
+   "devStat": 0.29398460612970934,
+   "bar": 0.05,
+   "promoted": true
+  },
+  "H9": {
+   "devStat": 0.49889511306609163,
+   "bar": 0.05,
+   "promoted": true
+  },
+  "H10": {
+   "devStat": 0.6982274100276988,
+   "bar": null,
+   "promoted": false
+  },
+  "H11": {
+   "devStat": 0.00093795550090503,
+   "bar": 0.02,
+   "promoted": false
+  },
+  "H12": {
+   "devStat": 0.009335255782902285,
+   "bar": 0.02,
+   "promoted": false
+  },
+  "H13": {
+   "devStat": 0.5038581373016593,
+   "bar": 0.5146,
+   "promoted": false
+  },
+  "H14": {
+   "devStat": 0.5098841318937231,
+   "bar": 0.5146,
+   "promoted": false
+  }
+ },
+ "targets": {
+  "H6": {
+   "B_val_spearman": 0.37425537170203765,
+   "B_pass": true,
+   "C_test_spearman": 0.3610240698936478,
+   "C_test_mbb": {
+    "n": 8979,
+    "point": 0.3610240698936478,
+    "low": 0.33182132588093444,
+    "high": 0.3900852818599737,
+    "p": 0.0002,
+    "blockLength": 40,
+    "nBoot": 9999,
+    "alpha": 0.05,
+    "ciExcludesZero": true,
+    "method": "moving-block bootstrap of spearman"
+   },
+   "C_pass": true,
+   "C_test_perPair": {
+    "EURUSD": 0.33842839720286627,
+    "GBPUSD": 0.36528963317827146,
+    "USDJPY": 0.2428120414766312,
+    "AUDUSD": 0.3132041571466387,
+    "USDCAD": 0.2948694729663551,
+    "USDCHF": 0.3616317419843572
+   },
+   "C_p_raw": 0.0002,
+   "F_test_spearman_excl2023": 0.36220294425131816,
+   "F_signAgreement": true,
+   "E_fresh_spearman": 0.3187743938081292,
+   "E_fresh_n": 1640,
+   "C_p_holm": 0.0028,
+   "C_pass_holm": true
+  },
+  "H8_mfe": {
+   "B_val_spearman": 0.29062117522354985,
+   "B_pass": true,
+   "C_test_spearman": 0.2674992641013549,
+   "C_test_mbb": {
+    "n": 8979,
+    "point": 0.2674992641013549,
+    "low": 0.23594328817553245,
+    "high": 0.2993112346516312,
+    "p": 0.0002,
+    "blockLength": 40,
+    "nBoot": 9999,
+    "alpha": 0.05,
+    "ciExcludesZero": true,
+    "method": "moving-block bootstrap of spearman"
+   },
+   "C_pass": true,
+   "C_test_perPair": {
+    "EURUSD": 0.2632797858458676,
+    "GBPUSD": 0.2919573635676335,
+    "USDJPY": 0.22322196817543258,
+    "AUDUSD": 0.20815140037031427,
+    "USDCAD": 0.3435211002440868,
+    "USDCHF": 0.2833581867002926
+   },
+   "C_p_raw": 0.0002,
+   "F_test_spearman_excl2023": 0.2553840139412528,
+   "F_signAgreement": true,
+   "E_fresh_spearman": 0.24700172162501635,
+   "E_fresh_n": 1526,
+   "C_p_holm": 0.0028,
+   "C_pass_holm": true
+  },
+  "H8_mae": {
+   "B_val_spearman": 0.2654145850814993,
+   "B_pass": true,
+   "C_test_spearman": 0.28472003705161586,
+   "C_test_mbb": {
+    "n": 8979,
+    "point": 0.28472003705161586,
+    "low": 0.2526669573855295,
+    "high": 0.31666527499570934,
+    "p": 0.0002,
+    "blockLength": 40,
+    "nBoot": 9999,
+    "alpha": 0.05,
+    "ciExcludesZero": true,
+    "method": "moving-block bootstrap of spearman"
+   },
+   "C_pass": true,
+   "C_test_perPair": {
+    "EURUSD": 0.30441875985615646,
+    "GBPUSD": 0.3709533472605521,
+    "USDJPY": 0.24496483442844835,
+    "AUDUSD": 0.2833612547893931,
+    "USDCAD": 0.2638650557939983,
+    "USDCHF": 0.26582242924058935
+   },
+   "C_p_raw": 0.0002,
+   "F_test_spearman_excl2023": 0.26946941084387266,
+   "F_signAgreement": true,
+   "E_fresh_spearman": 0.17827713385442673,
+   "E_fresh_n": 1526,
+   "C_p_holm": 0.0028,
+   "C_pass_holm": true
+  },
+  "H9": {
+   "B_val_spearman": 0.46559774973522805,
+   "B_pass": true,
+   "C_test_spearman": 0.4573014599809538,
+   "C_test_mbb": {
+    "n": 6376,
+    "point": 0.4573014599809538,
+    "low": 0.43542695868608283,
+    "high": 0.47860833871673736,
+    "p": 0.0002,
+    "blockLength": 31,
+    "nBoot": 9999,
+    "alpha": 0.05,
+    "ciExcludesZero": true,
+    "method": "moving-block bootstrap of spearman"
+   },
+   "C_pass": true,
+   "C_test_perPair": {
+    "EURUSD": 0.44921364306601286,
+    "GBPUSD": 0.524109945148768,
+    "USDJPY": 0.3867839800564748,
+    "AUDUSD": 0.3899719507622451,
+    "USDCAD": 0.4932711227920207,
+    "USDCHF": 0.4910446086559911
+   },
+   "C_p_raw": 0.0002,
+   "F_test_spearman_excl2023": 0.45759474347482415,
+   "F_signAgreement": true,
+   "E_fresh_spearman": 0.4614641356084539,
+   "E_fresh_n": 1092,
+   "C_p_holm": 0.0028,
+   "C_pass_holm": true
+  }
+ },
+ "reproductionCheck": {
+  "note": "Stage B reproduces the original bit-exactly; C/F/E deltas reflect the lost runner's unrecoverable final-fit detail (dev+val refit); all pass/fail verdicts agree.",
+  "fields": {
+   "H6.B_val_spearman": {
+    "original": 0.37425537170203765,
+    "reconstructed": 0.37425537170203765,
+    "delta": 0.0
+   },
+   "H6.C_test_spearman": {
+    "original": 0.3668445858494944,
+    "reconstructed": 0.3610240698936478,
+    "delta": -0.005820515955846595
+   },
+   "H6.F_test_spearman_excl2023": {
+    "original": 0.3697502434307855,
+    "reconstructed": 0.36220294425131816,
+    "delta": -0.007547299179467337
+   },
+   "H6.E_fresh_spearman": {
+    "original": 0.3097911393853213,
+    "reconstructed": 0.3187743938081292,
+    "delta": 0.008983254422807896
+   },
+   "H8_mfe.B_val_spearman": {
+    "original": 0.29062117522354985,
+    "reconstructed": 0.29062117522354985,
+    "delta": 0.0
+   },
+   "H8_mfe.C_test_spearman": {
+    "original": 0.2817020414459021,
+    "reconstructed": 0.2674992641013549,
+    "delta": -0.014202777344547224
+   },
+   "H8_mfe.F_test_spearman_excl2023": {
+    "original": 0.28433072087788375,
+    "reconstructed": 0.2553840139412528,
+    "delta": -0.028946706936630928
+   },
+   "H8_mfe.E_fresh_spearman": {
+    "original": 0.26441750082940463,
+    "reconstructed": 0.24700172162501635,
+    "delta": -0.017415779204388276
+   },
+   "H8_mae.B_val_spearman": {
+    "original": 0.2654145850814993,
+    "reconstructed": 0.2654145850814993,
+    "delta": 0.0
+   },
+   "H8_mae.C_test_spearman": {
+    "original": 0.29663668054026754,
+    "reconstructed": 0.28472003705161586,
+    "delta": -0.01191664348865168
+   },
+   "H8_mae.F_test_spearman_excl2023": {
+    "original": 0.28189583923193234,
+    "reconstructed": 0.26946941084387266,
+    "delta": -0.012426428388059685
+   },
+   "H8_mae.E_fresh_spearman": {
+    "original": 0.2218698536984469,
+    "reconstructed": 0.17827713385442673,
+    "delta": -0.04359271984402016
+   },
+   "H9.B_val_spearman": {
+    "original": 0.46559774973522805,
+    "reconstructed": 0.46559774973522805,
+    "delta": 0.0
+   },
+   "H9.C_test_spearman": {
+    "original": 0.45837621656094363,
+    "reconstructed": 0.4573014599809538,
+    "delta": -0.001074756579989844
+   },
+   "H9.F_test_spearman_excl2023": {
+    "original": 0.4621244835022614,
+    "reconstructed": 0.45759474347482415,
+    "delta": -0.0045297400274372235
+   },
+   "H9.E_fresh_spearman": {
+    "original": 0.46450070295957124,
+    "reconstructed": 0.4614641356084539,
+    "delta": -0.0030365673511173474
+   }
+  }
+ }
+}

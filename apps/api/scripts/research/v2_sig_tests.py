@@ -45,6 +45,18 @@ check("mbb CI excludes 0", res["low"] > 0)
 res0 = core.moving_block_bootstrap(rng.normal(0.0, 1.0, 4000), n_boot=999)
 check("mbb null series p large", res0["p"] > 0.05)
 
+# 3b. MBB p-value floor (review finding 2026-11-30): a zero tail count must
+# report p >= 2/(B+1) (add-one correction), never exactly 0.0.
+res_strong = core.moving_block_bootstrap(rng.normal(5.0, 0.01, 4000),
+                                         n_boot=999)
+check("mbb p floored at 2/(B+1)", res_strong["p"] >= 2 / 1000 - 1e-12
+      and res_strong["p"] > 0)
+y_strong = (rng.normal(size=4000) > 0).astype(int)
+x_strong = y_strong * 50.0 + rng.normal(size=4000)
+boot_strong = core.bootstrap_index_stat(y_strong, x_strong, "auc", n_boot=499)
+check("index-stat p floored at 2/(B+1)",
+      boot_strong["p"] >= 2 / 500 - 1e-12 and boot_strong["p"] > 0)
+
 # 4. index-stat bootstrap regression: same fix
 y = (rng.normal(size=4000) > 0).astype(int)
 x = y * 0.8 + rng.normal(size=4000)  # informative feature

@@ -343,9 +343,13 @@ def moving_block_bootstrap(values: np.ndarray,
     lo, hi = np.quantile(stats, [alpha / 2, 1 - alpha / 2])
     # H0: mean = 0 -> uncentered tail probability of the bootstrap
     # distribution (the centred variant is degenerate: it always yields
-    # p ~ 1 because the resampling distribution is centred on the point)
-    tail_low = float((stats <= 0).mean())
-    tail_high = float((stats >= 0).mean())
+    # p ~ 1 because the resampling distribution is centred on the point).
+    # Add-one correction: a zero tail count must not report p = 0.0 — the
+    # smallest attainable two-sided p with B replicates is 2/(B+1)
+    # (review finding: artifact p-values of exactly 0.0 are reported as
+    # p < 2/(B+1), i.e. < 0.0002 at B = 9,999).
+    tail_low = (float(np.count_nonzero(stats <= 0)) + 1.0) / (n_boot + 1.0)
+    tail_high = (float(np.count_nonzero(stats >= 0)) + 1.0) / (n_boot + 1.0)
     p = min(1.0, 2.0 * min(tail_low, tail_high))
     return {"n": n, "point": point, "low": float(lo), "high": float(hi),
             "p": p, "blockLength": b, "nBoot": n_boot, "alpha": alpha,
@@ -381,9 +385,10 @@ def bootstrap_index_stat(y: np.ndarray, x: np.ndarray, stat: str = "auc",
         stats[i] = _index_stat(y[idx], x[idx], stat)
     lo, hi = np.quantile(stats, [alpha / 2, 1 - alpha / 2])
     # H0: statistic = 0 -> uncentered tail probability (centred variant is
-    # degenerate, always p ~ 1; see moving_block_bootstrap note)
-    tail_low = float((stats <= 0).mean())
-    tail_high = float((stats >= 0).mean())
+    # degenerate, always p ~ 1; see moving_block_bootstrap note). Add-one
+    # correction as above: p is floored at 2/(B+1), never exactly 0.
+    tail_low = (float(np.count_nonzero(stats <= 0)) + 1.0) / (n_boot + 1.0)
+    tail_high = (float(np.count_nonzero(stats >= 0)) + 1.0) / (n_boot + 1.0)
     p = min(1.0, 2.0 * min(tail_low, tail_high))
     return {"n": n, "point": float(point), "low": float(lo), "high": float(hi),
             "p": p, "blockLength": b, "nBoot": n_boot, "alpha": alpha,
