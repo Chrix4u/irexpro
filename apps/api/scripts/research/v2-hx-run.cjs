@@ -77,8 +77,8 @@ function runSymbol(symbol, dataDir, stateDir, nFolds) {
 
   const fixture = buildRhFixture({ dataDir, symbols: [symbol], months });
   const provenance = fixture.perSymbol[0];
-  console.log('[hx-run] %s: %d M1 bars, measured median spread %.2f pips',
-    symbol, provenance.m1Bars, provenance.measuredSpread.medianSpreadPips);
+  console.log('[hx-run] %s: %d M1 bars, measured median spread %s pips',
+    symbol, provenance.m1Bars, provenance.measuredSpread.medianSpreadPips.toFixed(2));
 
   const dataset = buildHxDataset(fixture, { horizons: HX_HORIZON_MINUTES });
   console.log('[hx-run] %s: %d hourly decision rows', symbol, dataset.rows.length);
@@ -212,11 +212,12 @@ function runAssemble(stateDir) {
     gate.recommendation, gate.anyFamilyPass, gate.usdjpyFreshReplicated);
   for (const c of assembled.pooled.testCells) {
     if (c.modelId === 'logistic-l2') {
+      const fmt = (v) => (v === null || v === undefined ? 'null' : v.toFixed(4));
       console.log('[hx-run] test %s h=%dm meanR=%s ci=[%s, %s] holmP=%s pass=%s',
         c.cell.symbol, c.cell.horizonMinutes,
         c.stats.meanR === null ? 'null' : c.stats.meanR.toFixed(4),
-        c.stats.ci95 && c.stats.ci95[0] === null ? 'null' : c.stats.ci95[0].toFixed(4),
-        c.stats.ci95 && c.stats.ci95[1] === null ? 'null' : c.stats.ci95[1].toFixed(4),
+        c.stats.ci95 === null ? 'null' : fmt(c.stats.ci95[0]),
+        c.stats.ci95 === null ? 'null' : fmt(c.stats.ci95[1]),
         c.holmAdjustedP === null ? 'null' : c.holmAdjustedP.toFixed(4),
         c.passesFamilywise);
     }

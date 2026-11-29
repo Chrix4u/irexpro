@@ -54,6 +54,17 @@ test('mbbMeanCi brackets the point estimate and widens with dependence', () => {
   );
 });
 
+test('mbbMeanCi withholds the interval for degenerate short series', () => {
+  const one = mbbMeanCi([0.3], { nBoot: 500 });
+  assert.strictEqual(one.point, 0.3);
+  assert.strictEqual(one.ci, null);
+  assert.strictEqual(one.degenerate, true);
+  assert.ok(one.method.includes('insufficient observations'));
+  const few = mbbMeanCi([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7], { nBoot: 500 });
+  assert.strictEqual(few.ci, null);
+  assert.strictEqual(few.degenerate, true);
+});
+
 test('mbbMeanCi on a constant series yields a zero-width interval', () => {
   const ci = mbbMeanCi(Array(600).fill(2.5), { nBoot: 500 });
   assert.strictEqual(ci.point, 2.5);
@@ -64,7 +75,10 @@ test('mbbMeanCi rejects empty, non-finite, and invalid bootstrap settings', () =
   assert.throws(() => mbbMeanCi([]), /HX_STAT_SERIES_EMPTY/);
   assert.throws(() => mbbMeanCi([1, NaN]), /HX_STAT_SERIES_NOT_FINITE/);
   assert.throws(() => mbbMeanCi([1, 2, 3], { nBoot: 10 }), /HX_STAT_BOOT_INVALID/);
-  assert.throws(() => mbbMeanCi([1, 2, 3], { blockLength: 0 }), /HX_STAT_BLOCK_INVALID/);
+  assert.throws(
+    () => mbbMeanCi(Array.from({ length: 10 }, () => 1), { blockLength: 0 }),
+    /HX_STAT_BLOCK_INVALID/,
+  );
 });
 
 test('chooseBlockLength grows with n and with measured dependence', () => {

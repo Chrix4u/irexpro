@@ -98,6 +98,25 @@ function mbbMeanCi(values, { nBoot = 2000, alpha = 0.05, blockLength = null, see
     throw new Error(`HX_STAT_BOOT_INVALID:nBoot ${nBoot}`);
   }
   const n = values.length;
+  const point = values.reduce((s, v) => s + v, 0) / n;
+  if (n < 8) {
+    // Degenerate series: no block bootstrap is meaningful; return the
+    // point with a NULL interval (callers must treat null as "no
+    // evidence", never as a zero-width interval of confidence).
+    return Object.freeze({
+      point,
+      ci: null,
+      low: null,
+      high: null,
+      alpha,
+      blockLength: null,
+      nBoot: 0,
+      n,
+      lag1: n >= 3 ? lag1Autocorrelation(values) : 0,
+      degenerate: true,
+      method: 'insufficient observations (n < 8) for block bootstrap; interval withheld',
+    });
+  }
   const b = blockLength === null || blockLength === undefined
     ? chooseBlockLength(n, { observedLag1: lag1Autocorrelation(values) })
     : blockLength;
@@ -120,7 +139,6 @@ function mbbMeanCi(values, { nBoot = 2000, alpha = 0.05, blockLength = null, see
     means[k] = sum / Math.max(count, 1);
   }
   means.sort((x, y) => x - y);
-  const point = values.reduce((s, v) => s + v, 0) / n;
   const lower = means[Math.floor((alpha / 2) * nBoot)];
   const upper = means[Math.min(nBoot - 1, Math.ceil((1 - alpha / 2) * nBoot) - 1)];
   return Object.freeze({

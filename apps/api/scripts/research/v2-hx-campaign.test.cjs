@@ -159,10 +159,28 @@ test('evaluateHxCell evaluates the full grid on synthetic data', () => {
       assert.ok(m[partition] && m[partition].n > 0, `${modelId} ${partition}`);
       const variants = Object.keys(m[partition].trades);
       assert.ok(variants.includes('baseline'));
+      // Threshold 0 on closure-free synthetic data must produce trades.
+      if (m[partition].trades.baseline.nTrades !== undefined) {
+        assert.ok(m[partition].trades.baseline.nTrades > 0,
+          `${modelId} ${partition} produced zero trades (shape regression)`);
+        assert.ok(m[partition].trades.baseline.ci95 !== null,
+          `${modelId} ${partition} MBB CI must be present for n>=8 trades`);
+      }
       assert.ok(variants.includes('highCommission'));
       assert.ok(variants.includes('slippage0_5'));
       assert.ok(variants.includes('slippage1_0'));
       assert.ok(variants.includes('financedAllHolds'));
+      const fin = m[partition].trades.financedAllHolds;
+      const base = m[partition].trades.baseline;
+      if (fin.meanR !== null && base.meanR !== null && fin.nTrades === base.nTrades) {
+        // Closure-free synthetic data: the only difference is the financing
+        // deduction of 0.5R/24h x (h/60) hours per trade.
+        const expectedDrop = (0.5 / 24) * (60 / 60);
+        assert.ok(
+          Math.abs((base.meanR - fin.meanR) - expectedDrop) < 0.05,
+          `financing must deduct ~${expectedDrop.toFixed(3)}R, got ${(base.meanR - fin.meanR).toFixed(4)}`,
+        );
+      }
       assert.ok(typeof m[partition].closureSpanningSignals === 'number');
       assert.ok(m[partition].auc.auc === null || (m[partition].auc.auc > 0 && m[partition].auc.auc < 1));
     }

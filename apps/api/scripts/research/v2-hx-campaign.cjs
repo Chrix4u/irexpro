@@ -191,7 +191,7 @@ function walkForwardOof(devRows, { nFolds, horizonMinutes, modelId, foldBoundari
     for (const row of evalRows) {
       preds.push(Object.freeze({
         t: row.t,
-        p: model.predict(row.features).p,
+        p: model.predict(scaler ? applyScaler(scaler, row.features) : row.features).p,
         fwdRet: row.horizons[horizonMinutes].fwdRet,
         up: row.horizons[horizonMinutes].up,
         spansClosure: row.horizons[horizonMinutes].spansClosure,
@@ -224,7 +224,8 @@ function tradeStats(trades, { nBoot = 2000, seed = 20261129 } = {}) {
   return Object.freeze({
     nTrades: trades.length,
     meanR: ci.point,
-    ci95: Object.freeze([ci.low, ci.high]),
+    ci95: ci.ci === null ? null : Object.freeze([ci.low, ci.high]),
+    degenerate: ci.degenerate === true,
     hitRate: hits / trades.length,
     lag1: ci.lag1,
     blockLength: ci.blockLength,
@@ -233,7 +234,7 @@ function tradeStats(trades, { nBoot = 2000, seed = 20261129 } = {}) {
 
 function aucStats(rows, horizonMinutes) {
   const items = rows.map((r) => ({
-    score: r.preds.p,
+    score: r.p,
     y: r.horizons ? r.horizons[horizonMinutes].up : r.up,
   }));
   const result = fastAuc(items);
@@ -246,11 +247,6 @@ function aucStats(rows, horizonMinutes) {
     auc, se, n1: result.n1, n0: result.n0,
     note: 'Hanley-McNeil SE (i.i.d.); dependence-aware intervals are the MBB mean-R CIs',
   });
-}
-
-function sigmoidP(model, features, scaler) {
-  const feats = scaler ? applyScaler(scaler, features) : features;
-  return model.predict(feats).p;
 }
 
 /** Cost variants for the full cost grid (HX-8). */
@@ -277,7 +273,7 @@ function predictRows(modelId, trainRows, evalRows, horizonMinutes) {
   model.fit(adaptedTrain, { scaler });
   return evalRows.map((row) => Object.freeze({
     t: row.t,
-    preds: { p: model.predict(row.features).p },
+    p: model.predict(scaler ? applyScaler(scaler, row.features) : row.features).p,
     horizonMinutes,
     up: row.horizons[horizonMinutes].up,
     fwdRet: row.horizons[horizonMinutes].fwdRet,
@@ -330,7 +326,7 @@ function evaluateHxCell({
     const models = {
       oof: {
         n: oof.preds.length,
-        auc: aucStats(oof.preds.map((p) => ({ preds: { p: p.p }, up: p.up })), horizonMinutes),
+        auc: aucStats(oof.preds, horizonMinutes),
         trades: tradeStats(tradesFromPreds(oof.preds, {
           threshold, sigma, costRet: costRetOf('baseline'),
         }), { seed }),
@@ -358,15 +354,17 @@ function evaluateHxCell({
       // Financing sensitivity: include closure-spanning trades and
       // deduct 0.5R/24h of held time.
       const financedTrades = preds
-        .filter((p) => Math.abs(p.preds.p - 0.5) >= threshold)
+        .filter((p) => Math.abs(p.p - 0.5) >= threshold)
         .map((p) => {
-          const dir = p.preds.p >= 0.5 ? 1 : -1;
-          return (dir * p.fwdRet - costRetOf('baseline')
-            - finPerHour * (horizonMinutes / 60)) / sigma;
+          const dir = p.p >= 0.5 ? 1 : -1;
+          // Financing is already in R units (0.5R per 24h of held time),
+          // so it is deducted AFTER the sigma normalization, never inside it.
+          return (dir * p.fwdRet - costRetOf('baseline')) / sigma
+            - finPerHour * (horizonMinutes / 60);
         });
       costResults.financedAllHolds = tradeStats(financedTrades, { seed });
       const closureHolds = preds.filter((p) => p.spansClosure
-        && Math.abs(p.preds.p - 0.5) >= threshold).length;
+        && Math.abs(p.p - 0.5) >= threshold).length;
       models[partition] = {
         n: preds.length,
         auc: aucStats(preds, horizonMinutes),
@@ -462,8 +460,12 @@ function assembleHxCampaign(perSymbolCells, { primaryModelId = 'logistic-l2' } =
 
   const anyFamilyPass = family.some((c) => c.passesFamilywise);
   const usdjpyFresh = freshCells.filter((c) => c.cell.symbol === 'USDJPY');
-  const usdjpyReplicated = usdjpyFresh.some((c) => c.stats.meanR > 0 && c.stats.ci95[1] > 0)
-    && usdjpyFresh.some((c) => c.auc && c.auc.auc !== null && c.auc.auc > 0.5);
+  // Replication requires the MBB interval to EXCLUDE zero (lower bound
+  // above zero) AND an above-chance AUC on the fresh segment.
+  const usdjpyReplicated = usdjpyFresh.some(
+    (c) => c.stats.meanR !== null && c.stats.meanR > 0
+      && c.stats.ci95 !== null && c.stats.ci95[0] > 0,
+  ) && usdjpyFresh.some((c) => c.auc && c.auc.auc !== null && c.auc.auc > 0.5);
 
   const recommendation = anyFamilyPass && usdjpyReplicated
     ? 'BROKER_CONNECTED_DEMO_EVALUATION_ONLY'
