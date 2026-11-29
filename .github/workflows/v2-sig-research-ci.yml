@@ -30,6 +30,7 @@ jobs:
           python3 -m py_compile apps/api/scripts/research/v2_sig_stage_bc.py
           python3 -m py_compile apps/api/scripts/research/v2_tm_engine.py
           python3 -m py_compile apps/api/scripts/research/v2_tm_run.py
+          python3 -m py_compile apps/api/scripts/research/hx_dukascopy_altsource.py
       - name: Unit tests (SIG core invariants)
         run: python3 apps/api/scripts/research/v2_sig_tests.py
       - name: Unit tests (TM engine simulator)

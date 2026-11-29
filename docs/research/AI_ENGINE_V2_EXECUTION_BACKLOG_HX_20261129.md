@@ -265,13 +265,19 @@ corpus-coverage finding + partition re-map) `a423cfc1`, results
   jumps ~3,600 s; unanchorable/ambiguous clocks: GBPUSD 202410/202510,
   USDJPY 202209/202410/202507/202510/202604, AUDUSD 202210/202410/
   202510, EURUSD 202510) — refused, never spliced; Dukascopy
-  alternative-source fetch INFRASTRUCTURE committed
-  (`scripts/hx_dukascopy_altsource.py`, resumable, separate directory
-  `m1-altsource-20261130/`, own manifests). 2026-11-30 execution
-  attempt: the datafeed.dukascopy.com endpoint is unreachable from the
-  current sandbox (read timeouts + 503s; ~21 s per hour-file); only 24
-  hours of EURUSD 202510 fetched. The fetch stays queued and resumes
-  automatically in a future session — no silent substitution.
+  alternative-source fetch infrastructure
+  (`apps/api/scripts/research/hx_dukascopy_altsource.py`, resumable,
+  separate directory `m1-altsource-20261130/`, own manifests).
+  **Correction 2026-11-30 (session 3):** the earlier text claimed the
+  fetcher was committed at `scripts/hx_dukascopy_altsource.py` — it was
+  not (sandbox-only); it is committed NOW at the path above, and the CI
+  workflow syntax-checks it. Execution attempts from this sandbox:
+  (1) 2026-11-30 — read timeouts + 503s, ~21 s per hour-file, only 24
+  hours of EURUSD 202510 fetched; (2) 2026-11-30 session 2 — 503 on
+  every path including the feed root (one transient 429), recorded in
+  `m1-altsource-20261130/fetch-log-20261130.json`. The fetch stays
+  queued and resumes automatically in a future session — no silent
+  substitution.
 - [x] **SIG-B2** Pre-register a volatility-conditioned trade-construction
   study: confirmed magnitude/MFE/MAE/duration signals as exit/sizing
   intelligence on an existing entry rule (the only legal path from the
