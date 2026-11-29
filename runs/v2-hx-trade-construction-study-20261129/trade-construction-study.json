@@ -1,0 +1,1965 @@
+{
+ "scenario": "HX_TRADE_CONSTRUCTION_STUDY",
+ "runDate": "2026-11-29",
+ "question": "Can entry timing, exit intelligence and cost-aware admission convert the mild direction signal (test AUC ~0.53) into positive after-cost expectancy under realistic Pepperstone costs?",
+ "protocol": {
+  "selection": "A0 threshold and A1 q selected on dev OOF only (q grid 5/10/20%, min-n 50); sealed evaluation on test 2026-05..10; fresh segment untouched",
+  "arms": {
+   "A0_baseline": "campaign construction (dev-frozen absolute threshold, market entry, horizon-end exit)",
+   "A1_quantileAdmission": "rolling-quantile admission over trailing 200 scores (directive-6 fix), horizon-end exit",
+   "A2_spreadGate": "A1 + trade only when current M1 spread <= dev median",
+   "A3_asymmetricExits": "A1 + stop 1.0 sigma / target 1.5 sigma, pessimistic same-bar rule, time-stop at horizon end",
+   "A4_limitEntry": "A1 signals with limit at 0.25 sigma adverse, fill within half-horizon else no trade",
+   "A5_combined": "A2 admission + A3 exits"
+  },
+  "costModel": {
+   "primary": "Pepperstone Razor: published avg spread (crossed once) + $7.00 RT commission converted at live pip value + 0.2 pips slippage",
+   "razorSpreadsPips": {
+    "EURUSD": 0.1,
+    "GBPUSD": 0.3,
+    "USDJPY": 0.3,
+    "AUDUSD": 0.1,
+    "USDCAD": 0.2,
+    "USDCHF": 0.2
+   },
+   "commissionUsdRt": 7,
+   "slippagePips": 0.2,
+   "financingSensitivity": "2.5% p.a. on 240m holds crossing the 22:00 UTC overnight line",
+   "secondary": "measured tick spread + same commission/slippage (per-cell measuredCostPips)"
+  },
+  "family": "6 pre-specified arms, pooled test trades, 9,999-replicate MBB CIs"
+ },
+ "perCell": [
+  {
+   "symbol": "EURUSD",
+   "horizonMinutes": 15,
+   "thresholdFrozen": 0.15,
+   "qSelected": 0.05,
+   "razorCostPips": 1,
+   "measuredCostPips": 1.2,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 141,
+     "meanR": -0.06955641625018774,
+     "ci95": [
+      -0.16138511286973606,
+      0.006548440572824489
+     ],
+     "hitRate": 0.48226950354609927
+    },
+    "A2_spreadGate": {
+     "nTrades": 69,
+     "meanR": -0.10692105784099062,
+     "ci95": [
+      -0.28809051738827857,
+      0.038604424984719624
+     ],
+     "hitRate": 0.43478260869565216
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 141,
+     "meanR": -0.10852949193869284,
+     "ci95": [
+      -0.21310119036935585,
+      -0.025539563163311046
+     ],
+     "hitRate": 0.46099290780141844
+    },
+    "A4_limitEntry": {
+     "nTrades": 51,
+     "meanR": -0.11805708138031845,
+     "ci95": [
+      -0.29460201299812255,
+      0.03250106969737699
+     ],
+     "hitRate": 0.43137254901960786
+    },
+    "A5_combined": {
+     "nTrades": 69,
+     "meanR": -0.1427262611627801,
+     "ci95": [
+      -0.30539999722291716,
+      0.0006508927196803475
+     ],
+     "hitRate": 0.4057971014492754
+    }
+   }
+  },
+  {
+   "symbol": "EURUSD",
+   "horizonMinutes": 30,
+   "thresholdFrozen": 0.15,
+   "qSelected": 0.2,
+   "razorCostPips": 1,
+   "measuredCostPips": 1.2,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 617,
+     "meanR": -0.08838283983994061,
+     "ci95": [
+      -0.13156755736044362,
+      -0.04485576491160653
+     ],
+     "hitRate": 0.4100486223662885
+    },
+    "A2_spreadGate": {
+     "nTrades": 319,
+     "meanR": -0.0617176829196583,
+     "ci95": [
+      -0.11635549908240217,
+      0.0017527398571970452
+     ],
+     "hitRate": 0.4106583072100313
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 617,
+     "meanR": -0.09002482592705409,
+     "ci95": [
+      -0.13061761611984796,
+      -0.050550062951018875
+     ],
+     "hitRate": 0.4035656401944895
+    },
+    "A4_limitEntry": {
+     "nTrades": 248,
+     "meanR": -0.10795960115714032,
+     "ci95": [
+      -0.16842163254144368,
+      -0.0364733638414042
+     ],
+     "hitRate": 0.43548387096774194
+    },
+    "A5_combined": {
+     "nTrades": 319,
+     "meanR": -0.07293262292552836,
+     "ci95": [
+      -0.11733534097264073,
+      -0.018930587151882616
+     ],
+     "hitRate": 0.4012539184952978
+    }
+   }
+  },
+  {
+   "symbol": "EURUSD",
+   "horizonMinutes": 60,
+   "thresholdFrozen": 0.15,
+   "qSelected": 0.2,
+   "razorCostPips": 1,
+   "measuredCostPips": 1.2,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 633,
+     "meanR": -0.013200993249345249,
+     "ci95": [
+      -0.06158486565459165,
+      0.030351879677333087
+     ],
+     "hitRate": 0.4707740916271722
+    },
+    "A2_spreadGate": {
+     "nTrades": 339,
+     "meanR": -0.023510382011686086,
+     "ci95": [
+      -0.08710901238757743,
+      0.03791750932828881
+     ],
+     "hitRate": 0.45427728613569324
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 633,
+     "meanR": -0.018888536727387047,
+     "ci95": [
+      -0.06293220710397886,
+      0.021505662647522742
+     ],
+     "hitRate": 0.46919431279620855
+    },
+    "A4_limitEntry": {
+     "nTrades": 254,
+     "meanR": 0.010458571334883624,
+     "ci95": [
+      -0.08282973995459508,
+      0.10038042880684879
+     ],
+     "hitRate": 0.468503937007874
+    },
+    "A5_combined": {
+     "nTrades": 339,
+     "meanR": -0.03953258006739567,
+     "ci95": [
+      -0.09938542723553134,
+      0.019156102034998814
+     ],
+     "hitRate": 0.45132743362831856
+    }
+   }
+  },
+  {
+   "symbol": "EURUSD",
+   "horizonMinutes": 120,
+   "thresholdFrozen": 0.15,
+   "qSelected": 0.05,
+   "razorCostPips": 1,
+   "measuredCostPips": 1.2,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 142,
+     "meanR": 0.07045691026035718,
+     "ci95": [
+      -0.022490617466569614,
+      0.16682490638618597
+     ],
+     "hitRate": 0.5563380281690141
+    },
+    "A2_spreadGate": {
+     "nTrades": 72,
+     "meanR": 0.0933535795989966,
+     "ci95": [
+      -0.07171021026619302,
+      0.23782106504171402
+     ],
+     "hitRate": 0.5277777777777778
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 142,
+     "meanR": 0.08007347906735748,
+     "ci95": [
+      -0.005771466216036791,
+      0.16249036252938368
+     ],
+     "hitRate": 0.5422535211267606
+    },
+    "A4_limitEntry": {
+     "nTrades": 57,
+     "meanR": 0.035877283880252284,
+     "ci95": [
+      -0.07387636609933489,
+      0.24795468546667984
+     ],
+     "hitRate": 0.5789473684210527
+    },
+    "A5_combined": {
+     "nTrades": 72,
+     "meanR": 0.08977773570134653,
+     "ci95": [
+      -0.05291081689770544,
+      0.2065336550440499
+     ],
+     "hitRate": 0.5
+    }
+   }
+  },
+  {
+   "symbol": "EURUSD",
+   "horizonMinutes": 240,
+   "thresholdFrozen": 0,
+   "qSelected": 0.1,
+   "razorCostPips": 1,
+   "measuredCostPips": 1.2,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 3021,
+     "meanR": -0.0275805378620744,
+     "ci95": [
+      -0.060825196051178795,
+      0.004238606043222539
+     ],
+     "hitRate": 0.46209864283349883
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 296,
+     "meanR": 0.08508784090971162,
+     "ci95": [
+      -0.02620849509369157,
+      0.18407876012833216
+     ],
+     "hitRate": 0.5641891891891891
+    },
+    "A2_spreadGate": {
+     "nTrades": 162,
+     "meanR": 0.10168346094338451,
+     "ci95": [
+      -0.06802900975358496,
+      0.23190829107025124
+     ],
+     "hitRate": 0.5679012345679012
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 296,
+     "meanR": 0.05261797094614787,
+     "ci95": [
+      -0.04052176086669377,
+      0.13208625741498062
+     ],
+     "hitRate": 0.5506756756756757
+    },
+    "A4_limitEntry": {
+     "nTrades": 115,
+     "meanR": 0.09333279224413171,
+     "ci95": [
+      -0.09112933777128687,
+      0.26485902724395033
+     ],
+     "hitRate": 0.5304347826086957
+    },
+    "A5_combined": {
+     "nTrades": 162,
+     "meanR": 0.06498519410361919,
+     "ci95": [
+      -0.0792616272535451,
+      0.17462016123546822
+     ],
+     "hitRate": 0.5493827160493827
+    }
+   }
+  },
+  {
+   "symbol": "GBPUSD",
+   "horizonMinutes": 15,
+   "thresholdFrozen": 0,
+   "qSelected": 0.1,
+   "razorCostPips": 1.2,
+   "measuredCostPips": 1.8,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 3130,
+     "meanR": -0.13553597729201983,
+     "ci95": [
+      -0.15526184649518604,
+      -0.11439377602824814
+     ],
+     "hitRate": 0.3543130990415335
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 322,
+     "meanR": -0.14348023842666446,
+     "ci95": [
+      -0.2189531101305959,
+      -0.05181349633667682
+     ],
+     "hitRate": 0.36335403726708076
+    },
+    "A2_spreadGate": {
+     "nTrades": 291,
+     "meanR": -0.188072359389342,
+     "ci95": [
+      -0.2577978289977212,
+      -0.11014772429547993
+     ],
+     "hitRate": 0.3539518900343643
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 322,
+     "meanR": -0.1655385550092024,
+     "ci95": [
+      -0.2229889884675597,
+      -0.0965850357235561
+     ],
+     "hitRate": 0.36024844720496896
+    },
+    "A4_limitEntry": {
+     "nTrades": 147,
+     "meanR": -0.18636034886094377,
+     "ci95": [
+      -0.29296508532528726,
+      -0.07567478022466505
+     ],
+     "hitRate": 0.3741496598639456
+    },
+    "A5_combined": {
+     "nTrades": 291,
+     "meanR": -0.18987177329163116,
+     "ci95": [
+      -0.2541593614912013,
+      -0.11242250787354864
+     ],
+     "hitRate": 0.35051546391752575
+    }
+   }
+  },
+  {
+   "symbol": "GBPUSD",
+   "horizonMinutes": 30,
+   "thresholdFrozen": 0.1,
+   "qSelected": 0.05,
+   "razorCostPips": 1.2,
+   "measuredCostPips": 1.8,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 155,
+     "meanR": -0.05174952759904323,
+     "ci95": [
+      -0.18156745250927553,
+      0.07721424161587664
+     ],
+     "hitRate": 0.4838709677419355
+    },
+    "A2_spreadGate": {
+     "nTrades": 143,
+     "meanR": -0.07684406771890412,
+     "ci95": [
+      -0.21422615797154795,
+      0.07108126784780669
+     ],
+     "hitRate": 0.46853146853146854
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 155,
+     "meanR": -0.05641210297548999,
+     "ci95": [
+      -0.17382412489673968,
+      0.061101565527466914
+     ],
+     "hitRate": 0.45806451612903226
+    },
+    "A4_limitEntry": {
+     "nTrades": 78,
+     "meanR": -0.11234601110374406,
+     "ci95": [
+      -0.36630361721124494,
+      0.10712460610509585
+     ],
+     "hitRate": 0.47435897435897434
+    },
+    "A5_combined": {
+     "nTrades": 143,
+     "meanR": -0.08367657536518376,
+     "ci95": [
+      -0.2074808032056362,
+      0.05405100427527987
+     ],
+     "hitRate": 0.4405594405594406
+    }
+   }
+  },
+  {
+   "symbol": "GBPUSD",
+   "horizonMinutes": 60,
+   "thresholdFrozen": 0.15,
+   "qSelected": 0.05,
+   "razorCostPips": 1.2,
+   "measuredCostPips": 1.8,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 156,
+     "meanR": -0.03873939618051513,
+     "ci95": [
+      -0.16649513751572645,
+      0.08739732277804534
+     ],
+     "hitRate": 0.47435897435897434
+    },
+    "A2_spreadGate": {
+     "nTrades": 133,
+     "meanR": -0.022286490356074728,
+     "ci95": [
+      -0.15540113205028422,
+      0.1170519408544781
+     ],
+     "hitRate": 0.49624060150375937
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 156,
+     "meanR": -0.0037933434182936578,
+     "ci95": [
+      -0.1227153806327383,
+      0.11052748382797745
+     ],
+     "hitRate": 0.46794871794871795
+    },
+    "A4_limitEntry": {
+     "nTrades": 68,
+     "meanR": -0.15426995329041002,
+     "ci95": [
+      -0.3870669948239347,
+      0.031572990801805846
+     ],
+     "hitRate": 0.4411764705882353
+    },
+    "A5_combined": {
+     "nTrades": 133,
+     "meanR": 0.01741042855688882,
+     "ci95": [
+      -0.10018295993982447,
+      0.13984498190850428
+     ],
+     "hitRate": 0.48872180451127817
+    }
+   }
+  },
+  {
+   "symbol": "GBPUSD",
+   "horizonMinutes": 120,
+   "thresholdFrozen": 0.15,
+   "qSelected": 0.05,
+   "razorCostPips": 1.2,
+   "measuredCostPips": 1.8,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 180,
+     "meanR": -0.10889085328542607,
+     "ci95": [
+      -0.2169656805860219,
+      -0.0038570506576875497
+     ],
+     "hitRate": 0.45555555555555555
+    },
+    "A2_spreadGate": {
+     "nTrades": 154,
+     "meanR": -0.12879961244793423,
+     "ci95": [
+      -0.24477385857716402,
+      -0.014337653584226635
+     ],
+     "hitRate": 0.44805194805194803
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 180,
+     "meanR": -0.0845327159322092,
+     "ci95": [
+      -0.17693962480537978,
+      0.009905744515122526
+     ],
+     "hitRate": 0.45555555555555555
+    },
+    "A4_limitEntry": {
+     "nTrades": 76,
+     "meanR": -0.23588377972407412,
+     "ci95": [
+      -0.3678268818899293,
+      -0.13552538824837004
+     ],
+     "hitRate": 0.4342105263157895
+    },
+    "A5_combined": {
+     "nTrades": 154,
+     "meanR": -0.10032906229482365,
+     "ci95": [
+      -0.19442648412691282,
+      -0.0012910911870487644
+     ],
+     "hitRate": 0.44805194805194803
+    }
+   }
+  },
+  {
+   "symbol": "GBPUSD",
+   "horizonMinutes": 240,
+   "thresholdFrozen": 0.15,
+   "qSelected": 0.05,
+   "razorCostPips": 1.2,
+   "measuredCostPips": 1.8,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 159,
+     "meanR": 0.08103105216401167,
+     "ci95": [
+      -0.11863021547166383,
+      0.24265178319151012
+     ],
+     "hitRate": 0.5471698113207547
+    },
+    "A2_spreadGate": {
+     "nTrades": 135,
+     "meanR": 0.0900545659258899,
+     "ci95": [
+      -0.13487118206129975,
+      0.26421777443274297
+     ],
+     "hitRate": 0.5481481481481482
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 159,
+     "meanR": 0.10117235448009525,
+     "ci95": [
+      -0.07531359537709696,
+      0.24973026577106036
+     ],
+     "hitRate": 0.5408805031446541
+    },
+    "A4_limitEntry": {
+     "nTrades": 72,
+     "meanR": 0.05427186160112379,
+     "ci95": [
+      -0.2801414803922373,
+      0.2949388778245784
+     ],
+     "hitRate": 0.5416666666666666
+    },
+    "A5_combined": {
+     "nTrades": 135,
+     "meanR": 0.12337994947522678,
+     "ci95": [
+      -0.05643377022097843,
+      0.27301623416495807
+     ],
+     "hitRate": 0.5481481481481482
+    }
+   }
+  },
+  {
+   "symbol": "USDJPY",
+   "horizonMinutes": 15,
+   "thresholdFrozen": 0,
+   "qSelected": 0.2,
+   "razorCostPips": 1.6,
+   "measuredCostPips": 1.9,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 3133,
+     "meanR": -0.13024655109719516,
+     "ci95": [
+      -0.1506690543454079,
+      -0.10602023691841332
+     ],
+     "hitRate": 0.33418448771145864
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 629,
+     "meanR": -0.07355984542008161,
+     "ci95": [
+      -0.13060398711947552,
+      -0.03254274507139182
+     ],
+     "hitRate": 0.3783783783783784
+    },
+    "A2_spreadGate": {
+     "nTrades": 531,
+     "meanR": -0.06530574159992562,
+     "ci95": [
+      -0.12898566317033175,
+      -0.029944126032186495
+     ],
+     "hitRate": 0.3973634651600753
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 629,
+     "meanR": -0.10219251119195417,
+     "ci95": [
+      -0.1485154980633023,
+      -0.07411458523987381
+     ],
+     "hitRate": 0.3688394276629571
+    },
+    "A4_limitEntry": {
+     "nTrades": 213,
+     "meanR": -0.0004326226166902973,
+     "ci95": [
+      -0.13526566480936672,
+      0.07786975468409124
+     ],
+     "hitRate": 0.4647887323943662
+    },
+    "A5_combined": {
+     "nTrades": 531,
+     "meanR": -0.09253464285100972,
+     "ci95": [
+      -0.1452784740540859,
+      -0.05218237460353059
+     ],
+     "hitRate": 0.3860640301318267
+    }
+   }
+  },
+  {
+   "symbol": "USDJPY",
+   "horizonMinutes": 30,
+   "thresholdFrozen": 0.1,
+   "qSelected": 0.05,
+   "razorCostPips": 1.6,
+   "measuredCostPips": 1.9,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 153,
+     "meanR": -0.010293341391967385,
+     "ci95": [
+      -0.18926174106482882,
+      0.10991694299893878
+     ],
+     "hitRate": 0.49019607843137253
+    },
+    "A2_spreadGate": {
+     "nTrades": 121,
+     "meanR": 0.012510691060829204,
+     "ci95": [
+      -0.1145326867824443,
+      0.10458488558621673
+     ],
+     "hitRate": 0.5041322314049587
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 153,
+     "meanR": -0.02528248448208383,
+     "ci95": [
+      -0.1317741630507447,
+      0.03820251924404439
+     ],
+     "hitRate": 0.47058823529411764
+    },
+    "A4_limitEntry": {
+     "nTrades": 64,
+     "meanR": 0.06415861961939985,
+     "ci95": [
+      -0.2950542129504683,
+      0.38918480996314053
+     ],
+     "hitRate": 0.578125
+    },
+    "A5_combined": {
+     "nTrades": 121,
+     "meanR": 0.014362124899189936,
+     "ci95": [
+      -0.10669962843237592,
+      0.1029915514410762
+     ],
+     "hitRate": 0.5041322314049587
+    }
+   }
+  },
+  {
+   "symbol": "USDJPY",
+   "horizonMinutes": 60,
+   "thresholdFrozen": 0.1,
+   "qSelected": 0.05,
+   "razorCostPips": 1.6,
+   "measuredCostPips": 1.9,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 159,
+     "meanR": 0.011363834362560535,
+     "ci95": [
+      -0.19363114561985145,
+      0.15864608838306163
+     ],
+     "hitRate": 0.4968553459119497
+    },
+    "A2_spreadGate": {
+     "nTrades": 127,
+     "meanR": 0.013216554271270444,
+     "ci95": [
+      -0.11131170508649527,
+      0.07503910397938794
+     ],
+     "hitRate": 0.47244094488188976
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 159,
+     "meanR": 0.03181027870597804,
+     "ci95": [
+      -0.08071565805124813,
+      0.08190765143698436
+     ],
+     "hitRate": 0.5031446540880503
+    },
+    "A4_limitEntry": {
+     "nTrades": 61,
+     "meanR": 0.04403060611353205,
+     "ci95": [
+      -0.3716055625904031,
+      0.4960933758927303
+     ],
+     "hitRate": 0.5573770491803278
+    },
+    "A5_combined": {
+     "nTrades": 127,
+     "meanR": 0.05079130746165733,
+     "ci95": [
+      -0.0889967900648979,
+      0.11263427161827626
+     ],
+     "hitRate": 0.4881889763779528
+    }
+   }
+  },
+  {
+   "symbol": "USDJPY",
+   "horizonMinutes": 120,
+   "thresholdFrozen": 0,
+   "qSelected": 0.05,
+   "razorCostPips": 1.6,
+   "measuredCostPips": 1.9,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 3083,
+     "meanR": -0.043235301975886,
+     "ci95": [
+      -0.07790538883966673,
+      -0.009036170530381143
+     ],
+     "hitRate": 0.49270191372040223
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 159,
+     "meanR": -0.032452441269595005,
+     "ci95": [
+      -0.20449497375283823,
+      0.11310970036730482
+     ],
+     "hitRate": 0.5345911949685535
+    },
+    "A2_spreadGate": {
+     "nTrades": 129,
+     "meanR": 0.03857966197736145,
+     "ci95": [
+      -0.07356361098314361,
+      0.14191848768442059
+     ],
+     "hitRate": 0.5581395348837209
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 159,
+     "meanR": 0.03768797728591557,
+     "ci95": [
+      -0.06302768331694238,
+      0.14032350489881554
+     ],
+     "hitRate": 0.5345911949685535
+    },
+    "A4_limitEntry": {
+     "nTrades": 58,
+     "meanR": -0.0018894683542464632,
+     "ci95": [
+      -0.36468987255458285,
+      0.25622629793998153
+     ],
+     "hitRate": 0.4827586206896552
+    },
+    "A5_combined": {
+     "nTrades": 129,
+     "meanR": 0.043136126961935056,
+     "ci95": [
+      -0.07257848573826625,
+      0.15147094306336353
+     ],
+     "hitRate": 0.5581395348837209
+    }
+   }
+  },
+  {
+   "symbol": "USDJPY",
+   "horizonMinutes": 240,
+   "thresholdFrozen": 0.05,
+   "qSelected": 0.2,
+   "razorCostPips": 1.6,
+   "measuredCostPips": 1.9,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 51,
+     "meanR": 0.046209075889546466,
+     "ci95": [
+      -0.22968877610593633,
+      0.2502194536469342
+     ],
+     "hitRate": 0.5882352941176471
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 595,
+     "meanR": 0.0234274943422282,
+     "ci95": [
+      -0.048432663977314216,
+      0.0972657117593105
+     ],
+     "hitRate": 0.573109243697479
+    },
+    "A2_spreadGate": {
+     "nTrades": 510,
+     "meanR": 0.04080339091638659,
+     "ci95": [
+      -0.03597111361017254,
+      0.1148138017590634
+     ],
+     "hitRate": 0.592156862745098
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 595,
+     "meanR": 0.03278688397508334,
+     "ci95": [
+      -0.02889142514709962,
+      0.09843975388921555
+     ],
+     "hitRate": 0.5680672268907563
+    },
+    "A4_limitEntry": {
+     "nTrades": 203,
+     "meanR": -0.002046191738781026,
+     "ci95": [
+      -0.15948795651661019,
+      0.14759108565182527
+     ],
+     "hitRate": 0.5665024630541872
+    },
+    "A5_combined": {
+     "nTrades": 510,
+     "meanR": 0.03987612539567938,
+     "ci95": [
+      -0.0298468640265025,
+      0.10562566819532464
+     ],
+     "hitRate": 0.5843137254901961
+    }
+   }
+  },
+  {
+   "symbol": "AUDUSD",
+   "horizonMinutes": 15,
+   "thresholdFrozen": 0.05,
+   "qSelected": 0.2,
+   "razorCostPips": 1,
+   "measuredCostPips": 1.9,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 23,
+     "meanR": 0.12076970882317035,
+     "ci95": [
+      -0.2870436305566958,
+      0.4973196791693571
+     ],
+     "hitRate": 0.4782608695652174
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 648,
+     "meanR": -0.19582091002912647,
+     "ci95": [
+      -0.23803666705122006,
+      -0.1473258728572187
+     ],
+     "hitRate": 0.3287037037037037
+    },
+    "A2_spreadGate": {
+     "nTrades": 525,
+     "meanR": -0.19654152629955035,
+     "ci95": [
+      -0.23767259287260115,
+      -0.15121508056103308
+     ],
+     "hitRate": 0.32571428571428573
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 648,
+     "meanR": -0.1974712381043163,
+     "ci95": [
+      -0.2335006769036326,
+      -0.15315225655607126
+     ],
+     "hitRate": 0.3256172839506173
+    },
+    "A4_limitEntry": {
+     "nTrades": 276,
+     "meanR": -0.18099650302040313,
+     "ci95": [
+      -0.25880160089018867,
+      -0.10002277857506353
+     ],
+     "hitRate": 0.3333333333333333
+    },
+    "A5_combined": {
+     "nTrades": 525,
+     "meanR": -0.20566465971142597,
+     "ci95": [
+      -0.24389761449217423,
+      -0.1619441408383712
+     ],
+     "hitRate": 0.3219047619047619
+    }
+   }
+  },
+  {
+   "symbol": "AUDUSD",
+   "horizonMinutes": 30,
+   "thresholdFrozen": 0.15,
+   "qSelected": 0.2,
+   "razorCostPips": 1,
+   "measuredCostPips": 1.9,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 629,
+     "meanR": -0.13747005584258337,
+     "ci95": [
+      -0.18913887937763052,
+      -0.08965508484758834
+     ],
+     "hitRate": 0.3751987281399046
+    },
+    "A2_spreadGate": {
+     "nTrades": 522,
+     "meanR": -0.13898920714579466,
+     "ci95": [
+      -0.19202909072003954,
+      -0.0905165984604163
+     ],
+     "hitRate": 0.367816091954023
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 629,
+     "meanR": -0.13733915447689546,
+     "ci95": [
+      -0.18470290351289556,
+      -0.09490145095430859
+     ],
+     "hitRate": 0.37201907790143085
+    },
+    "A4_limitEntry": {
+     "nTrades": 262,
+     "meanR": -0.12723731693607782,
+     "ci95": [
+      -0.21341141850768278,
+      -0.03653733480551616
+     ],
+     "hitRate": 0.3893129770992366
+    },
+    "A5_combined": {
+     "nTrades": 522,
+     "meanR": -0.15050414800684364,
+     "ci95": [
+      -0.19793505745980233,
+      -0.1088519400794267
+     ],
+     "hitRate": 0.36398467432950193
+    }
+   }
+  },
+  {
+   "symbol": "AUDUSD",
+   "horizonMinutes": 60,
+   "thresholdFrozen": 0.1,
+   "qSelected": 0.05,
+   "razorCostPips": 1,
+   "measuredCostPips": 1.9,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 160,
+     "meanR": -0.10756431373331463,
+     "ci95": [
+      -0.20226875895191987,
+      -0.007212748919286793
+     ],
+     "hitRate": 0.4625
+    },
+    "A2_spreadGate": {
+     "nTrades": 123,
+     "meanR": -0.1507936536375424,
+     "ci95": [
+      -0.2754928921148416,
+      -0.02538222377492773
+     ],
+     "hitRate": 0.4065040650406504
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 160,
+     "meanR": -0.055346571288980906,
+     "ci95": [
+      -0.1540013977794547,
+      0.0330495304525181
+     ],
+     "hitRate": 0.4625
+    },
+    "A4_limitEntry": {
+     "nTrades": 77,
+     "meanR": -0.19115791175693164,
+     "ci95": [
+      -0.353950525805323,
+      -0.03563768759840311
+     ],
+     "hitRate": 0.4155844155844156
+    },
+    "A5_combined": {
+     "nTrades": 123,
+     "meanR": -0.11298164045110491,
+     "ci95": [
+      -0.24730933134936642,
+      0.005521484637673771
+     ],
+     "hitRate": 0.4065040650406504
+    }
+   }
+  },
+  {
+   "symbol": "AUDUSD",
+   "horizonMinutes": 120,
+   "thresholdFrozen": 0,
+   "qSelected": 0.05,
+   "razorCostPips": 1,
+   "measuredCostPips": 1.9,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 3074,
+     "meanR": -0.07703799877235311,
+     "ci95": [
+      -0.1039123125480606,
+      -0.050555229500613405
+     ],
+     "hitRate": 0.4359141184124919
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 159,
+     "meanR": -0.04146094664993598,
+     "ci95": [
+      -0.1365984957728374,
+      0.05714606340217154
+     ],
+     "hitRate": 0.46540880503144655
+    },
+    "A2_spreadGate": {
+     "nTrades": 131,
+     "meanR": -0.01151650530620589,
+     "ci95": [
+      -0.12370652247594904,
+      0.11758412647436593
+     ],
+     "hitRate": 0.48091603053435117
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 159,
+     "meanR": -0.05327220779885465,
+     "ci95": [
+      -0.14351817483846058,
+      0.03265118082083945
+     ],
+     "hitRate": 0.4591194968553459
+    },
+    "A4_limitEntry": {
+     "nTrades": 85,
+     "meanR": 0.008896660549577462,
+     "ci95": [
+      -0.15484997326653313,
+      0.13883692435231496
+     ],
+     "hitRate": 0.5176470588235295
+    },
+    "A5_combined": {
+     "nTrades": 131,
+     "meanR": -0.041517266021940676,
+     "ci95": [
+      -0.13732338698256658,
+      0.054929856275800264
+     ],
+     "hitRate": 0.46564885496183206
+    }
+   }
+  },
+  {
+   "symbol": "AUDUSD",
+   "horizonMinutes": 240,
+   "thresholdFrozen": 0.1,
+   "qSelected": 0.1,
+   "razorCostPips": 1,
+   "measuredCostPips": 1.9,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 302,
+     "meanR": -0.0307561745296061,
+     "ci95": [
+      -0.11705130140537937,
+      0.05752557457663716
+     ],
+     "hitRate": 0.5099337748344371
+    },
+    "A2_spreadGate": {
+     "nTrades": 252,
+     "meanR": -0.03282734855006116,
+     "ci95": [
+      -0.11130942096629608,
+      0.05604607571442804
+     ],
+     "hitRate": 0.5079365079365079
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 302,
+     "meanR": -0.03215127906391072,
+     "ci95": [
+      -0.11829574740513209,
+      0.05471056005476816
+     ],
+     "hitRate": 0.5033112582781457
+    },
+    "A4_limitEntry": {
+     "nTrades": 143,
+     "meanR": -0.05479583137359668,
+     "ci95": [
+      -0.16097332700097966,
+      0.05169612305535778
+     ],
+     "hitRate": 0.5104895104895105
+    },
+    "A5_combined": {
+     "nTrades": 252,
+     "meanR": -0.03690635469124028,
+     "ci95": [
+      -0.11520679862463316,
+      0.05316004295420569
+     ],
+     "hitRate": 0.5
+    }
+   }
+  },
+  {
+   "symbol": "USDCAD",
+   "horizonMinutes": 15,
+   "thresholdFrozen": 0,
+   "qSelected": 0.1,
+   "razorCostPips": 1.36,
+   "measuredCostPips": 2.46,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 3138,
+     "meanR": -0.2367880707717107,
+     "ci95": [
+      -0.2578764900187694,
+      -0.21715285651791813
+     ],
+     "hitRate": 0.29318036966220523
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 300,
+     "meanR": -0.17187140651365782,
+     "ci95": [
+      -0.24969469713808418,
+      -0.08350096818895598
+     ],
+     "hitRate": 0.34
+    },
+    "A2_spreadGate": {
+     "nTrades": 244,
+     "meanR": -0.16772567934198918,
+     "ci95": [
+      -0.25891058244112,
+      -0.06422172714039809
+     ],
+     "hitRate": 0.3524590163934426
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 300,
+     "meanR": -0.18540286952322238,
+     "ci95": [
+      -0.2442012370457081,
+      -0.11423449734080279
+     ],
+     "hitRate": 0.33
+    },
+    "A4_limitEntry": {
+     "nTrades": 102,
+     "meanR": -0.2925272519751856,
+     "ci95": [
+      -0.4416768908842822,
+      -0.11446110736690854
+     ],
+     "hitRate": 0.27450980392156865
+    },
+    "A5_combined": {
+     "nTrades": 244,
+     "meanR": -0.1817638267747177,
+     "ci95": [
+      -0.2508897646331427,
+      -0.09776478064824262
+     ],
+     "hitRate": 0.3401639344262295
+    }
+   }
+  },
+  {
+   "symbol": "USDCAD",
+   "horizonMinutes": 30,
+   "thresholdFrozen": 0,
+   "qSelected": 0.2,
+   "razorCostPips": 1.36,
+   "measuredCostPips": 2.46,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 3141,
+     "meanR": -0.15016711969459023,
+     "ci95": [
+      -0.1736587009047379,
+      -0.128659655873712
+     ],
+     "hitRate": 0.352753900031837
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 612,
+     "meanR": -0.15088329410923115,
+     "ci95": [
+      -0.19231139018059173,
+      -0.1122985317719257
+     ],
+     "hitRate": 0.3480392156862745
+    },
+    "A2_spreadGate": {
+     "nTrades": 514,
+     "meanR": -0.15576162032817029,
+     "ci95": [
+      -0.20242167138919023,
+      -0.11337760653346177
+     ],
+     "hitRate": 0.3560311284046693
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 612,
+     "meanR": -0.1470409215302591,
+     "ci95": [
+      -0.18659001305426692,
+      -0.10926258334058744
+     ],
+     "hitRate": 0.34967320261437906
+    },
+    "A4_limitEntry": {
+     "nTrades": 246,
+     "meanR": -0.14754162219246797,
+     "ci95": [
+      -0.2292670937613104,
+      -0.0724214606269368
+     ],
+     "hitRate": 0.3780487804878049
+    },
+    "A5_combined": {
+     "nTrades": 514,
+     "meanR": -0.15136588025568534,
+     "ci95": [
+      -0.1965448546221794,
+      -0.110891289059008
+     ],
+     "hitRate": 0.35797665369649806
+    }
+   }
+  },
+  {
+   "symbol": "USDCAD",
+   "horizonMinutes": 60,
+   "thresholdFrozen": 0.15,
+   "qSelected": 0.1,
+   "razorCostPips": 1.36,
+   "measuredCostPips": 2.46,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 294,
+     "meanR": -0.08063454127534905,
+     "ci95": [
+      -0.15107427374762392,
+      -0.008209335928397822
+     ],
+     "hitRate": 0.40476190476190477
+    },
+    "A2_spreadGate": {
+     "nTrades": 247,
+     "meanR": -0.0730214662940512,
+     "ci95": [
+      -0.15236776534986954,
+      0.0028895399835342605
+     ],
+     "hitRate": 0.4008097165991903
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 294,
+     "meanR": -0.08892818205815552,
+     "ci95": [
+      -0.15374148499545295,
+      -0.026936015736358884
+     ],
+     "hitRate": 0.4013605442176871
+    },
+    "A4_limitEntry": {
+     "nTrades": 129,
+     "meanR": -0.08198751768455997,
+     "ci95": [
+      -0.21271528729239503,
+      0.0632355629726411
+     ],
+     "hitRate": 0.4108527131782946
+    },
+    "A5_combined": {
+     "nTrades": 247,
+     "meanR": -0.08289324925010426,
+     "ci95": [
+      -0.15507231824017367,
+      -0.017845656420581096
+     ],
+     "hitRate": 0.3967611336032389
+    }
+   }
+  },
+  {
+   "symbol": "USDCAD",
+   "horizonMinutes": 120,
+   "thresholdFrozen": 0.15,
+   "qSelected": 0.05,
+   "razorCostPips": 1.36,
+   "measuredCostPips": 2.46,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 153,
+     "meanR": -0.08146594947611621,
+     "ci95": [
+      -0.16679004467846925,
+      0.007101985736008378
+     ],
+     "hitRate": 0.45751633986928103
+    },
+    "A2_spreadGate": {
+     "nTrades": 119,
+     "meanR": -0.09850151899167618,
+     "ci95": [
+      -0.2050192623890964,
+      0.012957983653882552
+     ],
+     "hitRate": 0.46218487394957986
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 153,
+     "meanR": -0.05000810186370809,
+     "ci95": [
+      -0.14083502319329383,
+      0.05921356812993743
+     ],
+     "hitRate": 0.45751633986928103
+    },
+    "A4_limitEntry": {
+     "nTrades": 75,
+     "meanR": -0.14432904117377504,
+     "ci95": [
+      -0.2698659410314328,
+      -0.03284494937849414
+     ],
+     "hitRate": 0.41333333333333333
+    },
+    "A5_combined": {
+     "nTrades": 119,
+     "meanR": -0.06063401828164065,
+     "ci95": [
+      -0.1699232172368322,
+      0.06775425452834086
+     ],
+     "hitRate": 0.46218487394957986
+    }
+   }
+  },
+  {
+   "symbol": "USDCAD",
+   "horizonMinutes": 240,
+   "thresholdFrozen": 0.15,
+   "qSelected": 0.05,
+   "razorCostPips": 1.36,
+   "measuredCostPips": 2.46,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 147,
+     "meanR": -0.02593127224645031,
+     "ci95": [
+      -0.13137200967048043,
+      0.06461098746882865
+     ],
+     "hitRate": 0.4557823129251701
+    },
+    "A2_spreadGate": {
+     "nTrades": 119,
+     "meanR": -0.05977922074736229,
+     "ci95": [
+      -0.17068154786014897,
+      0.04588982361302151
+     ],
+     "hitRate": 0.44537815126050423
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 147,
+     "meanR": -0.026362915459057404,
+     "ci95": [
+      -0.12131025534735201,
+      0.06015429526976122
+     ],
+     "hitRate": 0.4557823129251701
+    },
+    "A4_limitEntry": {
+     "nTrades": 65,
+     "meanR": -0.13754940944052685,
+     "ci95": [
+      -0.2652092832835314,
+      -0.04240464494291398
+     ],
+     "hitRate": 0.35384615384615387
+    },
+    "A5_combined": {
+     "nTrades": 119,
+     "meanR": -0.05767601962217166,
+     "ci95": [
+      -0.15923410257417425,
+      0.0437208924072447
+     ],
+     "hitRate": 0.44537815126050423
+    }
+   }
+  },
+  {
+   "symbol": "USDCHF",
+   "horizonMinutes": 15,
+   "thresholdFrozen": 0,
+   "qSelected": 0.2,
+   "razorCostPips": 1.03,
+   "measuredCostPips": 1.73,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 3103,
+     "meanR": -0.21353811589423458,
+     "ci95": [
+      -0.2400058991300653,
+      -0.18570707387580956
+     ],
+     "hitRate": 0.3448275862068966
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 606,
+     "meanR": -0.2040455289535251,
+     "ci95": [
+      -0.2842979707249342,
+      -0.11555904480211002
+     ],
+     "hitRate": 0.37623762376237624
+    },
+    "A2_spreadGate": {
+     "nTrades": 478,
+     "meanR": -0.19511028091470678,
+     "ci95": [
+      -0.2909092185766237,
+      -0.08564316874522318
+     ],
+     "hitRate": 0.39330543933054396
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 606,
+     "meanR": -0.1811941512740702,
+     "ci95": [
+      -0.24098842173884252,
+      -0.11398003070361203
+     ],
+     "hitRate": 0.37623762376237624
+    },
+    "A4_limitEntry": {
+     "nTrades": 303,
+     "meanR": -0.20492764604323674,
+     "ci95": [
+      -0.3216700121054496,
+      -0.04767916232209961
+     ],
+     "hitRate": 0.36633663366336633
+    },
+    "A5_combined": {
+     "nTrades": 478,
+     "meanR": -0.16868789431500378,
+     "ci95": [
+      -0.23335518901445326,
+      -0.09248596587904415
+     ],
+     "hitRate": 0.39330543933054396
+    }
+   }
+  },
+  {
+   "symbol": "USDCHF",
+   "horizonMinutes": 30,
+   "thresholdFrozen": 0.15,
+   "qSelected": 0.05,
+   "razorCostPips": 1.03,
+   "measuredCostPips": 1.73,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 152,
+     "meanR": -0.10422658923629535,
+     "ci95": [
+      -0.27103908652479736,
+      0.1254469640867775
+     ],
+     "hitRate": 0.4276315789473684
+    },
+    "A2_spreadGate": {
+     "nTrades": 121,
+     "meanR": -0.10713477923926662,
+     "ci95": [
+      -0.30725149937941176,
+      0.16964960728494327
+     ],
+     "hitRate": 0.4462809917355372
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 152,
+     "meanR": -0.07164041851286347,
+     "ci95": [
+      -0.18851779231670937,
+      0.058571449221129356
+     ],
+     "hitRate": 0.4276315789473684
+    },
+    "A4_limitEntry": {
+     "nTrades": 88,
+     "meanR": -0.21464110984218532,
+     "ci95": [
+      -0.3896138231678526,
+      -0.017399713501981044
+     ],
+     "hitRate": 0.4659090909090909
+    },
+    "A5_combined": {
+     "nTrades": 121,
+     "meanR": -0.06648732379932283,
+     "ci95": [
+      -0.21528788807177063,
+      0.09274702636629467
+     ],
+     "hitRate": 0.4462809917355372
+    }
+   }
+  },
+  {
+   "symbol": "USDCHF",
+   "horizonMinutes": 60,
+   "thresholdFrozen": 0,
+   "qSelected": 0.2,
+   "razorCostPips": 1.03,
+   "measuredCostPips": 1.73,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 3115,
+     "meanR": -0.09033460197153427,
+     "ci95": [
+      -0.1178475481867405,
+      -0.06380775847861538
+     ],
+     "hitRate": 0.4314606741573034
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 614,
+     "meanR": -0.10170661045209688,
+     "ci95": [
+      -0.18088256019107882,
+      -0.029094272410530926
+     ],
+     "hitRate": 0.44625407166123776
+    },
+    "A2_spreadGate": {
+     "nTrades": 496,
+     "meanR": -0.12463400612381337,
+     "ci95": [
+      -0.2156132697269202,
+      -0.040300257344059356
+     ],
+     "hitRate": 0.4415322580645161
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 614,
+     "meanR": -0.1020664380149439,
+     "ci95": [
+      -0.16009277260477642,
+      -0.04581278715022834
+     ],
+     "hitRate": 0.42833876221498374
+    },
+    "A4_limitEntry": {
+     "nTrades": 369,
+     "meanR": -0.08897250192375007,
+     "ci95": [
+      -0.19464845327209115,
+      0.009254933215761542
+     ],
+     "hitRate": 0.4796747967479675
+    },
+    "A5_combined": {
+     "nTrades": 496,
+     "meanR": -0.11293933896317736,
+     "ci95": [
+      -0.1765105032386034,
+      -0.04804220475392779
+     ],
+     "hitRate": 0.4254032258064516
+    }
+   }
+  },
+  {
+   "symbol": "USDCHF",
+   "horizonMinutes": 120,
+   "thresholdFrozen": 0.15,
+   "qSelected": 0.1,
+   "razorCostPips": 1.03,
+   "measuredCostPips": 1.73,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 0,
+     "meanR": null,
+     "ci95": null,
+     "hitRate": null
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 307,
+     "meanR": -0.020688985038240307,
+     "ci95": [
+      -0.1381413176096891,
+      0.0862934145742341
+     ],
+     "hitRate": 0.498371335504886
+    },
+    "A2_spreadGate": {
+     "nTrades": 247,
+     "meanR": -0.011572826119086724,
+     "ci95": [
+      -0.15121699994158294,
+      0.10832501059586365
+     ],
+     "hitRate": 0.5020242914979757
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 307,
+     "meanR": -0.06065456156552017,
+     "ci95": [
+      -0.14595979088136973,
+      0.022143507905288858
+     ],
+     "hitRate": 0.4723127035830619
+    },
+    "A4_limitEntry": {
+     "nTrades": 165,
+     "meanR": -0.03734139521124583,
+     "ci95": [
+      -0.22420405484402156,
+      0.12605328423279177
+     ],
+     "hitRate": 0.47878787878787876
+    },
+    "A5_combined": {
+     "nTrades": 247,
+     "meanR": -0.06177484071247044,
+     "ci95": [
+      -0.1606948006450313,
+      0.03515728437649039
+     ],
+     "hitRate": 0.46963562753036436
+    }
+   }
+  },
+  {
+   "symbol": "USDCHF",
+   "horizonMinutes": 240,
+   "thresholdFrozen": 0.05,
+   "qSelected": 0.1,
+   "razorCostPips": 1.03,
+   "measuredCostPips": 1.73,
+   "arms": {
+    "A0_baseline": {
+     "nTrades": 7,
+     "meanR": -0.11639780948454381,
+     "ci95": null,
+     "hitRate": 0.5714285714285714
+    },
+    "A1_quantileAdmission": {
+     "nTrades": 293,
+     "meanR": -0.015646601116394463,
+     "ci95": [
+      -0.22954255653305425,
+      0.1380188193818115
+     ],
+     "hitRate": 0.5221843003412969
+    },
+    "A2_spreadGate": {
+     "nTrades": 206,
+     "meanR": -0.05256807784127315,
+     "ci95": [
+      -0.34145782928100804,
+      0.14144640500376768
+     ],
+     "hitRate": 0.5436893203883495
+    },
+    "A3_asymmetricExits": {
+     "nTrades": 293,
+     "meanR": 0.034057555227177,
+     "ci95": [
+      -0.08076714253348051,
+      0.1331272436744736
+     ],
+     "hitRate": 0.5187713310580204
+    },
+    "A4_limitEntry": {
+     "nTrades": 146,
+     "meanR": -0.07255602043676365,
+     "ci95": [
+      -0.40120424242752895,
+      0.1668381877588111
+     ],
+     "hitRate": 0.5
+    },
+    "A5_combined": {
+     "nTrades": 206,
+     "meanR": 0.030580026479031346,
+     "ci95": [
+      -0.10938177037557424,
+      0.1368389958809811
+     ],
+     "hitRate": 0.5388349514563107
+    }
+   }
+  }
+ ],
+ "pooled": {
+  "A0_baseline": {
+   "nTrades": 28019,
+   "meanR": -0.12277802451576796,
+   "ci95": [
+    -0.13292947856454929,
+    -0.11304996388430516
+   ],
+   "hitRate": 0.38895035511617115,
+   "lag1": 0.08824970558122752,
+   "blockLength": 34
+  },
+  "A1_quantileAdmission": {
+   "nTrades": 9872,
+   "meanR": -0.0795136250541154,
+   "ci95": [
+    -0.09753345847387435,
+    -0.06261792028194213
+   ],
+   "hitRate": 0.43689222042139386,
+   "lag1": 0.08391164419774652,
+   "blockLength": 24
+  },
+  "A2_spreadGate": {
+   "nTrades": 7579,
+   "meanR": -0.08412128364199604,
+   "ci95": [
+    -0.1050948767949597,
+    -0.06468604442132836
+   ],
+   "hitRate": 0.43633724765800236,
+   "lag1": 0.08267354287082003,
+   "blockLength": 22
+  },
+  "A3_asymmetricExits": {
+   "nTrades": 9872,
+   "meanR": -0.07818930922561323,
+   "ci95": [
+    -0.09284891844041217,
+    -0.06370192299740349
+   ],
+   "hitRate": 0.4306118314424635,
+   "lag1": 0.07452434676331283,
+   "blockLength": 24
+  },
+  "A4_limitEntry": {
+   "nTrades": 4296,
+   "meanR": -0.0940374206196185,
+   "ci95": [
+    -0.12409238572132272,
+    -0.06531026408527477
+   ],
+   "hitRate": 0.44273743016759776,
+   "lag1": 0.08624547197126971,
+   "blockLength": 19
+  },
+  "A5_combined": {
+   "nTrades": 7579,
+   "meanR": -0.08362588288819196,
+   "ci95": [
+    -0.10057957722056508,
+    -0.06744965915811604
+   ],
+   "hitRate": 0.4293442406649954,
+   "lag1": 0.07093248615160298,
+   "blockLength": 22
+  }
+ }
+}
