@@ -85,7 +85,6 @@ describe('Pepperstone LIVE 0.01–1.00 lots: account-scoped risk-sized execution
   });
 });
 
-
 describe('account-bound optional fixed USD pilot risk cap', () => {
   const identity = {
     userId: 'test-owner',
@@ -111,24 +110,44 @@ describe('account-bound optional fixed USD pilot risk cap', () => {
     ]) {
       expect(resolvePepperstoneLiveDollarCap({ ...identity, ...other }, env)).toBeNull();
     }
-    expect(resolvePepperstoneLiveDollarCap(identity, { ...env, IREXPRO_LIVE_DOLLAR_RISK_CONNECTION_ID: '' })).toBeNull();
+    expect(
+      resolvePepperstoneLiveDollarCap(identity, {
+        ...env,
+        IREXPRO_LIVE_DOLLAR_RISK_CONNECTION_ID: '',
+      }),
+    ).toBeNull();
   });
-  it.each(['0', '-1', '10.01', 'NaN', '1e1', '0.001', ''])('rejects invalid scoped cap %s', (value) => {
-    expect(() => resolvePepperstoneLiveDollarCap(identity, {
-      ...env, IREXPRO_LIVE_DOLLAR_RISK_CAP_USD: value,
-    })).toThrow('LIVE_DOLLAR_RISK_CAP_INVALID');
-  });
+  it.each(['0', '-1', '10.01', 'NaN', '1e1', '0.001', ''])(
+    'rejects invalid scoped cap %s',
+    (value) => {
+      expect(() =>
+        resolvePepperstoneLiveDollarCap(identity, {
+          ...env,
+          IREXPRO_LIVE_DOLLAR_RISK_CAP_USD: value,
+        }),
+      ).toThrow('LIVE_DOLLAR_RISK_CAP_INVALID');
+    },
+  );
   it('uses the explicit dollar ceiling only for the pilot check, with costs', () => {
     const order = {
-      equityUsd: '50', lots: '0.10', brokerMinimumLots: '0.01',
+      equityUsd: '50',
+      lots: '0.10',
+      brokerMinimumLots: '0.01',
       grossRiskAtStopUsd: '5',
     };
     expect(check(order).allowed).toBe(false);
     expect(check({ ...order, fixedRiskCapUsd: '10' })).toEqual({
-      allowed: true, code: null, projectedCostInclusiveRiskUsd: '7', maximumRiskUsd: '10',
+      allowed: true,
+      code: null,
+      projectedCostInclusiveRiskUsd: '7',
+      maximumRiskUsd: '10',
     });
-    expect(check({ ...order, fixedRiskCapUsd: '10', grossRiskAtStopUsd: '7.51' }).allowed).toBe(false);
-    expect(check({ ...order, fixedRiskCapUsd: '10', grossRiskAtStopUsd: '7.5' }).allowed).toBe(true);
+    expect(check({ ...order, fixedRiskCapUsd: '10', grossRiskAtStopUsd: '7.51' }).allowed).toBe(
+      false,
+    );
+    expect(check({ ...order, fixedRiskCapUsd: '10', grossRiskAtStopUsd: '7.5' }).allowed).toBe(
+      true,
+    );
     expect(check({ ...order, fixedRiskCapUsd: '10', equityUsd: '4' }).allowed).toBe(false);
     expect(check({ ...order, fixedRiskCapUsd: '10', lots: '2' }).code).toBe('LIVE_LOT_RANGE_LIMIT');
   });
