@@ -508,3 +508,36 @@ restoration (128 months) still blocks G2/G3/G7; V2 remains
 NOT_RECOMMENDED. Next: operator export with the corrected exporter →
 external re-review → final coverage pass → decision-grid extension →
 frozen actual-entry replay.
+
+## 5. Session 2026-11-30 (#2) addendum: second rollback, corpus restoration executed, dataset-extension rebuild now required
+
+A second sandbox rollback (pre-session) deepened the corpus loss
+(238→160 canonical CSVs; the 00:12Z archive itself lost 283 files) and
+left the TM2 replay corpus (`m1-beyondwin`) at 45 of the 78 months the
+frozen eval dataset indexes — the fail-closed alignment guard was
+already failing at session start. Restoration executed to the
+byte-identity criterion (`AI_ENGINE_V2_CORPUS_RESTORE_20261130.md`):
+
+- [x] **A-17**: 64/78 eval-corpus months restored byte-identically
+  (50 from surviving sandbox copies + 21 re-imported from HistData via
+  the now-committed `hx_backfill_5y.py` driver; every 2026-05..10
+  re-import reproduces the original bytes exactly).
+- [x] **A-18 (finding)**: HistData **revised the 2026-03 files
+  server-side** — today's zips are label-clean where the originals
+  carried the EDT defect our importer repaired (alignment exact
+  through 2026-03-29T21:00Z, +3600s after). Byte-identity for 202603
+  is impossible; the eval-dataset **decision-grid extension rebuild is
+  now required** (it was already planned for November) with the
+  provider revision disclosed. Frozen models are unaffected (TRAIN_DS
+  npz intact and loadable; no corpus read at train time).
+- [ ] **A-19**: two months open — USDCAD_202607 (provider-defective
+  zip: one inverted quote; importer correctly refuses) and USDJPY_202604
+  (label-clock ambiguous) — retry via the Dukascopy altsource
+  (resumable; Dukascopy rate-limited at session end).
+- [ ] **A-20**: build + pre-register the decision-grid extension
+  dataset on the restored corpus; run verify_corpus_alignment
+  fail-closed before any replay.
+
+Canonical corpus now 184 CSVs, 0 manifest-hash mismatches
+(`census-m1-corpus-20261130T0400Z.json`). Variant files backed up
+before overwrite (`data/m1-variant-backup-20261130/`).
