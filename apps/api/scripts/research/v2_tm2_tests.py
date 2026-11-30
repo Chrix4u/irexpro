@@ -223,8 +223,17 @@ entries = [{"tradeRef": f"e{i}", "pair": "EURUSD",
             "v1_net_pnl": 1.0 if i % 3 else -1.0,
             "v1_pnl_composition": "MATCH", "lot_size": 0.1}
            for i in range(8)]
-replayed, excluded = tm2.replay_all(entries, ctx)
+replayed, excluded, coverage = tm2.replay_all(entries, ctx)
 check("all synthetic entries replay", len(replayed) == 8 and not excluded)
+check("execution-realism coverage disclosed (finding 5)",
+      set(coverage["entry_path_basis"]) == {"tick", "actual_close_only",
+                                           "bar_open"}
+      and coverage["tick_path_trades"] == 0
+      and isinstance(coverage["ambiguous_entry_bar"], int)
+      and "note" in coverage)
+check("actual-entry rows use the post-fill entry-bar basis",
+      all(r["P0"]["entry_path_basis"] in ("actual_close_only", "bar_open")
+          for r in replayed))
 check("identical-entry invariant across the whole ladder",
       all(r[p]["entry_time"] == r["P0"]["entry_time"]
           and r[p]["entry_price"] == r["P0"]["entry_price"]

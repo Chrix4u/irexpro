@@ -59,7 +59,7 @@ def policy_params(policy: str, mag, mfe, mae, dur_s, rt_cost_pips,
 
 
 def simulate_trade(m1, i0, i1, direction_long, atr, params, cost_fn,
-                   dec_time, entry_price=None):
+                   dec_time, entry_price=None, entry_tick_path=None):
     """Walk one trade on the M1 path.
 
     i0 = entry bar index (trade opens at its open); the decision bar is
@@ -72,6 +72,18 @@ def simulate_trade(m1, i0, i1, direction_long, atr, params, cost_fn,
     #2 — actual V1 DEMO fills, never silently substituted bar opens).
     None keeps the campaign-parity bar-open entry. The basis delta is
     reported as entry_basis_offset.
+
+    entry_tick_path: optional post-fill tick prices inside the entry
+    bar (review finding 5). When the actual fill is INTRAMINUTE
+    (entry_price differs from the entry-bar open), the containing
+    bar's OHLC extremes cannot be attributed to the trade — they may
+    pre-date the fill. The entry bar is then represented by post-fill
+    observations ONLY: the tick path when provided, otherwise its
+    CLOSE (the one definitely-post-fill price) — a conservative,
+    explicitly disclosed treatment (entry_path_basis). When the removed
+    entry-bar extreme had crossed a barrier, the true outcome is
+    unknowable from bars alone and the trade is flagged
+    ambiguous_entry_bar (reported, never silently resolved).
 
     Execution realism (review findings 2026-11-30):
       - a close-triggered trailing exit is booked at the OBSERVED CLOSE
@@ -90,20 +102,47 @@ def simulate_trade(m1, i0, i1, direction_long, atr, params, cost_fn,
     bar_open = float(o[i0])
     entry = float(entry_price) if entry_price is not None else bar_open
     entry_t = int(ct[i0])
-    # favourable excursion runs through the HIGH for longs and the LOW
-    # for shorts; adverse through the opposite side.
+    sl_d = params["sl_atr"] * atr
+    tp_d = params["tp_atr"] * atr
+
+    # full-bar excursions (campaign-parity basis)
     if direction_long:
-        fav = h[i0:i1 + 1].astype("float64") - entry
-        adv = entry - l[i0:i1 + 1].astype("float64")
+        fav_full = h[i0:i1 + 1].astype("float64") - entry
+        adv_full = entry - l[i0:i1 + 1].astype("float64")
     else:
-        fav = entry - l[i0:i1 + 1].astype("float64")
-        adv = h[i0:i1 + 1].astype("float64") - entry
+        fav_full = entry - l[i0:i1 + 1].astype("float64")
+        adv_full = h[i0:i1 + 1].astype("float64") - entry
+    fav = fav_full.copy()
+    adv = adv_full.copy()
+
+    # Intraminute actual fill (review finding 5): the entry bar is
+    # represented by post-fill observations only.
+    intraminute = entry_price is not None and entry != bar_open
+    ambiguous_entry_bar = False
+    if intraminute:
+        if entry_tick_path is not None and len(entry_tick_path):
+            ticks = np.asarray(entry_tick_path, dtype="float64")
+            # the fill itself is the first post-fill observation (offset
+            # 0), so excursions are floored at zero
+            fav[0] = max(0.0, float(np.max(s * (ticks - entry))))
+            adv[0] = max(0.0, float(np.max(-s * (ticks - entry))))
+            entry_path_basis = "tick"
+        else:
+            off0 = s * (float(c[i0]) - entry)
+            fav[0] = max(0.0, off0)
+            adv[0] = max(0.0, -off0)
+            entry_path_basis = "actual_close_only"
+            # the removed entry-bar extreme may have crossed a barrier
+            # post-fill — unknowable from bars; flag, never book
+            if fav_full[0] >= tp_d or adv_full[0] >= sl_d:
+                ambiguous_entry_bar = True
+    else:
+        entry_path_basis = "bar_open"
+
     cc = s * (c[i0:i1 + 1].astype("float64") - entry)
     t = ct[i0:i1 + 1]
     n = len(t)
 
-    sl_d = params["sl_atr"] * atr
-    tp_d = params["tp_atr"] * atr
     # time exit: last bar whose close time <= dec_time + max_hold
     t_exit_limit = int(dec_time) + params["max_hold_s"]
     k_time = int(np.searchsorted(t, t_exit_limit, side="right")) - 1
@@ -132,12 +171,18 @@ def simulate_trade(m1, i0, i1, direction_long, atr, params, cost_fn,
 
     # stop-loss gap-through: if the trigger bar OPENS beyond the stop,
     # the stop cannot fill at the stop level — fill at that open
-    # (k_sl is slice-relative: the absolute bar is i0 + k_sl)
+    # (k_sl is slice-relative: the absolute bar is i0 + k_sl). On the
+    # INTRAMINUTE entry bar the open is PRE-FILL information: a close-
+    # based stop trigger books at the worse of the stop level and the
+    # observed close (gap-safe), never the pre-fill open.
     sl_exec = -sl_d
     if k_sl < n:
-        gap_off = s * (float(o[i0 + k_sl]) - entry)
-        if gap_off < -sl_d:
-            sl_exec = gap_off
+        if intraminute and k_sl == 0:
+            sl_exec = min(sl_exec, float(cc[k_sl]))
+        else:
+            gap_off = s * (float(o[i0 + k_sl]) - entry)
+            if gap_off < -sl_d:
+                sl_exec = gap_off
 
     # events strictly within the time-exit bar; same-bar ties resolved
     # conservatively: SL (0) > trailing (1) > TP (2); time exit wins
@@ -171,6 +216,8 @@ def simulate_trade(m1, i0, i1, direction_long, atr, params, cost_fn,
         "entry_price": float(entry),
         "entry_bar_open": bar_open,
         "entry_basis_offset": float(entry - bar_open),
+        "entry_path_basis": entry_path_basis,
+        "ambiguous_entry_bar": bool(ambiguous_entry_bar),
         "gross_atr": float(exit_off / atr), "net_atr": float(net_atr),
         "net_pips": float(net_pips),
         "cost_pips": float(costs["roundTripPips"] + costs["financingPips"]),

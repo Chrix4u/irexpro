@@ -262,8 +262,15 @@ def map_entry(row: dict, ctx: dict):
 
 def replay_all(export_rows, ctx_by_pair):
     """Map every V1 entry and simulate the policy ladder on identical
-    actual entries. Returns (replay_rows, exclusions)."""
+    actual entries. Returns (replay_rows, exclusions, coverage).
+
+    coverage (review finding 5): entry path basis distribution (tick /
+    actual_close_only / bar_open), ambiguous-entry-bar count (entry-bar
+    extremes crossed a barrier but may pre-date the fill — outcome
+    unknowable from bars, disclosed) and tick path coverage."""
     out, excluded = [], {}
+    basis_counts = {"tick": 0, "actual_close_only": 0, "bar_open": 0}
+    ambiguous_entry_bar = 0
     for row in export_rows:
         rr, reason = map_entry(row, ctx_by_pair)
         if rr is None:
@@ -284,8 +291,21 @@ def replay_all(export_rows, ctx_by_pair):
                 break
             rr[pol] = t
         else:
+            basis = rr["P0"]["entry_path_basis"]
+            basis_counts[basis] = basis_counts.get(basis, 0) + 1
+            if rr["P0"]["ambiguous_entry_bar"]:
+                ambiguous_entry_bar += 1
             out.append(rr)
-    return out, excluded
+    coverage = {
+        "entry_path_basis": basis_counts,
+        "ambiguous_entry_bar": ambiguous_entry_bar,
+        "tick_path_trades": basis_counts.get("tick", 0),
+        "note": "intraminute actual fills: the entry bar is represented "
+                "by post-fill observations only (ticks when available, "
+                "otherwise the entry-bar close); entry-bar extremes that "
+                "crossed a barrier are counted as ambiguous, never booked",
+    }
+    return out, excluded, coverage
 
 
 def summarize(rows, label):
@@ -451,10 +471,13 @@ def main() -> int:
 
     models = tmr.frozen_models()
     ctx = build_pair_context(models)
-    rows, excluded = replay_all(export_rows, ctx)
+    rows, excluded, coverage = replay_all(export_rows, ctx)
     n_excluded = sum(excluded.values())
     print(f"replay: {len(rows)} evaluable entries, excluded={excluded} "
           f"({time.time()-t0:.0f}s)", flush=True)
+    print(f"execution realism: {coverage['entry_path_basis']} "
+          f"ambiguous_entry_bar={coverage['ambiguous_entry_bar']}",
+          flush=True)
 
     # Fail-closed data-coverage guard (Amendment #2): silently replaying
     # a biased subset of the DEMO window (e.g. a missing-November corpus)
@@ -486,7 +509,10 @@ def main() -> int:
         "amendment2": AMENDMENT2,
         "engine_corrections": "derived UTC windows; event-time portfolio; "
                               "executable-price trailing/SL booking; "
-                              "actual-entry-price simulation",
+                              "actual-entry-price simulation; "
+                              "entry-locked monetary additive settlement; "
+                              "intraminute post-fill entry bars",
+        "execution_realism": coverage,
         "export": {"csv": args.export_csv,
                    "csvSha256": meta.get("csvSha256"),
                    "manifestSha256": sha256_text(

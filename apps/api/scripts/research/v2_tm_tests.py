@@ -68,6 +68,65 @@ m1b = mk_m1(both, both + 0.0007, both - 0.0007, both)
 tr = tm.simulate_trade(m1b, 1, 11, True, ATR, p0, cost_fn, 60)
 check("same-bar SL+TP -> SL (conservative)", tr["reason"] == "sl")
 
+# ── review finding 5 (2026-11-30): intraminute actual fills never use
+#    pre-fill OHLC extremes from the containing bar ─────────────────────
+# The entry bar (i0=1) OPENs at 1.0016 and LOWs at 1.0016-0.0007 =
+# 1.0009 — 0.0007 BELOW the actual fill at 1.0016+0.0003 = 1.0019...
+# construct precisely: bar open 1.0016, low pierces the long's stop
+# (entry - 0.0010), but the bar CLOSE recovers above the stop. With a
+# mid-bar actual fill, that low may pre-date the fill.
+imo = np.array([1.0, 1.0016, 1.0017, 1.0018, 1.0019] + [1.0019] * 6)
+imh = np.array([1.0, 1.0018, 1.0019, 1.0020, 1.0021] + [1.0021] * 6)
+iml = np.array([1.0, 1.0004, 1.0014, 1.0015, 1.0016] + [1.0016] * 6)
+imc = np.array([1.0, 1.0017, 1.0016, 1.0017, 1.0018] + [1.0018] * 6)
+m1im = mk_m1(imo, imh, iml, imc)
+entry_actual = 1.0018  # mid-bar fill (bar opens at 1.0016)
+
+# bar-open parity (entry_price=None): the full entry bar is post-entry
+# -> the 1.0004 low (0.0014 below the 1.0016 open) triggers the 1-ATR
+# stop on the entry bar itself
+tr_bar = tm.simulate_trade(m1im, 1, 10, True, ATR, p0, cost_fn, 60)
+check("bar-open entry still books the entry-bar stop (parity)",
+      tr_bar["reason"] == "sl" and tr_bar["entry_path_basis"] == "bar_open"
+      and tr_bar["ambiguous_entry_bar"] is False)
+
+# intraminute actual fill: the entry bar is represented by its CLOSE
+# only -> the pre-fill-looking low no longer books the stop; the trade
+# survives to the next bars' path (which stay above the stop)
+tr_im = tm.simulate_trade(m1im, 1, 10, True, ATR, p0, cost_fn, 60,
+                          entry_price=entry_actual)
+check("intraminute fill ignores pre-fill entry-bar extremes",
+      tr_im["reason"] != "sl" or tr_im["bars_held"] > 1)
+check("intraminute entry-bar basis disclosed",
+      tr_im["entry_path_basis"] == "actual_close_only"
+      and abs(tr_im["entry_basis_offset"]
+              - (entry_actual - float(imo[1]))) < 1e-12)
+check("entry-bar extreme crossing a barrier is flagged ambiguous",
+      tr_im["ambiguous_entry_bar"] is True)
+
+# tick path for the entry bar: a post-fill dip below the stop IS
+# attributable — the stop books from ticks, no ambiguity
+ticks_dip = np.array([1.0018, 1.0014, 1.0005, 1.0015, 1.0017])
+tr_tick = tm.simulate_trade(m1im, 1, 10, True, ATR, p0, cost_fn, 60,
+                            entry_price=entry_actual,
+                            entry_tick_path=ticks_dip)
+check("tick path resolves the entry bar: stop books post-fill",
+      tr_tick["reason"] == "sl" and tr_tick["entry_path_basis"] == "tick"
+      and tr_tick["ambiguous_entry_bar"] is False)
+
+# close-beyond-stop on the intraminute entry bar: booked at the worse
+# of stop level and observed close (gap-safe), never the pre-fill open
+imo2 = np.array([1.0, 1.0016] + [1.0013] * 9)
+imh2 = np.array([1.0, 1.0018] + [1.0014] * 9)
+iml2 = np.array([1.0, 1.0002] + [1.0011] * 9)
+imc2 = np.array([1.0, 1.0003] + [1.0012] * 9)
+m1cb = mk_m1(imo2, imh2, iml2, imc2)
+tr_cb = tm.simulate_trade(m1cb, 1, 10, True, ATR, p0, cost_fn, 60,
+                          entry_price=1.0018)
+check("close-based entry-bar stop fills at worse of stop/close",
+      tr_cb["reason"] == "sl"
+      and abs(tr_cb["gross_atr"] - (1.0003 - 1.0018) / ATR) < 1e-9)
+
 # 4. P3 trailing: spike then fade -> trail exit booked at the OBSERVED
 # CLOSE of the trigger bar (executable price), never the ideal level
 spike = np.array([1.0, 1.0005, 1.0012, 1.0010, 1.0006, 1.0002, 0.9998]
