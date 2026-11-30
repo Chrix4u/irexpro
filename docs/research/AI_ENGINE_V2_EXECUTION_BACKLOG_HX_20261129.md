@@ -446,3 +446,65 @@ corpus-coverage finding + partition re-map) `a423cfc1`, results
 Gate unchanged: V2 remains NOT_RECOMMENDED for activation. The
 objective is positive after-cost expectancy on actual DEMO evidence —
 not reduced losses.
+
+## 4. Session 2026-11-30 (#2): external review findings 1-6 — all resolved (persistent checkpoint)
+
+Operator directive: resolve every engineering finding in the external
+review of PR #885 (issuecomment-7265781876), commit and push each
+correction immediately, keep CI green, prioritize the secure DEMO
+exporter, and complete the November market-data pipeline. All six
+findings resolved on `research/ai-engine-v2-signal-discovery-20261129`
+(see `AI_ENGINE_V2_TM2_AMENDMENT3_20261130.md` for full semantics):
+
+- [x] **A-11 (finding 4, exporter safety)** — `3dd35f4b`: proper flag
+  parsing (option VALUES never counted as positionals); env path
+  `apps/api/.env` (was `apps/.env`); repo root by MARKER from the
+  script realpath (was `../../..` = `apps/`); out/keyring dirs outside
+  the repo lexically AND after realpath (symlink escapes rejected) and
+  disjoint; exclusive leaf-dir creation + `O_EXCL` artifact writes
+  (same-day overwrite aborts); one REPEATABLE READ READ ONLY snapshot.
+- [x] **A-12 (finding 2, exporter P&L semantics)** — `fc23b02c`:
+  `priceImpliedGrossPnl` (renamed from the mislabelled Net) reconciles
+  the recorded GROSS; net derivation separated; per-row
+  `realisedPnlSemantics` VERIFIES the storage convention
+  (GROSS_SEPARATE_SIGNED_COSTS / NET_SIGNED_COSTS /
+  NET_POSITIVE_COMMISSION; none = CONFLICT toward the 10% abort);
+  USD account asserted fail-closed; MFE/MAE needs a positive
+  observation count; per-row evidence status columns; schema v3.
+- [x] **A-13 (finding 3, decision provenance)** — `c801e087`:
+  pre-entry decision attribution bound to exact `trade_intent_id`
+  linkage first; contextual fallback only with instrument + direction
+  match and a 300s freshness bound; top-level route column;
+  `preEntryDecisionLink` basis exported; post-entry or unlinkable
+  decisions abort.
+- [x] **A-14 (finding 1, portfolio accounting)** — `e326c90a`:
+  entry-locked monetary P&L/risk, additive settlement (two overlapping
+  +10% trades at equity 100 settle to 120, not 121); monetary
+  exposure ratio vs current settled equity; regressions locked.
+- [x] **A-15 (finding 5, intraminute realism)** — `51ea5022`:
+  intraminute actual fills never use pre-fill entry-bar extremes;
+  post-fill observations only (tick path when available, otherwise the
+  entry-bar close, disclosed per trade); ambiguous entry-bar barrier
+  crossings flagged, counted in the replay coverage block, never
+  booked; bar-open parity unchanged.
+- [x] **A-16 (finding 6, November pipeline)** — `bdc3641d` +
+  `ec8e5ea4` + `22f57f38`: `v2_tm2_november_fetch.py` (Dukascopy
+  mid-basis M1, resumable, threaded, --retry-failed, --dry-run) and
+  `v2_tm2_november_coverage.py` (fail-closed C1-C6). ACQUISITION
+  EXECUTED: all six pairs, 2026-11-01..30, ~29,000 bars/pair, zero
+  failed hours. Coverage NOW: C2 continuity PASS (rollover pauses
+  calibrated to real microstructure), C5 synchrony PASS (94.4%);
+  C1/C3/C4 correctly fail-closed on the final ~20 hours of 2026-11-30
+  + the 2026-12-01 exit horizon that have not been lived yet — the
+  fetch is resumable and the validator re-runs until the window
+  closes. `22f57f38` additionally fixed a pandas-3.x resolution bug in
+  the M1 CSV loaders (CI installs pandas 3.1.1; full battery verified
+  green under BOTH pandas 2.2.3 and 3.1.1).
+
+**Checkpoint (2026-11-30 ~04:00Z):** exporter corrected and awaiting
+external re-review (G6); November data acquired through 2026-11-30
+03:00Z, completion scheduled with the window close; corpus
+restoration (128 months) still blocks G2/G3/G7; V2 remains
+NOT_RECOMMENDED. Next: operator export with the corrected exporter →
+external re-review → final coverage pass → decision-grid extension →
+frozen actual-entry replay.
