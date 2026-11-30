@@ -134,9 +134,15 @@ def preflight(export_dir: Path | None, tick_dir: Path | None) -> dict:
                     ok("export_cohort_matches_freeze", False, str(e))
                 recon = meta.get("brokerReportReconciliation")
                 cert = meta.get("certifiedPairedClaim") or {}
+                # Aggregate reconciliation is a descriptive cross-check,
+                # not proof of exact independent deal identity.
                 ok("broker_report_reconciliation_present",
-                   recon is not None and recon.get("net", {}).get("pass") is True,
+                   recon is not None and recon.get("net", {}).get("pass") is True
+                   and recon.get("gross", {}).get("pass") is True,
                    cert.get("reason"))
+                out["disclosures"].append(
+                    "UNVERIFIED_INDEPENDENT_DEAL_IDENTITY: descriptive "
+                    "research only; no certified paired performance claim")
             except SystemExit as e:
                 ok("export_bound", False, str(e))
     if export is None:
@@ -145,8 +151,8 @@ def preflight(export_dir: Path | None, tick_dir: Path | None) -> dict:
         out["disclosures"].append(
             "no passing broker-report reconciliation on the export: the "
             "replay may run descriptively but NO certified paired "
-            "performance claim may be made (re-run the exporter with "
-            "--broker-report-net-usd for the identical selected trade set)")
+            "performance claim may be made. Gross and net totals plus "
+            "independent deal-identity matching are required.")
     # entries after the frozen cutoff will be cohort-excluded (disclosed)
     if export and export.get("last"):
         from datetime import datetime, timezone
