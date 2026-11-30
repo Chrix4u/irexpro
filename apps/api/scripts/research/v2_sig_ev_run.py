@@ -92,6 +92,48 @@ def sha256_file(path: str) -> str:
     return h.hexdigest()
 
 
+def load_event_ledger():
+    """Corrected evaluation requires actual independent header audit evidence.
+    An empty pendingVerification flag alone must never authorize a rerun.
+    The frozen-list correction does not silently add missing releases.
+    """
+    with open(EVENTS, encoding="utf-8") as f:
+        ev = json.load(f)
+    if os.environ.get("IREXPRO_EV_CORRECTED") != "1":
+        if ev.get("pendingVerification"):
+            raise SystemExit("EVENT_LIST_PENDING_VERIFICATION")
+        return ev
+    path = os.environ.get("IREXPRO_EV_AUDIT_REPORT")
+    if not path:
+        raise SystemExit("INDEPENDENT_EVENT_AUDIT_REPORT_REQUIRED")
+    with open(path, encoding="utf-8") as f:
+        audit = json.load(f)
+    if (audit.get("artifact") != "sig-ev-independent-release-audit-v1"
+            or audit.get("ledgerSha256") != sha256_file(EVENTS)
+            or audit.get("allInWindowHeadersMatched") is not True):
+        raise SystemExit("INDEPENDENT_EVENT_AUDIT_NOT_BOUND_OR_INCOMPLETE")
+    records = audit.get("records", [])
+    if len(records) != len(ev["events"]) or len({
+            r.get("originalIndex") for r in records}) != len(records):
+        raise SystemExit("INDEPENDENT_EVENT_AUDIT_IDENTITY_MISMATCH")
+    by_id = {r["originalIndex"]: r for r in records}
+    for e in ev["events"]:
+        r = by_id.get(e["originalIndex"], {})
+        outside = e["verification"] == "FUTURE_OUTSIDE_FROZEN_WINDOW"
+        if (r.get("archiveUrl") != e["archiveUrl"] or
+                r.get("expectedUtc") != e["utc"]):
+            raise SystemExit("INDEPENDENT_EVENT_AUDIT_SOURCE_MISMATCH")
+        if outside:
+            if r.get("status") != "OUTSIDE_WINDOW" or window_of(utc_epoch(e["utc"])) != "outside":
+                raise SystemExit("INDEPENDENT_EVENT_OUTSIDE_WINDOW_MISMATCH")
+        elif (r.get("status") != "MATCH" or r.get("actualUtc") != e["utc"]
+                or not isinstance(r.get("sourceSha256"), str)
+                or len(r["sourceSha256"]) != 64
+                or any(c not in "0123456789abcdef" for c in r["sourceSha256"])):
+            raise SystemExit("INDEPENDENT_EVENT_HEADER_UNVERIFIED")
+    return ev
+
+
 def load_month(pair: str, ym: str) -> pd.DataFrame | None:
     """Load one pair-month M1 CSV (month-scoped, same parsing as
     core.load_pair_m1)."""
@@ -176,12 +218,7 @@ def event_pair_row(m1_frames, pair: str, T: int) -> tuple[dict | None,
 def phase_events():
     os.makedirs(CACHE, exist_ok=True)
     out_p = f"{CACHE}/event-rows.json"
-    ev = json.load(open(EVENTS))
-    pending = ev.get("pendingVerification") or {}
-    if pending:
-        raise SystemExit(f"EVENT_LIST_PENDING_VERIFICATION: {pending} — "
-                         "the event list must be fully verified before "
-                         "any evaluation (pre-registration discipline)")
+    ev = load_event_ledger()
     m1_frames: dict = {}
     rows, excluded = [], Counter()
     total_events = len(ev["events"])
@@ -290,10 +327,9 @@ def phase_ev3():
     import v2_tm_run as tmr
     os.makedirs(CACHE, exist_ok=True)
     models = joblib.load(MODELS)
-    ev = json.load(open(EVENTS))
-    if ev.get("pendingVerification"):
-        raise SystemExit("EVENT_LIST_PENDING_VERIFICATION")
-    event_times = sorted({utc_epoch(e["utc"]) for e in ev["events"]})
+    ev = load_event_ledger()
+    event_times = sorted({utc_epoch(e["utc"]) for e in ev["events"]
+                          if window_of(utc_epoch(e["utc"])) != "outside"})
 
     def in_event_window(t: int) -> bool:
         import bisect
@@ -387,9 +423,7 @@ def ev3_boot(rows_event, rows_base, n_boot=9999, seed=core.SIG_SEED):
 
 def phase_eval():
     if os.environ.get("IREXPRO_EV_CORRECTED") == "1":
-        ev = json.load(open(EVENTS))
-        if ev.get("pendingVerification"):
-            raise SystemExit("EVENT_LIST_PENDING_VERIFICATION")
+        load_event_ledger()
     data = json.load(open(f"{CACHE}/event-rows.json"))
     if os.environ.get("IREXPRO_EV_CORRECTED") == "1":
         if data.get("eventListSha256") != sha256_file(EVENTS):
@@ -415,6 +449,8 @@ def phase_eval():
         "excludedEvents": data["excluded"],
         "usableEvents": data["events_usable"],
         "eventCounts": data.get("event_counts"),
+        "correctionAuditSha256": sha256_file(os.environ["IREXPRO_EV_AUDIT_REPORT"])
+        if os.environ.get("IREXPRO_EV_CORRECTED") == "1" else None,
         "hypotheses": {},
     }
 
