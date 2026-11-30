@@ -1087,7 +1087,14 @@ def main() -> int:
         },
         "denominator": frozen,
         "brokerReportReconciliation": meta.get("brokerReportReconciliation"),
-        "certifiedPairedClaim": meta.get("certifiedPairedClaim"),
+        # The legacy schema-v5 flag was inferred from aggregate totals alone.
+        # Do not propagate that claim even for hash-valid legacy exports.
+        "certifiedPairedClaim": {
+            "eligible": False,
+            "reason": "INDEPENDENT_BROKER_DEAL_IDENTITY_MATCH_NOT_IMPLEMENTED",
+            "sourceManifestClaim": meta.get("certifiedPairedClaim"),
+        },
+        "researchOnly": True,
         "excluded": excluded,
         "sufficient_n": len(rows) >= MIN_N,
         "min_n": MIN_N,
