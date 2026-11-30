@@ -1496,6 +1496,52 @@ describe('RiskService', () => {
       }
     });
 
+    it('rechecks the scoped fixed USD cap against fresh MARKET geometry before approval', async () => {
+      const keys = [
+        'IREXPRO_LIVE_DOLLAR_RISK_OWNER_ID',
+        'IREXPRO_LIVE_DOLLAR_RISK_CONNECTION_ID',
+        'IREXPRO_LIVE_DOLLAR_RISK_CAP_USD',
+      ];
+      const saved = keys.map((key) => process.env[key]);
+      try {
+        process.env[keys[0]] = 'user-1';
+        process.env[keys[1]] = 'conn-1';
+        process.env[keys[2]] = '10';
+        brokerService.findConnectionById.mockResolvedValue(
+          defaultConnection({ accountType: 'LIVE', brokerId: 'pepperstone-ctrader' }),
+        );
+        sessionRepo.findOne.mockResolvedValue(
+          defaultSession({ executionMode: ExecutionMode.FULL_AUTO }),
+        );
+        sessionResolution.resolveActiveSessionAuthority.mockResolvedValue({
+          sessionId: 'session-1',
+          sessionGeneration: 1,
+          executionMode: ExecutionMode.FULL_AUTO,
+          brokerConnectionId: 'conn-1',
+        });
+        orderGeometry.resolveOrderGeometry.mockResolvedValue({
+          contractSize: ExactDecimal.parse('100000'),
+          freshQuote: ExactDecimal.parse('1.08500'),
+          quoteRef: { price: '1.08500' },
+          instrumentSpec: { minLot: '0.01' },
+        });
+        const result = await service.validateProposedTrade('user-1', validTrade({
+          executionMode: ExecutionMode.FULL_AUTO,
+          entryPrice: '0',
+        }));
+        expect(result.decision).toBe('REJECTED');
+        if (result.decision === 'REJECTED') {
+          expect(result.rejectionCode).toBe(RiskRejectionCode.MAX_TRADE_RISK_EXCEEDED);
+          expect(result.rejectionReason).toContain('Account-specific LIVE dollar risk cap');
+        }
+      } finally {
+        keys.forEach((key, index) => {
+          if (saved[index] === undefined) delete process.env[key];
+          else process.env[key] = saved[index];
+        });
+      }
+    });
+
     it('LIVE NEW exposure fails CLOSED with a typed code when contract size is unavailable', async () => {
       brokerService.findConnectionById.mockResolvedValue(
         defaultConnection({ accountType: 'LIVE' }),
