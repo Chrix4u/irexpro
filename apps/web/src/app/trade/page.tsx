@@ -3423,12 +3423,6 @@ export default function AiTradingPage() {
       title="AI Trading"
     >
       <main className="ai-trader" data-testid="ai-trader-workspace">
-        {automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active) && (
-          <div role="status" className="portfolio-brake-alert">
-            <strong>Loss-pattern warning</strong>
-            <p>Recent losses were detected. Trading continues when a valid opportunity qualifies. Use Stop Trading if you want the AI to stop.</p>
-          </div>
-        )}
         <OwnerDemoLossClusterNotice
           incident={ownerDemoLossCluster}
           brokerConnectionId={selectedBroker?.id ?? null}
@@ -3486,7 +3480,14 @@ export default function AiTradingPage() {
         </section>
 
         <section className="ai-live-notices" aria-label="Trading notices" tabIndex={0}>
-        {!error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && (
+        {automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active) && (
+          <div role="status" className="portfolio-brake-alert">
+            <strong>Loss-pattern warning</strong>
+            <p>Recent losses were detected. Trading continues when a valid opportunity qualifies. Use Stop Trading if you want the AI to stop.</p>
+          </div>
+        )}
+
+        {!(automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active)) && !error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && (
           <p className="ai-live-notices__empty">No current trading notices.</p>
         )}
         {error && <Alert variant="error">{error}</Alert>}
@@ -3549,7 +3550,7 @@ export default function AiTradingPage() {
                 label="AI Allocation"
                 loading={!allocation && !allocationWarning}
                 value={money(allocation?.allocatedCapital, allocation?.accountCurrency)}
-                hint={`${money(allocation?.availableCapital, allocation?.accountCurrency)} available`}
+                hint={`${money(allocation?.availableCapital, allocation?.accountCurrency)} available · ${money(allocation?.committedCapital, allocation?.accountCurrency)} in use`}
               />
               <FinancialKpi
                 label="24h Net P&L"
@@ -5957,6 +5958,7 @@ export default function AiTradingPage() {
                   <Badge variant={aiOpenPositions.length && !positionDisplay.lastKnown ? "success" : "info"}>
                     {positionDisplay.countLabel}
                   </Badge>
+                  <div className="ai-position-close-slot">
                   {aiOpenPositions.length > 0 && (
                     <Button
                       type="button"
@@ -5969,6 +5971,7 @@ export default function AiTradingPage() {
                       {closingAllPositions ? "Closing all…" : "Close all"}
                     </Button>
                   )}
+                  </div>
                 </div>
               </div>
               <div className="ai-positions-viewport" tabIndex={0} aria-label="Open position list">
@@ -6086,6 +6089,7 @@ export default function AiTradingPage() {
                     </Link>
                   </div>
                 </div>
+                <div className="ai-history-viewport">
                 {recentClosedTrades.length === 0 ? (
                   <Card className="ai-empty-card ai-empty-card--compact">
                     <strong>
@@ -6103,6 +6107,7 @@ export default function AiTradingPage() {
                     ))}
                   </div>
                 )}
+                </div>
               </section>
 
               <details className="ai-dashboard-details ai-activity-advanced">
