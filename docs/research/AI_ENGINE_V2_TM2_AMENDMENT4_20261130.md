@@ -163,32 +163,38 @@ qualifies on its own: the replay does NOT wait for the unrealized
 2026-11-30 or 2026-12-01 calendar data. Entries opened after the cutoff
 are a NEW cohort requiring a new pre-registration.
 
-## 7. Decision-grid rebuild on the new corpus vintage (disclosure)
+## 7. Decision-grid rebuild on the new corpus vintage (executed, disclosed)
 
 The frozen eval dataset (`dataset-beyond-20261130`) indexes 78 months
-(2025-11 .. 2026-11 × 6 pairs). Independent verification against the
-dataset's own build manifest (sha256 of every CSV):
-- **64/78 months byte-identical** to the dataset build (proven by hash);
-- **6 revised** — `*_202603` (provider-side HistData revision; the
-  importer's clock transformation is verified on the current files: bar
-  continuity across the 2026-03-29 EU DST boundary and an exact :00
-  hourly close grid);
-- **6 new vintage** — `*_202611` (the November 2026 acquisition replaces
-  the earlier partial vintage; coverage C1–C5 PASS on the frozen window);
+(2025-11 .. 2026-11 × 6 pairs). Independent verification of the rebuilt
+corpus against the ORIGINAL build manifest (`vintage-verification.json`,
+sha256 of every CSV):
+- **64/78 months byte-identical** to the original build (proven by hash);
+- **6 revised** — `*_202603` (provider-side HistData revision). The clock
+  transformation of the CURRENT files is verified directly
+  (`clock-verification-202603.json`, all six pairs): bars are minute-aligned
+  and unique; the daily NY rollover pause sits at 22:00 UTC before the
+  2026-03-08 US DST change and at 21:00 UTC after it (mode over trading
+  days); decision rows are exact :00 closes. This verifies the current
+  clock — it does NOT and cannot prove identity with the pre-revision
+  bytes, which are not available;
+- **6 replaced by a new vintage** — `*_202611` (the November 2026
+  acquisition; coverage C1–C5 PASS on the frozen window);
 - **2 missing** — `USDJPY_202604` (label-clock ambiguous) and
   `USDCAD_202607` (provider-defective zip); the Dukascopy alternative
   source returned HTTP 429 / connection timeouts at this session's
   attempts — recovery remains an open non-blocking track. Neither month
   touches the November replay window.
 
-The decision grid is REBUILT on this corpus vintage with the frozen
+The decision grid was REBUILT on this corpus vintage
+(`data/m1-tm2-replay-20261130`, `corpus-vintage.json`) with the frozen
 feature builder and the frozen dev-trained models — no retraining on any
-test-period row — as a separately versioned dataset
-(`dataset-tm2-20261130`). The fail-closed alignment guard
-(`verify_corpus_alignment`) must pass before any simulation; the vintage
-block (identical / revised / missing by name) is written into the result
-artifact. **No claim of original byte identity or complete restoration is
-made.**
+test-period row — as the separately versioned dataset
+`dataset-tm2-20261130` (6,120–6,670 hourly decisions per pair, last
+decision row 2026-11-30T03:00Z, 335 in-cohort decision hours per pair,
+ATR finite on all of them). The fail-closed alignment guard
+(`verify_corpus_alignment`) PASSED for all six pairs. **No claim of
+original byte identity or complete restoration is made.**
 
 ## 8. Reporting contract for the actual-V1 comparison
 

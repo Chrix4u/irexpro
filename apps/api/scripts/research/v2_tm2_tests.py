@@ -639,11 +639,30 @@ man_v = {"pairs": {p: {"sha256": npz_sha[p]} for p in core.SIG_PAIRS},
              {"file": "EURUSD_202611_M1.manifest.json", "sha256": "0" * 64},
              {"file": "EURUSD_202609_M1.manifest.json", "sha256": "1" * 64}]}
 (ds / "corpus-manifest.json").write_text(json.dumps(man_v))
-vint = tm2.verify_dataset_vintage(str(ds), str(m1d))
+# the ORIGINAL build manifest (reference) for the comparison block
+ref_man = {"pairs": {}, "inputManifests": [
+    {"file": "EURUSD_202610_M1.manifest.json", "sha256": sha10},
+    {"file": "EURUSD_202611_M1.manifest.json", "sha256": "2" * 64},   # replaced
+    {"file": "EURUSD_202609_M1.manifest.json", "sha256": "3" * 64},   # gone
+    {"file": "GBPUSD_202603_M1.manifest.json", "sha256": "4" * 64},   # gone
+]}
+ref_path = tmp / "reference-corpus-manifest.json"
+ref_path.write_text(json.dumps(ref_man))
+vint = tm2.verify_dataset_vintage(str(ds), str(m1d), str(ref_path))
 check("vintage disclosure: identical / revised / missing by name",
       vint["identical"] == 1 and vint["revised"] == ["EURUSD_202611_M1.csv"]
-      and vint["missing"] == ["EURUSD_202609_M1.csv"]
-      and "NOT claimed" in vint["disclosure"])
+      and vint["missing"] == ["EURUSD_202609_M1.csv"])
+check("reference-build comparison: byte-identical vs original, replaced, "
+      "missing and new months disclosed; no byte-identity claim",
+      vint["referenceBuild"]["months"] == 4
+      and vint["referenceBuild"]["byteIdentical"] == 1
+      and vint["referenceBuild"]["revisedOrReplaced"] == ["EURUSD_202611_M1.csv"]
+      and sorted(vint["referenceBuild"]["missing"]) == ["EURUSD_202609_M1.csv",
+                                                        "GBPUSD_202603_M1.csv"]
+      and "NOT claimed" in vint["referenceBuild"]["disclosure"])
+check("reference comparison skipped when the dataset IS the reference",
+      "referenceBuild" not in tm2.verify_dataset_vintage(
+          str(ds), str(m1d), str(ds / "corpus-manifest.json")))
 man_bad = dict(man_v)
 man_bad["pairs"] = {**man_v["pairs"], "GBPUSD": {"sha256": "0" * 64}}
 (ds / "corpus-manifest.json").write_text(json.dumps(man_bad))

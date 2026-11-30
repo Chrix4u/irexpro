@@ -75,6 +75,13 @@ import v2_tm_engine as tm
 
 RUNS = "/home/z/my-project/repo/runs/v2-sig-campaign-20261129"
 OUT = f"{RUNS}/sig-tm2-replay.json"
+# Decision grid on the NEW corpus vintage (Amendment #4 §7): rebuilt with
+# the frozen feature builder + frozen models, alignment-guarded; the
+# original dataset-beyond-20261130 build is the reference for the vintage
+# disclosure. Env overrides TM2_EVAL_DS / TM2_EVAL_M1.
+EVAL_DS = f"{RUNS}/dataset-tm2-20261130"
+EVAL_M1 = "/home/z/my-project/data/m1-tm2-replay-20261130"
+REFERENCE_BUILD_MANIFEST = f"{RUNS}/dataset-beyond-20261130/corpus-manifest.json"
 HORIZON_S = 240 * 60
 MAX_REFERENCE_AGE_S = 3600   # stale hourly reference => data gap => exclude
 MAX_PATH_GAP_S = 600         # >10 min hole inside a trade path => exclude
@@ -321,14 +328,18 @@ def load_export(csv_path: str, manifest_path: str, sidecar_path: str | None = No
 
 
 # ── dataset vintage (Amendment #4: bind the decision grid to its corpus)
-def verify_dataset_vintage(ds_dir: str, m1_dir: str) -> dict:
+def verify_dataset_vintage(ds_dir: str, m1_dir: str,
+                          reference_manifest: str | None = None) -> dict:
     """Independently verify the frozen eval dataset against its corpus:
     every npz hash must match the dataset's own corpus-manifest, and every
     input month's CSV hash is compared with the hash recorded at build time.
-    Returns a disclosure block (identical / revised / missing). The
-    decision-grid alignment guard (core.verify_corpus_alignment) remains
-    the fail-closed gate on the data itself; this block reports provenance
-    honestly and never claims byte identity it cannot prove."""
+    With reference_manifest (the ORIGINAL dataset build's corpus-manifest),
+    the same CSVs are also compared against the original build so provider
+    revisions, new vintages and missing months are disclosed by name.
+    Returns a disclosure block. The decision-grid alignment guard
+    (core.verify_corpus_alignment) remains the fail-closed gate on the data
+    itself; this block reports provenance honestly and never claims byte
+    identity it cannot prove."""
     man_path = Path(ds_dir) / "corpus-manifest.json"
     if not man_path.exists():
         raise SystemExit(f"DATASET_MANIFEST_MISSING: {man_path}")
@@ -352,20 +363,54 @@ def verify_dataset_vintage(ds_dir: str, m1_dir: str) -> dict:
             identical.append(fn)
         else:
             revised.append(fn)
-    return {
+    out = {
         "datasetDir": str(ds_dir), "m1Dir": str(m1_dir),
         "npzVerified": f"{npz_ok}/{len(core.SIG_PAIRS)}",
         "inputMonths": len(identical) + len(revised) + len(missing),
         "identical": len(identical), "revised": revised, "missing": missing,
-        "disclosure": "byte-identical months are proven by sha256 against the "
-                      "dataset build manifest; revised months (provider "
-                      "revision / clock transformation) and missing months "
-                      "are disclosed by name. Original byte identity and "
-                      "complete restoration are NOT claimed. The decision "
-                      "grid was rebuilt on this corpus vintage with the "
-                      "frozen feature builder and the frozen models — no "
-                      "retraining on any test-period row.",
     }
+    # Comparison against the ORIGINAL frozen build (the dataset the TM
+    # campaign used): which months are byte-identical to it, which were
+    # revised by the provider / replaced by a new vintage, which are gone.
+    ref = reference_manifest or REFERENCE_BUILD_MANIFEST
+    if reference_manifest is not False and Path(ref).exists() \
+            and Path(ref).resolve() != man_path.resolve():
+        rman = json.load(open(ref, encoding="utf-8"))
+        ref_ident, ref_rev, ref_miss, new_files = [], [], [], []
+        ref_set = set()
+        for x in rman.get("inputManifests", []):
+            fn = x["file"].replace(".manifest.json", ".csv")
+            ref_set.add(fn)
+            p = Path(m1_dir) / fn
+            if not p.exists():
+                ref_miss.append(fn)
+            elif sha256_file(str(p)) == x.get("sha256"):
+                ref_ident.append(fn)
+            else:
+                ref_rev.append(fn)
+        for x in man.get("inputManifests", []):
+            fn = x["file"].replace(".manifest.json", ".csv")
+            if fn not in ref_set:
+                new_files.append(fn)
+        out["referenceBuild"] = {
+            "manifest": str(ref),
+            "months": len(ref_set),
+            "byteIdentical": len(ref_ident),
+            "revisedOrReplaced": ref_rev,
+            "missing": ref_miss,
+            "newInThisBuild": new_files,
+            "disclosure": "byte-identical months are proven by sha256 "
+                          "against the ORIGINAL build manifest; revised "
+                          "months (provider revision / clock "
+                          "transformation), replaced vintages and missing "
+                          "months are disclosed by name. Original byte "
+                          "identity and complete restoration are NOT "
+                          "claimed. The decision grid was rebuilt on this "
+                          "corpus vintage with the frozen feature builder "
+                          "and the frozen models — no retraining on any "
+                          "test-period row.",
+        }
+    return out
 
 
 def build_pair_context(models, eval_ds=None, eval_m1=None):
@@ -373,9 +418,9 @@ def build_pair_context(models, eval_ds=None, eval_m1=None):
     predictions and ATR risk units — identical sources to the TM
     campaign (frozen models, frozen eval dataset)."""
     import v2_tm_run as tmr
-    eval_ds = eval_ds or os.environ.get("TM2_EVAL_DS", tmr.EVAL_DS)
-    eval_m1 = eval_m1 or os.environ.get("TM2_EVAL_M1", tmr.EVAL_M1)
-    vintage = verify_dataset_vintage(eval_ds, eval_m1)
+    eval_ds = eval_ds or os.environ.get("TM2_EVAL_DS", EVAL_DS)
+    eval_m1 = eval_m1 or os.environ.get("TM2_EVAL_M1", EVAL_M1)
+    vintage = verify_dataset_vintage(eval_ds, eval_m1, REFERENCE_BUILD_MANIFEST)
     ctx = {}
     for pair in core.SIG_PAIRS:
         d, names = tmr.load_npz(eval_ds, pair)
@@ -925,9 +970,12 @@ def main() -> int:
     import v2_tm_run as tmr
     models = tmr.frozen_models()
     ctx, vintage = build_pair_context(models)
-    print(f"dataset vintage: {vintage['identical']}/{vintage['inputMonths']} "
-          f"months byte-identical, revised={vintage['revised']}, "
-          f"missing={vintage['missing']}", flush=True)
+    ref = vintage.get("referenceBuild") or {}
+    print(f"dataset vintage: own build {vintage['npzVerified']} npz verified, "
+          f"{vintage['inputMonths']} months bound; vs ORIGINAL build: "
+          f"{ref.get('byteIdentical')}/{ref.get('months')} byte-identical, "
+          f"revised/replaced={len(ref.get('revisedOrReplaced', []))}, "
+          f"missing={ref.get('missing')}", flush=True)
     tick_loader = load_entry_ticks(args.tick_dir)
     rows, excluded, coverage = replay_all(export_rows, ctx, tick_loader)
     n_excluded = sum(excluded.values())

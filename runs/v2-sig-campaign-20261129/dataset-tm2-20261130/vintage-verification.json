@@ -1,0 +1,34 @@
+{
+ "datasetDir": "/home/z/my-project/repo/runs/v2-sig-campaign-20261129/dataset-tm2-20261130",
+ "m1Dir": "/home/z/my-project/data/m1-tm2-replay-20261130",
+ "npzVerified": "6/6",
+ "inputMonths": 70,
+ "identical": 70,
+ "revised": [],
+ "missing": [],
+ "referenceBuild": {
+  "manifest": "/home/z/my-project/repo/runs/v2-sig-campaign-20261129/dataset-beyond-20261130/corpus-manifest.json",
+  "months": 78,
+  "byteIdentical": 64,
+  "revisedOrReplaced": [
+   "AUDUSD_202603_M1.csv",
+   "AUDUSD_202611_M1.csv",
+   "EURUSD_202603_M1.csv",
+   "EURUSD_202611_M1.csv",
+   "GBPUSD_202603_M1.csv",
+   "GBPUSD_202611_M1.csv",
+   "USDCAD_202603_M1.csv",
+   "USDCAD_202611_M1.csv",
+   "USDCHF_202603_M1.csv",
+   "USDCHF_202611_M1.csv",
+   "USDJPY_202603_M1.csv",
+   "USDJPY_202611_M1.csv"
+  ],
+  "missing": [
+   "USDCAD_202607_M1.csv",
+   "USDJPY_202604_M1.csv"
+  ],
+  "newInThisBuild": [],
+  "disclosure": "byte-identical months are proven by sha256 against the ORIGINAL build manifest; revised months (provider revision / clock transformation), replaced vintages and missing months are disclosed by name. Original byte identity and complete restoration are NOT claimed. The decision grid was rebuilt on this corpus vintage with the frozen feature builder and the frozen models \u2014 no retraining on any test-period row."
+ }
+}

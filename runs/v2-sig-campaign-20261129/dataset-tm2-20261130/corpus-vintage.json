@@ -1,0 +1,717 @@
+{
+ "artifact": "tm2-replay-corpus-vintage",
+ "purpose": "decision-grid rebuild on the new corpus vintage (Amendment #4 \u00a77)",
+ "datasetBuildManifest": "runs/v2-sig-campaign-20261129/dataset-beyond-20261130/corpus-manifest.json",
+ "months": 78,
+ "summary": {
+  "IDENTICAL_TO_DATASET_BUILD": 64,
+  "REVISED_PROVIDER_202603": 6,
+  "NEW_VINTAGE_202611": 6,
+  "MISSING": 2
+ },
+ "disclosure": "IDENTICAL months are proven by sha256 against the dataset build manifest; REVISED months are provider-side revisions (clock transformation verified separately); NEW_VINTAGE is the November 2026 acquisition; MISSING months could not be recovered (Dukascopy 429/timeouts). Original byte identity and complete restoration are NOT claimed.",
+ "files": [
+  {
+   "pair": "EURUSD",
+   "month": "202511",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "400232d5aaa0a5e57ba43536f5a30428f8edea49840350e09f426f193225fd29",
+   "file": "EURUSD_202511_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "400232d5aaa0a5e57ba43536f5a30428f8edea49840350e09f426f193225fd29"
+  },
+  {
+   "pair": "EURUSD",
+   "month": "202512",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "228ba26494df1ef84e69a318ca1fca5abcecd6933859b8d8c7e47cd97f6fe533",
+   "file": "EURUSD_202512_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "228ba26494df1ef84e69a318ca1fca5abcecd6933859b8d8c7e47cd97f6fe533"
+  },
+  {
+   "pair": "EURUSD",
+   "month": "202601",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "0b661155ed80981408d499a06dc3466cb88db35a5fcadc989f634030c9db0767",
+   "file": "EURUSD_202601_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "0b661155ed80981408d499a06dc3466cb88db35a5fcadc989f634030c9db0767"
+  },
+  {
+   "pair": "EURUSD",
+   "month": "202602",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "4b1c7fecba676f4302e4a570a8fc34a5687ebc33e53f6466bc0217d04e54f6b2",
+   "file": "EURUSD_202602_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "4b1c7fecba676f4302e4a570a8fc34a5687ebc33e53f6466bc0217d04e54f6b2"
+  },
+  {
+   "pair": "EURUSD",
+   "month": "202603",
+   "status": "REVISED_PROVIDER_202603",
+   "recordedSha256": "f19f533bc6c899f9918221ce8ac058aaf4e7c43d448fbf944217a71d7697b212",
+   "file": "EURUSD_202603_M1.csv",
+   "source": "data/m1 (HistData server-side revision)",
+   "sha256": "1964646738a08ffb27b1a6c1c33cb8691777decd2a5c9a8e58878c0dbfaf3e9f"
+  },
+  {
+   "pair": "EURUSD",
+   "month": "202604",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "90a5c498de397987fec36669481a1562d261ab813bdb929df061551537e6a580",
+   "file": "EURUSD_202604_M1.csv",
+   "source": "data/m1",
+   "sha256": "90a5c498de397987fec36669481a1562d261ab813bdb929df061551537e6a580"
+  },
+  {
+   "pair": "EURUSD",
+   "month": "202605",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "3762491d1a105603e8ec8a0d6ee05a3fd26c7ef1c74f6810f76cee34a3a3a082",
+   "file": "EURUSD_202605_M1.csv",
+   "source": "data/m1",
+   "sha256": "3762491d1a105603e8ec8a0d6ee05a3fd26c7ef1c74f6810f76cee34a3a3a082"
+  },
+  {
+   "pair": "EURUSD",
+   "month": "202606",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "84bb3a145614794f776bb9f95dbcc7d4528518954efbce15c68a6c58d95e20b3",
+   "file": "EURUSD_202606_M1.csv",
+   "source": "data/m1",
+   "sha256": "84bb3a145614794f776bb9f95dbcc7d4528518954efbce15c68a6c58d95e20b3"
+  },
+  {
+   "pair": "EURUSD",
+   "month": "202607",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "b423a10ca696597f8c87310135313e289a63c6e37f6b1a957bccee6faccdbb81",
+   "file": "EURUSD_202607_M1.csv",
+   "source": "data/m1",
+   "sha256": "b423a10ca696597f8c87310135313e289a63c6e37f6b1a957bccee6faccdbb81"
+  },
+  {
+   "pair": "EURUSD",
+   "month": "202608",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "a3219144e1a1d34797443cefabe48847e3a4d384dce6bed7d9ad27294309145c",
+   "file": "EURUSD_202608_M1.csv",
+   "source": "data/m1",
+   "sha256": "a3219144e1a1d34797443cefabe48847e3a4d384dce6bed7d9ad27294309145c"
+  },
+  {
+   "pair": "EURUSD",
+   "month": "202609",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "23af16f7b896a3b649854f146405f944288d031f84d52521d58f5f52e5c3d9c0",
+   "file": "EURUSD_202609_M1.csv",
+   "source": "data/m1",
+   "sha256": "23af16f7b896a3b649854f146405f944288d031f84d52521d58f5f52e5c3d9c0"
+  },
+  {
+   "pair": "EURUSD",
+   "month": "202610",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "2502c787ea0fc4605296572b305e56b456e2ed7cd2c0c1fcbcd953c4d53e43b4",
+   "file": "EURUSD_202610_M1.csv",
+   "source": "data/m1",
+   "sha256": "2502c787ea0fc4605296572b305e56b456e2ed7cd2c0c1fcbcd953c4d53e43b4"
+  },
+  {
+   "pair": "EURUSD",
+   "month": "202611",
+   "status": "NEW_VINTAGE_202611",
+   "recordedSha256": "57f378b9b11d12b5a052262a437ad1c5a8fb1bab3382b944e831391288e02a09",
+   "file": "EURUSD_202611_M1.csv",
+   "source": "m1-november-20261130 (new acquisition)",
+   "sha256": "cfbfbf8af74d765a86d62e1953f9dd2cd8ccca4e3836a8ae05a03c6e78c1110a"
+  },
+  {
+   "pair": "GBPUSD",
+   "month": "202511",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "dfd6b4981fe9525083afe6107e2298793778fe49ba419a8fd1957e9773d23990",
+   "file": "GBPUSD_202511_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "dfd6b4981fe9525083afe6107e2298793778fe49ba419a8fd1957e9773d23990"
+  },
+  {
+   "pair": "GBPUSD",
+   "month": "202512",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "10ce41a30d1770f56225302489f10f96e354c086c1836089157049b92a15988f",
+   "file": "GBPUSD_202512_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "10ce41a30d1770f56225302489f10f96e354c086c1836089157049b92a15988f"
+  },
+  {
+   "pair": "GBPUSD",
+   "month": "202601",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "3c75c09a06898cf31ac1c2abf37f27d04b71753500e168726a8da4eb059e9dde",
+   "file": "GBPUSD_202601_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "3c75c09a06898cf31ac1c2abf37f27d04b71753500e168726a8da4eb059e9dde"
+  },
+  {
+   "pair": "GBPUSD",
+   "month": "202602",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "67ec04e80bcf4cb2287b60da3c64992f151dca10d87b6128eed902fb16fa6398",
+   "file": "GBPUSD_202602_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "67ec04e80bcf4cb2287b60da3c64992f151dca10d87b6128eed902fb16fa6398"
+  },
+  {
+   "pair": "GBPUSD",
+   "month": "202603",
+   "status": "REVISED_PROVIDER_202603",
+   "recordedSha256": "c480b7af09599da46b84a5d5f99856919b0c6b51a517145f5395ea01d0d81499",
+   "file": "GBPUSD_202603_M1.csv",
+   "source": "data/m1 (HistData server-side revision)",
+   "sha256": "f28446047a0307083f7e7a836aadd8b9666717ba99656fab482e7ca13fe2291b"
+  },
+  {
+   "pair": "GBPUSD",
+   "month": "202604",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "f0134345b5e1916de5bc59503c16e404a891ca9489c27f379cdf1011b7cd1a04",
+   "file": "GBPUSD_202604_M1.csv",
+   "source": "data/m1",
+   "sha256": "f0134345b5e1916de5bc59503c16e404a891ca9489c27f379cdf1011b7cd1a04"
+  },
+  {
+   "pair": "GBPUSD",
+   "month": "202605",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "fcba2d987c7957540e96dc19ddf78a61eb44613519485101b712e0722015ed0c",
+   "file": "GBPUSD_202605_M1.csv",
+   "source": "data/m1",
+   "sha256": "fcba2d987c7957540e96dc19ddf78a61eb44613519485101b712e0722015ed0c"
+  },
+  {
+   "pair": "GBPUSD",
+   "month": "202606",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "8bef8726be07648909e07a7b7ef0576c1ff3962a61a253e660db217c5b5c6d8b",
+   "file": "GBPUSD_202606_M1.csv",
+   "source": "data/m1",
+   "sha256": "8bef8726be07648909e07a7b7ef0576c1ff3962a61a253e660db217c5b5c6d8b"
+  },
+  {
+   "pair": "GBPUSD",
+   "month": "202607",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "717b808242a3b529a84efdcde8829a99d1dee07bf3776eb0dffb799e79ccc2a2",
+   "file": "GBPUSD_202607_M1.csv",
+   "source": "data/m1",
+   "sha256": "717b808242a3b529a84efdcde8829a99d1dee07bf3776eb0dffb799e79ccc2a2"
+  },
+  {
+   "pair": "GBPUSD",
+   "month": "202608",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "4d394ad96675ea1b5b1cdedeae53d4cd37b28c6eca744bdc3b6ac552dc892361",
+   "file": "GBPUSD_202608_M1.csv",
+   "source": "data/m1",
+   "sha256": "4d394ad96675ea1b5b1cdedeae53d4cd37b28c6eca744bdc3b6ac552dc892361"
+  },
+  {
+   "pair": "GBPUSD",
+   "month": "202609",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "6d3ac4d36b7fe610b93e3e8a7080d0f67ed339eb62e616023b6b4d15363b3ec2",
+   "file": "GBPUSD_202609_M1.csv",
+   "source": "data/m1",
+   "sha256": "6d3ac4d36b7fe610b93e3e8a7080d0f67ed339eb62e616023b6b4d15363b3ec2"
+  },
+  {
+   "pair": "GBPUSD",
+   "month": "202610",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "0cd7394b426ef8f6e198f6869196d4030a62b3e253fa8ea78e9487b0b9462507",
+   "file": "GBPUSD_202610_M1.csv",
+   "source": "data/m1",
+   "sha256": "0cd7394b426ef8f6e198f6869196d4030a62b3e253fa8ea78e9487b0b9462507"
+  },
+  {
+   "pair": "GBPUSD",
+   "month": "202611",
+   "status": "NEW_VINTAGE_202611",
+   "recordedSha256": "f57822b6905246117da40d1266d39d5fd40c0cc56b18b3000235ee6b530ebe44",
+   "file": "GBPUSD_202611_M1.csv",
+   "source": "m1-november-20261130 (new acquisition)",
+   "sha256": "8c2e7709091842e141d8494fc952b7644c6b8d696cb9d3d3d1e77fe3fe21f794"
+  },
+  {
+   "pair": "USDJPY",
+   "month": "202511",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "19a6003ff37806f2baccfdff14dd9be62853b28edf11582667af148d7b659a1f",
+   "file": "USDJPY_202511_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "19a6003ff37806f2baccfdff14dd9be62853b28edf11582667af148d7b659a1f"
+  },
+  {
+   "pair": "USDJPY",
+   "month": "202512",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "e38acf1cb92418736bbe15367e41b12e932b4807d26e5a14b10ae93b65593c17",
+   "file": "USDJPY_202512_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "e38acf1cb92418736bbe15367e41b12e932b4807d26e5a14b10ae93b65593c17"
+  },
+  {
+   "pair": "USDJPY",
+   "month": "202601",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "320ad365e0992a34a70116beeb726682290d03e82d812e4a40c5d8d55c202333",
+   "file": "USDJPY_202601_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "320ad365e0992a34a70116beeb726682290d03e82d812e4a40c5d8d55c202333"
+  },
+  {
+   "pair": "USDJPY",
+   "month": "202602",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "bf2488bb86c2cdf971c11cf3dc49c494f61e7ab255cb4ad41d9d6bed4f21e4c8",
+   "file": "USDJPY_202602_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "bf2488bb86c2cdf971c11cf3dc49c494f61e7ab255cb4ad41d9d6bed4f21e4c8"
+  },
+  {
+   "pair": "USDJPY",
+   "month": "202603",
+   "status": "REVISED_PROVIDER_202603",
+   "recordedSha256": "0bc74c4df62be110f3df1ca87a86459b564196a3449ab6c515e0a4aad6384f1c",
+   "file": "USDJPY_202603_M1.csv",
+   "source": "data/m1 (HistData server-side revision)",
+   "sha256": "d48505465faf049a5a9bb396251084d340200e10def228f147cd14d52d269c38"
+  },
+  {
+   "pair": "USDJPY",
+   "month": "202604",
+   "status": "MISSING",
+   "recordedSha256": "79f86cacfedab270b488e780790cd0050c20d2e5bc52e96181f6a99494751d43",
+   "file": null,
+   "source": null,
+   "sha256": null
+  },
+  {
+   "pair": "USDJPY",
+   "month": "202605",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "64dcae47155fbce5209a6a566c721afd009fbb7568b6f9330f02969efd830dbb",
+   "file": "USDJPY_202605_M1.csv",
+   "source": "data/m1",
+   "sha256": "64dcae47155fbce5209a6a566c721afd009fbb7568b6f9330f02969efd830dbb"
+  },
+  {
+   "pair": "USDJPY",
+   "month": "202606",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "f94e0267ab9f27f524387d259fe75d950dde838fc4a574e59e7561a0ea1cf560",
+   "file": "USDJPY_202606_M1.csv",
+   "source": "data/m1",
+   "sha256": "f94e0267ab9f27f524387d259fe75d950dde838fc4a574e59e7561a0ea1cf560"
+  },
+  {
+   "pair": "USDJPY",
+   "month": "202607",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "81dbe4aafbb05d8ab73a5509ba3b7db0f6f323178f2f4739ab06c6827d794bc2",
+   "file": "USDJPY_202607_M1.csv",
+   "source": "data/m1",
+   "sha256": "81dbe4aafbb05d8ab73a5509ba3b7db0f6f323178f2f4739ab06c6827d794bc2"
+  },
+  {
+   "pair": "USDJPY",
+   "month": "202608",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "8b099dd4f4692b972012174b64e78833c43d75f86b7da5216ac9f0a5b138e0f2",
+   "file": "USDJPY_202608_M1.csv",
+   "source": "data/m1",
+   "sha256": "8b099dd4f4692b972012174b64e78833c43d75f86b7da5216ac9f0a5b138e0f2"
+  },
+  {
+   "pair": "USDJPY",
+   "month": "202609",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "8ddd93d519d8ac43933005ee0793ba555e31cb714372b955582a30fed130e85a",
+   "file": "USDJPY_202609_M1.csv",
+   "source": "data/m1",
+   "sha256": "8ddd93d519d8ac43933005ee0793ba555e31cb714372b955582a30fed130e85a"
+  },
+  {
+   "pair": "USDJPY",
+   "month": "202610",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "73f9e747b509170ccf3784491960868b6803240ec9aff89022ca4385566fe247",
+   "file": "USDJPY_202610_M1.csv",
+   "source": "data/m1",
+   "sha256": "73f9e747b509170ccf3784491960868b6803240ec9aff89022ca4385566fe247"
+  },
+  {
+   "pair": "USDJPY",
+   "month": "202611",
+   "status": "NEW_VINTAGE_202611",
+   "recordedSha256": "96b18ae09c26df99292e042d7813354cd0f1251e13cb76d37c51f4127ec83970",
+   "file": "USDJPY_202611_M1.csv",
+   "source": "m1-november-20261130 (new acquisition)",
+   "sha256": "fd9663bb6636beffc2207c3704f91d801c508a473ad6b3507bcfb0c85e901df5"
+  },
+  {
+   "pair": "AUDUSD",
+   "month": "202511",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "22186fc5877c6f394cda38257e0ebfe1042025027d309c99a87044f0c5811cd4",
+   "file": "AUDUSD_202511_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "22186fc5877c6f394cda38257e0ebfe1042025027d309c99a87044f0c5811cd4"
+  },
+  {
+   "pair": "AUDUSD",
+   "month": "202512",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "8f73477cff467f261adf8f024cdba6c5b0737aa3407567253ae6fabb8ac77a84",
+   "file": "AUDUSD_202512_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "8f73477cff467f261adf8f024cdba6c5b0737aa3407567253ae6fabb8ac77a84"
+  },
+  {
+   "pair": "AUDUSD",
+   "month": "202601",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "274f7a9dd03cfff346f0947571a7a71b60994b6a9178c7658884334052477911",
+   "file": "AUDUSD_202601_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "274f7a9dd03cfff346f0947571a7a71b60994b6a9178c7658884334052477911"
+  },
+  {
+   "pair": "AUDUSD",
+   "month": "202602",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "7c3ad5fe2e81fc79811050513ce4621247b3b24781597d7b89e63373932459d3",
+   "file": "AUDUSD_202602_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "7c3ad5fe2e81fc79811050513ce4621247b3b24781597d7b89e63373932459d3"
+  },
+  {
+   "pair": "AUDUSD",
+   "month": "202603",
+   "status": "REVISED_PROVIDER_202603",
+   "recordedSha256": "f0e1127033f1cc19506e20eae5ba9f65a6d5f6f6dc388ae61a8c0b16201dca74",
+   "file": "AUDUSD_202603_M1.csv",
+   "source": "data/m1 (HistData server-side revision)",
+   "sha256": "e0f449284586206b009166c3fafe8651f6d21582ced9d19f0cb121156381dbd3"
+  },
+  {
+   "pair": "AUDUSD",
+   "month": "202604",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "b2fa6f373170ec299165a6edd22a46cf1489c6fff6ecf12c508e1eeaac7e3e4f",
+   "file": "AUDUSD_202604_M1.csv",
+   "source": "data/m1",
+   "sha256": "b2fa6f373170ec299165a6edd22a46cf1489c6fff6ecf12c508e1eeaac7e3e4f"
+  },
+  {
+   "pair": "AUDUSD",
+   "month": "202605",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "47594bb0b951954656e4ec000b8cefc2b3cb55b04febb41cca2f208469a59652",
+   "file": "AUDUSD_202605_M1.csv",
+   "source": "data/m1",
+   "sha256": "47594bb0b951954656e4ec000b8cefc2b3cb55b04febb41cca2f208469a59652"
+  },
+  {
+   "pair": "AUDUSD",
+   "month": "202606",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "233029a38409594ba4a98bff7ccffe9dc899499e0596bd5c55800199be88786e",
+   "file": "AUDUSD_202606_M1.csv",
+   "source": "data/m1",
+   "sha256": "233029a38409594ba4a98bff7ccffe9dc899499e0596bd5c55800199be88786e"
+  },
+  {
+   "pair": "AUDUSD",
+   "month": "202607",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "a8a902f952b73f0197d4ca74a6dbc6273286f5c5419f3f7b5ef15ceb51447b94",
+   "file": "AUDUSD_202607_M1.csv",
+   "source": "data/m1",
+   "sha256": "a8a902f952b73f0197d4ca74a6dbc6273286f5c5419f3f7b5ef15ceb51447b94"
+  },
+  {
+   "pair": "AUDUSD",
+   "month": "202608",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "56e1842783618f3b6a5c38b9d39f374cee2b898efe010f69209610b87a4fed98",
+   "file": "AUDUSD_202608_M1.csv",
+   "source": "data/m1",
+   "sha256": "56e1842783618f3b6a5c38b9d39f374cee2b898efe010f69209610b87a4fed98"
+  },
+  {
+   "pair": "AUDUSD",
+   "month": "202609",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "64b9ef0a7d07f3b7456803cc55d53b41d4f22d7e43ee603178c4e1dc8a987ad4",
+   "file": "AUDUSD_202609_M1.csv",
+   "source": "data/m1",
+   "sha256": "64b9ef0a7d07f3b7456803cc55d53b41d4f22d7e43ee603178c4e1dc8a987ad4"
+  },
+  {
+   "pair": "AUDUSD",
+   "month": "202610",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "9e0544f64588b82a0d2df8b3c273e8c21ef97e41035e3171dce491d249f27847",
+   "file": "AUDUSD_202610_M1.csv",
+   "source": "data/m1",
+   "sha256": "9e0544f64588b82a0d2df8b3c273e8c21ef97e41035e3171dce491d249f27847"
+  },
+  {
+   "pair": "AUDUSD",
+   "month": "202611",
+   "status": "NEW_VINTAGE_202611",
+   "recordedSha256": "f95c328a5c743bcf7734673b9cfe5436bcf416c471d5138d0214892d56fa74fa",
+   "file": "AUDUSD_202611_M1.csv",
+   "source": "m1-november-20261130 (new acquisition)",
+   "sha256": "e02916b432c5120574bd7955ec0e5f6353a1423ea07749458abfc667ff0b7797"
+  },
+  {
+   "pair": "USDCAD",
+   "month": "202511",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "e7ff18735d38af4fdaa8cf5d474591e6cbf3e6a83b3b92f9b55f8aa9b1a39121",
+   "file": "USDCAD_202511_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "e7ff18735d38af4fdaa8cf5d474591e6cbf3e6a83b3b92f9b55f8aa9b1a39121"
+  },
+  {
+   "pair": "USDCAD",
+   "month": "202512",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "e30110798d8ecfaba761aed3610fb566a92b583b7303ce41fda2b1bc4ca4eabd",
+   "file": "USDCAD_202512_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "e30110798d8ecfaba761aed3610fb566a92b583b7303ce41fda2b1bc4ca4eabd"
+  },
+  {
+   "pair": "USDCAD",
+   "month": "202601",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "d606f67d1b88f1ef944ca43e5080ed19779f85dbb1e2c02afedfc2a780b6ceb0",
+   "file": "USDCAD_202601_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "d606f67d1b88f1ef944ca43e5080ed19779f85dbb1e2c02afedfc2a780b6ceb0"
+  },
+  {
+   "pair": "USDCAD",
+   "month": "202602",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "502b18ed4577bd02689e14cae827858c2940679c8b63b0e34e31f3748538f242",
+   "file": "USDCAD_202602_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "502b18ed4577bd02689e14cae827858c2940679c8b63b0e34e31f3748538f242"
+  },
+  {
+   "pair": "USDCAD",
+   "month": "202603",
+   "status": "REVISED_PROVIDER_202603",
+   "recordedSha256": "bc4770d87e1b6ace6bd289eac55cb1ff0cbf2e4bc5c1ab7e1cafa410ed9ff218",
+   "file": "USDCAD_202603_M1.csv",
+   "source": "data/m1 (HistData server-side revision)",
+   "sha256": "d692d3206e07c8e507789048b040c19076fb2bd4b751ba4faa17f7a13edd1159"
+  },
+  {
+   "pair": "USDCAD",
+   "month": "202604",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "c470bdb548024f84ff9af2ba0c9a898d4554cff5054872e976bff35c23d57705",
+   "file": "USDCAD_202604_M1.csv",
+   "source": "data/m1",
+   "sha256": "c470bdb548024f84ff9af2ba0c9a898d4554cff5054872e976bff35c23d57705"
+  },
+  {
+   "pair": "USDCAD",
+   "month": "202605",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "d97fe620c2171147178a2f1055a2b324e482fc5f961fa3fb2d3fcbe32c470fe6",
+   "file": "USDCAD_202605_M1.csv",
+   "source": "data/m1",
+   "sha256": "d97fe620c2171147178a2f1055a2b324e482fc5f961fa3fb2d3fcbe32c470fe6"
+  },
+  {
+   "pair": "USDCAD",
+   "month": "202606",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "0a44bbd0a91af9fed508d758f3ea784b339156e23c9bda03595c56116f4cb53e",
+   "file": "USDCAD_202606_M1.csv",
+   "source": "data/m1",
+   "sha256": "0a44bbd0a91af9fed508d758f3ea784b339156e23c9bda03595c56116f4cb53e"
+  },
+  {
+   "pair": "USDCAD",
+   "month": "202607",
+   "status": "MISSING",
+   "recordedSha256": "3865c6eda084a022cfd4383de101af1ed5ca95bceadc0a8b6aed2ef90ff3527b",
+   "file": null,
+   "source": null,
+   "sha256": null
+  },
+  {
+   "pair": "USDCAD",
+   "month": "202608",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "9a2f4ecca3c378908cb6afe1e475b6e8770d363e4534bd06a56734a138dae96f",
+   "file": "USDCAD_202608_M1.csv",
+   "source": "data/m1",
+   "sha256": "9a2f4ecca3c378908cb6afe1e475b6e8770d363e4534bd06a56734a138dae96f"
+  },
+  {
+   "pair": "USDCAD",
+   "month": "202609",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "ceedcd63bc2a2d452b7a6b1db8e1a86dbc00471b6bfd28332c066b5adfef87b3",
+   "file": "USDCAD_202609_M1.csv",
+   "source": "data/m1",
+   "sha256": "ceedcd63bc2a2d452b7a6b1db8e1a86dbc00471b6bfd28332c066b5adfef87b3"
+  },
+  {
+   "pair": "USDCAD",
+   "month": "202610",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "b126542fd4f6456db2e33e40d6261ebf46d5f3e880e336b3c1024d2e6ecc9fe3",
+   "file": "USDCAD_202610_M1.csv",
+   "source": "data/m1",
+   "sha256": "b126542fd4f6456db2e33e40d6261ebf46d5f3e880e336b3c1024d2e6ecc9fe3"
+  },
+  {
+   "pair": "USDCAD",
+   "month": "202611",
+   "status": "NEW_VINTAGE_202611",
+   "recordedSha256": "cad80a35b08d82e5c4c0a99f4c5f000aaeb92449c914b3b5beb0412546688ab3",
+   "file": "USDCAD_202611_M1.csv",
+   "source": "m1-november-20261130 (new acquisition)",
+   "sha256": "f4e2be85990f2a55f9e3ba1fe492fc1ae904e428ab9c7ceb11535b439f69d37b"
+  },
+  {
+   "pair": "USDCHF",
+   "month": "202511",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "68afe0437d0ffcd8a081c0c4bdc4abc141a8ffa0045022a4687097b8a0b3ead1",
+   "file": "USDCHF_202511_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "68afe0437d0ffcd8a081c0c4bdc4abc141a8ffa0045022a4687097b8a0b3ead1"
+  },
+  {
+   "pair": "USDCHF",
+   "month": "202512",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "b49fd42167adfb534f0ff163e8d45f55b0187cfbf3e2e460a5869fde1f5c8b6f",
+   "file": "USDCHF_202512_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "b49fd42167adfb534f0ff163e8d45f55b0187cfbf3e2e460a5869fde1f5c8b6f"
+  },
+  {
+   "pair": "USDCHF",
+   "month": "202601",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "0bbc20c76c445398fa438faeb304933fc394be6cff5f05a6437143ea59b98642",
+   "file": "USDCHF_202601_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "0bbc20c76c445398fa438faeb304933fc394be6cff5f05a6437143ea59b98642"
+  },
+  {
+   "pair": "USDCHF",
+   "month": "202602",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "9ae600d165edd67e8007e629bafe8a7c6034c4c34c056b9d8c3924e0eb7e8d8b",
+   "file": "USDCHF_202602_M1.csv",
+   "source": "archive-033618Z",
+   "sha256": "9ae600d165edd67e8007e629bafe8a7c6034c4c34c056b9d8c3924e0eb7e8d8b"
+  },
+  {
+   "pair": "USDCHF",
+   "month": "202603",
+   "status": "REVISED_PROVIDER_202603",
+   "recordedSha256": "2bccec82aed2c0cb123a4e91773cb61dfd0b75bfbd24cd69060fb0fb4492986b",
+   "file": "USDCHF_202603_M1.csv",
+   "source": "data/m1 (HistData server-side revision)",
+   "sha256": "0bddf7fa1af6655974804cd9d3f82bd54e58c0712c3190138a962040e01681c4"
+  },
+  {
+   "pair": "USDCHF",
+   "month": "202604",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "7dd71132c49d4c094092d62002bbb2ae4cc77f9ab4610764eef90648e25c37d7",
+   "file": "USDCHF_202604_M1.csv",
+   "source": "data/m1",
+   "sha256": "7dd71132c49d4c094092d62002bbb2ae4cc77f9ab4610764eef90648e25c37d7"
+  },
+  {
+   "pair": "USDCHF",
+   "month": "202605",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "83c36822493d140f9b708e32a3e78bcf79aab9b49471c4237078f682e8b6060e",
+   "file": "USDCHF_202605_M1.csv",
+   "source": "data/m1",
+   "sha256": "83c36822493d140f9b708e32a3e78bcf79aab9b49471c4237078f682e8b6060e"
+  },
+  {
+   "pair": "USDCHF",
+   "month": "202606",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "201aa321f0ac16f7a22b97eb410c65e414e75872769821d052b264918ada737e",
+   "file": "USDCHF_202606_M1.csv",
+   "source": "data/m1",
+   "sha256": "201aa321f0ac16f7a22b97eb410c65e414e75872769821d052b264918ada737e"
+  },
+  {
+   "pair": "USDCHF",
+   "month": "202607",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "f26fee4d31fe831e524dc612666faf3ecb696b03a761043ff2e1a04dce016e2c",
+   "file": "USDCHF_202607_M1.csv",
+   "source": "data/m1",
+   "sha256": "f26fee4d31fe831e524dc612666faf3ecb696b03a761043ff2e1a04dce016e2c"
+  },
+  {
+   "pair": "USDCHF",
+   "month": "202608",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "a4e430a722972bfbaf4837c4393ebe38a5cf5acac1fe53311d6e0c31fc73c18c",
+   "file": "USDCHF_202608_M1.csv",
+   "source": "data/m1",
+   "sha256": "a4e430a722972bfbaf4837c4393ebe38a5cf5acac1fe53311d6e0c31fc73c18c"
+  },
+  {
+   "pair": "USDCHF",
+   "month": "202609",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "d348ca9f66843b6358d2713330e0dd4f026ead1f65bb529733d61e50ff4aa283",
+   "file": "USDCHF_202609_M1.csv",
+   "source": "data/m1",
+   "sha256": "d348ca9f66843b6358d2713330e0dd4f026ead1f65bb529733d61e50ff4aa283"
+  },
+  {
+   "pair": "USDCHF",
+   "month": "202610",
+   "status": "IDENTICAL_TO_DATASET_BUILD",
+   "recordedSha256": "259775faa9c394dfa4bf630b735ce84c42b6ec374d5a2a03a762422b7d986125",
+   "file": "USDCHF_202610_M1.csv",
+   "source": "data/m1",
+   "sha256": "259775faa9c394dfa4bf630b735ce84c42b6ec374d5a2a03a762422b7d986125"
+  },
+  {
+   "pair": "USDCHF",
+   "month": "202611",
+   "status": "NEW_VINTAGE_202611",
+   "recordedSha256": "2fd26564655aa1f596fc2d886dbed4bb921ff4daea39bac8b37dcef800b8f12f",
+   "file": "USDCHF_202611_M1.csv",
+   "source": "m1-november-20261130 (new acquisition)",
+   "sha256": "f87d7db06c086914beb11d8b73d7c0ab8ed91fe12748cbf5fb6aabb03f34c1fd"
+  }
+ ]
+}

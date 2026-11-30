@@ -58,6 +58,8 @@ jobs:
           python3 -m py_compile apps/api/scripts/research/v2_tmd1_run.py
           python3 -m py_compile apps/api/scripts/research/v2_tm2_november_fetch.py
           python3 -m py_compile apps/api/scripts/research/v2_tm2_november_coverage.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm2_corpus_build.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm2_clock_verify_202603.py
           python3 -m py_compile apps/api/scripts/research/v2_dataset_archive.py
           python3 -m py_compile apps/api/scripts/research/hx_dukascopy_altsource.py
           node --check apps/api/scripts/research/v1_signal_history_export.cjs
