@@ -1,0 +1,68 @@
+{
+ "scenario": "SIG_CS_CROSS_SECTIONAL",
+ "preregistration": "docs/research/AI_ENGINE_V2_PHASE4_DIRECTIONAL_PREREGISTRATION_20261130.md",
+ "pinned": {
+  "strengthFeature": "h1_mom24 (frozen, single window)",
+  "exitConstruction": "(1.0,1.0) ATR barrier grid, H=240, label-direction sign flip",
+  "costs": "Pepperstone Razor RT + financing (realized hold)",
+  "devBar": 0.05,
+  "cs2WindowDays": 90,
+  "cs2MinObs": 500
+ },
+ "seed": 20261129,
+ "synchronizedDecisions": 13821,
+ "abstentions": {
+  "CS1": 74661,
+  "CS2": 70937
+ },
+ "stages": {
+  "CS1": {
+   "dev": {
+    "n": 6537,
+    "mean_net_r": -0.07566702632273224,
+    "mbb": {
+     "low": -0.10151066524987737,
+     "high": -0.047803010216063695,
+     "p": 0.0002
+    },
+    "ciExcludesZero": true,
+    "win_rate": 0.44806486155728925,
+    "profit_factor": 0.8258017461220459
+   },
+   "devBarPassed": false,
+   "allDecision": {
+    "decisions": 13821,
+    "taken": 8265,
+    "abstained": 74661,
+    "mean_net_r_taken": -0.06741962561539708,
+    "mean_net_r_all_incl_abstentions": -0.0403171409964009,
+    "note": "per-decision expectancy including abstentions (abstentions book zero)"
+   }
+  },
+  "CS2": {
+   "dev": {
+    "n": 8616,
+    "mean_net_r": -0.08963878266999947,
+    "mbb": {
+     "low": -0.11452074575271885,
+     "high": -0.06444090465283316,
+     "p": 0.0002
+    },
+    "ciExcludesZero": true,
+    "win_rate": 0.44974466109563604,
+    "profit_factor": 0.7938450838643746
+   },
+   "devBarPassed": false,
+   "allDecision": {
+    "decisions": 13821,
+    "taken": 11989,
+    "abstained": 70937,
+    "mean_net_r_taken": -0.09395777306306742,
+    "mean_net_r_all_incl_abstentions": -0.08150349043145325,
+    "note": "per-decision expectancy including abstentions (abstentions book zero)"
+   }
+  }
+ },
+ "holm_test": null,
+ "testSurvivors": []
+}

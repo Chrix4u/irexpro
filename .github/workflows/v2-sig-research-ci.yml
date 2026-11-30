@@ -30,6 +30,7 @@ jobs:
           python3 -m py_compile apps/api/scripts/research/v2_sig_stage_a2.py
           python3 -m py_compile apps/api/scripts/research/v2_sig_stage_a3.py
           python3 -m py_compile apps/api/scripts/research/v2_sig_stage_bc.py
+          python3 -m py_compile apps/api/scripts/research/v2_sig_cs_run.py
           python3 -m py_compile apps/api/scripts/research/v2_tm_engine.py
           python3 -m py_compile apps/api/scripts/research/v2_tm_run.py
           python3 -m py_compile apps/api/scripts/research/v2_tm2_run.py

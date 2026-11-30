@@ -375,3 +375,74 @@ corpus-coverage finding + partition re-map) `a423cfc1`, results
 - Preserve V1 Champion and continue review of SIG candidates. Restore the missing confirmation runner and reconcile corpus/holdout provenance before assessing volatility-conditioned management on a frozen V1-consistent entry rule. The current V2 verdict remains NOT_RECOMMENDED.
 - A candidate that passes independent research/engineering review may proceed to an isolated, authorized broker-connected DEMO comparison with immutable model/strategy/release identity and after-cost settlement evidence. LIVE is a separate explicit operator-authorized promotion from validated DEMO only, subject to existing risk, broker and release certification gates. Do not transfer authority from DEMO to LIVE automatically.
 - Market-open readiness is a priority; a deadline does not convert incomplete or negative evidence into positive validation. No execution authority or production changes are authorized by this research checkpoint.
+
+## Session 2026-11-30 (PR #885 @ 2bc1e6cf → this session) — Actual-DEMO directive execution
+
+- [x] **A-1 (P1): V1 export re-scoped to actual Pepperstone cTrader
+  DEMO trades** (`v1_signal_history_export.cjs`, schema v2): owner +
+  broker-connection scope, DB-enforced read-only session + `BEGIN READ
+  ONLY`, actual entry/exit prices and timestamps, realized pnl +
+  commission + swap + implied net with price-implied composition
+  checks (fail-closed >10% mismatch abort), MFE/MAE with observation
+  basis, per-side fill-evidence VWAP corroboration from the append-only
+  ledger, per-trade decision history, pseudonymized identifiers
+  (keyring-separated salt), 0600/0700 permissions, SHA-256 manifest +
+  sidecar + post-write re-verification, refuses to write inside the
+  repo. 28 helper tests in CI. External review + authorized VPS
+  evidence acquisition pending (operator).
+- [x] **A-2 (P2): TM2 Amendment #2 committed BEFORE any replay** —
+  actual DEMO entries, actual executed entry prices (never bar-open
+  substitution, basis disclosed), isolated P1/P2/P3 arms re-included,
+  provenance reclassified (Apr–Oct 2026 = SIG-out-of-fit/HX-examined,
+  not untouched), family re-scoped to H1+H2 (Holm m=2), MIN_N 300→100
+  (DEMO scale, before execution), fail-closed >10% coverage gate,
+  November-2026 acquisition + decision-grid extension specified.
+- [x] **A-3 (P3): the four simulator defects fixed with permanent
+  regressions** — derived UTC windows (finding 1); event-time
+  portfolio accounting: exit-order settlement, settled-equity sizing,
+  aggregate exposure, insolvency halt, abstention accounting
+  (findings 2/6); executable-price trailing + gap-through SL booking
+  (finding 3); plus the ACTUAL-entry-price override. Corrected
+  campaign re-run writes to a separately versioned artifact —
+  **BLOCKED** on corpus restoration (below).
+- [x] **A-4 (P3, incident): 2026-11-30 corpus-loss fail-closed guard.**
+  A corrected re-run attempt silently simulated on misaligned bars
+  (stored dec_idx 383,934 > surviving corpus 337,593); the partial
+  artifact was DELETED. `core.verify_corpus_alignment()` now
+  fail-closes every corpus-backed run (index domain + decision-time
+  correspondence), wired into the TM and TM2 runners, with regressions.
+  Census: **238/366 canonical months survive; 128 missing**
+  (`census-m1-corpus-20261130.json` is the restoration bill of
+  materials). SIG-D2 escalation confirmed with precise numbers.
+- [x] **A-5 (P3): unit-conversion audit clean + permanent CI guard**
+  (`AI_ENGINE_V2_UNIT_CONVERSION_AUDIT_20261130.md`; `v2_sig_tests.py`
+  §12 scans for stray pip literals and asserts the exporter table
+  mirrors SIG_PIP_SIZE). No further defects found.
+- [x] **A-6 (P4): SIG-CS EXECUTED — NEGATIVE.** CS1 cross-sectional
+  momentum −0.0757 R, CS2 divergence reversion −0.0896 R after full
+  costs (bar ≥ +0.05); both fail dev; untouched window never read;
+  family closed, no re-tuning
+  (`AI_ENGINE_V2_SIG_CS_RESULTS_20261130.md`). SIG-EV/SIG-MI remain
+  pre-registered and corpus-blocked.
+- [x] **A-7 (P5): dataset archive tooling** (`v2_dataset_archive.py`):
+  census / build / verify / restore / index — per-file SHA-256,
+  versioning, original-vs-revised vintage separation (never merged),
+  resumable builds and restores, content diffs between versions; first
+  archive of the surviving corpus built and verified; durability plan
+  committed. Operator actions: export the archive off-sandbox; restore
+  the 128 months; 366/366 census = unblock condition.
+- [x] **A-8 (P6): broker-connected DEMO readiness plan** with
+  evidence-ledger gates G1–G7, architecture, risk isolation,
+  monitoring/scoreboard contracts and the DEMO→LIVE authorization
+  boundary (`AI_ENGINE_V2_DEMO_READINESS_PLAN_20261130.md`). No
+  activation authorized.
+- [ ] **A-9 (operator): run the corrected TM campaign re-run + TM2
+  replay** once (a) the actual-DEMO export is acquired from the VPS
+  after external exporter review, (b) November 2026 data is acquired,
+  (c) the 128-month restoration lands (census 366/366).
+- [ ] **A-10 (operator): SIG-EV + SIG-MI execution** after corpus
+  restoration (pre-registrations already committed).
+
+Gate unchanged: V2 remains NOT_RECOMMENDED for activation. The
+objective is positive after-cost expectancy on actual DEMO evidence —
+not reduced losses.
