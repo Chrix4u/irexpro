@@ -46,10 +46,11 @@ JOBS = [
     ("USDJPY", "202209"), ("USDJPY", "202410"), ("USDJPY", "202507"),
     ("USDJPY", "202510"), ("USDJPY", "202604"),
     ("AUDUSD", "202210"), ("AUDUSD", "202410"), ("AUDUSD", "202510"),
+    ("USDCAD", "202607"),   # provider-defective zip (A-19): alt-source recovery
 ]
 POINT_SCALE = {"USDJPY": 1000.0}  # others: 100000.0
 PIPS = {"USDJPY": 0.01}
-DAYS_IN_MONTH = {"09": 30, "04": 30, "06": 30, "11": 30}
+DAYS_IN_MONTH = {"09": 30, "04": 30, "06": 30, "11": 30, "07": 31}
 
 
 def scale(pair: str) -> float:
