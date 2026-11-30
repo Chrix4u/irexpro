@@ -113,3 +113,42 @@ test('paired opportunity totals compare same keys with abstentions, not missing 
   assert.equal(r.missingQuoteReasons.LEGACY_UNCLASSIFIED,1);
   assert.equal(m.actualBrokerComparison,false);
 });
+
+const {PARALLEL_MARK_POLICY,settleParallel,summarizeParallel}=require('./v2-prospective-shadow.cjs');
+test('parallel latest-positive mark is preregistered and preserves strict primary result',()=>{
+  const d={registeredAt:T+1000,instrument:'EURUSD',v1Mirror:{direction:'BUY',stopDistance:.001},v2:null};
+  const e=T+MINUTE,x=e+HORIZON;
+  const row=(t,bid,ask)=>({bucket_time:new Date(t),source:'ctrader-broker-native',
+    bid_close:bid,ask_close:bid,last_quote_sample_at:new Date(t+59000),
+    last_positive_bid:bid,last_positive_ask:ask,last_positive_sample_at:new Date(t+50000)});
+  const a=row(e,1.1,1.1002),b=row(x,1.101,1.1012);
+  assert.equal(settle(d,a,b).status,'MISSING_FORWARD_QUOTE');
+  assert.equal(settleParallel(d,a,b),null);
+  const registered={...d,parallelMarkPolicy:PARALLEL_MARK_POLICY};
+  const p=settleParallel(registered,a,b);
+  assert.equal(p.status,'SETTLED_QUOTE_ONLY');
+  assert.ok(Math.abs(p.v1Mirror.netOfSpreadPips-8)<1e-8);
+  assert.equal(p.entryAt,e+50000);
+  assert.equal(p.exitAt,x+50000);
+  for(const invalid of [{last_positive_sample_at:new Date(e+44000)},
+    {last_positive_sample_at:new Date(e+60000)},{last_positive_bid:null},
+    {last_positive_ask:1.1},{source:'synthetic'},{bucket_time:new Date(e-60000)}]){
+    assert.equal(settleParallel(registered,{...a,...invalid},b).status,'MISSING_FORWARD_QUOTE');
+  }
+  assert.equal(settleParallel(registered,a,null).status,'MISSING_FORWARD_QUOTE');
+});
+test('parallel report excludes unregistered legacy opportunities and preserves both denominators',()=>{
+  const base={kind:'DECISION',key:'new',scopeHash:'scope',accountType:'DEMO',
+    v1Mirror:{direction:'BUY'},v2:null,parallelMarkPolicy:PARALLEL_MARK_POLICY};
+  const old={...base,key:'old',parallelMarkPolicy:undefined};
+  const settlement={kind:'SETTLEMENT',key:'new',scopeHash:'scope',accountType:'DEMO',
+    status:'MISSING_FORWARD_QUOTE',parallelMark:{markPolicy:PARALLEL_MARK_POLICY,
+    status:'SETTLED_QUOTE_ONLY',v1Mirror:{netOfSpreadPips:2},v2:null}};
+  const r=summarizeParallel([base,old,settlement,{...settlement,key:'old'}]);
+  assert.equal(r.registered,1);
+  assert.equal(r.primary.excluded,1);
+  assert.equal(r.alternate.settled,1);
+  assert.equal(r.alternate.pairedOpportunityComparison.measured,1);
+  assert.equal(r.alternate.pairedOpportunityComparison.v1TotalPips,2);
+  assert.equal(r.notBrokerExecutions,true);
+});
