@@ -28,8 +28,13 @@ async function main(){
     events.push(e);keys.add(e.kind+':'+e.key);};
   const {Client}=require('pg');
   const db=new Client({host:env.DB_HOST,port:Number(env.DB_PORT||5432),database:env.DB_NAME,user:env.DB_USER,password:env.DB_PASSWORD,
-    ssl:env.DB_SSL==='true'?{rejectUnauthorized:false}:false,statement_timeout:5000,connectionTimeoutMillis:5000});
+    ssl:env.DB_SSL==='true'?{rejectUnauthorized:false}:false,options:'-c default_transaction_read_only=on',statement_timeout:5000,connectionTimeoutMillis:5000});
   const observedAt=Date.now(),statuses={};
+  // Keep every distinct broker connection separate, even within DEMO/LIVE.
+  const scopes=()=>[...new Set(events.map(e=>e.scopeHash))].map(k=>{
+    const own=events.filter(e=>e.scopeHash===k);
+    return {scopeAlias:k.slice(0,16),accountType:own[0].accountType,...summarize(own)};
+  });
   let accountType=null,sourceStatus='NO_UNIQUE_ACTIVE_SOURCE';
   await db.connect();
   try{
@@ -64,7 +69,7 @@ async function main(){
     sourceStatus,marketSourceAccountType:accountType,perInstrument:statuses,
     comparison:'V1 research mirror versus pinned V2 research entry policy; actual V1 authorization counts separate',
     horizon:'30 minute quote-spread-adjusted mark; not realized trades; commissions/swap/slippage excluded',
-    metricsByAccountType:Object.fromEntries(['DEMO','LIVE'].map(t=>[t,summarize(events.filter(e=>e.accountType===t))]))};
+    comparisonsBySource:scopes()};
   const tmp=report+'.'+process.pid+'.tmp';
   fs.writeFileSync(tmp,JSON.stringify(result,null,2)+'\n',{flag:'wx',mode:0o600});
   fs.renameSync(tmp,report);
