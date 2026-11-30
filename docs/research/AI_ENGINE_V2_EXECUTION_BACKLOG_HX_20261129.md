@@ -623,3 +623,38 @@ replay is BLOCKED on the operator export. V2 remains NOT_RECOMMENDED; no
 production authority changes. SIG-EV / SIG-MI independent research
 continues as a separate track (not advanced in this session — the
 re-review corrections took priority).
+
+## 7. Session 2026-11-30 (#3) follow-up: fill-quantity unit mismatch corrected (schema v5)
+
+Operator preflight review of `d844daba` (issuecomment-7269909406, verified
+against deployed `3b6584d5`): production fill quantities are stored IN LOTS
+(order-fill-evidence.entity numeric 10,4; reconciliation assigns lotSize
+directly) — the exporter compared them against lotSize × 100,000.
+
+- [x] **A-29 (unit mismatch)** — `7b33c463`: LOTS vs LOTS within 0.0001
+  lots (storage scale); columns renamed `*QtyLots`; manifest names the unit
+  and tolerance; price-implied P&L conversion kept separate; tests use
+  production-realistic 0.3/1.66 lots incl. the 0.15+0.15 partial-fill SUM;
+  real-PostgreSQL regression extended to the FULL tradesSql (cohort bounds
+  + lots SUM): 12/12. Unit suite 154 checks.
+- [x] **A-30 (cohort bounds at export)** — `7b33c463`:
+  `--cohort-start/--cohort-end` REQUIRED (cohort-freeze.json values),
+  `--settlement-cutoff` default now; enforced in SQL ($3/$4/$5) and
+  re-checked per row; manifest `frozenCohort`; loader requires the block
+  and `verify_cohort_binding` refuses bounds disagreeing with the freeze.
+- [x] **A-31 (broker-report reconciliation)** — `7b33c463`: recorded
+  selection aggregate (`aggregateSelectedRows`) reconciled against
+  operator-supplied statement totals for the IDENTICAL selected trade set;
+  matching rule disclosed (DB sums never the report);
+  `certifiedPairedClaim` gate — no certified paired performance claim
+  without a passing reconciliation; absent fill evidence reported
+  separately. Amendment #4 §9. Runbook updated (exporter command with the
+  required bounds). CI green on `7b33c463` (exporter unit + SQL
+  integration steps confirmed).
+- [ ] **A-28 (unchanged)** — actual comparison still blocked on the
+  operator export (now unblocked for ChatGPT to proceed: exporter v5 with
+  required cohort bounds + lots-correct reconciliation).
+
+**Checkpoint (2026-11-30 ~06:10Z):** exporter v5 pushed and CI-green;
+operator export unblocked. V2 remains NOT_RECOMMENDED; no authority
+changes.
