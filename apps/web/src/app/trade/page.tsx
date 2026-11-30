@@ -3681,6 +3681,10 @@ export default function AiTradingPage() {
               </Card>
 
               <Card className="ai-control-card ai-control-card--automation">
+                <div className="ai-overview-card ai-session-inline" aria-label="Trading session">
+                  <span className="ai-control-card__label">AI session</span>
+                  <strong>{!terminal?.sessionStateKnown ? "Checking" : (terminal.session?.status ?? "STOPPED")}</strong>
+                </div>
                 <div className="ai-control-card__status-row">
                   <span className="ai-control-card__label">AI Trading</span>
                   <Badge
@@ -6174,21 +6178,7 @@ export default function AiTradingPage() {
                     AI-managed positions
                   </span>
                 </Card>
-                <Card className="ai-overview-card ai-overview-card--compact">
-                  <span className="ai-control-card__label">AI session</span>
-                  <strong className="ai-overview-card__value">
-                    {!terminal?.sessionStateKnown
-                      ? "Checking"
-                      : (terminal.session?.status ?? "STOPPED")}
-                  </strong>
-                  <span className="muted text-sm">
-                    {!terminal?.sessionStateKnown
-                      ? "Session status is being verified"
-                      : terminal.session
-                        ? `Started ${formatTimestamp(terminal.session.startedAt)}`
-                        : "Start AI Trading to begin"}
-                  </span>
-                </Card>
+
                 <Card className="ai-overview-card ai-overview-card--compact">
                   <span className="ai-control-card__label">Market status</span>
                   <strong className="ai-overview-card__value">
