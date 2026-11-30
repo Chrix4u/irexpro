@@ -158,7 +158,7 @@ async function main() {
     await client.query('CREATE SCHEMA IF NOT EXISTS broker');
     await client.query(`CREATE TABLE broker.broker_connections (
       id text PRIMARY KEY, user_id text, broker_id text, account_type text,
-      status text, authorization_status text, deleted_at timestamptz)`);
+      status text, authorization_status text, deleted_at timestamptz, account_id text)`);
     await client.query(`CREATE TABLE trading.trade_intents (
       id text PRIMARY KEY, user_id text, broker_connection_id text,
       status text, timeframe text, model_version text, metadata jsonb)`);
@@ -166,9 +166,10 @@ async function main() {
       id text PRIMARY KEY, user_id text, trade_id text, direction text)`);
     await client.query(`CREATE TABLE trading.order_fill_evidence (
       id serial PRIMARY KEY, order_id text, broker_connection_id text,
-      evidence_class text, quantity numeric, price numeric)`);
+      evidence_class text, quantity numeric, price numeric, provider_deal_id text)`);
     await client.query(`ALTER TABLE trading.trades
       ADD COLUMN IF NOT EXISTS broker_connection_id text,
+      ADD COLUMN IF NOT EXISTS external_position_id text,
       ADD COLUMN IF NOT EXISTS closed_at timestamptz,
       ADD COLUMN IF NOT EXISTS status text,
       ADD COLUMN IF NOT EXISTS realised_pnl numeric,
@@ -221,10 +222,10 @@ async function main() {
     await client.query(`INSERT INTO trading.orders (id, user_id, trade_id, direction)
       VALUES ('O1','${U}','IN','BUY'), ('O2','${U}','IN','SELL')`);
     await client.query(`INSERT INTO trading.order_fill_evidence
-        (order_id, broker_connection_id, evidence_class, quantity, price)
-      VALUES ('O1','C','PROVIDER_DEAL',0.15,1.10000),
-             ('O1','C','PROVIDER_DEAL',0.15,1.10001),
-             ('O2','C','PROVIDER_DEAL',0.30,1.10100)`);
+        (order_id, broker_connection_id, evidence_class, quantity, price, provider_deal_id)
+      VALUES ('O1','C','PROVIDER_DEAL',0.15,1.10000,'101'),
+             ('O1','C','PROVIDER_DEAL',0.15,1.10001,'102'),
+             ('O2','C','PROVIDER_DEAL',0.30,1.10100,'103')`);
     const full = (await client.query(mod.tradesSql(true, true), [
       U, 'C', '2026-11-10T00:00:00Z', '2026-11-29T22:30:00Z',
       '2026-11-30T00:00:00Z',
@@ -234,6 +235,9 @@ async function main() {
       full.length === 1 && full[0].tradeId === 'IN',
       JSON.stringify(full.map((r) => r.tradeId)));
     const inRow = full[0];
+    check('FULL SQL: native ledger identities remain exact and side-separated',
+      inRow.entryEvidenceDealIds.join(',') === '101,102'
+      && inRow.exitEvidenceDealIds.join(',') === '103');
     check('FULL SQL: entry ledger quantity is the SUM IN LOTS (0.15+0.15=0.30)',
       Number(inRow.entryEvidenceQtyLots) === 0.30
       && Number(inRow.exitEvidenceQtyLots) === 0.30
