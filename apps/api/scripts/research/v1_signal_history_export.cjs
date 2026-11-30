@@ -51,7 +51,7 @@
  *     set); a passing reconciliation is required for any certified paired
  *     performance claim.
  *   - Frozen cohort bounds are REQUIRED (--cohort-start / --cohort-end,
- *     from cohort-freeze.json; --settlement-cutoff defaults to now) and are
+ *     from cohort-freeze.json; --settlement-cutoff is required) and are
  *     enforced in the SQL and re-checked per row: only trades opened in
  *     the frozen window and closed at/before the cutoff are exported.
  *
@@ -72,7 +72,7 @@
  * Usage:
  *   node apps/api/scripts/research/v1_signal_history_export.cjs \
  *        <user-id> <broker-connection-id> \
- *        --cohort-start ISO --cohort-end ISO [--settlement-cutoff ISO] \
+ *        --cohort-start ISO --cohort-end ISO --settlement-cutoff ISO \
  *        [--out-dir DIR] [--keyring-dir DIR] \
  *        [--pnl-convention NAME --pnl-convention-provenance TEXT] \
  *        [--broker-report-net-usd X --broker-report-gross-usd Y] \
@@ -878,6 +878,37 @@ function reconcileAggregate(selectedAggregate, brokerReport) {
   return out;
 }
 
+// Aggregate agreement is necessary, never sufficient: two different cohorts
+// may produce identical totals. Until an independently sourced, identity-level
+// broker statement matcher is wired into this read-only export, certification
+// must fail closed. Descriptive replay remains available, with exclusions.
+function certifyPairedClaim(stats, brokerRecon) {
+  const selected = stats.aggregateSelected;
+  const blockers = [];
+  if (!brokerRecon?.net?.pass || !brokerRecon?.gross?.pass) {
+    blockers.push('INDEPENDENT_GROSS_AND_NET_TOTALS_REQUIRED');
+  }
+  if (!selected || selected.rows <= 0 ||
+      selected.rowsWithCompleteCosts !== selected.rows ||
+      selected.rowsWithRealised !== selected.rows ||
+      selected.rowsWithIncompleteCosts !== 0) {
+    blockers.push('INCOMPLETE_SELECTED_ECONOMICS');
+  }
+  if (!stats.cohort || stats.cohort.eligible !== selected?.rows ||
+      stats.cohort.excluded !== 0 || stats.cohort.evidenceAbsentEligible !== 0) {
+    blockers.push('INCOMPLETE_PAIRED_COHORT_OR_FILL_EVIDENCE');
+  }
+  blockers.push('INDEPENDENT_BROKER_DEAL_IDENTITY_MATCH_NOT_IMPLEMENTED');
+  return {
+    eligible: false,
+    reason: blockers.join('; '),
+    blockers,
+    aggregateAgreementOnly: Boolean(brokerRecon?.net?.pass && brokerRecon?.gross?.pass),
+    independentDealIdentityMatched: false,
+  };
+}
+
+module.exports.certifyPairedClaim = certifyPairedClaim;
 module.exports.esc = esc;
 module.exports.num = num;
 module.exports.iso = iso;
@@ -1016,8 +1047,8 @@ function parseEnvNumbers(parsed) {
 }
 
 // Frozen cohort bounds (re-review #2): --cohort-start and --cohort-end are
-// REQUIRED (from cohort-freeze.json); --settlement-cutoff defaults to the
-// current UTC time. Bounds are ISO-8601 UTC or epoch seconds; start < end;
+// REQUIRED (from cohort-freeze.json); no moving settlement cutoff. Bounds
+// are ISO-8601 UTC or epoch seconds; start < end;
 // the settlement cutoff must not precede the cohort end.
 function parseTimestampFlag(value, name) {
   const v = String(value ?? '').trim();
@@ -1041,12 +1072,11 @@ function resolveCohort(parsed, nowMs = Date.now()) {
   if (end.ms <= start.ms) {
     return { error: 'COHORT_END_NOT_AFTER_START' };
   }
-  let cutoffMs = nowMs;
-  if (parsed.settlementCutoff) {
-    const cutoff = parseTimestampFlag(parsed.settlementCutoff,
-      '--settlement-cutoff');
-    if (cutoff.error) return cutoff;
-    cutoffMs = cutoff.ms;
+  const cutoff = parseTimestampFlag(parsed.settlementCutoff, '--settlement-cutoff');
+  if (cutoff.error) return cutoff;
+  const cutoffMs = cutoff.ms;
+  if (cutoffMs > nowMs) {
+    return { error: 'SETTLEMENT_CUTOFF_IN_FUTURE' };
   }
   if (cutoffMs < end.ms) {
     return { error: 'SETTLEMENT_CUTOFF_BEFORE_COHORT_END' };
@@ -1064,7 +1094,7 @@ function requireArgs() {
       `ARGS_ERROR(${parsed.error})\nUsage: node `
       + 'v1_signal_history_export.cjs <user-id> '
       + '<broker-connection-id> --cohort-start ISO --cohort-end ISO '
-      + '[--settlement-cutoff ISO] '
+      + '--settlement-cutoff ISO '
       + '[--out-dir DIR] [--keyring-dir DIR] '
       + '[--pnl-convention NAME --pnl-convention-provenance TEXT] '
       + '[--broker-report-net-usd X --broker-report-gross-usd Y] '
@@ -1613,18 +1643,7 @@ async function main() {
             net: Number(stats.aggregate.net.toFixed(6)),
           },
           brokerReportReconciliation: brokerRecon,
-          certifiedPairedClaim: {
-            eligible: Boolean(brokerRecon
-              && brokerRecon.net && brokerRecon.net.pass),
-            reason: brokerRecon && brokerRecon.net
-              ? (brokerRecon.net.pass
-                ? 'selection reconciled against the authoritative broker '
-                  + 'report (identical trade set)'
-                : 'reconciliation failed')
-              : 'NO_BROKER_REPORT — no certified paired performance claim '
-                + 'may be made from this export (report reconciliation is '
-                + 'required for any certified paired performance claim)',
-          },
+          certifiedPairedClaim: certifyPairedClaim(stats, brokerRecon),
           fillEvidence: {
             quantityUnit: FILL_QTY_UNIT,
             status: stats.evidenceStatus,
