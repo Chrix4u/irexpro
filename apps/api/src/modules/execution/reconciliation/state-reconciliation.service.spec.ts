@@ -617,11 +617,13 @@ describe('StateReconciliationService', () => {
           providerDealId: '222222',
           providerNativeOrderId: '333333',
         };
-        orderRepo.find.mockResolvedValueOnce([orphan]).mockResolvedValue(
-          scenario === 'competing-entry'
-            ? [orphan, { ...orphan, id: 'other-entry', status: OrderStatus.FILLED }]
-            : [orphan],
-        );
+        orderRepo.find
+          .mockResolvedValueOnce([orphan])
+          .mockResolvedValue(
+            scenario === 'competing-entry'
+              ? [orphan, { ...orphan, id: 'other-entry', status: OrderStatus.FILLED }]
+              : [orphan],
+          );
         tradeRepo.findOne.mockResolvedValue(terminal);
         adapter.getClosedTrades.mockResolvedValue(scenario === 'missing-deal' ? [] : [deal]);
         if (scenario === 'still-open') {
