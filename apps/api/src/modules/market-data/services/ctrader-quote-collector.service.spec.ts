@@ -649,9 +649,7 @@ describe('z.ai P9 cTrader historical failure telemetry', () => {
   it('recovers a missing M5 context on the selected connection without increasing request count', async () => {
     const h = harness();
     await h.service.collectOnce(OPEN_NOW);
-    expect(h.getStoredCandles).toHaveBeenCalledWith(
-      'ctrader-1', 'EURUSD', 'M5', 150, OPEN_NOW,
-    );
+    expect(h.getStoredCandles).toHaveBeenCalledWith('ctrader-1', 'EURUSD', 'M5', 150, OPEN_NOW);
     expect(h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M5')).toEqual([
       ['user-1', 'ctrader-1', 'EURUSD', 'M5', 160],
     ]);
