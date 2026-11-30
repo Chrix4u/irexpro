@@ -1205,6 +1205,23 @@ describe('RiskService', () => {
         expect(result.rejectionCode).toBe(RiskRejectionCode.INVALID_SL_DISTANCE);
         expect(trade.stopLoss).toBe('1.10000');
         expect(trade.takeProfit).toBe('1.10130');
+        expect(violationRepo.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            rejectionCode: RiskRejectionCode.INVALID_SL_DISTANCE,
+            riskContext: expect.objectContaining({
+              brokerConnectionId: 'conn-1',
+              marketProtectionGeometry: {
+                direction: 'BUY',
+                executableEntry: freshPrice,
+                stopLoss: '1.10000',
+                takeProfit: '1.10130',
+                minimumStopLossPips: '5',
+                accountType: 'LIVE',
+                stage: 'STOP_DISTANCE',
+              },
+            }),
+          }),
+        );
       },
     );
 
