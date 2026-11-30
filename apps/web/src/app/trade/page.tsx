@@ -1659,11 +1659,16 @@ function RealisedPnlMiniChart({
   );
 }
 
-function MarketPriceChart({ candles }: { candles: MarketCandleView[] }) {
+function MarketPriceChart({ candles, seriesKey, transitioning }: { candles: MarketCandleView[]; seriesKey: string; transitioning: boolean }) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [chartType, setChartType] = useState<"CANDLES" | "LINE" | "AREA">("CANDLES");
   const [visibleCount, setVisibleCount] = useState(50);
   const [windowOffset, setWindowOffset] = useState(0);
+
+  useEffect(() => {
+    setHoveredIndex(null);
+    setWindowOffset(0);
+  }, [seriesKey]);
 
   if (!candles.length) {
     return <div className="ai-market-chart__empty">Waiting for market candles…</div>;
@@ -1722,7 +1727,7 @@ function MarketPriceChart({ candles }: { candles: MarketCandleView[] }) {
   };
 
   return (
-    <div className="ai-market-chart">
+    <div className="ai-market-chart" data-series-key={seriesKey} aria-busy={transitioning}>
       <div className="ai-market-chart__toolbar">
         <div className="ai-market-chart__type" aria-label="Chart type">
           {(["CANDLES", "LINE", "AREA"] as const).map((type) => (
@@ -1782,7 +1787,7 @@ function MarketPriceChart({ candles }: { candles: MarketCandleView[] }) {
         </div>
       </div>
       <div className="ai-market-chart__status">
-        <span className={atLatest ? "is-live" : ""}>{atLatest ? "LIVE" : "HISTORY"}</span>
+        <span className={atLatest && !transitioning ? "is-live" : ""}>{transitioning ? "PREVIOUS VIEW" : atLatest ? "LIVE" : "HISTORY"}</span>
         <span>{visible.length} of {parsed.length} bars</span>
         <span>{chartType === "CANDLES" ? "OHLC + volume" : `${chartType.toLowerCase()} close-price view`}</span>
       </div>
@@ -1895,7 +1900,7 @@ export default function AiTradingPage() {
   } | null>(null);
   const [livePositions, setLivePositions] = useState<LivePositionRowView[]>([]);
   const [positionFeedStatus, setPositionFeedStatus] = useState<PositionFeedStatus>("PENDING");
-  const [market, setMarket] = useState<MarketIntelligenceView | null>(null);
+  const [market, setMarket] = useState<(MarketIntelligenceView & { chartBrokerConnectionId: string }) | null>(null);
   const [chartInstrument, setChartInstrument] = useState("EURUSD");
   const previousAiFocusRef = useRef<string | null>(null);
   const [chartTimeframe, setChartTimeframe] = useState<
@@ -2086,25 +2091,6 @@ export default function AiTradingPage() {
     () => resolveDemoChartInstruments(m1TacticalStatus),
     [m1TacticalStatus],
   );
-  const visibleChartMarket =
-    market?.instrument === chartInstrument && market?.timeframe === chartTimeframe
-      ? market
-      : null;
-  const latestChartCandle = visibleChartMarket?.candles?.at(-1) ?? null;
-  const previousChartCandle =
-    visibleChartMarket?.candles && visibleChartMarket.candles.length > 1
-      ? (visibleChartMarket.candles.at(-2) ?? null)
-      : null;
-  const chartMove =
-    latestChartCandle && previousChartCandle
-      ? Number(latestChartCandle.close) - Number(previousChartCandle.close)
-      : null;
-  const chartMovePercent =
-    chartMove != null &&
-    previousChartCandle &&
-    Number(previousChartCandle.close) !== 0
-      ? (chartMove / Number(previousChartCandle.close)) * 100
-      : null;
   const macroEventBlockDescription = describeMacroEventBlock(
     vpsScannerStatus?.lastEnsembleDecision.macroEventAssessment,
   );
@@ -2120,6 +2106,27 @@ export default function AiTradingPage() {
     [terminal, selectedBrokerId],
   );
   const marketBrokerConnectionId = selectedBroker?.id ?? "";
+  // Keep the last successful series visible until a matching replacement arrives.
+  // Never display data from a different broker connection as the current chart.
+  const visibleChartMarket = market?.chartBrokerConnectionId === marketBrokerConnectionId ? market : null;
+  const chartTransitioning = visibleChartMarket?.instrument !== chartInstrument || visibleChartMarket?.timeframe !== chartTimeframe;
+  const paperChartPaused = selectedBroker?.brokerId === "paper-broker" && (!vpsScannerStatus || vpsScannerStatus.marketSchedule.paused);
+  const latestChartCandle = visibleChartMarket?.candles?.at(-1) ?? null;
+  const previousChartCandle =
+    visibleChartMarket?.candles && visibleChartMarket.candles.length > 1
+      ? (visibleChartMarket.candles.at(-2) ?? null)
+      : null;
+  const chartMove =
+    latestChartCandle && previousChartCandle
+      ? Number(latestChartCandle.close) - Number(previousChartCandle.close)
+      : null;
+  const chartMovePercent =
+    chartMove != null &&
+    previousChartCandle &&
+    Number(previousChartCandle.close) !== 0
+      ? (chartMove / Number(previousChartCandle.close)) * 100
+      : null;
+
   const demoAutomationNeedsActivation =
     automationOn &&
     terminal?.session?.executionMode === "FULL_AUTO" &&
@@ -2688,17 +2695,17 @@ export default function AiTradingPage() {
     // History is comparatively expensive and changes only when candles close.
     // Keep it authoritative but refresh it separately from the forming candle,
     // which is updated by the fast quote path below.
-    if (
-      selectedBroker?.brokerId === "paper-broker" &&
-      (!vpsScannerStatus || vpsScannerStatus.marketSchedule.paused)
-    ) {
+    if (paperChartPaused) {
       setChartLoading(false);
       return;
     }
 
     let cancelled = false;
     let firstLoad = true;
+    let inFlight = false;
     const refreshChartHistory = async () => {
+      if (inFlight) return;
+      inFlight = true;
       if (firstLoad) setChartLoading(true);
       try {
         const snapshot = await loadMarketIntelligence({
@@ -2707,11 +2714,13 @@ export default function AiTradingPage() {
           limit: 90,
           brokerConnectionId: marketBrokerConnectionId,
         });
-        if (!cancelled) {
+        if (!cancelled && snapshot.instrument === chartInstrument && snapshot.timeframe === chartTimeframe && snapshot.candles.length) {
           setMarket((previous) => ({
             ...snapshot,
+            chartBrokerConnectionId: marketBrokerConnectionId,
             candles: reconcileLiveCandles(
-              previous?.instrument === snapshot.instrument &&
+              previous?.chartBrokerConnectionId === marketBrokerConnectionId &&
+                previous.instrument === snapshot.instrument &&
                 previous?.timeframe === snapshot.timeframe
                 ? previous.candles
                 : [],
@@ -2722,10 +2731,9 @@ export default function AiTradingPage() {
           }));
         }
       } catch {
-        // Preserve a previously rendered chart through a transient history read
-        // failure. Only the initial load should fall back to the empty state.
-        if (!cancelled && firstLoad) setMarket(null);
+        // Keep the previous explicitly labelled series until a valid replacement arrives.
       } finally {
+        inFlight = false;
         if (!cancelled && firstLoad) {
           setChartLoading(false);
           firstLoad = false;
@@ -2744,15 +2752,12 @@ export default function AiTradingPage() {
     selectedBroker?.brokerId,
     chartInstrument,
     chartTimeframe,
-    vpsScannerStatus,
+    paperChartPaused,
   ]);
 
   useEffect(() => {
     if (!user || !marketBrokerConnectionId) return;
-    if (
-      selectedBroker?.brokerId === "paper-broker" &&
-      (!vpsScannerStatus || vpsScannerStatus.marketSchedule.paused)
-    ) {
+    if (paperChartPaused) {
       return;
     }
 
@@ -2771,6 +2776,7 @@ export default function AiTradingPage() {
         setMarket((previous) => {
           if (
             !previous ||
+            previous.chartBrokerConnectionId !== marketBrokerConnectionId ||
             previous.instrument !== chartInstrument ||
             previous.timeframe !== chartTimeframe
           ) {
@@ -2808,7 +2814,7 @@ export default function AiTradingPage() {
     selectedBroker?.brokerId,
     chartInstrument,
     chartTimeframe,
-    vpsScannerStatus,
+    paperChartPaused,
   ]);
 
   useEffect(() => {
@@ -5694,12 +5700,12 @@ export default function AiTradingPage() {
                     <div className="ai-cockpit__chart-head">
                       <div>
                         <span className="ai-cockpit__label">
-                          {chartInstrument}
+                          {visibleChartMarket?.instrument ?? chartInstrument}
                         </span>
                         <strong>{visibleChartMarket?.quote.bid ?? "—"}</strong>
-                        <small>
-                          {chartLoading
-                            ? "Updating chart…"
+                        <small className="ai-chart-load-status" role="status">
+                          {chartTransitioning
+                            ? `${chartLoading ? "Loading" : "Waiting for"} ${chartInstrument} · ${chartTimeframe}${visibleChartMarket ? " (previous view)" : ""}`
                             : `${chartTimeframe} market view`}
                         </small>
                       </div>
@@ -5751,7 +5757,8 @@ export default function AiTradingPage() {
                       </div>
                     </div>
                     <MarketPriceChart
-                      key={`${chartInstrument}-${chartTimeframe}`}
+                      seriesKey={`${visibleChartMarket?.instrument ?? "empty"}-${visibleChartMarket?.timeframe ?? "empty"}`}
+                      transitioning={chartTransitioning}
                       candles={visibleChartMarket?.candles ?? []}
                     />
                   </div>

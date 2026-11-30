@@ -138,6 +138,7 @@ async function gotoAiTrader(
     incompleteSettlement?: boolean;
     marketClosed?: boolean;
     marketClosedReads?: number;
+    onMarketRead?: (instrument: string, timeframe: string, limit: string | null) => Promise<void>;
   } = {},
 ) {
   setupErrorCollectors(page);
@@ -344,8 +345,12 @@ async function gotoAiTrader(
         pairSideReliability: [],
       });
     }
-    if (apiPath === "market-data/intelligence")
-      return fulfill(200, marketSnapshot);
+    if (apiPath === "market-data/intelligence") {
+      const instrument = url.searchParams.get("instrument") ?? marketSnapshot.instrument;
+      const timeframe = url.searchParams.get("timeframe") ?? marketSnapshot.timeframe;
+      if (options.onMarketRead) await options.onMarketRead(instrument, timeframe, url.searchParams.get("limit"));
+      return fulfill(200, { ...marketSnapshot, instrument, timeframe });
+    }
     if (
       apiPath.startsWith("trading/sessions/") &&
       apiPath.endsWith("/automation-status")
@@ -440,6 +445,40 @@ test.describe("AI Trader market schedule", () => {
 });
 
 test.describe("focused four-pair trader charts", () => {
+  test("keeps the existing chart mounted and labelled while another instrument loads", async ({ page }) => {
+    let release!: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    // Exercise the real broker chart path. The default paper fixture has no
+    // scanner status and intentionally pauses market-history requests.
+    await gotoAiTrader(page, {
+      brokerPayload: [{ ...mockBrokerConnections[0], brokerId: "pepperstone-ctrader", brokerName: "Pepperstone", displayName: "Demo broker account" }],
+      onMarketRead: async (instrument, _timeframe, limit) => {
+        if (instrument === "AUDUSD" && limit !== "1") await delayed;
+      },
+    });
+    const chart = page.locator(".ai-market-chart");
+    await expect(chart).toHaveAttribute("data-series-key", "EURUSD-M1");
+    await chart.getByRole("button", { name: "Line", exact: true }).click();
+    const svg = chart.getByRole("img", { name: "Interactive line market chart" });
+    await expect(svg).toBeVisible();
+    const before = await page.locator(".ai-cockpit__chart-card").boundingBox();
+    try {
+      await page.getByLabel("Active trading chart instruments").getByRole("button", { name: "AUDUSD" }).click();
+      await expect(chart).toHaveAttribute("aria-busy", "true");
+      await expect(chart).toHaveAttribute("data-series-key", "EURUSD-M1");
+      await expect(svg).toBeVisible();
+      await expect(page.locator(".ai-chart-load-status")).toContainText("AUDUSD");
+      await expect(page.locator(".ai-cockpit__chart-head .ai-cockpit__label")).toHaveText("EURUSD");
+      const during = await page.locator(".ai-cockpit__chart-card").boundingBox();
+      expect(Math.abs(during!.height - before!.height)).toBeLessThanOrEqual(1);
+    } finally { release(); }
+    await expect(chart).toHaveAttribute("data-series-key", "AUDUSD-M1");
+    await expect(chart).toHaveAttribute("aria-busy", "false");
+    await expect(svg).toBeVisible();
+    await expect(page.locator(".ai-cockpit__chart-head .ai-cockpit__label")).toHaveText("AUDUSD");
+    await assertNoHorizontalOverflow(page);
+  });
+
   test("shows the current four-pair fallback and excludes paused pairs even when the legacy automation runtime supplies all six", async ({ page }) => {
     await gotoAiTrader(page);
     const chartPairs = page.getByLabel("Active trading chart instruments");
@@ -615,6 +654,29 @@ test.describe("AI Trader novice workflow", () => {
     assertNoExternalRequests(page);
   });
 
+  test("trading notices expand naturally and show complete warnings without nested scrolling", async ({ page }) => {
+    await gotoAiTrader(page, { active: true });
+    const notices = page.getByLabel("Trading notices");
+    await expect(notices).toBeVisible();
+    const result = await notices.evaluate(el => {
+      const original = el.innerHTML;
+      const before = el.getBoundingClientRect().height;
+      const alert = document.createElement("div");
+      alert.className = "portfolio-brake-alert";
+      alert.innerHTML = "<strong>Loss-pattern warning</strong><p>" + "Recent losses detected. Please review the account. ".repeat(25) + "</p>";
+      el.replaceChildren(alert);
+      const after = el.getBoundingClientRect().height;
+      const result = { before, after, overflow: getComputedStyle(el).overflowY, clipped: el.scrollHeight > el.clientHeight + 1, warningFits: alert.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1 };
+      el.innerHTML = original;
+      return result;
+    });
+    expect(result.overflow).toBe("visible");
+    expect(result.clipped).toBe(false);
+    expect(result.warningFits).toBe(true);
+    expect(result.after).toBeGreaterThan(result.before);
+    await assertNoHorizontalOverflow(page);
+  });
+
   test("keeps default dashboard stable across changing messages and trade-list sizes", async ({ page }) => {
     await gotoAiTrader(page, { active: true });
     const main = page.getByTestId("ai-trader-workspace");
@@ -628,7 +690,7 @@ test.describe("AI Trader novice workflow", () => {
       await expect(main.locator(selector)).not.toHaveAttribute("open", "");
     }
     const result = await main.evaluate((root) => {
-      const changed = [".ai-readiness__simple-status", ".ai-live-notices", ".ai-positions-viewport", ".ai-section--closed-trades .ai-history-viewport", ".ai-section--activity .ai-history-viewport"].map(selector => root.querySelector<HTMLElement>(selector)!);
+      const changed = [".ai-readiness__simple-status", ".ai-positions-viewport", ".ai-section--closed-trades .ai-history-viewport", ".ai-section--activity .ai-history-viewport"].map(selector => root.querySelector<HTMLElement>(selector)!);
       const anchors = [".ai-control-deck", ".ai-production-overview", ".ai-section--positions", ".ai-section--closed-trades", ".ai-engine-advanced"].map(selector => root.querySelector<HTMLElement>(selector)!);
       const read = () => anchors.map(el => el.getBoundingClientRect().top);
       const saved = changed.map(el => el.innerHTML);
@@ -678,9 +740,8 @@ test.describe("AI Trader novice workflow", () => {
         const copy = panel.querySelector<HTMLElement>(".ai-readiness__copy")!;
         const evidence = panel.querySelector<HTMLElement>(".ai-readiness__entry-evidence")!;
         const scan = panel.querySelector<HTMLElement>(".ai-readiness__scan-copy")!;
-        const notices = document.querySelector<HTMLElement>(".ai-live-notices")!;
         const controls = document.querySelector<HTMLElement>(".ai-control-deck")!;
-        const targets = [copy, evidence, scan, notices];
+        const targets = [copy, evidence, scan];
         const original = targets.map((el) => el.innerHTML);
         const measure = () => ({
           panelHeight: panel.getBoundingClientRect().height,
