@@ -112,6 +112,13 @@ export interface IBrokerAdapter {
 
   getClosedTrades(from: Date, to: Date): Promise<BrokerClosedTrade[]>;
 
+  /**
+   * Optional strict reconciliation history read. Reject incomplete, truncated
+   * or malformed provider pages rather than returning a partial history.
+   * Absence of this capability is not evidence that a history is complete.
+   */
+  getCompleteClosedTrades?(from: Date, to: Date): Promise<BrokerClosedTrade[]>;
+
   // ─── Provider order state (Sprint 50 PR-4 — reconciliation read surface) ──
 
   /**

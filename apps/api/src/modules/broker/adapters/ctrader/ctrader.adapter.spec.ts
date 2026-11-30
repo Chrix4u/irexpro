@@ -2652,6 +2652,37 @@ describe('CTraderAdapter', () => {
       expect(pages[1].payload).toMatchObject({ fromTimestamp: 1757000100001 });
     });
 
+    it.each([true, false, undefined])(
+      'strict history accepts only an explicit complete page (hasMore=%s)',
+      async (hasMore) => {
+        server.on(CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ, (payload, envelope) =>
+          echo(
+            CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES,
+            {
+              ctidTraderAccountId: payload.ctidTraderAccountId,
+              deal: [closingDeal(7654321, 1757000100000)],
+              ...(hasMore === undefined ? {} : { hasMore }),
+            },
+            envelope,
+          ),
+        );
+        await connectDemo();
+        const result = adapter.getCompleteClosedTrades(
+          new Date(1757000000000),
+          new Date(1757000300000),
+        );
+        if (hasMore === false) {
+          await expect(result).resolves.toMatchObject([
+            { externalOrderId: '7654321', lotSize: '0.1' },
+          ]);
+        } else {
+          await expect(result).rejects.toMatchObject({
+            code: BrokerErrorCode.BROKER_SERVER_ERROR,
+          });
+        }
+      },
+    );
+
     it('stops at the first page when hasMore is false', async () => {
       await connectDemo();
       const trades = await adapter.getClosedTrades(new Date(), new Date());

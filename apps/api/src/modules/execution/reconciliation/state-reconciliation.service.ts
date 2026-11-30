@@ -38,6 +38,7 @@ import { ReconciliationResolutionService } from './reconciliation-resolution.ser
 import { proveCtraderEntryOrderPositionRef } from './closed-demo-settlement-proof';
 import {
   provePepperstoneDemoClosedOrderFill,
+  provePepperstoneDemoAcknowledgedEntry,
   proveAgedCtraderDemoClosedOrderFill,
   selectRecentDemoCloseOrders,
 } from './closed-demo-order-deal-proof';
@@ -1155,6 +1156,98 @@ export class StateReconciliationService {
                 order.id +
                 ': ' +
                 sanitizeReconciliationReason(error),
+            );
+          }
+        }
+      }
+
+      // An acknowledged entry may have lost its fill bookkeeping while the
+      // native position was opened and closed. This is NOT a close-order
+      // repair: retrieve authenticated history and credit only the unique
+      // original entry, without assigning the closing order/deal IDs.
+      if (
+        connection.brokerId === 'pepperstone-ctrader' &&
+        String(connection.accountType).toUpperCase() === 'DEMO' &&
+        !!process.env.VPS_FOREX_SCANNER_USER_ID &&
+        connection.userId === process.env.VPS_FOREX_SCANNER_USER_ID
+      ) {
+        const candidates = internalOrders
+          .filter(
+            (order) =>
+              order.status === OrderStatus.ACKNOWLEDGED &&
+              order.orderKind === OrderKind.MARKET &&
+              order.providerOrderId === null &&
+              order.avgFillPrice === null &&
+              isZeroLikeDecimal(order.filledQuantity) &&
+              !!order.tradeId,
+          )
+          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+          .slice(0, 5);
+        for (const order of candidates) {
+          try {
+            const trade = await this.tradeRepo.findOne({
+              where: {
+                id: order.tradeId!,
+                userId: connection.userId,
+                brokerConnectionId: connection.id,
+                status: TradeStatus.CLOSED,
+              },
+            });
+            if (!trade?.openedAt || !trade.closedAt || !trade.externalPositionId) continue;
+            if (
+              providerPositions.some(
+                (position) => position.externalOrderId === trade.externalPositionId,
+              )
+            ) {
+              continue;
+            }
+            const linkedOrders = await this.orderRepo.find({
+              where: { tradeId: trade.id, userId: trade.userId, brokerConnectionId: connection.id },
+            });
+            const observedAt = new Date();
+            if (!adapter.getCompleteClosedTrades) continue;
+            const deals = await adapter.getCompleteClosedTrades(
+              new Date(Math.max(0, trade.openedAt.getTime() - 60_000)),
+              new Date(Math.min(observedAt.getTime(), trade.closedAt.getTime() + 60_000)),
+            );
+            const proof = provePepperstoneDemoAcknowledgedEntry({
+              brokerId: connection.brokerId,
+              accountType: String(connection.accountType).toUpperCase(),
+              accountUserId: connection.userId,
+              accountConnectionId: connection.id,
+              order,
+              trade,
+              linkedOrders,
+              providerClosedDeals: deals,
+              observedAt,
+            });
+            if (!proof.matched) {
+              this.logger.debug('DEMO acknowledged-entry recovery deferred: ' + proof.reason);
+              continue;
+            }
+            const completed = await this.orderService.applyFill(
+              order.id,
+              {
+                quantity: proof.quantity,
+                price: proof.price,
+                providerOrderId: null,
+                providerPositionId: proof.positionRef,
+                providerDealId: null,
+              },
+              { expectedFilledQuantity: order.filledQuantity },
+            );
+            if (completed.status !== OrderStatus.FILLED) continue;
+            resolutionRefs.push({
+              type: ReconciliationDiscrepancyType.UNRESOLVED_EXECUTION_RESULT,
+              internalRefId: order.id,
+              providerRef: null,
+              resolution: 'DEMO entry recovered from unique verified full closed position evidence',
+            });
+            autoResolvedCount++;
+          } catch (error) {
+            errors++;
+            this.logger.warn(
+              'DEMO acknowledged-entry recovery deferred: ' + sanitizeReconciliationReason(error),
             );
           }
         }

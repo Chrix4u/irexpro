@@ -5,6 +5,7 @@ import { TradeDirection, TradeStatus } from '../entities/trade.entity';
 import { OrderKind, OrderStatus } from '../orders/order.enums';
 import {
   provePepperstoneDemoClosedOrderFill,
+  provePepperstoneDemoAcknowledgedEntry,
   selectRecentDemoCloseOrders,
 } from './closed-demo-order-deal-proof';
 
@@ -232,5 +233,76 @@ describe('bounded DEMO close ledger retry selection', () => {
     ];
     expect(selectRecentDemoCloseOrders(rows, at, undefined).map((o) => o.id)).toEqual(['ok']);
     expect(selectRecentDemoCloseOrders(rows, new Date(NaN), undefined)).toEqual([]);
+  });
+});
+
+describe('Pepperstone DEMO acknowledged entry on a fully closed position', () => {
+  type Input = Parameters<typeof provePepperstoneDemoAcknowledgedEntry>[0];
+  const entry = {
+    ...order,
+    id: 'entry-1',
+    status: OrderStatus.ACKNOWLEDGED,
+    direction: trade.direction,
+    createdAt: new Date(opened.getTime() - 13_000),
+    submittedAt: new Date(opened.getTime() - 12_000),
+  } as Input['order'];
+  const settled = {
+    ...trade,
+    externalPositionId: '8422910',
+    externalOrderId: null,
+    fillPrice: deal.openPrice,
+    commission: deal.commission,
+    swap: deal.swap,
+  } as Input['trade'];
+  const historicalDeal = {
+    ...deal,
+    providerDealId: '123456',
+    providerNativeOrderId: '987654',
+  };
+  const base: Input = {
+    ...input,
+    order: entry,
+    trade: settled,
+    linkedOrders: [entry],
+    providerClosedDeals: [historicalDeal],
+  };
+  const verify = (changes: Partial<Input> = {}) =>
+    provePepperstoneDemoAcknowledgedEntry({ ...base, ...changes });
+
+  it('books only the original entry economics and never the exit identifiers', () => {
+    expect(verify()).toEqual({
+      matched: true,
+      quantity: '2.8000',
+      price: deal.openPrice,
+      positionRef: '8422910',
+    });
+  });
+
+  it('rejects missing or duplicate provider evidence and partial closing deals', () => {
+    for (const providerClosedDeals of [
+      [],
+      [historicalDeal, historicalDeal],
+      [{ ...historicalDeal, lotSize: '1' }],
+      [{ ...historicalDeal, openPrice: '1.43799' }],
+      [{ ...historicalDeal, realisedPnl: '0' }],
+      [{ ...historicalDeal, commission: '0' }],
+      [{ ...historicalDeal, direction: trade.direction }],
+    ]) {
+      expect(verify({ providerClosedDeals }).matched).toBe(false);
+    }
+  });
+
+  it('rejects another owner, LIVE, missing position identity and competing terminal entries', () => {
+    expect(verify({ accountType: 'LIVE' }).matched).toBe(false);
+    expect(verify({ accountUserId: 'other' }).matched).toBe(false);
+    expect(verify({ trade: { ...settled, externalPositionId: null } }).matched).toBe(false);
+    expect(
+      verify({
+        linkedOrders: [entry, { ...entry, id: 'another', status: OrderStatus.FILLED }],
+      }).matched,
+    ).toBe(false);
+    expect(verify({ order: { ...entry, filledQuantity: '0.1' } }).matched).toBe(false);
+    expect(verify({ order: { ...entry, providerOrderId: '99' } }).matched).toBe(false);
+    expect(verify({ order: { ...entry, submittedAt: closed } }).matched).toBe(false);
   });
 });
