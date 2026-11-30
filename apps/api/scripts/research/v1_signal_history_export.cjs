@@ -117,6 +117,10 @@ const KNOWN_FLAGS = new Set(['--out-dir', '--keyring-dir', '--pnl-convention',
 // within this freshness bound before the entry. An unrelated latest
 // decision must never be attributed to the entry.
 const PRE_ENTRY_DECISION_MAX_LAG_S = 300;
+// Linkage labels: INTENT_LINKED is exact provenance; CONTEXTUAL_5M is
+// temporal proximity only (same instrument + direction, no intent of its
+// own, within the freshness bound) and is never a causal attribution.
+const DECISION_LINKS = new Set(['INTENT_LINKED', 'CONTEXTUAL_5M']);
 
 const ACTIVE_ENGINE = 'irexpro-multimodel-ensemble-v1';
 const BROKER_ID = 'pepperstone-ctrader';
@@ -243,12 +247,16 @@ function tradesSql(hasFillLedger, hasDecisions) {
     WHERE o3.trade_id = t.id AND o3.user_id = $1
       AND o3.direction <> t.direction
   ) ext ON TRUE` : '';
-  // Pre-entry decision provenance (review finding 3): exact intent
-  // linkage first; otherwise only a same-instrument same-direction
-  // decision evaluated within the freshness bound before the entry.
-  // The top-level route column is authoritative (the old join dug a
-  // governance jsonb path and matched ANY latest decision regardless
-  // of instrument, direction or staleness).
+  // Pre-entry decision provenance (review finding 3 + re-review item 3):
+  // exact intent linkage first; otherwise only a same-instrument
+  // same-direction decision with NO intent of its own, evaluated within
+  // the freshness bound before the entry. Instrument/direction must match
+  // on BOTH branches (an intent id that points at a different instrument is
+  // an integrity anomaly and is never attributed). ORDER BY uses an
+  // explicit CASE priority: PostgreSQL sorts NULLs FIRST under DESC, so the
+  // old `(d.trade_intent_id = t.trade_intent_id) DESC` let a NULL-intent
+  // contextual decision beat an exact one. CONTEXTUAL_5M is temporal
+  // proximity only — NOT causal attribution.
   const decisionSel = hasDecisions ? `,
     td.route            AS "preEntryDecisionRoute",
     td.evaluated_at     AS "preEntryDecisionAt",
@@ -266,15 +274,17 @@ function tradesSql(hasFillLedger, hasDecisions) {
     WHERE d.user_id = $1
       AND d.broker_connection_id = $2
       AND d.evaluated_at <= t.opened_at
+      AND d.instrument = t.instrument
+      AND d.direction = t.direction
       AND (
         d.trade_intent_id = t.trade_intent_id
         OR (
-          d.instrument = t.instrument
-          AND d.direction = t.direction
+          d.trade_intent_id IS NULL
           AND d.evaluated_at >= t.opened_at - INTERVAL '${PRE_ENTRY_DECISION_MAX_LAG_S} seconds'
         )
       )
-    ORDER BY (d.trade_intent_id = t.trade_intent_id) DESC,
+    ORDER BY CASE WHEN d.trade_intent_id = t.trade_intent_id
+                 THEN 1 ELSE 0 END DESC,
              d.evaluated_at DESC
     LIMIT 1
   ) td ON TRUE` : '';
@@ -341,7 +351,7 @@ module.exports = {
   SCOPE_SQL, IDENTITY_DIAG_SQL, tradesSql,
   PNL_MATCH_REL_TOL, PNL_MATCH_ABS_TOL_USD, PNL_MISMATCH_ABORT_FRAC,
   SESSION_SETUP_SQL, BEGIN_SQL, KNOWN_FLAGS,
-  ACCOUNT_CURRENCY, PRE_ENTRY_DECISION_MAX_LAG_S,
+  ACCOUNT_CURRENCY, PRE_ENTRY_DECISION_MAX_LAG_S, DECISION_LINKS,
   DECLARED_PNL_CONVENTION, PNL_CONVENTIONS, FILL_QTY_REL_TOL,
   FILL_QTY_ABS_TOL_UNITS, PATH_OBS_TIME_TOL_S, BROKER_RECON_REL_TOL,
   BROKER_RECON_ABS_TOL_USD,
@@ -590,6 +600,7 @@ function validateRows(rows, opts = {}) {
     mfeMaeUnsupported: 0,
     mfeMaeUnsupportedReasons: {},
     decisionRoutePresent: 0,
+    decisionLinkCounts: {},
     cohort: { eligible: 0, excluded: 0, exclusionReasons: {},
               evidenceAbsentEligible: 0 },
     aggregate: null,
@@ -690,6 +701,18 @@ function validateRows(rows, opts = {}) {
       if (td > t) fail('PRE_ENTRY_DECISION_AFTER_ENTRY', label);
       if (!row.preEntryDecisionLink) {
         fail('PRE_ENTRY_DECISION_LINK_MISSING', label);
+      }
+      if (!DECISION_LINKS.has(row.preEntryDecisionLink)) {
+        fail('INVALID_PRE_ENTRY_DECISION_LINK', String(row.preEntryDecisionLink));
+      }
+      stats.decisionLinkCounts[row.preEntryDecisionLink]
+        = (stats.decisionLinkCounts[row.preEntryDecisionLink] ?? 0) + 1;
+      // A contextual decision is temporal proximity only: it must sit
+      // inside the freshness window; an intent-linked one is provenance
+      // and may be older.
+      if (row.preEntryDecisionLink === 'CONTEXTUAL_5M'
+          && t - td > PRE_ENTRY_DECISION_MAX_LAG_S * 1000) {
+        fail('CONTEXTUAL_DECISION_STALE', label);
       }
     }
     if (row.preEntryDecisionRoute) stats.decisionRoutePresent += 1;
@@ -1426,6 +1449,18 @@ async function main() {
           validation: stats,
           evidenceLedger: hasFillLedger,
           decisionHistoryAvailable: hasDecisions,
+          decisionLinkage: hasDecisions ? {
+            INTENT_LINKED: 'exact provenance: m1_tactical_decisions.'
+              + 'trade_intent_id = trades.trade_intent_id AND instrument '
+              + '+ direction match',
+            CONTEXTUAL_5M: 'temporal proximity ONLY (same instrument + '
+              + `direction, no intent of its own, within `
+              + `${PRE_ENTRY_DECISION_MAX_LAG_S} s before the entry) — `
+              + 'NOT causal attribution',
+            ordering: 'CASE priority (exact before contextual) then '
+              + 'evaluated_at DESC; NULL intents never sort first',
+            counts: stats.decisionLinkCounts,
+          } : null,
           identityDiagnostics: identityDiag,
           pseudonymization: {
             scheme: 'HMAC-SHA256(trade:<id>) truncated 16 hex, prefixed T-',

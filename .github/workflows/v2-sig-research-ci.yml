@@ -15,6 +15,21 @@ jobs:
   sig-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      # Real PostgreSQL for the exporter's decision-linkage SQL regression
+      # (ORDER BY ... DESC sorts NULLs FIRST — a string test cannot prove it)
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,6 +37,11 @@ jobs:
           python-version: '3.12'
       - name: Install test dependencies
         run: pip install numpy pandas requests
+      - name: Install PostgreSQL client for the SQL regression (outside the repo tree)
+        run: |
+          mkdir -p /tmp/pgtest && cd /tmp/pgtest && npm init -y >/dev/null \
+            && npm install --no-audit --no-fund --silent pg@8
+          node -e "console.log('pg', require('/tmp/pgtest/node_modules/pg/package.json').version)"
       - name: Syntax-check the SIG research stack
         run: |
           python3 -m py_compile apps/api/scripts/research/v2_sig_core.py
@@ -53,6 +73,11 @@ jobs:
         run: python3 apps/api/scripts/research/v2_tmd1_tests.py
       - name: Unit tests (V1 DEMO export helpers)
         run: node apps/api/scripts/research/v1_signal_history_export.test.cjs
+      - name: SQL integration regression (exporter decision linkage on real PostgreSQL)
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+          NODE_PATH: /tmp/pgtest/node_modules
+        run: node apps/api/scripts/research/v1_signal_history_export.pgtest.cjs
       - name: Unit tests (dataset archive)
         run: python3 apps/api/scripts/research/v2_dataset_archive_tests.py
       - name: Research-only invariant

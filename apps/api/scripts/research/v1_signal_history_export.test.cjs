@@ -248,14 +248,27 @@ check('fill-ledger lateral exports the complete fill quantity (re-review)',
   sqlBoth.includes('SUM(e.quantity) AS qty')
   && sqlBoth.includes('AS "entryEvidenceQty"')
   && sqlBoth.includes('AS "exitEvidenceQty"'));
-// Review finding 3: decision linkage — exact intent link, instrument +
-// direction match, freshness bound, intent-first ordering, linkage basis
+// Review finding 3 + re-review item 3: decision linkage — exact intent link
+// first with instrument + direction on BOTH branches, contextual only for
+// decisions with no intent of their own, CASE priority ordering (PostgreSQL
+// sorts NULLs FIRST under DESC), linkage basis exported
 check('decision join links by exact trade_intent_id first',
   sqlBoth.includes('d.trade_intent_id = t.trade_intent_id')
-  && sqlBoth.includes("ORDER BY (d.trade_intent_id = t.trade_intent_id) DESC"));
-check('contextual fallback requires instrument + direction match',
-  sqlBoth.includes('d.instrument = t.instrument')
-  && sqlBoth.includes('d.direction = t.direction'));
+  && sqlBoth.includes('ORDER BY CASE WHEN d.trade_intent_id = t.trade_intent_id')
+  && sqlBoth.includes('THEN 1 ELSE 0 END DESC'));
+check('boolean DESC ordering is gone (NULLS FIRST defect)',
+  !sqlBoth.includes('ORDER BY (d.trade_intent_id = t.trade_intent_id) DESC'));
+check('instrument + direction match applies to BOTH linkage branches',
+  (() => {
+    const where = sqlBoth.slice(sqlBoth.indexOf('WHERE d.user_id = $1'),
+      sqlBoth.indexOf('ORDER BY CASE WHEN d.trade_intent_id'));
+    const i = where.indexOf('AND d.instrument = t.instrument');
+    const j = where.indexOf('AND d.direction = t.direction');
+    const or = where.indexOf('OR (');
+    return i > 0 && j > 0 && i < or && j < or;   // before the OR block
+  })());
+check('contextual fallback only for decisions with NO intent of their own',
+  sqlBoth.includes('d.trade_intent_id IS NULL'));
 check('contextual fallback is bounded by the 300s freshness window',
   sqlBoth.includes(`INTERVAL '${mod.PRE_ENTRY_DECISION_MAX_LAG_S} seconds'`)
   && mod.PRE_ENTRY_DECISION_MAX_LAG_S === 300);
@@ -265,7 +278,9 @@ check('decision route uses the authoritative top-level column',
 check('linkage basis exported for provenance',
   sqlBoth.includes("'INTENT_LINKED'")
   && sqlBoth.includes("'CONTEXTUAL_5M'")
-  && mod.COLUMNS.includes('preEntryDecisionLink'));
+  && mod.COLUMNS.includes('preEntryDecisionLink')
+  && [...mod.DECISION_LINKS].sort().join()
+  === 'CONTEXTUAL_5M,INTENT_LINKED');
 const sqlNone = mod.tradesSql(false, false);
 check('trades SQL degrades to NULL evidence without the ledger',
   !sqlNone.includes('order_fill_evidence')
@@ -440,6 +455,23 @@ abortCase('pre-entry decision after the entry aborts (finding 3)',
   [baseRow({ preEntryDecisionAt: '2026-11-17T02:08:53.000Z' })]);
 abortCase('pre-entry decision without a linkage basis aborts (finding 3)',
   [baseRow({ preEntryDecisionLink: '' })]);
+abortCase('unknown decision linkage label aborts (re-review item 3)',
+  [baseRow({ preEntryDecisionLink: 'GUESSED' })]);
+abortCase('contextual decision older than 300s aborts (temporal only)',
+  [baseRow({ preEntryDecisionLink: 'CONTEXTUAL_5M',
+             preEntryDecisionAt: '2026-11-17T02:00:00Z' })]);
+check('decision link counts reported (exact vs contextual)',
+  (() => {
+    const s = mod.validateRows([
+      baseRow({}), baseRow({ tradeId: 't2',
+        preEntryDecisionLink: 'CONTEXTUAL_5M' }),
+      baseRow({ tradeId: 't3', preEntryDecisionRoute: '',
+        preEntryDecisionAt: null, preEntryDecisionLink: '' }),
+    ]);
+    return s.decisionLinkCounts.INTENT_LINKED === 1
+      && s.decisionLinkCounts.CONTEXTUAL_5M === 1
+      && s.decisionRoutePresent === 2;
+  })());
 abortCase('openedAt outside plausible bounds aborts',
   [baseRow({ openedAt: '2015-01-01T00:00:00Z',
              closedAt: '2015-01-01T01:00:00Z' })]);
