@@ -6,6 +6,7 @@ import { ExactDecimal } from '../../../common/utils/exact-decimal';
 import {
   evaluatePepperstoneLiveMicroRisk,
   pepperstoneLivePilotIsScoped,
+  resolvePepperstoneLiveDollarCap,
   PEPPERSTONE_LIVE_PILOT_LOT_CEILING,
   PEPPERSTONE_LIVE_PILOT_MIN_LOTS,
   PEPPERSTONE_LIVE_PILOT_PREFERRED_MIN_LOTS,
@@ -150,6 +151,7 @@ export interface PositionSizingInputs {
     brokerMinimumLots: string;
     costRiskStepDownFromLots: string | null;
     maximumRiskUsd: string;
+    configuredFixedRiskCapUsd?: string | null;
     projectedCostInclusiveRiskUsd: string;
     feeReservePerLotUsd: '8';
     fixedSlippageReserveUsd: '0.20';
@@ -1172,15 +1174,25 @@ export class PositionSizingService {
     let liveMicroPilotEnvelope: PositionSizingInputs['liveMicroPilotEnvelope'];
     // LIVE preferred 0.10–1.00 does NOT make 0.10 an executable floor. Start
     // with the existing model/risk/margin-derived volume; if the conservative
-    // 2%-of-equity stop+fee reserve still exceeds the cap, move DOWN on the
+    // stop+fee reserve still exceeds the default or explicitly scoped cap, move DOWN on the
     // exact broker volume grid. No up-sizing, min-lot rounding, or DEMO pilot
     // privilege is inherited. Every tested candidate uses a rounded-UP risk
     // conversion, never a favorable truncated value.
     if (pepperstoneLiveMicro) {
+      let fixedRiskCapUsd: string | null;
+      try {
+        fixedRiskCapUsd = resolvePepperstoneLiveDollarCap({
+          userId, brokerConnectionId, brokerId: sizingConnection.brokerId,
+          accountType: sizingConnection.accountType, accountCurrency,
+        });
+      } catch {
+        throw new PositionSizingError('RISK_BUDGET_UNPARSEABLE', 'Invalid account-specific LIVE dollar risk cap');
+      }
       const proposedLots = lots;
       const riskForCandidate = (candidateLots: ExactDecimal) =>
         evaluatePepperstoneLiveMicroRisk({
           equityUsd: equity.toString(),
+          fixedRiskCapUsd,
           lots: candidateLots.toString(),
           brokerMinimumLots: minLot.toString(),
           grossRiskAtStopUsd: candidateLots
@@ -1256,6 +1268,7 @@ export class PositionSizingService {
         brokerMinimumLots: minLot.toString(),
         costRiskStepDownFromLots: lots.lt(proposedLots) ? proposedLots.toString() : null,
         maximumRiskUsd: liveMicroResult.maximumRiskUsd,
+        ...(fixedRiskCapUsd !== null ? { configuredFixedRiskCapUsd: fixedRiskCapUsd } : {}),
         projectedCostInclusiveRiskUsd: liveMicroResult.projectedCostInclusiveRiskUsd,
         feeReservePerLotUsd: '8',
         fixedSlippageReserveUsd: '0.20',
