@@ -229,3 +229,43 @@ dataset.
 3. The replay runs ONCE with `--cohort-freeze` (frozen window above) and
    reports the contract in §8. V2 remains NOT_RECOMMENDED; research-only;
    never order authority.
+
+## 9. Follow-up correction (2026-11-30, re-review of `d844daba`): fill
+quantities are IN LOTS; cohort bounds enforced at export
+
+Operator preflight review (PR #885 issuecomment-7269909406) verified the
+deployed source (`3b6584d5`): `order-fill-evidence.entity.ts` stores the
+fill quantity **in lots** (numeric 10,4), `order.service.ts` ApplyFillInput
+is lots (scale ≤ 4), and `reconciliation-resolution.service.ts:900/935`
+assigns `closedDeal.lotSize`/`trade.lotSize` directly. The exporter
+(schema v4) compared the ledger SUM against `lotSize × 100,000` — a
+production-unit mismatch that would falsely disqualify real corroborated
+trades. Corrections (schema **v5**):
+
+- **Lots comparison:** `evidenceStatus`/`evidenceDefect` compare the ledger
+  `SUM(quantity)` (LOTS) against `trades.lot_size` (LOTS) within
+  **0.0001 lots** (the storage scale). Columns renamed
+  `entryEvidenceQtyLots`/`exitEvidenceQtyLots`; the manifest names the unit
+  and the tolerance. The price-implied P&L conversion (lots × 100,000
+  units) is separate and unchanged. A real-PostgreSQL regression proves
+  the SUM semantics: two partial fills of 0.15 + 0.15 lots reconcile
+  against lot size 0.30.
+- **Frozen cohort enforced at export:** `--cohort-start` / `--cohort-end`
+  are REQUIRED (values from `cohort-freeze.json`); `--settlement-cutoff`
+  defaults to now. The SQL selects only trades opened inside the window and
+  closed at/before the cutoff; `validateRows` re-checks both per row. The
+  manifest records the bounds (`frozenCohort`), and the replay verifies the
+  export's bounds match the freeze file (`verify_cohort_binding`), refusing
+  a mismatch.
+- **Broker-report reconciliation on the identical selection:** the operator
+  supplies statement net/gross for EXACTLY the selected trade set (same
+  window + filter); the exporter compares its RECORDED selection aggregate
+  (`aggregateSelectedRows`) against those totals — application DB sums are
+  the compared side, never the report. The matching rule and the
+  incomplete-cost row count are disclosed. Without a passing
+  reconciliation the manifest carries `certifiedPairedClaim.eligible:
+  false` and **no certified paired performance claim** may be made from
+  that export; the replay result artifact carries both blocks.
+- **Absent fill evidence reported separately:** `fillEvidence.absentNote` +
+  `absentEligibleCount` keep absent (no PROVIDER_DEAL rows) distinct from
+  MISMATCH defects.

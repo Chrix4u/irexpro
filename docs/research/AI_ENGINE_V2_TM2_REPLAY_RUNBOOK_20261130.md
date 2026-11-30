@@ -9,13 +9,18 @@ NOT_RECOMMENDED; research-only; never order authority.
 
 ## What is already in place (verified this session)
 
-- Exporter schema v4 (`v1_signal_history_export.cjs`): one declared P&L
-  convention (no nearest-fit inference), verified gross, complete fill
-  quantity + VWAP reconciliation, MFE/MAE path validation, explicit per-row
-  paired-cohort eligibility, aggregate reconciliation against the broker
-  report, keyring-before-publish, atomic completion marker, trusted-parent
-  and resolved-path guards, log hygiene (133 unit checks + 9 real-
-  PostgreSQL checks in CI).
+- Exporter schema v5 (`v1_signal_history_export.cjs`): production fill
+  quantities compared IN LOTS (ledger SUM vs trades.lot_size within
+  0.0001 lots — the storage scale; the price-implied P&L conversion stays
+  separate), REQUIRED frozen cohort bounds enforced in SQL and re-checked
+  per row, broker-report reconciliation on the identical selected trade set
+  with the matching rule disclosed and a certified-claim flag; plus the
+  earlier schema-v4 properties: one declared P&L convention (no
+  nearest-fit inference), verified gross, VWAP reconciliation, MFE/MAE path
+  validation, explicit per-row paired-cohort eligibility,
+  keyring-before-publish, atomic completion marker, trusted-parent and
+  resolved-path guards, log hygiene (154 unit checks + 12 real-PostgreSQL
+  checks in CI).
 - Replay (`v2_tm2_run.py`): artifact-bound loader (CSV + manifest + sidecar
   + completion marker), one paired denominator (full frozen selection),
   full-horizon and path-hole guards, precise fill time, per-arm ambiguity
@@ -42,16 +47,30 @@ Prerequisites: a PRIVATE parent directory owned by the operator, mode 0700
 ```bash
 mkdir -p -m 0700 ~/private && cd ~/webapps/irexpro-staging
 STAMP=$(date -u +%Y%m%d)
+# frozen cohort (from cohort-freeze.json; REQUIRED since schema v5):
+START=2026-11-10T00:00:00Z
+END=2026-11-29T22:30:00Z
 node apps/api/scripts/research/v1_signal_history_export.cjs \
      <owner-user-id> <broker-connection-id> \
+     --cohort-start $START --cohort-end $END \
+     [--settlement-cutoff <ISO, default now>] \
      --out-dir ~/private/tm2-export-$STAMP \
      --keyring-dir ~/private/tm2-keyring-$STAMP \
-     --broker-report-net-usd <cTrader statement net USD for the same trades> \
-     --broker-report-gross-usd <statement gross USD>
+     --broker-report-net-usd <statement net USD for EXACTLY the selected trades> \
+     --broker-report-gross-usd <statement gross USD for the same trades>
 ```
 
-The leaf directories must NOT already exist — a same-day re-export aborts by
-design (frozen evidence is never overwritten). The run must end with
+The cohort bounds are REQUIRED: the SQL selects only trades opened inside
+the frozen window and closed at/before the settlement cutoff, and the
+manifest records them (`frozenCohort`). The broker-report totals must come
+from the independent cTrader statement for EXACTLY the same selected trade
+set (same window + selection filter) — the application DB aggregate is the
+compared side, never the report; the export aborts outside $1 + 0.5%.
+Without a passing reconciliation the manifest carries
+`certifiedPairedClaim.eligible: false` and no certified paired performance
+claim may be made from that export. The leaf directories must NOT already
+exist — a same-day re-export aborts by design (frozen evidence is never
+overwritten). The run must end with
 the four artifacts in the out directory: `.csv`, `.manifest.json`, `.sha256`
 and `.complete.json` (the marker is written LAST; if it is missing the
 export is incomplete — do not copy anything). The manifest's

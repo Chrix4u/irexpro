@@ -121,12 +121,32 @@ def preflight(export_dir: Path | None, tick_dir: Path | None) -> dict:
                            "eligibilityExclusions": meta["eligibilityExclusions"],
                            "first": meta.get("firstOpenedAt"),
                            "last": meta.get("lastOpenedAt"),
-                           "convention": meta["appliedConvention"]}
+                           "convention": meta["appliedConvention"],
+                           "frozenCohort": meta.get("frozenCohort")}
                 ok("export_bound", True, export)
+                # export bounds must match the freeze file (follow-up review)
+                fz = json.load(open(freeze_path))
+                try:
+                    tm2.verify_cohort_binding(meta, fz)
+                    ok("export_cohort_matches_freeze", True,
+                       meta.get("frozenCohort"))
+                except SystemExit as e:
+                    ok("export_cohort_matches_freeze", False, str(e))
+                recon = meta.get("brokerReportReconciliation")
+                cert = meta.get("certifiedPairedClaim") or {}
+                ok("broker_report_reconciliation_present",
+                   recon is not None and recon.get("net", {}).get("pass") is True,
+                   cert.get("reason"))
             except SystemExit as e:
                 ok("export_bound", False, str(e))
     if export is None:
         out["blockers"].append("OPERATOR_EXPORT_NOT_PERFORMED")
+    elif not out["checks"].get("broker_report_reconciliation_present", {}).get("ok"):
+        out["disclosures"].append(
+            "no passing broker-report reconciliation on the export: the "
+            "replay may run descriptively but NO certified paired "
+            "performance claim may be made (re-run the exporter with "
+            "--broker-report-net-usd for the identical selected trade set)")
     # entries after the frozen cutoff will be cohort-excluded (disclosed)
     if export and export.get("last"):
         from datetime import datetime, timezone

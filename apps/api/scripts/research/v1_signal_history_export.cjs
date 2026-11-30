@@ -35,15 +35,25 @@
  *   - realizedPnlGross = the VERIFIED gross (blank when unverified); a row
  *     that fails the convention is CONVENTION_MISMATCH and counts toward
  *     the 10% abort threshold.
- *   - Fill evidence is OK only when the complete ledger quantity equals
- *     the executed units AND the VWAP matches within 2 pips.
+ *   - Fill evidence: production quantities are stored IN LOTS
+ *     (order-fill-evidence.quantity, numeric 10,4); a side is OK only when
+ *     the complete ledger quantity equals trades.lot_size within 0.0001
+ *     lots (storage scale) AND the VWAP matches within 2 pips. Absent
+ *     evidence is reported separately from conflicts. The price-implied
+ *     P&L conversion (lots x 100,000 units) is separate and unchanged.
  *   - MFE/MAE is supported only with both extrema, a positive observation
  *     count, an observation time on the trade's own path and the realized
  *     gross inside the observed envelope.
  *   - Explicit per-row paired-cohort policy: pairedCohortEligible /
- *     cohortExclusionReason; the aggregate of the eligible cohort is
+ *     cohortExclusionReason; the RECORDED aggregate of the selected rows is
  *     reconciled against --broker-report-net-usd / --broker-report-gross-usd
- *     (the authoritative broker report) when supplied.
+ *     (the authoritative broker report for the IDENTICAL selected trade
+ *     set); a passing reconciliation is required for any certified paired
+ *     performance claim.
+ *   - Frozen cohort bounds are REQUIRED (--cohort-start / --cohort-end,
+ *     from cohort-freeze.json; --settlement-cutoff defaults to now) and are
+ *     enforced in the SQL and re-checked per row: only trades opened in
+ *     the frozen window and closed at/before the cutoff are exported.
  *
  * Safety:
  *   - pseudonymized identifiers (HMAC-SHA256 under a per-export salt;
@@ -62,6 +72,7 @@
  * Usage:
  *   node apps/api/scripts/research/v1_signal_history_export.cjs \
  *        <user-id> <broker-connection-id> \
+ *        --cohort-start ISO --cohort-end ISO [--settlement-cutoff ISO] \
  *        [--out-dir DIR] [--keyring-dir DIR] \
  *        [--pnl-convention NAME --pnl-convention-provenance TEXT] \
  *        [--broker-report-net-usd X --broker-report-gross-usd Y] \
@@ -108,7 +119,8 @@ const BEGIN_SQL = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
 
 const KNOWN_FLAGS = new Set(['--out-dir', '--keyring-dir', '--pnl-convention',
   '--pnl-convention-provenance', '--broker-report-net-usd',
-  '--broker-report-gross-usd', '--require-fill-evidence']);
+  '--broker-report-gross-usd', '--require-fill-evidence',
+  '--cohort-start', '--cohort-end', '--settlement-cutoff']);
 
 // Review finding 3 (2026-11-30): a pre-entry decision may only be
 // labelled as an entry's provenance via EXACT intent linkage
@@ -125,7 +137,7 @@ const DECISION_LINKS = new Set(['INTENT_LINKED', 'CONTEXTUAL_5M']);
 const ACTIVE_ENGINE = 'irexpro-multimodel-ensemble-v1';
 const BROKER_ID = 'pepperstone-ctrader';
 const ACCOUNT_TYPE = 'DEMO';
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const ACCOUNT_CURRENCY = 'USD';
 const MIN_OPENED_AT = Date.parse('2020-01-01T00:00:00Z');
 const PNL_MATCH_REL_TOL = 0.02;   // 2% relative tolerance, price-implied vs recorded
@@ -153,11 +165,17 @@ const PNL_CONVENTIONS = {
     requiresProvenance: true,
   },
 };
-// Fill-ledger reconciliation: the recorded fill QUANTITY must equal the
-// executed units (lotSize x 100,000) and the VWAP must equal the recorded
-// price within 2 pips — a count/VWAP-only check accepts partial ledgers.
-const FILL_QTY_REL_TOL = 0.005;
-const FILL_QTY_ABS_TOL_UNITS = 1.0;
+// Fill-ledger reconciliation (unit correction, re-review 2026-11-30 #2):
+// production fill quantities are stored IN LOTS —
+// order-fill-evidence.entity.ts: "Fill quantity in lots. Decimal string,
+// > 0" (numeric 10,4); order.service.ts ApplyFillInput: "Fill quantity in
+// lots (decimal string, > 0, scale <= 4)"; reconciliation-resolution
+// assigns closedDeal.lotSize / trade.lotSize directly. The ledger SUM is
+// therefore in LOTS and is compared against trades.lot_size IN LOTS. The
+// tolerance equals the storage scale (4 decimals). The price-implied P&L
+// (lots x 100,000 units) is a SEPARATE conversion and stays untouched.
+const FILL_QTY_UNIT = 'LOTS';
+const FILL_QTY_ABS_TOL_LOTS = 0.0001;
 // MFE/MAE: the last engine observation must lie on the trade's own path and
 // the realized gross must sit inside the observed excursion envelope.
 const PATH_OBS_TIME_TOL_S = 300;
@@ -211,16 +229,16 @@ function tradesSql(hasFillLedger, hasDecisions) {
   // Entry/exit corroboration VWAPs from the append-only fill ledger.
   const evidenceSel = hasFillLedger ? `,
     ent.fills           AS "entryEvidenceFills",
-    ent.qty             AS "entryEvidenceQty",
+    ent.qty             AS "entryEvidenceQtyLots",
     ent.vwap            AS "entryEvidenceVwap",
     ext.fills           AS "exitEvidenceFills",
-    ext.qty             AS "exitEvidenceQty",
+    ext.qty             AS "exitEvidenceQtyLots",
     ext.vwap            AS "exitEvidenceVwap"` : `,
     NULL::int           AS "entryEvidenceFills",
-    NULL::numeric       AS "entryEvidenceQty",
+    NULL::numeric       AS "entryEvidenceQtyLots",
     NULL::numeric       AS "entryEvidenceVwap",
     NULL::int           AS "exitEvidenceFills",
-    NULL::numeric       AS "exitEvidenceQty",
+    NULL::numeric       AS "exitEvidenceQtyLots",
     NULL::numeric       AS "exitEvidenceVwap"`;
   const evidenceJoin = hasFillLedger ? `
   LEFT JOIN LATERAL (
@@ -337,6 +355,9 @@ function tradesSql(hasFillLedger, hasDecisions) {
     AND t.fill_price IS NOT NULL
     AND t.exit_price IS NOT NULL
     AND t.closed_at IS NOT NULL
+    AND t.opened_at >= $3::timestamptz          -- frozen cohort entry start
+    AND t.opened_at <= $4::timestamptz          -- frozen cohort entry end
+    AND t.closed_at <= $5::timestamptz          -- settlement snapshot cutoff
     AND (
       ti.metadata->>'signal_source' = 'EXTERNAL_PROVIDER'
       AND ti.metadata->>'external_provider_code' = '${ACTIVE_ENGINE}'
@@ -352,8 +373,8 @@ module.exports = {
   PNL_MATCH_REL_TOL, PNL_MATCH_ABS_TOL_USD, PNL_MISMATCH_ABORT_FRAC,
   SESSION_SETUP_SQL, BEGIN_SQL, KNOWN_FLAGS,
   ACCOUNT_CURRENCY, PRE_ENTRY_DECISION_MAX_LAG_S, DECISION_LINKS,
-  DECLARED_PNL_CONVENTION, PNL_CONVENTIONS, FILL_QTY_REL_TOL,
-  FILL_QTY_ABS_TOL_UNITS, PATH_OBS_TIME_TOL_S, BROKER_RECON_REL_TOL,
+  DECLARED_PNL_CONVENTION, PNL_CONVENTIONS, FILL_QTY_UNIT,
+  FILL_QTY_ABS_TOL_LOTS, PATH_OBS_TIME_TOL_S, BROKER_RECON_REL_TOL,
   BROKER_RECON_ABS_TOL_USD,
 };
 
@@ -473,9 +494,10 @@ function alternateConventionAlsoFits(row, convention) {
 }
 
 // Fill-evidence corroboration status per side. A side is OK only when the
-// ledger's complete fill quantity equals the executed units AND its VWAP
-// equals the recorded price within 2 pips (review: count + VWAP alone
-// accepts a partial ledger). defect() names the reason for MISMATCH.
+// ledger's complete fill quantity (IN LOTS) equals the trade's lot size
+// (IN LOTS, within the storage-scale tolerance 0.0001) AND its VWAP equals
+// the recorded price within 2 pips (review: count + VWAP alone accepts a
+// partial ledger). defect() names the reason for MISMATCH.
 function evidenceStatus(row, side) {
   const entry = side === 'entry';
   const fills = num(entry ? row.entryEvidenceFills : row.exitEvidenceFills);
@@ -486,11 +508,13 @@ function evidenceStatus(row, side) {
   }
   const tol = 2 * INSTRUMENTS[row.instrument].pip;
   if (Math.abs(vwap - price) > tol) return 'MISMATCH';
-  const qty = num(entry ? row.entryEvidenceQty : row.exitEvidenceQty);
-  const units = num(row.lotSize) * 100000.0;
-  if (qty === null || !Number.isFinite(units)) return 'MISMATCH';
-  if (Math.abs(qty - units) > FILL_QTY_ABS_TOL_UNITS
-      + FILL_QTY_REL_TOL * units) return 'MISMATCH';
+  const qtyLots = num(entry ? row.entryEvidenceQtyLots
+                            : row.exitEvidenceQtyLots);
+  const lots = num(row.lotSize);
+  if (qtyLots === null || lots === null || !Number.isFinite(lots)) {
+    return 'MISMATCH';
+  }
+  if (Math.abs(qtyLots - lots) > FILL_QTY_ABS_TOL_LOTS) return 'MISMATCH';
   return 'OK';
 }
 
@@ -503,10 +527,13 @@ function evidenceDefect(row, side) {
       && Math.abs(vwap - price) > 2 * INSTRUMENTS[row.instrument].pip) {
     return 'VWAP';
   }
-  const qty = num(entry ? row.entryEvidenceQty : row.exitEvidenceQty);
-  const units = num(row.lotSize) * 100000.0;
-  if (qty === null || !Number.isFinite(units)) return 'QTY_UNKNOWN';
-  return qty < units ? 'QTY_SHORT' : 'QTY_OVER';
+  const qtyLots = num(entry ? row.entryEvidenceQtyLots
+                            : row.exitEvidenceQtyLots);
+  const lots = num(row.lotSize);
+  if (qtyLots === null || lots === null || !Number.isFinite(lots)) {
+    return 'QTY_UNKNOWN';
+  }
+  return qtyLots < lots ? 'QTY_SHORT' : 'QTY_OVER';
 }
 
 // MFE/MAE support (review): both extrema must be present and the engine
@@ -583,6 +610,7 @@ function pseudonymize(salt, kind, rawId) {
 function validateRows(rows, opts = {}) {
   const convention = opts.pnlConvention ?? DECLARED_PNL_CONVENTION;
   const requireFillEvidence = Boolean(opts.requireFillEvidence);
+  const cohort = opts.cohort ?? null;   // {startMs, endMs, cutoffMs} frozen bounds
   const seen = new Set();
   const stats = {
     rows: rows.length,
@@ -604,9 +632,17 @@ function validateRows(rows, opts = {}) {
     cohort: { eligible: 0, excluded: 0, exclusionReasons: {},
               evidenceAbsentEligible: 0 },
     aggregate: null,
+    aggregateSelected: null,
   };
   const snapshotMax = Date.now() + 5 * 60 * 1000;
   const agg = { rows: 0, gross: 0, commission: 0, swap: 0, net: 0 };
+  // Recorded sums over the ENTIRE selection (the set the broker report
+  // covers) — recorded economics under the applied convention, not gated on
+  // verification; rows with incomplete costs cannot contribute a net and
+  // are counted instead.
+  const aggSel = { rows: 0, rowsWithCompleteCosts: 0,
+                   rowsWithIncompleteCosts: 0, rowsWithRealised: 0,
+                   recordedGross: 0, commission: 0, swap: 0, recordedNet: 0 };
   rows.forEach((row, i) => {
     // Logs never carry raw trade ids or DB identifiers (review).
     const label = `row#${i}`;
@@ -634,6 +670,16 @@ function validateRows(rows, opts = {}) {
     const tc = Date.parse(iso(row.closedAt));
     if (!Number.isFinite(tc)) fail('INVALID_CLOSED_AT', String(row.closedAt));
     if (tc < t) fail('CLOSED_BEFORE_OPENED', label);
+    // Frozen cohort bounds (re-review #2): the SQL filters on the same
+    // bounds; this is the fail-closed JS re-check.
+    if (cohort) {
+      if (t < cohort.startMs || t > cohort.endMs) {
+        fail('OPENED_AT_OUTSIDE_FROZEN_COHORT', iso(row.openedAt));
+      }
+      if (tc > cohort.cutoffMs) {
+        fail('CLOSED_AFTER_SETTLEMENT_CUTOFF', iso(row.closedAt));
+      }
+    }
     const entry = num(row.fillPrice);
     const exit = num(row.exitPrice);
     const lots = num(row.lotSize);
@@ -726,6 +772,34 @@ function validateRows(rows, opts = {}) {
         stats.evidenceDefects[key] = (stats.evidenceDefects[key] ?? 0) + 1;
       }
     }
+    // Selection-level recorded sums (re-review #2): every selected row
+    // contributes its RECORDED economics under the applied convention —
+    // this is the set the authoritative broker report covers.
+    aggSel.rows += 1;
+    const selRealised = num(row.realisedPnl);
+    const selCommission = num(row.commission);
+    const selSwap = num(row.swap);
+    if (selRealised !== null) aggSel.rowsWithRealised += 1;
+    if (selCommission === null || selSwap === null) {
+      aggSel.rowsWithIncompleteCosts += 1;
+    } else {
+      aggSel.rowsWithCompleteCosts += 1;
+      aggSel.commission += selCommission;
+      aggSel.swap += selSwap;
+    }
+    if (selRealised !== null) {
+      if (convention === DECLARED_PNL_CONVENTION) {
+        aggSel.recordedGross += selRealised;
+        if (selCommission !== null && selSwap !== null) {
+          aggSel.recordedNet += selRealised + selCommission + selSwap;
+        }
+      } else {          // NET_SIGNED_COSTS: net = realised; gross = net - costs
+        aggSel.recordedNet += selRealised;
+        if (selCommission !== null && selSwap !== null) {
+          aggSel.recordedGross += selRealised - selCommission - selSwap;
+        }
+      }
+    }
     // Explicit paired-cohort policy: unverified rows are excluded BY NAME,
     // never silently included in the paired actual-outcome cohort.
     const elig = cohortEligibility(row, sem, ev.entry, ev.exit,
@@ -747,6 +821,7 @@ function validateRows(rows, opts = {}) {
     }
   });
   stats.aggregate = agg;
+  stats.aggregateSelected = aggSel;
   const n = rows.length;
   const mismatches = stats.pnlComposition.MISMATCH ?? 0;
   if (n > 0 && mismatches / n > PNL_MISMATCH_ABORT_FRAC) {
@@ -758,16 +833,33 @@ function validateRows(rows, opts = {}) {
   return stats;
 }
 
-// Reconcile the aggregate of the paired cohort against the authoritative
-// broker report totals (operator-supplied). Returns null when no report is
-// given; aborts when the aggregate is outside tolerance.
-function reconcileAggregate(aggregate, brokerReport) {
+// Reconcile the exporter-computed aggregate of the SELECTED trades against
+// the authoritative broker-report totals (operator-supplied). Matching rule
+// (re-review #2): the operator reads the net/gross totals for EXACTLY the
+// same trade set the exporter selected — the frozen cohort entry window +
+// settlement cutoff + the champion selection filter — from the independent
+// broker statement (cTrader). The application DB sums are NEVER treated as
+// the independent report; they are the 'actual' side of the comparison.
+// Aborts when outside tolerance; a missing report returns null and the
+// export is marked NOT certified for paired performance claims.
+function reconcileAggregate(selectedAggregate, brokerReport) {
   if (!brokerReport || brokerReport.netUsd === undefined) return null;
-  const out = {};
-  for (const [key, expected] of [['net', brokerReport.netUsd],
-                                 ['gross', brokerReport.grossUsd]]) {
+  const out = {
+    matching: 'operator-supplied totals from the authoritative broker '
+      + 'statement for the IDENTICAL selected trade set (frozen cohort '
+      + 'entry window + settlement cutoff + champion selection filter); '
+      + 'the application DB aggregate is the compared side, never the '
+      + 'report',
+    netBasis: `recorded net of the ${selectedAggregate.rowsWithCompleteCosts}`
+      + `/${selectedAggregate.rows} selected rows with complete costs `
+      + `(${selectedAggregate.rowsWithIncompleteCosts} rows cannot `
+      + 'contribute a net and are disclosed)',
+  };
+  for (const [key, expected, actual] of [
+    ['net', brokerReport.netUsd, selectedAggregate.recordedNet],
+    ['gross', brokerReport.grossUsd, selectedAggregate.recordedGross],
+  ]) {
     if (expected === undefined || expected === null) continue;
-    const actual = aggregate[key];
     const tol = BROKER_RECON_ABS_TOL_USD
       + BROKER_RECON_REL_TOL * Math.abs(expected);
     out[key] = { expected, actual: Number(actual.toFixed(6)),
@@ -776,10 +868,11 @@ function reconcileAggregate(aggregate, brokerReport) {
                  pass: Math.abs(actual - expected) <= tol };
   }
   for (const [key, r] of Object.entries(out)) {
-    if (!r.pass) {
+    if (r && typeof r === 'object' && r.pass === false) {
       fail('BROKER_RECONCILIATION_FAILED',
-        `aggregate ${key} ${r.actual} vs broker report ${r.expected} `
-        + `(diff ${r.diff}, tolerance ${r.tolerance})`);
+        `selection ${key} ${r.actual} vs broker report ${r.expected} `
+        + `(diff ${r.diff}, tolerance ${r.tolerance}) — the report must `
+        + 'cover exactly the selected trades');
     }
   }
   return out;
@@ -800,6 +893,8 @@ module.exports.pseudonymize = pseudonymize;
 module.exports.validateRows = validateRows;
 module.exports.parseArgs = parseArgs;
 module.exports.parseEnvFile = parseEnvFile;
+module.exports.parseTimestampFlag = parseTimestampFlag;
+module.exports.resolveCohort = resolveCohort;
 module.exports.resolveApiEnvPath = resolveApiEnvPath;
 module.exports.resolveRepoRoot = resolveRepoRoot;
 module.exports.isInsideRepo = isInsideRepo;
@@ -820,8 +915,8 @@ module.exports.COLUMNS = [
   'maxFavorablePnl', 'maxAdversePnl', 'mfeMaeSource',
   'pathObservationCount', 'pathLastObservedAt', 'closeReason',
   'stopLoss', 'takeProfit', 'trailingStopPips', 'entryEvidenceFills',
-  'entryEvidenceQty', 'entryEvidenceVwap', 'entryEvidenceStatus',
-  'exitEvidenceFills', 'exitEvidenceQty', 'exitEvidenceVwap',
+  'entryEvidenceQtyLots', 'entryEvidenceVwap', 'entryEvidenceStatus',
+  'exitEvidenceFills', 'exitEvidenceQtyLots', 'exitEvidenceVwap',
   'exitEvidenceStatus', 'signalSource',
   'externalProviderCode', 'executionAuthorityPath', 'strategyRoute',
   'decisionPolicyVersion', 'modelVersion', 'timeframe',
@@ -881,6 +976,9 @@ function parseArgs(argv) {
     brokerReportNetUsd: flags['--broker-report-net-usd'] ?? '',
     brokerReportGrossUsd: flags['--broker-report-gross-usd'] ?? '',
     requireFillEvidence: flags['--require-fill-evidence'] === 'true',
+    cohortStart: flags['--cohort-start'] ?? '',
+    cohortEnd: flags['--cohort-end'] ?? '',
+    settlementCutoff: flags['--settlement-cutoff'] ?? '',
   };
 }
 
@@ -917,16 +1015,60 @@ function parseEnvNumbers(parsed) {
   return { ok: true, report: out };
 }
 
+// Frozen cohort bounds (re-review #2): --cohort-start and --cohort-end are
+// REQUIRED (from cohort-freeze.json); --settlement-cutoff defaults to the
+// current UTC time. Bounds are ISO-8601 UTC or epoch seconds; start < end;
+// the settlement cutoff must not precede the cohort end.
+function parseTimestampFlag(value, name) {
+  const v = String(value ?? '').trim();
+  if (!v) return { error: `MISSING_COHORT_BOUND:${name}` };
+  let ms;
+  if (/^\d{10,13}$/.test(v)) {
+    ms = v.length === 13 ? Number(v) : Number(v) * 1000;
+  } else {
+    ms = Date.parse(v.endsWith('Z') || /[+-]\d\d:?\d\d$/.test(v) ? v
+      : `${v}Z`);
+  }
+  if (!Number.isFinite(ms)) return { error: `INVALID_TIMESTAMP:${name}:${v}` };
+  return { ms };
+}
+
+function resolveCohort(parsed, nowMs = Date.now()) {
+  const start = parseTimestampFlag(parsed.cohortStart, '--cohort-start');
+  if (start.error) return start;
+  const end = parseTimestampFlag(parsed.cohortEnd, '--cohort-end');
+  if (end.error) return end;
+  if (end.ms <= start.ms) {
+    return { error: 'COHORT_END_NOT_AFTER_START' };
+  }
+  let cutoffMs = nowMs;
+  if (parsed.settlementCutoff) {
+    const cutoff = parseTimestampFlag(parsed.settlementCutoff,
+      '--settlement-cutoff');
+    if (cutoff.error) return cutoff;
+    cutoffMs = cutoff.ms;
+  }
+  if (cutoffMs < end.ms) {
+    return { error: 'SETTLEMENT_CUTOFF_BEFORE_COHORT_END' };
+  }
+  return { startMs: start.ms, endMs: end.ms, cutoffMs,
+           startIso: new Date(start.ms).toISOString(),
+           endIso: new Date(end.ms).toISOString(),
+           cutoffIso: new Date(cutoffMs).toISOString() };
+}
+
 function requireArgs() {
   const parsed = parseArgs(process.argv.slice(2));
   if (parsed.error) {
     console.error(
       `ARGS_ERROR(${parsed.error})\nUsage: node `
       + 'v1_signal_history_export.cjs <user-id> '
-      + '<broker-connection-id> [--out-dir DIR] [--keyring-dir DIR] '
+      + '<broker-connection-id> --cohort-start ISO --cohort-end ISO '
+      + '[--settlement-cutoff ISO] '
+      + '[--out-dir DIR] [--keyring-dir DIR] '
       + '[--pnl-convention NAME --pnl-convention-provenance TEXT] '
       + '[--broker-report-net-usd X --broker-report-gross-usd Y] '
-      + '[--require-fill-evidence]',
+      + '[--require-fill-evidence]  (bounds from cohort-freeze.json)',
     );
     process.exit(2);
   }
@@ -940,9 +1082,14 @@ function requireArgs() {
     console.error(`ARGS_ERROR(${nums.error})`);
     process.exit(2);
   }
+  const cohort = resolveCohort(parsed);
+  if (cohort.error) {
+    console.error(`ARGS_ERROR(${cohort.error})`);
+    process.exit(2);
+  }
   return { ...parsed, convention: conv.convention,
            conventionProvenance: conv.provenance,
-           brokerReport: nums.report };
+           brokerReport: nums.report, cohort };
 }
 
 // Pure env-file parser (exported for tests). Handles whitespace around
@@ -1152,7 +1299,7 @@ async function main() {
   const args = requireArgs();
   const {
     userId, connectionId, outDir, keyringDir, convention,
-    conventionProvenance, brokerReport, requireFillEvidence,
+    conventionProvenance, brokerReport, requireFillEvidence, cohort,
   } = args;
   if (!userId || !connectionId) fail('INVALID_SCOPE');
 
@@ -1217,17 +1364,28 @@ async function main() {
       } catch { identityDiag = []; }
 
       const raw = (await client.query(
-        tradesSql(hasFillLedger, hasDecisions), [userId, connectionId],
+        tradesSql(hasFillLedger, hasDecisions),
+        [userId, connectionId,
+         new Date(cohort.startMs).toISOString(),
+         new Date(cohort.endMs).toISOString(),
+         new Date(cohort.cutoffMs).toISOString()],
       )).rows;
       const stats = validateRows(raw, {
-        pnlConvention: convention, requireFillEvidence,
+        pnlConvention: convention, requireFillEvidence, cohort: {
+          startMs: cohort.startMs, endMs: cohort.endMs,
+          cutoffMs: cohort.cutoffMs,
+        },
       });
       if (raw.length === 0) fail('EMPTY_EXPORT',
         'no closed champion trades in scope; identity diagnostics: '
         + JSON.stringify(identityDiag).slice(0, 800));
-      // Aggregate of the paired cohort vs the authoritative broker report
-      // (operator-supplied totals); outside tolerance the export aborts.
-      const brokerRecon = reconcileAggregate(stats.aggregate, brokerReport);
+      // Independent broker-report reconciliation on the IDENTICAL selected
+      // trade set (re-review #2): the operator supplies statement totals
+      // for exactly this selection (frozen cohort bounds + selection
+      // filter); application DB sums are the compared side, never the
+      // report. Outside tolerance the export aborts.
+      const brokerRecon = reconcileAggregate(stats.aggregateSelected,
+        brokerReport);
 
       // Pseudonymization: per-export salt kept ONLY in the keyring dir.
       const salt = crypto.randomBytes(32).toString('hex');
@@ -1291,11 +1449,11 @@ async function main() {
           takeProfit: r.takeProfit ?? '',
           trailingStopPips: r.trailingStopPips ?? '',
           entryEvidenceFills: r.entryEvidenceFills ?? '',
-          entryEvidenceQty: r.entryEvidenceQty ?? '',
+          entryEvidenceQtyLots: r.entryEvidenceQtyLots ?? '',
           entryEvidenceVwap: r.entryEvidenceVwap ?? '',
           entryEvidenceStatus: evEntry,
           exitEvidenceFills: r.exitEvidenceFills ?? '',
-          exitEvidenceQty: r.exitEvidenceQty ?? '',
+          exitEvidenceQtyLots: r.exitEvidenceQtyLots ?? '',
           exitEvidenceVwap: r.exitEvidenceVwap ?? '',
           exitEvidenceStatus: evExit,
           signalSource: r.signalSource ?? '',
@@ -1389,7 +1547,19 @@ async function main() {
             + "closed_at NOT NULL AND ti.status='EXECUTED' AND "
             + "(signal_source='EXTERNAL_PROVIDER' AND "
             + `external_provider_code='${ACTIVE_ENGINE}' OR `
-            + "multimodel_execution_authority_path='PRIMARY_PLAN_B')",
+            + "multimodel_execution_authority_path='PRIMARY_PLAN_B') "
+            + "AND opened_at/cohort bounds below (frozen cohort enforced "
+            + "in SQL and re-checked per row)",
+          frozenCohort: {
+            entryStartUtc: cohort.startIso,
+            entryEndUtc: cohort.endIso,
+            settlementCutoffUtc: cohort.cutoffIso,
+            source: 'cohort-freeze.json (derived from the corpus vintage '
+              + 'before any performance result; Amendment #4 §6)',
+            rule: 'trades with opened_at in [entryStart, entryEnd] AND '
+              + 'closed_at <= settlementCutoff are selected; entries '
+              + 'outside the frozen window are never exported',
+          },
           rows: stats.rows,
           firstOpenedAt: iso(raw[0].openedAt),
           lastOpenedAt: iso(raw[raw.length - 1].openedAt),
@@ -1425,6 +1595,16 @@ async function main() {
               + 'report eligibility and data-coverage exclusions against this '
               + 'same denominator',
           },
+          aggregateSelectedRows: {
+            ...stats.aggregateSelected,
+            recordedGross: Number(stats.aggregateSelected.recordedGross.toFixed(6)),
+            commission: Number(stats.aggregateSelected.commission.toFixed(6)),
+            swap: Number(stats.aggregateSelected.swap.toFixed(6)),
+            recordedNet: Number(stats.aggregateSelected.recordedNet.toFixed(6)),
+            basis: 'RECORDED economics of every selected row under the '
+              + 'applied convention — the identical trade set the broker '
+              + 'report must cover; NOT the paired-cohort aggregate',
+          },
           aggregatePairedCohort: {
             ...stats.aggregate,
             gross: Number(stats.aggregate.gross.toFixed(6)),
@@ -1433,12 +1613,35 @@ async function main() {
             net: Number(stats.aggregate.net.toFixed(6)),
           },
           brokerReportReconciliation: brokerRecon,
+          certifiedPairedClaim: {
+            eligible: Boolean(brokerRecon
+              && brokerRecon.net && brokerRecon.net.pass),
+            reason: brokerRecon && brokerRecon.net
+              ? (brokerRecon.net.pass
+                ? 'selection reconciled against the authoritative broker '
+                  + 'report (identical trade set)'
+                : 'reconciliation failed')
+              : 'NO_BROKER_REPORT — no certified paired performance claim '
+                + 'may be made from this export (report reconciliation is '
+                + 'required for any certified paired performance claim)',
+          },
           fillEvidence: {
+            quantityUnit: FILL_QTY_UNIT,
             status: stats.evidenceStatus,
             defects: stats.evidenceDefects,
-            rule: 'OK requires complete fill quantity == executed units '
-              + '(lot x 100,000, 0.5% + 1 unit) AND VWAP within 2 pips of '
-              + 'the recorded price',
+            absentNote: 'absent ledger evidence (no PROVIDER_DEAL rows for '
+              + 'the side) is reported separately from conflicts: eligible '
+              + 'rows with absent evidence are counted in '
+              + 'pairedCohort.evidenceAbsentEligible and never conflated '
+              + 'with MISMATCH defects',
+            absentEligibleCount: stats.cohort.evidenceAbsentEligible,
+            rule: 'production fill quantities are stored IN LOTS '
+              + '(order-fill-evidence.quantity, numeric 10,4; '
+              + 'reconciliation assigns lotSize directly). OK requires the '
+              + `complete ledger quantity to equal trades.lot_size within `
+              + `${FILL_QTY_ABS_TOL_LOTS} lots (storage scale) AND the VWAP `
+              + 'within 2 pips of the recorded price. The price-implied '
+              + 'P&L conversion (lots x 100,000 units) is separate.',
           },
           mfeMae: {
             present: stats.mfeMaePresent,

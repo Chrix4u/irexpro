@@ -65,9 +65,9 @@ for pair in core.SIG_PAIRS:
             "netPnlUsd": "4.30", "realisedPnlSemantics": tm2.DECLARED_CONVENTION,
             "grossReconciliation": "MATCH", "pnlComposition": "MATCH",
             "pairedCohortEligible": "true", "cohortExclusionReason": "",
-            "entryEvidenceFills": "1", "entryEvidenceQty": "10000",
+            "entryEvidenceFills": "1", "entryEvidenceQtyLots": "0.10",
             "entryEvidenceVwap": f"{price:.5f}", "entryEvidenceStatus": "OK",
-            "exitEvidenceFills": "1", "exitEvidenceQty": "10000",
+            "exitEvidenceFills": "1", "exitEvidenceQtyLots": "0.10",
             "exitEvidenceVwap": f"{price * 1.0005:.5f}", "exitEvidenceStatus": "OK",
         })
         rows.append(r)
@@ -80,17 +80,22 @@ csv_path.write_text(csv_text)
 csv_sha = hashlib.sha256(csv_text.encode()).hexdigest()
 man_path = OUT / "SYNTHETIC.manifest.json"
 man_path.write_text(json.dumps({
-    "schemaVersion": 4, "csvSha256": csv_sha, "rows": len(rows),
+    "schemaVersion": 5, "csvSha256": csv_sha, "rows": len(rows),
     "scope": {"brokerId": "pepperstone-ctrader", "accountType": "DEMO"},
     "pnlConvention": {"applied": tm2.DECLARED_CONVENTION, "provenance": "synthetic"},
     "pairedCohort": {"eligible": len(rows), "excluded": 0},
+    "frozenCohort": {"entryStartUtc": FREEZE["startUtc"],
+                     "entryEndUtc": FREEZE["endUtc"],
+                     "settlementCutoffUtc": "2026-11-30T00:00:00Z"},
+    "brokerReportReconciliation": {"net": {"pass": True}},
+    "certifiedPairedClaim": {"eligible": True, "reason": "synthetic"},
     "note": "SYNTHETIC SMOKE — not evidence",
 }))
 man_sha = hashlib.sha256(man_path.read_bytes()).hexdigest()
 side = OUT / "SYNTHETIC.sha256"
 side.write_text(f"{csv_sha}  SYNTHETIC.csv\n{man_sha}  SYNTHETIC.manifest.json\n")
 comp = OUT / "SYNTHETIC.complete.json"
-comp.write_text(json.dumps({"complete": True, "schemaVersion": 4, "csvSha256": csv_sha,
+comp.write_text(json.dumps({"complete": True, "schemaVersion": 5, "csvSha256": csv_sha,
                            "manifestSha256": man_sha,
                            "sidecarSha256": hashlib.sha256(side.read_bytes()).hexdigest()}))
 print(f"synthetic export: {len(rows)} rows across {len(core.SIG_PAIRS)} pairs")
@@ -125,8 +130,12 @@ if res_path.exists():
     check("dataset vintage disclosure present with the reference-build comparison",
           "referenceBuild" in res["datasetVintage"]
           and res["datasetVintage"]["referenceBuild"]["byteIdentical"] == 64)
-    check("cohort window applied and recorded",
-          res["export"]["cohortWindow"]["end"] == FREEZE["end"])
+    check("cohort window applied, export bounds BOUND to the freeze",
+          res["export"]["cohortWindow"]["end"] == FREEZE["end"]
+          and res["export"]["frozenCohort"]["entryEndUtc"] == FREEZE["endUtc"])
+    check("broker-report reconciliation + certified flag carried through",
+          res["brokerReportReconciliation"]["net"]["pass"] is True
+          and res["certifiedPairedClaim"]["eligible"] is True)
     # the SYNTHETIC artifact is never a result: mark + remove
     res_path.unlink()
     print("synthetic result artifact deleted (never a research result)")

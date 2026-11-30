@@ -91,7 +91,7 @@ ISOLATED_POLICIES = ("P0", "P1", "P2", "P3", "P4")
 PREREG = "docs/research/AI_ENGINE_V2_TM2_PREREGISTRATION_20261130.md"
 AMENDMENT2 = "docs/research/AI_ENGINE_V2_TM2_AMENDMENT2_20261130.md"
 AMENDMENT4 = "docs/research/AI_ENGINE_V2_TM2_AMENDMENT4_20261130.md"
-EXPORT_SCHEMA_VERSION = 4
+EXPORT_SCHEMA_VERSION = 5
 DECLARED_CONVENTION = "GROSS_SEPARATE_SIGNED_COSTS"
 PATH_MODEL = ("M1 BAR-CLOSE APPROXIMATION — intrabar sequence inferred from "
               "OHLC extremes; NOT tick replay")
@@ -105,9 +105,11 @@ USD_QUOTE_PAIRS = ("EURUSD", "GBPUSD", "AUDUSD")
 OUT_OF_FIT_START = core.utc_epoch("2026-04-01")
 DEMO_PERIOD_START = core.utc_epoch("2026-11-14")
 
-# Export schema v4 (v1_signal_history_export.cjs, schemaVersion 4 —
-# re-review items 1-2: verified gross under ONE convention, complete fill
-# quantity, explicit paired-cohort eligibility).
+# Export schema v5 (v1_signal_history_export.cjs, schemaVersion 5 —
+# re-review items 1-2 + follow-up: verified gross under ONE convention,
+# fill quantities IN LOTS (production unit), explicit paired-cohort
+# eligibility, frozen cohort bounds enforced at export, broker-report
+# reconciliation on the identical selected trade set).
 EXPORT_COLUMNS = [
     "tradeRef", "instrument", "direction", "openedAt", "closedAt",
     "accountCurrency", "entryPrice", "exitPrice", "lotSize",
@@ -117,8 +119,8 @@ EXPORT_COLUMNS = [
     "maxFavorablePnl", "maxAdversePnl", "mfeMaeSource",
     "pathObservationCount", "pathLastObservedAt", "closeReason",
     "stopLoss", "takeProfit", "trailingStopPips", "entryEvidenceFills",
-    "entryEvidenceQty", "entryEvidenceVwap", "entryEvidenceStatus",
-    "exitEvidenceFills", "exitEvidenceQty", "exitEvidenceVwap",
+    "entryEvidenceQtyLots", "entryEvidenceVwap", "entryEvidenceStatus",
+    "exitEvidenceFills", "exitEvidenceQtyLots", "exitEvidenceVwap",
     "exitEvidenceStatus", "signalSource",
     "externalProviderCode", "executionAuthorityPath", "strategyRoute",
     "decisionPolicyVersion", "modelVersion", "timeframe",
@@ -216,6 +218,10 @@ def load_export(csv_path: str, manifest_path: str, sidecar_path: str | None = No
     scope = meta.get("scope", {})
     if scope.get("brokerId") != "pepperstone-ctrader" or scope.get("accountType") != "DEMO":
         _abort("EXPORT_WRONG_SCOPE", "not a pepperstone-ctrader DEMO export")
+    if not meta.get("frozenCohort"):
+        _abort("EXPORT_COHORT_BOUNDS_MISSING",
+               "the manifest carries no frozenCohort block — schema v5 "
+               "exports are bounded to the frozen cohort at export time")
     applied = (meta.get("pnlConvention") or {}).get("applied")
     if applied not in allowed_conventions:
         _abort("EXPORT_WRONG_CONVENTION",
@@ -325,6 +331,27 @@ def load_export(csv_path: str, manifest_path: str, sidecar_path: str | None = No
         "completionMarker": Path(complete_path).name,
     })
     return rows, meta
+
+
+def verify_cohort_binding(meta, cohort_freeze):
+    """The export must have been bounded to the SAME frozen cohort the
+    replay uses (follow-up review): the exporter enforces --cohort-start/
+    --cohort-end/--settlement-cutoff in SQL, so every exported row already
+    lies inside the window; a replay whose freeze file disagrees with the
+    export's bounds aborts rather than double-filtering silently."""
+    fc = (meta.get("frozenCohort") or {})
+    if not fc:
+        _abort("EXPORT_COHORT_BOUNDS_MISSING",
+               "the manifest carries no frozenCohort block — the exporter "
+               "must be run with --cohort-start/--cohort-end (schema v5)")
+    def _ms(v):
+        return int(v) if isinstance(v, (int, float)) else int(parse_ts(v))
+    exp = (_ms(fc["entryStartUtc"]), _ms(fc["entryEndUtc"]))
+    got = (int(cohort_freeze["start"]), int(cohort_freeze["end"]))
+    if exp != got:
+        _abort("EXPORT_COHORT_MISMATCH",
+               f"export bounds {exp} != cohort-freeze bounds {got}; re-export "
+               "with the frozen cohort bounds or use the matching freeze file")
 
 
 # ── dataset vintage (Amendment #4: bind the decision grid to its corpus)
@@ -963,6 +990,7 @@ def main() -> int:
     cohort = None
     if args.cohort_freeze:
         cohort = json.load(open(args.cohort_freeze, encoding="utf-8"))
+        verify_cohort_binding(meta, cohort)
         export_rows, cohort_dropped = apply_cohort(export_rows, meta, cohort)
         print(f"cohort window {cohort['start']}..{cohort['end']}: kept "
               f"{len(export_rows)}, outside window {cohort_dropped}", flush=True)
@@ -1042,6 +1070,7 @@ def main() -> int:
                    "rowsEligible": len(export_rows),
                    "eligibilityExclusions": meta["eligibilityExclusions"],
                    "skippedNonSigPairs": meta["skippedNonSigPairs"],
+                   "frozenCohort": meta.get("frozenCohort"),
                    "cohortWindow": meta.get("cohortWindow"),
                    "cohortExclusions": meta.get("cohortExclusions"),
                    "first": meta.get("firstOpenedAt"),
@@ -1057,6 +1086,8 @@ def main() -> int:
                                               "disclosed)"},
         },
         "denominator": frozen,
+        "brokerReportReconciliation": meta.get("brokerReportReconciliation"),
+        "certifiedPairedClaim": meta.get("certifiedPairedClaim"),
         "excluded": excluded,
         "sufficient_n": len(rows) >= MIN_N,
         "min_n": MIN_N,

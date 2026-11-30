@@ -20,6 +20,12 @@
  *   REG the same seed under the OLD boolean ordering   -> contextual wins
  *       (proves this test would have caught the defect)
  *
+ *   FULL tradesSql(true, true) on seeded broker/trade/order/ledger tables:
+ *   COHORT  trades opened outside the frozen window or closed after the
+ *           settlement cutoff are never selected ($3/$4/$5 bounds)
+ *   LOTS    the fill-quantity lateral SUMs order_fill_evidence.quantity
+ *           IN LOTS (0.15 + 0.15 = 0.30 vs lot_size 0.30)
+ *
  * Runs ONLY when TEST_DATABASE_URL is set (CI provides a postgres service).
  * It refuses to run against a database that already has a `trading` schema
  * (never touch a real evidence database). Exits 0 with SKIP otherwise.
@@ -147,10 +153,102 @@ async function main() {
     check('REGRESSION PROOF: old boolean DESC ordering selected the contextual',
       oldT1.link === 'CONTEXTUAL_5M' && oldT1.route === 'CONTEXT_NEW',
       JSON.stringify(oldT1));
+
+    // ── FULL tradesSql surface: frozen cohort bounds + LOTS quantities ──
+    await client.query('CREATE SCHEMA IF NOT EXISTS broker');
+    await client.query(`CREATE TABLE broker.broker_connections (
+      id text PRIMARY KEY, user_id text, broker_id text, account_type text,
+      status text, authorization_status text, deleted_at timestamptz)`);
+    await client.query(`CREATE TABLE trading.trade_intents (
+      id text PRIMARY KEY, user_id text, broker_connection_id text,
+      status text, timeframe text, model_version text, metadata jsonb)`);
+    await client.query(`CREATE TABLE trading.orders (
+      id text PRIMARY KEY, user_id text, trade_id text, direction text)`);
+    await client.query(`CREATE TABLE trading.order_fill_evidence (
+      id serial PRIMARY KEY, order_id text, broker_connection_id text,
+      evidence_class text, quantity numeric, price numeric)`);
+    await client.query(`ALTER TABLE trading.trades
+      ADD COLUMN IF NOT EXISTS broker_connection_id text,
+      ADD COLUMN IF NOT EXISTS closed_at timestamptz,
+      ADD COLUMN IF NOT EXISTS status text,
+      ADD COLUMN IF NOT EXISTS realised_pnl numeric,
+      ADD COLUMN IF NOT EXISTS fill_price numeric,
+      ADD COLUMN IF NOT EXISTS exit_price numeric,
+      ADD COLUMN IF NOT EXISTS lot_size numeric,
+      ADD COLUMN IF NOT EXISTS account_currency text,
+      ADD COLUMN IF NOT EXISTS close_reason text,
+      ADD COLUMN IF NOT EXISTS max_favorable_pnl numeric,
+      ADD COLUMN IF NOT EXISTS max_adverse_pnl numeric,
+      ADD COLUMN IF NOT EXISTS path_observation_count int,
+      ADD COLUMN IF NOT EXISTS path_last_observed_at timestamptz,
+      ADD COLUMN IF NOT EXISTS stop_loss numeric,
+      ADD COLUMN IF NOT EXISTS take_profit numeric,
+      ADD COLUMN IF NOT EXISTS trailing_stop_pips numeric,
+      ADD COLUMN IF NOT EXISTS commission numeric,
+      ADD COLUMN IF NOT EXISTS swap numeric`);
+    await client.query(`INSERT INTO broker.broker_connections
+      (id, user_id, broker_id, account_type, status, authorization_status)
+      VALUES ('C','${U}','pepperstone-ctrader','DEMO','CONNECTED','AUTHORIZED')`);
+    const intent = (id) => client.query(
+      `INSERT INTO trading.trade_intents
+         (id, user_id, broker_connection_id, status, timeframe, model_version, metadata)
+       VALUES ($1,$2,'C','EXECUTED','M1','m1',$3)`,
+      [id, U, JSON.stringify({
+        signal_source: 'EXTERNAL_PROVIDER',
+        external_provider_code: mod.ACTIVE_ENGINE,
+        multimodel_execution_authority_path: 'PRIMARY_PLAN_B',
+      })]);
+    const trade = (id, opened, closed) => client.query(
+      `INSERT INTO trading.trades (id, user_id, broker_connection_id,
+         instrument, direction, opened_at, closed_at, trade_intent_id, status,
+         realised_pnl, fill_price, exit_price, lot_size, account_currency,
+         close_reason, path_observation_count, commission, swap)
+       VALUES ($1,$2,'C','EURUSD','BUY',$3,$4,$5,'CLOSED',
+               9.4, 1.10000, 1.10100, 0.30, 'USD', 'TAKE_PROFIT', 61,
+               -0.70, 0.00)`,
+      [id, U, opened, closed, `I-${id}`]);
+    // frozen cohort: 2026-11-10T00:00Z .. 2026-11-29T22:30:00Z,
+    // settlement cutoff 2026-11-30T00:00Z
+    await intent('I-IN');
+    await trade('IN', '2026-11-15T10:00:00Z', '2026-11-15T11:00:00Z');
+    await intent('I-OUT');
+    await trade('OUT', '2026-12-05T10:00:00Z', '2026-12-05T11:00:00Z'); // past end
+    await intent('I-BEFORE');
+    await trade('BEFORE', '2026-11-09T10:00:00Z', '2026-11-09T11:00:00Z'); // before start
+    await intent('I-LATE');
+    await trade('LATE', '2026-11-16T10:00:00Z', '2026-12-01T09:00:00Z');  // closed after cutoff
+    // entry ledger: TWO partial fills IN LOTS (0.15 + 0.15 = 0.30)
+    await client.query(`INSERT INTO trading.orders (id, user_id, trade_id, direction)
+      VALUES ('O1','${U}','IN','BUY'), ('O2','${U}','IN','SELL')`);
+    await client.query(`INSERT INTO trading.order_fill_evidence
+        (order_id, broker_connection_id, evidence_class, quantity, price)
+      VALUES ('O1','C','PROVIDER_DEAL',0.15,1.10000),
+             ('O1','C','PROVIDER_DEAL',0.15,1.10001),
+             ('O2','C','PROVIDER_DEAL',0.30,1.10100)`);
+    const full = (await client.query(mod.tradesSql(true, true), [
+      U, 'C', '2026-11-10T00:00:00Z', '2026-11-29T22:30:00Z',
+      '2026-11-30T00:00:00Z',
+    ])).rows;
+    check('FULL SQL: only the trade inside the frozen cohort and settled by '
+      + 'the cutoff is selected',
+      full.length === 1 && full[0].tradeId === 'IN',
+      JSON.stringify(full.map((r) => r.tradeId)));
+    const inRow = full[0];
+    check('FULL SQL: entry ledger quantity is the SUM IN LOTS (0.15+0.15=0.30)',
+      Number(inRow.entryEvidenceQtyLots) === 0.30
+      && Number(inRow.exitEvidenceQtyLots) === 0.30
+      && inRow.entryEvidenceFills === 2,
+      JSON.stringify({ qty: inRow.entryEvidenceQtyLots,
+                       fills: inRow.entryEvidenceFills }));
+    check('FULL SQL: 0.30-lot ledger quantity equals lot_size 0.30 -> OK '
+      + '(lots-vs-lots, no x100,000 unit mismatch)',
+      mod.evidenceStatus(inRow, 'entry') === 'OK'
+      && mod.evidenceStatus(inRow, 'exit') === 'OK');
     return failures.length ? 1 : 0;
   } finally {
     if (createdTrading) {
       try { await client.query('DROP SCHEMA trading CASCADE'); } catch { /* ignore */ }
+      try { await client.query('DROP SCHEMA broker CASCADE'); } catch { /* ignore */ }
     }
     await client.end();
   }

@@ -128,30 +128,46 @@ check('alternate-convention ambiguity disclosed, not used to pick',
   && mod.alternateConventionAlsoFits({ ...grossRow, realisedPnl: '6.0',
     commission: '-4.0', swap: '0' }, 'NET_SIGNED_COSTS') === false);
 
-// 4b. evidence status per row: complete fill QUANTITY + VWAP (re-review)
+// 4b. evidence status per row: complete fill QUANTITY IN LOTS + VWAP
+//     (re-review #2: production stores fill quantities in LOTS —
+//     order-fill-evidence.entity numeric 10,4; reconciliation assigns
+//     lotSize directly. Production-realistic 0.3 / 1.66 lots.)
 const evOk = { ...grossRow, fillPrice: '1.10000', entryEvidenceFills: '1',
-  entryEvidenceQty: '10000', entryEvidenceVwap: '1.10005' };
-check('evidence OK: complete quantity (0.1 lot = 10,000 units) within 2 pips',
+  entryEvidenceQtyLots: '0.30', entryEvidenceVwap: '1.10005',
+  lotSize: '0.30' };
+check('evidence OK: ledger quantity 0.30 lots == lot size 0.30 within 2 pips',
   mod.evidenceStatus(evOk, 'entry') === 'OK');
+check('production-realistic 1.66 lots OK (multi-fill ledger summed in lots)',
+  mod.evidenceStatus({ ...evOk, lotSize: '1.66', entryEvidenceFills: '3',
+    entryEvidenceQtyLots: '1.66' }, 'entry') === 'OK');
+check('storage-scale tolerance: |0.3000 - 0.30005| <= 0.0001 lots is OK',
+  mod.evidenceStatus({ ...evOk, entryEvidenceQtyLots: '0.30005' }, 'entry')
+  === 'OK');
+check('beyond the storage-scale tolerance is a MISMATCH',
+  mod.evidenceStatus({ ...evOk, entryEvidenceQtyLots: '0.3002' }, 'entry')
+  === 'MISMATCH');
 check('evidence MISMATCH beyond 2 pips',
   mod.evidenceStatus({ ...evOk, entryEvidenceFills: '2',
     entryEvidenceVwap: '1.10040' }, 'entry') === 'MISMATCH'
   && mod.evidenceDefect({ ...evOk, entryEvidenceFills: '2',
     entryEvidenceVwap: '1.10040' }, 'entry') === 'VWAP');
-check('partial ledger quantity (5,000 of 10,000 units) is a MISMATCH',
-  mod.evidenceStatus({ ...evOk, entryEvidenceQty: '5000' }, 'entry')
+check('partial ledger quantity (0.15 of 0.30 lots) is a MISMATCH',
+  mod.evidenceStatus({ ...evOk, entryEvidenceQtyLots: '0.15' }, 'entry')
   === 'MISMATCH'
-  && mod.evidenceDefect({ ...evOk, entryEvidenceQty: '5000' }, 'entry')
+  && mod.evidenceDefect({ ...evOk, entryEvidenceQtyLots: '0.15' }, 'entry')
   === 'QTY_SHORT');
 check('over-quantity ledger is a MISMATCH',
-  mod.evidenceDefect({ ...evOk, entryEvidenceQty: '20000' }, 'entry')
-  === 'QTY_OVER');
-check('quantity within 0.5% + 1 unit tolerance is OK (rounding)',
-  mod.evidenceStatus({ ...evOk, entryEvidenceQty: '10040' }, 'entry') === 'OK');
+  mod.evidenceDefect({ ...evOk, lotSize: '0.30',
+    entryEvidenceQtyLots: '1.66' }, 'entry') === 'QTY_OVER');
+check('the OLD unit bug is gone: lots are never multiplied by 100,000',
+  mod.evidenceStatus({ ...evOk, lotSize: '0.30',
+    entryEvidenceQtyLots: '30000' }, 'entry') === 'MISMATCH');
 check('evidence ABSENT without fills',
   mod.evidenceStatus({ ...grossRow, fillPrice: '1.10000',
-    entryEvidenceFills: null, entryEvidenceQty: null,
+    entryEvidenceFills: null, entryEvidenceQtyLots: null,
     entryEvidenceVwap: null }, 'entry') === 'ABSENT');
+check('fill quantity unit and tolerance are exported constants',
+  mod.FILL_QTY_UNIT === 'LOTS' && mod.FILL_QTY_ABS_TOL_LOTS === 0.0001);
 
 // 4c. MFE/MAE validation (re-review): both extrema, observation time on the
 //     path, realized gross inside the envelope
@@ -221,16 +237,21 @@ check('COLUMNS carry actual execution economics + verified semantics',
    'netPnlUsd', 'priceImpliedGrossPnlUsd', 'realisedPnlSemantics',
    'grossReconciliation', 'pnlComposition', 'accountCurrency',
    'maxFavorablePnl', 'maxAdversePnl', 'mfeMaeSource',
-   'entryEvidenceVwap', 'entryEvidenceQty', 'entryEvidenceStatus',
-   'exitEvidenceQty', 'exitEvidenceStatus',
+   'entryEvidenceVwap', 'entryEvidenceQtyLots', 'entryEvidenceStatus',
+   'exitEvidenceQtyLots', 'exitEvidenceStatus',
    'signalSource', 'externalProviderCode', 'executionAuthorityPath',
    'preEntryDecisionRoute'].every((c) => mod.COLUMNS.includes(c)));
 check('the mislabelled impliedNetPnl column is gone',
   !mod.COLUMNS.includes('impliedNetPnl'));
+check('fill-quantity columns name their unit (LOTS), no bare Qty column',
+  mod.COLUMNS.includes('entryEvidenceQtyLots')
+  && mod.COLUMNS.includes('exitEvidenceQtyLots')
+  && !mod.COLUMNS.includes('entryEvidenceQty')
+  && !mod.COLUMNS.includes('exitEvidenceQty'));
 check('explicit per-row paired-cohort columns exported (re-review)',
   mod.COLUMNS.includes('pairedCohortEligible')
   && mod.COLUMNS.includes('cohortExclusionReason'));
-check('schema version is 4', mod.SCHEMA_VERSION === 4);
+check('schema version is 5', mod.SCHEMA_VERSION === 5);
 
 // 7. SQL scope: Pepperstone DEMO, read-only intent, champion identity
 const sqlBoth = mod.tradesSql(true, true);
@@ -244,10 +265,15 @@ check('trades SQL carries fill-ledger + decision joins when available',
   sqlBoth.includes('trading.order_fill_evidence')
   && sqlBoth.includes("evidence_class = 'PROVIDER_DEAL'")
   && sqlBoth.includes('trading.m1_tactical_decisions'));
-check('fill-ledger lateral exports the complete fill quantity (re-review)',
+check('fill-ledger lateral exports the complete fill quantity in LOTS '
+  + '(production unit, re-review #2)',
   sqlBoth.includes('SUM(e.quantity) AS qty')
-  && sqlBoth.includes('AS "entryEvidenceQty"')
-  && sqlBoth.includes('AS "exitEvidenceQty"'));
+  && sqlBoth.includes('AS "entryEvidenceQtyLots"')
+  && sqlBoth.includes('AS "exitEvidenceQtyLots"'));
+check('frozen cohort bounds enforced in SQL ($3 start, $4 end, $5 cutoff)',
+  sqlBoth.includes('t.opened_at >= $3::timestamptz')
+  && sqlBoth.includes('t.opened_at <= $4::timestamptz')
+  && sqlBoth.includes('t.closed_at <= $5::timestamptz'));
 // Review finding 3 + re-review item 3: decision linkage — exact intent link
 // first with instrument + direction on BOTH branches, contextual only for
 // decisions with no intent of their own, CASE priority ordering (PostgreSQL
@@ -299,8 +325,8 @@ function baseRow(over) {
     pathObservationCount: 61, pathLastObservedAt: '2026-11-17T03:07:00Z',
     closeReason: 'TAKE_PROFIT', stopLoss: '1.04900', takeProfit: '1.05100',
     trailingStopPips: null, entryEvidenceFills: '1',
-    entryEvidenceQty: '10000', entryEvidenceVwap: '1.05000',
-    exitEvidenceFills: '1', exitEvidenceQty: '10000',
+    entryEvidenceQtyLots: '0.10', entryEvidenceVwap: '1.05000',
+    exitEvidenceFills: '1', exitEvidenceQtyLots: '0.10',
     exitEvidenceVwap: '1.05100', signalSource: 'EXTERNAL_PROVIDER',
     externalProviderCode: mod.ACTIVE_ENGINE,
     executionAuthorityPath: 'PRIMARY_PLAN_B', strategyRoute: 'TREND_CONTINUATION',
@@ -328,8 +354,8 @@ check('clean row enters the paired cohort; aggregate = verified economics',
   && stats.aggregate.rows === 1);
 
 const statsNoEv = mod.validateRows([baseRow({
-  entryEvidenceFills: null, entryEvidenceQty: null, entryEvidenceVwap: null,
-  exitEvidenceFills: null, exitEvidenceQty: null, exitEvidenceVwap: null,
+  entryEvidenceFills: null, entryEvidenceQtyLots: null, entryEvidenceVwap: null,
+  exitEvidenceFills: null, exitEvidenceQtyLots: null, exitEvidenceVwap: null,
 })]);
 check('absent ledger evidence counted, not fatal',
   statsNoEv.evidenceStatus.entry_absent === 1
@@ -338,8 +364,8 @@ check('absent evidence stays eligible by default but is counted',
   statsNoEv.cohort.eligible === 1
   && statsNoEv.cohort.evidenceAbsentEligible === 1);
 const statsReqEv = mod.validateRows([baseRow({
-  entryEvidenceFills: null, entryEvidenceQty: null, entryEvidenceVwap: null,
-  exitEvidenceFills: null, exitEvidenceQty: null, exitEvidenceVwap: null,
+  entryEvidenceFills: null, entryEvidenceQtyLots: null, entryEvidenceVwap: null,
+  exitEvidenceFills: null, exitEvidenceQtyLots: null, exitEvidenceVwap: null,
 })], { requireFillEvidence: true });
 check('--require-fill-evidence excludes absent evidence by name',
   statsReqEv.cohort.eligible === 0
@@ -367,9 +393,12 @@ check('MFE/MAE observation off the trade path is flagged unsupported',
 
 // 8d. explicit paired-cohort exclusions (re-review)
 const statsShort = mod.validateRows([baseRow({
-  entryEvidenceQty: '5000',           // partial ledger vs 10,000 units
+  lotSize: '0.30',                    // production-realistic lot size
+  realisedPnl: '29.4',                // gross for 0.30 lots (10 pips x $3/pip)
+  entryEvidenceQtyLots: '0.15',       // partial ledger: 0.15 of 0.30 lots
+  exitEvidenceQtyLots: '0.30',
 })]);
-check('partial fill-ledger quantity -> evidence MISMATCH + cohort exclusion',
+check('partial fill-ledger quantity (0.15 of 0.30 lots) -> MISMATCH + exclusion',
   statsShort.evidenceStatus.entry_mismatch === 1
   && statsShort.evidenceDefects['entry:QTY_SHORT'] === 1
   && statsShort.cohort.excluded === 1
@@ -402,15 +431,23 @@ check('aggregate covers eligible rows only (same denominator reported)',
   && statsMixed.cohort.excluded === 1
   && statsMixed.aggregate.rows === 1);
 
-// 8e. aggregate reconciliation against the authoritative broker report
-const agg = { rows: 2, gross: 20.0, commission: -0.7, swap: 0, net: 19.3 };
-check('aggregate reconciliation passes within tolerance',
+// 8e. independent broker-report reconciliation on the IDENTICAL selected
+//     trade set (re-review #2): recorded sums of all selected rows, the
+//     matching rule disclosed, application DB sums never the report.
+const agg = { rows: 2, rowsWithCompleteCosts: 2, rowsWithIncompleteCosts: 0,
+              rowsWithRealised: 2, recordedGross: 20.0, commission: -0.7,
+              swap: 0, recordedNet: 19.3 };
+check('selection reconciliation passes within tolerance and discloses the '
+  + 'matching rule (identical trade set, DB sums never the report)',
   (() => {
     const r = mod.reconcileAggregate(agg, { netUsd: 19.3, grossUsd: 20.0 });
     return r.net.pass === true && r.gross.pass === true
-      && r.net.diff === 0;
+      && r.net.diff === 0
+      && r.matching.includes('IDENTICAL selected trade set')
+      && r.matching.includes('never the report')
+      && r.netBasis.includes('2/2');
   })());
-check('aggregate reconciliation tolerates $1 + 0.5% rounding',
+check('selection reconciliation tolerates $1 + 0.5% rounding',
   mod.reconcileAggregate(agg, { netUsd: 19.35 }).net.pass === true);
 check('no broker report -> no reconciliation block',
   mod.reconcileAggregate(agg, {}) === null
@@ -425,6 +462,57 @@ check('no broker report -> no reconciliation block',
     r.stdout.includes('NO_ABORT') === false
     && (r.stderr || '').includes('BROKER_RECONCILIATION_FAILED'));
 }
+
+// 8g. selection-level recorded aggregate (the set the broker report covers)
+const statsSel = mod.validateRows([
+  ...Array.from({ length: 19 }, (_, i) => baseRow({ tradeId: `g${i}` })),
+  baseRow({ tradeId: 't2', commission: null, swap: null }),   // costs missing
+  baseRow({ tradeId: 't3', realisedPnl: '3.0' }),             // unverified
+]);
+check('selected-rows aggregate carries recorded sums + completeness counts',
+  statsSel.aggregateSelected.rows === 21
+  && statsSel.aggregateSelected.rowsWithCompleteCosts === 20
+  && statsSel.aggregateSelected.rowsWithIncompleteCosts === 1
+  && statsSel.aggregateSelected.rowsWithRealised === 21
+  && Math.abs(statsSel.aggregateSelected.recordedGross
+              - (20 * 9.4 + 3.0)) < 1e-9
+  && Math.abs(statsSel.aggregateSelected.recordedNet
+              - (19 * 9.05 + (3.0 - 0.35))) < 1e-9);
+check('paired-cohort aggregate stays separate from the selected aggregate',
+  statsSel.aggregate.rows === 19
+  && Math.abs(statsSel.aggregate.net - 19 * 9.05) < 1e-9);
+
+// 8h. frozen cohort bounds re-checked per row (fail-closed JS guard)
+const COHORT = { startMs: Date.parse('2026-11-10T00:00:00Z'),
+                 endMs: Date.parse('2026-11-29T22:30:00Z'),
+                 cutoffMs: Date.parse('2026-11-30T00:00:00Z') };
+check('a row inside the frozen cohort and settled by the cutoff passes',
+  mod.validateRows([baseRow({})], { cohort: COHORT }).rows === 1);
+function abortCaseCohort(name, rows) {
+  const script = `const m=require(${JSON.stringify(path.resolve(__dirname, 'v1_signal_history_export.cjs'))});`
+    + `try{m.validateRows(${JSON.stringify(rows)},${JSON.stringify({ cohort: COHORT })})}catch(e){}`
+    + `;console.log('NO_ABORT')`;
+  const r = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8' });
+  check(name, r.stdout.includes('NO_ABORT') === false
+    && (r.stderr || '').includes('EXPORT_ABORTED'));
+}
+abortCaseCohort('entry before the frozen cohort start aborts',
+  [baseRow({ openedAt: '2026-11-09T10:00:00Z',
+             closedAt: '2026-11-09T11:00:00Z' })]);
+abortCaseCohort('entry after the frozen cohort end aborts',
+  [baseRow({ openedAt: '2026-11-29T23:00:00Z',
+             closedAt: '2026-11-29T23:30:00Z' })]);
+abortCaseCohort('trade closed after the settlement cutoff aborts',
+  [baseRow({ openedAt: '2026-11-28T10:00:00Z',
+             closedAt: '2026-12-01T09:00:00Z' })]);
+check('a row inside the window and settled in time survives the cohort guard',
+  (() => {
+    const r = spawnSync(process.execPath, ['-e',
+      `const m=require(${JSON.stringify(path.resolve(__dirname, 'v1_signal_history_export.cjs'))});`
+      + `m.validateRows(${JSON.stringify([baseRow({})])},${JSON.stringify({ cohort: COHORT })});`
+      + `console.log('PASS_THROUGH')`], { encoding: 'utf8' });
+    return r.stdout.includes('PASS_THROUGH') === true;
+  })());
 
 // abort paths run in a subprocess (validateRows exits the process)
 function abortCase(name, rows) {
@@ -728,6 +816,51 @@ check('declared convention is the only one without provenance',
   Object.entries(mod.PNL_CONVENTIONS)
     .filter(([, v]) => !v.requiresProvenance).map(([k]) => k)
     .join() === 'GROSS_SEPARATE_SIGNED_COSTS');
+
+// 12d. frozen cohort bounds: REQUIRED, parsed, validated (re-review #2)
+check('cohort flags parse (ISO and epoch forms)',
+  mod.parseArgs(['u', 'c', '--cohort-start', '2026-11-10T00:00:00Z',
+    '--cohort-end', '1795991400']).cohortEnd === '1795991400'
+  && mod.parseArgs(['u', 'c', '--cohort-start=2026-11-10T00:00:00Z',
+    '--cohort-end=2026-11-29T22:30:00Z', '--settlement-cutoff',
+    '2026-11-30T00:00:00Z']).settlementCutoff === '2026-11-30T00:00:00Z');
+const frozenCohort = mod.resolveCohort({
+  cohortStart: '2026-11-10T00:00:00Z', cohortEnd: '2026-11-29T22:30:00Z',
+  settlementCutoff: '2026-11-30T00:00:00Z',
+});
+check('resolveCohort derives the frozen window (start < end <= cutoff)',
+  frozenCohort.startMs === Date.parse('2026-11-10T00:00:00Z')
+  && frozenCohort.endMs === Date.parse('2026-11-29T22:30:00Z')
+  && frozenCohort.cutoffMs === Date.parse('2026-11-30T00:00:00Z')
+  && frozenCohort.startIso === '2026-11-10T00:00:00.000Z');
+check('settlement cutoff defaults to now when omitted',
+  (() => {
+    const before = Date.now();
+    const c = mod.resolveCohort({ cohortStart: '2026-11-10T00:00:00Z',
+      cohortEnd: '2026-11-10T01:00:00Z' });
+    return c.cutoffMs >= before - 1000 && c.cutoffMs <= Date.now() + 1000;
+  })());
+check('missing cohort bounds are rejected (bounds are REQUIRED)',
+  mod.resolveCohort({ cohortStart: '', cohortEnd: '' }).error
+  === 'MISSING_COHORT_BOUND:--cohort-start'
+  && mod.resolveCohort({ cohortStart: '2026-11-10T00:00:00Z',
+    cohortEnd: '' }).error === 'MISSING_COHORT_BOUND:--cohort-end');
+check('end must be after start',
+  mod.resolveCohort({ cohortStart: '2026-11-29T22:30:00Z',
+    cohortEnd: '2026-11-10T00:00:00Z' }).error
+  === 'COHORT_END_NOT_AFTER_START');
+check('settlement cutoff before the cohort end is rejected',
+  mod.resolveCohort({ cohortStart: '2026-11-10T00:00:00Z',
+    cohortEnd: '2026-11-29T22:30:00Z',
+    settlementCutoff: '2026-11-28T00:00:00Z' }).error
+  === 'SETTLEMENT_CUTOFF_BEFORE_COHORT_END');
+check('malformed timestamps are rejected',
+  mod.resolveCohort({ cohortStart: 'not-a-date',
+    cohortEnd: '2026-11-29T22:30:00Z' }).error
+  === 'INVALID_TIMESTAMP:--cohort-start:not-a-date');
+check('epoch-seconds bounds parse (the cohort-freeze.json form)',
+  mod.resolveCohort({ cohortStart: '1794268800', cohortEnd: '1795991400',
+    settlementCutoff: '1796016000' }).endMs === 1795991400000);
 
 // 13. repeatable-read read-only transaction snapshot
 check('session setup forces REPEATABLE READ READ ONLY',

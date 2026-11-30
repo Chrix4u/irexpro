@@ -52,10 +52,12 @@ def aborts(fn, code=None):
 _WN = [0]
 
 
-def write_export(tmp, rows, sha=None, columns=None, schema=4,
+def write_export(tmp, rows, sha=None, columns=None, schema=5,
                  broker="pepperstone-ctrader", account="DEMO",
                  convention=None, manifest_rows=None, sidecar=True,
-                 complete=True, manifest_extra=None, tamper=None):
+                 complete=True, manifest_extra=None, tamper=None,
+                 cohort_bounds=("2026-11-10T00:00:00Z", "2026-11-29T22:30:00Z"),
+                 with_cohort=True):
     """Write a FULL v4 artifact set: csv + manifest + .sha256 + .complete.json
     in its own directory. tamper: 'csv' | 'manifest' | 'sidecar' | 'complete'
     corrupts AFTER hashing (so hashes disagree with the bytes)."""
@@ -84,6 +86,11 @@ def write_export(tmp, rows, sha=None, columns=None, schema=4,
             "excluded": sum(1 for r in rows
                             if r.get("pairedCohortEligible") != "true"),
         },
+        **({"frozenCohort": {
+            "entryStartUtc": cohort_bounds[0],
+            "entryEndUtc": cohort_bounds[1],
+            "settlementCutoffUtc": "2026-11-30T00:00:00Z",
+        }} if with_cohort else {}),
         "firstOpenedAt": rows[0]["openedAt"] if rows else None,
         "lastOpenedAt": rows[-1]["openedAt"] if rows else None,
     }
@@ -136,7 +143,8 @@ def row(i, pair="EURUSD", direction="BUY", opened="1770000000",
               "pnlComposition": "MATCH",
               "pairedCohortEligible": eligible,
               "cohortExclusionReason": reason,
-              "entryEvidenceStatus": entry_ev, "exitEvidenceStatus": exit_ev})
+              "entryEvidenceStatus": entry_ev, "exitEvidenceStatus": exit_ev,
+              "entryEvidenceQtyLots": lots, "exitEvidenceQtyLots": lots})
     return r
 
 
@@ -172,12 +180,31 @@ check("artifact hashes recorded in meta",
 
 # 1b. scope / schema / convention fail-closed guards
 _, man_v3, _, _ = write_export(tmp, [row(1)], schema=3)
-check("v3 schema aborts (v4 required)", aborts(lambda: tm2.load_export(csv_p, man_v3)))
+check("v3 schema aborts (v5 required)", aborts(lambda: tm2.load_export(csv_p, man_v3)))
 _, man_paper, _, _ = write_export(tmp, [row(1)], broker="paper-broker")
 check("non-DEMO scope aborts", aborts(lambda: tm2.load_export(csv_p, man_paper)))
 csv_eur, man_eur, side_eur, comp_eur = write_export(tmp, [row(1, currency="EUR")])
 check("non-USD account currency aborts",
       aborts(lambda: tm2.load_export(csv_eur, man_eur, side_eur, comp_eur)))
+# frozen cohort bounds are part of every v5 manifest
+csv_nc, man_nc, side_nc, comp_nc = write_export(tmp, [row(1)], with_cohort=False)
+check("manifest without frozen cohort bounds aborts (v5 enforces the window)",
+      aborts(lambda: tm2.load_export(csv_nc, man_nc, side_nc, comp_nc)))
+csv_cb, man_cb, side_cb, comp_cb = write_export(
+    tmp, [row(1)], cohort_bounds=("2026-11-10T00:00:00Z", "2026-11-20T00:00:00Z"))
+check("export bounds disagreeing with the replay freeze abort",
+      aborts(lambda: tm2.verify_cohort_binding(
+          {"frozenCohort": {"entryStartUtc": "2026-11-10T00:00:00Z",
+                            "entryEndUtc": "2026-11-20T00:00:00Z"}},
+          {"start": 1794268800, "end": 1795991400})))
+check("export bounds matching the replay freeze pass",
+      tm2.verify_cohort_binding(
+          {"frozenCohort": {"entryStartUtc": "2026-11-10T00:00:00Z",
+                            "entryEndUtc": "2026-11-29T22:30:00Z"}},
+          {"start": 1794268800, "end": 1795991400}) is None)
+check("manifest without a frozenCohort block fails the binding check",
+      aborts(lambda: tm2.verify_cohort_binding(
+          {}, {"start": 1794268800, "end": 1795991400})))
 # alternate convention requires explicit acceptance AND manifest provenance
 csv_net, man_net, side_net, comp_net = write_export(
     tmp, [row(1)], convention="NET_SIGNED_COSTS",
