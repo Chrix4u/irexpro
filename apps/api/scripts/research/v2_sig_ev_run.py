@@ -65,6 +65,13 @@ MAX_GAP_S = 300          # no data hole > 5 min inside a window
 EV3_WINDOW_S = 240 * 60  # post-release grid-window for EV3
 PAIRS = core.SIG_PAIRS
 
+# Separate correction run: never overwrite the original result or cache.
+# Corrected ledger remains blocked while pendingVerification is nonempty.
+if os.environ.get("IREXPRO_EV_CORRECTED") == "1":
+    EVENTS = f"{RUNS}/ev-events-corrected-candidate-20261130.json"
+    CACHE = "/home/z/my-project/data/ev-cache-corrected-20261130"
+    OUT = f"{RUNS}/sig-ev-corrected-20261130.json"
+
 
 def utc_epoch(iso: str) -> int:
     return int(pd.Timestamp(iso).timestamp())
@@ -177,9 +184,17 @@ def phase_events():
                          "any evaluation (pre-registration discipline)")
     m1_frames: dict = {}
     rows, excluded = [], Counter()
-    for e in ev["events"]:
+    total_events = len(ev["events"])
+    unique_timestamps = len({e["utc"] for e in ev["events"]})
+    usable_ids = set()
+    candidate_events = 0
+    for idx, e in enumerate(ev["events"]):
         T = utc_epoch(e["utc"])
         w = window_of(T)
+        if w == "outside":
+            excluded["outside_window"] += 1
+            continue
+        candidate_events += 1
         per_pair, ok = [], True
         for pair in PAIRS:
             row, reason = event_pair_row(m1_frames, pair, T)
@@ -191,12 +206,21 @@ def phase_events():
         if not ok:
             excluded[f"{w}:event_dropped"] += 1
             continue
+        usable_ids.add(idx)
         for row in per_pair:
             rows.append({"family": e["family"], "event_utc": e["utc"],
-                         "window": w, **row})
+                         "event_id": idx, "window": w, **row})
     cov = Counter((r["window"], r["family"]) for r in rows)
     json.dump({"rows": rows, "excluded": dict(excluded),
                "events_usable": len({r["event_utc"] for r in rows}),
+               "event_counts": {"ledgerEvents": total_events,
+                                "ledgerUniqueTimestamps": unique_timestamps,
+                                "inWindowEvents": candidate_events,
+                                "outsideWindowEvents": excluded["outside_window"],
+                                "usableEventRows": len(usable_ids),
+                                "excludedEventRows": candidate_events - len(usable_ids),
+                                "usableUniqueTimestamps": len({r["event_utc"] for r in rows})},
+               "eventListSha256": sha256_file(EVENTS),
                "pair_rows": len(rows)},
               open(out_p, "w"))
     print(f"usable events: {len({r['event_utc'] for r in rows})} "
@@ -310,6 +334,7 @@ def phase_ev3():
         in_event_window=np.array([r["in_event_window"] for r in out_rows]),
         pred_mag=np.array([r["pred_mag"] for r in out_rows]),
         abs_ret=np.array([r["abs_ret"] for r in out_rows]))
+    (Path(CACHE) / "ev3-ledger-sha256.txt").write_text(sha256_file(EVENTS) + "\\n")
     print(f"[ev3] {len(out_rows)} grid rows saved")
 
 
@@ -361,7 +386,19 @@ def ev3_boot(rows_event, rows_base, n_boot=9999, seed=core.SIG_SEED):
 
 
 def phase_eval():
+    if os.environ.get("IREXPRO_EV_CORRECTED") == "1":
+        ev = json.load(open(EVENTS))
+        if ev.get("pendingVerification"):
+            raise SystemExit("EVENT_LIST_PENDING_VERIFICATION")
     data = json.load(open(f"{CACHE}/event-rows.json"))
+    if os.environ.get("IREXPRO_EV_CORRECTED") == "1":
+        if data.get("eventListSha256") != sha256_file(EVENTS):
+            raise SystemExit("EVENT_CACHE_LEDGER_MISMATCH")
+        marker = Path(CACHE) / "ev3-ledger-sha256.txt"
+        if not marker.exists() or marker.read_text().strip() != sha256_file(EVENTS):
+            raise SystemExit("EV3_CACHE_LEDGER_MISMATCH")
+        if Path(OUT).exists():
+            raise SystemExit("CORRECTED_RESULT_ALREADY_EXISTS")
     rows = data["rows"]
     res = {
         "scenario": "SIG_EV_ECONOMIC_EVENT_INTELLIGENCE",
@@ -377,6 +414,7 @@ def phase_eval():
         "seed": core.SIG_SEED,
         "excludedEvents": data["excluded"],
         "usableEvents": data["events_usable"],
+        "eventCounts": data.get("event_counts"),
         "hypotheses": {},
     }
 
@@ -522,7 +560,7 @@ def phase_eval():
         capture_output=True, text=True).stdout.strip()
     res["code_commit"] = commit
     res["generatedAt"] = datetime.now(timezone.utc).isoformat()
-    with open(OUT, "w") as f:
+    with open(OUT, "x" if os.environ.get("IREXPRO_EV_CORRECTED") == "1" else "w") as f:
         json.dump(res, f, indent=1, default=str)
     print("saved:", OUT)
     for k, v in verdicts.items():
