@@ -136,7 +136,8 @@ tr = tm.simulate_trade(m1d, 1, 11, False, ATR, p0, cost_fn, 60)
 check("P0 short falling exits TP", tr["reason"] == "tp")
 check("P0 short TP gross ~ +1 ATR", abs(tr["gross_atr"] - 1.0) < 1e-9)
 
-# 8. portfolio accounting: one win one loss at 1% risk -> equity 1.0*1.01*0.99
+# 8. portfolio accounting: one win one loss at 1% risk; sequential
+#    (non-overlapping) sizing still compounds through entry equity
 trades = [
     {"pair": "X", "entry_time": 0, "exit_time": 10,
      "net_atr": 1.0, "stop_atr": 1.0},
@@ -145,32 +146,55 @@ trades = [
 ]
 port = tm.portfolio(trades)
 check("portfolio equity ~1.0", abs(port["final_equity"] - 1.0 * 1.01 * 0.99)
-      < 1e-12)
-check("portfolio profit factor 1.0", abs(port["profit_factor"] - 1.0)
-      < 1e-12)
+      < 1e-9)
+check("portfolio profit factor reflects monetary sizing",
+      abs(port["profit_factor"] - 0.01 / 0.0101) < 1e-9)
 check("portfolio reports event-time basis + exposure fields",
       port["max_concurrent_positions"] == 1
-      and abs(port["max_locked_risk_fraction"] - 0.01) < 1e-12
+      and abs(port["max_risk_exposure_ratio"] - 0.01) < 1e-12
       and port["insolvency"] is False)
+
+# 8a. review finding 1 (2026-11-30): OVERLAPPING trades lock monetary
+#     P&L at entry and settle BY ADDITION — two trades entered at
+#     equity 100 each earning +10% yield 120, NOT the compounded 121
+overlap = [
+    {"pair": "A", "entry_time": 0, "exit_time": 100,
+     "net_atr": 1.0, "stop_atr": 1.0},
+    {"pair": "B", "entry_time": 10, "exit_time": 110,
+     "net_atr": 1.0, "stop_atr": 1.0},
+]
+port_ov = tm.portfolio(overlap, risk_frac=0.10, start_equity=100.0)
+check("overlapping +10% trades settle additively to 120 (not 121)",
+      abs(port_ov["final_equity"] - 120.0) < 1e-9
+      and abs(port_ov["final_equity"] - 121.0) > 0.9)
+check("both overlapping trades locked against the same entry equity",
+      port_ov["settlement_events"][0][1] == 110.0
+      and port_ov["settlement_events"][1][1] == 120.0)
+check("risk exposure is monetary vs current equity (sums the overlap)",
+      abs(port_ov["max_risk_exposure_ratio"] - 0.20) < 1e-9)
 
 # 8b. NO FUTURE-EQUITY LEAKAGE (review finding 2): the settlement
 # curve must book P&L in EXIT order at the moment it realizes — B's
 # settlement (t=60) reflects ONLY B; A's win is still unrealized then.
+# Under additive settlement both trades locked at the same entry
+# equity 1.0, so the final equity is exactly 1.0 (review finding 1).
 seq_trades = [
     {"pair": "A", "entry_time": 0, "exit_time": 100,
-     "net_atr": 1.0, "stop_atr": 1.0},    # +1% when it settles at t=100
+     "net_atr": 1.0, "stop_atr": 1.0},    # +1% of entry equity (t=100)
     {"pair": "B", "entry_time": 50, "exit_time": 60,
-     "net_atr": -1.0, "stop_atr": 1.0},   # -1% when it settles at t=60
+     "net_atr": -1.0, "stop_atr": 1.0},   # -1% of entry equity (t=60)
 ]
 port_seq = tm.portfolio(seq_trades)
 check("settlement curve is exit-ordered, realized-only",
-      port_seq["settlement_events"] == [[60, 0.99], [100, 0.9999]])
+      port_seq["settlement_events"] == [[60, 0.99], [100, 1.0]])
 check("no future realized-equity leakage at B's entry",
       port_seq["settlement_events"][0][1] == 0.99)
 check("cross-pair overlap tracked as concurrent exposure",
       port_seq["max_concurrent_positions"] == 2)
-check("final equity is the commutative product",
-      abs(port_seq["final_equity"] - 0.99 * 1.01) < 1e-12)
+check("final equity is additive over the overlap (exactly 1.0)",
+      abs(port_seq["final_equity"] - 1.0) < 1e-9)
+check("overlap risk exposure is the monetary sum (2% of equity)",
+      abs(port_seq["max_risk_exposure_ratio"] - 0.02) < 1e-9)
 
 # 8c. insolvency masking: under entry-ordered compounding a big OPEN
 # winner would mask a real realized ruin; event-time accounting books

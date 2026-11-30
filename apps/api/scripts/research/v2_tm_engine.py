@@ -180,24 +180,29 @@ def simulate_trade(m1, i0, i1, direction_long, atr, params, cost_fn,
 
 
 def portfolio(trades, risk_frac=0.01, start_equity=1.0):
-    """Event-time portfolio accounting (review finding 2, fixed
-    2026-11-30).
+    """Event-time portfolio accounting (review findings 1+2, 2026-11-30).
 
-    Chronological open/close event ordering replaces the old
-    entry-ordered compounding, which booked each trade's eventual P&L
-    into equity at its ENTRY — using future realized equity for sizing
-    and mis-modeling overlapping cross-pair exposure.
+    Monetary P&L and risk are LOCKED AT ENTRY against the settled
+    equity at that moment and settled BY ADDITION:
 
-    Rules (identical for every policy):
+      pnl_usd  = (net_atr / stop_atr) * risk_frac * equity_at_entry
+      risk_usd = risk_frac * equity_at_entry
+
+    Two overlapping trades entered at equity 100 that each earn +10%
+    of entry equity settle to 100 + 10 + 10 = 120 — NOT the compounded
+    121 (multiplicative settlement double-counts compounding across
+    concurrent positions whose outcomes were never available at entry).
+
+    Aggregate risk exposure is MONETARY relative to CURRENT settled
+    equity (locked_risk_usd / eq), never a sum of fixed fractions.
+
+    Other rules (identical for every policy):
       - trades are processed in ENTRY order; before sizing a new entry,
         every open trade whose EXIT precedes the new entry is settled
         first (exit-order settlement, so realized P&L is only available
         after it actually realizes);
-      - position size is locked at ENTRY from SETTLED equity only
-        (pnl = net_atr / stop_atr * risk_frac of equity-at-entry);
+      - position size is locked at ENTRY from SETTLED equity only;
       - one concurrent position per pair (busy rule, unchanged);
-      - aggregate exposure tracked: max concurrent open positions and
-        max aggregate locked risk (fractions of equity at entry);
       - explicit insolvency: settled equity <= 0 halts the portfolio
         (remaining trades unbooked, counted);
       - a trade dict may carry take=False (P5 veto) — counted as an
@@ -206,11 +211,13 @@ def portfolio(trades, risk_frac=0.01, start_equity=1.0):
     Drawdown is computed on the settled-equity curve (realized-only
     basis, disclosed as such).
     """
+    import heapq
+
     eq = start_equity
     peak = eq
     max_dd = 0.0
     busy_until = {}
-    open_trades = []          # heap of (exit_time, seq, trade, pnl_frac)
+    open_trades = []   # heap of (exit_time, seq, trade, pnl_usd, risk_usd)
     seq = 0
     wins, losses = [], []
     abstentions = 0
@@ -218,20 +225,23 @@ def portfolio(trades, risk_frac=0.01, start_equity=1.0):
     insolvency = False
     unbooked = 0
     max_concurrent = 0
-    max_locked_risk = 0.0
-    locked_risk = 0.0
-    events = []               # [exit_time, settled_equity] pairs
-    import heapq
+    locked_risk_usd = 0.0
+    max_risk_exposure_ratio = 0.0
+    events = []        # [exit_time, settled_equity] pairs
 
     def settle(through_time):
         """Book every open trade whose exit_time <= through_time."""
-        nonlocal eq, peak, max_dd, locked_risk, insolvency, unbooked
+        nonlocal eq, peak, max_dd, locked_risk_usd, insolvency
+        nonlocal max_risk_exposure_ratio
         while open_trades and open_trades[0][0] <= through_time:
-            exit_t, _, _, pnl_frac, risk_amt = heapq.heappop(open_trades)
-            locked_risk -= risk_amt
-            eq *= (1.0 + pnl_frac)
+            exit_t, _, _, pnl_usd, risk_usd = heapq.heappop(open_trades)
+            locked_risk_usd -= risk_usd
+            eq += pnl_usd                    # additive settlement
             peak = max(peak, eq)
             max_dd = max(max_dd, (peak - eq) / peak) if peak > 0 else max_dd
+            if eq > 0:
+                max_risk_exposure_ratio = max(max_risk_exposure_ratio,
+                                              locked_risk_usd / eq)
             events.append([int(exit_t), round(eq, 12)])
             if eq <= 0:
                 insolvency = True
@@ -251,17 +261,21 @@ def portfolio(trades, risk_frac=0.01, start_equity=1.0):
             insolvency = True
             unbooked += 1
             continue
-        pnl_frac = tr["net_atr"] / tr["stop_atr"] * risk_frac
-        risk_amt = risk_frac          # locked fraction of equity-at-entry
+        # Lock monetary P&L and risk at entry (review finding 1).
+        entry_eq = eq
+        pnl_usd = tr["net_atr"] / tr["stop_atr"] * risk_frac * entry_eq
+        risk_usd = risk_frac * entry_eq
         heapq.heappush(open_trades,
-                       (tr["exit_time"], seq, tr, pnl_frac, risk_amt))
+                       (tr["exit_time"], seq, tr, pnl_usd, risk_usd))
         seq += 1
-        locked_risk += risk_amt
+        locked_risk_usd += risk_usd
         max_concurrent = max(max_concurrent, len(open_trades))
-        max_locked_risk = max(max_locked_risk, locked_risk)
+        if eq > 0:
+            max_risk_exposure_ratio = max(max_risk_exposure_ratio,
+                                          locked_risk_usd / eq)
         busy_until[p] = tr["exit_time"]
         taken += 1
-        (wins if pnl_frac > 0 else losses).append(abs(pnl_frac))
+        (wins if pnl_usd > 0 else losses).append(abs(pnl_usd))
 
     settle(float("inf"))             # settle everything still open
     pf = (sum(wins) / sum(losses)) if losses and sum(losses) > 0 else \
@@ -271,9 +285,11 @@ def portfolio(trades, risk_frac=0.01, start_equity=1.0):
             "abstentions": abstentions, "insolvency": insolvency,
             "unbooked_after_insolvency": unbooked,
             "max_concurrent_positions": max_concurrent,
-            "max_locked_risk_fraction": max_locked_risk,
+            "max_risk_exposure_ratio": max_risk_exposure_ratio,
+            "locked_risk_basis": "monetary vs current settled equity",
             "settlement_events": events,
-            "equity_basis": "event-time settled (realized-only drawdown)"}
+            "equity_basis": "entry-locked monetary P&L, additive "
+                            "settlement (realized-only drawdown)"}
 
 
 def block_boot_mean(x, n_boot=9999, seed=core.SIG_SEED):
