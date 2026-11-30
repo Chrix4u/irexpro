@@ -1634,13 +1634,15 @@ export class RiskService {
         });
         if (dollarCap !== null) {
           const minimumLot = geometry.instrumentSpec?.minLot;
-          dollarCapAllowed = !!minimumLot && evaluatePepperstoneLiveMicroRisk({
-            equityUsd: equity.toString(),
-            lots: quantity.toString(),
-            brokerMinimumLots: minimumLot,
-            grossRiskAtStopUsd: riskAtStop.toString(),
-            fixedRiskCapUsd: dollarCap,
-          }).allowed;
+          dollarCapAllowed =
+            !!minimumLot &&
+            evaluatePepperstoneLiveMicroRisk({
+              equityUsd: equity.toString(),
+              lots: quantity.toString(),
+              brokerMinimumLots: minimumLot,
+              grossRiskAtStopUsd: riskAtStop.toString(),
+              fixedRiskCapUsd: dollarCap,
+            }).allowed;
           appliedRules.push(dollarCapAllowed ? 'LIVE_DOLLAR_RISK:OK' : 'LIVE_DOLLAR_RISK:REJECTED');
         }
       } catch {
