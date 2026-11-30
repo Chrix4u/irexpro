@@ -9,7 +9,7 @@
   ],
   "note": "Historical original preserved. Corrected candidate ledger, not certified for evaluation. Archive URLs for pending rows are proposed lookup targets, not proof. All original event identities retained; future/outside-window events must be counted separately, not evaluated.",
   "pendingVerification": {
-    "releaseHeaders": 222,
+    "releaseHeaders": 221,
     "futureOutsideWindow": 1,
     "coverageCensus": "PENDING"
   },
@@ -522,7 +522,7 @@
       "originalIndex": 50,
       "originalUtc": "2022-11-02T18:00:00Z",
       "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20221102a.htm",
-      "verification": "PENDING_INDEPENDENT_RELEASE_HEADER"
+      "verification": "VERIFIED_RELEASE_HEADER"
     },
     {
       "family": "EMPLOYMENT_SITUATION",
@@ -2267,5 +2267,26 @@
     }
   ],
   "supersedes": "runs/v2-sig-campaign-20261129/ev-events-20261130.json",
-  "originalBlobSha": "4b184e0adeb6e900413daf0c9863690d495a28e3"
+  "originalBlobSha": "4b184e0adeb6e900413daf0c9863690d495a28e3",
+  "coverageFindings": {
+    "status": "INCOMPLETE_CALENDAR_CENSUS",
+    "confirmedMissingWithinFreshWindow": [
+      {
+        "family": "EMPLOYMENT_SITUATION",
+        "utc": "2026-11-06T13:30:00Z",
+        "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_11062026.htm"
+      },
+      {
+        "family": "CPI",
+        "utc": "2026-11-10T13:30:00Z",
+        "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_11102026.htm"
+      },
+      {
+        "family": "PPI",
+        "utc": "2026-11-13T13:30:00Z",
+        "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_11132026.htm"
+      }
+    ],
+    "decision": "Do not add after inspecting outcomes. Document a source-completeness correction amendment before any corrected run. Keep original 225-row identity ledger and report separately."
+  }
 }
