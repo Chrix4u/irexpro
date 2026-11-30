@@ -1578,6 +1578,77 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     }
   }
 
+  /** Strict single-page DEMO history for accounting proofs, never lossy pagination. */
+  async getCompleteClosedTrades(from: Date, to: Date): Promise<BrokerClosedTrade[]> {
+    const session = this.requireCurrentSession();
+    const start = from.getTime();
+    const end = to.getTime();
+    if (
+      this.mode !== BrokerMode.DEMO ||
+      session.env !== 'DEMO' ||
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      start <= 0 ||
+      end <= start ||
+      end - start > 7 * 86_400_000
+    ) {
+      throw new BrokerAdapterError(
+        BrokerErrorCode.INVALID_REQUEST,
+        'Strict history requires a bounded authenticated DEMO interval.',
+      );
+    }
+    try {
+      await this.fetchSymbolsList(session);
+      const response = await this.client.request(session.env, CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ, {
+        ctidTraderAccountId: parseCtraderId(session.accountId, 'ctidTraderAccountId'),
+        fromTimestamp: start,
+        toTimestamp: end,
+        maxRows: DEAL_LIST_MAX_ROWS,
+      });
+      const payload = expectCtraderPayload<{ deal?: CtraderDeal[]; hasMore?: boolean }>(
+        response,
+        CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES,
+      );
+      if (
+        payload.hasMore !== false ||
+        !Array.isArray(payload.deal) ||
+        payload.deal.length >= DEAL_LIST_MAX_ROWS ||
+        payload.deal.some(
+          (deal) =>
+            !deal ||
+            !Number.isSafeInteger(deal.dealId) ||
+            deal.dealId <= 0 ||
+            !Number.isSafeInteger(deal.positionId) ||
+            deal.positionId <= 0 ||
+            !Number.isSafeInteger(deal.executionTimestamp) ||
+            deal.executionTimestamp < start ||
+            deal.executionTimestamp > end,
+        ) ||
+        new Set(payload.deal.map((deal) => deal.dealId)).size !== payload.deal.length
+      ) {
+        throw new BrokerAdapterError(
+          BrokerErrorCode.BROKER_SERVER_ERROR,
+          'Complete unique cTrader history page not proven.',
+        );
+      }
+      const closed: BrokerClosedTrade[] = [];
+      for (const deal of payload.deal) {
+        if (deal.closePositionDetail == null) continue;
+        const symbol = await this.resolveSymbolDetails(session, deal.symbolId);
+        if (!symbol?.lotSize || symbol.lotSize <= 0) {
+          throw new BrokerAdapterError(
+            BrokerErrorCode.INVALID_INSTRUMENT,
+            'Closed-deal lot conversion unavailable.',
+          );
+        }
+        closed.push(await this.mapClosedDeal(session, deal));
+      }
+      return closed;
+    } catch (error) {
+      throw this.mapError(error);
+    }
+  }
+
   // ─── z.ai P1: independent cTrader DEMO partial-exit provider read ────────
 
   /**
