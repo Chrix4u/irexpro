@@ -615,6 +615,29 @@ test.describe("AI Trader novice workflow", () => {
     assertNoExternalRequests(page);
   });
 
+  test("trading notices expand naturally and show complete warnings without nested scrolling", async ({ page }) => {
+    await gotoAiTrader(page, { active: true });
+    const notices = page.getByLabel("Trading notices");
+    await expect(notices).toBeVisible();
+    const result = await notices.evaluate(el => {
+      const original = el.innerHTML;
+      const before = el.getBoundingClientRect().height;
+      const alert = document.createElement("div");
+      alert.className = "portfolio-brake-alert";
+      alert.innerHTML = "<strong>Loss-pattern warning</strong><p>" + "Recent losses detected. Please review the account. ".repeat(25) + "</p>";
+      el.replaceChildren(alert);
+      const after = el.getBoundingClientRect().height;
+      const result = { before, after, overflow: getComputedStyle(el).overflowY, clipped: el.scrollHeight > el.clientHeight + 1, warningFits: alert.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1 };
+      el.innerHTML = original;
+      return result;
+    });
+    expect(result.overflow).toBe("visible");
+    expect(result.clipped).toBe(false);
+    expect(result.warningFits).toBe(true);
+    expect(result.after).toBeGreaterThan(result.before);
+    await assertNoHorizontalOverflow(page);
+  });
+
   test("keeps default dashboard stable across changing messages and trade-list sizes", async ({ page }) => {
     await gotoAiTrader(page, { active: true });
     const main = page.getByTestId("ai-trader-workspace");
@@ -628,7 +651,7 @@ test.describe("AI Trader novice workflow", () => {
       await expect(main.locator(selector)).not.toHaveAttribute("open", "");
     }
     const result = await main.evaluate((root) => {
-      const changed = [".ai-readiness__simple-status", ".ai-live-notices", ".ai-positions-viewport", ".ai-section--closed-trades .ai-history-viewport", ".ai-section--activity .ai-history-viewport"].map(selector => root.querySelector<HTMLElement>(selector)!);
+      const changed = [".ai-readiness__simple-status", ".ai-positions-viewport", ".ai-section--closed-trades .ai-history-viewport", ".ai-section--activity .ai-history-viewport"].map(selector => root.querySelector<HTMLElement>(selector)!);
       const anchors = [".ai-control-deck", ".ai-production-overview", ".ai-section--positions", ".ai-section--closed-trades", ".ai-engine-advanced"].map(selector => root.querySelector<HTMLElement>(selector)!);
       const read = () => anchors.map(el => el.getBoundingClientRect().top);
       const saved = changed.map(el => el.innerHTML);
@@ -678,9 +701,8 @@ test.describe("AI Trader novice workflow", () => {
         const copy = panel.querySelector<HTMLElement>(".ai-readiness__copy")!;
         const evidence = panel.querySelector<HTMLElement>(".ai-readiness__entry-evidence")!;
         const scan = panel.querySelector<HTMLElement>(".ai-readiness__scan-copy")!;
-        const notices = document.querySelector<HTMLElement>(".ai-live-notices")!;
         const controls = document.querySelector<HTMLElement>(".ai-control-deck")!;
-        const targets = [copy, evidence, scan, notices];
+        const targets = [copy, evidence, scan];
         const original = targets.map((el) => el.innerHTML);
         const measure = () => ({
           panelHeight: panel.getBoundingClientRect().height,
