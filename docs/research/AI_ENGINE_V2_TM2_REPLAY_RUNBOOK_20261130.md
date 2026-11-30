@@ -2,6 +2,8 @@
 
 **Date:** 2026-11-30 · **Branch:** `research/ai-engine-v2-signal-discovery-20261129`
 **Pre-registration:** TM2 pre-registration + Amendments #2, #3, #4.
+**Independent correction:** see [ChatGPT handover](AI_ENGINE_V2_CHATGPT_HANDOVER_20261130.md). Aggregate totals no longer certify the replay. The fixed settlement cutoff below is mandatory; independent source authenticity and exact native deal evidence remain required.
+
 **Status:** machinery complete and CI-locked; the replay is BLOCKED on the
 operator-run export (`v2_tm2_preflight.py` → `BLOCKED_ON_EXPORT`, every
 other check green). No performance result exists. V2 remains
@@ -14,7 +16,8 @@ NOT_RECOMMENDED; research-only; never order authority.
   0.0001 lots — the storage scale; the price-implied P&L conversion stays
   separate), REQUIRED frozen cohort bounds enforced in SQL and re-checked
   per row, broker-report reconciliation on the identical selected trade set
-  with the matching rule disclosed and a certified-claim flag; plus the
+  with the matching rule disclosed; private deal-level comparison and a
+  fail-closed certification flag pending independent source review; plus the
   earlier schema-v4 properties: one declared P&L convention (no
   nearest-fit inference), verified gross, VWAP reconciliation, MFE/MAE path
   validation, explicit per-row paired-cohort eligibility,
@@ -50,14 +53,16 @@ STAMP=$(date -u +%Y%m%d)
 # frozen cohort (from cohort-freeze.json; REQUIRED since schema v5):
 START=2026-11-10T00:00:00Z
 END=2026-11-29T22:30:00Z
+CUTOFF=2026-11-30T00:00:00Z
 node apps/api/scripts/research/v1_signal_history_export.cjs \
      <owner-user-id> <broker-connection-id> \
      --cohort-start $START --cohort-end $END \
-     [--settlement-cutoff <ISO, default now>] \
+     --settlement-cutoff $CUTOFF \
      --out-dir ~/private/tm2-export-$STAMP \
      --keyring-dir ~/private/tm2-keyring-$STAMP \
      --broker-report-net-usd <statement net USD for EXACTLY the selected trades> \
-     --broker-report-gross-usd <statement gross USD for the same trades>
+     --broker-report-gross-usd <statement gross USD for the same trades> \
+     --broker-evidence-json <private normalized independently obtained native deal file>
 ```
 
 The cohort bounds are REQUIRED: the SQL selects only trades opened inside
@@ -66,16 +71,19 @@ manifest records them (`frozenCohort`). The broker-report totals must come
 from the independent cTrader statement for EXACTLY the same selected trade
 set (same window + selection filter) — the application DB aggregate is the
 compared side, never the report; the export aborts outside $1 + 0.5%.
-Without a passing reconciliation the manifest carries
-`certifiedPairedClaim.eligible: false` and no certified paired performance
-claim may be made from that export. The leaf directories must NOT already
+Even passing aggregate totals do NOT certify the manifest. Exact native deal
+matching, complete costs and all-row coverage are required; supplied report
+source authenticity is still separately reviewed. Automatic certification
+is fail-closed (`certifiedPairedClaim.eligible: false`). The actual replay
+is descriptive until independent provenance is accepted. The leaf directories must NOT already
 exist — a same-day re-export aborts by design (frozen evidence is never
 overwritten). The run must end with
 the four artifacts in the out directory: `.csv`, `.manifest.json`, `.sha256`
 and `.complete.json` (the marker is written LAST; if it is missing the
-export is incomplete — do not copy anything). The manifest's
-`aggregatePairedCohort` must reconcile with the statement
-(`brokerReportReconciliation`), otherwise the export aborts.
+export is incomplete — do not copy anything). The manifest's `aggregateSelectedRows` is compared to the identical
+statement selection (`brokerReportReconciliation`); distinguish this from
+the eligible paired subset. Keep private native reports and keys on the
+operator host. Never export raw broker identifiers.
 
 **Keep `tm2-keyring-$STAMP` on the VPS.** It is never copied, never
 committed; `.gitignore` blocks it by name.
