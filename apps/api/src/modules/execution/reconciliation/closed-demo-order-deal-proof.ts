@@ -4,6 +4,7 @@ import type { Trade } from '../entities/trade.entity';
 import { OrderStatus, OrderKind } from '../orders/order.enums';
 import { TradeStatus } from '../entities/trade.entity';
 import { compareDecimal } from './reconciliation-comparator';
+import { proveUniqueCtraderDemoSettlement } from './closed-demo-settlement-proof';
 import { CTRADER_FAMILY_BROKER_IDS } from '../../broker/registry/broker-catalog';
 
 /**
@@ -283,4 +284,124 @@ export function selectRecentDemoCloseOrders<
   const next = afterId === undefined ? 0 : eligible.findIndex((o) => o.id > afterId);
   const start = next < 0 ? 0 : next;
   return [...eligible.slice(start), ...eligible.slice(0, start)].slice(0, 2);
+}
+
+
+/**
+ * A stranded ACKNOWLEDGED entry on an already CLOSED Pepperstone DEMO
+ * position can be recovered only from a fresh authenticated history read
+ * confirming the entire position. Closing IDs belong to the exit, never
+ * the entry. This proof returns the entry economics and position ID only.
+ */
+export function provePepperstoneDemoAcknowledgedEntry(input: {
+  brokerId: string;
+  accountType: string;
+  accountUserId: string;
+  accountConnectionId: string;
+  order: Order;
+  trade: Trade;
+  linkedOrders: readonly Order[];
+  providerClosedDeals: readonly BrokerClosedTrade[];
+  observedAt: Date;
+}): ClosedDemoOrderFillProof {
+  const { order, trade, linkedOrders, observedAt } = input;
+  const no = (reason: string): ClosedDemoOrderFillProof => ({ matched: false, reason });
+  if (
+    input.brokerId !== 'pepperstone-ctrader' ||
+    input.accountType !== 'DEMO' ||
+    !input.accountUserId ||
+    !input.accountConnectionId ||
+    !order.id ||
+    order.userId !== input.accountUserId ||
+    trade.userId !== input.accountUserId ||
+    order.brokerConnectionId !== input.accountConnectionId ||
+    trade.brokerConnectionId !== input.accountConnectionId ||
+    order.tradeId !== trade.id ||
+    order.status !== OrderStatus.ACKNOWLEDGED ||
+    order.orderKind !== OrderKind.MARKET ||
+    order.providerOrderId !== null ||
+    order.avgFillPrice !== null ||
+    trade.status !== TradeStatus.CLOSED ||
+    order.instrument !== trade.instrument ||
+    order.direction !== trade.direction ||
+    !trade.externalPositionId ||
+    !/^\d+$/.test(trade.externalPositionId)
+  ) {
+    return no('ENTRY_SCOPE_UNVERIFIED');
+  }
+  // Include terminal siblings as well: one economic position cannot prove
+  // two entry orders even if one was already booked.
+  const sameSide = linkedOrders.filter((candidate) => candidate.direction === trade.direction);
+  if (
+    linkedOrders.some(
+      (candidate) =>
+        candidate.tradeId !== trade.id ||
+        candidate.userId !== trade.userId ||
+        candidate.brokerConnectionId !== trade.brokerConnectionId,
+    ) ||
+    sameSide.length !== 1 ||
+    sameSide[0].id !== order.id
+  ) {
+    return no('ENTRY_ATTRIBUTION_AMBIGUOUS');
+  }
+  const times = [order.createdAt, order.submittedAt, trade.openedAt, trade.closedAt, observedAt];
+  if (times.some((time) => !(time instanceof Date) || !Number.isFinite(time.getTime()))) {
+    return no('ENTRY_TIME_UNPROVEN');
+  }
+  const created = order.createdAt.getTime();
+  const submitted = order.submittedAt!.getTime();
+  const opened = trade.openedAt!.getTime();
+  const closed = trade.closedAt!.getTime();
+  if (
+    created > submitted ||
+    submitted > opened ||
+    opened - submitted > 120_000 ||
+    submitted - created > 120_000 ||
+    opened > closed ||
+    closed > observedAt.getTime()
+  ) {
+    return no('ENTRY_TIME_UNPROVEN');
+  }
+  const decimal = /^\d+(?:\.\d+)?$/;
+  if (
+    ![order.requestedQuantity, order.filledQuantity, trade.lotSize, trade.fillPrice].every(
+      (value) => typeof value === 'string' && decimal.test(value),
+    ) ||
+    compareDecimal(order.requestedQuantity, '0') <= 0 ||
+    compareDecimal(order.filledQuantity, '0') !== 0 ||
+    compareDecimal(order.requestedQuantity, trade.lotSize) !== 0 ||
+    compareDecimal(trade.fillPrice!, '0') <= 0
+  ) {
+    return no('ENTRY_QUANTITY_OR_PRICE_UNPROVEN');
+  }
+  const settlement = proveUniqueCtraderDemoSettlement(
+    trade,
+    input.providerClosedDeals,
+    input.brokerId,
+    input.accountType,
+    observedAt,
+  );
+  if (!settlement.matched) return no(settlement.reason);
+  const deal = settlement.provider;
+  if (
+    deal.instrument !== trade.instrument ||
+    deal.direction === trade.direction ||
+    Math.abs(deal.closedAt.getTime() - closed) > 999 ||
+    deal.closedAt.getTime() > observedAt.getTime() ||
+    ![trade.exitPrice, trade.realisedPnl, trade.commission, trade.swap].every(
+      (value) => typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value),
+    ) ||
+    compareDecimal(deal.closePrice, trade.exitPrice!) !== 0 ||
+    compareDecimal(deal.realisedPnl, trade.realisedPnl!) !== 0 ||
+    compareDecimal(deal.commission, trade.commission!) !== 0 ||
+    compareDecimal(deal.swap, trade.swap!) !== 0
+  ) {
+    return no('ENTRY_SETTLEMENT_ECONOMICS_MISMATCH');
+  }
+  return {
+    matched: true,
+    quantity: order.requestedQuantity,
+    price: trade.fillPrice!,
+    positionRef: trade.externalPositionId,
+  };
 }
