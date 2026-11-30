@@ -119,3 +119,21 @@ test('model-authorized but broker-held candidates expose downstream vetoes witho
   assert.deepEqual(x.driftVersions,{d1:3});
   assert.equal(x.brokerNativeAuthorityGranted,0);
 });
+
+test('late gate breakdown includes historical sizing failures and quote-relative stop rejection',()=>{
+  const a={execution_authority:'BROKER_NATIVE',route:'M1_TREND_CONTINUATION',
+    primary_authority:'PRIMARY_PLAN_B',plan_b_route:'TREND_CONTINUATION',blockers:[]};
+  const r=summarizeLiveEntryDecisions([
+    row({...a,outcome_state:'RISK_REJECTED',outcome_reason:'INVALID_SL_DISTANCE: Stop-loss distance 3.9 pips is below minimum 5 pips for USDCAD'}),
+    row({...a,outcome_state:'EXECUTION_FAILED',outcome_reason:'Position sizing/allocation failed closed [LIVE_COST_INCLUSIVE_RISK_LIMIT]: sizing refused'}),
+    row({...a,outcome_state:'EXECUTION_SUCCEEDED'}),
+    row({...a,outcome_state:null}),
+    row({execution_authority:'NONE',outcome_state:'RISK_REJECTED',outcome_reason:'INVALID_SL_DISTANCE: unrelated'}),
+  ]);
+  assert.equal(r.brokerNativeAuthorityGranted,4);
+  assert.equal(r.brokerAuthorizedButRejected,2);
+  assert.equal(r.executionSucceeded,1);
+  assert.equal(r.authorizedOutcomeUnknown,1);
+  assert.deepEqual(r.lateGateFailureCategories,{'RISK:INVALID_SL_DISTANCE':1,'SIZING_OR_ALLOCATION:LIVE_COST_INCLUSIVE_RISK_LIMIT':1});
+  assert.equal(r.assessment,'BROKER_AUTHORIZED_DECISION_FAILED_LATER_GATE');
+});
