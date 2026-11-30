@@ -18,12 +18,12 @@ Activation on a separate DEMO account requires ALL of:
 
 | # | Gate | Evidence source | State |
 | --- | --- | --- | --- |
-| G1 | Actual-DEMO replay shows the management layer delivers value on real V1 entries (TM2 H1), or the campaign honestly reports it does not | `sig-tm2-replay.json` | blocked: operator export + November data (Amendment #2) |
+| G1 | Actual-DEMO replay shows the management layer delivers value on real V1 entries (TM2 H1), or the campaign honestly reports it does not | `sig-tm2-replay.json` | blocked: operator export + November data (Amendment #2); exporter corrections complete (Amendment #3, findings 2-4), awaiting external re-review + evidence |
 | G2 | Corrected TM campaign re-run (derived windows, event-time portfolio, executable-price exits) reproduces or retracts the isolation ladder on the restored corpus | `sig-tm-campaign-20261130-v2-corrected.json` | blocked: 128-month corpus restoration |
 | G3 | Corpus integrity: census 366/366 verified, archive versioned off-sandbox | `v2_dataset_archive.py` census/verify | 238/366; archive built; restoration pending |
-| G4 | Simulator defect corrections regression-locked (findings 1/2/3/6) | `v2_tm_tests.py`, `v2_tm2_tests.py` | done |
+| G4 | Simulator defect corrections regression-locked (findings 1/2/3/6) | `v2_tm_tests.py`, `v2_tm2_tests.py` | done (Amendment #3: all six review findings locked — portfolio accounting, exporter semantics, decision linkage, CLI/path safety, intraminute fills, November pipeline) |
 | G5 | Unit-conversion audit clean + permanent guard | `AI_ENGINE_V2_UNIT_CONVERSION_AUDIT_20261130.md` | done |
-| G6 | Independent review of the exporter and authorized evidence acquisition from the VPS | external (ChatGPT) review | pending (operator) |
+| G6 | Independent review of the exporter and authorized evidence acquisition from the VPS | external (ChatGPT) review | exporter corrections pushed for re-review (schema v3); evidence acquisition after approval |
 | G7 | Directional research (SIG-EV/CS/MI) either produced a validated directional edge or V2 proceeds explicitly as management-only intelligence | Phase-4 pre-registration artifacts | pre-registered; execution gated on corpus |
 
 If G1 reports no management value on actual entries, V2 does NOT
@@ -114,10 +114,14 @@ demonstrably profitable engine, not merely one that loses less.
 
 ## 6. Current blockers (honest)
 
-1. Operator-run actual-DEMO export (P1 tooling ready, reviewed
-   externally per G6).
-2. November 2026 market-data acquisition + decision-grid extension
-   (TM2 gate).
+1. Operator-run actual-DEMO export with the CORRECTED exporter
+   (schema v3; findings 2-4 closed, Amendment #3), then external
+   re-review and authorized evidence acquisition (P1 tooling ready).
+2. November 2026 market-data acquisition + coverage validation —
+   PIPELINE READY AND CI-LOCKED (`v2_tm2_november_fetch.py`,
+   `v2_tm2_november_coverage.py`); the final coverage pass completes
+   after the exit horizon closes on 2026-12-01 UTC; the decision-grid
+   extension + corpus-alignment verify follow.
 3. 128-month corpus restoration (G3) — then G2's corrected re-run.
 4. Directional families (G7) execution after corpus restoration.
 
