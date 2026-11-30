@@ -24,7 +24,8 @@ class StreamTests(unittest.TestCase):
         rows = list(features(iter(path), "EURUSD"))
         self.assertEqual(len(rows), 2)  # first and last dropped
         a, b = rows
-        self.assertEqual(a["availableAtUtc"], (T+timedelta(seconds=120)).isoformat())
+        self.assertEqual(a["availableAtUtc"], (T+timedelta(seconds=241)).isoformat())
+        self.assertEqual(b["availableAtUtc"], (T+timedelta(seconds=301)).isoformat())
         self.assertEqual((a["ticks"], a["upMoves"], a["downMoves"]), (3,1,1))
         self.assertAlmostEqual(a["quoteDirectionImbalance"], 0.)
         self.assertAlmostEqual(a["midLogReturn"], math.log(1.10005/1.1))
