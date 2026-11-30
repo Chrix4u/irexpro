@@ -1,19 +1,31 @@
 #!/usr/bin/env python3
 """
-V2 TM2 — replay the frozen TM management layer on the V1 paper
-Champion's actual historical entry signals (SIG-TM2 pre-registration:
-docs/research/AI_ENGINE_V2_TM2_PREREGISTRATION_20261130.md).
+V2 TM2 — replay the frozen TM management layer on the V1 Champion's
+ACTUAL Pepperstone cTrader DEMO entries (SIG-TM2 pre-registration +
+Amendment #2:
+docs/research/AI_ENGINE_V2_TM2_PREREGISTRATION_20261130.md,
+docs/research/AI_ENGINE_V2_TM2_AMENDMENT2_20261130.md).
 
-Identical entries (the V1 export's instrument / direction / openedAt),
-naive (P0) vs full AI management (P4), plus the P5 cost-dominance veto
-as a per-entry overlay flag. Single-shot: runs once on the frozen
-export; any re-run requires a new pre-registration.
+Arms compared on IDENTICAL actual entries:
+  V1  — the actual broker outcomes recorded in the export (realized
+        net, descriptive);
+  P0  — identical-entry naive management baseline (SL/TP 1 ATR, 240 min);
+  P1/P2/P3 — individually isolated exit-management enhancements
+        (adaptive barriers / duration exits / trailing only);
+  P4  — full AI management;
+  P5  — cost-aware veto overlay (per-entry flag + all-decision
+        accounting incl. abstentions).
+
+Entries use the ACTUAL executed entry prices from the export (never
+silently substituted bar opens — the basis offset is recorded and
+reported). Single-shot: runs once on the frozen export; any re-run
+requires a new pre-registration.
 
 Usage:
   python3 v2_tm2_run.py --export-csv CSV --export-manifest JSON [--out FILE]
 
-Exit codes: 0 ok (or INSUFFICIENT_N recorded) · 3 EXPORT_NOT_FOUND.
-Research-only. Never order authority. No production imports.
+Exit codes: 0 ok (or INSUFFICIENT_N recorded) · 3 export/coverage
+failure. Research-only. Never order authority. No production imports.
 """
 
 from __future__ import annotations
@@ -39,16 +51,32 @@ RUNS = "/home/z/my-project/repo/runs/v2-sig-campaign-20261129"
 OUT = f"{RUNS}/sig-tm2-replay.json"
 HORIZON_S = 240 * 60
 MAX_REFERENCE_AGE_S = 3600   # stale hourly reference => data gap => exclude
-MIN_N = 300                  # pre-registered INSUFFICIENT_N guard
-UNTOUCHED = (1775107200, 1793577600)   # 2026-04-01 .. 2026-11-01
+MIN_N = 100                  # Amendment #2: DEMO-scale INSUFFICIENT_N guard
+COVERAGE_ABORT_FRAC = 0.10   # >10% exclusions => DATA_COVERAGE abort
+ISOLATED_POLICIES = ("P0", "P1", "P2", "P3", "P4")
 PREREG = "docs/research/AI_ENGINE_V2_TM2_PREREGISTRATION_20261130.md"
+AMENDMENT2 = "docs/research/AI_ENGINE_V2_TM2_AMENDMENT2_20261130.md"
 
+# Derived UTC boundary (review finding 1; was hand-typed 1793577600 =
+# 2026-11-02T00:00Z, not the documented 2026-11-01). The DEMO evidence
+# window (post 2026-11-14) is classified per Amendment #2: SIG-out-of-fit
+# and beyond the HX sealed-test window, but within the HX corpus
+# collection range — provenance disclosed, never labelled 'untouched'.
+OUT_OF_FIT_START = core.utc_epoch("2026-04-01")
+DEMO_PERIOD_START = core.utc_epoch("2026-11-14")
+
+# Export schema v2 (v1_signal_history_export.cjs, schemaVersion 2).
 EXPORT_COLUMNS = [
-    "tradeId", "instrument", "direction", "openedAt", "closedAt",
-    "fillPrice", "exitPrice", "lotSize", "stopLoss", "takeProfit",
-    "trailingStopPips", "realisedPnl", "maxFavorablePnl", "maxAdversePnl",
-    "status", "timeframe", "modelVersion", "strategyRoute",
-    "decisionPolicyVersion",
+    "tradeRef", "instrument", "direction", "openedAt", "closedAt",
+    "entryPrice", "exitPrice", "lotSize", "realizedPnlGross", "commission",
+    "swap", "impliedNetPnl", "pnlComposition", "maxFavorablePnl",
+    "maxAdversePnl", "mfeMaeSource", "pathObservationCount",
+    "pathLastObservedAt", "closeReason", "stopLoss", "takeProfit",
+    "trailingStopPips", "entryEvidenceFills", "entryEvidenceVwap",
+    "exitEvidenceFills", "exitEvidenceVwap", "signalSource",
+    "externalProviderCode", "executionAuthorityPath", "strategyRoute",
+    "decisionPolicyVersion", "modelVersion", "timeframe",
+    "preEntryDecisionRoute", "preEntryDecisionAt",
 ]
 
 
@@ -56,8 +84,19 @@ def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def parse_ts(v: str) -> float:
+    """Epoch seconds from ISO-8601 UTC or epoch-seconds strings."""
+    if not v:
+        return float("nan")
+    if v.replace(".", "", 1).isdigit():
+        return float(v)
+    from datetime import datetime, timezone
+    return datetime.fromisoformat(v.replace("Z", "+00:00")) \
+        .astimezone(timezone.utc).timestamp()
+
+
 def load_export(csv_path: str, manifest_path: str):
-    """Load + fail-closed validate the frozen V1 export. Returns
+    """Load + fail-closed validate the frozen V1 DEMO export. Returns
     (rows, meta). Raises SystemExit on any mismatch."""
     try:
         text = open(csv_path, encoding="utf-8").read()
@@ -72,32 +111,50 @@ def load_export(csv_path: str, manifest_path: str):
     if sha256_text(text) != meta.get("csvSha256"):
         print("EXPORT_TAMPERED: csv sha256 does not match the manifest")
         raise SystemExit(3)
+    if meta.get("schemaVersion") != 2:
+        print(f"EXPORT_WRONG_SCHEMA: expected v2, got "
+              f"{meta.get('schemaVersion')}")
+        raise SystemExit(3)
+    if meta.get("scope", {}).get("brokerId") != "pepperstone-ctrader" \
+            or meta.get("scope", {}).get("accountType") != "DEMO":
+        print("EXPORT_WRONG_SCOPE: not a pepperstone-ctrader DEMO export")
+        raise SystemExit(3)
     reader = csv.DictReader(text.splitlines())
     if reader.fieldnames != EXPORT_COLUMNS:
         print(f"EXPORT_INVALID_COLUMNS: {reader.fieldnames}")
         raise SystemExit(3)
     rows = []
     skipped_non_sig = 0
+    bad_rows = 0
     for r in reader:
-        opened = r["openedAt"]
-        # accept both epoch seconds and ISO-8601 UTC forms
-        if opened.replace(".", "", 1).isdigit():
-            t = float(opened)
-        else:
-            from datetime import datetime, timezone
-            s = opened.replace("Z", "+00:00")
-            t = datetime.fromisoformat(s).astimezone(timezone.utc).timestamp()
+        opened = parse_ts(r["openedAt"])
+        if not np.isfinite(opened):
+            bad_rows += 1
+            continue
         if r["direction"] not in ("BUY", "SELL"):
             print(f"EXPORT_INVALID_DIRECTION: {r['direction']}")
             raise SystemExit(3)
         if r["instrument"] not in core.SIG_PAIRS:
             skipped_non_sig += 1   # counted, not replayed
             continue
+        entry_price = float(r["entryPrice"]) if r["entryPrice"] else None
+        if entry_price is None or not (entry_price > 0):
+            print(f"EXPORT_INVALID_ENTRY_PRICE: {r['tradeRef']}")
+            raise SystemExit(3)
+        net = float(r["impliedNetPnl"]) if r["impliedNetPnl"] else None
         rows.append({
-            "tradeId": r["tradeId"], "pair": r["instrument"],
-            "dir_long": r["direction"] == "BUY", "opened_at": int(t),
+            "tradeRef": r["tradeRef"], "pair": r["instrument"],
+            "dir_long": r["direction"] == "BUY",
+            "opened_at": int(opened),
+            "entry_price_actual": entry_price,
+            "lot_size": float(r["lotSize"]) if r["lotSize"] else None,
+            "v1_net_pnl": net,
+            "v1_pnl_composition": r["pnlComposition"],
+            "close_reason": r["closeReason"],
+            "strategy_route": r["strategyRoute"],
         })
     meta["skippedNonSigPairs"] = skipped_non_sig
+    meta["badRows"] = bad_rows
     return rows, meta
 
 
@@ -135,8 +192,11 @@ def make_cost_fn(pair: str):
 
 
 def map_entry(row: dict, ctx: dict):
-    """Map one V1 entry onto the frozen context. Returns
-    (replay_row | None, reason). Pure — fully unit-tested."""
+    """Map one actual V1 DEMO entry onto the frozen context. Returns
+    (replay_row | None, reason). Pure — fully unit-tested.
+
+    The ACTUAL executed entry price is carried through (Amendment #2);
+    the entry bar is the first M1 bar closing after the entry moment."""
     pair = row["pair"]
     c = ctx.get(pair)
     if c is None:
@@ -145,7 +205,6 @@ def map_entry(row: dict, ctx: dict):
     dec_time = c["dec_time"]
     m1 = c["m1"]
     ct = m1["ct"].to_numpy()
-    o = m1["o"].to_numpy()
 
     j = int(np.searchsorted(dec_time, opened, side="right")) - 1
     if j < 0:
@@ -162,7 +221,7 @@ def map_entry(row: dict, ctx: dict):
     if not np.isfinite(atr) or atr <= 0:
         return None, "no_atr"
 
-    entry_price = float(o[i0])
+    entry_price = float(row["entry_price_actual"])
     rt_cost = make_cost_fn(pair)(entry_price, int(ct[i0]), int(ct[i0]))[
         "roundTripPips"]
     pred = {k: float(c["pred"][k][j]) for k in ("mag", "mfe", "mae")}
@@ -174,17 +233,20 @@ def map_entry(row: dict, ctx: dict):
         entry_price, c["pip"])["take"]
 
     return {
-        "tradeId": row["tradeId"], "pair": pair, "dec_time": opened,
+        "tradeRef": row["tradeRef"], "pair": pair, "dec_time": opened,
         "i0": i0, "i1": i1, "dir_long": bool(row["dir_long"]),
         "atr": atr, "entry_price": entry_price, "entry_t": int(ct[i0]),
         "mag": pred["mag"], "mfe": pred["mfe"], "mae": pred["mae"],
         "dur_s": dur_s, "veto": veto, "cost_fn": make_cost_fn(pair),
+        "v1_net_pnl": row["v1_net_pnl"],
+        "v1_pnl_composition": row["v1_pnl_composition"],
+        "lot_size": row.get("lot_size"),
     }, None
 
 
 def replay_all(export_rows, ctx_by_pair):
-    """Map every V1 entry and simulate P0 and P4 on identical entries.
-    Returns (replay_rows, exclusions)."""
+    """Map every V1 entry and simulate the policy ladder on identical
+    actual entries. Returns (replay_rows, exclusions)."""
     out, excluded = [], {}
     for row in export_rows:
         rr, reason = map_entry(row, ctx_by_pair)
@@ -192,27 +254,26 @@ def replay_all(export_rows, ctx_by_pair):
             excluded[reason] = excluded.get(reason, 0) + 1
             continue
         m1 = ctx_by_pair[rr["pair"]]["m1"]
-        p0p = tm.policy_params("P0", rr["mag"], rr["mfe"], rr["mae"],
-                               rr["dur_s"], 0.0, rr["entry_price"],
-                               core.SIG_PIP_SIZE[rr["pair"]])
-        p4p = tm.policy_params("P4", rr["mag"], rr["mfe"], rr["mae"],
-                               rr["dur_s"], 0.0, rr["entry_price"],
-                               core.SIG_PIP_SIZE[rr["pair"]])
-        t0 = tm.simulate_trade(m1, rr["i0"], rr["i1"], rr["dir_long"],
-                               rr["atr"], p0p, rr["cost_fn"], rr["dec_time"])
-        t4 = tm.simulate_trade(m1, rr["i0"], rr["i1"], rr["dir_long"],
-                               rr["atr"], p4p, rr["cost_fn"], rr["dec_time"])
-        if t0 is None or t4 is None:
-            excluded["simulation_none"] = excluded.get("simulation_none",
-                                                       0) + 1
-            continue
-        rr["P0"], rr["P4"] = t0, t4
-        out.append(rr)
+        pip = core.SIG_PIP_SIZE[rr["pair"]]
+        for pol in ISOLATED_POLICIES:
+            pp = tm.policy_params(pol, rr["mag"], rr["mfe"], rr["mae"],
+                                  rr["dur_s"], 0.0, rr["entry_price"], pip)
+            t = tm.simulate_trade(m1, rr["i0"], rr["i1"], rr["dir_long"],
+                                  rr["atr"], pp, rr["cost_fn"],
+                                  rr["dec_time"],
+                                  entry_price=rr["entry_price"])
+            if t is None:
+                excluded["simulation_none"] = \
+                    excluded.get("simulation_none", 0) + 1
+                break
+            rr[pol] = t
+        else:
+            out.append(rr)
     return out, excluded
 
 
 def summarize(rows, label):
-    """Stats block for one policy set of rows (net-ATR per trade)."""
+    """Stats block for the policy ladder on one set of rows."""
     def block(key):
         net = np.array([r[key]["net_atr"] for r in rows], dtype="float64")
         if not len(net):
@@ -225,6 +286,7 @@ def summarize(rows, label):
             "n": len(net), "mean_net_atr": float(net.mean()),
             "mbb": {k: blk[k] for k in ("low", "high", "p")},
             "win_rate": float(len(wins) / len(net)),
+            "avg_win": float(wins.mean()) if len(wins) else None,
             "avg_loss": float(losses.mean()) if len(losses) else None,
             "profit_factor_per_trade": float(wins.sum() / abs(losses.sum()))
             if losses.sum() != 0 else None,
@@ -234,22 +296,29 @@ def summarize(rows, label):
             "mean_cost_pips": float(np.mean(
                 [r[key]["cost_pips"] for r in rows])),
         }
-    res = {"label": label, "n": len(rows), "P0": block("P0"),
-           "P4": block("P4")}
+    res = {"label": label, "n": len(rows),
+           **{k: block(k) for k in ISOLATED_POLICIES}}
     if rows:
-        xs = [r["P4"]["net_atr"] for r in rows]
-        ys = [r["P0"]["net_atr"] for r in rows]
-        res["delta_P4_minus_P0"] = tm.paired_boot_diff(xs, ys, n_boot=9999,
-                                                       seed=core.SIG_SEED)
-        for pol in ("P0", "P4"):
+        for pol in ISOLATED_POLICIES[1:]:
+            xs = [r[pol]["net_atr"] for r in rows]
+            ys = [r["P0"]["net_atr"] for r in rows]
+            res[f"delta_{pol}_minus_P0"] = tm.paired_boot_diff(
+                xs, ys, n_boot=9999, seed=core.SIG_SEED)
+        for pol in ISOLATED_POLICIES:
             trades = []
             for r in rows:
                 t = dict(r[pol])
                 t["pair"] = r["pair"]
                 trades.append(t)   # stop_atr comes from simulate_trade
             res[f"portfolio_{pol}"] = tm.portfolio(trades)
+        # All-decision accounting for the P5 overlay (review finding 6):
+        # vetoed entries are abstentions — the unconditional per-decision
+        # expectation books 0 for them, so selection cannot masquerade
+        # as edge.
         kept = [r for r in rows if not r["veto"]]
         vetoed = [r for r in rows if r["veto"]]
+        all_dec_p4 = [r["P4"]["net_atr"] if not r["veto"] else 0.0
+                      for r in rows]
         res["P5_overlay"] = {
             "n_kept": len(kept), "n_vetoed": len(vetoed),
             "veto_rate": float(len(vetoed) / len(rows)),
@@ -258,12 +327,66 @@ def summarize(rows, label):
             "P0_mean_vetoed": float(np.mean([r["P0"]["net_atr"]
                                              for r in vetoed]))
             if vetoed else None,
+            "all_decision_mean_P4_incl_abstentions":
+                float(np.mean(all_dec_p4)),
+            "portfolio_P4_taken_only": tm.portfolio(
+                [dict(r["P4"], pair=r["pair"]) for r in kept]),
         }
         if kept and vetoed:
             res["P5_overlay"]["selection_value_boot"] = subset_diff_boot(
                 [r["P0"]["net_atr"] for r in kept],
                 [r["P0"]["net_atr"] for r in vetoed])
+        res["v1_actual"] = v1_block(rows)
     return res
+
+
+def v1_block(rows):
+    """The actual V1 broker outcomes (descriptive, from the export)."""
+    nets = [r["v1_net_pnl"] for r in rows]
+    have = [x for x in nets if x is not None]
+    out = {
+        "n": len(rows), "n_with_complete_costs": len(have),
+        "pnl_composition": {},
+    }
+    for r in rows:
+        k = r["v1_pnl_composition"] or "UNKNOWN"
+        out["pnl_composition"][k] = out["pnl_composition"].get(k, 0) + 1
+    if have:
+        arr = np.asarray(have, dtype="float64")
+        wins, losses = arr[arr > 0], arr[arr <= 0]
+        lots = [r for r in rows if r["v1_net_pnl"] is not None]
+        # normalize to a per-trade R-like unit is impossible without V1's
+        # own stops; report raw USD economics (descriptive side-by-side)
+        out.update({
+            "mean_net_usd": float(arr.mean()),
+            "total_net_usd": float(arr.sum()),
+            "win_rate": float(len(wins) / len(arr)),
+            "avg_win_usd": float(wins.mean()) if len(wins) else None,
+            "avg_loss_usd": float(losses.mean()) if len(losses) else None,
+            "profit_factor": float(wins.sum() / abs(losses.sum()))
+            if losses.sum() != 0 else None,
+        })
+        # improvement / harm accounting vs the P4 arm (Amendment #2):
+        # how many historically losing trades could have been improved,
+        # and how many profitable trades could have been harmed.
+        # P4 USD outcome = simulated net pips x pip value x actual lots.
+        improved_losers = 0
+        harmed_winners = 0
+        p4_usds = []
+        for r in lots:
+            pv = core.pepperstone_cost_pips(
+                r["pair"], r["entry_price"])["pipValueUsd"]
+            lots_r = r.get("lot_size") or 0.1
+            p4_usd = r["P4"]["net_pips"] * pv * lots_r
+            p4_usds.append(p4_usd)
+            if r["v1_net_pnl"] <= 0 and p4_usd > r["v1_net_pnl"]:
+                improved_losers += 1
+            if r["v1_net_pnl"] > 0 and p4_usd < r["v1_net_pnl"]:
+                harmed_winners += 1
+        out["losers_improved_by_P4"] = improved_losers
+        out["winners_harmed_by_P4"] = harmed_winners
+        out["P4_mean_net_usd_at_actual_lots"] = float(np.mean(p4_usds))
+    return out
 
 
 def subset_diff_boot(kept, vetoed, n_boot=9999, seed=core.SIG_SEED):
@@ -313,38 +436,77 @@ def main() -> int:
     models = tmr.frozen_models()
     ctx = build_pair_context(models)
     rows, excluded = replay_all(export_rows, ctx)
+    n_excluded = sum(excluded.values())
     print(f"replay: {len(rows)} evaluable entries, excluded={excluded} "
           f"({time.time()-t0:.0f}s)", flush=True)
 
-    untouched = [r for r in rows
-                 if UNTOUCHED[0] <= r["dec_time"] < UNTOUCHED[1]]
+    # Fail-closed data-coverage guard (Amendment #2): silently replaying
+    # a biased subset of the DEMO window (e.g. a missing-November corpus)
+    # is forbidden; >10% exclusions abort the campaign.
+    if export_rows and n_excluded / len(export_rows) > COVERAGE_ABORT_FRAC:
+        print(f"DATA_COVERAGE_INSUFFICIENT: {n_excluded}/{len(export_rows)} "
+              f"entries excluded ({excluded}); acquire the matching "
+              f"historical market data (incl. the DEMO period) before "
+              f"replaying")
+        with open(args.out, "w") as f:
+            json.dump({
+                "scenario": "SIG_TM2_V1_DEMO_ENTRY_REPLAY",
+                "status": "DATA_COVERAGE_INSUFFICIENT",
+                "preregistration": PREREG, "amendment2": AMENDMENT2,
+                "export": {"csv": args.export_csv,
+                           "csvSha256": meta.get("csvSha256"),
+                           "rows": meta.get("rows")},
+                "excluded": excluded, "evaluable": len(rows),
+            }, f, indent=1)
+        return 3
+
+    demo_period = [r for r in rows if r["dec_time"] >= DEMO_PERIOD_START]
+    earlier_out_of_fit = [r for r in rows
+                          if OUT_OF_FIT_START <= r["dec_time"]
+                          < DEMO_PERIOD_START]
     res = {
-        "scenario": "SIG_TM2_V1_ENTRY_REPLAY",
+        "scenario": "SIG_TM2_V1_DEMO_ENTRY_REPLAY",
         "preregistration": PREREG,
+        "amendment2": AMENDMENT2,
+        "engine_corrections": "derived UTC windows; event-time portfolio; "
+                              "executable-price trailing/SL booking; "
+                              "actual-entry-price simulation",
         "export": {"csv": args.export_csv,
                    "csvSha256": meta.get("csvSha256"),
                    "manifestSha256": sha256_text(
                        open(args.export_manifest, encoding="utf-8").read()),
                    "rows": meta.get("rows"), "first": meta.get("firstOpenedAt"),
-                   "last": meta.get("lastOpenedAt")},
+                   "last": meta.get("lastOpenedAt"),
+                   "scope": meta.get("scope")},
+        "windows": {
+            "demo_period": {"start": DEMO_PERIOD_START,
+                            "classification": "SIG-out-of-fit; beyond the "
+                                              "HX sealed-test window; "
+                                              "within HX corpus collection "
+                                              "range (provenance "
+                                              "disclosed)"},
+        },
         "excluded": excluded,
         "sufficient_n": len(rows) >= MIN_N,
+        "min_n": MIN_N,
         "full_set": summarize(rows, "full"),
-        "untouched": summarize(untouched, "untouched_2026_04_10"),
     }
+    if demo_period:
+        res["demo_period"] = summarize(demo_period, "demo_period")
+    if earlier_out_of_fit:
+        res["earlier_out_of_fit"] = summarize(earlier_out_of_fit,
+                                              "earlier_out_of_fit")
 
     # Holm across the pre-registered family (only if sufficient n)
     if res["sufficient_n"]:
         pvals = {}
-        for key, blk in (("H1_full", res["full_set"]),
-                         ("H2_untouched", res["untouched"])):
-            d = blk.get("delta_P4_minus_P0") or {}
-            if d.get("p") is not None:
-                pvals[key] = d["p"]
+        d = res["full_set"].get("delta_P4_minus_P0") or {}
+        if d.get("p") is not None:
+            pvals["H1_full_management_delta"] = d["p"]
         sv = (res["full_set"].get("P5_overlay") or {}).get(
             "selection_value_boot")
         if sv is not None:
-            pvals["H3_veto_selection"] = sv["p_one_sided"]
+            pvals["H2_veto_selection"] = sv["p_one_sided"]
         res["holm"] = core.holm_adjust(pvals) if pvals else None
     else:
         res["status"] = "INSUFFICIENT_N"

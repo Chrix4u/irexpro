@@ -38,10 +38,14 @@ SEED = core.SIG_SEED
 HORIZON = 240
 
 POLICIES = ("P0", "P1", "P2", "P3", "P4", "P5")
-WINDOWS = {
-    "test": (1767225600, 1775107200),      # 2026-01-01 .. 2026-04-01
-    "beyond": (1775107200, 1793577600),    # 2026-04-01 .. 2026-11-01
-}
+# Derived UTC boundaries (review finding 1: the hand-typed constants
+# 1775107200/1793577600 equal 2026-04-02T05:20Z/2026-11-02T00:00Z,
+# NOT the documented 2026-04-01/2026-11-01). Derived via
+# core.utc_epoch so code and pre-registration can never drift.
+WINDOWS = core.tm_windows()
+# Corrected re-run artifact (review: re-run with derived windows as a
+# SEPARATELY VERSIONED artifact; the original is preserved untouched).
+OUT = f"{RUNS}/sig-tm-campaign-20261130-v2-corrected.json"
 
 
 def load_npz(ds: str, pair: str):
@@ -160,7 +164,7 @@ def simulate(rows, m1_by_pair, policy):
     return trades
 
 
-def stats_block(trades):
+def stats_block(trades, all_rows=None, policy=None):
     net = np.array([t["net_atr"] for t in trades], dtype="float64")
     blk = tm.block_boot_mean(net, n_boot=9999, seed=SEED)
     wins = net[net > 0]
@@ -172,7 +176,7 @@ def stats_block(trades):
     reasons = {}
     for t in trades:
         reasons[t["reason"]] = reasons.get(t["reason"], 0) + 1
-    return {
+    out = {
         "n": len(trades), "mean_net_atr": float(net.mean()),
         "median_net_atr": float(np.median(net)),
         "mbb": {k: blk[k] for k in ("low", "high", "p", "blockLength")},
@@ -189,6 +193,35 @@ def stats_block(trades):
         "reasons": reasons,
         "portfolio": tm.portfolio(trades),
     }
+    # All-decision accounting (review finding 6): the P5 veto's
+    # conditional (taken-only) mean must be reported alongside the
+    # unconditional all-decision expectation, with abstentions counted
+    # — so selection is never mistaken for edge.
+    if policy == "P5" and all_rows is not None:
+        taken_keys = {(t["pair"], t["dec_time"]) for t in trades}
+        n_abstained = 0
+        for r in all_rows:
+            if (r["pair"], r["dec_time"]) in taken_keys:
+                continue
+            n_abstained += 1              # decision made, trade not taken
+        out["allDecision"] = {
+            "decisions": len(all_rows), "taken": len(trades),
+            "abstained": n_abstained,
+            "mean_net_atr_taken": out["mean_net_atr"],
+            "note": "vetoed decisions are abstentions (no P&L booked); "
+                    "the taken-only mean is a CONDITIONAL statistic",
+        }
+        port_all = tm.portfolio(
+            [dict(t, take=True) for t in trades]
+            + [dict(pair=r["pair"], entry_time=r["dec_time"],
+                    exit_time=r["dec_time"] + 1, net_atr=0.0,
+                    stop_atr=1.0, take=False) for r in all_rows
+               if (r["pair"], r["dec_time"]) not in taken_keys])
+        out["allDecision"]["portfolio_taken_only"] = {
+            k: port_all[k] for k in ("final_equity", "max_drawdown",
+                                     "profit_factor", "taken", "wins",
+                                     "losses", "abstentions")}
+    return out
 
 
 def main() -> int:
@@ -208,9 +241,17 @@ def main() -> int:
     try:
         res = json.load(open(args.out))
     except (FileNotFoundError, json.JSONDecodeError):
-        res = {"scenario": "SIG_TM_CAMPAIGN", "horizon": HORIZON,
+        res = {"scenario": "SIG_TM_CAMPAIGN_V2_CORRECTED", "horizon": HORIZON,
                "seed": SEED, "preregistration":
                "docs/research/AI_ENGINE_V2_TM_PREREGISTRATION_20261130.md",
+               "correction": "derived UTC windows (review finding 1), "
+                             "event-time portfolio accounting (finding 2), "
+                             "trailing/SL executable-price booking (finding "
+                             "3), all-decision abstention accounting (finding "
+                             "6); original artifact "
+                             "sig-tm-campaign-20261130.json preserved",
+               "windowsDerived": {k: {"start": v[0], "end": v[1]}
+                                    for k, v in WINDOWS.items()},
                "policies": {}}
 
     # P0 simulated once for the paired comparisons; keyed by
@@ -227,7 +268,8 @@ def main() -> int:
         for wname, (lo, hi) in WINDOWS.items():
             wrows = [r for r in rows if lo <= r["dec_time"] < hi]
             wtrades = [t for t in trades if lo <= t["dec_time"] < hi]
-            block = stats_block(wtrades) if wtrades else {"n": 0}
+            block = stats_block(wtrades, all_rows=wrows, policy=policy) \
+                if wtrades else {"n": 0}
             block["decisionsInWindow"] = len(wrows)
             if policy != "P0" and wtrades:
                 common = [t for t in wtrades

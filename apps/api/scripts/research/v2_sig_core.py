@@ -50,6 +50,48 @@ def sig_partition_boundaries() -> dict:
     }
 
 
+def utc_epoch(iso_date: str, hour: int = 0) -> int:
+    """Epoch seconds of a UTC calendar boundary.
+
+    DERIVED, never hand-typed. Review finding (2026-11-30, PR #885):
+    the hand-typed TM constants 1775107200 / 1793577600 disagree with
+    the documented 2026-04-01 / 2026-11-01 UTC boundaries (they equal
+    2026-04-02T05:20Z / 2026-11-02T00:00Z). All window bounds must be
+    derived from calendar dates through this helper so the code and the
+    pre-registration can never drift apart.
+    """
+    ts = pd.Timestamp(f"{iso_date}T{hour:02d}:00:00Z")
+    return int(ts.timestamp())
+
+
+def tm_windows() -> dict:
+    """TM campaign windows, derived from the documented UTC boundaries.
+
+    test  = 2026-01-01 .. 2026-04-01 (SIG test window, fit-free)
+    beyond= 2026-04-01 .. 2026-11-01 (SIG-out-of-fit; NOTE: examined by
+             the prior HX research program incl. its May-Oct sealed
+             test — 'beyond', NOT globally-untouched; see the TM2
+             Amendment #2 provenance reclassification).
+    """
+    return {
+        "test": (utc_epoch("2026-01-01"), utc_epoch("2026-04-01")),
+        "beyond": (utc_epoch("2026-04-01"), utc_epoch("2026-11-01")),
+    }
+
+
+def outcome_availability_bound(dec_times, horizon_s: int) -> int:
+    """Last decision time whose full outcome window is available.
+
+    A decision is outcome-evaluable only if dec_time + horizon_s does
+    not exceed the last observed decision-row time; windows passed to
+    the runners are capped at this bound so no decision near the data
+    edge is silently dropped or half-simulated."""
+    arr = np.asarray(dec_times)
+    if arr.size == 0:
+        raise ValueError("SIG_AVAILABILITY_EMPTY")
+    return int(arr.max()) - int(horizon_s)
+
+
 SIG_PIP_SIZE = {
     # Pip = 10**(-price_digits+1): five-decimal majors (incl. USDCAD and
     # USDCHF, which are NOT JPY-style pairs) -> 0.0001; USDJPY (3 digits)

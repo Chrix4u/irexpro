@@ -59,7 +59,7 @@ def policy_params(policy: str, mag, mfe, mae, dur_s, rt_cost_pips,
 
 
 def simulate_trade(m1, i0, i1, direction_long, atr, params, cost_fn,
-                   dec_time):
+                   dec_time, entry_price=None):
     """Walk one trade on the M1 path.
 
     i0 = entry bar index (trade opens at its open); the decision bar is
@@ -67,6 +67,19 @@ def simulate_trade(m1, i0, i1, direction_long, atr, params, cost_fn,
     are referenced to the DECISION time (campaign parity: the horizon
     ends at dec_time + hold). Returns a dict with exit reason/time/
     price, net pips/ATR, MFE-to-exit and stop distance in ATR.
+
+    entry_price: ACTUAL executed entry price override (TM2 Amendment
+    #2 — actual V1 DEMO fills, never silently substituted bar opens).
+    None keeps the campaign-parity bar-open entry. The basis delta is
+    reported as entry_basis_offset.
+
+    Execution realism (review findings 2026-11-30):
+      - a close-triggered trailing exit is booked at the OBSERVED CLOSE
+        of the trigger bar (the executable price), never at the ideal
+        trailing level (gap-safe, conservative);
+      - a stop-loss triggered by a bar that OPENS beyond the stop level
+        fills at that open (gap-through), never at the stop level;
+      - take-profit limit fills at the target (never better).
     """
     o = m1["o"].to_numpy(); h = m1["h"].to_numpy()
     l = m1["l"].to_numpy(); c = m1["c"].to_numpy()
@@ -74,7 +87,8 @@ def simulate_trade(m1, i0, i1, direction_long, atr, params, cost_fn,
     if i1 is None or i1 <= i0 or not (atr > 0):
         return None
     s = 1.0 if direction_long else -1.0
-    entry = float(o[i0])
+    bar_open = float(o[i0])
+    entry = float(entry_price) if entry_price is not None else bar_open
     entry_t = int(ct[i0])
     # favourable excursion runs through the HIGH for longs and the LOW
     # for shorts; adverse through the opposite side.
@@ -109,15 +123,30 @@ def simulate_trade(m1, i0, i1, direction_long, atr, params, cost_fn,
         if hit.any():
             k_tr = int(np.argmax(hit))
             tr_level = float(best_prev[k_tr] - TRAIL_DIST_FRAC * sl_d)
+            # executable price: the observed close that triggered the
+            # trail is always <= the ideal trailing level (never book
+            # the ideal level on a gap — review finding 3)
+            tr_exec = float(min(tr_level, cc[k_tr]))
+        else:
+            tr_exec = None
+
+    # stop-loss gap-through: if the trigger bar OPENS beyond the stop,
+    # the stop cannot fill at the stop level — fill at that open
+    # (k_sl is slice-relative: the absolute bar is i0 + k_sl)
+    sl_exec = -sl_d
+    if k_sl < n:
+        gap_off = s * (float(o[i0 + k_sl]) - entry)
+        if gap_off < -sl_d:
+            sl_exec = gap_off
 
     # events strictly within the time-exit bar; same-bar ties resolved
     # conservatively: SL (0) > trailing (1) > TP (2); time exit wins
     # against any event after k_time
     events = []
     if k_sl <= k_time:
-        events.append((k_sl, 0, "sl", -sl_d))
+        events.append((k_sl, 0, "sl", sl_exec))
     if k_tr <= k_time:
-        events.append((k_tr, 1, "trail", tr_level))
+        events.append((k_tr, 1, "trail", tr_exec))
     if k_tp <= k_time:
         events.append((k_tp, 2, "tp", tp_d))
     if events:
@@ -139,6 +168,9 @@ def simulate_trade(m1, i0, i1, direction_long, atr, params, cost_fn,
     return {
         "entry_time": entry_t, "exit_time": exit_t, "reason": reason,
         "bars_held": int(k + 1),
+        "entry_price": float(entry),
+        "entry_bar_open": bar_open,
+        "entry_basis_offset": float(entry - bar_open),
         "gross_atr": float(exit_off / atr), "net_atr": float(net_atr),
         "net_pips": float(net_pips),
         "cost_pips": float(costs["roundTripPips"] + costs["financingPips"]),
@@ -148,32 +180,100 @@ def simulate_trade(m1, i0, i1, direction_long, atr, params, cost_fn,
 
 
 def portfolio(trades, risk_frac=0.01, start_equity=1.0):
-    """Sequential 1-concurrent-position-per-pair portfolio accounting.
-    trades: list of dicts with pair, entry_time, exit_time, net_atr,
-    stop_atr. Position size normalises the policy's own stop to
-    risk_frac of equity: pnl = net_atr / stop_atr * risk_frac."""
+    """Event-time portfolio accounting (review finding 2, fixed
+    2026-11-30).
+
+    Chronological open/close event ordering replaces the old
+    entry-ordered compounding, which booked each trade's eventual P&L
+    into equity at its ENTRY — using future realized equity for sizing
+    and mis-modeling overlapping cross-pair exposure.
+
+    Rules (identical for every policy):
+      - trades are processed in ENTRY order; before sizing a new entry,
+        every open trade whose EXIT precedes the new entry is settled
+        first (exit-order settlement, so realized P&L is only available
+        after it actually realizes);
+      - position size is locked at ENTRY from SETTLED equity only
+        (pnl = net_atr / stop_atr * risk_frac of equity-at-entry);
+      - one concurrent position per pair (busy rule, unchanged);
+      - aggregate exposure tracked: max concurrent open positions and
+        max aggregate locked risk (fractions of equity at entry);
+      - explicit insolvency: settled equity <= 0 halts the portfolio
+        (remaining trades unbooked, counted);
+      - a trade dict may carry take=False (P5 veto) — counted as an
+        abstention, never booked (all-decision accounting).
+
+    Drawdown is computed on the settled-equity curve (realized-only
+    basis, disclosed as such).
+    """
     eq = start_equity
     peak = eq
     max_dd = 0.0
     busy_until = {}
+    open_trades = []          # heap of (exit_time, seq, trade, pnl_frac)
+    seq = 0
     wins, losses = [], []
-    curve = []
+    abstentions = 0
+    taken = 0
+    insolvency = False
+    unbooked = 0
+    max_concurrent = 0
+    max_locked_risk = 0.0
+    locked_risk = 0.0
+    events = []               # [exit_time, settled_equity] pairs
+    import heapq
+
+    def settle(through_time):
+        """Book every open trade whose exit_time <= through_time."""
+        nonlocal eq, peak, max_dd, locked_risk, insolvency, unbooked
+        while open_trades and open_trades[0][0] <= through_time:
+            exit_t, _, _, pnl_frac, risk_amt = heapq.heappop(open_trades)
+            locked_risk -= risk_amt
+            eq *= (1.0 + pnl_frac)
+            peak = max(peak, eq)
+            max_dd = max(max_dd, (peak - eq) / peak) if peak > 0 else max_dd
+            events.append([int(exit_t), round(eq, 12)])
+            if eq <= 0:
+                insolvency = True
+
     for tr in sorted(trades, key=lambda x: x["entry_time"]):
+        if insolvency:
+            unbooked += 1
+            continue
+        if tr.get("take") is False:
+            abstentions += 1
+            continue
         p = tr["pair"]
         if tr["entry_time"] < busy_until.get(p, 0):
-            continue  # skipped: identical rule for every policy
-        pnl = tr["net_atr"] / tr["stop_atr"] * risk_frac
-        eq *= (1.0 + pnl)
-        peak = max(peak, eq)
-        max_dd = max(max_dd, (peak - eq) / peak)
-        (wins if pnl > 0 else losses).append(abs(pnl))
+            continue  # skipped: identical concurrency rule for every policy
+        settle(tr["entry_time"])     # realized P&L available at entry time
+        if insolvency or eq <= 0:
+            insolvency = True
+            unbooked += 1
+            continue
+        pnl_frac = tr["net_atr"] / tr["stop_atr"] * risk_frac
+        risk_amt = risk_frac          # locked fraction of equity-at-entry
+        heapq.heappush(open_trades,
+                       (tr["exit_time"], seq, tr, pnl_frac, risk_amt))
+        seq += 1
+        locked_risk += risk_amt
+        max_concurrent = max(max_concurrent, len(open_trades))
+        max_locked_risk = max(max_locked_risk, locked_risk)
         busy_until[p] = tr["exit_time"]
-        curve.append(eq)
+        taken += 1
+        (wins if pnl_frac > 0 else losses).append(abs(pnl_frac))
+
+    settle(float("inf"))             # settle everything still open
     pf = (sum(wins) / sum(losses)) if losses and sum(losses) > 0 else \
         (float("inf") if wins else 0.0)
     return {"final_equity": eq, "max_drawdown": max_dd, "profit_factor": pf,
-            "taken": len(wins) + len(losses), "wins": len(wins),
-            "losses": len(losses)}
+            "taken": taken, "wins": len(wins), "losses": len(losses),
+            "abstentions": abstentions, "insolvency": insolvency,
+            "unbooked_after_insolvency": unbooked,
+            "max_concurrent_positions": max_concurrent,
+            "max_locked_risk_fraction": max_locked_risk,
+            "settlement_events": events,
+            "equity_basis": "event-time settled (realized-only drawdown)"}
 
 
 def block_boot_mean(x, n_boot=9999, seed=core.SIG_SEED):

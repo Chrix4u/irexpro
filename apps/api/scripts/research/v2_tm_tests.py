@@ -2,6 +2,11 @@
 """
 V2 TM engine tests — simulator truth tables on synthetic M1 paths
 (CI: python3 v2_tm_tests.py; dependency-light: numpy + pandas only).
+
+Includes the permanent regressions for the 2026-11-30 review findings:
+derived UTC windows (finding 1), event-time portfolio accounting with
+no future-equity leakage (finding 2), executable-price trailing/SL
+booking (finding 3) and all-decision abstention accounting (finding 6).
 """
 
 import sys
@@ -10,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, "/home/z/my-project/repo/apps/api/scripts/research")
+import v2_sig_core as core
 import v2_tm_engine as tm
 
 failures = []
@@ -62,15 +68,52 @@ m1b = mk_m1(both, both + 0.0007, both - 0.0007, both)
 tr = tm.simulate_trade(m1b, 1, 11, True, ATR, p0, cost_fn, 60)
 check("same-bar SL+TP -> SL (conservative)", tr["reason"] == "sl")
 
-# 4. P3 trailing: spike then fade -> trail exit with positive gross
+# 4. P3 trailing: spike then fade -> trail exit booked at the OBSERVED
+# CLOSE of the trigger bar (executable price), never the ideal level
 spike = np.array([1.0, 1.0005, 1.0012, 1.0010, 1.0006, 1.0002, 0.9998]
                  + [1.0] * 5)
 m1s = mk_m1(spike, spike + 0.0001, spike - 0.0001, spike)
 p3 = tm.policy_params("P3", 0.0, 1.2, 0.4, 1e9, 1.0, 1.0, 0.0001)
 tr = tm.simulate_trade(m1s, 1, 11, True, ATR, p3, cost_fn, 60)
 check("P3 spike-fade exits trail", tr["reason"] == "trail")
-check("P3 trail gross positive (0.55 ATR)", abs(tr["gross_atr"] - 0.55)
-      < 1e-6)
+check("P3 trail books the executable close (0.50 ATR)",
+      abs(tr["gross_atr"] - 0.50) < 1e-6)
+check("P3 trail never books above the ideal level (0.55 ATR)",
+      tr["gross_atr"] <= 0.55 + 1e-12)
+
+# 4b. trailing across a GAP: the fade bar's close jumps straight
+# through the ideal trailing level (but stays above the stop) — the
+# executable close is booked, worse than the ideal level
+gap_path = np.array([1.0, 1.0005, 1.0012, 1.0011, 1.0008] + [1.0008] * 7)
+m1g = mk_m1(gap_path, gap_path + 0.0001, gap_path - 0.0001, gap_path)
+tr = tm.simulate_trade(m1g, 1, 11, True, ATR, p3, cost_fn, 60)
+check("gap trail exits at the gapped close, not the ideal level",
+      tr["reason"] == "trail" and abs(tr["gross_atr"] - 0.30) < 1e-6
+      and tr["gross_atr"] < 0.55 - 1e-6)
+
+# 4c. stop-loss GAP-THROUGH: the SL trigger bar opens beyond the stop —
+# fill at that open, worse than the stop level
+gap_sl = np.array([1.0, 1.0004, 0.9960] + [0.9960] * 9)
+m1gs = mk_m1(gap_sl, gap_sl + 0.0002, gap_sl - 0.0002, gap_sl)
+tr = tm.simulate_trade(m1gs, 1, 11, True, ATR, p0, cost_fn, 60)
+check("gap SL fills at the gapped open (worse than -1 ATR)",
+      tr["reason"] == "sl" and abs(tr["gross_atr"]
+                                   - (0.9960 - 1.0004) / ATR) < 1e-6)
+# short-side symmetry for the gap-through (entry is bar1 = 0.9996)
+gap_sl_s = np.array([1.0, 0.9996, 1.0040] + [1.0040] * 9)
+m1gss = mk_m1(gap_sl_s, gap_sl_s + 0.0002, gap_sl_s - 0.0002, gap_sl_s)
+tr = tm.simulate_trade(m1gss, 1, 11, False, ATR, p0, cost_fn, 60)
+check("short gap SL fills at the gapped open",
+      tr["reason"] == "sl" and abs(tr["gross_atr"]
+                                   - (0.9996 - 1.0040) / ATR) < 1e-6)
+
+# 4d. actual entry-price override: barriers are measured from the ACTUAL
+# fill, not the bar open, and the basis offset is reported
+tr_a = tm.simulate_trade(m1s, 1, 11, True, ATR, p3, cost_fn, 60,
+                         entry_price=1.0008)
+check("entry override is used and disclosed",
+      tr_a["entry_price"] == 1.0008 and tr_a["entry_bar_open"] == 1.0005
+      and abs(tr_a["entry_basis_offset"] - 0.0003) < 1e-12)
 
 # 5. P2 duration time-exit on a flat path (no barrier touches); the
 # duration label convention runs from the DECISION time, so a 120 s
@@ -105,18 +148,119 @@ check("portfolio equity ~1.0", abs(port["final_equity"] - 1.0 * 1.01 * 0.99)
       < 1e-12)
 check("portfolio profit factor 1.0", abs(port["profit_factor"] - 1.0)
       < 1e-12)
+check("portfolio reports event-time basis + exposure fields",
+      port["max_concurrent_positions"] == 1
+      and abs(port["max_locked_risk_fraction"] - 0.01) < 1e-12
+      and port["insolvency"] is False)
 
-# 9. concurrency cap: overlapping trade skipped
+# 8b. NO FUTURE-EQUITY LEAKAGE (review finding 2): the settlement
+# curve must book P&L in EXIT order at the moment it realizes — B's
+# settlement (t=60) reflects ONLY B; A's win is still unrealized then.
+seq_trades = [
+    {"pair": "A", "entry_time": 0, "exit_time": 100,
+     "net_atr": 1.0, "stop_atr": 1.0},    # +1% when it settles at t=100
+    {"pair": "B", "entry_time": 50, "exit_time": 60,
+     "net_atr": -1.0, "stop_atr": 1.0},   # -1% when it settles at t=60
+]
+port_seq = tm.portfolio(seq_trades)
+check("settlement curve is exit-ordered, realized-only",
+      port_seq["settlement_events"] == [[60, 0.99], [100, 0.9999]])
+check("no future realized-equity leakage at B's entry",
+      port_seq["settlement_events"][0][1] == 0.99)
+check("cross-pair overlap tracked as concurrent exposure",
+      port_seq["max_concurrent_positions"] == 2)
+check("final equity is the commutative product",
+      abs(port_seq["final_equity"] - 0.99 * 1.01) < 1e-12)
+
+# 8c. insolvency masking: under entry-ordered compounding a big OPEN
+# winner would mask a real realized ruin; event-time accounting books
+# the ruin when it happens and unbooks later entries
+mask = [
+    {"pair": "A", "entry_time": 0, "exit_time": 100,
+     "net_atr": 1.0, "stop_atr": 1.0},     # big OPEN winner at t<100
+    {"pair": "B", "entry_time": 10, "exit_time": 20,
+     "net_atr": -300.0, "stop_atr": 1.0},  # realized ruin at t=20
+    {"pair": "C", "entry_time": 30, "exit_time": 40,
+     "net_atr": 5.0, "stop_atr": 1.0},     # must be unbooked (insolvent)
+]
+port_m = tm.portfolio(mask)
+check("realized ruin not masked by an open future winner",
+      port_m["insolvency"] is True
+      and port_m["unbooked_after_insolvency"] == 1
+      and port_m["final_equity"] <= 0)
+
+# 8d. explicit insolvency: a -200R trade wipes the account; the rest is
+# unbooked and reported
+ruin = [
+    {"pair": "A", "entry_time": 0, "exit_time": 10,
+     "net_atr": -300.0, "stop_atr": 1.0},
+    {"pair": "B", "entry_time": 20, "exit_time": 30,
+     "net_atr": 5.0, "stop_atr": 1.0},
+]
+port_r = tm.portfolio(ruin)
+check("insolvency halts the portfolio and counts unbooked trades",
+      port_r["insolvency"] is True and port_r["final_equity"] <= 0
+      and port_r["unbooked_after_insolvency"] == 1)
+
+# 8e. all-decision abstention accounting: take=False entries are
+# counted as abstentions and never booked
+with_abst = [
+    {"pair": "A", "entry_time": 0, "exit_time": 10,
+     "net_atr": 1.0, "stop_atr": 1.0},
+    {"pair": "B", "entry_time": 1, "exit_time": 2,
+     "net_atr": 100.0, "stop_atr": 1.0, "take": False},
+]
+port_ab = tm.portfolio(with_abst)
+check("abstentions counted, never booked",
+      port_ab["taken"] == 1 and port_ab["abstentions"] == 1
+      and abs(port_ab["final_equity"] - 1.01) < 1e-12)
+
+# 9. concurrency cap: overlapping same-pair trade skipped
 trades.append({"pair": "X", "entry_time": 5, "exit_time": 8,
                "net_atr": 5.0, "stop_atr": 1.0})
 port2 = tm.portfolio(trades)
 check("overlap skipped (taken=2)", port2["taken"] == 2)
 
 # 10. financing: crossing 22:00 UTC adds financing pips
-import v2_sig_core as core
 cst = core.pepperstone_cost_pips("EURUSD", 1.08, entry_time=1700000000,
                                  exit_time=1700090000)
 check("financing applied across 22:00 line", cst["financingPips"] > 0)
+
+# ── review finding 1: derived UTC window constants ─────────────────────
+check("derived UTC epoch: 2026-04-01T00:00Z == 1775001600",
+      core.utc_epoch("2026-04-01") == 1775001600)
+check("derived UTC epoch: 2026-11-01T00:00Z == 1793491200",
+      core.utc_epoch("2026-11-01") == 1793491200)
+check("derived UTC epoch: 2026-01-01T00:00Z == 1767225600",
+      core.utc_epoch("2026-01-01") == 1767225600)
+check("the hand-typed defective constants are rejected",
+      1775107200 != core.utc_epoch("2026-04-01")
+      and 1793577600 != core.utc_epoch("2026-11-01"))
+win = core.tm_windows()
+check("TM windows are the documented UTC boundaries",
+      win["test"] == (1767225600, 1775001600)
+      and win["beyond"] == (1775001600, 1793491200))
+check("TM windows are contiguous",
+      win["test"][1] == win["beyond"][0])
+check("outcome availability bound subtracts the horizon",
+      core.outcome_availability_bound([1000, 2000, 3000], 240 * 60)
+      == 3000 - 240 * 60)
+
+# ── cost/pip conversions across ALL six instruments (audit item) ──────
+for pair, price in (("EURUSD", 1.08), ("GBPUSD", 1.27), ("AUDUSD", 0.65),
+                    ("USDJPY", 152.0), ("USDCAD", 1.36), ("USDCHF", 0.88)):
+    cst = core.pepperstone_cost_pips(pair, price)
+    rt = cst["roundTripPips"]
+    check(f"{pair}: round-trip cost plausible (1..30 pips), got {rt:.2f}",
+          1.0 <= rt <= 30.0)
+for pair in ("USDCAD", "USDCHF"):
+    cst = core.pepperstone_cost_pips(pair, 1.36 if pair == "USDCAD" else 0.88)
+    check(f"{pair} pip-value regression (10/price, NOT 1000/price)",
+          abs(cst["pipValueUsd"] - 10.0 / (1.36 if pair == "USDCAD"
+                                           else 0.88)) < 1e-9)
+cstj = core.pepperstone_cost_pips("USDJPY", 152.0)
+check("USDJPY pip value 1000/price", abs(cstj["pipValueUsd"]
+                                         - 1000.0 / 152.0) < 1e-9)
 
 print()
 if failures:
