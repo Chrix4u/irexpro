@@ -135,13 +135,19 @@ import numpy as _np
 n_e, n_b = 60, 600
 ev_rows = {"abs_ret": _np.abs(_np.random.default_rng(1).normal(
     0, 0.001, n_e)), "pred_mag": _np.abs(
-    _np.random.default_rng(2).normal(0, 0.001, n_e))}
+    _np.random.default_rng(2).normal(0, 0.001, n_e)),
+    "dec_time": _np.sort(_np.random.default_rng(5).integers(
+        1_700_000_000, 1_760_000_000, n_e))}
 base_rows = {"abs_ret": _np.abs(_np.random.default_rng(3).normal(
     0, 0.001, n_b)), "pred_mag": _np.abs(
-    _np.random.default_rng(4).normal(0, 0.001, n_b))}
+    _np.random.default_rng(4).normal(0, 0.001, n_b)),
+    "dec_time": _np.sort(_np.random.default_rng(6).integers(
+        1_700_000_000, 1_760_000_000, n_b))}
 d = ev.ev3_boot(ev_rows, base_rows, n_boot=199)
 check("EV3 delta bootstrap runs and reports a CI",
-      d["point"] is not None and d["low"] is not None)
+      d["point"] is not None and d["low"] is not None
+      and d["nEvent"] == 60 and d["nBase"] == 600)
+check("EV3 baseline-fixed note disclosed", "fixed" in d.get("note", ""))
 
 # ---- 5. window_of boundaries
 check("window boundaries follow the frozen dataset splits",

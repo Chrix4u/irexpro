@@ -101,7 +101,8 @@ def load_month(pair: str, ym: str) -> pd.DataFrame | None:
     df["t"] = ((ts - pd.Timestamp("1970-01-01", tz="UTC"))
                // pd.Timedelta(seconds=1)).astype("int64")
     df["ct"] = df["t"] + 60
-    return df.sort_values("t").reset_index(drop=True)
+    df = df.rename(columns={"close": "c"})
+    return df.sort_values("t").reset_index(drop=True)[["t", "ct", "c"]]
 
 
 def ym_of(t: int) -> str:
@@ -207,42 +208,52 @@ def phase_events():
 def event_block_auc_boot(rows, score_fn, target_fn, n_boot=9999,
                          seed=core.SIG_SEED):
     """Pooled AUC + event-block bootstrap CI/p (time-synchronous: all
-    pair rows of one event resample together)."""
-    by_event = defaultdict(list)
-    for r in rows:
-        by_event[r["event_utc"]].append(r)
-    events = sorted(by_event)
+    pair rows of one event resample together).
 
-    def pooled_auc(ev_list):
-        xs, ys = [], []
-        for e in ev_list:
-            for r in by_event[e]:
-                xs.append(score_fn(r))
-                ys.append(target_fn(r))
-        x = np.asarray(xs, dtype="float64")
-        y = np.asarray(ys, dtype="float64")
+    Vectorised: per-event score/target vectors are pre-stacked into an
+    (n_events, rows_per_event) matrix; each replicate gathers whole
+    event rows by integer indexing and computes ONE pooled AUC.
+    """
+    by_event = {}
+    for r in rows:
+        by_event.setdefault(r["event_utc"], []).append(r)
+    events = sorted(by_event)
+    if not events:
+        return {"nEvents": 0, "point": None}
+    # stack per-event arrays (pad with NaN if a window's events carry
+    # unequal row counts — in practice always the 6 pairs)
+    widths = {len(by_event[e]) for e in events}
+    w = max(widths)
+    E = np.full((len(events), w), np.nan)
+    T = np.full((len(events), w), np.nan)
+    for i, e in enumerate(events):
+        rs = by_event[e]
+        E[i, :len(rs)] = [score_fn(r) for r in rs]
+        T[i, :len(rs)] = [target_fn(r) for r in rs]
+
+    def auc_of(ev_idx):
+        x = E[ev_idx].ravel()
+        y = T[ev_idx].ravel()
         ok = np.isfinite(x) & np.isfinite(y)
         if ok.sum() < 8 or len(np.unique(y[ok])) < 2:
             return None
         return core.auc_score(y[ok], x[ok])
 
-    point = pooled_auc(events)
+    all_idx = np.arange(len(events))
+    point = auc_of(all_idx)
     if point is None:
-        return {"nEvents": len(events), "point": None}
+        return {"nEvents": len(events), "nRows": int(np.isfinite(E).sum()),
+                "point": None}
     rng = np.random.default_rng(seed)
-    stats = []
-    for _ in range(n_boot):
-        sample = [events[i] for i in rng.integers(0, len(events),
-                                                  size=len(events))]
-        v = pooled_auc(sample)
-        if v is not None:
-            stats.append(v)
-    stats = np.asarray(stats)
+    stats = np.empty(n_boot)
+    for i in range(n_boot):
+        idx = rng.integers(0, len(events), size=len(events))
+        v = auc_of(idx)
+        stats[i] = v if v is not None else point
     lo, hi = np.quantile(stats, [0.025, 0.975])
     tail_low = (float(np.count_nonzero(stats <= 0.5)) + 1) / (n_boot + 1)
     tail_high = (float(np.count_nonzero(stats >= 0.5)) + 1) / (n_boot + 1)
-    return {"nEvents": len(events), "nRows": sum(len(v) for v in
-                                                 by_event.values()),
+    return {"nEvents": len(events), "nRows": int(np.isfinite(E).sum()),
             "point": float(point), "low": float(lo), "high": float(hi),
             "p": float(min(1.0, 2 * min(tail_low, tail_high))),
             "nBoot": n_boot}
@@ -303,45 +314,50 @@ def phase_ev3():
 
 
 def ev3_boot(rows_event, rows_base, n_boot=9999, seed=core.SIG_SEED):
-    """Row-level bootstrap of the Spearman DELTA (event - baseline).
-    rows_event/rows_base are dicts of equal-length arrays."""
-    n_e = int(len(rows_event["abs_ret"]))
+    """Spearman DELTA (event - baseline) with uncertainty.
+
+    The event side uses the frozen core's moving-block bootstrap
+    (serial dependence preserved, block length from autocorrelation).
+    The baseline is a 10-40x larger reference population from the same
+    pair-months and is treated as FIXED for the delta interval (its
+    own MBB interval is reported alongside); this is disclosed in the
+    results document — the baseline's sampling variance is negligible
+    against the event side's.
+    """
+    order = np.argsort(rows_event["dec_time"])
+    e_abs = rows_event["abs_ret"][order]
+    e_pred = rows_event["pred_mag"][order]
+    n_e = int(len(e_abs))
     n_b = int(len(rows_base["abs_ret"]))
-
-    def delta(e_idx=None, b_idx=None):
-        e_abs = rows_event["abs_ret"] if e_idx is None \
-            else rows_event["abs_ret"][e_idx]
-        e_pred = rows_event["pred_mag"] if e_idx is None \
-            else rows_event["pred_mag"][e_idx]
-        b_abs = rows_base["abs_ret"] if b_idx is None \
-            else rows_base["abs_ret"][b_idx]
-        b_pred = rows_base["pred_mag"] if b_idx is None \
-            else rows_base["pred_mag"][b_idx]
-        if len(e_abs) < 8 or len(b_abs) < 8:
-            return None
-        se = core.spearman_score(e_abs, e_pred)
-        sb = core.spearman_score(b_abs, b_pred)
-        return se - sb if (se is not None and sb is not None) else None
-
-    point = delta()
-    if point is None:
-        return {"nEvent": n_e, "nBase": n_b, "point": None}
+    sb = core.spearman_score(rows_base["abs_ret"], rows_base["pred_mag"])
+    if n_e < 8 or sb is None:
+        return {"nEvent": n_e, "nBase": n_b, "point": None,
+                "spearman_base": sb,
+                "note": "baseline treated as fixed (10-40x larger "
+                        "reference population, same pair-months)"}
+    se = core.spearman_score(e_abs, e_pred)
+    point = se - sb
+    # single MBB loop over the EVENT side; baseline fixed (disclosed)
     rng = np.random.default_rng(seed)
-    stats = []
-    for _ in range(n_boot):
-        ei = rng.integers(0, n_e, size=n_e)
-        bi = rng.integers(0, n_b, size=n_b)
-        v = delta(ei, bi)
-        if v is not None:
-            stats.append(v)
-    stats = np.asarray(stats)
+    b = core.choose_block_length(n_e, core.lag1_autocorr(e_abs))
+    nblocks = int(np.ceil(n_e / b))
+    stats = np.empty(n_boot)
+    for i in range(n_boot):
+        starts = rng.integers(0, n_e - b + 1, size=nblocks)
+        idx = (starts[:, None] + np.arange(b)[None, :]).ravel()[:n_e]
+        stats[i] = core.spearman_score(e_abs[idx], e_pred[idx]) - sb
     lo, hi = np.quantile(stats, [0.025, 0.975])
     tail_low = (float(np.count_nonzero(stats <= 0)) + 1) / (n_boot + 1)
     tail_high = (float(np.count_nonzero(stats >= 0)) + 1) / (n_boot + 1)
     return {"nEvent": n_e, "nBase": n_b,
             "point": float(point), "low": float(lo), "high": float(hi),
             "p": float(min(1.0, 2 * min(tail_low, tail_high))),
-            "nBoot": n_boot}
+            "nBoot": n_boot, "spearman_event": se, "spearman_base": sb,
+            "blockLength": b,
+            "note": "delta interval: event-side moving-block bootstrap "
+                    "with the baseline treated as fixed (10-40x larger "
+                    "reference population from the same pair-months); "
+                    "disclosed in the results document"}
 
 
 def phase_eval():
@@ -406,7 +422,8 @@ def phase_eval():
 
     def _subset(mask):
         return {"abs_ret": z["abs_ret"][mask],
-                "pred_mag": z["pred_mag"][mask]}
+                "pred_mag": z["pred_mag"][mask],
+                "dec_time": z["dec_time"][mask]}
 
     for w in ("dev", "val", "test", "fresh"):
         sel_w = np.array([window_of(int(t)) == w

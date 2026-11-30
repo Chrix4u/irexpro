@@ -713,3 +713,41 @@ evidence acquisition in parallel.
 **Checkpoint (2026-11-30 ~07:45Z):** TM3 negative result recorded and
 pushed; schema-v5 replay verified READY; corpus recovery running;
 V2 remains NOT_RECOMMENDED; no authority changes.
+
+### Session #4 continuation: corpus restoration completed; SIG-EV executed single-shot — negative
+
+- [x] **A-34 (corpus recovery) COMPLETE for HistData** — 305/366
+  canonical pair-months restored (b74d0507 census: all hash-verified,
+  clock states 144 clean / 161 repaired; 61 months provider-REFUSED —
+  the 2022-2023 defective re-issues + 202410/202510; the importer
+  correctly refuses, never guesses). Durability archive built + verified
+  (m1-canonical-corpus-session4, 610 files, 822 MB, all SHA-256 OK).
+  Dukascopy alt-source still HTTP 429 — A-19 (USDJPY_202604,
+  USDCAD_202607) stays queued; non-blocking (neither month is in the
+  November cohort window).
+- [x] **A-35 (item 1, SIG-EV) EXECUTED — NEGATIVE.** Event list frozen
+  from official public calendars (225 events, verified; one provisional
+  date CORRECTED during verification by the fail-closed gate: PPI
+  Dec-2022 = Dec 13, the same-day CPI+PPI stack) and committed before
+  any evaluation (cbfe964a). Single-shot on the restored corpus: 146
+  usable all-six-pair events (96 dev / 22 val / 12 test / 16 fresh).
+  **EV1 momentum DISCOVERY_FAIL (dev AUC 0.443/0.471 — below the
+  null); EV2 reversal met the dev bar but TEST_FAIL with window
+  instability (dev 0.445-0.469 reversal / test 0.585 momentum / fresh
+  0.303 reversal — no reliable effect); EV3 sharpening DISCOVERY_FAIL
+  with a disclosed secondary finding: the magnitude model DEGRADES on
+  post-release windows everywhere (dev Δ −0.146, fresh Δ −0.203) —
+  event windows are a signal-blunting regime, not an amplifier.**
+  Family closed. See `AI_ENGINE_V2_SIG_EV_RESULTS_20261130.md` +
+  artifact sig-ev-20261130.json. SIG-MI remains blocked on tick-corpus
+  storage (feasibility: streaming extraction + durable store needed;
+  new pre-registration required when infrastructure allows).
+- [ ] **A-28 (unchanged)** — actual-DEMO comparison blocked on the
+  operator export (exporter v5 ready; ChatGPT proceeding).
+
+**Checkpoint (2026-11-30 ~10:30Z):** directives 1 (EV done, MI
+feasibility documented), 2 (corpus at HistData limit + archive), 3/4/5
+(TM3 negative with full decomposition), 6 (schema-v5 replay READY) and
+7 (backlog + immediate pushes) all addressed. Two of three Phase-4
+families closed negative; V2 remains NOT_RECOMMENDED; no authority
+changes; no profitability claims anywhere.
