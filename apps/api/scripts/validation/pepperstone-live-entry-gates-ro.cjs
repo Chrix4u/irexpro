@@ -10,10 +10,27 @@ function tally(items){
   const m=new Map();for(const v of items)m.set(v,(m.get(v)||0)+1);
   return Object.fromEntries([...m].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])));
 }
+// Stable categories only: do not export arbitrary broker error strings in
+// the aggregate breakdown. Execution failure is not proof of a broker order.
+function lateFailureCategory(row){
+  const state=row.outcome_state;
+  const reason=typeof row.outcome_reason==='string'?row.outcome_reason:'';
+  if(state==='RISK_REJECTED'){
+    const code=/^([A-Z][A-Z0-9_]{1,79}):/.exec(reason)?.[1];
+    return code?'RISK:'+code:'RISK:UNCLASSIFIED';
+  }
+  if(state==='EXECUTION_FAILED'||state==='EXECUTION_REJECTED'){
+    const code=/^Position sizing\/allocation failed closed \[([A-Z][A-Z0-9_]{1,79})\]:/.exec(reason)?.[1];
+    return code?'SIZING_OR_ALLOCATION:'+code:'EXECUTION:'+state;
+  }
+  if(state==='SIGNAL_INVALID')return 'SIGNAL:INVALID';
+  return null;
+}
 function summarizeLiveEntryDecisions(rows,{countOrders=0}={}){
   let admitted=0,qualified=0,both=0,matching=0,authorized=0,paper=0,primary=0,bridges=0,lateGateFailures=0;
   const reasons=[],blocks=[],outcomes=[],latest=new Map();
-  const primaryVetoes=[],driftDiagnostics=[],policyVersions=[],driftVersions=[];
+  const primaryVetoes=[],driftDiagnostics=[],policyVersions=[],driftVersions=[],lateFailures=[];
+  let executionSucceeded=0,authorizedOutcomeUnknown=0;
   let primaryHeldBeforeBroker=0,primaryHeldWithoutReason=0;
   for(const r of rows){
     const a=r.plan_b_admitted===true||r.plan_b_admitted==='true',q=r.route&&r.route!=='ABSTAIN';
@@ -43,9 +60,13 @@ function summarizeLiveEntryDecisions(rows,{countOrders=0}={}){
     if(primaryAuthorized&&r.plan_b_route==='CONFIRMED_REVERSAL'&&
        (r.route==='M1_EARLY_TRANSITION'||
         (r.route==='M1_TREND_CONTINUATION'&&r.reversal_bridge==='true')))bridges++;
-    if(r.execution_authority==='BROKER_NATIVE')authorized++;
-    if(r.execution_authority==='BROKER_NATIVE'&&
-      ['SIGNAL_INVALID','RISK_REJECTED','EXECUTION_REJECTED'].includes(r.outcome_state))lateGateFailures++;
+    if(r.execution_authority==='BROKER_NATIVE'){
+      authorized++;
+      const category=lateFailureCategory(r);
+      if(category){lateGateFailures++;lateFailures.push(category);}
+      else if(r.outcome_state==='EXECUTION_SUCCEEDED')executionSucceeded++;
+      else authorizedOutcomeUnknown++;
+    }
     if(r.execution_authority==='PAPER_ONLY_RESEARCH')paper++;
     reasons.push(r.m1_reason||'UNKNOWN');
     blocks.push(...normalizeBlockers(r.blockers));
@@ -70,6 +91,7 @@ function summarizeLiveEntryDecisions(rows,{countOrders=0}={}){
     driftDiagnostics:tally(driftDiagnostics),policyVersions:tally(policyVersions),
     driftVersions:tally(driftVersions),
     brokerNativeAuthorityGranted:authorized,brokerAuthorizedButRejected:lateGateFailures,
+    executionSucceeded,authorizedOutcomeUnknown,lateGateFailureCategories:tally(lateFailures),
     paperOnlyResearch:paper,
     recordedLiveOrders:countOrders,
     assessment:rows.length===0?'NO_RECENT_LIVE_DECISIONS':
