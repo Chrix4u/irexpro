@@ -200,8 +200,15 @@ check("export bounds disagreeing with the replay freeze abort",
 check("export bounds matching the replay freeze pass",
       tm2.verify_cohort_binding(
           {"frozenCohort": {"entryStartUtc": "2026-11-10T00:00:00Z",
-                            "entryEndUtc": "2026-11-29T22:30:00Z"}},
+                            "entryEndUtc": "2026-11-29T22:30:00Z",
+                            "settlementCutoffUtc": "2026-11-30T00:00:00Z"}},
           {"start": 1794268800, "end": 1795991400}) is None)
+check("export cannot silently move the fixed settlement cutoff",
+      aborts(lambda: tm2.verify_cohort_binding(
+          {"frozenCohort": {"entryStartUtc": "2026-11-10T00:00:00Z",
+                            "entryEndUtc": "2026-11-29T22:30:00Z",
+                            "settlementCutoffUtc": "2026-11-30T04:00:00Z"}},
+          {"start": 1794268800, "end": 1795991400})))
 check("manifest without a frozenCohort block fails the binding check",
       aborts(lambda: tm2.verify_cohort_binding(
           {}, {"start": 1794268800, "end": 1795991400})))
