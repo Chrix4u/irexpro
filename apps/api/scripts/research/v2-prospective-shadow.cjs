@@ -70,6 +70,28 @@ function settle(d,first,last){
   return {status:'SETTLED_QUOTE_ONLY',entryAt:a.at,exitAt:b.at,
     v1Mirror:score(d.v1Mirror),v2:score(d.v2)};
 }
+// Frozen parallel measurement, not a replacement for the primary mark.
+// Register BEFORE the observation horizon; never rescore legacy exclusions.
+const PARALLEL_MARK_POLICY='LATEST_POSITIVE_NATIVE_FINAL15S_V1';
+function settleParallel(d,first,last){
+  if(d.parallelMarkPolicy!==PARALLEL_MARK_POLICY)return null;
+  const positive=row=>row?{...row,
+    bid_close:row.last_positive_bid,ask_close:row.last_positive_ask,
+    last_quote_sample_at:row.last_positive_sample_at}:null;
+  return {...settle(d,positive(first),positive(last)),markPolicy:PARALLEL_MARK_POLICY};
+}
+function summarizeParallel(events){
+  const decisions=events.filter(d=>d.kind==='DECISION'&&d.parallelMarkPolicy===PARALLEL_MARK_POLICY);
+  const keys=new Set(decisions.map(d=>d.key));
+  const original=events.filter(x=>x.kind==='SETTLEMENT'&&keys.has(x.key));
+  const alternate=original.filter(x=>x.parallelMark?.markPolicy===PARALLEL_MARK_POLICY)
+    .map(x=>({...x,...x.parallelMark}));
+  const originalSummary=summarize([...decisions,...original]);
+  const alternateSummary=summarize([...decisions,...alternate]);
+  return {markPolicy:PARALLEL_MARK_POLICY,registered:decisions.length,
+    primary:originalSummary,alternate:alternateSummary,
+    settlementCoverageOnly:true,notBrokerExecutions:true,fullCostsIncluded:false};
+}
 function summarize(events){
   const decisions=events.filter(x=>x.kind==='DECISION'),settlements=events.filter(x=>x.kind==='SETTLEMENT');
   const metrics=key=>{const values=settlements.map(x=>x[key]?.netOfSpreadPips).filter(Number.isFinite);
@@ -113,4 +135,4 @@ function summarize(events){
     pending:decisions.length-settlements.length,v1Mirror:metrics('v1Mirror'),v2:metrics('v2'),
     actualV1BrokerAuthorizedDecisions:decisions.reduce((n,x)=>n+(x.actualV1Authorized||0),0)};
 }
-module.exports={PAIRS,M5,MINUTE,HORIZON,evaluate,settle,summarize,hash};
+module.exports={PAIRS,M5,MINUTE,HORIZON,evaluate,settle,summarize,hash,PARALLEL_MARK_POLICY,settleParallel,summarizeParallel};
