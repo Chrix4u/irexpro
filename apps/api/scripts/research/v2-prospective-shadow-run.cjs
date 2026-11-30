@@ -2,7 +2,7 @@
 // Dedicated read-only observation runner. Runtime requires explicit operator
 // environment path and private state path, not a production application boot.
 const fs=require('node:fs'),path=require('node:path');
-const {PAIRS,M5,MINUTE,HORIZON,evaluate,settle,summarize,hash}=require('./v2-prospective-shadow.cjs');
+const {PAIRS,M5,MINUTE,HORIZON,evaluate,settle,summarize,hash,PARALLEL_MARK_POLICY,settleParallel,summarizeParallel}=require('./v2-prospective-shadow.cjs');
 const MAX_LEDGER=16*1024*1024;
 const required=name=>{const v=process.env[name];if(!v)throw Error('MISSING_RUNTIME_CONFIGURATION');return v;};
 function readLedger(p){
@@ -65,7 +65,7 @@ async function main(){
   // Keep every distinct broker connection separate, even within DEMO/LIVE.
   const scopes=()=>[...new Set(events.map(e=>e.scopeHash))].map(k=>{
     const own=events.filter(e=>e.scopeHash===k);
-    return {scopeAlias:k.slice(0,16),accountType:own[0].accountType,...summarize(own)};
+    return {scopeAlias:k.slice(0,16),accountType:own[0].accountType,...summarize(own),parallelQuoteMeasurement:summarizeParallel(own)};
   });
   let accountType=null,sourceStatus='NO_UNIQUE_ACTIVE_SOURCE',settlementDiagnostics=null;
   await db.connect();
@@ -76,9 +76,11 @@ async function main(){
     const selected=selectSettlementWork(events,known,env.VPS_FOREX_SCANNER_USER_ID,observedAt);
     settlementDiagnostics={...selected.counts,processed:selected.work.length};
     for(const {decision:d,connection:c,start,finish} of selected.work){
-      const rows=(await db.query("SELECT bucket_time,source,bid_close,ask_close,last_quote_sample_at FROM market_data.provider_quote_candles WHERE connection_id=$1 AND instrument=$2 AND timeframe='M1' AND bucket_time=ANY($3::timestamptz[])",[c.id,d.instrument,[new Date(start).toISOString(),new Date(finish).toISOString()]])).rows;
+      const rows=(await db.query("SELECT bucket_time,source,bid_close,ask_close,last_quote_sample_at,last_positive_bid,last_positive_ask,last_positive_sample_at FROM market_data.provider_quote_candles WHERE connection_id=$1 AND instrument=$2 AND timeframe='M1' AND bucket_time=ANY($3::timestamptz[])",[c.id,d.instrument,[new Date(start).toISOString(),new Date(finish).toISOString()]])).rows;
+      const first=rows.find(r=>new Date(r.bucket_time).getTime()===start),last=rows.find(r=>new Date(r.bucket_time).getTime()===finish);
+      const parallelMark=settleParallel(d,first,last);
       append({kind:'SETTLEMENT',key:d.key,scopeHash:d.scopeHash,accountType:d.accountType,settledAt:Date.now(),
-        ...settle(d,rows.find(r=>new Date(r.bucket_time).getTime()===start),rows.find(r=>new Date(r.bucket_time).getTime()===finish))});
+        ...settle(d,first,last),...(parallelMark?{parallelMark}:{})});
     }
     // Data source only. Even if LIVE market quotes are selected, V2 has no
     // account execution capability. Never mix accounts in a paired record.
@@ -92,7 +94,7 @@ async function main(){
         const key=hash([scopeHash,pair,d.barEnd]);
         if(keys.has('DECISION:'+key))continue;
         const actual=(await db.query("SELECT COUNT(*)::int AS n,COUNT(*) FILTER(WHERE execution_authority='BROKER_NATIVE')::int AS authorized FROM trading.m1_tactical_decisions WHERE user_id=$1 AND broker_connection_id=$2 AND instrument=$3 AND evaluated_at>=$4 AND evaluated_at<$5",[env.VPS_FOREX_SCANNER_USER_ID,c.id,pair,new Date(d.barEnd-M5).toISOString(),new Date(d.barEnd).toISOString()])).rows[0];
-        append({kind:'DECISION',key,scopeHash,accountType,instrument:pair,registeredAt:Date.now(),actualV1Decisions:actual.n,actualV1Authorized:actual.authorized,...d});
+        append({kind:'DECISION',key,scopeHash,accountType,instrument:pair,registeredAt:Date.now(),actualV1Decisions:actual.n,actualV1Authorized:actual.authorized,parallelMarkPolicy:PARALLEL_MARK_POLICY,...d});
       }
     }
     await db.query('ROLLBACK');
