@@ -171,7 +171,7 @@ def _finite(v) -> bool:
 def load_export(csv_path: str, manifest_path: str, sidecar_path: str | None = None,
                 complete_path: str | None = None,
                 allowed_conventions: tuple = (DECLARED_CONVENTION,)):
-    """Load + fail-closed validate the frozen V1 DEMO export (schema v4).
+    """Load + fail-closed validate the frozen V1 DEMO export (schema v5).
 
     Binds ALL artifacts: CSV + manifest + .sha256 sidecar + atomic
     completion marker, every hash cross-checked against the actual bytes;
