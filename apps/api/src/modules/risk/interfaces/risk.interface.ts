@@ -213,4 +213,14 @@ export interface RiskContextSnapshot {
   sessionOpeningBalance?: string;
   /** Round 5 (#317): the monotonic peak equity used for drawdown. */
   sessionPeakEquity?: string;
+  /** Account-scoped evidence for a rejected MARKET protection geometry check. */
+  marketProtectionGeometry?: {
+    direction: 'BUY' | 'SELL';
+    executableEntry: string;
+    stopLoss: string | null;
+    takeProfit: string | null;
+    minimumStopLossPips: string;
+    accountType: string;
+    stage: 'STOP_DISTANCE' | 'TARGET_DIRECTION';
+  };
 }
