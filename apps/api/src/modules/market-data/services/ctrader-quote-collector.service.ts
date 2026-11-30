@@ -508,16 +508,27 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
     }
     try {
       const rows = await this.store.getStoredCandles(
-        connectionId, instrument, timeframe, M5_CONTEXT_REQUIRED_BARS, now,
+        connectionId,
+        instrument,
+        timeframe,
+        M5_CONTEXT_REQUIRED_BARS,
+        now,
       );
       const duration = 5 * 60_000;
       const expectedLast = Math.floor(nowMs / duration) * duration - duration;
+      const latest = rows.length ? new Date(rows[rows.length - 1]!.timestamp).getTime() : NaN;
+      // A normally closing bar can be absent until this very refresh. The
+      // ordinary 40-bar request can cover a short suffix of missing history.
       const complete =
         rows.length === M5_CONTEXT_REQUIRED_BARS &&
-        rows.every((row, index) =>
-          row.source === 'ctrader-broker-native' &&
-          new Date(row.timestamp).getTime() ===
-            expectedLast - (M5_CONTEXT_REQUIRED_BARS - 1 - index) * duration,
+        Number.isFinite(latest) &&
+        latest <= expectedLast &&
+        expectedLast - latest < (CONTEXT_REFRESH_COUNT - 1) * duration &&
+        rows.every(
+          (row, index) =>
+            row.source === 'ctrader-broker-native' &&
+            new Date(row.timestamp).getTime() ===
+              latest - (M5_CONTEXT_REQUIRED_BARS - 1 - index) * duration,
         );
       if (complete) return CONTEXT_REFRESH_COUNT;
       this.contextRecoveryAttemptAt.set(key, nowMs);
