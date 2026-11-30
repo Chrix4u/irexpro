@@ -1967,6 +1967,7 @@ export default function AiTradingPage() {
   const seenExecutionStates = useRef<Map<string, string>>(new Map());
   const tradingRefreshInFlight = useRef(false);
   const stopTargetRef = useRef<string | null>(null);
+  const sessionReadStartedAt = useRef(0);
   // Slow research/cockpit telemetry cannot delay broker balances, closed
   // trades or Start/Stop controls. Prevent overlapping 4s HTTP batches.
   const researchTelemetryInFlight = useRef(false);
@@ -2256,7 +2257,10 @@ export default function AiTradingPage() {
         // Activity/position read models are useful context but must never make
         // the Start/Stop workspace unavailable when one of those secondary
         // endpoints has a transient server-side failure.
+        const readStartedAt = Date.now();
         const status = await loadTraderTerminalStatus();
+        sessionReadStartedAt.current = readStartedAt;
+        if (Date.now() - readStartedAt > 15_000) status.sessionStateKnown = false;
         // Preserve already-verified ended-session details while the fast
         // control poll refreshes; never carry them across broker accounts.
         setTerminal((previous) => ({
@@ -2515,6 +2519,15 @@ export default function AiTradingPage() {
     if (!user) return;
     const refresh = () => void refreshTradingData(false);
     const timer = window.setInterval(refresh, 4000);
+    // A slow activity feed must not leave a previously verified state displayed
+    // as current indefinitely. Unknown is neither RUNNING nor STOPPED.
+    const freshnessTimer = window.setInterval(() => {
+      if (Date.now() - sessionReadStartedAt.current > 15_000) {
+        setTerminal((previous) => previous?.sessionStateKnown
+          ? { ...previous, sessionStateKnown: false }
+          : previous);
+      }
+    }, 1000);
     const onVisible = () => {
       if (document.visibilityState === "visible") refresh();
     };
@@ -2522,6 +2535,7 @@ export default function AiTradingPage() {
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.clearInterval(timer);
+      window.clearInterval(freshnessTimer);
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", onVisible);
     };
