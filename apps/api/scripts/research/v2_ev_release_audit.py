@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 import re
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
@@ -117,6 +118,7 @@ def main():
         raise SystemExit("LEDGER_IDENTITY_INVALID")
     args.cache.mkdir(parents=True, exist_ok=True)
     records, downloads = [], 0
+    suspended_hosts = set()
     for event in events:
         url = event["archiveUrl"]
         base = {"originalIndex": event["originalIndex"], "archiveUrl": url,
@@ -130,6 +132,10 @@ def main():
         p = args.cache / (sha256(url.encode()).hexdigest() + ".html")
         try:
             if not p.exists():
+                host = urlparse(url).hostname
+                if host in suspended_hosts:
+                    records.append({**base, "status": "HOST_ACCESS_DEFERRED"})
+                    continue
                 if args.offline or downloads >= args.max_downloads:
                     records.append({**base, "status": "PENDING_SOURCE"})
                     continue
@@ -143,6 +149,10 @@ def main():
                     if len(body) > 8_000_000:
                         raise ValueError("oversize")
                     p.write_bytes(body)
+                except HTTPError as exc:
+                    if exc.code in (403, 429, 503):
+                        suspended_hosts.add(host)
+                    raise
                 finally:
                     time.sleep(1.5)
             records.append(audit_event(event, p.read_bytes()))
