@@ -95,3 +95,27 @@ test('broker-authorized later-gate failure is visibly distinct from M1 abstentio
   assert.equal(x.assessment,'BROKER_AUTHORIZED_DECISION_FAILED_LATER_GATE');
   assert.equal(x.latestByPair[0].outcomeReason,'EXTERNAL_PROVIDER_PAPER_ONLY');
 });
+
+test('diagnostic counts orders within the same owner, account and decision window',()=>{
+  const source=require('node:fs').readFileSync(require.resolve('./pepperstone-live-entry-gates-ro.cjs'),'utf8');
+  assert.match(source,/AND user_id=\$2 AND created_at>=\$3/);
+  assert.match(source,/countOrders:recentOrders\.rows\[0\]\.n/);
+  assert.match(source,/decisionWindowSince:windowSince\.toISOString\(\)/);
+  assert.equal(summarizeLiveEntryDecisions([row({execution_authority:'BROKER_NATIVE'})],{countOrders:0}).assessment,
+    'AUTHORIZED_DECISION_REQUIRES_ORDER_PATH_REVIEW');
+});
+
+test('model-authorized but broker-held candidates expose downstream vetoes without granting execution',()=>{
+  const held=row({primary_authority:'PRIMARY_PLAN_B',route:'M1_EARLY_TRANSITION',
+    blockers:['M1_DEMO_EARLY_TRANSITION_PAIR_SIDE_DEGRADED'],policy_version:'v1',drift_version:'d1'});
+  const x=summarizeLiveEntryDecisions([held,{...held,blockers:[]},row({
+    drift_state:'OUT_OF_DISTRIBUTION',drift_diagnostics:['emaSeparation:HARD_LOW','extensionAtr:HARD_HIGH'],
+    policy_version:'v1',drift_version:'d1',primary_authority:'BLOCKED'})]);
+  assert.equal(x.primaryHeldBeforeBroker,2);
+  assert.equal(x.primaryHeldWithoutReason,1);
+  assert.deepEqual(x.primaryVetoes,{M1_DEMO_EARLY_TRANSITION_PAIR_SIDE_DEGRADED:1});
+  assert.deepEqual(x.driftDiagnostics,{'emaSeparation:HARD_LOW':1,'extensionAtr:HARD_HIGH':1});
+  assert.deepEqual(x.policyVersions,{v1:3});
+  assert.deepEqual(x.driftVersions,{d1:3});
+  assert.equal(x.brokerNativeAuthorityGranted,0);
+});
