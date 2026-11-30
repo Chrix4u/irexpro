@@ -176,7 +176,11 @@ def load_pair_m1(data_dir: str, pair: str) -> pd.DataFrame:
                    "spread_points": "float32"},
         )
         ts = pd.to_datetime(df.pop("timestamp"), utc=True, format="ISO8601")
-        df["t"] = (ts.astype("int64") // 1_000_000_000).astype("int64")
+        # epoch seconds, unit-independent: pandas 2.x parses to
+        # datetime64[ns] but pandas 3.x to datetime64[us] — a bare
+        # astype(int64) would silently scale by the resolution
+        df["t"] = ((ts - pd.Timestamp("1970-01-01", tz="UTC"))
+                   // pd.Timedelta(seconds=1)).astype("int64")
         frames.append(df)
     m1 = pd.concat(frames, ignore_index=True)
     m1 = m1.drop_duplicates(subset="t").sort_values("t").reset_index(drop=True)

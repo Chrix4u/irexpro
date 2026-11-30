@@ -108,8 +108,12 @@ def load_pair(data_dir: Path, pair: str) -> pd.DataFrame | None:
                                 "low": "float32", "close": "float32"})
         ts = pd.to_datetime(df.pop("timestamp"), utc=True,
                             format="ISO8601")
-        df["ct"] = (ts.astype("int64") // 1_000_000_000 + 60) \
-            .astype("int64")
+        # epoch seconds, unit-independent: pandas 2.x parses to
+        # datetime64[ns] but pandas 3.x to datetime64[us] — astype(int64)
+        # alone would silently scale by the resolution
+        epoch_s = (ts - pd.Timestamp("1970-01-01", tz="UTC")) \
+            // pd.Timedelta(seconds=1)
+        df["ct"] = (epoch_s + 60).astype("int64")
         frames.append(df)
     m1 = pd.concat(frames, ignore_index=True).sort_values("ct")
     m1 = m1.drop_duplicates(subset="ct", keep="first").reset_index(
