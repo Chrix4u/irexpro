@@ -3183,8 +3183,7 @@
 .ai-readiness__disclaimer,
 .ai-readiness__scan-copy,
 .ai-active-model-strip__signals,
-.ai-control-card__diagnosis,
-.ai-live-notices {
+.ai-control-card__diagnosis {
   min-width: 0;
   overflow: auto;
   overflow-wrap: anywhere;
@@ -3211,7 +3210,12 @@
 .ai-active-model-strip > :last-child { justify-self: start; }
 .ai-control-card__diagnosis { block-size: 9rem; }
 .ai-live-notices {
-  block-size: 5rem;
+  min-width: 0;
+  min-block-size: 2.5rem;
+  block-size: auto;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  align-content: start;
   display: grid;
   gap: .35rem;
   padding: .15rem 0;
@@ -3250,7 +3254,6 @@
   .ai-readiness__scan-copy { block-size: 5.5rem; }
   .ai-readiness__copy { block-size: 8rem; }
   .ai-readiness__entry-evidence { block-size: 7rem; }
-  .ai-live-notices { block-size: 5.75rem; }
   .ai-readiness__head { flex-wrap: wrap; min-block-size: 4.5rem; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -3290,7 +3293,6 @@
 .ai-readiness__head { min-block-size: 3.25rem; }
 .ai-readiness__meter { max-width: 270px; }
 .ai-readiness__legend { flex-wrap: wrap; }
-.ai-live-notices { block-size: 4.2rem; }
 .ai-control-deck { align-items: stretch; }
 .ai-control-card { gap: .5rem; }
 .ai-control-card__hint { block-size: 3.5rem; overflow: auto; scrollbar-gutter: stable; overflow-wrap: anywhere; }
@@ -3318,7 +3320,6 @@
   .ai-trader__hero-state { min-width: 0; justify-content: flex-start; }
   .ai-readiness__simple-status { block-size: 4.4rem; }
   .ai-readiness__disclaimer { block-size: 3.1rem; }
-  .ai-live-notices { block-size: 5rem; }
   .ai-positions-viewport, .ai-history-viewport { block-size: 20rem; }
   .ai-position-close-slot { min-inline-size: 5rem; }
 }
@@ -3334,3 +3335,7 @@
 /* Authoritative session status stays visible without a duplicate large card. */
 .ai-session-inline { display: flex; justify-content: space-between; align-items: center; gap: .5rem; min-block-size: 1.75rem; padding: 0; background: none; border: 0; box-shadow: none; font-size: .8rem; }
 .ai-session-inline strong { font-variant-numeric: tabular-nums; }
+
+/* Alerts must remain readable in full; do not constrain their height. */
+.ai-live-notices .portfolio-brake-alert { padding: .75rem 1rem; margin: 0; }
+.ai-live-notices .portfolio-brake-alert p { margin: .35rem 0 0; }
