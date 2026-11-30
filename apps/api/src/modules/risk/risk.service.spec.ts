@@ -1171,6 +1171,60 @@ describe('RiskService', () => {
       expect(result.validatedOrder.takeProfit).toBe('1.09959');
       expect(result.appliedRules).toContain('PAPER_MARKET_GEOMETRY:REBASED');
     });
+    it.each(['1.10049', '1.10039'])(
+      'LIVE MARKET preserves the absolute stop when the executable quote moves to %s',
+      async (freshPrice) => {
+        brokerService.findConnectionById.mockResolvedValue(
+          defaultConnection({ accountType: 'LIVE' }),
+        );
+        sessionRepo.findOne.mockResolvedValue(
+          defaultSession({ executionMode: ExecutionMode.FULL_AUTO }),
+        );
+        sessionResolution.resolveActiveSessionAuthority.mockResolvedValue({
+          sessionId: 'session-1',
+          sessionGeneration: 1,
+          executionMode: ExecutionMode.FULL_AUTO,
+          brokerConnectionId: 'conn-1',
+        });
+        orderGeometry.resolveOrderGeometry.mockResolvedValue({
+          contractSize: ExactDecimal.parse('100000'),
+          freshQuote: ExactDecimal.parse(freshPrice),
+          quoteRef: { price: freshPrice, source: 'broker-current-price' },
+        });
+        const trade = validTrade({
+          executionMode: ExecutionMode.FULL_AUTO,
+          entryPrice: '0',
+          stopLoss: '1.10000',
+          takeProfit: '1.10130',
+          allocationAwarePaperSizing: true,
+          paperMarketReferenceEntryPrice: '1.10050',
+        });
+        const result = await service.validateProposedTrade('user-1', trade);
+        expect(result.decision).toBe('REJECTED');
+        if (result.decision !== 'REJECTED') throw new Error('Expected rejection');
+        expect(result.rejectionCode).toBe(RiskRejectionCode.INVALID_SL_DISTANCE);
+        expect(trade.stopLoss).toBe('1.10000');
+        expect(trade.takeProfit).toBe('1.10130');
+        expect(violationRepo.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            rejectionCode: RiskRejectionCode.INVALID_SL_DISTANCE,
+            riskContext: expect.objectContaining({
+              brokerConnectionId: 'conn-1',
+              marketProtectionGeometry: {
+                direction: 'BUY',
+                executableEntry: freshPrice,
+                stopLoss: '1.10000',
+                takeProfit: '1.10130',
+                minimumStopLossPips: '5.00',
+                accountType: 'LIVE',
+                stage: 'STOP_DISTANCE',
+              },
+            }),
+          }),
+        );
+      },
+    );
+
     it('REJECTS when SL is too close to entry (below minStopLossPips)', async () => {
       const trade = {
         ...validTrade(),
