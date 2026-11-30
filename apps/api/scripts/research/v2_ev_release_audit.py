@@ -102,6 +102,34 @@ def audit_event(event, body):
                        "DATE_MISMATCH" if actual else "HEADER_UNVERIFIED")}
 
 
+
+def reuse_verified_records(report, ledger_hash, events):
+    """Reuse only exact-ledger, independently verified source records.
+    Never allow a partial report to imply complete coverage by itself.
+    """
+    if (report.get("artifact") != "sig-ev-independent-release-audit-v1"
+            or report.get("ledgerSha256") != ledger_hash):
+        raise ValueError("PRIOR_REPORT_LEDGER_MISMATCH")
+    expected = {e["originalIndex"]: e for e in events}
+    reused, seen = {}, set()
+    for r in report.get("records", []):
+        i = r.get("originalIndex")
+        if i not in expected or i in seen:
+            raise ValueError("PRIOR_REPORT_IDENTITY_MISMATCH")
+        seen.add(i)
+        e = expected[i]
+        if (r.get("archiveUrl") != e["archiveUrl"] or
+                r.get("expectedUtc") != e["utc"]):
+            raise ValueError("PRIOR_REPORT_SOURCE_MISMATCH")
+        if r.get("status") == "MATCH":
+            if (r.get("actualUtc") != e["utc"] or
+                    not isinstance(r.get("sourceSha256"), str) or
+                    not re.fullmatch(r"[a-f0-9]{64}", r["sourceSha256"])):
+                raise ValueError("PRIOR_REPORT_HEADER_UNVERIFIED")
+            reused[i] = r
+    return reused
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ledger", type=Path, required=True)
@@ -109,6 +137,7 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--max-downloads", type=int, default=20)
     ap.add_argument("--offline", action="store_true")
+    ap.add_argument("--prior-report", type=Path, action="append", default=[])
     args = ap.parse_args()
     if not 0 <= args.max_downloads <= 225:
         ap.error("max-downloads must be 0..225")
@@ -116,6 +145,13 @@ def main():
     events = json.loads(raw)["events"]
     if len(events) != 225 or len({e["originalIndex"] for e in events}) != 225:
         raise SystemExit("LEDGER_IDENTITY_INVALID")
+    prior = {}
+    for report_path in args.prior_report:
+        for i, record in reuse_verified_records(json.loads(report_path.read_text()),
+                                                 sha256(raw).hexdigest(), events).items():
+            if i in prior and prior[i] != record:
+                raise SystemExit("CONFLICTING_PRIOR_REPORT_RECORDS")
+            prior[i] = record
     args.cache.mkdir(parents=True, exist_ok=True)
     records, downloads = [], 0
     suspended_hosts = set()
@@ -128,6 +164,9 @@ def main():
             continue
         if not trusted_url(url, event["family"]):
             records.append({**base, "status": "UNTRUSTED_URL"})
+            continue
+        if event["originalIndex"] in prior:
+            records.append(prior[event["originalIndex"]])
             continue
         p = args.cache / (sha256(url.encode()).hexdigest() + ".html")
         try:
@@ -163,6 +202,7 @@ def main():
     # This is only date-header verification, not a completeness audit.
     result = {"artifact": "sig-ev-independent-release-audit-v1",
               "ledgerSha256": sha256(raw).hexdigest(), "counts": counts,
+              "reusedVerifiedRecords": len(prior),
               "allInWindowHeadersMatched": counts.get("MATCH", 0) == 224
               and counts.get("OUTSIDE_WINDOW", 0) == 1,
               "records": records}
