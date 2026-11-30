@@ -286,7 +286,6 @@ export function selectRecentDemoCloseOrders<
   return [...eligible.slice(start), ...eligible.slice(0, start)].slice(0, 2);
 }
 
-
 /**
  * A stranded ACKNOWLEDGED entry on an already CLOSED Pepperstone DEMO
  * position can be recovered only from a fresh authenticated history read
