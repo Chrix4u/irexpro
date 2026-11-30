@@ -3,7 +3,8 @@
 
 Process one authorized HistData tick ZIP/CSV at a time. Fixed EST -> UTC,
 bounded reorder, no extracted tick files, no fit/labels or order authority.
-Minute features are available no earlier than the minute END. Partial edge
+Minute features are conservatively available after the next observed tick
+and the bounded reordering allowance. Partial edge
 minutes are discarded. Gaps are explicit, never forward-filled.
 """
 from __future__ import annotations
@@ -24,7 +25,7 @@ FIELDS = ("minuteUtc", "availableAtUtc", "ticks", "upMoves", "downMoves",
           "unchangedMoves", "quoteDirectionImbalance", "midLogReturn",
           "midRealizedVariance", "meanSpreadPips", "maxSpreadPips",
           "lastSpreadPips", "firstTickDelayMs", "lastTickAgeMs",
-          "maxInternalGapMs", "missingMinutesBefore", "completeEdge")
+          "maxInternalGapMs", "missingMinutesBefore", "interiorMinute")
 
 
 def hash_file(p):
@@ -80,10 +81,11 @@ def features(ticks, pair):
     minute, prev, acc, first_bucket = None, None, None, True
     last_emitted = None
 
-    def finish(m, a, last):
+    def finish(m, a, last, next_tick):
         end = m + timedelta(minutes=1)
         return dict(zip(FIELDS, (
-            m.isoformat(), end.isoformat(), a["n"], a["up"], a["down"],
+            m.isoformat(), (max(end, next_tick) + timedelta(seconds=1)).isoformat(),
+            a["n"], a["up"], a["down"],
             a["flat"], (a["up"]-a["down"])/max(1, a["n"]-1),
             math.log(a["last"]/a["first"]), a["rv"],
             a["spreadSum"]/a["n"], a["spreadMax"], a["spreadLast"],
@@ -106,7 +108,7 @@ def features(ticks, pair):
                 if first_bucket:
                     first_bucket = False
                 else:
-                    yield finish(minute, acc, last_emitted)
+                    yield finish(minute, acc, last_emitted, at)
                     last_emitted = minute
             minute = m
             acc = {"n": 1, "up": 0, "down": 0, "flat": 0,
@@ -168,7 +170,7 @@ def main():
                        "sourceSha256": source_hash, "outputSha256": hash_file(args.out),
                        "rows": rows, "missingInteriorMinutes": gaps,
                        "sourceTimezone": "fixed UTC-05:00 (no DST)",
-                       "availability": "minute end, after bounded reorder",
+                       "availability": "max(minute end, next observed quote event time) + 1s reorder allowance; not measured arrival time",
                        "edgePolicy": "first and last minute discarded",
                        "limitations": ["quote updates not executed trade flow",
                                        "coverage not independently certified",
