@@ -65,15 +65,19 @@ AMENDMENT2 = "docs/research/AI_ENGINE_V2_TM2_AMENDMENT2_20261130.md"
 OUT_OF_FIT_START = core.utc_epoch("2026-04-01")
 DEMO_PERIOD_START = core.utc_epoch("2026-11-14")
 
-# Export schema v2 (v1_signal_history_export.cjs, schemaVersion 2).
+# Export schema v3 (v1_signal_history_export.cjs, schemaVersion 3 —
+# review finding 2: verified gross/net semantics separation, account
+# currency, per-row evidence status).
 EXPORT_COLUMNS = [
     "tradeRef", "instrument", "direction", "openedAt", "closedAt",
-    "entryPrice", "exitPrice", "lotSize", "realizedPnlGross", "commission",
-    "swap", "impliedNetPnl", "pnlComposition", "maxFavorablePnl",
-    "maxAdversePnl", "mfeMaeSource", "pathObservationCount",
-    "pathLastObservedAt", "closeReason", "stopLoss", "takeProfit",
-    "trailingStopPips", "entryEvidenceFills", "entryEvidenceVwap",
-    "exitEvidenceFills", "exitEvidenceVwap", "signalSource",
+    "accountCurrency", "entryPrice", "exitPrice", "lotSize",
+    "realizedPnlGross", "realisedPnlSemantics", "grossReconciliation",
+    "commission", "swap", "netPnlUsd", "priceImpliedGrossPnlUsd",
+    "pnlComposition", "maxFavorablePnl", "maxAdversePnl", "mfeMaeSource",
+    "pathObservationCount", "pathLastObservedAt", "closeReason",
+    "stopLoss", "takeProfit", "trailingStopPips", "entryEvidenceFills",
+    "entryEvidenceVwap", "entryEvidenceStatus", "exitEvidenceFills",
+    "exitEvidenceVwap", "exitEvidenceStatus", "signalSource",
     "externalProviderCode", "executionAuthorityPath", "strategyRoute",
     "decisionPolicyVersion", "modelVersion", "timeframe",
     "preEntryDecisionRoute", "preEntryDecisionAt",
@@ -111,8 +115,8 @@ def load_export(csv_path: str, manifest_path: str):
     if sha256_text(text) != meta.get("csvSha256"):
         print("EXPORT_TAMPERED: csv sha256 does not match the manifest")
         raise SystemExit(3)
-    if meta.get("schemaVersion") != 2:
-        print(f"EXPORT_WRONG_SCHEMA: expected v2, got "
+    if meta.get("schemaVersion") != 3:
+        print(f"EXPORT_WRONG_SCHEMA: expected v3, got "
               f"{meta.get('schemaVersion')}")
         raise SystemExit(3)
     if meta.get("scope", {}).get("brokerId") != "pepperstone-ctrader" \
@@ -141,7 +145,13 @@ def load_export(csv_path: str, manifest_path: str):
         if entry_price is None or not (entry_price > 0):
             print(f"EXPORT_INVALID_ENTRY_PRICE: {r['tradeRef']}")
             raise SystemExit(3)
-        net = float(r["impliedNetPnl"]) if r["impliedNetPnl"] else None
+        if r["accountCurrency"] != "USD":
+            print(f"EXPORT_WRONG_ACCOUNT_CURRENCY: {r['tradeRef']} "
+                  f"{r['accountCurrency']}")
+            raise SystemExit(3)
+        # Review finding 2: netPnlUsd is the recorded NET P&L under the
+        # exporter-verified sign convention ('' when costs are incomplete).
+        net = float(r["netPnlUsd"]) if r["netPnlUsd"] else None
         rows.append({
             "tradeRef": r["tradeRef"], "pair": r["instrument"],
             "dir_long": r["direction"] == "BUY",
@@ -150,6 +160,11 @@ def load_export(csv_path: str, manifest_path: str):
             "lot_size": float(r["lotSize"]) if r["lotSize"] else None,
             "v1_net_pnl": net,
             "v1_pnl_composition": r["pnlComposition"],
+            "v1_pnl_semantics": r["realisedPnlSemantics"],
+            "v1_gross_reconciliation": r["grossReconciliation"],
+            "v1_price_implied_gross_usd": (
+                float(r["priceImpliedGrossPnlUsd"])
+                if r["priceImpliedGrossPnlUsd"] else None),
             "close_reason": r["closeReason"],
             "strategy_route": r["strategyRoute"],
         })

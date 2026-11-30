@@ -35,7 +35,7 @@ def check(name, cond):
 
 
 # ---------------------------------------------------------------- export
-def write_export(tmp, rows, sha=None, columns=None, schema=2,
+def write_export(tmp, rows, sha=None, columns=None, schema=3,
                  broker="pepperstone-ctrader", account="DEMO"):
     cols = columns or tm2.EXPORT_COLUMNS
     lines = [",".join(cols)]
@@ -55,13 +55,16 @@ def write_export(tmp, rows, sha=None, columns=None, schema=2,
 
 
 def row(i, pair="EURUSD", direction="BUY", opened="1770000000",
-        entry="1.10000", net="-0.05", lots="0.10"):
+        entry="1.10000", net="-0.05", lots="0.10", currency="USD"):
     r = {c: "" for c in tm2.EXPORT_COLUMNS}
     r.update({"tradeRef": f"T-{i:016x}", "instrument": pair,
               "direction": direction, "openedAt": opened,
+              "accountCurrency": currency,
               "entryPrice": entry, "exitPrice": "1.10050", "lotSize": lots,
               "realizedPnlGross": "4.00", "commission": "-0.35",
-              "swap": "0.00", "impliedNetPnl": net,
+              "swap": "0.00", "netPnlUsd": net,
+              "realisedPnlSemantics": "GROSS_SEPARATE_SIGNED_COSTS",
+              "grossReconciliation": "MATCH",
               "pnlComposition": "MATCH"})
     return r
 
@@ -85,20 +88,37 @@ check("direction mapped", rows[0]["dir_long"] is True
 check("actual entry price carried through",
       rows[0]["entry_price_actual"] == 1.10000)
 check("V1 net pnl carried through", rows[0]["v1_net_pnl"] == -0.05)
+check("V1 verified semantics + gross reconciliation carried",
+      rows[0]["v1_pnl_semantics"] == "GROSS_SEPARATE_SIGNED_COSTS"
+      and rows[0]["v1_gross_reconciliation"] == "MATCH")
 
 # 1b. scope/schema fail-closed guards
-_, man_v1 = write_export(tmp, [row(1)], schema=1)
+_, man_v1 = write_export(tmp, [row(1)], schema=2)
 try:
     tm2.load_export(csv_p, man_v1)
-    check("v1 schema aborts", False)
+    check("v2 schema aborts (v3 required)", False)
 except SystemExit as e:
-    check("v1 schema aborts", e.code == 3)
+    check("v2 schema aborts (v3 required)", e.code == 3)
 _, man_paper = write_export(tmp, [row(1)], broker="paper-broker")
 try:
     tm2.load_export(csv_p, man_paper)
     check("non-DEMO scope aborts", False)
 except SystemExit as e:
     check("non-DEMO scope aborts", e.code == 3)
+
+# 1c. non-USD account currency aborts (review finding 2)
+csv_eur, man_eur = write_export(tmp, [row(1, currency="EUR")])
+try:
+    tm2.load_export(csv_eur, man_eur)
+    check("non-USD account currency aborts", False)
+except SystemExit as e:
+    check("non-USD account currency aborts", e.code == 3)
+
+# 1d. missing netPnlUsd (incomplete costs) parses to v1_net_pnl=None
+csv_nc, man_nc = write_export(tmp, [row(1, net="")])
+rows_nc, _ = tm2.load_export(csv_nc, man_nc)
+check("incomplete-cost rows carry v1_net_pnl=None",
+      rows_nc[0]["v1_net_pnl"] is None)
 
 # 2. tampered sha256 -> abort
 _, man_bad = write_export(tmp, [row(1)], sha="0" * 64)

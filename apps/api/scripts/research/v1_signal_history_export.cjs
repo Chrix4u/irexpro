@@ -82,7 +82,8 @@ const KNOWN_FLAGS = new Set(['--out-dir', '--keyring-dir']);
 const ACTIVE_ENGINE = 'irexpro-multimodel-ensemble-v1';
 const BROKER_ID = 'pepperstone-ctrader';
 const ACCOUNT_TYPE = 'DEMO';
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
+const ACCOUNT_CURRENCY = 'USD';
 const MIN_OPENED_AT = Date.parse('2020-01-01T00:00:00Z');
 const PNL_MATCH_REL_TOL = 0.02;   // 2% relative tolerance, price-implied vs recorded
 const PNL_MATCH_ABS_TOL_USD = 1.0; // + $1.00 absolute allowance (conversion rounding)
@@ -196,6 +197,7 @@ function tradesSql(hasFillLedger, hasDecisions) {
     t.realised_pnl                                             AS "realisedPnl",
     t.commission                                               AS "commission",
     t.swap                                                     AS "swap",
+    t.account_currency                                         AS "accountCurrency",
     t.close_reason                                             AS "closeReason",
     t.max_favorable_pnl                                        AS "maxFavorablePnl",
     t.max_adverse_pnl                                          AS "maxAdversePnl",
@@ -242,6 +244,7 @@ module.exports = {
   SCOPE_SQL, IDENTITY_DIAG_SQL, tradesSql,
   PNL_MATCH_REL_TOL, PNL_MATCH_ABS_TOL_USD, PNL_MISMATCH_ABORT_FRAC,
   SESSION_SETUP_SQL, BEGIN_SQL, KNOWN_FLAGS,
+  ACCOUNT_CURRENCY,
 };
 
 // ── pure helpers (exported for tests) ────────────────────────────────────
@@ -261,8 +264,9 @@ function iso(v) {
   return v instanceof Date ? v.toISOString() : String(v);
 }
 
-function priceImpliedNetPnl(row) {
-  // USD-account P&L implied by prices, direction and lot size.
+function priceImpliedGrossPnl(row) {
+  // USD-account GROSS price P&L implied by prices, direction and lot
+  // size (NO costs — review finding 2: this was mislabelled "Net").
   const inst = INSTRUMENTS[row.instrument];
   const entry = num(row.fillPrice);
   const exit = num(row.exitPrice);
@@ -276,19 +280,92 @@ function priceImpliedNetPnl(row) {
   return inst.usdQuote ? grossUsd : grossUsd / exit;
 }
 
-function pnlCompositionCheck(row) {
+function fitsWithinPnlTol(x, y) {
+  const tol = PNL_MATCH_ABS_TOL_USD
+    + PNL_MATCH_REL_TOL * Math.max(Math.abs(x), Math.abs(y));
+  return Math.abs(x - y) <= tol;
+}
+
+// Review finding 2 (2026-11-30): separate GROSS reconciliation from NET
+// derivation, and VERIFY the production signed semantics per row instead
+// of assuming them. Production documents (normalized-closed-trade
+// interface + execution-read service) declare: trading.trades.realised_pnl
+// = GROSS, commission/swap = SIGNED (negative = cost), net = gross +
+// commission + swap. The exporter verifies each row against one of three
+// conventions and exports the verified semantics:
+//   GROSS_SEPARATE_SIGNED_COSTS — realised_pnl is gross (costs separate)
+//   NET_SIGNED_COSTS            — realised_pnl is net, costs signed
+//   NET_POSITIVE_COMMISSION     — realised_pnl is net, commission a
+//                                 positive magnitude
+// A row matching none of them is a CONFLICT (MISMATCH) and counts toward
+// the abort threshold.
+function pnlSemantics(row) {
+  const impliedGross = priceImpliedGrossPnl(row);
   const realised = num(row.realisedPnl);
   const commission = num(row.commission);
   const swap = num(row.swap);
-  if (realised === null) return 'MISSING_REALISED';
-  if (commission === null || swap === null) return 'INCOMPLETE_COSTS';
-  const implied = priceImpliedNetPnl(row);
-  if (implied === null) return 'UNVERIFIABLE_PRICES';
-  const net = realised + commission + swap;
-  const tol = PNL_MATCH_ABS_TOL_USD
-    + PNL_MATCH_REL_TOL * Math.max(Math.abs(net), Math.abs(implied));
-  if (Math.abs(net - implied) <= tol) return 'MATCH';
-  return 'MISMATCH';
+  const costsComplete = commission !== null && swap !== null;
+  if (impliedGross === null) {
+    return { semantics: 'UNVERIFIABLE_PRICES', gross: null, net: null,
+             grossReconciliation: 'UNVERIFIABLE_PRICES',
+             composition: 'UNVERIFIABLE_PRICES' };
+  }
+  if (realised === null) {
+    return { semantics: 'MISSING_REALISED', gross: null, net: null,
+             grossReconciliation: 'UNVERIFIABLE_PRICES',
+             composition: 'MISSING_REALISED' };
+  }
+  // (a) declared production convention: realised_pnl IS the gross
+  if (fitsWithinPnlTol(realised, impliedGross)) {
+    return {
+      semantics: 'GROSS_SEPARATE_SIGNED_COSTS', gross: realised,
+      net: costsComplete ? realised + commission + swap : null,
+      grossReconciliation: 'MATCH',
+      composition: costsComplete ? 'MATCH' : 'INCOMPLETE_COSTS',
+    };
+  }
+  // (b) realised_pnl is NET with signed costs: subtracting them back
+  //    out recovers the price-implied gross (net = gross + commission
+  //    + swap  =>  gross = net - commission - swap)
+  if (costsComplete
+      && fitsWithinPnlTol(realised - commission - swap, impliedGross)) {
+    return { semantics: 'NET_SIGNED_COSTS',
+             gross: realised - commission - swap, net: realised,
+             grossReconciliation: 'MATCH', composition: 'MATCH' };
+  }
+  // (c) realised_pnl is NET with a positive commission magnitude
+  //    (net = gross - commission + swap  =>  gross = net + commission
+  //    - swap)
+  if (costsComplete
+      && fitsWithinPnlTol(realised + commission - swap, impliedGross)) {
+    return { semantics: 'NET_POSITIVE_COMMISSION',
+             gross: realised + commission - swap, net: realised,
+             grossReconciliation: 'MATCH', composition: 'MATCH' };
+  }
+  // Costs missing AND gross does not reconcile: semantics cannot be
+  // verified either way (never claimed as a hard mismatch).
+  if (!costsComplete) {
+    return { semantics: 'UNVERIFIABLE_SEMANTICS', gross: null, net: null,
+             grossReconciliation: 'UNVERIFIABLE_PRICES',
+             composition: 'INCOMPLETE_COSTS' };
+  }
+  return { semantics: 'CONFLICT', gross: null, net: null,
+           grossReconciliation: 'MISMATCH', composition: 'MISMATCH' };
+}
+
+// Fill-evidence corroboration status per side (review finding 2:
+// incomplete/conflicting fills are surfaced per row, not only counted).
+function evidenceStatus(row, side) {
+  const fills = num(side === 'entry' ? row.entryEvidenceFills
+                                     : row.exitEvidenceFills);
+  const vwap = num(side === 'entry' ? row.entryEvidenceVwap
+                                    : row.exitEvidenceVwap);
+  const price = num(side === 'entry' ? row.fillPrice : row.exitPrice);
+  if (fills === null || fills <= 0 || vwap === null || price === null) {
+    return 'ABSENT';
+  }
+  const tol = 2 * INSTRUMENTS[row.instrument].pip;
+  return Math.abs(vwap - price) <= tol ? 'OK' : 'MISMATCH';
 }
 
 function pseudonymize(salt, kind, rawId) {
@@ -302,10 +379,14 @@ function validateRows(rows) {
   const stats = {
     rows: rows.length,
     pnlComposition: {},
-    evidenceCorroboration: { entry_ok: 0, entry_absent: 0, entry_mismatch: 0,
-                             exit_ok: 0, exit_absent: 0, exit_mismatch: 0 },
+    pnlSemantics: {},
+    grossReconciliation: {},
+    evidenceStatus: { entry_ok: 0, entry_absent: 0, entry_mismatch: 0,
+                     exit_ok: 0, exit_absent: 0, exit_mismatch: 0 },
     accountingComplete: 0,
     mfeMaePresent: 0,
+    mfeMaeSupported: 0,
+    mfeMaeUnsupported: 0,
     decisionRoutePresent: 0,
   };
   const snapshotMax = Date.now() + 5 * 60 * 1000;
@@ -317,6 +398,14 @@ function validateRows(rows) {
     }
     if (row.direction !== 'BUY' && row.direction !== 'SELL') {
       fail('INVALID_DIRECTION', String(row.direction));
+    }
+    // The price-implied USD math and every cost comparison are USD-
+    // denominated — a non-USD account row aborts the export (fail-closed).
+    if (String(row.accountCurrency ?? '') !== ACCOUNT_CURRENCY) {
+      fail('ACCOUNT_CURRENCY_NOT_USD',
+        `${row.tradeId}: account currency `
+        + `${JSON.stringify(row.accountCurrency)} — the export math is `
+        + `${ACCOUNT_CURRENCY}-denominated`);
     }
     const t = Date.parse(iso(row.openedAt));
     if (!Number.isFinite(t)) fail('INVALID_OPENED_AT', String(row.openedAt));
@@ -341,38 +430,47 @@ function validateRows(rows) {
         fail('NON_NUMERIC_FIELD', `${k}:${v}`);
       }
     }
+    // Review finding 2: MFE/MAE is only independently supported when the
+    // engine path carries a POSITIVE observation count.
+    const obsCount = num(row.pathObservationCount);
+    if (row.pathObservationCount !== null
+        && row.pathObservationCount !== undefined
+        && row.pathObservationCount !== ''
+        && (obsCount === null || !Number.isInteger(obsCount)
+          || obsCount < 0)) {
+      fail('INVALID_PATH_OBSERVATION_COUNT',
+        `${row.tradeId}:${row.pathObservationCount}`);
+    }
     if (num(row.maxFavorablePnl) !== null || num(row.maxAdversePnl) !== null) {
       stats.mfeMaePresent += 1;
+      if (obsCount !== null && obsCount >= 1) {
+        stats.mfeMaeSupported += 1;
+      } else {
+        stats.mfeMaeUnsupported += 1;
+      }
     }
     if (num(row.commission) !== null && num(row.swap) !== null) {
       stats.accountingComplete += 1;
     }
-    const comp = pnlCompositionCheck(row);
-    stats.pnlComposition[comp] = (stats.pnlComposition[comp] ?? 0) + 1;
+    const sem = pnlSemantics(row);
+    stats.pnlComposition[sem.composition]
+      = (stats.pnlComposition[sem.composition] ?? 0) + 1;
+    stats.pnlSemantics[sem.semantics]
+      = (stats.pnlSemantics[sem.semantics] ?? 0) + 1;
+    stats.grossReconciliation[sem.grossReconciliation]
+      = (stats.grossReconciliation[sem.grossReconciliation] ?? 0) + 1;
     if (row.preEntryDecisionRoute) stats.decisionRoutePresent += 1;
     for (const side of ['entry', 'exit']) {
-      const fills = num(side === 'entry' ? row.entryEvidenceFills
-                                         : row.exitEvidenceFills);
-      const vwap = num(side === 'entry' ? row.entryEvidenceVwap
-                                        : row.exitEvidenceVwap);
-      const price = side === 'entry' ? entry : exit;
-      if (fills === null || fills <= 0 || vwap === null) {
-        stats.evidenceCorroboration[`${side}_absent`] += 1;
-      } else {
-        const tol = 2 * INSTRUMENTS[row.instrument].pip;
-        if (Math.abs(vwap - price) <= tol) {
-          stats.evidenceCorroboration[`${side}_ok`] += 1;
-        } else {
-          stats.evidenceCorroboration[`${side}_mismatch`] += 1;
-        }
-      }
+      const st = evidenceStatus(row, side);
+      stats.evidenceStatus[`${side}_${st.toLowerCase()}`] += 1;
     }
   }
   const n = rows.length;
   const mismatches = stats.pnlComposition.MISMATCH ?? 0;
   if (n > 0 && mismatches / n > PNL_MISMATCH_ABORT_FRAC) {
-    fail('PNL_COMPOSITION_MISMATCH', `${mismatches}/${n} rows exceed the `
-      + `price-implied net tolerance (${PNL_MATCH_REL_TOL * 100}% + $`
+    fail('PNL_COMPOSITION_MISMATCH', `${mismatches}/${n} rows match no `
+      + `gross/commission/swap sign convention within the price-implied `
+      + `tolerance (${PNL_MATCH_REL_TOL * 100}% + $`
       + `${PNL_MATCH_ABS_TOL_USD.toFixed(2)})`);
   }
   return stats;
@@ -381,8 +479,9 @@ function validateRows(rows) {
 module.exports.esc = esc;
 module.exports.num = num;
 module.exports.iso = iso;
-module.exports.priceImpliedNetPnl = priceImpliedNetPnl;
-module.exports.pnlCompositionCheck = pnlCompositionCheck;
+module.exports.priceImpliedGrossPnl = priceImpliedGrossPnl;
+module.exports.pnlSemantics = pnlSemantics;
+module.exports.evidenceStatus = evidenceStatus;
 module.exports.pseudonymize = pseudonymize;
 module.exports.validateRows = validateRows;
 module.exports.parseArgs = parseArgs;
@@ -395,12 +494,14 @@ module.exports.createExclusiveDir = createExclusiveDir;
 module.exports.writeNewRestricted = writeNewRestricted;
 module.exports.COLUMNS = [
   'tradeRef', 'instrument', 'direction', 'openedAt', 'closedAt',
-  'entryPrice', 'exitPrice', 'lotSize', 'realizedPnlGross', 'commission',
-  'swap', 'impliedNetPnl', 'pnlComposition', 'maxFavorablePnl',
-  'maxAdversePnl', 'mfeMaeSource', 'pathObservationCount',
-  'pathLastObservedAt', 'closeReason', 'stopLoss', 'takeProfit',
-  'trailingStopPips', 'entryEvidenceFills', 'entryEvidenceVwap',
-  'exitEvidenceFills', 'exitEvidenceVwap', 'signalSource',
+  'accountCurrency', 'entryPrice', 'exitPrice', 'lotSize',
+  'realizedPnlGross', 'realisedPnlSemantics', 'grossReconciliation',
+  'commission', 'swap', 'netPnlUsd', 'priceImpliedGrossPnlUsd',
+  'pnlComposition', 'maxFavorablePnl', 'maxAdversePnl', 'mfeMaeSource',
+  'pathObservationCount', 'pathLastObservedAt', 'closeReason',
+  'stopLoss', 'takeProfit', 'trailingStopPips', 'entryEvidenceFills',
+  'entryEvidenceVwap', 'entryEvidenceStatus', 'exitEvidenceFills',
+  'exitEvidenceVwap', 'exitEvidenceStatus', 'signalSource',
   'externalProviderCode', 'executionAuthorityPath', 'strategyRoute',
   'decisionPolicyVersion', 'modelVersion', 'timeframe',
   'preEntryDecisionRoute', 'preEntryDecisionAt',
@@ -644,26 +745,39 @@ async function main() {
         idMap.push({ tradeRef, tradeId: r.tradeId });
         byInstrument[r.instrument] = (byInstrument[r.instrument] ?? 0) + 1;
         byDirection[r.direction] += 1;
+        // Verified P&L semantics per row (review finding 2): gross
+        // reconciliation against the price-implied gross is separated
+        // from the net derivation, and the sign convention is verified
+        // rather than assumed.
+        const sem = pnlSemantics(r);
+        const impliedGross = priceImpliedGrossPnl(r);
+        const obsCount = num(r.pathObservationCount);
+        const mfeMaePresent = num(r.maxFavorablePnl) !== null
+          || num(r.maxAdversePnl) !== null;
         const out = {
           tradeRef,
           instrument: r.instrument,
           direction: r.direction,
           openedAt: iso(r.openedAt),
           closedAt: iso(r.closedAt),
+          accountCurrency: r.accountCurrency ?? '',
           entryPrice: r.fillPrice,
           exitPrice: r.exitPrice,
           lotSize: r.lotSize,
           realizedPnlGross: r.realisedPnl,
+          realisedPnlSemantics: sem.semantics,
+          grossReconciliation: sem.grossReconciliation,
           commission: r.commission ?? '',
           swap: r.swap ?? '',
-          impliedNetPnl: (num(r.realisedPnl) !== null
-            && num(r.commission) !== null && num(r.swap) !== null)
-            ? num(r.realisedPnl) + num(r.commission) + num(r.swap) : '',
-          pnlComposition: pnlCompositionCheck(r),
+          netPnlUsd: sem.net ?? '',
+          priceImpliedGrossPnlUsd: impliedGross ?? '',
+          pnlComposition: sem.composition,
           maxFavorablePnl: r.maxFavorablePnl ?? '',
           maxAdversePnl: r.maxAdversePnl ?? '',
-          mfeMaeSource: (r.maxFavorablePnl !== null
-            || r.maxAdversePnl !== null) ? 'ENGINE_PATH_OBSERVATION' : '',
+          mfeMaeSource: mfeMaePresent
+            ? (obsCount !== null && obsCount >= 1
+              ? 'ENGINE_PATH_OBSERVATION' : 'UNSUPPORTED_MISSING_OBSERVATIONS')
+            : '',
           pathObservationCount: r.pathObservationCount ?? '',
           pathLastObservedAt: r.pathLastObservedAt
             ? iso(r.pathLastObservedAt) : '',
@@ -673,8 +787,10 @@ async function main() {
           trailingStopPips: r.trailingStopPips ?? '',
           entryEvidenceFills: r.entryEvidenceFills ?? '',
           entryEvidenceVwap: r.entryEvidenceVwap ?? '',
+          entryEvidenceStatus: evidenceStatus(r, 'entry'),
           exitEvidenceFills: r.exitEvidenceFills ?? '',
           exitEvidenceVwap: r.exitEvidenceVwap ?? '',
+          exitEvidenceStatus: evidenceStatus(r, 'exit'),
           signalSource: r.signalSource ?? '',
           externalProviderCode: r.externalProviderCode ?? '',
           executionAuthorityPath: r.executionAuthorityPath ?? '',
@@ -749,6 +865,17 @@ async function main() {
         byInstrument,
         byDirection,
         columns: COLUMNS,
+        accountCurrency: ACCOUNT_CURRENCY,
+        pnlSemantics: {
+          declared: 'trading.trades.realised_pnl = GROSS, commission/swap '
+            + '= SIGNED (negative = cost), net = gross + commission + swap '
+            + '(normalized-closed-trade interface; execution-read service)',
+          verifiedPerRow: 'realisedPnlSemantics column — each row is '
+            + 'reconciled against the price-implied gross under one of '
+            + 'GROSS_SEPARATE_SIGNED_COSTS / NET_SIGNED_COSTS / '
+            + 'NET_POSITIVE_COMMISSION; rows matching none are CONFLICT',
+          distribution: stats.pnlSemantics,
+        },
         validation: stats,
         evidenceLedger: hasFillLedger,
         decisionHistoryAvailable: hasDecisions,

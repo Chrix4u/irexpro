@@ -35,51 +35,90 @@ check('num parses finite numbers and rejects the rest',
   && mod.num('') === null && mod.num('abc') === null
   && mod.num('NaN') === null);
 
-// 3. price-implied net P&L (USD account)
+// 3. price-implied GROSS P&L (USD account; review finding 2: renamed —
+//    it never included costs)
 check('USD-quote long: 10 pips x 0.1 lot = $10',
-  Math.abs(mod.priceImpliedNetPnl({
+  Math.abs(mod.priceImpliedGrossPnl({
     instrument: 'EURUSD', direction: 'BUY', fillPrice: '1.10000',
     exitPrice: '1.10100', lotSize: '0.10',
   }) - 10.0) < 1e-9);
 check('USD-quote short: -10 pips x 1 lot = -$100',
-  Math.abs(mod.priceImpliedNetPnl({
+  Math.abs(mod.priceImpliedGrossPnl({
     instrument: 'GBPUSD', direction: 'SELL', fillPrice: '1.30000',
     exitPrice: '1.30100', lotSize: '1.00',
   }) + 100.0) < 1e-9);
 check('USDJPY converts quote currency at exit',
-  Math.abs(mod.priceImpliedNetPnl({
+  Math.abs(mod.priceImpliedGrossPnl({
     instrument: 'USDJPY', direction: 'BUY', fillPrice: '150.000',
     exitPrice: '150.100', lotSize: '0.10',
   }) - (0.100 * 0.10 * 100000 / 150.100)) < 1e-9);
 check('USDCAD pip defect regression: 0.0001 pip family',
-  Math.abs(mod.priceImpliedNetPnl({
+  Math.abs(mod.priceImpliedGrossPnl({
     instrument: 'USDCAD', direction: 'BUY', fillPrice: '1.36000',
     exitPrice: '1.36010', lotSize: '0.10',
   }) - (0.00010 * 0.10 * 100000 / 1.36010)) < 1e-9);
-check('missing prices -> null', mod.priceImpliedNetPnl({
+check('missing prices -> null', mod.priceImpliedGrossPnl({
   instrument: 'EURUSD', direction: 'BUY', fillPrice: '1.1',
   exitPrice: null, lotSize: '0.1',
 }) === null);
 
-// 4. P&L composition checks
-check('composition MATCH within tolerance',
-  mod.pnlCompositionCheck({
-    instrument: 'EURUSD', direction: 'BUY', fillPrice: '1.10000',
-    exitPrice: '1.10100', lotSize: '0.10', realisedPnl: '10.4',
-    commission: '-0.35', swap: '0',
-  }) === 'MATCH');
-check('composition INCOMPLETE_COSTS when commission/swap missing',
-  mod.pnlCompositionCheck({
-    instrument: 'EURUSD', direction: 'BUY', fillPrice: '1.10000',
-    exitPrice: '1.10100', lotSize: '0.10', realisedPnl: '10.0',
-    commission: null, swap: null,
-  }) === 'INCOMPLETE_COSTS');
-check('composition MISMATCH beyond tolerance',
-  mod.pnlCompositionCheck({
-    instrument: 'EURUSD', direction: 'BUY', fillPrice: '1.10000',
-    exitPrice: '1.10100', lotSize: '0.10', realisedPnl: '5.0',
-    commission: '-0.35', swap: '0',
-  }) === 'MISMATCH');
+// 4. P&L semantics: gross reconciliation separated from net derivation
+//    (review finding 2)
+const grossRow = {
+  instrument: 'EURUSD', direction: 'BUY', fillPrice: '1.10000',
+  exitPrice: '1.10100', lotSize: '0.10',
+};
+// (a) declared convention: realised_pnl is GROSS, costs signed separate
+const semGross = mod.pnlSemantics({ ...grossRow, realisedPnl: '10.4',
+  commission: '-0.35', swap: '0' });
+check('gross-separate convention verified',
+  semGross.semantics === 'GROSS_SEPARATE_SIGNED_COSTS'
+  && semGross.grossReconciliation === 'MATCH'
+  && semGross.composition === 'MATCH'
+  && Math.abs(semGross.net - 10.05) < 1e-9);
+check('composition INCOMPLETE_COSTS when commission/swap missing but gross matches',
+  mod.pnlSemantics({ ...grossRow, realisedPnl: '10.0',
+    commission: null, swap: null }).composition === 'INCOMPLETE_COSTS');
+// (b) realised_pnl is NET with signed costs (costs large enough to
+//     distinguish from the gross-separate convention)
+const semNetSigned = mod.pnlSemantics({ ...grossRow, realisedPnl: '6.0',
+  commission: '-4.0', swap: '0' });
+check('net-signed convention detected',
+  semNetSigned.semantics === 'NET_SIGNED_COSTS'
+  && semNetSigned.composition === 'MATCH'
+  && Math.abs(semNetSigned.gross - 10.0) < 1e-9
+  && Math.abs(semNetSigned.net - 6.0) < 1e-9);
+// (c) realised_pnl is NET with positive commission magnitude
+const semNetPos = mod.pnlSemantics({ ...grossRow, realisedPnl: '6.0',
+  commission: '4.0', swap: '0' });
+check('net-positive-commission convention detected',
+  semNetPos.semantics === 'NET_POSITIVE_COMMISSION'
+  && semNetPos.composition === 'MATCH'
+  && Math.abs(semNetPos.gross - 10.0) < 1e-9);
+// no convention fits -> CONFLICT / MISMATCH
+const semConflict = mod.pnlSemantics({ ...grossRow, realisedPnl: '5.0',
+  commission: '-0.35', swap: '0' });
+check('no-convention row is CONFLICT/MISMATCH',
+  semConflict.semantics === 'CONFLICT'
+  && semConflict.grossReconciliation === 'MISMATCH'
+  && semConflict.composition === 'MISMATCH');
+check('unverifiable prices reported',
+  mod.pnlSemantics({ ...grossRow, realisedPnl: '10.0',
+    fillPrice: null }).composition === 'UNVERIFIABLE_PRICES');
+
+// 4b. evidence status per row (incomplete/conflicting fills surfaced)
+check('evidence OK within 2 pips',
+  mod.evidenceStatus({ ...grossRow, fillPrice: '1.10000',
+    entryEvidenceFills: '1', entryEvidenceVwap: '1.10005' }, 'entry')
+  === 'OK');
+check('evidence MISMATCH beyond 2 pips',
+  mod.evidenceStatus({ ...grossRow, fillPrice: '1.10000',
+    entryEvidenceFills: '2', entryEvidenceVwap: '1.10040' }, 'entry')
+  === 'MISMATCH');
+check('evidence ABSENT without fills',
+  mod.evidenceStatus({ ...grossRow, fillPrice: '1.10000',
+    entryEvidenceFills: null, entryEvidenceVwap: null }, 'entry')
+  === 'ABSENT');
 
 // 5. pseudonymization
 const p1 = mod.pseudonymize('salt-a', 'trade', 'uuid-1');
@@ -94,12 +133,17 @@ check('pseudonym differs across ids and salts',
 check('COLUMNS carry pseudonyms, never raw ids',
   mod.COLUMNS.includes('tradeRef') && !mod.COLUMNS.includes('tradeId')
   && !mod.COLUMNS.some((c) => /userId|connectionId/i.test(c)));
-check('COLUMNS carry actual execution economics',
+check('COLUMNS carry actual execution economics + verified semantics',
   ['entryPrice', 'exitPrice', 'realizedPnlGross', 'commission', 'swap',
-   'impliedNetPnl', 'pnlComposition', 'maxFavorablePnl', 'maxAdversePnl',
-   'mfeMaeSource', 'entryEvidenceVwap', 'exitEvidenceVwap',
+   'netPnlUsd', 'priceImpliedGrossPnlUsd', 'realisedPnlSemantics',
+   'grossReconciliation', 'pnlComposition', 'accountCurrency',
+   'maxFavorablePnl', 'maxAdversePnl', 'mfeMaeSource',
+   'entryEvidenceVwap', 'entryEvidenceStatus', 'exitEvidenceStatus',
    'signalSource', 'externalProviderCode', 'executionAuthorityPath',
    'preEntryDecisionRoute'].every((c) => mod.COLUMNS.includes(c)));
+check('the mislabelled impliedNetPnl column is gone',
+  !mod.COLUMNS.includes('impliedNetPnl'));
+check('schema version is 3', mod.SCHEMA_VERSION === 3);
 
 // 7. SQL scope: Pepperstone DEMO, read-only intent, champion identity
 const sqlBoth = mod.tradesSql(true, true);
@@ -124,6 +168,7 @@ function baseRow(over) {
     tradeId: 't1', instrument: 'EURUSD', direction: 'BUY',
     openedAt: '2026-11-17T02:07:53.000Z',
     closedAt: '2026-11-17T03:07:53.000Z',
+    accountCurrency: 'USD',
     fillPrice: '1.05000', exitPrice: '1.05100', lotSize: '0.10',
     realisedPnl: '9.4', commission: '-0.35', swap: '0',
     maxFavorablePnl: '12.0', maxAdversePnl: '3.0',
@@ -143,18 +188,33 @@ function baseRow(over) {
 const stats = mod.validateRows([baseRow({})]);
 check('validateRows accepts a clean row',
   stats.rows === 1 && stats.pnlComposition.MATCH === 1
-  && stats.accountingComplete === 1 && stats.mfeMaePresent === 1);
-check('evidence corroboration counted ok',
-  stats.evidenceCorroboration.entry_ok === 1
-  && stats.evidenceCorroboration.exit_ok === 1);
+  && stats.pnlSemantics.GROSS_SEPARATE_SIGNED_COSTS === 1
+  && stats.accountingComplete === 1 && stats.mfeMaePresent === 1
+  && stats.mfeMaeSupported === 1);
+check('evidence status counted ok',
+  stats.evidenceStatus.entry_ok === 1
+  && stats.evidenceStatus.exit_ok === 1);
 
 const statsNoEv = mod.validateRows([baseRow({
   entryEvidenceFills: null, entryEvidenceVwap: null,
   exitEvidenceFills: null, exitEvidenceVwap: null,
 })]);
 check('absent ledger evidence counted, not fatal',
-  statsNoEv.evidenceCorroboration.entry_absent === 1
-  && statsNoEv.evidenceCorroboration.exit_absent === 1);
+  statsNoEv.evidenceStatus.entry_absent === 1
+  && statsNoEv.evidenceStatus.exit_absent === 1);
+
+// 8b. MFE/MAE support requires a POSITIVE observation count (finding 2)
+const statsNoObs = mod.validateRows([baseRow({
+  pathObservationCount: 0,
+})]);
+check('MFE/MAE with zero observations is flagged unsupported',
+  statsNoObs.mfeMaePresent === 1 && statsNoObs.mfeMaeSupported === 0
+  && statsNoObs.mfeMaeUnsupported === 1);
+const statsMissingObs = mod.validateRows([baseRow({
+  pathObservationCount: null,
+})]);
+check('MFE/MAE with missing observations is flagged unsupported',
+  statsMissingObs.mfeMaeUnsupported === 1);
 
 // abort paths run in a subprocess (validateRows exits the process)
 function abortCase(name, rows) {
@@ -175,12 +235,22 @@ abortCase('non-positive fill price aborts',
   [baseRow({ fillPrice: '0' })]);
 abortCase('non-numeric commission aborts',
   [baseRow({ commission: 'n/a' })]);
+abortCase('non-USD account currency aborts (finding 2)',
+  [baseRow({ accountCurrency: 'EUR' })]);
+abortCase('invalid path observation count aborts (finding 2)',
+  [baseRow({ pathObservationCount: '-3' })]);
 abortCase('openedAt outside plausible bounds aborts',
   [baseRow({ openedAt: '2015-01-01T00:00:00Z',
              closedAt: '2015-01-01T01:00:00Z' })]);
 abortCase('mismatch fraction above 10% aborts',
   Array.from({ length: 10 }, (_, i) => baseRow({
     tradeId: `t${i}`, realisedPnl: i < 2 ? '5.0' : '10.4',
+  })));
+
+// 8c. mismatch definition: rows that match NO sign convention count
+abortCase('net-signed rows that match nothing abort as conflicts',
+  Array.from({ length: 10 }, (_, i) => baseRow({
+    tradeId: `n${i}`, realisedPnl: '3.0',
   })));
 
 // ── review finding 4 (2026-11-30): CLI parsing, path resolution,
