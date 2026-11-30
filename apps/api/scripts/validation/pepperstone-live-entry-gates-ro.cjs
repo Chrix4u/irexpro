@@ -108,6 +108,7 @@ async function main(){
     const s=await db.query(
       'SELECT status,execution_mode,started_at FROM trading.trading_sessions '+
       'WHERE broker_connection_id=$1 AND user_id=$2 ORDER BY started_at DESC LIMIT 1',params);
+    const windowSince=since||new Date(Date.now()-30*60*1000);
     const decisions=await db.query(
       "SELECT bar_time,instrument,direction,route,execution_authority,blockers,"+
       "governance->'routeDecision'->>'reason' m1_reason,"+
@@ -120,10 +121,13 @@ async function main(){
       "WHERE broker_connection_id=$1 AND user_id=$2 "+
       "AND evaluated_at>=$3 "+
       "ORDER BY evaluated_at DESC,created_at DESC LIMIT 1501",
-      [...params,since||new Date(Date.now()-30*60*1000)]);
+      [...params,windowSince]);
     const orders=await db.query(
       'SELECT status,count(*)::int n FROM trading.orders '+
       'WHERE broker_connection_id=$1 GROUP BY status',[owner.id]);
+    const recentOrders=await db.query(
+      'SELECT COUNT(*)::int n FROM trading.orders WHERE broker_connection_id=$1 '+
+      'AND user_id=$2 AND created_at>=$3',[...params,windowSince]);
     let shadowType='NOT_CONFIGURED';
     if(env.MULTIMODEL_BROKER_EXPERT_SOURCE_CONNECTION_ID){
       const x=await db.query(
@@ -140,10 +144,10 @@ async function main(){
       connected:owner.status==='CONNECTED',
       liveEnabled:owner.authorization_status==='ACTIVE'&&owner.live_trading_enabled,
       currentSession:s.rows[0]||null,
-      decisionWindowSince:(since||new Date(Date.now()-30*60*1000)).toISOString(),
+      decisionWindowSince:windowSince.toISOString(),
       last30Minutes:summarizeLiveEntryDecisions(decisions.rows,{
-        countOrders:statuses.reduce((n,x)=>n+x.count,0)}),
-      liveOrdersByStatus:statuses,
+        countOrders:recentOrders.rows[0].n}),
+      liveOrdersByStatus:statuses, // lifetime totals, not the decision-window count
       separateLegacyShadowExpert:{
         accountType:shadowType,distinctFromLive:
           env.MULTIMODEL_BROKER_EXPERT_SOURCE_CONNECTION_ID!==owner.id,
