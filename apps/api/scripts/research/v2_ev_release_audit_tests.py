@@ -1,6 +1,7 @@
 """Offline regression tests: no real broker, network or account data."""
 import unittest
-from v2_ev_release_audit import extract_header, audit_event, trusted_url
+from v2_ev_release_audit import (extract_header, audit_event, trusted_url,
+                                 reuse_verified_records)
 
 
 class ReleaseAuditTests(unittest.TestCase):
@@ -34,6 +35,25 @@ class ReleaseAuditTests(unittest.TestCase):
     def test_missing_header_not_verified(self):
         self.assertIsNone(extract_header(b"403 Access Denied", "PPI"))
         self.assertIsNone(extract_header(b"Next release December 9, 2022 at 8:30 a.m.", "PPI"))
+
+    def test_prior_report_is_bound_to_exact_ledger_and_event_identity(self):
+        event = {"originalIndex": 1, "family": "PPI",
+                 "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_12092022.htm",
+                 "utc": "2022-12-09T13:30:00Z"}
+        record = {"originalIndex": 1, "archiveUrl": event["archiveUrl"],
+                  "expectedUtc": event["utc"], "actualUtc": event["utc"],
+                  "sourceSha256": "a"*64, "status": "MATCH"}
+        report = {"artifact": "sig-ev-independent-release-audit-v1",
+                  "ledgerSha256": "b"*64, "records": [record]}
+        self.assertEqual(reuse_verified_records(report, "b"*64, [event]), {1: record})
+        with self.assertRaisesRegex(ValueError, "LEDGER_MISMATCH"):
+            reuse_verified_records(report, "c"*64, [event])
+        with self.assertRaisesRegex(ValueError, "IDENTITY_MISMATCH"):
+            reuse_verified_records({**report, "records": [record, record]},
+                                   "b"*64, [event])
+        with self.assertRaisesRegex(ValueError, "HEADER_UNVERIFIED"):
+            reuse_verified_records({**report, "records": [{**record, "actualUtc": "wrong"}]},
+                                   "b"*64, [event])
 
     def test_only_official_family_urls(self):
         self.assertTrue(trusted_url("https://www.bls.gov/news.release/archives/ppi_12092022.htm", "PPI"))
