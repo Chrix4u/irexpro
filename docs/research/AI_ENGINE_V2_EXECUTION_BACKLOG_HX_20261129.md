@@ -658,3 +658,58 @@ directly) — the exporter compared them against lotSize × 100,000.
 **Checkpoint (2026-11-30 ~06:10Z):** exporter v5 pushed and CI-green;
 operator export unblocked. V2 remains NOT_RECOMMENDED; no authority
 changes.
+
+## 8. Session 2026-11-30 (#4): exit-intelligence campaign (TM3), schema-v5 replay verification, corpus recovery resumed
+
+Operator directive (2026-11-30, 7 items): complete EV/MI research;
+continue dataset recovery; investigate adaptive profit retention, early
+loss detection, dynamic exit timing and market-regime classification;
+evaluate loss reduction vs rejected profitable trades; validate OOS
+with realistic costs and statistical uncertainty; prepare the DEMO
+replay for the schema-v5 export; maintain the backlog and push
+immediately. ChatGPT handles the production reconciliation and DEMO
+evidence acquisition in parallel.
+
+- [x] **A-32 (items 3/4/5, TM3 campaign)** — `9d2cfd7f` (pre-reg +
+  engine + tests, pushed BEFORE the run) → single-shot execution →
+  results doc + artifact. Five pre-registered mechanisms over the
+  TMD1-winning P4 (APR profit-lock ladder, ELD early-loss cut, DET
+  duration terciles, REGIME vol-map, combined) on identical frozen
+  entries, n = 20,658 beyond-window pairs per arm: **ALL FAIL** the
+  loss-reduction endpoint AND the winner-preservation guard; ELD and
+  the combination significantly HARMFUL (Holm p = 0.001 / 0.006);
+  APR positive-direction but sub-threshold (+0.0015 R, Holm 0.054);
+  DET inert; fresh2 OOS inconclusive (n = 803). Decomposition: ELD
+  identifies losers (88.5%) but cutting them books −0.64 R where P4
+  already averages −0.61 R — identification ≠ intervention value.
+  P4 is at the exit-intelligence frontier for this entry rule. See
+  `AI_ENGINE_V2_TM3_RESULTS_20261130.md` (includes the TMD1 scope
+  caveat: full-window P4−P0 = +0.0097 [−0.0008, +0.0203], CI spans
+  zero vs the pair-skewed subset's +0.026).
+- [x] **A-33 (item 6, schema-v5 replay readiness)** — verified the
+  full TM2 replay workflow against schema v5 at `886bd372`:
+  `load_export` enforces v5 (columns `*QtyLots`, required
+  `frozenCohort` block, `verify_cohort_binding`, certified-claim
+  gate); synthetic end-to-end smoke 10/10 (export→replay→artifact,
+  cohort bound to the freeze); preflight all green except the operator
+  export (BLOCKED_ON_EXPORT, expected). Stale v4 docstring fixed
+  (`9d2cfd7f`). The replay is one command once the operator's four
+  v5 artifacts land in `data/v1-demo-trade-history/`.
+- [ ] **A-34 (item 2, corpus recovery)** — HistData reachable again;
+  resumable backfill launched for the 217 missing canonical pair-months
+  (EURUSD 202111 imported clean at session start; the sandbox kills
+  background processes between calls, so the driver runs in repeated
+  foreground chunks; ~40 beyond/eval months already covered by the
+  TM2-replay view). Dukascopy alt-source still HTTP 429 (A-19 retry
+  pending). Census + archive update when the backfill completes.
+- [ ] **A-35 (item 1, EV/MI)** — SIG-EV remains blocked on the
+  five-year corpus (A-34); FOMC date list must be fixed from the
+  official federalreserve.gov calendar and committed BEFORE the EV
+  run. SIG-MI blocked on tick-corpus storage (heaviest; feasibility
+  note to be written when the corpus is complete).
+- [ ] **A-28 (unchanged)** — actual-DEMO comparison blocked on the
+  operator export (exporter v5 ready; ChatGPT proceeding).
+
+**Checkpoint (2026-11-30 ~07:45Z):** TM3 negative result recorded and
+pushed; schema-v5 replay verified READY; corpus recovery running;
+V2 remains NOT_RECOMMENDED; no authority changes.
