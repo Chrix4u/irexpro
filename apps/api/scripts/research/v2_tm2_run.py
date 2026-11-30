@@ -169,6 +169,7 @@ def build_pair_context(models):
         X = np.column_stack([d[n] for n in names])
         pred = {k: models[k].predict(X) for k in models}
         m1 = core.load_pair_m1(tmr.EVAL_M1, pair)
+        tmr.verify_corpus_alignment(m1, d, pair)
         ctx[pair] = {
             "m1": m1,
             "dec_time": d[f"L{tmr.HORIZON}_dec_time"].astype("int64"),

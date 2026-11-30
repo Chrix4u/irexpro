@@ -92,6 +92,38 @@ def outcome_availability_bound(dec_times, horizon_s: int) -> int:
     return int(arr.max()) - int(horizon_s)
 
 
+def verify_corpus_alignment(m1, d, pair: str, horizon: int = 240):
+    """Fail-closed dataset-vs-corpus alignment guard (2026-11-30).
+
+    The frozen datasets store M1 indices (L{H}_dec_idx) computed against
+    the corpus AS IT EXISTED at build time. If corpus months have since
+    gone missing, stored indices point at the wrong bars and simulations
+    silently run on misaligned paths. Matching bar COUNTS never proved
+    identity (review finding 5); this guard asserts the index domain AND
+    the decision-time correspondence before any simulation is allowed.
+    Raises SystemExit with CORPUS_DATASET_MISALIGNED on violation.
+    """
+    ct = m1["ct"].to_numpy()
+    dec_idx = d[f"L{horizon}_dec_idx"].astype("int64")
+    dec_time = d[f"L{horizon}_dec_time"].astype("int64")
+    if len(dec_idx) and int(dec_idx.max()) >= len(ct):
+        raise SystemExit(
+            f"CORPUS_DATASET_MISALIGNED[{pair}]: dataset max dec_idx "
+            f"{int(dec_idx.max())} exceeds corpus bars {len(ct)} — the M1 "
+            f"corpus is incomplete relative to the frozen dataset "
+            f"(missing months must be restored; see the dataset archive "
+            f"manifests)")
+    if len(dec_idx):
+        off = np.abs(ct[dec_idx] - dec_time)
+        frac_ok = float(np.mean(off < 120))
+        if frac_ok < 0.999:
+            raise SystemExit(
+                f"CORPUS_DATASET_MISALIGNED[{pair}]: only "
+                f"{frac_ok:.4%} of decision rows map to their stored bar "
+                f"close times — the M1 corpus does not match the frozen "
+                f"dataset (restore the pinned corpus months)")
+
+
 SIG_PIP_SIZE = {
     # Pip = 10**(-price_digits+1): five-decimal majors (incl. USDCAD and
     # USDCHF, which are NOT JPY-style pairs) -> 0.0001; USDJPY (3 digits)

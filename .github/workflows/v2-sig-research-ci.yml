@@ -34,6 +34,7 @@ jobs:
           python3 -m py_compile apps/api/scripts/research/v2_tm_run.py
           python3 -m py_compile apps/api/scripts/research/v2_tm2_run.py
           python3 -m py_compile apps/api/scripts/research/v2_tmd1_run.py
+          python3 -m py_compile apps/api/scripts/research/v2_dataset_archive.py
           python3 -m py_compile apps/api/scripts/research/hx_dukascopy_altsource.py
           node --check apps/api/scripts/research/v1_signal_history_export.cjs
       - name: Unit tests (SIG core invariants)
@@ -46,6 +47,8 @@ jobs:
         run: python3 apps/api/scripts/research/v2_tmd1_tests.py
       - name: Unit tests (V1 DEMO export helpers)
         run: node apps/api/scripts/research/v1_signal_history_export.test.cjs
+      - name: Unit tests (dataset archive)
+        run: python3 apps/api/scripts/research/v2_dataset_archive_tests.py
       - name: Research-only invariant
         run: |
           python3 - <<'PY'

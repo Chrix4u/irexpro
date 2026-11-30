@@ -54,6 +54,12 @@ def load_npz(ds: str, pair: str):
     return d, names
 
 
+# Fail-closed dataset-vs-corpus alignment guard (2026-11-30 corpus-loss
+# incident): stored dec_idx values are only valid against the corpus the
+# dataset was built from; see core.verify_corpus_alignment.
+verify_corpus_alignment = core.verify_corpus_alignment
+
+
 def frozen_models():
     """Train the four frozen models on the ORIGINAL campaign dev rows."""
     Xs, ys = [], {"mag": [], "mfe": [], "mae": []}
@@ -98,6 +104,7 @@ def eval_rows(models):
         X = np.column_stack([d[n] for n in names])
         pred = {k: models[k].predict(X) for k in models}
         m1 = core.load_pair_m1(EVAL_M1, pair)
+        verify_corpus_alignment(m1, d, pair)
         ct = m1["ct"].to_numpy()
         o = m1["o"].to_numpy()
         dec_idx = d[f"L{HORIZON}_dec_idx"]

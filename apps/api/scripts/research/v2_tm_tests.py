@@ -246,6 +246,34 @@ check("outcome availability bound subtracts the horizon",
       core.outcome_availability_bound([1000, 2000, 3000], 240 * 60)
       == 3000 - 240 * 60)
 
+# ── corpus/dataset alignment guard (2026-11-30 corpus-loss incident) ──
+guard_m1 = pd.DataFrame({"ct": np.arange(1, 11) * 60})
+guard_ok = {"L240_dec_idx": np.array([0, 4, 9]),
+            "L240_dec_time": np.array([60, 300, 600])}
+try:
+    core.verify_corpus_alignment(guard_m1, guard_ok, "TEST")
+    check("alignment guard passes a matched corpus", True)
+except SystemExit:
+    check("alignment guard passes a matched corpus", False)
+
+guard_idx = {"L240_dec_idx": np.array([0, 10]),
+             "L240_dec_time": np.array([60, 660])}
+try:
+    core.verify_corpus_alignment(guard_m1, guard_idx, "TEST")
+    check("alignment guard aborts on index overrun", False)
+except SystemExit as e:
+    check("alignment guard aborts on index overrun",
+          "CORPUS_DATASET_MISALIGNED" in str(e))
+
+guard_shift = {"L240_dec_idx": np.array([0, 4, 9]),
+               "L240_dec_time": np.array([60, 300, 9999])}
+try:
+    core.verify_corpus_alignment(guard_m1, guard_shift, "TEST")
+    check("alignment guard aborts on time mismatch", False)
+except SystemExit as e:
+    check("alignment guard aborts on time mismatch",
+          "CORPUS_DATASET_MISALIGNED" in str(e))
+
 # ── cost/pip conversions across ALL six instruments (audit item) ──────
 for pair, price in (("EURUSD", 1.08), ("GBPUSD", 1.27), ("AUDUSD", 0.65),
                     ("USDJPY", 152.0), ("USDCAD", 1.36), ("USDCHF", 0.88)):
