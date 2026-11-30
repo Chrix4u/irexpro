@@ -3256,3 +3256,13 @@
 @media (prefers-reduced-motion: reduce) {
   .ai-readiness__dial-pointer { transition: none; }
 }
+
+/* Short scanner tongue: cosmetic activity, independent of model readiness. */
+.ai-readiness__dial-scan {
+  transform-origin: 160px 154px;
+  transition: transform 820ms linear;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-readiness__dial-scan { transition: none; }
+}
