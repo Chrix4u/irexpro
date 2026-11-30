@@ -48,6 +48,10 @@ import type { AuthorityBumpReason } from '../execution-authority/trading-authori
 import { SharedControlRevisionService } from '../execution-authority/shared-control-revision.service';
 import { GrantInvalidationService } from '../execution-authority/grant-invalidation.service';
 import { DailyRiskPeriodService } from '../execution/services/daily-risk-period.service';
+import {
+  evaluatePepperstoneLiveMicroRisk,
+  resolvePepperstoneLiveDollarCap,
+} from '../execution/services/pepperstone-live-micro-risk';
 import { BrokerAccountSnapshotService } from '../broker/services/broker-account-snapshot.service';
 import { SnapshotNotFreshError } from '../broker/services/broker-account-snapshot.service';
 // Round 7 (P1 metrics — audit R7-audit-C A6): dependency-free in-process
@@ -1613,6 +1617,52 @@ export class RiskService {
       };
     }
     appliedRules.push('MAX_TRADE_RISK:OK');
+
+    // Recheck an explicitly configured account-specific USD cost cap using
+    // this gateway's own fresh geometry. The sizing result is not authority.
+    // This is an additional check, never a replacement for the profile gate.
+    if (liveNewExposure) {
+      let dollarCap: string | null;
+      let dollarCapAllowed = true;
+      try {
+        dollarCap = resolvePepperstoneLiveDollarCap({
+          userId,
+          brokerConnectionId: session.brokerConnectionId,
+          brokerId: connection.brokerId,
+          accountType: connection.accountType,
+          accountCurrency,
+        });
+        if (dollarCap !== null) {
+          const minimumLot = geometry.instrumentSpec?.minLot;
+          dollarCapAllowed =
+            !!minimumLot &&
+            evaluatePepperstoneLiveMicroRisk({
+              equityUsd: equity.toString(),
+              lots: quantity.toString(),
+              brokerMinimumLots: minimumLot,
+              grossRiskAtStopUsd: riskAtStop.toString(),
+              fixedRiskCapUsd: dollarCap,
+            }).allowed;
+          appliedRules.push(dollarCapAllowed ? 'LIVE_DOLLAR_RISK:OK' : 'LIVE_DOLLAR_RISK:REJECTED');
+        }
+      } catch {
+        dollarCapAllowed = false;
+        appliedRules.push('LIVE_DOLLAR_RISK:UNVERIFIED');
+      }
+      if (!dollarCapAllowed) {
+        return {
+          rejection: await this.rejectAndRecord(
+            userId,
+            trade,
+            RiskRejectionCode.MAX_TRADE_RISK_EXCEEDED,
+            'Account-specific LIVE dollar risk cap or cost-inclusive risk could not be satisfied',
+            contextSnapshot,
+            evaluatedAt,
+          ),
+          quoteRef: geometry.quoteRef,
+        };
+      }
+    }
 
     // ── maxLeverageAllowed: EFFECTIVE ORDER LEVERAGE = notional / equity ──
     // notional above is already denominated in account currency.
