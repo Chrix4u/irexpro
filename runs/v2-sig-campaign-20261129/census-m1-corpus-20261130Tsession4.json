@@ -1,0 +1,2274 @@
+{
+ "artifact": "m1-canonical-corpus-census",
+ "dataDir": "/home/z/my-project/data/m1",
+ "generatedAt": "2026-11-30T09:01:01.645845+00:00",
+ "pairs": [
+  "EURUSD",
+  "GBPUSD",
+  "USDJPY",
+  "AUDUSD",
+  "USDCAD",
+  "USDCHF"
+ ],
+ "files": {
+  "EURUSD_202111_M1.csv": {
+   "csvBytes": 3043667,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202112_M1.csv": {
+   "csvBytes": 3127794,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202201_M1.csv": {
+   "csvBytes": 2941265,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202202_M1.csv": {
+   "csvBytes": 2765552,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202203_M1.csv": {
+   "csvBytes": 3161993,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202204_M1.csv": {
+   "csvBytes": 2846871,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202205_M1.csv": {
+   "csvBytes": 3054938,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202206_M1.csv": {
+   "csvBytes": 3018798,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202207_M1.csv": {
+   "csvBytes": 2851970,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202208_M1.csv": {
+   "csvBytes": 3076910,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202209_M1.csv": {
+   "csvBytes": 2934717,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202211_M1.csv": {
+   "csvBytes": 2918506,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202212_M1.csv": {
+   "csvBytes": 2875089,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202301_M1.csv": {
+   "csvBytes": 2957597,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202302_M1.csv": {
+   "csvBytes": 2397536,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202308_M1.csv": {
+   "csvBytes": 3165251,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202309_M1.csv": {
+   "csvBytes": 2821904,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202311_M1.csv": {
+   "csvBytes": 3006484,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202312_M1.csv": {
+   "csvBytes": 2743410,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202401_M1.csv": {
+   "csvBytes": 3037716,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202402_M1.csv": {
+   "csvBytes": 2851935,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202403_M1.csv": {
+   "csvBytes": 2810546,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202404_M1.csv": {
+   "csvBytes": 2929409,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202405_M1.csv": {
+   "csvBytes": 2993883,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202406_M1.csv": {
+   "csvBytes": 2698602,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202407_M1.csv": {
+   "csvBytes": 3081416,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202408_M1.csv": {
+   "csvBytes": 2931090,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202409_M1.csv": {
+   "csvBytes": 2879072,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202410_M1.csv": {
+   "csvBytes": 3106254,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202411_M1.csv": {
+   "csvBytes": 2822313,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202412_M1.csv": {
+   "csvBytes": 2907656,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202501_M1.csv": {
+   "csvBytes": 3024204,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202502_M1.csv": {
+   "csvBytes": 2647557,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202503_M1.csv": {
+   "csvBytes": 2799728,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202504_M1.csv": {
+   "csvBytes": 2892148,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202505_M1.csv": {
+   "csvBytes": 2845037,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202506_M1.csv": {
+   "csvBytes": 2843989,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202507_M1.csv": {
+   "csvBytes": 3076300,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202508_M1.csv": {
+   "csvBytes": 2808298,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202509_M1.csv": {
+   "csvBytes": 2940340,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202511_M1.csv": {
+   "csvBytes": 2727333,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202512_M1.csv": {
+   "csvBytes": 2939289,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202601_M1.csv": {
+   "csvBytes": 2839628,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202602_M1.csv": {
+   "csvBytes": 2708389,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "EURUSD_202603_M1.csv": {
+   "csvBytes": 3039516,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202604_M1.csv": {
+   "csvBytes": 2980635,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202605_M1.csv": {
+   "csvBytes": 2790384,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202606_M1.csv": {
+   "csvBytes": 2978348,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202607_M1.csv": {
+   "csvBytes": 3074353,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202608_M1.csv": {
+   "csvBytes": 2881398,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202609_M1.csv": {
+   "csvBytes": 2966194,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202610_M1.csv": {
+   "csvBytes": 2949279,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "EURUSD_202611_M1.csv": {
+   "csvBytes": 1363391,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202111_M1.csv": {
+   "csvBytes": 2897316,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202112_M1.csv": {
+   "csvBytes": 2998095,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202201_M1.csv": {
+   "csvBytes": 2808124,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202202_M1.csv": {
+   "csvBytes": 2643738,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202203_M1.csv": {
+   "csvBytes": 3045367,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202204_M1.csv": {
+   "csvBytes": 2750487,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202205_M1.csv": {
+   "csvBytes": 2990737,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202206_M1.csv": {
+   "csvBytes": 2946443,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202207_M1.csv": {
+   "csvBytes": 2823817,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202208_M1.csv": {
+   "csvBytes": 3081683,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202209_M1.csv": {
+   "csvBytes": 2918756,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202212_M1.csv": {
+   "csvBytes": 2884681,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202301_M1.csv": {
+   "csvBytes": 2982599,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202302_M1.csv": {
+   "csvBytes": 2406023,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202308_M1.csv": {
+   "csvBytes": 3070902,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202309_M1.csv": {
+   "csvBytes": 2732776,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202311_M1.csv": {
+   "csvBytes": 2906528,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202312_M1.csv": {
+   "csvBytes": 2650891,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202401_M1.csv": {
+   "csvBytes": 2971367,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202402_M1.csv": {
+   "csvBytes": 2749123,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202403_M1.csv": {
+   "csvBytes": 2703265,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202404_M1.csv": {
+   "csvBytes": 2839063,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202405_M1.csv": {
+   "csvBytes": 2907130,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202406_M1.csv": {
+   "csvBytes": 2582579,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202407_M1.csv": {
+   "csvBytes": 2936551,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202408_M1.csv": {
+   "csvBytes": 2812124,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202409_M1.csv": {
+   "csvBytes": 2764335,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202411_M1.csv": {
+   "csvBytes": 2717873,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202412_M1.csv": {
+   "csvBytes": 2799463,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202501_M1.csv": {
+   "csvBytes": 2950744,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202502_M1.csv": {
+   "csvBytes": 2649298,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202503_M1.csv": {
+   "csvBytes": 2763256,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202504_M1.csv": {
+   "csvBytes": 2891054,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202505_M1.csv": {
+   "csvBytes": 2843143,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202506_M1.csv": {
+   "csvBytes": 2791826,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202507_M1.csv": {
+   "csvBytes": 3022277,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202508_M1.csv": {
+   "csvBytes": 2739146,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202509_M1.csv": {
+   "csvBytes": 2857979,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202511_M1.csv": {
+   "csvBytes": 2645356,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202512_M1.csv": {
+   "csvBytes": 2843914,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202601_M1.csv": {
+   "csvBytes": 2744501,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202602_M1.csv": {
+   "csvBytes": 2606264,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202603_M1.csv": {
+   "csvBytes": 2893506,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "GBPUSD_202604_M1.csv": {
+   "csvBytes": 2839547,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202605_M1.csv": {
+   "csvBytes": 2639073,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202606_M1.csv": {
+   "csvBytes": 2827770,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202607_M1.csv": {
+   "csvBytes": 2914168,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202608_M1.csv": {
+   "csvBytes": 2723379,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202609_M1.csv": {
+   "csvBytes": 2816680,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202610_M1.csv": {
+   "csvBytes": 2831980,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "GBPUSD_202611_M1.csv": {
+   "csvBytes": 1299667,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202111_M1.csv": {
+   "csvBytes": 2953806,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202112_M1.csv": {
+   "csvBytes": 3007911,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202201_M1.csv": {
+   "csvBytes": 2853229,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202202_M1.csv": {
+   "csvBytes": 2673586,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202203_M1.csv": {
+   "csvBytes": 3036343,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202204_M1.csv": {
+   "csvBytes": 2694105,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202205_M1.csv": {
+   "csvBytes": 2931860,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202206_M1.csv": {
+   "csvBytes": 2934498,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202207_M1.csv": {
+   "csvBytes": 2794263,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202208_M1.csv": {
+   "csvBytes": 3040289,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202211_M1.csv": {
+   "csvBytes": 2967688,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202212_M1.csv": {
+   "csvBytes": 2909431,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202301_M1.csv": {
+   "csvBytes": 2985530,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202302_M1.csv": {
+   "csvBytes": 2402040,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202308_M1.csv": {
+   "csvBytes": 3068028,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202309_M1.csv": {
+   "csvBytes": 2738071,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202312_M1.csv": {
+   "csvBytes": 2677241,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202401_M1.csv": {
+   "csvBytes": 2988931,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202402_M1.csv": {
+   "csvBytes": 2810993,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202403_M1.csv": {
+   "csvBytes": 2788083,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202404_M1.csv": {
+   "csvBytes": 2915789,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202405_M1.csv": {
+   "csvBytes": 3003187,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202406_M1.csv": {
+   "csvBytes": 2695724,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202407_M1.csv": {
+   "csvBytes": 3055116,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202408_M1.csv": {
+   "csvBytes": 2882599,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202409_M1.csv": {
+   "csvBytes": 2833136,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202411_M1.csv": {
+   "csvBytes": 2775530,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202412_M1.csv": {
+   "csvBytes": 2857901,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202501_M1.csv": {
+   "csvBytes": 2934656,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202502_M1.csv": {
+   "csvBytes": 2659995,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202503_M1.csv": {
+   "csvBytes": 2823833,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202504_M1.csv": {
+   "csvBytes": 2923779,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202505_M1.csv": {
+   "csvBytes": 2882401,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202506_M1.csv": {
+   "csvBytes": 2816756,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202508_M1.csv": {
+   "csvBytes": 2759173,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202509_M1.csv": {
+   "csvBytes": 2884317,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202511_M1.csv": {
+   "csvBytes": 2665074,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202512_M1.csv": {
+   "csvBytes": 2891262,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202601_M1.csv": {
+   "csvBytes": 2762150,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202602_M1.csv": {
+   "csvBytes": 2647286,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202603_M1.csv": {
+   "csvBytes": 2962026,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDJPY_202605_M1.csv": {
+   "csvBytes": 2763159,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202606_M1.csv": {
+   "csvBytes": 2864427,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202607_M1.csv": {
+   "csvBytes": 2991745,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202608_M1.csv": {
+   "csvBytes": 2807774,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202609_M1.csv": {
+   "csvBytes": 2927391,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202610_M1.csv": {
+   "csvBytes": 2876468,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDJPY_202611_M1.csv": {
+   "csvBytes": 1326568,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202111_M1.csv": {
+   "csvBytes": 2868534,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202112_M1.csv": {
+   "csvBytes": 2954673,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202201_M1.csv": {
+   "csvBytes": 2779348,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202202_M1.csv": {
+   "csvBytes": 2635724,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202203_M1.csv": {
+   "csvBytes": 3022495,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202204_M1.csv": {
+   "csvBytes": 2728429,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202205_M1.csv": {
+   "csvBytes": 2966616,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202206_M1.csv": {
+   "csvBytes": 2924273,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202207_M1.csv": {
+   "csvBytes": 2805136,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202208_M1.csv": {
+   "csvBytes": 3065183,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202209_M1.csv": {
+   "csvBytes": 2908119,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202211_M1.csv": {
+   "csvBytes": 2919169,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202212_M1.csv": {
+   "csvBytes": 2872310,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202301_M1.csv": {
+   "csvBytes": 2959158,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202302_M1.csv": {
+   "csvBytes": 2389811,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202308_M1.csv": {
+   "csvBytes": 3024356,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202309_M1.csv": {
+   "csvBytes": 2699931,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202311_M1.csv": {
+   "csvBytes": 2871980,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202312_M1.csv": {
+   "csvBytes": 2622112,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202401_M1.csv": {
+   "csvBytes": 2903689,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202402_M1.csv": {
+   "csvBytes": 2737628,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202403_M1.csv": {
+   "csvBytes": 2729495,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202404_M1.csv": {
+   "csvBytes": 2895195,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202405_M1.csv": {
+   "csvBytes": 2970970,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202406_M1.csv": {
+   "csvBytes": 2661636,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202407_M1.csv": {
+   "csvBytes": 3013339,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202408_M1.csv": {
+   "csvBytes": 2878179,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202409_M1.csv": {
+   "csvBytes": 2788997,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202411_M1.csv": {
+   "csvBytes": 2716846,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202412_M1.csv": {
+   "csvBytes": 2760560,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202501_M1.csv": {
+   "csvBytes": 2879729,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202502_M1.csv": {
+   "csvBytes": 2600668,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202503_M1.csv": {
+   "csvBytes": 2773784,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202504_M1.csv": {
+   "csvBytes": 2893877,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202505_M1.csv": {
+   "csvBytes": 2827780,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202506_M1.csv": {
+   "csvBytes": 2791434,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202507_M1.csv": {
+   "csvBytes": 3005261,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202508_M1.csv": {
+   "csvBytes": 2731599,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202509_M1.csv": {
+   "csvBytes": 2859125,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202511_M1.csv": {
+   "csvBytes": 2643452,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202512_M1.csv": {
+   "csvBytes": 2848078,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202601_M1.csv": {
+   "csvBytes": 2732446,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202602_M1.csv": {
+   "csvBytes": 2629332,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202603_M1.csv": {
+   "csvBytes": 2988569,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "AUDUSD_202604_M1.csv": {
+   "csvBytes": 2923128,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202605_M1.csv": {
+   "csvBytes": 2741092,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202606_M1.csv": {
+   "csvBytes": 2920202,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202607_M1.csv": {
+   "csvBytes": 3006716,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202608_M1.csv": {
+   "csvBytes": 2773761,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202609_M1.csv": {
+   "csvBytes": 2849836,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202610_M1.csv": {
+   "csvBytes": 2819407,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "AUDUSD_202611_M1.csv": {
+   "csvBytes": 1313966,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202111_M1.csv": {
+   "csvBytes": 2879126,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202112_M1.csv": {
+   "csvBytes": 2970607,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202201_M1.csv": {
+   "csvBytes": 2790259,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202202_M1.csv": {
+   "csvBytes": 2618206,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202203_M1.csv": {
+   "csvBytes": 3022932,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202204_M1.csv": {
+   "csvBytes": 2707717,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202205_M1.csv": {
+   "csvBytes": 2923245,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202206_M1.csv": {
+   "csvBytes": 2893388,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202207_M1.csv": {
+   "csvBytes": 2763702,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202208_M1.csv": {
+   "csvBytes": 3070029,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202209_M1.csv": {
+   "csvBytes": 2922583,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202211_M1.csv": {
+   "csvBytes": 2886529,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202212_M1.csv": {
+   "csvBytes": 2827732,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202301_M1.csv": {
+   "csvBytes": 2857922,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202302_M1.csv": {
+   "csvBytes": 2330777,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202308_M1.csv": {
+   "csvBytes": 3051149,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202309_M1.csv": {
+   "csvBytes": 2737677,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202312_M1.csv": {
+   "csvBytes": 2631774,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202401_M1.csv": {
+   "csvBytes": 2959200,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202402_M1.csv": {
+   "csvBytes": 2793425,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202403_M1.csv": {
+   "csvBytes": 2782901,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202404_M1.csv": {
+   "csvBytes": 2966424,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202405_M1.csv": {
+   "csvBytes": 3050183,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202406_M1.csv": {
+   "csvBytes": 2743072,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202407_M1.csv": {
+   "csvBytes": 3090697,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202408_M1.csv": {
+   "csvBytes": 2882770,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202409_M1.csv": {
+   "csvBytes": 2788522,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202411_M1.csv": {
+   "csvBytes": 2634388,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202412_M1.csv": {
+   "csvBytes": 2764078,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202501_M1.csv": {
+   "csvBytes": 2882361,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202502_M1.csv": {
+   "csvBytes": 2634822,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202503_M1.csv": {
+   "csvBytes": 2807994,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202504_M1.csv": {
+   "csvBytes": 2916146,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202505_M1.csv": {
+   "csvBytes": 2838807,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202506_M1.csv": {
+   "csvBytes": 2791637,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202507_M1.csv": {
+   "csvBytes": 3012451,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202508_M1.csv": {
+   "csvBytes": 2762377,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202509_M1.csv": {
+   "csvBytes": 2887084,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202511_M1.csv": {
+   "csvBytes": 2657466,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202512_M1.csv": {
+   "csvBytes": 2876955,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202601_M1.csv": {
+   "csvBytes": 2790630,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202602_M1.csv": {
+   "csvBytes": 2684475,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202603_M1.csv": {
+   "csvBytes": 2989591,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCAD_202604_M1.csv": {
+   "csvBytes": 2943233,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202605_M1.csv": {
+   "csvBytes": 2810354,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202606_M1.csv": {
+   "csvBytes": 2955832,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202608_M1.csv": {
+   "csvBytes": 2855174,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202609_M1.csv": {
+   "csvBytes": 2935396,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202610_M1.csv": {
+   "csvBytes": 2910100,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCAD_202611_M1.csv": {
+   "csvBytes": 1341790,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202111_M1.csv": {
+   "csvBytes": 2841086,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202112_M1.csv": {
+   "csvBytes": 2891761,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202201_M1.csv": {
+   "csvBytes": 2747661,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202202_M1.csv": {
+   "csvBytes": 2600070,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202203_M1.csv": {
+   "csvBytes": 3002821,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202204_M1.csv": {
+   "csvBytes": 2692100,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202205_M1.csv": {
+   "csvBytes": 2908595,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202206_M1.csv": {
+   "csvBytes": 2910156,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202207_M1.csv": {
+   "csvBytes": 2780166,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202208_M1.csv": {
+   "csvBytes": 3024742,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202209_M1.csv": {
+   "csvBytes": 2883004,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202211_M1.csv": {
+   "csvBytes": 2905409,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202212_M1.csv": {
+   "csvBytes": 2832359,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202302_M1.csv": {
+   "csvBytes": 2367771,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202308_M1.csv": {
+   "csvBytes": 3025023,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202309_M1.csv": {
+   "csvBytes": 2718133,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202311_M1.csv": {
+   "csvBytes": 2880383,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202312_M1.csv": {
+   "csvBytes": 2608218,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202401_M1.csv": {
+   "csvBytes": 2937815,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202402_M1.csv": {
+   "csvBytes": 2743141,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202403_M1.csv": {
+   "csvBytes": 2751980,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202404_M1.csv": {
+   "csvBytes": 2884211,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202405_M1.csv": {
+   "csvBytes": 2936439,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202406_M1.csv": {
+   "csvBytes": 2635043,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202407_M1.csv": {
+   "csvBytes": 2980983,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202408_M1.csv": {
+   "csvBytes": 2863831,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202409_M1.csv": {
+   "csvBytes": 2801176,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202411_M1.csv": {
+   "csvBytes": 2718450,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202412_M1.csv": {
+   "csvBytes": 2774108,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202501_M1.csv": {
+   "csvBytes": 2901497,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202502_M1.csv": {
+   "csvBytes": 2637331,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202503_M1.csv": {
+   "csvBytes": 2795533,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202504_M1.csv": {
+   "csvBytes": 2909802,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202505_M1.csv": {
+   "csvBytes": 2863069,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202506_M1.csv": {
+   "csvBytes": 2798125,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202507_M1.csv": {
+   "csvBytes": 3018526,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202508_M1.csv": {
+   "csvBytes": 2752840,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202509_M1.csv": {
+   "csvBytes": 2857468,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202511_M1.csv": {
+   "csvBytes": 2619086,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202512_M1.csv": {
+   "csvBytes": 2831763,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202601_M1.csv": {
+   "csvBytes": 2715331,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202602_M1.csv": {
+   "csvBytes": 2588808,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202603_M1.csv": {
+   "csvBytes": 2938509,
+   "manifest": "verified",
+   "clockState": "clean"
+  },
+  "USDCHF_202604_M1.csv": {
+   "csvBytes": 2871478,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202605_M1.csv": {
+   "csvBytes": 2736475,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202606_M1.csv": {
+   "csvBytes": 2873497,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202607_M1.csv": {
+   "csvBytes": 2980598,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202608_M1.csv": {
+   "csvBytes": 2786070,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202609_M1.csv": {
+   "csvBytes": 2860304,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202610_M1.csv": {
+   "csvBytes": 2860979,
+   "manifest": "verified",
+   "clockState": "repaired"
+  },
+  "USDCHF_202611_M1.csv": {
+   "csvBytes": 1320104,
+   "manifest": "verified",
+   "clockState": "clean"
+  }
+ },
+ "hashVerifiedOk": 305,
+ "hashMismatches": [],
+ "withoutManifest": [],
+ "clockStates": {
+  "clean": 144,
+  "repaired": 161
+ },
+ "shiftedMonths": [
+  {
+   "file": "EURUSD_202204_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202205_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202206_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202207_M1.csv",
+   "shiftedSegments": 6
+  },
+  {
+   "file": "EURUSD_202208_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202209_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202308_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202309_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202404_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202405_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202406_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202407_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202408_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202409_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202410_M1.csv",
+   "shiftedSegments": 4
+  },
+  {
+   "file": "EURUSD_202504_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202505_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202506_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202507_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202508_M1.csv",
+   "shiftedSegments": 6
+  },
+  {
+   "file": "EURUSD_202509_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202603_M1.csv",
+   "shiftedSegments": 1
+  },
+  {
+   "file": "EURUSD_202604_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202605_M1.csv",
+   "shiftedSegments": 8
+  },
+  {
+   "file": "EURUSD_202606_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202607_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202608_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202609_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "EURUSD_202610_M1.csv",
+   "shiftedSegments": 4
+  },
+  {
+   "file": "GBPUSD_202204_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202205_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202206_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202207_M1.csv",
+   "shiftedSegments": 6
+  },
+  {
+   "file": "GBPUSD_202208_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202209_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202308_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202309_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202404_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202405_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202406_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202407_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202408_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202409_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202504_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202505_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202506_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202507_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202508_M1.csv",
+   "shiftedSegments": 6
+  },
+  {
+   "file": "GBPUSD_202509_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202604_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202605_M1.csv",
+   "shiftedSegments": 8
+  },
+  {
+   "file": "GBPUSD_202606_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202607_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202608_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202609_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "GBPUSD_202610_M1.csv",
+   "shiftedSegments": 4
+  },
+  {
+   "file": "USDJPY_202203_M1.csv",
+   "shiftedSegments": 1
+  },
+  {
+   "file": "USDJPY_202204_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202205_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202206_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202207_M1.csv",
+   "shiftedSegments": 6
+  },
+  {
+   "file": "USDJPY_202208_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202308_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202309_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202404_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202405_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202406_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202407_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202408_M1.csv",
+   "shiftedSegments": 7
+  },
+  {
+   "file": "USDJPY_202409_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202504_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202505_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202506_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202508_M1.csv",
+   "shiftedSegments": 6
+  },
+  {
+   "file": "USDJPY_202509_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202605_M1.csv",
+   "shiftedSegments": 6
+  },
+  {
+   "file": "USDJPY_202606_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202607_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202608_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202609_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDJPY_202610_M1.csv",
+   "shiftedSegments": 4
+  },
+  {
+   "file": "AUDUSD_202204_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202205_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202206_M1.csv",
+   "shiftedSegments": 7
+  },
+  {
+   "file": "AUDUSD_202207_M1.csv",
+   "shiftedSegments": 6
+  },
+  {
+   "file": "AUDUSD_202208_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202209_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202308_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202309_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202404_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202405_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202406_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202407_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202408_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202409_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202504_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202505_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202506_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202507_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202508_M1.csv",
+   "shiftedSegments": 6
+  },
+  {
+   "file": "AUDUSD_202509_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202604_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202605_M1.csv",
+   "shiftedSegments": 9
+  },
+  {
+   "file": "AUDUSD_202606_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202607_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202608_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202609_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "AUDUSD_202610_M1.csv",
+   "shiftedSegments": 4
+  },
+  {
+   "file": "USDCAD_202204_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202205_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202206_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202207_M1.csv",
+   "shiftedSegments": 6
+  },
+  {
+   "file": "USDCAD_202208_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202209_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202308_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202309_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202404_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202405_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202406_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202407_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202408_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202409_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202504_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202505_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202506_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202507_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202508_M1.csv",
+   "shiftedSegments": 6
+  },
+  {
+   "file": "USDCAD_202509_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202604_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202605_M1.csv",
+   "shiftedSegments": 6
+  },
+  {
+   "file": "USDCAD_202606_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202608_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202609_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCAD_202610_M1.csv",
+   "shiftedSegments": 4
+  },
+  {
+   "file": "USDCHF_202204_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202205_M1.csv",
+   "shiftedSegments": 6
+  },
+  {
+   "file": "USDCHF_202206_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202207_M1.csv",
+   "shiftedSegments": 9
+  },
+  {
+   "file": "USDCHF_202208_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202209_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202308_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202309_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202404_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202405_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202406_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202407_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202408_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202409_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202504_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202505_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202506_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202507_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202508_M1.csv",
+   "shiftedSegments": 6
+  },
+  {
+   "file": "USDCHF_202509_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202604_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202605_M1.csv",
+   "shiftedSegments": 6
+  },
+  {
+   "file": "USDCHF_202606_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202607_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202608_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202609_M1.csv",
+   "shiftedSegments": 5
+  },
+  {
+   "file": "USDCHF_202610_M1.csv",
+   "shiftedSegments": 4
+  }
+ ],
+ "summary": {
+  "csvCount": 305,
+  "targetPairMonths": 366,
+  "perPair": {
+   "EURUSD": 53,
+   "GBPUSD": 51,
+   "USDJPY": 48,
+   "AUDUSD": 52,
+   "USDCAD": 50,
+   "USDCHF": 51
+  },
+  "monthsAllSixPairs": 45,
+  "monthsNoPair": 8,
+  "partialMonths": {
+   "202209": 5,
+   "202211": 5,
+   "202301": 5,
+   "202311": 4,
+   "202410": 1,
+   "202507": 5,
+   "202604": 5,
+   "202607": 5
+  },
+  "fullMonthsList": [
+   "202111",
+   "202112",
+   "202201",
+   "202202",
+   "202203",
+   "202204",
+   "202205",
+   "202206",
+   "202207",
+   "202208",
+   "202212",
+   "202302",
+   "202308",
+   "202309",
+   "202312",
+   "202401",
+   "202402",
+   "202403",
+   "202404",
+   "202405",
+   "202406",
+   "202407",
+   "202408",
+   "202409",
+   "202411",
+   "202412",
+   "202501",
+   "202502",
+   "202503",
+   "202504",
+   "202505",
+   "202506",
+   "202508",
+   "202509",
+   "202511",
+   "202512",
+   "202601",
+   "202602",
+   "202603",
+   "202605",
+   "202606",
+   "202608",
+   "202609",
+   "202610",
+   "202611"
+  ],
+  "missingMonthsList": [
+   "202210",
+   "202303",
+   "202304",
+   "202305",
+   "202306",
+   "202307",
+   "202310",
+   "202510"
+  ]
+ }
+}
