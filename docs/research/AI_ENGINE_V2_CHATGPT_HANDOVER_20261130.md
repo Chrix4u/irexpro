@@ -16,8 +16,9 @@ V2 remains **NOT_RECOMMENDED**.
    https://www.bls.gov/news.release/archives/cpi_12132022.htm .
    November 2 2022 FOMC at 18:00 UTC confirmed:
    https://www.federalreserve.gov/newsevents/pressreleases/monetary20221102a.htm .
-   3/225 original records independently checked via release headers in
-   this review; 221 further historical headers pending; 1 future FOMC
+   49/225 original records independently checked via release headers in
+   this review (47 Fed via hosted audit, 2 BLS manually); 175 further BLS
+   historical headers pending; 1 future FOMC
    meeting (Dec 9 2026) is outside the frozen fresh window. No statement
    that all 225 are verified.
 2. Source-completeness defect: three actual November 2026 releases were
@@ -35,8 +36,7 @@ V2 remains **NOT_RECOMMENDED**.
    conversion, source URLs, hashes and missing evidence; it is resumable,
    bounded and stops further requests to a host after 403/429/503.
    One-shot public GitHub Actions audit triggered at `808e19fe`.
-   See Actions for actual outcome and report artifact; incomplete
-   evidence is a blocker, not a successful validation.
+   Hosted audit [run 46459672043](https://github.com/Chrix4u/irexpro/actions/runs/46459672043) completed: 47 MATCH, 1 OUTSIDE_WINDOW, 1 SOURCE_UNAVAILABLE, 176 HOST_ACCESS_DEFERRED. All 47 historical FOMC headers matched; the BLS host denied access. The verified public records are preserved in `runs/v2-sig-campaign-20261129/ev-public-header-audit-partial-20261130.json` (commit `601d3b44`). The complete audit remains blocked.
 4. Corrected EV run uses a separate event list, cache and immutable
    result output. Requires a hash-bound complete release audit, distinguishes
    ledger rows from unique timestamps, in-window candidates and exclusions,
@@ -96,6 +96,7 @@ git pull --ff-only origin research/ai-engine-v2-signal-discovery-20261129
   python3 apps/api/scripts/research/v2_ev_release_audit.py \
     --ledger runs/v2-sig-campaign-20261129/ev-events-corrected-candidate-20261130.json \
     --cache /home/z/my-project/data/ev-public-header-cache \
+    --prior-report runs/v2-sig-campaign-20261129/ev-public-header-audit-partial-20261130.json \
     --out /home/z/my-project/data/ev-header-audit-new.json --max-downloads 20
   ```
   Repeat with a NEW output path, reusing cached public pages. A nonzero
