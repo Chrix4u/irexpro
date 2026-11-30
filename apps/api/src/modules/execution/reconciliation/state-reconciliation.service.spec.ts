@@ -627,7 +627,9 @@ describe('StateReconciliationService', () => {
               : [orphan],
           );
         tradeRepo.findOne.mockResolvedValue(terminal);
-        adapter.getCompleteClosedTrades.mockResolvedValue(scenario === 'missing-deal' ? [] : [deal]);
+        adapter.getCompleteClosedTrades.mockResolvedValue(
+          scenario === 'missing-deal' ? [] : [deal],
+        );
         if (scenario === 'still-open') {
           adapter.getOpenPositions.mockResolvedValue([{ externalOrderId: '123456' }]);
         }
