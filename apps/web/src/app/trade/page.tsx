@@ -1992,6 +1992,8 @@ export default function AiTradingPage() {
   const controlStateReady = Boolean(
     terminal?.risk && terminal?.sessionStateKnown,
   );
+  const sessionStatusUnverified = terminal?.sessionStateKnown !== true;
+  const verifiedSessionExists = terminal?.sessionStateKnown === true && Boolean(terminal.session);
   const automationOn =
     terminal?.sessionStateKnown === true &&
     (terminal.session?.status === "ACTIVE" ||
@@ -2491,6 +2493,8 @@ export default function AiTradingPage() {
         }
 
       } catch (requestError) {
+        // A failed authoritative refresh cannot preserve a prior STOPPED claim.
+        setTerminal((previous) => previous ? { ...previous, sessionStateKnown: false } : previous);
         setError(mapApiError(requestError).message);
       } finally {
         tradingRefreshInFlight.current = false;
@@ -2931,10 +2935,14 @@ export default function AiTradingPage() {
       notify.warning("Connect a broker account first.");
       return;
     }
-    if (!controlStateReady) {
+    if (!controlStateReady && !verifiedSessionExists) {
       notify.warning(
         "AI Trading controls are temporarily unavailable while risk protection and session status are being verified.",
       );
+      return;
+    }
+    if (!controlStateReady && verifiedSessionExists) {
+      setPendingAutomationAction("STOP");
       return;
     }
     if (riskProtectionResettable) {
@@ -3018,12 +3026,20 @@ export default function AiTradingPage() {
         );
       } else if (action === "STOP") {
         if (!terminal?.session) {
-          notify.warning("AI Trading is already stopped.");
+          notify.warning("No verified session is available. Refresh session status before stopping.");
           setPendingAutomationAction(null);
           return;
         }
 
-        const result = await api.stopTradingSession(terminal.session.id);
+        const confirmedSessionId = terminal.session.id;
+        const fresh = await loadTraderTerminalStatus();
+        if (!fresh.sessionStateKnown || fresh.session?.id !== confirmedSessionId) {
+          setTerminal(fresh);
+          throw new Error("Session state changed or could not be verified. Review the current session before trying Stop again.");
+        }
+        const result = await api.stopTradingSession(confirmedSessionId);
+        // Do not claim a new session state until an authoritative post-stop read.
+        setTerminal((previous) => previous ? { ...previous, sessionStateKnown: false } : previous);
         const summary = result.positionCloseSummary;
 
         // Keep the Stop UX in sync with the server-confirmed flatten immediately.
@@ -3704,7 +3720,9 @@ export default function AiTradingPage() {
                             : "info"
                     }
                   >
-                    {demoAutomationNeedsActivation
+                    {sessionStatusUnverified
+                      ? "Session status unverified"
+                      : demoAutomationNeedsActivation
                       ? "Broker authorization required"
                       : automationRiskSuspended
                       ? "Paused by risk protection"
@@ -3754,7 +3772,11 @@ export default function AiTradingPage() {
                   block
                   className="ai-automation-action"
                   aria-label={
-                    riskProtectionResettable
+                    sessionStatusUnverified
+                      ? "Verifying AI session"
+                      : !controlStateReady && verifiedSessionExists
+                        ? "Stop AI Trading"
+                    : riskProtectionResettable
                       ? "Review risk protection and choose whether to reset and continue"
                       : endedRiskResetAvailable
                         ? "Review risk protection and choose whether to reset and start AI Trading"
@@ -3766,12 +3788,16 @@ export default function AiTradingPage() {
                   }
                   disabled={
                     !selectedBroker ||
-                    !controlStateReady ||
+                    (!controlStateReady && !verifiedSessionExists) ||
                     togglingAutomation
                   }
                   onClick={requestAutomationAction}
                 >
-                  {riskProtectionResettable
+                  {sessionStatusUnverified
+                    ? "Verifying AI session…"
+                    : !controlStateReady && verifiedSessionExists
+                      ? "Stop AI Trading"
+                    : riskProtectionResettable
                     ? "Reset Risk Protection & Resume AI"
                     : endedRiskResetAvailable
                       ? "Reset Risk Protection & Start AI"
