@@ -210,10 +210,15 @@ def simulate_trade(m1, i0, i1, direction_long, atr, params, cost_fn,
         - costs["financingPips"]
     net_atr = net_pips / atr_pips if atr_pips > 0 else float("nan")
     mfe_exit = float(np.max(fav[:k + 1])) / atr
+    # Exit price and the cost components are returned so monetary (USD)
+    # outcomes can be converted at the EXIT price with actual lot sizes
+    # (TM2 Amendment #4 — never an entry-pip-value approximation).
+    exit_price = float(entry + s * exit_off)
     return {
         "entry_time": entry_t, "exit_time": exit_t, "reason": reason,
         "bars_held": int(k + 1),
         "entry_price": float(entry),
+        "exit_price": exit_price,
         "entry_bar_open": bar_open,
         "entry_basis_offset": float(entry - bar_open),
         "entry_path_basis": entry_path_basis,
@@ -221,6 +226,10 @@ def simulate_trade(m1, i0, i1, direction_long, atr, params, cost_fn,
         "gross_atr": float(exit_off / atr), "net_atr": float(net_atr),
         "net_pips": float(net_pips),
         "cost_pips": float(costs["roundTripPips"] + costs["financingPips"]),
+        "spread_pips": float(costs.get("spreadPips", 0.0)),
+        "slippage_pips": float(costs.get("slippagePips", 0.0)),
+        "commission_pips": float(costs.get("commissionPips", 0.0)),
+        "financing_pips": float(costs.get("financingPips", 0.0)),
         "mfe_exit_atr": mfe_exit, "stop_atr": params["sl_atr"],
         "hold_s": int(exit_t - entry_t),
     }

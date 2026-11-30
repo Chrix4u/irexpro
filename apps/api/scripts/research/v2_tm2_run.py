@@ -2,9 +2,10 @@
 """
 V2 TM2 — replay the frozen TM management layer on the V1 Champion's
 ACTUAL Pepperstone cTrader DEMO entries (SIG-TM2 pre-registration +
-Amendment #2:
+Amendments #2-#4:
 docs/research/AI_ENGINE_V2_TM2_PREREGISTRATION_20261130.md,
-docs/research/AI_ENGINE_V2_TM2_AMENDMENT2_20261130.md).
+docs/research/AI_ENGINE_V2_TM2_AMENDMENT2_20261130.md,
+docs/research/AI_ENGINE_V2_TM2_AMENDMENT4_20261130.md).
 
 Arms compared on IDENTICAL actual entries:
   V1  — the actual broker outcomes recorded in the export (realized
@@ -21,8 +22,29 @@ silently substituted bar opens — the basis offset is recorded and
 reported). Single-shot: runs once on the frozen export; any re-run
 requires a new pre-registration.
 
+Export binding (Amendment #4, re-review item 4): the CSV, manifest, .sha256
+sidecar and atomic completion marker are bound together (every hash cross-
+checked against the actual file bytes); manifest row counts must equal the
+CSV; duplicate refs, non-finite economics and conflicting fill flags abort;
+eligibility exclusions and data-coverage exclusions are counted against the
+FULL frozen selection (manifest.rows) — the same paired denominator.
+
+Path model: M1 BAR-CLOSE APPROXIMATION. Intrabar sequences are inferred
+from OHLC extremes; this is NOT tick replay. When a post-fill tick path is
+available for the entry bar it is used (basis 'tick'); otherwise the entry
+bar contributes only its close. Ambiguous entry-bar barrier crossings are
+flagged PER ARM and the per-arm unambiguous subset is reported as a
+sensitivity — never silently resolved.
+
+Monetary outcomes: converted at the EXIT price with the ACTUAL lot size and
+the frozen cost components (spread + slippage + financing converted at the
+exit pip value, commission in USD). There is no 0.1-lot fallback; a row
+without an actual lot size is excluded by name.
+
 Usage:
-  python3 v2_tm2_run.py --export-csv CSV --export-manifest JSON [--out FILE]
+  python3 v2_tm2_run.py --export-csv CSV --export-manifest JSON
+      [--sidecar SHA256] [--complete JSON] [--tick-dir DIR] [--out FILE]
+      [--cohort-freeze JSON]
 
 Exit codes: 0 ok (or INSUFFICIENT_N recorded) · 3 export/coverage
 failure. Research-only. Never order authority. No production imports.
@@ -34,8 +56,12 @@ import argparse
 import csv
 import hashlib
 import json
+import math
+import os
 import sys
 import time
+from datetime import datetime, timezone
+from pathlib import Path
 
 import numpy as np
 
@@ -51,11 +77,18 @@ RUNS = "/home/z/my-project/repo/runs/v2-sig-campaign-20261129"
 OUT = f"{RUNS}/sig-tm2-replay.json"
 HORIZON_S = 240 * 60
 MAX_REFERENCE_AGE_S = 3600   # stale hourly reference => data gap => exclude
+MAX_PATH_GAP_S = 600         # >10 min hole inside a trade path => exclude
 MIN_N = 100                  # Amendment #2: DEMO-scale INSUFFICIENT_N guard
 COVERAGE_ABORT_FRAC = 0.10   # >10% exclusions => DATA_COVERAGE abort
 ISOLATED_POLICIES = ("P0", "P1", "P2", "P3", "P4")
 PREREG = "docs/research/AI_ENGINE_V2_TM2_PREREGISTRATION_20261130.md"
 AMENDMENT2 = "docs/research/AI_ENGINE_V2_TM2_AMENDMENT2_20261130.md"
+AMENDMENT4 = "docs/research/AI_ENGINE_V2_TM2_AMENDMENT4_20261130.md"
+EXPORT_SCHEMA_VERSION = 4
+DECLARED_CONVENTION = "GROSS_SEPARATE_SIGNED_COSTS"
+PATH_MODEL = ("M1 BAR-CLOSE APPROXIMATION — intrabar sequence inferred from "
+              "OHLC extremes; NOT tick replay")
+USD_QUOTE_PAIRS = ("EURUSD", "GBPUSD", "AUDUSD")
 
 # Derived UTC boundary (review finding 1; was hand-typed 1793577600 =
 # 2026-11-02T00:00Z, not the documented 2026-11-01). The DEMO evidence
@@ -65,19 +98,21 @@ AMENDMENT2 = "docs/research/AI_ENGINE_V2_TM2_AMENDMENT2_20261130.md"
 OUT_OF_FIT_START = core.utc_epoch("2026-04-01")
 DEMO_PERIOD_START = core.utc_epoch("2026-11-14")
 
-# Export schema v3 (v1_signal_history_export.cjs, schemaVersion 3 —
-# review finding 2: verified gross/net semantics separation, account
-# currency, per-row evidence status).
+# Export schema v4 (v1_signal_history_export.cjs, schemaVersion 4 —
+# re-review items 1-2: verified gross under ONE convention, complete fill
+# quantity, explicit paired-cohort eligibility).
 EXPORT_COLUMNS = [
     "tradeRef", "instrument", "direction", "openedAt", "closedAt",
     "accountCurrency", "entryPrice", "exitPrice", "lotSize",
     "realizedPnlGross", "realisedPnlSemantics", "grossReconciliation",
     "commission", "swap", "netPnlUsd", "priceImpliedGrossPnlUsd",
-    "pnlComposition", "maxFavorablePnl", "maxAdversePnl", "mfeMaeSource",
+    "pnlComposition", "pairedCohortEligible", "cohortExclusionReason",
+    "maxFavorablePnl", "maxAdversePnl", "mfeMaeSource",
     "pathObservationCount", "pathLastObservedAt", "closeReason",
     "stopLoss", "takeProfit", "trailingStopPips", "entryEvidenceFills",
-    "entryEvidenceVwap", "entryEvidenceStatus", "exitEvidenceFills",
-    "exitEvidenceVwap", "exitEvidenceStatus", "signalSource",
+    "entryEvidenceQty", "entryEvidenceVwap", "entryEvidenceStatus",
+    "exitEvidenceFills", "exitEvidenceQty", "exitEvidenceVwap",
+    "exitEvidenceStatus", "signalSource",
     "externalProviderCode", "executionAuthorityPath", "strategyRoute",
     "decisionPolicyVersion", "modelVersion", "timeframe",
     "preEntryDecisionRoute", "preEntryDecisionAt", "preEntryDecisionLink",
@@ -88,102 +123,265 @@ def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def sha256_file(path: str) -> str:
+    return core.sha256_file(path)
+
+
 def parse_ts(v: str) -> float:
-    """Epoch seconds from ISO-8601 UTC or epoch-seconds strings."""
+    """Epoch seconds (float — milliseconds preserved) from ISO-8601 UTC or
+    epoch-seconds strings."""
     if not v:
         return float("nan")
     if v.replace(".", "", 1).isdigit():
         return float(v)
-    from datetime import datetime, timezone
     return datetime.fromisoformat(v.replace("Z", "+00:00")) \
         .astimezone(timezone.utc).timestamp()
 
 
-def load_export(csv_path: str, manifest_path: str):
-    """Load + fail-closed validate the frozen V1 DEMO export. Returns
-    (rows, meta). Raises SystemExit on any mismatch."""
+def _abort(code: str, detail: str = ""):
+    print(f"{code}: {detail}" if detail else code)
+    raise SystemExit(3)
+
+
+def _parse_sidecar(text: str) -> dict:
+    out = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and len(parts[0]) == 64:
+            out[parts[1]] = parts[0]
+    return out
+
+
+def _finite(v) -> bool:
+    try:
+        return math.isfinite(float(v))
+    except (TypeError, ValueError):
+        return False
+
+
+def load_export(csv_path: str, manifest_path: str, sidecar_path: str | None = None,
+                complete_path: str | None = None,
+                allowed_conventions: tuple = (DECLARED_CONVENTION,)):
+    """Load + fail-closed validate the frozen V1 DEMO export (schema v4).
+
+    Binds ALL artifacts: CSV + manifest + .sha256 sidecar + atomic
+    completion marker, every hash cross-checked against the actual bytes;
+    manifest row count must equal the CSV; duplicate refs, non-finite
+    economics and eligibility-flag inconsistencies abort. Rows the exporter
+    excluded from the paired cohort are counted (by reason) against the
+    FULL frozen selection and never replayed. Returns (rows, meta)."""
+    sidecar_path = sidecar_path or (csv_path[:-4] + ".sha256"
+                                    if csv_path.endswith(".csv") else None)
+    complete_path = complete_path or (csv_path[:-4] + ".complete.json"
+                                      if csv_path.endswith(".csv") else None)
+    for label, p in (("CSV", csv_path), ("MANIFEST", manifest_path),
+                     ("SIDECAR", sidecar_path), ("COMPLETION", complete_path)):
+        if not p or not Path(p).exists():
+            _abort("EXPORT_ARTIFACT_MISSING",
+                   f"{label} artifact missing: {p} (an export is complete "
+                   f"only with its .sha256 sidecar and .complete.json marker)")
     try:
         text = open(csv_path, encoding="utf-8").read()
-    except FileNotFoundError:
-        print(f"EXPORT_NOT_FOUND: {csv_path}")
-        raise SystemExit(3)
-    try:
         meta = json.load(open(manifest_path, encoding="utf-8"))
-    except FileNotFoundError:
-        print(f"EXPORT_NOT_FOUND: {manifest_path}")
-        raise SystemExit(3)
-    if sha256_text(text) != meta.get("csvSha256"):
-        print("EXPORT_TAMPERED: csv sha256 does not match the manifest")
-        raise SystemExit(3)
-    if meta.get("schemaVersion") != 3:
-        print(f"EXPORT_WRONG_SCHEMA: expected v3, got "
-              f"{meta.get('schemaVersion')}")
-        raise SystemExit(3)
-    if meta.get("scope", {}).get("brokerId") != "pepperstone-ctrader" \
-            or meta.get("scope", {}).get("accountType") != "DEMO":
-        print("EXPORT_WRONG_SCOPE: not a pepperstone-ctrader DEMO export")
-        raise SystemExit(3)
+        sidecar = _parse_sidecar(open(sidecar_path, encoding="utf-8").read())
+        complete = json.load(open(complete_path, encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        _abort("EXPORT_UNREADABLE", type(e).__name__)
+    csv_name = Path(csv_path).name
+    man_name = Path(manifest_path).name
+    csv_sha = sha256_file(csv_path)
+    man_sha = sha256_file(manifest_path)
+    side_sha = sha256_file(sidecar_path)
+    if meta.get("schemaVersion") != EXPORT_SCHEMA_VERSION:
+        _abort("EXPORT_WRONG_SCHEMA", f"expected v{EXPORT_SCHEMA_VERSION}, got "
+               f"{meta.get('schemaVersion')}")
+    if complete.get("complete") is not True \
+            or complete.get("schemaVersion") != EXPORT_SCHEMA_VERSION:
+        _abort("EXPORT_INCOMPLETE", "completion marker is not a complete v4 export")
+    # every hash must agree with the actual file bytes
+    if meta.get("csvSha256") != csv_sha or sidecar.get(csv_name) != csv_sha \
+            or complete.get("csvSha256") != csv_sha:
+        _abort("EXPORT_TAMPERED", "csv sha256 disagrees across artifacts")
+    if sidecar.get(man_name) != man_sha or complete.get("manifestSha256") != man_sha:
+        _abort("EXPORT_TAMPERED", "manifest sha256 disagrees across artifacts")
+    if complete.get("sidecarSha256") != side_sha:
+        _abort("EXPORT_TAMPERED", "sidecar sha256 disagrees with the completion marker")
+    scope = meta.get("scope", {})
+    if scope.get("brokerId") != "pepperstone-ctrader" or scope.get("accountType") != "DEMO":
+        _abort("EXPORT_WRONG_SCOPE", "not a pepperstone-ctrader DEMO export")
+    applied = (meta.get("pnlConvention") or {}).get("applied")
+    if applied not in allowed_conventions:
+        _abort("EXPORT_WRONG_CONVENTION",
+               f"export applied {applied!r}; this replay accepts "
+               f"{allowed_conventions} (an alternate convention must be named "
+               f"explicitly AND carry provenance in the manifest)")
+    if applied != DECLARED_CONVENTION and not (meta.get("pnlConvention") or {}).get("provenance"):
+        _abort("EXPORT_CONVENTION_NO_PROVENANCE", applied)
     reader = csv.DictReader(text.splitlines())
     if reader.fieldnames != EXPORT_COLUMNS:
-        print(f"EXPORT_INVALID_COLUMNS: {reader.fieldnames}")
-        raise SystemExit(3)
-    rows = []
+        _abort("EXPORT_INVALID_COLUMNS", f"{len(reader.fieldnames or [])} columns")
+    rows, n_total = [], 0
+    seen = set()
     skipped_non_sig = 0
-    bad_rows = 0
+    eligibility_exclusions: dict = {}
+    elig_non_sig = excl_non_sig = 0
     for r in reader:
+        n_total += 1
+        ref = r["tradeRef"]
+        if not ref or ref in seen:
+            _abort("EXPORT_DUPLICATE_TRADE_REF", "blank or duplicate tradeRef")
+        seen.add(ref)
         opened = parse_ts(r["openedAt"])
-        if not np.isfinite(opened):
-            bad_rows += 1
-            continue
+        if not math.isfinite(opened):
+            _abort("EXPORT_INVALID_OPENED_AT", "non-finite openedAt")
         if r["direction"] not in ("BUY", "SELL"):
-            print(f"EXPORT_INVALID_DIRECTION: {r['direction']}")
-            raise SystemExit(3)
-        if r["instrument"] not in core.SIG_PAIRS:
-            skipped_non_sig += 1   # counted, not replayed
-            continue
-        entry_price = float(r["entryPrice"]) if r["entryPrice"] else None
-        if entry_price is None or not (entry_price > 0):
-            print(f"EXPORT_INVALID_ENTRY_PRICE: {r['tradeRef']}")
-            raise SystemExit(3)
+            _abort("EXPORT_INVALID_DIRECTION", r["direction"])
         if r["accountCurrency"] != "USD":
-            print(f"EXPORT_WRONG_ACCOUNT_CURRENCY: {r['tradeRef']} "
-                  f"{r['accountCurrency']}")
-            raise SystemExit(3)
-        # Review finding 2: netPnlUsd is the recorded NET P&L under the
-        # exporter-verified sign convention ('' when costs are incomplete).
+            _abort("EXPORT_WRONG_ACCOUNT_CURRENCY", r["accountCurrency"])
+        entry_price = float(r["entryPrice"]) if r["entryPrice"] else None
+        if entry_price is None or not (entry_price > 0) or not math.isfinite(entry_price):
+            _abort("EXPORT_INVALID_ENTRY_PRICE", "entry price must be finite and > 0")
+        lot = float(r["lotSize"]) if r["lotSize"] else None
+        if lot is not None and not (lot > 0 and math.isfinite(lot)):
+            _abort("EXPORT_INVALID_LOT_SIZE", "lot size must be finite and > 0")
         net = float(r["netPnlUsd"]) if r["netPnlUsd"] else None
+        gross = float(r["realizedPnlGross"]) if r["realizedPnlGross"] else None
+        for label, v in (("netPnlUsd", net), ("realizedPnlGross", gross)):
+            if v is not None and not math.isfinite(v):
+                _abort("EXPORT_NON_FINITE_ECONOMICS", label)
+        # independent re-verification of the exporter's eligibility flag
+        indep_ok = (
+            r["grossReconciliation"] == "MATCH"
+            and r["realisedPnlSemantics"] == applied
+            and r["entryEvidenceStatus"] != "MISMATCH"
+            and r["exitEvidenceStatus"] != "MISMATCH"
+            and net is not None and math.isfinite(net)
+            and lot is not None and lot > 0)
+        flagged = r["pairedCohortEligible"] == "true"
+        if flagged and not indep_ok:
+            _abort("EXPORT_ELIGIBILITY_INCONSISTENT",
+                   "a row flagged eligible fails independent re-verification "
+                   "(convention/costs/lot/fill evidence)")
+        if r["instrument"] not in core.SIG_PAIRS:
+            skipped_non_sig += 1          # counted against the full selection
+            if flagged:
+                elig_non_sig += 1
+            else:
+                excl_non_sig += 1
+                reason = r["cohortExclusionReason"] or "UNSPECIFIED"
+                eligibility_exclusions[reason] = eligibility_exclusions.get(reason, 0) + 1
+            continue
+        if not flagged:
+            reason = r["cohortExclusionReason"] or "UNSPECIFIED"
+            eligibility_exclusions[reason] = eligibility_exclusions.get(reason, 0) + 1
+            continue
         rows.append({
-            "tradeRef": r["tradeRef"], "pair": r["instrument"],
+            "tradeRef": ref, "pair": r["instrument"],
             "dir_long": r["direction"] == "BUY",
-            "opened_at": int(opened),
+            "opened_at": float(opened),                 # precise fill time (s)
+            "opened_at_iso": r["openedAt"],
             "entry_price_actual": entry_price,
-            "lot_size": float(r["lotSize"]) if r["lotSize"] else None,
+            "lot_size": lot,
             "v1_net_pnl": net,
+            "v1_gross_pnl": gross,
+            "v1_commission": float(r["commission"]) if r["commission"] else None,
+            "v1_swap": float(r["swap"]) if r["swap"] else None,
+            "v1_close_reason": r["closeReason"],
             "v1_pnl_composition": r["pnlComposition"],
             "v1_pnl_semantics": r["realisedPnlSemantics"],
             "v1_gross_reconciliation": r["grossReconciliation"],
-            "v1_price_implied_gross_usd": (
-                float(r["priceImpliedGrossPnlUsd"])
-                if r["priceImpliedGrossPnlUsd"] else None),
-            "close_reason": r["closeReason"],
-            "strategy_route": r["strategyRoute"],
+            "entry_evidence_status": r["entryEvidenceStatus"],
+            "exit_evidence_status": r["exitEvidenceStatus"],
+            "decision_link": r["preEntryDecisionLink"],
         })
-    meta["skippedNonSigPairs"] = skipped_non_sig
-    meta["badRows"] = bad_rows
+    if n_total != meta.get("rows"):
+        _abort("EXPORT_MANIFEST_ROWS_MISMATCH",
+               f"manifest rows={meta.get('rows')} but csv has {n_total}")
+    cohort = meta.get("pairedCohort") or {}
+    n_excl = sum(eligibility_exclusions.values())
+    if cohort.get("eligible") is not None \
+            and cohort["eligible"] != len(rows) + elig_non_sig:
+        _abort("EXPORT_COHORT_COUNTS_MISMATCH",
+               f"manifest eligible={cohort['eligible']} but rows carry "
+               f"{len(rows) + elig_non_sig} eligible flags")
+    if cohort.get("excluded") is not None and cohort["excluded"] != n_excl:
+        _abort("EXPORT_COHORT_COUNTS_MISMATCH",
+               f"manifest excluded={cohort['excluded']} but rows carry "
+               f"{n_excl} exclusion flags")
+    meta.update({
+        "skippedNonSigPairs": skipped_non_sig,
+        "frozenSelection": n_total,
+        "eligibilityExclusions": eligibility_exclusions,
+        "appliedConvention": applied,
+        "artifactHashes": {"csv": csv_sha, "manifest": man_sha,
+                           "sidecar": side_sha},
+        "completionMarker": Path(complete_path).name,
+    })
     return rows, meta
 
 
-def build_pair_context(models):
+# ── dataset vintage (Amendment #4: bind the decision grid to its corpus)
+def verify_dataset_vintage(ds_dir: str, m1_dir: str) -> dict:
+    """Independently verify the frozen eval dataset against its corpus:
+    every npz hash must match the dataset's own corpus-manifest, and every
+    input month's CSV hash is compared with the hash recorded at build time.
+    Returns a disclosure block (identical / revised / missing). The
+    decision-grid alignment guard (core.verify_corpus_alignment) remains
+    the fail-closed gate on the data itself; this block reports provenance
+    honestly and never claims byte identity it cannot prove."""
+    man_path = Path(ds_dir) / "corpus-manifest.json"
+    if not man_path.exists():
+        raise SystemExit(f"DATASET_MANIFEST_MISSING: {man_path}")
+    man = json.load(open(man_path, encoding="utf-8"))
+    npz_ok = 0
+    for pair in core.SIG_PAIRS:
+        p = Path(ds_dir) / pair / f"{pair}.npz"
+        rec = (man.get("pairs") or {}).get(pair)
+        if not p.exists() or not rec:
+            raise SystemExit(f"DATASET_NPZ_MISSING: {pair}")
+        if sha256_file(str(p)) != rec.get("sha256"):
+            raise SystemExit(f"DATASET_NPZ_MODIFIED: {pair}")
+        npz_ok += 1
+    identical, revised, missing = [], [], []
+    for x in man.get("inputManifests", []):
+        fn = x["file"].replace(".manifest.json", ".csv")
+        p = Path(m1_dir) / fn
+        if not p.exists():
+            missing.append(fn)
+        elif sha256_file(str(p)) == x.get("sha256"):
+            identical.append(fn)
+        else:
+            revised.append(fn)
+    return {
+        "datasetDir": str(ds_dir), "m1Dir": str(m1_dir),
+        "npzVerified": f"{npz_ok}/{len(core.SIG_PAIRS)}",
+        "inputMonths": len(identical) + len(revised) + len(missing),
+        "identical": len(identical), "revised": revised, "missing": missing,
+        "disclosure": "byte-identical months are proven by sha256 against the "
+                      "dataset build manifest; revised months (provider "
+                      "revision / clock transformation) and missing months "
+                      "are disclosed by name. Original byte identity and "
+                      "complete restoration are NOT claimed. The decision "
+                      "grid was rebuilt on this corpus vintage with the "
+                      "frozen feature builder and the frozen models — no "
+                      "retraining on any test-period row.",
+    }
+
+
+def build_pair_context(models, eval_ds=None, eval_m1=None):
     """Per-pair frozen context: M1 corpus, hourly decision times, model
     predictions and ATR risk units — identical sources to the TM
     campaign (frozen models, frozen eval dataset)."""
     import v2_tm_run as tmr
+    eval_ds = eval_ds or os.environ.get("TM2_EVAL_DS", tmr.EVAL_DS)
+    eval_m1 = eval_m1 or os.environ.get("TM2_EVAL_M1", tmr.EVAL_M1)
+    vintage = verify_dataset_vintage(eval_ds, eval_m1)
     ctx = {}
     for pair in core.SIG_PAIRS:
-        d, names = tmr.load_npz(tmr.EVAL_DS, pair)
+        d, names = tmr.load_npz(eval_ds, pair)
         X = np.column_stack([d[n] for n in names])
         pred = {k: models[k].predict(X) for k in models}
-        m1 = core.load_pair_m1(tmr.EVAL_M1, pair)
+        m1 = core.load_pair_m1(eval_m1, pair)
         tmr.verify_corpus_alignment(m1, d, pair)
         ctx[pair] = {
             "m1": m1,
@@ -194,7 +392,7 @@ def build_pair_context(models):
         }
         print(f"[ctx {pair}] {len(ctx[pair]['dec_time'])} decisions",
               flush=True)
-    return ctx
+    return ctx, vintage
 
 
 def make_cost_fn(pair: str):
@@ -211,13 +409,18 @@ def map_entry(row: dict, ctx: dict):
     """Map one actual V1 DEMO entry onto the frozen context. Returns
     (replay_row | None, reason). Pure — fully unit-tested.
 
-    The ACTUAL executed entry price is carried through (Amendment #2);
-    the entry bar is the first M1 bar closing after the entry moment."""
+    The ACTUAL executed entry price and the PRECISE fill time (float
+    epoch seconds, milliseconds preserved) are carried through; the entry
+    bar is the first M1 bar closing after the entry moment. The FULL
+    240-minute horizon must exist in the corpus (a corpus that ends before
+    opened+HORIZON_S is a truncated horizon, never a half-simulated trade)
+    and the path must contain no unexpected holes (>10 min inside the
+    horizon — a data hole or a market closure)."""
     pair = row["pair"]
     c = ctx.get(pair)
     if c is None:
         return None, "pair_not_in_corpus"
-    opened = int(row["opened_at"])
+    opened = float(row["opened_at"])
     dec_time = c["dec_time"]
     m1 = c["m1"]
     ct = m1["ct"].to_numpy()
@@ -230,12 +433,28 @@ def map_entry(row: dict, ctx: dict):
     i0 = int(np.searchsorted(ct, opened, side="right"))
     if i0 >= len(ct):
         return None, "no_path"
-    i1 = int(np.searchsorted(ct, opened + HORIZON_S, side="right")) - 1
+    horizon_end = opened + HORIZON_S
+    # the FULL horizon must be present: the corpus must reach opened+240m
+    if int(ct[-1]) < horizon_end:
+        return None, "truncated_horizon"
+    i1 = int(np.searchsorted(ct, horizon_end, side="right")) - 1
     if i1 <= i0:
         return None, "no_path"
+    # the path must REACH the horizon end: the last bar inside the window
+    # must lie within the minor-gap tolerance of opened+240m (otherwise the
+    # trade would be time-exited early across an unseen closure)
+    if horizon_end - int(ct[i1]) > MAX_PATH_GAP_S:
+        return None, "truncated_horizon"
+    seg = ct[i0:i1 + 1].astype("int64")
+    gaps = np.diff(seg)
+    if len(gaps) and int(gaps.max()) > MAX_PATH_GAP_S:
+        return None, "path_hole"       # data hole or closure inside the path
     atr = float(c["atr"][j])
     if not np.isfinite(atr) or atr <= 0:
         return None, "no_atr"
+    lot = row.get("lot_size")
+    if lot is None or not (lot > 0 and math.isfinite(lot)):
+        return None, "lot_size_missing"      # never a 0.1-lot fallback
 
     entry_price = float(row["entry_price_actual"])
     rt_cost = make_cost_fn(pair)(entry_price, int(ct[i0]), int(ct[i0]))[
@@ -250,27 +469,72 @@ def map_entry(row: dict, ctx: dict):
 
     return {
         "tradeRef": row["tradeRef"], "pair": pair, "dec_time": opened,
+        "fill_time": opened, "fill_time_iso": row.get("opened_at_iso"),
         "i0": i0, "i1": i1, "dir_long": bool(row["dir_long"]),
         "atr": atr, "entry_price": entry_price, "entry_t": int(ct[i0]),
+        "entry_bar_close": int(ct[i0]),
         "mag": pred["mag"], "mfe": pred["mfe"], "mae": pred["mae"],
         "dur_s": dur_s, "veto": veto, "cost_fn": make_cost_fn(pair),
         "v1_net_pnl": row["v1_net_pnl"],
+        "v1_gross_pnl": row.get("v1_gross_pnl"),
         "v1_pnl_composition": row["v1_pnl_composition"],
-        "lot_size": row.get("lot_size"),
+        "lot_size": lot,
+        "v1_close_reason": row.get("v1_close_reason"),
     }, None
 
 
-def replay_all(export_rows, ctx_by_pair):
+def load_entry_ticks(tick_dir: str):
+    """Return a tick loader for post-fill entry-bar paths, or None when no
+    tick directory exists. Format (research sandbox, derived from the
+    Dukascopy tick feed, MID basis): <tick_dir>/<PAIR>/<YYYYMMDD>.csv with
+    columns timestamp_ms,bid,ask (UTC). The loader returns the mids with
+    fill_time < t < entry_bar_close (strictly post-fill, pre-close)."""
+    if not tick_dir or not Path(tick_dir).exists():
+        return None
+
+    def loader(pair: str, fill_time: float, bar_close: int):
+        day = datetime.fromtimestamp(int(fill_time), tz=timezone.utc) \
+            .strftime("%Y%m%d")
+        p = Path(tick_dir) / pair / f"{day}.csv"
+        if not p.exists():
+            return None
+        ts, mids = [], []
+        with open(p, encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.strip().split(",")
+                if len(parts) < 3:
+                    continue
+                try:
+                    t = float(parts[0]) / 1000.0
+                    b, a = float(parts[1]), float(parts[2])
+                except ValueError:
+                    continue                    # header / malformed line
+                if not (math.isfinite(t) and math.isfinite(b) and math.isfinite(a)):
+                    continue
+                ts.append(t)
+                mids.append((a + b) / 2.0)
+        if not ts:
+            return None
+        t_arr = np.asarray(ts, dtype="float64")
+        mid = np.asarray(mids, dtype="float64")
+        m = (t_arr > fill_time) & (t_arr < bar_close)
+        return mid[m] if m.any() else None
+
+    return loader
+
+
+def replay_all(export_rows, ctx_by_pair, tick_loader=None):
     """Map every V1 entry and simulate the policy ladder on identical
     actual entries. Returns (replay_rows, exclusions, coverage).
 
-    coverage (review finding 5): entry path basis distribution (tick /
-    actual_close_only / bar_open), ambiguous-entry-bar count (entry-bar
-    extremes crossed a barrier but may pre-date the fill — outcome
-    unknowable from bars, disclosed) and tick path coverage."""
+    coverage (review finding 5 + re-review item 4): entry path basis
+    distribution (tick / actual_close_only / bar_open), ambiguous-entry-
+    bar count PER ARM (each arm has its own barriers), tick path trades and
+    the explicit bar-close-approximation label."""
     out, excluded = [], {}
     basis_counts = {"tick": 0, "actual_close_only": 0, "bar_open": 0}
-    ambiguous_entry_bar = 0
+    ambiguous_by_policy = {p: 0 for p in ISOLATED_POLICIES}
+    tick_trades = 0
     for row in export_rows:
         rr, reason = map_entry(row, ctx_by_pair)
         if rr is None:
@@ -278,13 +542,21 @@ def replay_all(export_rows, ctx_by_pair):
             continue
         m1 = ctx_by_pair[rr["pair"]]["m1"]
         pip = core.SIG_PIP_SIZE[rr["pair"]]
+        ticks = None
+        if tick_loader is not None:
+            ticks = tick_loader(rr["pair"], rr["fill_time"], rr["entry_bar_close"])
+        if ticks is not None and len(ticks):
+            tick_trades += 1
+        else:
+            ticks = None
         for pol in ISOLATED_POLICIES:
             pp = tm.policy_params(pol, rr["mag"], rr["mfe"], rr["mae"],
                                   rr["dur_s"], 0.0, rr["entry_price"], pip)
             t = tm.simulate_trade(m1, rr["i0"], rr["i1"], rr["dir_long"],
                                   rr["atr"], pp, rr["cost_fn"],
                                   rr["dec_time"],
-                                  entry_price=rr["entry_price"])
+                                  entry_price=rr["entry_price"],
+                                  entry_tick_path=ticks)
             if t is None:
                 excluded["simulation_none"] = \
                     excluded.get("simulation_none", 0) + 1
@@ -293,19 +565,132 @@ def replay_all(export_rows, ctx_by_pair):
         else:
             basis = rr["P0"]["entry_path_basis"]
             basis_counts[basis] = basis_counts.get(basis, 0) + 1
-            if rr["P0"]["ambiguous_entry_bar"]:
-                ambiguous_entry_bar += 1
+            for pol in ISOLATED_POLICIES:
+                if rr[pol]["ambiguous_entry_bar"]:
+                    ambiguous_by_policy[pol] += 1
             out.append(rr)
     coverage = {
         "entry_path_basis": basis_counts,
-        "ambiguous_entry_bar": ambiguous_entry_bar,
-        "tick_path_trades": basis_counts.get("tick", 0),
+        "ambiguous_entry_bar": ambiguous_by_policy["P0"],
+        "ambiguous_entry_bar_by_policy": ambiguous_by_policy,
+        "tick_path_trades": tick_trades,
+        "path_model": PATH_MODEL,
+        "fill_time_precision": "millisecond ISO-8601 from the export; "
+                               "simulation references the entry-bar close",
         "note": "intraminute actual fills: the entry bar is represented "
                 "by post-fill observations only (ticks when available, "
                 "otherwise the entry-bar close); entry-bar extremes that "
-                "crossed a barrier are counted as ambiguous, never booked",
+                "crossed a barrier are counted as ambiguous PER ARM, never "
+                "booked; the unambiguous subset is reported as sensitivity",
     }
     return out, excluded, coverage
+
+
+def usd_outcome(rr: dict, t: dict) -> float:
+    """Monetary outcome of a simulated exit at the ACTUAL lot size.
+
+    Gross is converted at the EXIT price (quote -> USD for USDJPY/USDCAD/
+    USDCHF); costs are the frozen components: spread + slippage + financing
+    in pips at the exit pip value, commission in USD ($7 per lot round
+    trip). No lot-size fallback: a missing lot raises (the loader already
+    excludes such rows by name)."""
+    pair = rr["pair"]
+    lots = rr.get("lot_size")
+    if lots is None or not (lots > 0 and math.isfinite(lots)):
+        raise ValueError("LOT_SIZE_MISSING")
+    entry, exit_ = float(rr["entry_price"]), float(t["exit_price"])
+    s = 1.0 if rr["dir_long"] else -1.0
+    gross_quote = (exit_ - entry) * s * lots * 100000.0
+    usd_quote = pair in USD_QUOTE_PAIRS
+    gross_usd = gross_quote if usd_quote else gross_quote / exit_
+    pip = core.SIG_PIP_SIZE[pair]
+    pip_value_exit = pip * 100000.0 if usd_quote else pip * 100000.0 / exit_
+    # per-LOT pip value; the frozen cost components are in pips per unit
+    costs_usd = ((t["spread_pips"] + t["slippage_pips"] + t["financing_pips"])
+                 * pip_value_exit + core.SIG_COMMISSION_USD_RT) * lots
+    return gross_usd - costs_usd
+
+
+def usd_entry_approx(rr: dict, t: dict) -> float:
+    """DISCLOSURE ONLY — the previous entry-pip-value approximation
+    (net pips x entry pip value x lots). Reported so the exit-conversion
+    correction can be quantified, never used for any claim."""
+    pv = core.pepperstone_cost_pips(rr["pair"], float(rr["entry_price"]))["pipValueUsd"]
+    return float(t["net_pips"]) * pv * float(rr["lot_size"])
+
+
+def usd_stats(series) -> dict:
+    v = np.asarray([x for x in series if x is not None and math.isfinite(x)],
+                   dtype="float64")
+    if not len(v):
+        return {"n": 0}
+    blk = tm.block_boot_mean(v, n_boot=9999, seed=core.SIG_SEED)
+    wins, losses = v[v > 0], v[v <= 0]
+    eq = np.cumsum(v)
+    peak = np.maximum.accumulate(np.concatenate([[0.0], eq]))[1:]
+    dd = float(np.max(peak - eq)) if len(eq) else 0.0
+    return {
+        "n": int(len(v)), "total_net_usd": float(v.sum()),
+        "mean_net_usd": float(v.mean()),
+        "mbb_mean_usd": {k: blk[k] for k in ("low", "high", "p")},
+        "win_rate": float(len(wins) / len(v)),
+        "profit_factor": float(wins.sum() / abs(losses.sum()))
+        if losses.sum() != 0 else None,
+        "max_drawdown_usd": dd,           # absolute USD, exit order
+        "avg_win_usd": float(wins.mean()) if len(wins) else None,
+        "avg_loss_usd": float(losses.mean()) if len(losses) else None,
+    }
+
+
+def usd_block(rows, label: str) -> dict:
+    """Paired monetary comparison: every arm against the ACTUAL V1 outcome
+    on identical entries, actual lot sizes, realistic broker costs. Reports
+    total net, avoided losses, improved losers, harmed winners, profit
+    factor, drawdown and the paired USD delta with a moving-block CI."""
+    v1 = [r["v1_net_pnl"] for r in rows]
+    out = {"label": label, "n": len(rows),
+           "conversion": "gross converted at the EXIT price; spread + "
+                         "slippage + financing pips at the exit pip value; "
+                         "commission $7/lot RT; actual lot size, no fallback",
+           "V1_actual": usd_stats(v1), "arms": {}}
+    approx_diffs = []
+    for pol in ISOLATED_POLICIES:
+        usd = [usd_outcome(r, r[pol]) for r in rows]
+        if pol == "P4":
+            approx_diffs = [abs(usd_outcome(r, r[pol]) - usd_entry_approx(r, r[pol]))
+                            for r in rows]
+        pairs = [(a, b) for a, b in zip(usd, v1)]
+        losers = [(a, b) for a, b in pairs if b <= 0]
+        winners = [(a, b) for a, b in pairs if b > 0]
+        out["arms"][pol] = {
+            **usd_stats(usd),
+            "paired_delta_vs_v1_usd": tm.paired_boot_diff(
+                usd, v1, n_boot=9999, seed=core.SIG_SEED),
+            "losers_improved": int(sum(1 for a, b in losers if a > b)),
+            "avoided_losses_usd": float(sum(max(0.0, a - b) for a, b in losers)),
+            "winners_harmed": int(sum(1 for a, b in winners if a < b)),
+            "harm_to_winners_usd": float(sum(min(0.0, a - b) for a, b in winners)),
+        }
+    if approx_diffs:
+        out["entry_approximation_disclosure"] = {
+            "P4_mean_abs_diff_usd": float(np.mean(approx_diffs)),
+            "P4_max_abs_diff_usd": float(np.max(approx_diffs)),
+            "note": "difference between the former entry-pip-value "
+                    "approximation and the exit-price conversion on the "
+                    "same exits (USDJPY/USDCAD/USDCHF differ most); the "
+                    "approximation is reported for disclosure only",
+        }
+    kept = [r for r in rows if not r["veto"]]
+    vetoed = [r for r in rows if r["veto"]]
+    out["P5_overlay_usd"] = {
+        "n_kept": len(kept), "n_vetoed": len(vetoed),
+        "vetoed_actual_v1_net_usd": float(sum(r["v1_net_pnl"] for r in vetoed)),
+        "P4_taken_only": usd_stats([usd_outcome(r, r["P4"]) for r in kept]),
+        "all_decision_mean_P4_incl_abstentions_usd": float(np.mean(
+            [usd_outcome(r, r["P4"]) if not r["veto"] else 0.0 for r in rows]))
+        if rows else None,
+    }
+    return out
 
 
 def summarize(rows, label):
@@ -347,6 +732,23 @@ def summarize(rows, label):
                 t["pair"] = r["pair"]
                 trades.append(t)   # stop_atr comes from simulate_trade
             res[f"portfolio_{pol}"] = tm.portfolio(trades)
+        # Ambiguity sensitivity (re-review item 4): each arm re-reported on
+        # its own unambiguous subset; the ambiguous rows are never silently
+        # resolved — the delta between the two views is the bound.
+        sens = {}
+        for pol in ISOLATED_POLICIES:
+            unamb = [r for r in rows if not r[pol]["ambiguous_entry_bar"]]
+            amb = len(rows) - len(unamb)
+            sens[pol] = {
+                "ambiguous_n": amb,
+                "mean_net_atr_all": float(np.mean([r[pol]["net_atr"] for r in rows])),
+                "mean_net_atr_unambiguous": float(np.mean(
+                    [r[pol]["net_atr"] for r in unamb])) if unamb else None,
+                "mean_net_usd_all": usd_stats([usd_outcome(r, r[pol]) for r in rows])["total_net_usd"],
+                "mean_net_usd_unambiguous": usd_stats(
+                    [usd_outcome(r, r[pol]) for r in unamb])["total_net_usd"] if unamb else None,
+            }
+        res["ambiguous_sensitivity"] = sens
         # All-decision accounting for the P5 overlay (review finding 6):
         # vetoed entries are abstentions — the unconditional per-decision
         # expectation books 0 for them, so selection cannot masquerade
@@ -373,6 +775,7 @@ def summarize(rows, label):
                 [r["P0"]["net_atr"] for r in kept],
                 [r["P0"]["net_atr"] for r in vetoed])
         res["v1_actual"] = v1_block(rows)
+        res["usd"] = usd_block(rows, label)
     return res
 
 
@@ -390,9 +793,6 @@ def v1_block(rows):
     if have:
         arr = np.asarray(have, dtype="float64")
         wins, losses = arr[arr > 0], arr[arr <= 0]
-        lots = [r for r in rows if r["v1_net_pnl"] is not None]
-        # normalize to a per-trade R-like unit is impossible without V1's
-        # own stops; report raw USD economics (descriptive side-by-side)
         out.update({
             "mean_net_usd": float(arr.mean()),
             "total_net_usd": float(arr.sum()),
@@ -402,18 +802,15 @@ def v1_block(rows):
             "profit_factor": float(wins.sum() / abs(losses.sum()))
             if losses.sum() != 0 else None,
         })
-        # improvement / harm accounting vs the P4 arm (Amendment #2):
-        # how many historically losing trades could have been improved,
-        # and how many profitable trades could have been harmed.
-        # P4 USD outcome = simulated net pips x pip value x actual lots.
+        # improvement / harm accounting vs the P4 arm (Amendment #2): exit-
+        # converted USD at the ACTUAL lot size — never a 0.1-lot fallback.
         improved_losers = 0
         harmed_winners = 0
         p4_usds = []
-        for r in lots:
-            pv = core.pepperstone_cost_pips(
-                r["pair"], r["entry_price"])["pipValueUsd"]
-            lots_r = r.get("lot_size") or 0.1
-            p4_usd = r["P4"]["net_pips"] * pv * lots_r
+        for r in rows:
+            if r["v1_net_pnl"] is None:
+                continue
+            p4_usd = usd_outcome(r, r["P4"])
             p4_usds.append(p4_usd)
             if r["v1_net_pnl"] <= 0 and p4_usd > r["v1_net_pnl"]:
                 improved_losers += 1
@@ -456,22 +853,63 @@ def subset_diff_boot(kept, vetoed, n_boot=9999, seed=core.SIG_SEED):
     }
 
 
+def apply_cohort(rows, meta, cohort):
+    """Apply the FROZEN cohort window (Amendment #4, pre-registered from
+    the corpus vintage BEFORE any performance result). Entries opened
+    outside [start, end] are excluded and counted against the full frozen
+    selection; the cohort is never chosen after seeing outcomes."""
+    if not cohort:
+        return rows, {}
+    start, end = cohort["start"], cohort["end"]
+    kept, dropped = [], {"outside_cohort_before": 0, "outside_cohort_after": 0}
+    for r in rows:
+        if r["opened_at"] < start:
+            dropped["outside_cohort_before"] += 1
+        elif r["opened_at"] > end:
+            dropped["outside_cohort_after"] += 1
+        else:
+            kept.append(r)
+    meta["cohortWindow"] = cohort
+    meta["cohortExclusions"] = dropped
+    return kept, dropped
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--export-csv", required=True)
     ap.add_argument("--export-manifest", required=True)
+    ap.add_argument("--sidecar", default=None)
+    ap.add_argument("--complete", default=None)
+    ap.add_argument("--tick-dir", default=None)
+    ap.add_argument("--cohort-freeze", default=None,
+                    help="frozen cohort JSON (Amendment #4): start/end epoch "
+                         "of eligible entries, derived from the corpus vintage")
     ap.add_argument("--out", default=OUT)
     args = ap.parse_args()
 
     t0 = time.time()
-    import v2_tm_run as tmr
-    export_rows, meta = load_export(args.export_csv, args.export_manifest)
-    print(f"export: {len(export_rows)} six-pair rows "
-          f"(manifest rows={meta.get('rows')})", flush=True)
+    export_rows, meta = load_export(args.export_csv, args.export_manifest,
+                                    args.sidecar, args.complete)
+    frozen = meta["frozenSelection"]
+    print(f"export: {frozen} frozen rows, {len(export_rows)} eligible "
+          f"six-pair rows, eligibility exclusions="
+          f"{meta['eligibilityExclusions']} "
+          f"(non-SIG pairs skipped: {meta['skippedNonSigPairs']})", flush=True)
+    cohort = None
+    if args.cohort_freeze:
+        cohort = json.load(open(args.cohort_freeze, encoding="utf-8"))
+        export_rows, cohort_dropped = apply_cohort(export_rows, meta, cohort)
+        print(f"cohort window {cohort['start']}..{cohort['end']}: kept "
+              f"{len(export_rows)}, outside window {cohort_dropped}", flush=True)
 
+    import v2_tm_run as tmr
     models = tmr.frozen_models()
-    ctx = build_pair_context(models)
-    rows, excluded, coverage = replay_all(export_rows, ctx)
+    ctx, vintage = build_pair_context(models)
+    print(f"dataset vintage: {vintage['identical']}/{vintage['inputMonths']} "
+          f"months byte-identical, revised={vintage['revised']}, "
+          f"missing={vintage['missing']}", flush=True)
+    tick_loader = load_entry_ticks(args.tick_dir)
+    rows, excluded, coverage = replay_all(export_rows, ctx, tick_loader)
     n_excluded = sum(excluded.values())
     print(f"replay: {len(rows)} evaluable entries, excluded={excluded} "
           f"({time.time()-t0:.0f}s)", flush=True)
@@ -479,23 +917,32 @@ def main() -> int:
           f"ambiguous_entry_bar={coverage['ambiguous_entry_bar']}",
           flush=True)
 
-    # Fail-closed data-coverage guard (Amendment #2): silently replaying
-    # a biased subset of the DEMO window (e.g. a missing-November corpus)
-    # is forbidden; >10% exclusions abort the campaign.
-    if export_rows and n_excluded / len(export_rows) > COVERAGE_ABORT_FRAC:
-        print(f"DATA_COVERAGE_INSUFFICIENT: {n_excluded}/{len(export_rows)} "
-              f"entries excluded ({excluded}); acquire the matching "
-              f"historical market data (incl. the DEMO period) before "
-              f"replaying")
+    # Fail-closed data-coverage guard (Amendment #2, denominator = the FULL
+    # frozen selection per Amendment #4): silently replaying a biased subset
+    # of the DEMO window is forbidden; >10% of the frozen selection lost to
+    # eligibility OR data exclusions aborts the campaign.
+    n_elig_excl = sum(meta["eligibilityExclusions"].values())
+    cohort_excl = sum(v for v in meta.get("cohortExclusions", {}).values())
+    excluded_total = n_elig_excl + n_excluded + cohort_excl
+    if frozen and excluded_total / frozen > COVERAGE_ABORT_FRAC:
+        print(f"DATA_COVERAGE_INSUFFICIENT: {excluded_total}/{frozen} frozen "
+              f"rows excluded (eligibility={meta['eligibilityExclusions']}, "
+              f"data={excluded}, cohort={meta.get('cohortExclusions')}); "
+              f"acquire the matching historical market data before replaying")
         with open(args.out, "w") as f:
             json.dump({
                 "scenario": "SIG_TM2_V1_DEMO_ENTRY_REPLAY",
                 "status": "DATA_COVERAGE_INSUFFICIENT",
                 "preregistration": PREREG, "amendment2": AMENDMENT2,
+                "amendment4": AMENDMENT4,
                 "export": {"csv": args.export_csv,
                            "csvSha256": meta.get("csvSha256"),
-                           "rows": meta.get("rows")},
-                "excluded": excluded, "evaluable": len(rows),
+                           "rows": frozen},
+                "denominator": frozen,
+                "eligibilityExclusions": meta["eligibilityExclusions"],
+                "dataExclusions": excluded,
+                "cohortExclusions": meta.get("cohortExclusions"),
+                "evaluable": len(rows),
             }, f, indent=1)
         return 3
 
@@ -507,19 +954,32 @@ def main() -> int:
         "scenario": "SIG_TM2_V1_DEMO_ENTRY_REPLAY",
         "preregistration": PREREG,
         "amendment2": AMENDMENT2,
+        "amendment4": AMENDMENT4,
         "engine_corrections": "derived UTC windows; event-time portfolio; "
                               "executable-price trailing/SL booking; "
                               "actual-entry-price simulation; "
                               "entry-locked monetary additive settlement; "
-                              "intraminute post-fill entry bars",
+                              "intraminute post-fill entry bars; "
+                              "artifact-bound export; full-horizon + hole "
+                              "guards; per-arm ambiguity; exit-price USD "
+                              "conversion at actual lots",
         "execution_realism": coverage,
         "export": {"csv": args.export_csv,
                    "csvSha256": meta.get("csvSha256"),
-                   "manifestSha256": sha256_text(
-                       open(args.export_manifest, encoding="utf-8").read()),
-                   "rows": meta.get("rows"), "first": meta.get("firstOpenedAt"),
+                   "manifestSha256": meta["artifactHashes"]["manifest"],
+                   "sidecarSha256": meta["artifactHashes"]["sidecar"],
+                   "completionMarker": meta["completionMarker"],
+                   "appliedConvention": meta["appliedConvention"],
+                   "rowsFrozen": frozen,
+                   "rowsEligible": len(export_rows),
+                   "eligibilityExclusions": meta["eligibilityExclusions"],
+                   "skippedNonSigPairs": meta["skippedNonSigPairs"],
+                   "cohortWindow": meta.get("cohortWindow"),
+                   "cohortExclusions": meta.get("cohortExclusions"),
+                   "first": meta.get("firstOpenedAt"),
                    "last": meta.get("lastOpenedAt"),
                    "scope": meta.get("scope")},
+        "datasetVintage": vintage,
         "windows": {
             "demo_period": {"start": DEMO_PERIOD_START,
                             "classification": "SIG-out-of-fit; beyond the "
@@ -528,6 +988,7 @@ def main() -> int:
                                               "range (provenance "
                                               "disclosed)"},
         },
+        "denominator": frozen,
         "excluded": excluded,
         "sufficient_n": len(rows) >= MIN_N,
         "min_n": MIN_N,
