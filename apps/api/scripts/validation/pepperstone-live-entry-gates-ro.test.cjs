@@ -104,3 +104,18 @@ test('diagnostic counts orders within the same owner, account and decision windo
   assert.equal(summarizeLiveEntryDecisions([row({execution_authority:'BROKER_NATIVE'})],{countOrders:0}).assessment,
     'AUTHORIZED_DECISION_REQUIRES_ORDER_PATH_REVIEW');
 });
+
+test('model-authorized but broker-held candidates expose downstream vetoes without granting execution',()=>{
+  const held=row({primary_authority:'PRIMARY_PLAN_B',route:'M1_EARLY_TRANSITION',
+    blockers:['M1_DEMO_EARLY_TRANSITION_PAIR_SIDE_DEGRADED'],policy_version:'v1',drift_version:'d1'});
+  const x=summarizeLiveEntryDecisions([held,{...held,blockers:[]},row({
+    drift_state:'OUT_OF_DISTRIBUTION',drift_diagnostics:['emaSeparation:HARD_LOW','extensionAtr:HARD_HIGH'],
+    policy_version:'v1',drift_version:'d1',primary_authority:'BLOCKED'})]);
+  assert.equal(x.primaryHeldBeforeBroker,2);
+  assert.equal(x.primaryHeldWithoutReason,1);
+  assert.deepEqual(x.primaryVetoes,{M1_DEMO_EARLY_TRANSITION_PAIR_SIDE_DEGRADED:1});
+  assert.deepEqual(x.driftDiagnostics,{'emaSeparation:HARD_LOW':1,'extensionAtr:HARD_HIGH':1});
+  assert.deepEqual(x.policyVersions,{v1:3});
+  assert.deepEqual(x.driftVersions,{d1:3});
+  assert.equal(x.brokerNativeAuthorityGranted,0);
+});
