@@ -852,7 +852,7 @@ const matchingTotals = {net: {pass: true}, gross: {pass: true}};
 check('matching totals alone never certify independent deal identity',
   !mod.certifyPairedClaim(fullEconomics, matchingTotals).eligible &&
   mod.certifyPairedClaim(fullEconomics, matchingTotals).blockers.includes(
-    'INDEPENDENT_BROKER_DEAL_IDENTITY_MATCH_NOT_IMPLEMENTED'));
+    'INDEPENDENT_BROKER_DEAL_IDENTITY_MATCH_UNVERIFIED'));
 check('incomplete costs and missing fill evidence are separate blockers',
   (() => {
     const result = mod.certifyPairedClaim({
@@ -863,6 +863,13 @@ check('incomplete costs and missing fill evidence are separate blockers',
     return !result.eligible &&
       result.blockers.includes('INCOMPLETE_SELECTED_ECONOMICS') &&
       result.blockers.includes('INCOMPLETE_PAIRED_COHORT_OR_FILL_EVIDENCE');
+  })());
+check('even a complete provided report match is not proof of source authenticity',
+  (() => {
+    const r = mod.certifyPairedClaim(fullEconomics, matchingTotals,
+      { independentIdentityMatched: true });
+    return !r.eligible && r.independentDealIdentityMatched === true &&
+      r.blockers.includes('INDEPENDENT_SOURCE_AUTHENTICITY_REVIEW_REQUIRED');
   })());
 check('net-only reconciliation is insufficient',
   mod.certifyPairedClaim(fullEconomics, {net: {pass: true}}).blockers.includes(
