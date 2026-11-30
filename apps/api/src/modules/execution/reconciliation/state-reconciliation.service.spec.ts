@@ -570,6 +570,92 @@ describe('StateReconciliationService', () => {
     },
   );
 
+  it.each(['verified', 'missing-deal', 'competing-entry', 'still-open'] as const)(
+    'acknowledged DEMO entry recovery uses full position evidence (%s)',
+    async (scenario) => {
+      const previous = process.env.VPS_FOREX_SCANNER_USER_ID;
+      process.env.VPS_FOREX_SCANNER_USER_ID = 'user-1';
+      try {
+        const opened = new Date(Date.now() - 10 * 60_000);
+        const closed = new Date(Date.now() - 5 * 60_000);
+        const terminal = {
+          ...openTrade(),
+          status: TradeStatus.CLOSED,
+          externalOrderId: null,
+          externalPositionId: '123456',
+          openedAt: opened,
+          closedAt: closed,
+          fillPrice: '1.10000',
+          exitPrice: '1.10100',
+          realisedPnl: '100',
+          commission: '-6',
+          swap: '0',
+        };
+        const orphan = {
+          ...pendingOrder(),
+          tradeId: terminal.id,
+          orderKind: OrderKind.MARKET,
+          status: OrderStatus.ACKNOWLEDGED,
+          providerOrderId: null,
+          avgFillPrice: null,
+          direction: TradeDirection.BUY,
+          createdAt: new Date(opened.getTime() - 13_000),
+          submittedAt: new Date(opened.getTime() - 12_000),
+        };
+        const deal = {
+          externalOrderId: terminal.externalPositionId,
+          instrument: terminal.instrument,
+          direction: 'SELL',
+          lotSize: '1',
+          openPrice: terminal.fillPrice,
+          closePrice: terminal.exitPrice,
+          realisedPnl: terminal.realisedPnl,
+          commission: terminal.commission,
+          swap: terminal.swap,
+          openedAt: closed,
+          closedAt: closed,
+          providerDealId: '222222',
+          providerNativeOrderId: '333333',
+        };
+        orderRepo.find.mockResolvedValueOnce([orphan]).mockResolvedValue(
+          scenario === 'competing-entry'
+            ? [orphan, { ...orphan, id: 'other-entry', status: OrderStatus.FILLED }]
+            : [orphan],
+        );
+        tradeRepo.findOne.mockResolvedValue(terminal);
+        adapter.getClosedTrades.mockResolvedValue(scenario === 'missing-deal' ? [] : [deal]);
+        if (scenario === 'still-open') {
+          adapter.getOpenPositions.mockResolvedValue([{ externalOrderId: '123456' }]);
+        }
+        orderService.applyFill.mockResolvedValue({ ...orphan, status: OrderStatus.FILLED });
+        await service.runForConnection({
+          ...connection(),
+          brokerId: 'pepperstone-ctrader',
+        } as BrokerConnection);
+        if (scenario === 'verified') {
+          expect(orderService.applyFill).toHaveBeenCalledTimes(1);
+          expect(orderService.applyFill).toHaveBeenCalledWith(
+            orphan.id,
+            {
+              quantity: '1.0000',
+              price: terminal.fillPrice,
+              providerOrderId: null,
+              providerPositionId: '123456',
+              providerDealId: null,
+            },
+            { expectedFilledQuantity: '0.0000' },
+          );
+        } else {
+          expect(orderService.applyFill).not.toHaveBeenCalled();
+        }
+        expect(adapter.modifyOrder).not.toHaveBeenCalled();
+      } finally {
+        if (previous === undefined) delete process.env.VPS_FOREX_SCANNER_USER_ID;
+        else process.env.VPS_FOREX_SCANNER_USER_ID = previous;
+      }
+    },
+  );
+
   it.each([false, true])(
     'aged cTrader DEMO close-order recovery converges a two-week-old stranded order (distinct native ID=%s)',
     async (distinct) => {
