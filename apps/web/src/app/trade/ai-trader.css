@@ -3339,3 +3339,18 @@
 /* Alerts must remain readable in full; do not constrain their height. */
 .ai-live-notices .portfolio-brake-alert { padding: .75rem 1rem; margin: 0; }
 .ai-live-notices .portfolio-brake-alert p { margin: .35rem 0 0; }
+
+/* Keep the chart geometry constant during symbol/timeframe changes. */
+.ai-chart-load-status { display: block; min-block-size: 1.25rem; line-height: 1.25rem; font-variant-numeric: tabular-nums; }
+.ai-cockpit__chart-head > div:first-child { min-width: 0; }
+.ai-market-chart__ohlc { display: grid; grid-template-columns: minmax(9rem, 1.5fr) repeat(5, minmax(0, 1fr)); align-items: center; gap: .25rem .55rem; min-block-size: 2.2rem; }
+.ai-market-chart__ohlc > span { min-width: 0; overflow-wrap: anywhere; }
+.ai-market-chart__status { min-block-size: 1.55rem; }
+.ai-market-chart__empty { min-block-size: 340px; }
+.ai-market-chart[aria-busy="true"] svg { opacity: .72; }
+.ai-market-chart svg { transition: opacity 150ms ease; }
+@media (max-width: 760px) {
+  .ai-market-chart__ohlc { grid-template-columns: repeat(3, minmax(0, 1fr)); min-block-size: 4.5rem; }
+  .ai-chart-load-status { min-block-size: 2.5rem; }
+}
+@media (prefers-reduced-motion: reduce) { .ai-market-chart svg { transition: none; } }
