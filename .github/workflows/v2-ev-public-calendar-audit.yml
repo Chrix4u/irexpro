@@ -1,0 +1,64 @@
+name: V2 public calendar evidence audit
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - '.github/workflows/v2-ev-public-calendar-audit.yml'
+      - 'runs/v2-sig-campaign-20261129/ev-events-corrected-candidate-20261130.json'
+      - 'apps/api/scripts/research/v2_ev_release_audit.py'
+
+permissions:
+  contents: read
+
+jobs:
+  public-release-audit:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'research/ai-engine-v2-signal-discovery-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Check explicit one-run trigger
+        id: trigger
+        shell: bash
+        run: |
+          if [[ "$(git log -1 --format=%s)" == "research: run bounded independent public calendar audit" ]]; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify official release headers (public sources only)
+        if: steps.trigger.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          audit_dir="$(mktemp -d)"
+          mkdir -p "$RUNNER_TEMP/ev-public-audit"
+          set +e
+          python3 apps/api/scripts/research/v2_ev_release_audit.py \
+            --ledger runs/v2-sig-campaign-20261129/ev-events-corrected-candidate-20261130.json \
+            --cache "$audit_dir" \
+            --out "$RUNNER_TEMP/ev-public-audit/report.json" \
+            --max-downloads 225
+          rc=$?
+          set -e
+          test -f "$RUNNER_TEMP/ev-public-audit/report.json"
+          if [[ "$rc" == 2 ]]; then
+            echo '::warning::Public release evidence incomplete; corrected replay remains blocked.'
+          elif [[ "$rc" != 0 ]]; then
+            exit "$rc"
+          fi
+          python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); print(json.dumps({"counts":j["counts"],"allInWindowHeadersMatched":j["allInWindowHeadersMatched"]}))' "$RUNNER_TEMP/ev-public-audit/report.json"
+      - name: Publish public audit metadata
+        if: steps.trigger.outputs.enabled == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v2-public-calendar-audit
+          path: ${{ runner.temp }}/ev-public-audit/report.json
+          retention-days: 14
+          if-no-files-found: error
