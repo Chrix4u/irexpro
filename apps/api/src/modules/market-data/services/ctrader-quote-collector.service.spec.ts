@@ -79,10 +79,12 @@ function harness(
   } as unknown as BrokerService;
 
   const countM1Candles = jest.fn().mockResolvedValue(0);
+  const getStoredCandles = jest.fn().mockResolvedValue([]);
   const upsertHistoricalCandles = jest.fn().mockResolvedValue(undefined);
   const upsertM1Sample = jest.fn().mockResolvedValue(undefined);
   const store = {
     countM1Candles,
+    getStoredCandles,
     upsertHistoricalCandles,
     upsertM1Sample,
   } as unknown as ProviderQuoteCandleStoreService;
@@ -111,6 +113,7 @@ function harness(
     getOhlcvForConnection,
     getCurrentPriceForConnection,
     countM1Candles,
+    getStoredCandles,
     upsertHistoricalCandles,
     upsertM1Sample,
   };
@@ -640,6 +643,76 @@ describe('z.ai P9 cTrader historical failure telemetry', () => {
     expect(status.lastSuccessfulCollectAt['USDJPY:M1']).toBe(OPEN_NOW.toISOString());
     expect(status.lastSuccessfulCollectAt['AUDUSD:M1']).toBeUndefined();
     expect(status.historicalRefreshFailures).toEqual({});
+    expect(h.getCurrentPriceForConnection).toHaveBeenCalledTimes(6);
+  });
+
+  it('recovers a missing M5 context on the selected connection without increasing request count', async () => {
+    const h = harness();
+    await h.service.collectOnce(OPEN_NOW);
+    expect(h.getStoredCandles).toHaveBeenCalledWith('ctrader-1', 'EURUSD', 'M5', 150, OPEN_NOW);
+    expect(h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M5')).toEqual([
+      ['user-1', 'ctrader-1', 'EURUSD', 'M5', 160],
+    ]);
+    expect(h.getOhlcvForConnection).toHaveBeenCalledTimes(4);
+    expect(h.getCurrentPriceForConnection).toHaveBeenCalledTimes(6);
+    for (let index = 1; index <= 16; index += 1) {
+      await h.service.collectOnce(new Date(OPEN_NOW.getTime() + index * 15_000));
+    }
+    const m5 = h.getOhlcvForConnection.mock.calls.filter(
+      (call) => call[2] === 'EURUSD' && call[3] === 'M5',
+    );
+    expect(m5.map((call) => call[4])).toEqual([160, 40]);
+  });
+
+  it('retains the normal refresh count for complete native M5 context', async () => {
+    const h = harness();
+    const duration = 5 * 60_000;
+    const last = Math.floor(OPEN_NOW.getTime() / duration) * duration - duration;
+    h.getStoredCandles.mockResolvedValue(
+      Array.from({ length: 150 }, (_, index) => ({
+        timestamp: new Date(last - (149 - index) * duration),
+        source: 'ctrader-broker-native',
+      })),
+    );
+    await h.service.collectOnce(OPEN_NOW);
+    expect(h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M5')).toEqual([
+      ['user-1', 'ctrader-1', 'EURUSD', 'M5', 40],
+    ]);
+  });
+
+  it('uses ordinary refresh for one missing newest closed bar', async () => {
+    const h = harness();
+    const duration = 5 * 60_000;
+    const last = Math.floor(OPEN_NOW.getTime() / duration) * duration - 2 * duration;
+    h.getStoredCandles.mockResolvedValue(
+      Array.from({ length: 150 }, (_, index) => ({
+        timestamp: new Date(last - (149 - index) * duration),
+        source: 'ctrader-broker-native',
+      })),
+    );
+    await h.service.collectOnce(OPEN_NOW);
+    expect(h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M5')[0][4]).toBe(40);
+  });
+
+  it('recovers a gap in an otherwise full native M5 context', async () => {
+    const h = harness();
+    const duration = 5 * 60_000;
+    const last = Math.floor(OPEN_NOW.getTime() / duration) * duration - duration;
+    h.getStoredCandles.mockResolvedValue(
+      Array.from({ length: 150 }, (_, index) => ({
+        timestamp: new Date(last - (149 - index + (index < 50 ? 103 : 0)) * duration),
+        source: 'ctrader-broker-native',
+      })),
+    );
+    await h.service.collectOnce(OPEN_NOW);
+    expect(h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M5')[0][4]).toBe(160);
+  });
+
+  it('preserves normal collection if continuity inspection fails', async () => {
+    const h = harness();
+    h.getStoredCandles.mockRejectedValue(new Error('read unavailable'));
+    await h.service.collectOnce(OPEN_NOW);
+    expect(h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M5')[0][4]).toBe(40);
     expect(h.getCurrentPriceForConnection).toHaveBeenCalledTimes(6);
   });
 
