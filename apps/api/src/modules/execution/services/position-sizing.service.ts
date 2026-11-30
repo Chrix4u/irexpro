@@ -1182,11 +1182,17 @@ export class PositionSizingService {
       let fixedRiskCapUsd: string | null;
       try {
         fixedRiskCapUsd = resolvePepperstoneLiveDollarCap({
-          userId, brokerConnectionId, brokerId: sizingConnection.brokerId,
-          accountType: sizingConnection.accountType, accountCurrency,
+          userId,
+          brokerConnectionId,
+          brokerId: sizingConnection.brokerId,
+          accountType: sizingConnection.accountType,
+          accountCurrency,
         });
       } catch {
-        throw new PositionSizingError('RISK_BUDGET_UNPARSEABLE', 'Invalid account-specific LIVE dollar risk cap');
+        throw new PositionSizingError(
+          'RISK_BUDGET_UNPARSEABLE',
+          'Invalid account-specific LIVE dollar risk cap',
+        );
       }
       const proposedLots = lots;
       const riskForCandidate = (candidateLots: ExactDecimal) =>
