@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
@@ -29,7 +29,7 @@ jobs:
           cd "$RUNNER_TEMP/v2-shadow-runtime"
           printf '%s\n' "${{ github.event.pull_request.head.sha }}" > SOURCE_COMMIT
           sha256sum *.cjs SOURCE_COMMIT > SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: v2-shadow-runtime
           path: ${{ runner.temp }}/v2-shadow-runtime/
