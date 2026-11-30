@@ -29,11 +29,48 @@ export function pepperstoneLivePilotIsScoped(input: {
   );
 }
 
+/**
+ * Optional operator-managed, account-bound USD ceiling. This replaces ONLY
+ * the pilot cost-inclusive percentage ceiling; the durable risk profile,
+ * effective leverage, margin, lot and portfolio gates remain independent.
+ * Blank configuration preserves the existing behavior.
+ */
+export function resolvePepperstoneLiveDollarCap(
+  identity: {
+    userId: string;
+    brokerConnectionId: string;
+    brokerId: string;
+    accountType: string;
+    accountCurrency: string;
+  },
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  if (!pepperstoneLivePilotIsScoped(identity)) return null;
+  const owner = env.IREXPRO_LIVE_DOLLAR_RISK_OWNER_ID?.trim();
+  const connection = env.IREXPRO_LIVE_DOLLAR_RISK_CONNECTION_ID?.trim();
+  const value = env.IREXPRO_LIVE_DOLLAR_RISK_CAP_USD?.trim();
+  if (!owner && !connection && !value) return null;
+  // Never apply a partial or wildcard configuration to a different account.
+  if (owner !== identity.userId || connection !== identity.brokerConnectionId) {
+    return null;
+  }
+  if (!value || !/^\d+(?:\.\d{1,2})?$/.test(value)) {
+    throw new Error('LIVE_DOLLAR_RISK_CAP_INVALID');
+  }
+  const cap = ExactDecimal.parse(value);
+  if (!cap.isPositive() || cap.gt(ExactDecimal.parse('10'))) {
+    throw new Error('LIVE_DOLLAR_RISK_CAP_INVALID');
+  }
+  return cap.toString();
+}
+
 export function evaluatePepperstoneLiveMicroRisk(input: {
   equityUsd: string;
   lots: string;
   brokerMinimumLots: string;
   grossRiskAtStopUsd: string;
+  /** Server-resolved, exact-account optional ceiling; never a client input. */
+  fixedRiskCapUsd?: string | null;
 }): {
   allowed: boolean;
   code:
@@ -60,9 +97,20 @@ export function evaluatePepperstoneLiveMicroRisk(input: {
     throw new Error('LIVE_LOT_INPUT_UNPROVABLE');
   }
   // Equity-proportional cap: $1 at $50 equity, $20 at $1,000 equity.
-  const riskCap = equity
+  const defaultRiskCap = equity
     .mul(ExactDecimal.parse(PEPPERSTONE_LIVE_PILOT_EQUITY_RISK_PERCENT))
     .divByPowerOfTen(2);
+  const configuredCap = input.fixedRiskCapUsd == null
+    ? null
+    : ExactDecimal.parse(input.fixedRiskCapUsd);
+  if (configuredCap && (!configuredCap.isPositive() || configuredCap.gt(ExactDecimal.parse('10')))) {
+    throw new Error('LIVE_DOLLAR_RISK_CAP_INVALID');
+  }
+  // A dollar ceiling cannot exceed available equity. All independent
+  // account/profile/exposure constraints still apply.
+  const riskCap = configuredCap
+    ? ExactDecimal.min(configuredCap, equity)
+    : defaultRiskCap;
   const projected = grossRisk
     .mul(ExactDecimal.parse(PEPPERSTONE_LIVE_PILOT_STOP_BUFFER_MULTIPLIER))
     .add(lots.mul(ExactDecimal.parse(PEPPERSTONE_LIVE_PILOT_COST_RESERVE_PER_LOT_USD)))
