@@ -541,3 +541,85 @@ byte-identity criterion (`AI_ENGINE_V2_CORPUS_RESTORE_20261130.md`):
 Canonical corpus now 184 CSVs, 0 manifest-hash mismatches
 (`census-m1-corpus-20261130T0400Z.json`). Variant files backed up
 before overwrite (`data/m1-variant-backup-20261130/`).
+
+## 6. Session 2026-11-30 (#3): independent re-review of `f7b669da` — exporter finalization, frozen cohort, reporting contract (persistent checkpoint)
+
+Operator directive (2026-11-30, PR #885 issuecomment-7268947744): correct
+gross/net classification and ambiguous accounting inference; complete
+broker fill reconciliation and explicit replay eligibility; finalize
+exporter security and private-evidence safeguards; correct SQL
+decision-linkage ordering; validate all export artifacts, complete replay
+horizons and per-policy intraminute ambiguity; prepare a frozen completed
+historical DEMO cohort without future November/December data; compare
+actual V1 outcomes against alternative management policies on identical
+entries, actual lots and realistic costs. Each correction committed and
+pushed immediately; CI green on every push. Pre-registration:
+`AI_ENGINE_V2_TM2_AMENDMENT4_20261130.md`; operator steps:
+`AI_ENGINE_V2_TM2_REPLAY_RUNBOOK_20261130.md`.
+
+- [x] **A-21 (item 1, P&L classification)** — `02494058`: ONE declared
+  convention per export (no nearest-fit inference; NET_SIGNED_COSTS only
+  when named + provenance; NET_POSITIVE_COMMISSION removed);
+  `realizedPnlGross` = verified gross; explicit per-row paired-cohort
+  eligibility (`pairedCohortEligible` / `cohortExclusionReason`, no
+  0.1-lot fallback); fill quantity == executed units AND VWAP; MFE/MAE
+  path validation; aggregate reconciled against the broker report
+  (`--broker-report-net-usd/-gross-usd`); schema v4; 108 unit checks.
+- [x] **A-22 (item 2, exporter security)** — `ee2a80af`: disjointness on
+  lexical AND resolved paths (+ post-creation); private trusted parent
+  (0700 owner, not group/other-writable); mkdir 0700 at creation; KEYRING
+  FIRST, CSV/manifest/sidecar, atomic completion marker LAST (temp +
+  rename, refuses to replace); partial-dir cleanup; logs never carry raw
+  trade ids / DB details (`sanitizeError`); `parseEnvFile` regression;
+  `.gitignore` blocks every artifact (git check-ignore test); 128 checks.
+- [x] **A-23 (item 3, SQL ordering)** — `2b7fd62e`: `CASE … THEN 1 ELSE 0
+  END DESC` (PostgreSQL NULLS FIRST under DESC fixed); instrument +
+  direction on both branches; contextual only for decisions with no intent
+  of their own; CONTEXTUAL_5M ≠ causal; real-PostgreSQL regression
+  (`v1_signal_history_export.pgtest.cjs`, CI postgres:16 service, 9/9,
+  includes a regression proof that the old ordering selected the
+  contextual); 133 unit checks.
+- [x] **A-24 (item 4, replay machinery)** — `aa9f9adf`: artifact-bound
+  loader (CSV + manifest + sidecar + completion marker, every hash vs
+  bytes, counts, duplicates, finite economics, eligibility re-verified);
+  one paired denominator (full frozen selection); FULL horizon + path-hole
+  guards; precise fill time; per-arm ambiguity + unambiguous-subset
+  sensitivity; bar-close approximation labelled NOT tick replay; tick
+  plumbing (`--tick-dir`); exit-price USD conversion at actual lots; paired
+  USD delta + MBB CI, improved losers / avoided losses / harmed winners /
+  profit factor / drawdown; dataset vintage check; frozen cohort window.
+- [x] **A-25 (item 5, frozen cohort)** — `b62c1459`: `--freeze` derives the
+  last eligible entry from the corpus vintage (min last bar
+  2026-11-30T03:00Z − 240 m − 30 m) → cohort **2026-11-10T00:00Z ..
+  2026-11-29T22:30:00Z**; November coverage C1–C5 PASS (synchrony 100%);
+  `cohort-freeze.json` with the six CSV hashes; Amendment #4 pre-registered
+  BEFORE any result; actual-commission sensitivity.
+- [x] **A-26 (item 5, decision-grid rebuild)** — `4e78b4c7`: corpus
+  assembled from every surviving source (64/78 byte-identical to the
+  original build, 6 revised 202603, 6 new 202611, 2 missing);
+  `dataset-tm2-20261130` rebuilt with frozen features + models (no
+  retraining), alignment guard PASSED on all six pairs, last decision row
+  2026-11-30T03:00Z; 202603 clock transformation verified directly (NY
+  rollover 22 UTC before / 21 UTC after the 2026-03-08 DST change, all six
+  pairs); vintage disclosure compares against the ORIGINAL build manifest.
+- [x] **A-27 (items 6/7 preparation)** — `b14ab3ea`: `v2_tm2_preflight.py`
+  (every check green except the operator export → BLOCKED_ON_EXPORT);
+  synthetic end-to-end smoke on the rebuilt grid (48 rows →
+  INSUFFICIENT_N, artifact deleted, not a result); operator runbook.
+- [ ] **A-28 (item 7, actual comparison)** — BLOCKED on the operator-run
+  export (not performed; no VPS channel from the research sandbox by
+  design). Replay is one command with `--cohort-freeze` once the four
+  artifacts are in `data/v1-demo-trade-history/`. Pre-registered reporting
+  contract: Amendment #4 §8.
+- [ ] **A-19 (unchanged)** — `USDJPY_202604` / `USDCAD_202607` recovery:
+  Dukascopy alt-source returned HTTP 429 / connection timeouts again
+  (resumable fetch running with a 12-minute budget; USDCAD_202607 added to
+  the job list). Non-blocking: neither month touches the November window.
+
+**Checkpoint (2026-11-30 ~05:30Z):** all seven re-review items addressed
+as far as possible without private data; CI green on every push
+(`02494058` → `b14ab3ea`); frozen cohort and decision grid ready; the
+replay is BLOCKED on the operator export. V2 remains NOT_RECOMMENDED; no
+production authority changes. SIG-EV / SIG-MI independent research
+continues as a separate track (not advanced in this session — the
+re-review corrections took priority).
