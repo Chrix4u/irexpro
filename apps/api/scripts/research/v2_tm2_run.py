@@ -352,6 +352,18 @@ def verify_cohort_binding(meta, cohort_freeze):
         _abort("EXPORT_COHORT_MISMATCH",
                f"export bounds {exp} != cohort-freeze bounds {got}; re-export "
                "with the frozen cohort bounds or use the matching freeze file")
+    # Existing November freeze predates explicit settlement binding. Its
+    # documented fixed cutoff is the SQL regression/runbook fixture, not
+    # the wall clock. A different cohort must pre-register its own cutoff.
+    fixed = cohort_freeze.get("settlementCutoffUtc")
+    if fixed is None and got == (1794268800, 1795991400):
+        fixed = "2026-11-30T00:00:00Z"
+    if not fixed or not fc.get("settlementCutoffUtc"):
+        _abort("EXPORT_SETTLEMENT_CUTOFF_MISSING",
+               "freeze and export require a fixed settlement cutoff")
+    if _ms(fc["settlementCutoffUtc"]) != _ms(fixed) or _ms(fixed) < got[1]:
+        _abort("EXPORT_SETTLEMENT_CUTOFF_MISMATCH",
+               "manifest settlement cutoff disagrees with the frozen cutoff")
 
 
 # ── dataset vintage (Amendment #4: bind the decision grid to its corpus)
@@ -1087,11 +1099,12 @@ def main() -> int:
         },
         "denominator": frozen,
         "brokerReportReconciliation": meta.get("brokerReportReconciliation"),
+        "privateBrokerEvidenceComparison": meta.get("privateBrokerEvidenceComparison"),
         # The legacy schema-v5 flag was inferred from aggregate totals alone.
         # Do not propagate that claim even for hash-valid legacy exports.
         "certifiedPairedClaim": {
             "eligible": False,
-            "reason": "INDEPENDENT_BROKER_DEAL_IDENTITY_MATCH_NOT_IMPLEMENTED",
+            "reason": "INDEPENDENT_SOURCE_AUTHENTICITY_REVIEW_REQUIRED",
             "sourceManifestClaim": meta.get("certifiedPairedClaim"),
         },
         "researchOnly": True,
