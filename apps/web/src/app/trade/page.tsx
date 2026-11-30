@@ -2513,10 +2513,18 @@ export default function AiTradingPage() {
 
   useEffect(() => {
     if (!user) return;
-    const timer = window.setInterval(() => {
-      void refreshTradingData(false);
-    }, 4000);
-    return () => window.clearInterval(timer);
+    const refresh = () => void refreshTradingData(false);
+    const timer = window.setInterval(refresh, 4000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [user, refreshTradingData]);
 
   useEffect(() => {
@@ -3455,7 +3463,10 @@ export default function AiTradingPage() {
           brokerConnectionId={selectedBroker?.id ?? null}
           active={automationOn}
           deferAutoOpen={pendingAutomationAction !== null}
-          onReviewStop={() => setPendingAutomationAction("STOP")}
+          onReviewStop={() => {
+            stopTargetRef.current = terminal?.session?.id ?? null;
+            setPendingAutomationAction("STOP");
+          }}
         />
         <section className="ai-trader__hero">
           <div>
@@ -3479,7 +3490,7 @@ export default function AiTradingPage() {
                           : "neutral"
               }
               active={automationOn}
-              label={`AI Trading ${automationSuspended ? "paused" : endedRiskResetAvailable ? "protected by risk limit" : automationOn ? "running" : "stopped"}`}
+              label={`AI Trading ${sessionStatusUnverified ? "status unverified" : automationSuspended ? "paused" : endedRiskResetAvailable ? "protected by risk limit" : automationOn ? "running" : "stopped"}`}
             />
             <Badge
               variant={
@@ -3490,7 +3501,9 @@ export default function AiTradingPage() {
                     : "info"
               }
             >
-              {automationRiskSuspended
+              {sessionStatusUnverified
+                ? "STATUS UNVERIFIED"
+                : automationRiskSuspended
                 ? "PAUSED · RISK LIMIT"
                 : automationBrokerSuspended
                   ? "PAUSED · BROKER"
