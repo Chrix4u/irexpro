@@ -3330,3 +3330,7 @@
   .ai-positions-viewport { block-size: 20rem; }
   .ai-history-viewport { block-size: 24rem; }
 }
+
+/* Authoritative session status stays visible without a duplicate large card. */
+.ai-session-inline { display: flex; justify-content: space-between; align-items: center; gap: .5rem; min-block-size: 1.75rem; padding: 0; background: none; border: 0; box-shadow: none; font-size: .8rem; }
+.ai-session-inline strong { font-variant-numeric: tabular-nums; }
