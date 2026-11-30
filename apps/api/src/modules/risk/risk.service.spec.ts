@@ -1525,10 +1525,13 @@ describe('RiskService', () => {
           quoteRef: { price: '1.08500' },
           instrumentSpec: { minLot: '0.01' },
         });
-        const result = await service.validateProposedTrade('user-1', validTrade({
-          executionMode: ExecutionMode.FULL_AUTO,
-          entryPrice: '0',
-        }));
+        const result = await service.validateProposedTrade(
+          'user-1',
+          validTrade({
+            executionMode: ExecutionMode.FULL_AUTO,
+            entryPrice: '0',
+          }),
+        );
         expect(result.decision).toBe('REJECTED');
         if (result.decision === 'REJECTED') {
           expect(result.rejectionCode).toBe(RiskRejectionCode.MAX_TRADE_RISK_EXCEEDED);
