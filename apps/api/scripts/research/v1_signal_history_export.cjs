@@ -41,7 +41,8 @@
  *        [--out-dir DIR] [--keyring-dir DIR]
  *
  * Environment: DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, DB_SSL
- * (same variables as apps/api; see apps/api/.env.example).
+ * (same variables as apps/api; see apps/api/.env.example — loaded from
+ * apps/api/.env, NOT apps/.env).
  *
  * Output (fail-closed — any anomaly aborts with a non-zero exit):
  *   v1_demo_trade_history_<yyyymmdd>.csv
@@ -49,11 +50,34 @@
  *   v1_demo_trade_history_<yyyymmdd>.sha256
  * and, in the SEPARATE keyring dir (do NOT copy to research):
  *   pseudonym.key, pseudonym-map.json
+ *
+ * Path & overwrite safety (review finding 4, 2026-11-30):
+ *   - option VALUES are never counted as positionals (proper flag
+ *     parsing; --out-dir=X and --out-dir X both accepted);
+ *   - the repo root is located by MARKER (pnpm-workspace.yaml) walking
+ *     up from the realpath of this script's directory — never a
+ *     hardcoded "../../.." that resolves to apps/;
+ *   - out/keyring dirs must be OUTSIDE the repository, lexically AND
+ *     after realpath resolution (symlink escapes rejected);
+ *   - out/keyring dirs must not contain one another (non-overlapping);
+ *   - the leaf directories are created EXCLUSIVELY (they must not
+ *     already exist) and every artifact file is opened with 'wx' —
+ *     same-day overwrite is rejected, not silently clobbered;
+ *   - the whole read runs in one REPEATABLE READ READ ONLY transaction
+ *     (a single consistent snapshot of schema + data).
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+
+// Review finding 4 (2026-11-30): one consistent snapshot for the scope
+// check, schema probes and every data query in the export.
+const SESSION_SETUP_SQL = 'SET SESSION CHARACTERISTICS AS TRANSACTION '
+  + 'ISOLATION LEVEL REPEATABLE READ READ ONLY';
+const BEGIN_SQL = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
+
+const KNOWN_FLAGS = new Set(['--out-dir', '--keyring-dir']);
 
 const ACTIVE_ENGINE = 'irexpro-multimodel-ensemble-v1';
 const BROKER_ID = 'pepperstone-ctrader';
@@ -217,6 +241,7 @@ module.exports = {
   ACTIVE_ENGINE, BROKER_ID, ACCOUNT_TYPE, SCHEMA_VERSION, INSTRUMENTS,
   SCOPE_SQL, IDENTITY_DIAG_SQL, tradesSql,
   PNL_MATCH_REL_TOL, PNL_MATCH_ABS_TOL_USD, PNL_MISMATCH_ABORT_FRAC,
+  SESSION_SETUP_SQL, BEGIN_SQL, KNOWN_FLAGS,
 };
 
 // ── pure helpers (exported for tests) ────────────────────────────────────
@@ -360,6 +385,14 @@ module.exports.priceImpliedNetPnl = priceImpliedNetPnl;
 module.exports.pnlCompositionCheck = pnlCompositionCheck;
 module.exports.pseudonymize = pseudonymize;
 module.exports.validateRows = validateRows;
+module.exports.parseArgs = parseArgs;
+module.exports.resolveApiEnvPath = resolveApiEnvPath;
+module.exports.resolveRepoRoot = resolveRepoRoot;
+module.exports.isInsideRepo = isInsideRepo;
+module.exports.assertSafeExportDir = assertSafeExportDir;
+module.exports.assertDisjointDirs = assertDisjointDirs;
+module.exports.createExclusiveDir = createExclusiveDir;
+module.exports.writeNewRestricted = writeNewRestricted;
 module.exports.COLUMNS = [
   'tradeRef', 'instrument', 'direction', 'openedAt', 'closedAt',
   'entryPrice', 'exitPrice', 'lotSize', 'realizedPnlGross', 'commission',
@@ -378,29 +411,145 @@ function fail(code, detail) {
   process.exit(1);
 }
 
+// ── argument parsing (review finding 4) ───────────────────────────────
+// Pure: option VALUES are consumed by their flag and never counted as
+// positionals (the old `.filter(a => !a.startsWith('--'))` counted
+// `--out-dir export-out` as THREE positionals and aborted with usage).
+function parseArgs(argv) {
+  const positionals = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--') {
+      positionals.push(...argv.slice(i + 1));
+      break;
+    }
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=');
+      let name = a;
+      let val;
+      if (eq >= 0) {
+        name = a.slice(0, eq);
+        val = a.slice(eq + 1);
+      } else {
+        val = argv[i + 1];
+        if (val !== undefined) i += 1;
+      }
+      if (!KNOWN_FLAGS.has(name)) return { error: `UNKNOWN_OPTION:${name}` };
+      if (val === undefined || val === '') {
+        return { error: `MISSING_OPTION_VALUE:${name}` };
+      }
+      flags[name] = val;
+    } else {
+      positionals.push(a);
+    }
+  }
+  if (positionals.length !== 2) return { error: 'USAGE' };
+  return {
+    userId: positionals[0],
+    connectionId: positionals[1],
+    outDir: flags['--out-dir'] ?? 'export-out',
+    keyringDir: flags['--keyring-dir'] ?? 'export-keyring',
+  };
+}
+
 function requireArgs() {
-  const positional = process.argv.slice(2).filter((a) => !a.startsWith('--'));
-  if (positional.length !== 2) {
+  const parsed = parseArgs(process.argv.slice(2));
+  if (parsed.error) {
     console.error(
-      'Usage: node v1_signal_history_export.cjs <user-id> '
+      `ARGS_ERROR(${parsed.error})\nUsage: node `
+      + 'v1_signal_history_export.cjs <user-id> '
       + '<broker-connection-id> [--out-dir DIR] [--keyring-dir DIR]',
     );
     process.exit(2);
   }
-  const flag = (name) => {
-    const i = process.argv.indexOf(name);
-    return i >= 0 ? process.argv[i + 1] : undefined;
-  };
-  return {
-    userId: positional[0],
-    connectionId: positional[1],
-    outDir: flag('--out-dir') ?? 'export-out',
-    keyringDir: flag('--keyring-dir') ?? 'export-keyring',
-  };
+  return parsed;
 }
 
-function writeRestricted(filePath, data) {
-  fs.writeFileSync(filePath, data, { encoding: 'utf8', mode: 0o600 });
+// ── path resolution (review finding 4) ────────────────────────────────
+// This file lives at <repo>/apps/api/scripts/research/. The API env file
+// is apps/api/.env (two levels up from research/) and the repository
+// root is four levels up — located by MARKER, never by a hardcoded
+// "../../.." (which resolved to apps/ and left repo-root paths
+// unguarded).
+function resolveApiEnvPath(researchDir) {
+  // research -> scripts -> api
+  return path.join(researchDir, '..', '..', '.env');
+}
+
+function resolveRepoRoot(researchDir) {
+  let dir = fs.realpathSync(researchDir);
+  for (let i = 0; i < 8; i++) {
+    if (fs.existsSync(path.join(dir, 'pnpm-workspace.yaml'))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+  return null;
+}
+
+// A directory is repo-contained if it IS the repo root or lives under
+// it — checked both lexically and through realpath (a symlinked parent
+// pointing back into the repo is an escape attempt).
+function isInsideRepo(absPath, repoRootReal) {
+  return absPath === repoRootReal
+    || absPath.startsWith(repoRootReal + path.sep);
+}
+
+function assertSafeExportDir(kind, dirRaw, repoRootReal) {
+  const abs = path.resolve(dirRaw);
+  if (isInsideRepo(abs, repoRootReal)) {
+    fail(`${kind}_DIR_INSIDE_REPO`, abs);
+  }
+  // Walk to the deepest existing ancestor; the realpath of the missing
+  // tail must still resolve outside the repo (symlink escape).
+  let probe = abs;
+  const missing = [];
+  while (!fs.existsSync(probe)) {
+    missing.push(path.basename(probe));
+    const parent = path.dirname(probe);
+    if (parent === probe) break;
+    probe = parent;
+  }
+  const realAbs = missing.length
+    ? path.resolve(fs.realpathSync(probe), ...missing.reverse())
+    : fs.realpathSync(abs);
+  if (isInsideRepo(realAbs, repoRootReal)) {
+    fail(`${kind}_DIR_SYMLINK_ESCAPE`, `${abs} -> ${realAbs}`);
+  }
+  return { abs, realAbs };
+}
+
+function assertDisjointDirs(outAbs, keyAbs) {
+  if (outAbs === keyAbs || outAbs.startsWith(keyAbs + path.sep)
+      || keyAbs.startsWith(outAbs + path.sep)) {
+    fail('KEYRING_OUT_OVERLAP', `${outAbs} vs ${keyAbs}`);
+  }
+}
+
+// Exclusive creation: the leaf directory must NOT already exist; every
+// artifact file is opened with 'wx' so a same-day re-export aborts
+// instead of silently overwriting frozen evidence.
+function createExclusiveDir(kind, abs) {
+  try {
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.mkdirSync(abs);
+  } catch (err) {
+    if (err && (err.code === 'EEXIST' || err.code === 'EISDIR')) {
+      fail(`${kind}_DIR_EXISTS`, `${abs} (same-day/previous export not `
+        + 'overwritten — choose a fresh directory)');
+    }
+    throw err;
+  }
+  fs.chmodSync(abs, 0o700);
+  const real = fs.realpathSync(abs);
+  return real;
+}
+
+function writeNewRestricted(filePath, data) {
+  // 'wx' = O_EXCL: fails with EEXIST rather than overwriting.
+  fs.writeFileSync(filePath, data, { encoding: 'utf8', mode: 0o600,
+    flag: 'wx' });
   fs.chmodSync(filePath, 0o600);
 }
 
@@ -409,7 +558,7 @@ async function main() {
   if (!userId || !connectionId) fail('INVALID_SCOPE');
 
   const envPath = process.env.IREXPRO_API_ENV_PATH
-    || path.join(__dirname, '../../../.env');
+    || resolveApiEnvPath(fs.realpathSync(__dirname));
   if (fs.existsSync(envPath)) {
     for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
       const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
@@ -420,17 +569,17 @@ async function main() {
   }
 
   // Refuse to write anywhere inside the repository work tree — exported
-  // evidence must never be committed to GitHub.
-  const repoRoot = path.join(__dirname, '../../..');
-  const absOut = path.resolve(outDir);
-  if (absOut === path.resolve(repoRoot)
-      || absOut.startsWith(path.resolve(repoRoot) + path.sep)) {
-    fail('OUT_DIR_INSIDE_REPO', absOut);
-  }
-  const absKey = path.resolve(keyringDir);
-  if (absKey.startsWith(path.resolve(repoRoot) + path.sep)) {
-    fail('KEYRING_DIR_INSIDE_REPO', absKey);
-  }
+  // evidence must never be committed to GitHub. The root is found by
+  // MARKER (pnpm-workspace.yaml) from this script's realpath; guards
+  // cover lexical containment, symlink escapes and out/keyring overlap
+  // (review finding 4).
+  const repoRootReal = resolveRepoRoot(__dirname);
+  if (!repoRootReal) fail('REPO_ROOT_NOT_FOUND',
+    'pnpm-workspace.yaml marker not found above '
+    + fs.realpathSync(__dirname));
+  const outSafe = assertSafeExportDir('OUT', outDir, repoRootReal);
+  const keySafe = assertSafeExportDir('KEYRING', keyringDir, repoRootReal);
+  assertDisjointDirs(outSafe.abs, keySafe.abs);
 
   const { Client } = require('pg');
   const client = new Client({
@@ -447,9 +596,11 @@ async function main() {
 
   await client.connect();
   try {
-    // Database-enforced read-only: session level + explicit transaction.
-    await client.query('SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY');
-    await client.query('BEGIN READ ONLY');
+    // Database-enforced read-only at session level + one REPEATABLE READ
+    // transaction so the scope check, schema probes and every data query
+    // observe a single consistent snapshot (review finding 4).
+    await client.query(SESSION_SETUP_SQL);
+    await client.query(BEGIN_SQL);
     try {
       const scope = (await client.query(SCOPE_SQL, [userId, connectionId]))
         .rows[0];
@@ -541,14 +692,35 @@ async function main() {
       const csvSha256 = crypto.createHash('sha256').update(csv, 'utf8')
         .digest('hex');
 
-      fs.mkdirSync(outDir, { recursive: true });
-      fs.chmodSync(outDir, 0o700);
+      // Exclusive creation of fresh out/keyring directories (the leaf
+      // must not exist — review finding 4); 'wx' file opens make a
+      // same-day re-export abort instead of overwriting frozen evidence.
+      let outDirReal;
+      try {
+        outDirReal = createExclusiveDir('OUT', outSafe.abs);
+      } catch (err) {
+        fail('OUT_DIR_CREATE_FAILED', err.message);
+      }
+      if (isInsideRepo(outDirReal, repoRootReal)) {
+        fail('OUT_DIR_SYMLINK_ESCAPE', outDirReal);
+      }
       const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
       const base = `v1_demo_trade_history_${stamp}`;
-      const csvPath = path.join(outDir, `${base}.csv`);
-      const manifestPath = path.join(outDir, `${base}.manifest.json`);
-      const sidecarPath = path.join(outDir, `${base}.sha256`);
-      writeRestricted(csvPath, csv);
+      const csvPath = path.join(outDirReal, `${base}.csv`);
+      const manifestPath = path.join(outDirReal, `${base}.manifest.json`);
+      const sidecarPath = path.join(outDirReal, `${base}.sha256`);
+      const writeArtifact = (p, data) => {
+        try {
+          writeNewRestricted(p, data);
+        } catch (err) {
+          if (err && err.code === 'EEXIST') {
+            fail('SAME_DAY_OVERWRITE', `${p} already exists — frozen `
+              + 'evidence is never overwritten; use a fresh --out-dir');
+          }
+          throw err;
+        }
+      };
+      writeArtifact(csvPath, csv);
 
       const manifest = {
         artifact: 'v1-demo-trade-history-export',
@@ -596,11 +768,11 @@ async function main() {
           + 'manifest and .sha256 sidecar to the research sandbox; keep '
           + 'the keyring directory on the operator host.',
       };
-      writeRestricted(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+      writeArtifact(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
       const manifestSha256 = crypto.createHash('sha256')
         .update(fs.readFileSync(manifestPath)).digest('hex');
-      writeRestricted(sidecarPath,
+      writeArtifact(sidecarPath,
         `${csvSha256}  ${path.basename(csvPath)}\n`
         + `${manifestSha256}  ${path.basename(manifestPath)}\n`);
 
@@ -611,10 +783,17 @@ async function main() {
       }
 
       // Keyring (operator host only — NEVER copied to research/GitHub).
-      fs.mkdirSync(keyringDir, { recursive: true });
-      fs.chmodSync(keyringDir, 0o700);
-      writeRestricted(path.join(keyringDir, 'pseudonym.key'), `${salt}\n`);
-      writeRestricted(path.join(keyringDir, 'pseudonym-map.json'),
+      let keyDirReal;
+      try {
+        keyDirReal = createExclusiveDir('KEYRING', keySafe.abs);
+      } catch (err) {
+        fail('KEYRING_DIR_CREATE_FAILED', err.message);
+      }
+      if (isInsideRepo(keyDirReal, repoRootReal)) {
+        fail('KEYRING_DIR_SYMLINK_ESCAPE', keyDirReal);
+      }
+      writeArtifact(path.join(keyDirReal, 'pseudonym.key'), `${salt}\n`);
+      writeArtifact(path.join(keyDirReal, 'pseudonym-map.json'),
         `${JSON.stringify({ scopeFingerprint, saltFingerprint,
                             generatedAt: manifest.generatedAt, map: idMap },
                           null, 2)}\n`);

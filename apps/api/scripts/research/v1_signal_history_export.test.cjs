@@ -183,6 +183,128 @@ abortCase('mismatch fraction above 10% aborts',
     tradeId: `t${i}`, realisedPnl: i < 2 ? '5.0' : '10.4',
   })));
 
+// ── review finding 4 (2026-11-30): CLI parsing, path resolution,
+//    exclusive creation, symlink/overlap/overwrite guards ───────────────
+const fsx = require('node:fs');
+const os = require('node:os');
+
+// 9. parseArgs: option VALUES must never be counted as positionals
+const pa1 = mod.parseArgs(['user-1', 'conn-1', '--out-dir', '/tmp/x']);
+check('flag value not counted as positional (the original bug)',
+  pa1.error === undefined && pa1.userId === 'user-1'
+  && pa1.connectionId === 'conn-1' && pa1.outDir === '/tmp/x');
+check('--flag=value form accepted',
+  mod.parseArgs(['u', 'c', '--keyring-dir=/tmp/k']).keyringDir === '/tmp/k');
+check('both flags together parse',
+  mod.parseArgs(['u', 'c', '--out-dir', '/a', '--keyring-dir', '/b'])
+    .outDir === '/a');
+check('defaults preserved without flags',
+  mod.parseArgs(['u', 'c']).outDir === 'export-out'
+  && mod.parseArgs(['u', 'c']).keyringDir === 'export-keyring');
+check('unknown option rejected',
+  mod.parseArgs(['u', 'c', '--evil', 'x']).error === 'UNKNOWN_OPTION:--evil');
+check('missing option value rejected',
+  mod.parseArgs(['u', 'c', '--out-dir']).error
+  === 'MISSING_OPTION_VALUE:--out-dir');
+check('wrong positional count rejected',
+  mod.parseArgs(['u']).error === 'USAGE'
+  && mod.parseArgs(['u', 'c', 'x']).error === 'USAGE');
+check('positionals after -- are literal',
+  mod.parseArgs(['--out-dir', '/a', '--', 'u', 'c']).userId === 'u');
+
+// 10. path resolution: env file at apps/api/.env, repo root by marker
+const tmpRoot = fsx.mkdtempSync(path.join(os.tmpdir(), 'irexpro-export-'));
+const researchDir = path.join(tmpRoot, 'apps', 'api', 'scripts', 'research');
+fsx.mkdirSync(researchDir, { recursive: true });
+check('env path resolves to apps/api/.env (not apps/.env)',
+  mod.resolveApiEnvPath(researchDir)
+  === path.join(tmpRoot, 'apps', 'api', '.env'));
+check('repo root NOT found without the marker',
+  mod.resolveRepoRoot(researchDir) === null);
+fsx.writeFileSync(path.join(tmpRoot, 'pnpm-workspace.yaml'), 'packages:\n');
+check('repo root found by pnpm-workspace.yaml marker (4 levels up)',
+  mod.resolveRepoRoot(researchDir) === tmpRoot);
+
+// 11. out/keyring safety: repo containment, symlink escape, overlap
+const repoRootReal = mod.resolveRepoRoot(researchDir);
+// trap(): run fn with process.exit patched to throw, so the exporter's
+// fail-closed aborts are observable without killing the test process.
+function trap(fn) {
+  const orig = process.exit;
+  process.exit = (c) => { throw new Error(`EXIT:${c}`); };
+  try { fn(); return null; } catch (e) { return e.message; }
+  finally { process.exit = orig; }
+}
+const insideMsg = trap(() => mod.assertSafeExportDir('OUT',
+  path.join(tmpRoot, 'exports'), repoRootReal));
+check('out-dir inside repo rejected', insideMsg === 'EXIT:1');
+const outsideDir = path.join(os.tmpdir(), 'irexpro-out-'
+  + String(Math.random()).slice(2));
+const okOut = trap(() => mod.assertSafeExportDir('OUT', outsideDir,
+  repoRootReal));
+check('out-dir outside repo accepted', okOut === null);
+// symlink escape: /tmp/link-out -> <repo>/exports must be rejected
+const linkOut = path.join(os.tmpdir(), 'irexpro-link-'
+  + String(Math.random()).slice(2));
+fsx.mkdirSync(path.join(tmpRoot, 'exports'), { recursive: true });
+fsx.symlinkSync(path.join(tmpRoot, 'exports'), linkOut, 'dir');
+const escMsg = trap(() => mod.assertSafeExportDir('OUT', linkOut,
+  repoRootReal));
+check('symlink escape into repo rejected', escMsg === 'EXIT:1');
+// keyring/out overlap
+const o1 = path.join(os.tmpdir(), 'a-parent-'
+  + String(Math.random()).slice(2));
+const o2 = path.join(o1, 'child');
+const ovMsg = trap(() => mod.assertDisjointDirs(o1, o2));
+check('keyring/out overlap rejected', ovMsg === 'EXIT:1');
+const noOv = trap(() => mod.assertDisjointDirs(
+  path.join(os.tmpdir(), 'x1'), path.join(os.tmpdir(), 'x2')));
+check('disjoint dirs accepted', noOv === null);
+
+// 12. exclusive creation + same-day overwrite rejection
+const exclDir = path.join(os.tmpdir(), 'irexpro-excl-'
+  + String(Math.random()).slice(2));
+const created = mod.createExclusiveDir('OUT', exclDir);
+check('exclusive dir created with 0700',
+  created === fsx.realpathSync(exclDir)
+  && (fsx.statSync(exclDir).mode & 0o777) === 0o700);
+let eexist = null;
+eexist = trap(() => mod.createExclusiveDir('OUT', exclDir));
+check('re-creating the same dir aborts (no overwrite)',
+  eexist === 'EXIT:1');
+const f1 = path.join(exclDir, 'artifact.txt');
+mod.writeNewRestricted(f1, 'v1');
+check('file written 0600 via wx',
+  (fsx.statSync(f1).mode & 0o777) === 0o600
+  && fsx.readFileSync(f1, 'utf8') === 'v1');
+let fileEexist = null;
+try { mod.writeNewRestricted(f1, 'v2'); } catch (e) {
+  fileEexist = e.code;
+}
+check('same-day file overwrite rejected with EEXIST',
+  fileEexist === 'EEXIST' && fsx.readFileSync(f1, 'utf8') === 'v1');
+
+// 13. repeatable-read read-only transaction snapshot
+check('session setup forces REPEATABLE READ READ ONLY',
+  mod.SESSION_SETUP_SQL.includes('ISOLATION LEVEL REPEATABLE READ')
+  && mod.SESSION_SETUP_SQL.includes('READ ONLY'));
+check('BEGIN is explicit REPEATABLE READ READ ONLY',
+  mod.BEGIN_SQL === 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+
+// 14. the real repo guards its own root (self-check on the checkout)
+const realRepoRoot = mod.resolveRepoRoot(__dirname);
+check('real checkout: repo root found above this test file',
+  typeof realRepoRoot === 'string'
+  && fsx.existsSync(path.join(realRepoRoot, 'pnpm-workspace.yaml'))
+  && realRepoRoot === fsx.realpathSync(realRepoRoot));
+check('real checkout: research dir is inside the found repo root',
+  mod.isInsideRepo(fsx.realpathSync(__dirname), realRepoRoot));
+check('real checkout: repo-scripts path is correctly rejected (the '
+  + 'previously unguarded apps/-sibling escape)',
+  trap(() => mod.assertSafeExportDir('OUT',
+    path.join(realRepoRoot, 'scripts', 'evil-export'), realRepoRoot))
+  === 'EXIT:1');
+
 console.log();
 if (failures.length) {
   console.log(`FAILED: ${failures.length} -> ${failures}`);
