@@ -682,6 +682,20 @@ describe('z.ai P9 cTrader historical failure telemetry', () => {
     ]);
   });
 
+  it('uses ordinary refresh for one missing newest closed bar', async () => {
+    const h = harness();
+    const duration = 5 * 60_000;
+    const last = Math.floor(OPEN_NOW.getTime() / duration) * duration - 2 * duration;
+    h.getStoredCandles.mockResolvedValue(
+      Array.from({ length: 150 }, (_, index) => ({
+        timestamp: new Date(last - (149 - index) * duration),
+        source: 'ctrader-broker-native',
+      })),
+    );
+    await h.service.collectOnce(OPEN_NOW);
+    expect(h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M5')[0][4]).toBe(40);
+  });
+
   it('recovers a gap in an otherwise full native M5 context', async () => {
     const h = harness();
     const duration = 5 * 60_000;
