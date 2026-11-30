@@ -1195,7 +1195,9 @@ export class StateReconciliationService {
             });
             if (!trade?.openedAt || !trade.closedAt || !trade.externalPositionId) continue;
             if (
-              providerPositions.some((position) => position.externalOrderId === trade.externalPositionId)
+              providerPositions.some(
+                (position) => position.externalOrderId === trade.externalPositionId,
+              )
             ) {
               continue;
             }
@@ -1243,7 +1245,9 @@ export class StateReconciliationService {
             autoResolvedCount++;
           } catch (error) {
             errors++;
-            this.logger.warn('DEMO acknowledged-entry recovery deferred: ' + sanitizeReconciliationReason(error));
+            this.logger.warn(
+              'DEMO acknowledged-entry recovery deferred: ' + sanitizeReconciliationReason(error),
+            );
           }
         }
       }
