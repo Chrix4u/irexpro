@@ -2,6 +2,7 @@ import { api } from "@/lib/api";
 import {
   loadLatestEndedTradingSession,
   loadTraderTerminalStatus,
+  loadVerifiedTradingSession,
 } from "./trader-terminal-status";
 
 jest.mock("@/lib/api", () => ({
@@ -73,5 +74,34 @@ describe("Core-first AI terminal loading", () => {
     const ended = await loadLatestEndedTradingSession();
     expect(ended?.status).toBe("ENDED");
     expect(ended?.brokerConnectionId).toBe(broker.id);
+  });
+});
+
+describe("independent Stop session verification", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("returns the active session without depending on risk or broker inventory", async () => {
+    const session = {
+      id: "00000000-0000-0000-0000-000000000123",
+      brokerConnectionId: broker.id,
+      executionMode: "FULL_AUTO",
+      status: "ACTIVE",
+      authorityGeneration: 2,
+      startedAt: "2026-11-30T19:44:07.000Z",
+    };
+    (api.request as jest.Mock).mockResolvedValue({ session });
+    await expect(loadVerifiedTradingSession()).resolves.toEqual({ known: true, session });
+    expect(api.request).toHaveBeenCalledTimes(1);
+    expect(api.request).toHaveBeenCalledWith("/trading/sessions/active");
+    expect(api.listBrokerConnections).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes verified absence from a malformed or failed response", async () => {
+    (api.request as jest.Mock).mockResolvedValueOnce({ session: null });
+    await expect(loadVerifiedTradingSession()).resolves.toEqual({ known: true, session: null });
+    (api.request as jest.Mock).mockResolvedValueOnce({ session: { status: "ACTIVE" } });
+    await expect(loadVerifiedTradingSession()).resolves.toEqual({ known: false, session: null });
+    (api.request as jest.Mock).mockRejectedValueOnce(new Error("Unauthorized"));
+    await expect(loadVerifiedTradingSession()).resolves.toEqual({ known: false, session: null });
   });
 });
