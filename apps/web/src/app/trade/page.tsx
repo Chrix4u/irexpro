@@ -1477,6 +1477,8 @@ function TradeReadinessGauge({
   const tone = band === "READY" ? "ready" : band === "FORMING" ? "forming" : "waiting";
   const entryEvidence = summarizeDemoEntryEvidence(entryDiagnostic);
   const evidenceDelayed = entryEvidence?.delayed === true;
+  const scanActive = scanFrame.stageIndex >= 0 && !evidenceDelayed;
+  const scanAngle = -180 + Math.max(0, Math.min(100, scanFrame.sweepPercent)) * 1.8;
   const lastRunAge = lastRunAt
     ? Math.max(0, Math.floor((Date.now() - new Date(lastRunAt).getTime()) / 1000))
     : null;
@@ -1525,6 +1527,11 @@ function TradeReadinessGauge({
               </g>
             );
           })}
+          {scanActive && (
+            <g className="ai-readiness__dial-scan" data-testid="readiness-scan-sweep" style={{ transform: `rotate(${scanAngle}deg)` }}>
+              <path d="M 226 150 L 251 154 L 226 158 Z" fill="#34d399" stroke="#059669" strokeWidth="1" />
+            </g>
+          )}
           <g className="ai-readiness__dial-pointer" style={{ transform: `rotate(${angle}deg)` }}>
             <path d="M 160 151 L 268 154 L 160 157 Z" fill="currentColor" />
           </g>
@@ -1533,6 +1540,9 @@ function TradeReadinessGauge({
         <strong className="ai-readiness__score">{score}</strong>
         <span className="ai-readiness__score-label">/ 100</span>
       </div>
+      <div className="ai-readiness__simple-status"><strong>{headline}</strong><span>{instrument ? `${instrument}${direction ? ` · ${direction}` : ""}` : scanFrame.stageIndex < 0 ? "AI stopped" : evidenceDelayed ? "Data delayed" : "Scanning markets"}</span></div>
+      <details className="ai-dashboard-details ai-readiness__advanced">
+        <summary>Readiness details</summary>
       <p className="ai-readiness__score-caption" tabIndex={0}>
         {explainTradeReadinessScore(score, tradeExpected)}
       </p>
@@ -1581,16 +1591,17 @@ function TradeReadinessGauge({
           <small>No active DEMO entry evidence to display.</small>
         )}
       </div>
+      </details>
       <div className="ai-readiness__legend" aria-hidden="true">
         <span><i style={{ background: "#ef4444" }} />0–25</span>
         <span><i style={{ background: "#f97316" }} />25–50</span>
         <span><i style={{ background: "#eab308" }} />50–75</span>
         <span><i style={{ background: "#22c55e" }} />75–100</span>
       </div>
-      <p className="ai-readiness__disclaimer" tabIndex={0}>
+      <p className="ai-readiness__disclaimer">
         {tradeExpected
-          ? "The setup is eligible. Final dispatch checks can still prevent an order if conditions change."
-          : "The needle shows the model score. Color bands are visual guides, not execution permission. Scanner activity is shown separately."}
+          ? "Setup eligible; final checks still apply. The green sweep indicates interface activity."
+          : "Readiness is a score, not permission to trade. The green sweep indicates interface activity."}
       </p>
     </section>
   );
@@ -3412,12 +3423,6 @@ export default function AiTradingPage() {
       title="AI Trading"
     >
       <main className="ai-trader" data-testid="ai-trader-workspace">
-        {automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active) && (
-          <div role="status" className="portfolio-brake-alert">
-            <strong>Loss-pattern warning</strong>
-            <p>Recent losses were detected. Trading continues when a valid opportunity qualifies. Use Stop Trading if you want the AI to stop.</p>
-          </div>
-        )}
         <OwnerDemoLossClusterNotice
           incident={ownerDemoLossCluster}
           brokerConnectionId={selectedBroker?.id ?? null}
@@ -3427,16 +3432,8 @@ export default function AiTradingPage() {
         />
         <section className="ai-trader__hero">
           <div>
-            <p className="workspace-hero__eyebrow">Autonomous trading control</p>
             <h1>AI Trader</h1>
-            <p>
-              Monitor your account, trade readiness and performance from one place.
-              iRexPro opens only qualified opportunities and manages each AI position
-              within your allocation and protection rules.
-            </p>
-            <Link href="/ai/counter" className="btn btn--secondary">
-              MAIN vs COUNTER · Research
-            </Link>
+            <p>Manage your trading account and track your results.</p>
           </div>
           <div className="ai-trader__hero-state" data-ai-state={aiVisualState}>
             <span>AI Trading</span>
@@ -3483,7 +3480,14 @@ export default function AiTradingPage() {
         </section>
 
         <section className="ai-live-notices" aria-label="Trading notices" tabIndex={0}>
-        {!error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && (
+        {automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active) && (
+          <div role="status" className="portfolio-brake-alert">
+            <strong>Loss-pattern warning</strong>
+            <p>Recent losses were detected. Trading continues when a valid opportunity qualifies. Use Stop Trading if you want the AI to stop.</p>
+          </div>
+        )}
+
+        {!(automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active)) && !error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && (
           <p className="ai-live-notices__empty">No current trading notices.</p>
         )}
         {error && <Alert variant="error">{error}</Alert>}
@@ -3546,7 +3550,7 @@ export default function AiTradingPage() {
                 label="AI Allocation"
                 loading={!allocation && !allocationWarning}
                 value={money(allocation?.allocatedCapital, allocation?.accountCurrency)}
-                hint={`${money(allocation?.availableCapital, allocation?.accountCurrency)} available`}
+                hint={`${money(allocation?.availableCapital, allocation?.accountCurrency)} available · ${money(allocation?.committedCapital, allocation?.accountCurrency)} in use`}
               />
               <FinancialKpi
                 label="24h Net P&L"
@@ -3562,169 +3566,6 @@ export default function AiTradingPage() {
                 hint={positionDisplay.countLabel}
                 tone={openPnlTone}
               />
-            </section>
-
-            <section className="ai-active-model-strip" aria-label="Active AI decision engine">
-              <div className="ai-active-model-strip__identity">
-                <span>Active decision engine</span>
-                <strong>{activeModelUi.label}</strong>
-                <small>{activeModelUi.engineCode}</small>
-              </div>
-              <div className="ai-active-model-strip__signals" role="region" aria-label="Live model signal details" tabIndex={0}>
-                <span>{activeModelUi.authorityLabel}</span>
-                <span>{activeModelUi.planBLabel}</span>
-                <span>{activeModelUi.trainedExpertLabel}</span>
-                <span>{activeModelUi.m1TimingLabel}</span>
-              </div>
-              <Badge variant={activeModelUi.executable ? "success" : "info"}>
-                {activeModelUi.executable ? "QUORUM READY" : "SCANNING"}
-              </Badge>
-            </section>
-
-            <section className="ai-production-overview" aria-label="AI trading at a glance">
-              <TradeReadinessGauge
-                {...tradeReadiness}
-                scanFrame={liveScanFrame}
-                lastRunAt={m1TacticalStatus?.lastRunAt ?? null}
-                entryDiagnostic={automationOn ? demoEntryDiagnostic : null}
-              />
-              <section className="ai-performance-panel" aria-labelledby="recent-performance-title">
-                <div className="ai-performance-panel__head">
-                  <div>
-                    <p className="workspace-hero__eyebrow">Realized results</p>
-                    <h2 id="recent-performance-title">Recent Performance</h2>
-                  </div>
-                  <div className="ai-performance-panel__head-actions">
-                    <Badge variant={netPnlTone === "negative" ? "error" : netPnlTone === "positive" ? "success" : "info"}>
-                      {realised24hClosedCount} closed · 24h
-                    </Badge>
-                    <Link href={closedTradeHistoryHref} prefetch={false} className="ai-performance-panel__header-link">
-                      View all
-                    </Link>
-                  </div>
-                </div>
-                <div className="ai-performance-panel__stats">
-                  <div className="ai-performance-panel__money-stat">
-                    <span>Total loss · 24h</span>
-                    <strong className={Number(realised24hGrossLoss ?? 0) > 0 ? "is-negative" : ""}>
-                      {realised24hGrossLoss == null
-                        ? "—"
-                        : money(
-                            Number(realised24hGrossLoss) > 0
-                              ? `-${realised24hGrossLoss}`
-                              : realised24hGrossLoss,
-                            realisedCurrency,
-                          )}
-                    </strong>
-                    <small>{realised24hLosses} losing trade{realised24hLosses === 1 ? "" : "s"}</small>
-                    <div className="ai-performance-panel__stat-divider" aria-hidden="true" />
-                    <div className="ai-performance-panel__secondary-stat">
-                      <span>Total costs · 24h</span>
-                      <strong className={Number(realised24hExplicitCosts ?? 0) > 0 ? "is-negative" : ""}>
-                        {realised24hExplicitCosts == null
-                          ? "—"
-                          : money(
-                              Number(realised24hExplicitCosts) > 0
-                                ? `-${realised24hExplicitCosts}`
-                                : realised24hExplicitCosts,
-                              realisedCurrency,
-                            )}
-                      </strong>
-                      <small>
-                        {authoritative24hSummary
-                          ? "Commission and financing; spread is already included in trade P&L"
-                          : "Cost detail awaits the authoritative 24h trade report"}
-                      </small>
-                    </div>
-                  </div>
-                  <div className="ai-performance-panel__win-rate">
-                    <span>24h win rate</span>
-                    <strong>
-                      {recentWinRate == null ? "—" : `${(recentWinRate * 100).toFixed(0)}%`}
-                    </strong>
-                    <small>
-                      Net {signedMoney(realised24hNetPnl, realisedCurrency)} · trade-count rate
-                    </small>
-                    <div className="ai-performance-panel__stat-divider" aria-hidden="true" />
-                    <div className="ai-performance-panel__secondary-stat">
-                      <span>Total loss including costs · 24h</span>
-                      <strong className={`ai-performance-panel__all-in-loss ${Number(realised24hAllInLoss ?? 0) > 0 ? "is-negative" : Number(realised24hAllInLoss ?? 0) < 0 ? "is-positive" : ""}`}>
-                        {realised24hAllInLoss == null
-                          ? "—"
-                          : money(
-                              Number(realised24hAllInLoss) > 0
-                                ? `-${realised24hAllInLoss}`
-                                : Number(realised24hAllInLoss) < 0
-                                  ? realised24hAllInLoss.replace(/^-/, "")
-                                  : realised24hAllInLoss,
-                              realisedCurrency,
-                            )}
-                      </strong>
-                      <small>Gross trading losses plus commission and financing; no double-counting</small>
-                    </div>
-                  </div>
-                  <div className="ai-performance-panel__money-stat">
-                    <span>Total profit · 24h</span>
-                    <strong className={Number(realised24hGrossProfit ?? 0) > 0 ? "is-positive" : ""}>
-                      {signedMoney(realised24hGrossProfit, realisedCurrency)}
-                    </strong>
-                    <small>{realised24hWins} profitable trade{realised24hWins === 1 ? "" : "s"}</small>
-                    <div className="ai-performance-panel__stat-divider" aria-hidden="true" />
-                    <div className="ai-performance-panel__secondary-stat">
-                      <span>Actual net P&L · 24h</span>
-                      <strong className={netPnlTone === "negative" ? "is-negative" : netPnlTone === "positive" ? "is-positive" : ""}>
-                        {signedMoney(realised24hNetPnl, realisedCurrency)}
-                      </strong>
-                      <small>Gross profit less losses and recorded broker costs</small>
-                    </div>
-                  </div>
-                </div>
-                <RealisedPnlMiniChart
-                  trades={execution?.closedExecutions ?? []}
-                  currency={realisedCurrency}
-                />
-                <section className="ai-performance-quality" aria-label="Realized profit quality">
-                  <div className="ai-performance-quality__head">
-                    <div>
-                      <span>Profit quality</span>
-                      <small>Trailing 24-hour realized trades</small>
-                    </div>
-                    <b>{realised24hClosedCount} closed</b>
-                  </div>
-                  <div className="ai-performance-quality__grid">
-                    <div>
-                      <span>Profit factor</span>
-                      <strong>{profitFactorLabel}</strong>
-                    </div>
-                    <div>
-                      <span>Avg win</span>
-                      <strong className="is-positive">
-                        {signedMoney(realised24hAverageWin, realisedCurrency)}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Avg loss</span>
-                      <strong className="is-negative">{averageLossDisplay}</strong>
-                    </div>
-                    <div>
-                      <span>Expectancy / trade</span>
-                      <strong
-                        className={
-                          realised24hExpectancy == null
-                            ? ""
-                            : Number(realised24hExpectancy) < 0
-                              ? "is-negative"
-                              : Number(realised24hExpectancy) > 0
-                                ? "is-positive"
-                                : ""
-                        }
-                      >
-                        {signedMoney(realised24hExpectancy, realisedCurrency)}
-                      </strong>
-                    </div>
-                  </div>
-                </section>
-              </section>
             </section>
 
             <section
@@ -3840,6 +3681,10 @@ export default function AiTradingPage() {
               </Card>
 
               <Card className="ai-control-card ai-control-card--automation">
+                <div className="ai-overview-card ai-session-inline" aria-label="Trading session">
+                  <span className="ai-control-card__label">AI session</span>
+                  <strong>{!terminal?.sessionStateKnown ? "Checking" : (terminal.session?.status ?? "STOPPED")}</strong>
+                </div>
                 <div className="ai-control-card__status-row">
                   <span className="ai-control-card__label">AI Trading</span>
                   <Badge
@@ -3934,6 +3779,9 @@ export default function AiTradingPage() {
                             ? "Stop AI Trading"
                             : "Start AI Trading"}
                 </Button>
+                <details className="ai-dashboard-details ai-control-advanced">
+                  <summary>Trading diagnostics</summary>
+                  <div className="ai-dashboard-details__body">
                 {m1TacticalStatus?.demoEntryInstruments?.length ? (
                   <div className="ai-control-card__focus" role="status">
                     <strong>Focused DEMO trading:</strong>{" "}
@@ -4132,6 +3980,8 @@ export default function AiTradingPage() {
                     </small>
                   </div>
                 )}
+                  </div>
+                </details>
                 <span className="ai-control-card__hint">
                   {riskProtectionResettable
                     ? `${automationSuspensionMessage ?? "Risk protection paused AI Trading."} No new positions will open until you choose to reset and continue or leave the session paused.`
@@ -4146,6 +3996,154 @@ export default function AiTradingPage() {
               </Card>
             </section>
 
+            <section className="ai-production-overview" aria-label="AI trading at a glance">
+              <TradeReadinessGauge
+                {...tradeReadiness}
+                scanFrame={liveScanFrame}
+                lastRunAt={m1TacticalStatus?.lastRunAt ?? null}
+                entryDiagnostic={automationOn ? demoEntryDiagnostic : null}
+              />
+              <section className="ai-performance-panel" aria-labelledby="recent-performance-title">
+                <div className="ai-performance-panel__head">
+                  <div>
+                    <p className="workspace-hero__eyebrow">Realized results</p>
+                    <h2 id="recent-performance-title">Recent Performance</h2>
+                  </div>
+                  <div className="ai-performance-panel__head-actions">
+                    <Badge variant={netPnlTone === "negative" ? "error" : netPnlTone === "positive" ? "success" : "info"}>
+                      {realised24hClosedCount} closed · 24h
+                    </Badge>
+                    <Link href={closedTradeHistoryHref} prefetch={false} className="ai-performance-panel__header-link">
+                      View all
+                    </Link>
+                  </div>
+                </div>
+                <div className="ai-performance-panel__stats">
+                  <div className="ai-performance-panel__money-stat">
+                    <span>Total loss · 24h</span>
+                    <strong className={Number(realised24hGrossLoss ?? 0) > 0 ? "is-negative" : ""}>
+                      {realised24hGrossLoss == null
+                        ? "—"
+                        : money(
+                            Number(realised24hGrossLoss) > 0
+                              ? `-${realised24hGrossLoss}`
+                              : realised24hGrossLoss,
+                            realisedCurrency,
+                          )}
+                    </strong>
+                    <small>{realised24hLosses} losing trade{realised24hLosses === 1 ? "" : "s"}</small>
+                    <div className="ai-performance-panel__stat-divider" aria-hidden="true" />
+                    <div className="ai-performance-panel__secondary-stat">
+                      <span>Total costs · 24h</span>
+                      <strong className={Number(realised24hExplicitCosts ?? 0) > 0 ? "is-negative" : ""}>
+                        {realised24hExplicitCosts == null
+                          ? "—"
+                          : money(
+                              Number(realised24hExplicitCosts) > 0
+                                ? `-${realised24hExplicitCosts}`
+                                : realised24hExplicitCosts,
+                              realisedCurrency,
+                            )}
+                      </strong>
+                      <small>
+                        {authoritative24hSummary
+                          ? "Commission and financing; spread is already included in trade P&L"
+                          : "Cost detail awaits the authoritative 24h trade report"}
+                      </small>
+                    </div>
+                  </div>
+                  <div className="ai-performance-panel__win-rate">
+                    <span>24h win rate</span>
+                    <strong>
+                      {recentWinRate == null ? "—" : `${(recentWinRate * 100).toFixed(0)}%`}
+                    </strong>
+                    <small>
+                      Net {signedMoney(realised24hNetPnl, realisedCurrency)} · trade-count rate
+                    </small>
+                    <div className="ai-performance-panel__stat-divider" aria-hidden="true" />
+                    <div className="ai-performance-panel__secondary-stat">
+                      <span>Total loss including costs · 24h</span>
+                      <strong className={`ai-performance-panel__all-in-loss ${Number(realised24hAllInLoss ?? 0) > 0 ? "is-negative" : Number(realised24hAllInLoss ?? 0) < 0 ? "is-positive" : ""}`}>
+                        {realised24hAllInLoss == null
+                          ? "—"
+                          : money(
+                              Number(realised24hAllInLoss) > 0
+                                ? `-${realised24hAllInLoss}`
+                                : Number(realised24hAllInLoss) < 0
+                                  ? realised24hAllInLoss.replace(/^-/, "")
+                                  : realised24hAllInLoss,
+                              realisedCurrency,
+                            )}
+                      </strong>
+                      <small>Gross trading losses plus commission and financing; no double-counting</small>
+                    </div>
+                  </div>
+                  <div className="ai-performance-panel__money-stat">
+                    <span>Total profit · 24h</span>
+                    <strong className={Number(realised24hGrossProfit ?? 0) > 0 ? "is-positive" : ""}>
+                      {signedMoney(realised24hGrossProfit, realisedCurrency)}
+                    </strong>
+                    <small>{realised24hWins} profitable trade{realised24hWins === 1 ? "" : "s"}</small>
+                    <div className="ai-performance-panel__stat-divider" aria-hidden="true" />
+                    <div className="ai-performance-panel__secondary-stat">
+                      <span>Actual net P&L · 24h</span>
+                      <strong className={netPnlTone === "negative" ? "is-negative" : netPnlTone === "positive" ? "is-positive" : ""}>
+                        {signedMoney(realised24hNetPnl, realisedCurrency)}
+                      </strong>
+                      <small>Gross profit less losses and recorded broker costs</small>
+                    </div>
+                  </div>
+                </div>
+                <RealisedPnlMiniChart
+                  trades={execution?.closedExecutions ?? []}
+                  currency={realisedCurrency}
+                />
+                <section className="ai-performance-quality" aria-label="Realized profit quality">
+                  <div className="ai-performance-quality__head">
+                    <div>
+                      <span>Profit quality</span>
+                      <small>Trailing 24-hour realized trades</small>
+                    </div>
+                    <b>{realised24hClosedCount} closed</b>
+                  </div>
+                  <div className="ai-performance-quality__grid">
+                    <div>
+                      <span>Profit factor</span>
+                      <strong>{profitFactorLabel}</strong>
+                    </div>
+                    <div>
+                      <span>Avg win</span>
+                      <strong className="is-positive">
+                        {signedMoney(realised24hAverageWin, realisedCurrency)}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Avg loss</span>
+                      <strong className="is-negative">{averageLossDisplay}</strong>
+                    </div>
+                    <div>
+                      <span>Expectancy / trade</span>
+                      <strong
+                        className={
+                          realised24hExpectancy == null
+                            ? ""
+                            : Number(realised24hExpectancy) < 0
+                              ? "is-negative"
+                              : Number(realised24hExpectancy) > 0
+                                ? "is-positive"
+                                : ""
+                        }
+                      >
+                        {signedMoney(realised24hExpectancy, realisedCurrency)}
+                      </strong>
+                    </div>
+                  </div>
+                </section>
+              </section>
+            </section>
+
+            <details className="ai-dashboard-details ai-account-advanced">
+              <summary>Capital breakdown</summary>
             <section className="ai-overview-grid">
               <Card className="ai-overview-card ai-overview-card--allocation-pool">
                 <span className="ai-control-card__label">AI capital pool</span>
@@ -4202,49 +4200,8 @@ export default function AiTradingPage() {
                 </dl>
               </Card>
 
-              <div
-                className="ai-overview-summary-stack"
-                aria-label="Trading snapshot"
-              >
-                <Card className="ai-overview-card ai-overview-card--compact">
-                  <span className="ai-control-card__label">Open positions</span>
-                  <strong className="ai-overview-card__value">
-                    {positionDisplay.countLabel}
-                  </strong>
-                  <span className="muted text-sm">
-                    AI-managed positions
-                  </span>
-                </Card>
-                <Card className="ai-overview-card ai-overview-card--compact">
-                  <span className="ai-control-card__label">AI session</span>
-                  <strong className="ai-overview-card__value">
-                    {!terminal?.sessionStateKnown
-                      ? "Checking"
-                      : (terminal.session?.status ?? "STOPPED")}
-                  </strong>
-                  <span className="muted text-sm">
-                    {!terminal?.sessionStateKnown
-                      ? "Session status is being verified"
-                      : terminal.session
-                        ? `Started ${formatTimestamp(terminal.session.startedAt)}`
-                        : "Start AI Trading to begin"}
-                  </span>
-                </Card>
-                <Card className="ai-overview-card ai-overview-card--compact">
-                  <span className="ai-control-card__label">Market status</span>
-                  <strong className="ai-overview-card__value">
-                    {market?.quote.bid ?? automationRuntime?.last_market_data_close ?? "—"}
-                  </strong>
-                  <span className="muted text-sm">
-                    {market
-                      ? `Updated ${formatTimestamp(market.quote.timestamp)}`
-                      : automationRuntime?.last_market_data_at
-                        ? `Updated ${formatTimestamp(automationRuntime.last_market_data_at)}`
-                        : "Waiting for a market update"}
-                  </span>
-                </Card>
-              </div>
             </section>
+            </details>
 
             {showDeveloperDiagnostics && selectedBroker?.brokerId === "paper-broker" && (
               <section
@@ -5799,6 +5756,8 @@ export default function AiTradingPage() {
                     />
                   </div>
 
+                  <details className="ai-dashboard-details ai-market-advanced">
+                    <summary>Market analysis</summary>
                   <aside className={`ai-market-readiness ai-market-readiness--${tradeReadiness.band.toLowerCase()}`}>
                     <span className="ai-cockpit__label">Current AI view</span>
                     <strong>{tradeReadiness.headline}</strong>
@@ -5847,6 +5806,7 @@ export default function AiTradingPage() {
                       </div>
                     ) : null}
                   </aside>
+                  </details>
                 </div>
 
                 {showDeveloperDiagnostics ? (
@@ -5999,6 +5959,7 @@ export default function AiTradingPage() {
                   <Badge variant={aiOpenPositions.length && !positionDisplay.lastKnown ? "success" : "info"}>
                     {positionDisplay.countLabel}
                   </Badge>
+                  <div className="ai-position-close-slot">
                   {aiOpenPositions.length > 0 && (
                     <Button
                       type="button"
@@ -6011,8 +5972,10 @@ export default function AiTradingPage() {
                       {closingAllPositions ? "Closing all…" : "Close all"}
                     </Button>
                   )}
+                  </div>
                 </div>
               </div>
+              <div className="ai-positions-viewport" tabIndex={0} aria-label="Open position list">
               {aiOpenPositions.length === 0 ? (
                 <Card className="ai-empty-card">
                   <strong>{positionDisplay.emptyConfirmed ? "No positions open right now" : "Current positions not verified"}</strong>
@@ -6096,6 +6059,7 @@ export default function AiTradingPage() {
                   ))}
                 </div>
               )}
+              </div>
             </section>
 
             <section
@@ -6126,6 +6090,7 @@ export default function AiTradingPage() {
                     </Link>
                   </div>
                 </div>
+                <div className="ai-history-viewport">
                 {recentClosedTrades.length === 0 ? (
                   <Card className="ai-empty-card ai-empty-card--compact">
                     <strong>
@@ -6143,6 +6108,7 @@ export default function AiTradingPage() {
                     ))}
                   </div>
                 )}
+                </div>
               </section>
 
               <section
@@ -6160,6 +6126,7 @@ export default function AiTradingPage() {
                     View all
                   </Link>
                 </div>
+                <div className="ai-history-viewport">
                 {!execution || execution.recentExecutions.length === 0 ? (
                   <Card className="ai-empty-card ai-empty-card--compact">
                     <strong>No execution activity yet</strong>
@@ -6175,9 +6142,59 @@ export default function AiTradingPage() {
                     ))}
                   </div>
                 )}
+                </div>
               </section>
             </section>
 
+            <details className="ai-dashboard-details ai-engine-advanced">
+              <summary>Advanced model information</summary>
+            <section className="ai-active-model-strip" aria-label="Active AI decision engine">
+              <div className="ai-active-model-strip__identity">
+                <span>Active decision engine</span>
+                <strong>{activeModelUi.label}</strong>
+                <small>{activeModelUi.engineCode}</small>
+              </div>
+              <div className="ai-active-model-strip__signals" role="region" aria-label="Live model signal details" tabIndex={0}>
+                <span>{activeModelUi.authorityLabel}</span>
+                <span>{activeModelUi.planBLabel}</span>
+                <span>{activeModelUi.trainedExpertLabel}</span>
+                <span>{activeModelUi.m1TimingLabel}</span>
+              </div>
+              <Badge variant={activeModelUi.executable ? "success" : "info"}>
+                {activeModelUi.executable ? "QUORUM READY" : "SCANNING"}
+              </Badge>
+            </section>
+
+              <div
+                className="ai-overview-summary-stack"
+                aria-label="Trading snapshot"
+              >
+                <Card className="ai-overview-card ai-overview-card--compact">
+                  <span className="ai-control-card__label">Open positions</span>
+                  <strong className="ai-overview-card__value">
+                    {positionDisplay.countLabel}
+                  </strong>
+                  <span className="muted text-sm">
+                    AI-managed positions
+                  </span>
+                </Card>
+
+                <Card className="ai-overview-card ai-overview-card--compact">
+                  <span className="ai-control-card__label">Market status</span>
+                  <strong className="ai-overview-card__value">
+                    {market?.quote.bid ?? automationRuntime?.last_market_data_close ?? "—"}
+                  </strong>
+                  <span className="muted text-sm">
+                    {market
+                      ? `Updated ${formatTimestamp(market.quote.timestamp)}`
+                      : automationRuntime?.last_market_data_at
+                        ? `Updated ${formatTimestamp(automationRuntime.last_market_data_at)}`
+                        : "Waiting for a market update"}
+                  </span>
+                </Card>
+              </div>
+              <Link href="/ai/counter" className="ai-text-link">MAIN vs COUNTER · Research</Link>
+            </details>
             <section
               className="ai-simple-note"
               aria-label="Automatic risk protection"
@@ -6255,15 +6272,6 @@ export default function AiTradingPage() {
           }
           .ai-runtime-panel[data-ai-state="error"] {
             border-color: rgba(239, 68, 68, 0.36);
-          }
-          @media (hover: hover) {
-            .ai-control-card:hover,
-            .ai-overview-card:hover,
-            .ai-history-card:hover,
-            .ai-runtime-grid > div:hover {
-              transform: translateY(-2px);
-              box-shadow: 0 14px 32px rgba(2, 6, 23, 0.18);
-            }
           }
           @keyframes irexSweep {
             from {

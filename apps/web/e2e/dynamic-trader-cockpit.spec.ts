@@ -487,6 +487,8 @@ test.describe("AI Trader novice workflow", () => {
     await expect(
       page.getByText("2,500.00 USD", { exact: true }).first(),
     ).toBeVisible();
+    await expect(page.locator(".ai-account-advanced")).not.toHaveAttribute("open", "");
+    await page.locator(".ai-account-advanced > summary").click();
     const pool = page.getByLabel("AI capital pool breakdown");
     await expect(pool.getByText("Available", { exact: true })).toBeVisible();
     await expect(pool.getByText("2,250.00 USD", { exact: true })).toBeVisible();
@@ -500,7 +502,7 @@ test.describe("AI Trader novice workflow", () => {
     await expect(pool.getByText("50.00 USD", { exact: true })).toBeVisible();
     await expect(pool.getByText("In-flight decisions", { exact: true })).toHaveCount(0);
     await expect(
-      page.getByText(/Shared across multiple AI trades/i),
+      page.locator(".ai-control-card--broker").getByText(/Shared across multiple AI trades/i),
     ).toBeVisible();
     await expect(
       page.getByRole("combobox", { name: "Broker account" }),
@@ -512,6 +514,8 @@ test.describe("AI Trader novice workflow", () => {
     await expect(
       page.getByRole("heading", { level: 2, name: "Market" }),
     ).toBeVisible();
+    await expect(page.locator(".ai-engine-advanced .ai-active-model-strip")).not.toBeVisible();
+    await page.locator(".ai-engine-advanced > summary").click();
     const engine = page.getByRole("region", { name: "Active AI decision engine" });
     await expect(engine.getByText("SCANNING", { exact: true })).toBeVisible();
     await expect(page.getByText("60.00% gate", { exact: true })).toHaveCount(0);
@@ -544,6 +548,7 @@ test.describe("AI Trader novice workflow", () => {
       positionsTable.getByRole("columnheader", { name: "Unrealized P&L" }),
     ).toBeVisible();
 
+    await expect(page.locator(".ai-section--activity")).toBeVisible();
     await expect(
       page.getByRole("heading", { level: 2, name: "Recent AI Activity" }),
     ).toBeVisible();
@@ -610,6 +615,52 @@ test.describe("AI Trader novice workflow", () => {
     assertNoExternalRequests(page);
   });
 
+  test("keeps default dashboard stable across changing messages and trade-list sizes", async ({ page }) => {
+    await gotoAiTrader(page, { active: true });
+    const main = page.getByTestId("ai-trader-workspace");
+    await expect(main.getByRole("meter")).toBeVisible();
+    for (const selector of [".ai-performance-panel", ".ai-performance-quality", ".ai-section--positions", ".ai-section--closed-trades", ".ai-section--activity"]) {
+      await expect(main.locator(selector)).toBeVisible();
+    }
+    await expect(main.locator(".ai-history-viewport")).toHaveCount(2);
+    for (const selector of [".ai-readiness__advanced", ".ai-control-advanced", ".ai-account-advanced", ".ai-market-advanced", ".ai-engine-advanced"]) {
+      await expect(main.locator(selector)).toHaveCount(1);
+      await expect(main.locator(selector)).not.toHaveAttribute("open", "");
+    }
+    const result = await main.evaluate((root) => {
+      const changed = [".ai-readiness__simple-status", ".ai-live-notices", ".ai-positions-viewport", ".ai-section--closed-trades .ai-history-viewport", ".ai-section--activity .ai-history-viewport"].map(selector => root.querySelector<HTMLElement>(selector)!);
+      const anchors = [".ai-control-deck", ".ai-production-overview", ".ai-section--positions", ".ai-section--closed-trades", ".ai-engine-advanced"].map(selector => root.querySelector<HTMLElement>(selector)!);
+      const read = () => anchors.map(el => el.getBoundingClientRect().top);
+      const saved = changed.map(el => el.innerHTML);
+      changed.forEach(el => { el.textContent = "Short"; });
+      const before = read();
+      changed.forEach(el => { el.textContent = "Long changing live content ".repeat(300); });
+      const after = read();
+      changed.forEach((el, i) => { el.innerHTML = saved[i]; });
+      return { before, after };
+    });
+    expect(result.after).toEqual(result.before);
+    await assertNoHorizontalOverflow(page);
+  });
+
+  test("shows a moving green scan tongue independently of the calibrated score", async ({ page }) => {
+    await gotoAiTrader(page, { active: true });
+    const meter = page.getByRole("meter", { name: "Current model entry score, not trade formation progress" });
+    const sweep = meter.getByTestId("readiness-scan-sweep");
+    await expect(sweep).toBeVisible();
+    const first = await sweep.getAttribute("style");
+    const score = await meter.getAttribute("aria-valuenow");
+    await expect.poll(() => sweep.getAttribute("style"), { timeout: 5000 }).not.toBe(first);
+    await expect(meter).toHaveAttribute("aria-valuenow", score!);
+    await expect(meter.locator("[data-gauge-tick]")).toHaveCount(6);
+  });
+
+  test("does not animate the readiness scan tongue while AI trading is stopped", async ({ page }) => {
+    await gotoAiTrader(page, { active: false });
+    await expect(page.getByRole("meter", { name: "Current model entry score, not trade formation progress" })).toBeVisible();
+    await expect(page.getByTestId("readiness-scan-sweep")).toHaveCount(0);
+  });
+
   test("keeps numbered readiness gauge and live text layout stable", async ({ page }) => {
     for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
@@ -620,6 +671,8 @@ test.describe("AI Trader novice workflow", () => {
       for (const tick of [0, 20, 40, 60, 80, 100]) {
         await expect(meter.locator(`[data-gauge-tick="${tick}"] text`)).toHaveText(String(tick));
       }
+      await expect(page.locator(".ai-readiness__advanced .ai-readiness__copy")).not.toBeVisible();
+      await page.locator(".ai-readiness__advanced > summary").click();
       const sizes = await page.evaluate(() => {
         const panel = document.querySelector<HTMLElement>(".ai-readiness")!;
         const copy = panel.querySelector<HTMLElement>(".ai-readiness__copy")!;
@@ -746,8 +799,7 @@ test.describe("AI Trader novice workflow", () => {
     ).toHaveCount(0);
     await expect(
       page
-        .locator(".ai-overview-card")
-        .filter({ hasText: "AI session" })
+        .getByLabel("Trading session")
         .getByText("ACTIVE", {
           exact: true,
         }),
@@ -772,8 +824,7 @@ test.describe("AI Trader novice workflow", () => {
     ).toHaveCount(0);
     await expect(
       page
-        .locator(".ai-overview-card")
-        .filter({ hasText: "AI session" })
+        .getByLabel("Trading session")
         .getByText("ACTIVE", {
           exact: true,
         }),
@@ -857,7 +908,7 @@ test.describe("AI Trader novice workflow", () => {
     await expect(startButton).toBeDisabled();
     await expect(
       page
-        .getByLabel("Trading snapshot")
+        .getByLabel("Trading session")
         .getByText("Checking", { exact: true }),
     ).toBeVisible();
     await expect(
@@ -1016,6 +1067,7 @@ test.describe("AI Trader novice workflow", () => {
       },
     });
 
+    await page.locator(".ai-account-advanced > summary").click();
     await expect(
       page.getByLabel("AI capital pool breakdown").getByText("2,250.00 USD", { exact: true }),
     ).toBeVisible();
