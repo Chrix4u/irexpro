@@ -79,6 +79,7 @@ import {
 } from "@/lib/trader-execution";
 import {
   loadTraderTerminalStatus,
+  loadVerifiedTradingSession,
   loadLatestEndedTradingSession,
   type TraderTerminalStatus,
   type TerminalBrokerView,
@@ -1965,6 +1966,7 @@ export default function AiTradingPage() {
   const seenPositionIds = useRef<Set<string>>(new Set());
   const seenExecutionStates = useRef<Map<string, string>>(new Map());
   const tradingRefreshInFlight = useRef(false);
+  const stopTargetRef = useRef<string | null>(null);
   // Slow research/cockpit telemetry cannot delay broker balances, closed
   // trades or Start/Stop controls. Prevent overlapping 4s HTTP batches.
   const researchTelemetryInFlight = useRef(false);
@@ -2942,6 +2944,7 @@ export default function AiTradingPage() {
       return;
     }
     if (!controlStateReady && verifiedSessionExists) {
+      stopTargetRef.current = terminal?.session?.id ?? null;
       setPendingAutomationAction("STOP");
       return;
     }
@@ -2950,6 +2953,7 @@ export default function AiTradingPage() {
       return;
     }
     if (automationSuspended) {
+      stopTargetRef.current = terminal?.session?.id ?? null;
       setPendingAutomationAction("STOP");
       return;
     }
@@ -2964,6 +2968,7 @@ export default function AiTradingPage() {
       notify.warning("Allocate capital before starting AI Trading.");
       return;
     }
+    stopTargetRef.current = automationOn ? terminal?.session?.id ?? null : null;
     setPendingAutomationAction(automationOn ? "STOP" : "START");
   }
 
@@ -3031,10 +3036,10 @@ export default function AiTradingPage() {
           return;
         }
 
-        const confirmedSessionId = terminal.session.id;
-        const fresh = await loadTraderTerminalStatus();
-        if (!fresh.sessionStateKnown || fresh.session?.id !== confirmedSessionId) {
-          setTerminal(fresh);
+        const confirmedSessionId = stopTargetRef.current;
+        const fresh = await loadVerifiedTradingSession();
+        if (!confirmedSessionId || !fresh.known || fresh.session?.id !== confirmedSessionId || terminal.session.id !== confirmedSessionId) {
+          setTerminal((previous) => previous ? { ...previous, sessionStateKnown: false } : previous);
           throw new Error("Session state changed or could not be verified. Review the current session before trying Stop again.");
         }
         const result = await api.stopTradingSession(confirmedSessionId);
