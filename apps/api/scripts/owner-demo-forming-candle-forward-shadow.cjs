@@ -10,8 +10,23 @@ const {latestTail,pruneSnapshots}=require('./collect-owner-demo-forming-candle-s
 const ARTIFACT='irexpro-owner-demo-prospective-candle-shadow-v1';
 const ROOT='/home/lightworld/webapps/irexpro-research/forming-candle-predictions';
 const SOURCE='/home/lightworld/webapps/irexpro-research/forming-candle-snapshots';
-const ENGINE='/home/lightworld/webapps/irexpro-staging/services/ai-engine';
-const PYTHON=ENGINE+'/.venv/bin/python';
+// Preserve the private model paths and existing source-checkout launch.
+// The verified installed layout also carries the exact research scorer code.
+function resolveResearchRuntime(scriptDir=__dirname){
+  const release=path.resolve(scriptDir,'../..');
+  const marker=path.join(release,'SOURCE_SHA');
+  if(path.resolve(release,'api/scripts')===scriptDir && fs.existsSync(marker)){
+    if(!/^[a-f0-9]{40}$/.test(fs.readFileSync(marker,'utf8').trim()))
+      throw Error('INVALID_RESEARCH_RUNTIME_REVISION');
+    const engine=path.join(release,'ai'),deps=path.join(engine,'deps');
+    if(!fs.statSync(deps).isDirectory()||
+       !fs.statSync(path.join(engine,'scripts/research_forming_candle_forward_score.py')).isFile())
+      throw Error('MISSING_RESEARCH_RUNTIME');
+    return {engine,python:'/usr/bin/python3.11',prefix:['-S'],deps};
+  }
+  const engine=path.resolve(scriptDir,'../../../services/ai-engine');
+  return {engine,python:path.join(engine,'.venv','bin','python'),prefix:[],deps:null};
+}
 const MODEL_ROOT='/home/lightworld/webapps/irexpro-research/forming-candle-models/v1';
 const REPORT=MODEL_ROOT+'/frozen-model-manifest.json';
 const FOCUS=['EURUSD','AUDUSD','USDJPY','USDCAD'];
@@ -122,11 +137,16 @@ async function readPriorBars(db,connection,snaps){
   }catch(e){await db.query('ROLLBACK').catch(()=>{});throw e;}
 }
 function createWarmScorer(){
-  const child=spawn(PYTHON,[
-    '-m','scripts.research_forming_candle_forward_score',
+  const runtime=resolveResearchRuntime();
+  const childEnv={...process.env,OPENBLAS_NUM_THREADS:'1',OMP_NUM_THREADS:'1'};
+  if(runtime.deps){
+    delete childEnv.PYTHONHOME;
+    Object.assign(childEnv,{PYTHONPATH:runtime.deps,PYTHONNOUSERSITE:'1',PYTHONDONTWRITEBYTECODE:'1'});
+  }
+  const child=spawn(runtime.python,[
+    ...runtime.prefix,'-m','scripts.research_forming_candle_forward_score',
     '--serve','--models',MODEL_ROOT,'--training-report',REPORT,
-  ],{cwd:ENGINE,stdio:['pipe','pipe','pipe'],
-     env:{...process.env,OPENBLAS_NUM_THREADS:'1',OMP_NUM_THREADS:'1'}});
+  ],{cwd:runtime.engine,stdio:['pipe','pipe','pipe'],env:childEnv});
   let ready=false,buf='',serial=0;
   const pending=new Map();
   child.stdout.on('data',chunk=>{
@@ -228,6 +248,6 @@ async function main(){
   const stop=()=>{clearInterval(timer);scorer.stop();db.end().catch(()=>{});process.exit(0)};
   process.on('SIGINT',stop);process.on('SIGTERM',stop);
 }
-module.exports={ARTIFACT,ROOT,scoreSlot,stageTimeframes,predictionKey,
+module.exports={ARTIFACT,ROOT,resolveResearchRuntime,scoreSlot,stageTimeframes,predictionKey,
   loadStageSnapshots,restoreSeen,appendPredictions,readPriorBars,runStage};
 if(require.main===module)main().catch(e=>{console.error('PROSPECTIVE_FORMING_FATAL',String(e.message).slice(0,240));process.exitCode=1});
