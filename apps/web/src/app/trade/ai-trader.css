@@ -3354,3 +3354,29 @@
   .ai-chart-load-status { min-block-size: 2.5rem; }
 }
 @media (prefers-reduced-motion: reduce) { .ai-market-chart svg { transition: none; } }
+
+/* Reserve the header's layout independently of loading-message length.
+   At tablet widths, wrapping a flex item used to add an entire button row. */
+.ai-cockpit__chart-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: .75rem;
+}
+.ai-cockpit__chart-head > div:first-child { min-inline-size: 0; }
+.ai-chart-load-status {
+  block-size: 2.5rem;
+  min-block-size: 2.5rem;
+  line-height: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.ai-market-chart__status > span:first-child {
+  box-sizing: border-box;
+  min-inline-size: 8rem;
+  text-align: center;
+}
+@media (max-width: 1100px) {
+  .ai-cockpit__chart-head { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+  .ai-cockpit__timeframes { width: 100%; }
+  .ai-cockpit__timeframes button { flex: 1; }
+}
