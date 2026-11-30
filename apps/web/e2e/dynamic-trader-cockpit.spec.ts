@@ -799,8 +799,7 @@ test.describe("AI Trader novice workflow", () => {
     ).toHaveCount(0);
     await expect(
       page
-        .locator(".ai-overview-card")
-        .filter({ hasText: "AI session" })
+        .getByLabel("Trading session")
         .getByText("ACTIVE", {
           exact: true,
         }),
@@ -825,8 +824,7 @@ test.describe("AI Trader novice workflow", () => {
     ).toHaveCount(0);
     await expect(
       page
-        .locator(".ai-overview-card")
-        .filter({ hasText: "AI session" })
+        .getByLabel("Trading session")
         .getByText("ACTIVE", {
           exact: true,
         }),
@@ -910,7 +908,7 @@ test.describe("AI Trader novice workflow", () => {
     await expect(startButton).toBeDisabled();
     await expect(
       page
-        .getByLabel("Trading snapshot")
+        .getByLabel("Trading session")
         .getByText("Checking", { exact: true }),
     ).toBeVisible();
     await expect(
