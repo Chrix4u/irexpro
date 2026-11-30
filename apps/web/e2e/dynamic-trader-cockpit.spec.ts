@@ -448,9 +448,14 @@ test.describe("focused four-pair trader charts", () => {
   test("keeps the existing chart mounted and labelled while another instrument loads", async ({ page }) => {
     let release!: () => void;
     const delayed = new Promise<void>(resolve => { release = resolve; });
-    await gotoAiTrader(page, { onMarketRead: async (instrument, _timeframe, limit) => {
-      if (instrument === "AUDUSD" && limit !== "1") await delayed;
-    } });
+    // Exercise the real broker chart path. The default paper fixture has no
+    // scanner status and intentionally pauses market-history requests.
+    await gotoAiTrader(page, {
+      brokerPayload: [{ ...mockBrokerConnections[0], brokerId: "pepperstone-ctrader", brokerName: "Pepperstone", displayName: "Demo broker account" }],
+      onMarketRead: async (instrument, _timeframe, limit) => {
+        if (instrument === "AUDUSD" && limit !== "1") await delayed;
+      },
+    });
     const chart = page.locator(".ai-market-chart");
     await expect(chart).toHaveAttribute("data-series-key", "EURUSD-M1");
     await chart.getByRole("button", { name: "Line", exact: true }).click();
