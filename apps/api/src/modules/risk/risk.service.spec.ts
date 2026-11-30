@@ -1215,7 +1215,7 @@ describe('RiskService', () => {
                 executableEntry: freshPrice,
                 stopLoss: '1.10000',
                 takeProfit: '1.10130',
-                minimumStopLossPips: '5',
+                minimumStopLossPips: '5.00',
                 accountType: 'LIVE',
                 stage: 'STOP_DISTANCE',
               },
