@@ -782,8 +782,12 @@ module.exports.resolveRepoRoot = resolveRepoRoot;
 module.exports.isInsideRepo = isInsideRepo;
 module.exports.assertSafeExportDir = assertSafeExportDir;
 module.exports.assertDisjointDirs = assertDisjointDirs;
+module.exports.assertTrustedParent = assertTrustedParent;
 module.exports.createExclusiveDir = createExclusiveDir;
 module.exports.writeNewRestricted = writeNewRestricted;
+module.exports.writeAtomicRestricted = writeAtomicRestricted;
+module.exports.sanitizeError = sanitizeError;
+module.exports.removePartialDir = removePartialDir;
 module.exports.COLUMNS = [
   'tradeRef', 'instrument', 'direction', 'openedAt', 'closedAt',
   'accountCurrency', 'entryPrice', 'exitPrice', 'lotSize',
@@ -975,6 +979,32 @@ function isInsideRepo(absPath, repoRootReal) {
     || absPath.startsWith(repoRootReal + path.sep);
 }
 
+// Private trusted parent (re-review): the directory in which the export
+// leaf is created must already exist, be a directory owned by the current
+// user and not writable by group/others (a shared /tmp-style directory
+// is untrusted for private evidence). Returns the realpath of the parent.
+function assertTrustedParent(kind, abs) {
+  const parent = path.dirname(abs);
+  let st;
+  try {
+    st = fs.statSync(parent);
+  } catch {
+    fail(`${kind}_PARENT_MISSING`, `${parent} (create the private parent `
+      + 'directory first, mode 0700, owned by the operator)');
+    return null;
+  }
+  if (!st.isDirectory()) fail(`${kind}_PARENT_NOT_DIR`, parent);
+  if (process.getuid && st.uid !== process.getuid()) {
+    fail(`${kind}_PARENT_NOT_OWNED`, parent);
+  }
+  if ((st.mode & 0o022) !== 0) {
+    fail(`${kind}_PARENT_NOT_PRIVATE`, `${parent} is writable by group/others `
+      + `(mode ${(st.mode & 0o777).toString(8)}) — private evidence must be `
+      + 'exported under a 0700 operator-owned parent');
+  }
+  return fs.realpathSync(parent);
+}
+
 function assertSafeExportDir(kind, dirRaw, repoRootReal) {
   const abs = path.resolve(dirRaw);
   if (isInsideRepo(abs, repoRootReal)) {
@@ -996,6 +1026,8 @@ function assertSafeExportDir(kind, dirRaw, repoRootReal) {
   if (isInsideRepo(realAbs, repoRootReal)) {
     fail(`${kind}_DIR_SYMLINK_ESCAPE`, `${abs} -> ${realAbs}`);
   }
+  // The leaf's parent must be a private, operator-owned directory.
+  assertTrustedParent(kind, abs);
   return { abs, realAbs };
 }
 
@@ -1006,13 +1038,18 @@ function assertDisjointDirs(outAbs, keyAbs) {
   }
 }
 
-// Exclusive creation: the leaf directory must NOT already exist; every
-// artifact file is opened with 'wx' so a same-day re-export aborts
-// instead of silently overwriting frozen evidence.
+// Exclusive creation (re-review): missing ancestors are created with mode
+// 0700 at creation (never the umask default), the leaf directory is created
+// exclusively with mode 0700 and chmod'ed explicitly; the realpath is
+// returned and must be re-checked by the caller against the repo and the
+// other directory.
 function createExclusiveDir(kind, abs) {
   try {
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.mkdirSync(abs);
+    const parent = path.dirname(abs);
+    if (!fs.existsSync(parent)) {
+      fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+    }
+    fs.mkdirSync(abs, { mode: 0o700 });
   } catch (err) {
     if (err && (err.code === 'EEXIST' || err.code === 'EISDIR')) {
       fail(`${kind}_DIR_EXISTS`, `${abs} (same-day/previous export not `
@@ -1022,6 +1059,10 @@ function createExclusiveDir(kind, abs) {
   }
   fs.chmodSync(abs, 0o700);
   const real = fs.realpathSync(abs);
+  if (real !== path.join(fs.realpathSync(path.dirname(abs)),
+    path.basename(abs))) {
+    fail(`${kind}_DIR_UNEXPECTED_REALPATH`, real);
+  }
   return real;
 }
 
@@ -1030,6 +1071,58 @@ function writeNewRestricted(filePath, data) {
   fs.writeFileSync(filePath, data, { encoding: 'utf8', mode: 0o600,
     flag: 'wx' });
   fs.chmodSync(filePath, 0o600);
+}
+
+// Atomic completion marker (re-review): written to a temp file in the same
+// directory, then renamed — the marker only ever appears complete. Its
+// presence is the ONLY signal that the export finished; a consumer that
+// finds CSV files without it must refuse them.
+function writeAtomicRestricted(filePath, data) {
+  // rename() REPLACES an existing target on POSIX — refuse explicitly so
+  // frozen evidence is never overwritten.
+  if (fs.existsSync(filePath)) {
+    fail('SAME_DAY_OVERWRITE', `${filePath} already exists — frozen `
+      + 'evidence is never overwritten; use a fresh --out-dir');
+  }
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    writeNewRestricted(tmp, data);
+    fs.renameSync(tmp, filePath);          // atomic on POSIX, same filesystem
+  } catch (err) {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch { /* ignore */ }
+    if (err && err.code === 'EEXIST') {
+      fail('SAME_DAY_OVERWRITE', `${filePath} already exists — frozen `
+        + 'evidence is never overwritten; use a fresh --out-dir');
+    }
+    throw err;
+  }
+}
+
+// Logs never carry DB error details (hosts, statements, constraint text):
+// only an upper-case error code class or UNKNOWN survives.
+function sanitizeError(err) {
+  const code = err && err.code;
+  return typeof code === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(code)
+    ? code : 'UNKNOWN';
+}
+
+// Remove a partially written export directory (only regular files the
+// exporter could have created) after a late failure, so no half-published
+// artifact without its completion marker is left behind.
+function removePartialDir(dirReal) {
+  let names = [];
+  try {
+    names = fs.readdirSync(dirReal);
+  } catch {
+    return;
+  }
+  for (const n of names) {
+    const p = path.join(dirReal, n);
+    try {
+      if (fs.lstatSync(p).isFile()) fs.unlinkSync(p);
+    } catch { /* best effort */ }
+  }
+  try { fs.rmdirSync(dirReal); } catch { /* best effort */ }
 }
 
 async function main() {
@@ -1200,23 +1293,12 @@ async function main() {
       const csvSha256 = crypto.createHash('sha256').update(csv, 'utf8')
         .digest('hex');
 
-      // Exclusive creation of fresh out/keyring directories (the leaf
-      // must not exist — review finding 4); 'wx' file opens make a
-      // same-day re-export abort instead of overwriting frozen evidence.
-      let outDirReal;
-      try {
-        outDirReal = createExclusiveDir('OUT', outSafe.abs);
-      } catch (err) {
-        fail('OUT_DIR_CREATE_FAILED', err.message);
-      }
-      if (isInsideRepo(outDirReal, repoRootReal)) {
-        fail('OUT_DIR_SYMLINK_ESCAPE', outDirReal);
-      }
+      // ── publish (re-review): KEYRING FIRST, then CSV/manifest/sidecar, and
+      // the atomic completion marker LAST. No CSV exists before the keyring
+      // that can re-identify it; a consumer refuses CSVs without the marker.
       const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
       const base = `v1_demo_trade_history_${stamp}`;
-      const csvPath = path.join(outDirReal, `${base}.csv`);
-      const manifestPath = path.join(outDirReal, `${base}.manifest.json`);
-      const sidecarPath = path.join(outDirReal, `${base}.sha256`);
+      const generatedAt = new Date().toISOString();
       const writeArtifact = (p, data) => {
         try {
           writeNewRestricted(p, data);
@@ -1228,141 +1310,194 @@ async function main() {
           throw err;
         }
       };
-      writeArtifact(csvPath, csv);
-
-      const manifest = {
-        artifact: 'v1-demo-trade-history-export',
-        schemaVersion: SCHEMA_VERSION,
-        purpose: 'SIG-TM2 research replay of the V1 Champion ACTUAL DEMO '
-          + 'entries (Amendment #2: actual Pepperstone cTrader DEMO '
-          + 'outcomes, not paper-broker continuation signals)',
-        engine: ACTIVE_ENGINE,
-        scope: {
-          ownerFingerprint: scopeFingerprint,
-          brokerConnectionFingerprint: scopeFingerprint,
-          brokerId: scope.brokerId,
-          accountType: scope.accountType,
-          connectionStatus: scope.connectionStatus ?? null,
-          authorizationStatus: scope.authorizationStatus ?? null,
-          snapshotAt: iso(snapshotAt),
-        },
-        selection: "status='CLOSED' AND realised_pnl/fill_price/exit_price/"
-          + "closed_at NOT NULL AND ti.status='EXECUTED' AND "
-          + "(signal_source='EXTERNAL_PROVIDER' AND "
-          + `external_provider_code='${ACTIVE_ENGINE}' OR `
-          + "multimodel_execution_authority_path='PRIMARY_PLAN_B')",
-        rows: stats.rows,
-        firstOpenedAt: iso(raw[0].openedAt),
-        lastOpenedAt: iso(raw[raw.length - 1].openedAt),
-        byInstrument,
-        byDirection,
-        columns: COLUMNS,
-        accountCurrency: ACCOUNT_CURRENCY,
-        pnlConvention: {
-          applied: convention,
-          provenance: conventionProvenance,
-          declared: PNL_CONVENTIONS[DECLARED_PNL_CONVENTION].label,
-          verifiedPerRow: 'realisedPnlSemantics column — each row is '
-            + 'reconciled against the price-implied gross under the ONE '
-            + 'applied convention; realizedPnlGross carries the verified '
-            + 'gross (blank when unverified). No convention is inferred by '
-            + 'nearest fit; a positive commission is never treated as a '
-            + 'rebate. Rows failing the convention are CONVENTION_MISMATCH.',
-          rowsWhereAlternateConventionAlsoFits: stats.altConventionAlsoFits,
-          distribution: stats.pnlSemantics,
-        },
-        pairedCohort: {
-          policy: 'eligible iff the applied P&L convention is verified '
-            + '(grossReconciliation=MATCH), signed costs are complete '
-            + '(a net is required), an actual lot size exists (no 0.1-lot '
-            + 'fallback anywhere) and neither fill side conflicts; absent '
-            + 'ledger evidence is allowed but counted' + (requireFillEvidence
-              ? ' (--require-fill-evidence: absent evidence excludes)' : ''),
-          eligible: stats.cohort.eligible,
-          excluded: stats.cohort.excluded,
-          exclusionReasons: stats.cohort.exclusionReasons,
-          evidenceAbsentEligible: stats.cohort.evidenceAbsentEligible,
-          denominator: 'ALL export rows (validation.rows); the replay must '
-            + 'report eligibility and data-coverage exclusions against this '
-            + 'same denominator',
-        },
-        aggregatePairedCohort: {
-          ...stats.aggregate,
-          gross: Number(stats.aggregate.gross.toFixed(6)),
-          commission: Number(stats.aggregate.commission.toFixed(6)),
-          swap: Number(stats.aggregate.swap.toFixed(6)),
-          net: Number(stats.aggregate.net.toFixed(6)),
-        },
-        brokerReportReconciliation: brokerRecon,
-        fillEvidence: {
-          status: stats.evidenceStatus,
-          defects: stats.evidenceDefects,
-          rule: 'OK requires complete fill quantity == executed units '
-            + '(lot x 100,000, 0.5% + 1 unit) AND VWAP within 2 pips of '
-            + 'the recorded price',
-        },
-        mfeMae: {
-          present: stats.mfeMaePresent,
-          supported: stats.mfeMaeSupported,
-          unsupported: stats.mfeMaeUnsupported,
-          unsupportedReasons: stats.mfeMaeUnsupportedReasons,
-        },
-        validation: stats,
-        evidenceLedger: hasFillLedger,
-        decisionHistoryAvailable: hasDecisions,
-        identityDiagnostics: identityDiag,
-        pseudonymization: {
-          scheme: 'HMAC-SHA256(trade:<id>) truncated 16 hex, prefixed T-',
-          saltFingerprint,
-          saltLocation: 'operator keyring ONLY (never exported)',
-        },
-        csv: path.basename(csvPath),
-        csvSha256,
-        csvBytes: Buffer.byteLength(csv, 'utf8'),
-        generatedAt: new Date().toISOString(),
-        readOnly: true,
-        note: 'Frozen export for the research-only TM2 replay. Never feeds '
-          + 'execution, orders or production decisions. Copy the CSV, '
-          + 'manifest and .sha256 sidecar to the research sandbox; keep '
-          + 'the keyring directory on the operator host.',
-      };
-      writeArtifact(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-
-      const manifestSha256 = crypto.createHash('sha256')
-        .update(fs.readFileSync(manifestPath)).digest('hex');
-      writeArtifact(sidecarPath,
-        `${csvSha256}  ${path.basename(csvPath)}\n`
-        + `${manifestSha256}  ${path.basename(manifestPath)}\n`);
-
-      // Re-verify the written CSV against the recorded hash.
-      if (crypto.createHash('sha256')
-        .update(fs.readFileSync(csvPath)).digest('hex') !== csvSha256) {
-        fail('SHA256_REVERIFY_FAILED', csvPath);
-      }
-
-      // Keyring (operator host only — NEVER copied to research/GitHub).
       let keyDirReal;
       try {
         keyDirReal = createExclusiveDir('KEYRING', keySafe.abs);
       } catch (err) {
-        fail('KEYRING_DIR_CREATE_FAILED', err.message);
+        fail('KEYRING_DIR_CREATE_FAILED', sanitizeError(err));
       }
       if (isInsideRepo(keyDirReal, repoRootReal)) {
         fail('KEYRING_DIR_SYMLINK_ESCAPE', keyDirReal);
       }
+      assertTrustedParent('KEYRING', keyDirReal);
       writeArtifact(path.join(keyDirReal, 'pseudonym.key'), `${salt}\n`);
       writeArtifact(path.join(keyDirReal, 'pseudonym-map.json'),
         `${JSON.stringify({ scopeFingerprint, saltFingerprint,
-                            generatedAt: manifest.generatedAt, map: idMap },
+                            generatedAt, map: idMap },
                           null, 2)}\n`);
+
+      let outDirReal;
+      try {
+        outDirReal = createExclusiveDir('OUT', outSafe.abs);
+      } catch (err) {
+        fail('OUT_DIR_CREATE_FAILED', sanitizeError(err));
+      }
+      if (isInsideRepo(outDirReal, repoRootReal)) {
+        fail('OUT_DIR_SYMLINK_ESCAPE', outDirReal);
+      }
+      // Post-creation containment + disjointness on the RESOLVED paths.
+      assertTrustedParent('OUT', outDirReal);
+      assertDisjointDirs(outDirReal, keyDirReal);
+      const csvPath = path.join(outDirReal, `${base}.csv`);
+      const manifestPath = path.join(outDirReal, `${base}.manifest.json`);
+      const sidecarPath = path.join(outDirReal, `${base}.sha256`);
+      const completePath = path.join(outDirReal, `${base}.complete.json`);
+
+      try {
+        writeArtifact(csvPath, csv);
+
+        const manifest = {
+          artifact: 'v1-demo-trade-history-export',
+          schemaVersion: SCHEMA_VERSION,
+          purpose: 'SIG-TM2 research replay of the V1 Champion ACTUAL DEMO '
+            + 'entries (Amendment #2: actual Pepperstone cTrader DEMO '
+            + 'outcomes, not paper-broker continuation signals)',
+          engine: ACTIVE_ENGINE,
+          scope: {
+            ownerFingerprint: scopeFingerprint,
+            brokerConnectionFingerprint: scopeFingerprint,
+            brokerId: scope.brokerId,
+            accountType: scope.accountType,
+            connectionStatus: scope.connectionStatus ?? null,
+            authorizationStatus: scope.authorizationStatus ?? null,
+            snapshotAt: iso(snapshotAt),
+          },
+          selection: "status='CLOSED' AND realised_pnl/fill_price/exit_price/"
+            + "closed_at NOT NULL AND ti.status='EXECUTED' AND "
+            + "(signal_source='EXTERNAL_PROVIDER' AND "
+            + `external_provider_code='${ACTIVE_ENGINE}' OR `
+            + "multimodel_execution_authority_path='PRIMARY_PLAN_B')",
+          rows: stats.rows,
+          firstOpenedAt: iso(raw[0].openedAt),
+          lastOpenedAt: iso(raw[raw.length - 1].openedAt),
+          byInstrument,
+          byDirection,
+          columns: COLUMNS,
+          accountCurrency: ACCOUNT_CURRENCY,
+          pnlConvention: {
+            applied: convention,
+            provenance: conventionProvenance,
+            declared: PNL_CONVENTIONS[DECLARED_PNL_CONVENTION].label,
+            verifiedPerRow: 'realisedPnlSemantics column — each row is '
+              + 'reconciled against the price-implied gross under the ONE '
+              + 'applied convention; realizedPnlGross carries the verified '
+              + 'gross (blank when unverified). No convention is inferred by '
+              + 'nearest fit; a positive commission is never treated as a '
+              + 'rebate. Rows failing the convention are CONVENTION_MISMATCH.',
+            rowsWhereAlternateConventionAlsoFits: stats.altConventionAlsoFits,
+            distribution: stats.pnlSemantics,
+          },
+          pairedCohort: {
+            policy: 'eligible iff the applied P&L convention is verified '
+              + '(grossReconciliation=MATCH), signed costs are complete '
+              + '(a net is required), an actual lot size exists (no 0.1-lot '
+              + 'fallback anywhere) and neither fill side conflicts; absent '
+              + 'ledger evidence is allowed but counted' + (requireFillEvidence
+                ? ' (--require-fill-evidence: absent evidence excludes)' : ''),
+            eligible: stats.cohort.eligible,
+            excluded: stats.cohort.excluded,
+            exclusionReasons: stats.cohort.exclusionReasons,
+            evidenceAbsentEligible: stats.cohort.evidenceAbsentEligible,
+            denominator: 'ALL export rows (validation.rows); the replay must '
+              + 'report eligibility and data-coverage exclusions against this '
+              + 'same denominator',
+          },
+          aggregatePairedCohort: {
+            ...stats.aggregate,
+            gross: Number(stats.aggregate.gross.toFixed(6)),
+            commission: Number(stats.aggregate.commission.toFixed(6)),
+            swap: Number(stats.aggregate.swap.toFixed(6)),
+            net: Number(stats.aggregate.net.toFixed(6)),
+          },
+          brokerReportReconciliation: brokerRecon,
+          fillEvidence: {
+            status: stats.evidenceStatus,
+            defects: stats.evidenceDefects,
+            rule: 'OK requires complete fill quantity == executed units '
+              + '(lot x 100,000, 0.5% + 1 unit) AND VWAP within 2 pips of '
+              + 'the recorded price',
+          },
+          mfeMae: {
+            present: stats.mfeMaePresent,
+            supported: stats.mfeMaeSupported,
+            unsupported: stats.mfeMaeUnsupported,
+            unsupportedReasons: stats.mfeMaeUnsupportedReasons,
+          },
+          validation: stats,
+          evidenceLedger: hasFillLedger,
+          decisionHistoryAvailable: hasDecisions,
+          identityDiagnostics: identityDiag,
+          pseudonymization: {
+            scheme: 'HMAC-SHA256(trade:<id>) truncated 16 hex, prefixed T-',
+            saltFingerprint,
+            saltLocation: 'operator keyring ONLY (never exported)',
+            keyringEstablishedBeforePublish: true,
+          },
+          csv: path.basename(csvPath),
+          csvSha256,
+          csvBytes: Buffer.byteLength(csv, 'utf8'),
+          completionMarker: path.basename(completePath),
+          generatedAt,
+          readOnly: true,
+          note: 'Frozen export for the research-only TM2 replay. Never feeds '
+            + 'execution, orders or production decisions. Copy the CSV, '
+            + 'manifest, .sha256 sidecar AND .complete.json marker to the '
+            + 'research sandbox; keep the keyring directory on the '
+            + 'operator host. Consumers must refuse CSVs whose completion '
+            + 'marker is missing or whose hashes do not match.',
+        };
+        writeArtifact(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+
+        const manifestSha256 = crypto.createHash('sha256')
+          .update(fs.readFileSync(manifestPath)).digest('hex');
+        writeArtifact(sidecarPath,
+          `${csvSha256}  ${path.basename(csvPath)}\n`
+          + `${manifestSha256}  ${path.basename(manifestPath)}\n`);
+        const sidecarSha256 = crypto.createHash('sha256')
+          .update(fs.readFileSync(sidecarPath)).digest('hex');
+
+        // Re-verify EVERY written artifact against its recorded hash before
+        // the completion marker is allowed to exist.
+        const shaOfFile = (p) => crypto.createHash('sha256')
+          .update(fs.readFileSync(p)).digest('hex');
+        if (shaOfFile(csvPath) !== csvSha256
+            || shaOfFile(manifestPath) !== manifestSha256
+            || shaOfFile(sidecarPath) !== sidecarSha256) {
+          throw Object.assign(new Error('SHA256_REVERIFY_FAILED'),
+            { code: 'SHA256_REVERIFY_FAILED' });
+        }
+
+        // Atomic completion marker — LAST; its presence is the only proof
+        // of a complete export.
+        writeAtomicRestricted(completePath, `${JSON.stringify({
+          artifact: 'v1-demo-trade-history-export-completion',
+          complete: true,
+          schemaVersion: SCHEMA_VERSION,
+          csv: path.basename(csvPath), csvSha256,
+          manifest: path.basename(manifestPath), manifestSha256,
+          sidecar: path.basename(sidecarPath), sidecarSha256,
+          rows: stats.rows,
+          pairedCohortEligible: stats.cohort.eligible,
+          keyringSaltFingerprint: saltFingerprint,
+          generatedAt,
+        }, null, 2)}\n`);
+      } catch (err) {
+        // Never leave a half-published export without its marker.
+        removePartialDir(outDirReal);
+        if (err && err.code === 'SHA256_REVERIFY_FAILED') {
+          fail('SHA256_REVERIFY_FAILED', csvPath);
+        }
+        throw err;
+      }
 
       console.log(`exported ${stats.rows} DEMO trades -> ${csvPath}`);
       console.log(`manifest -> ${manifestPath}`);
       console.log(`sha256 sidecar -> ${sidecarPath} (csv ${csvSha256})`);
-      console.log(`keyring (KEEP ON OPERATOR HOST) -> ${keyringDir}`);
-      console.log('copy the CSV + manifest + .sha256 sidecar to '
-        + '/home/z/my-project/data/v1-demo-trade-history/ in the research '
-        + 'sandbox');
+      console.log(`completion marker (atomic, written last) -> ${completePath}`);
+      console.log(`keyring (KEEP ON OPERATOR HOST) -> ${keyDirReal}`);
+      console.log('copy the CSV + manifest + .sha256 sidecar + .complete.json '
+        + 'marker to /home/z/my-project/data/v1-demo-trade-history/ in the '
+        + 'research sandbox; NEVER copy the keyring');
     } finally {
       await client.query('ROLLBACK');
     }
@@ -1372,5 +1507,5 @@ async function main() {
 }
 
 if (require.main === module) {
-  main().catch((err) => fail('EXPORT_ERROR', err.message));
+  main().catch((err) => fail('EXPORT_ERROR', sanitizeError(err)));
 }

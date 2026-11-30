@@ -62,3 +62,10 @@ services/ai-engine/models/*.json
 
 # Local private research audit outputs
 var/shadow-audits/
+
+# V1 DEMO trade-history export artifacts (private evidence — never commit)
+export-out/
+export-keyring/
+v1_demo_trade_history_*
+pseudonym-map.json
+data/v1-demo-trade-history/

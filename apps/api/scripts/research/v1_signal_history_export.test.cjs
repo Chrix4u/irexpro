@@ -507,8 +507,13 @@ fsx.writeFileSync(path.join(tmpRoot, 'pnpm-workspace.yaml'), 'packages:\n');
 check('repo root found by pnpm-workspace.yaml marker (4 levels up)',
   mod.resolveRepoRoot(researchDir) === tmpRoot);
 
-// 11. out/keyring safety: repo containment, symlink escape, overlap
+// 11. out/keyring safety: repo containment, trusted parent, symlink
+//     escape, overlap on lexical AND resolved paths (re-review)
 const repoRootReal = mod.resolveRepoRoot(researchDir);
+// A PRIVATE trusted base outside the repo (mode 0700, owned by us): the
+// exporter refuses shared /tmp-style parents for private evidence.
+const trustedBase = fsx.mkdtempSync(path.join(
+  path.dirname(mod.resolveRepoRoot(__dirname)), 'irexpro-export-test-'));
 // trap(): run fn with process.exit patched to throw, so the exporter's
 // fail-closed aborts are observable without killing the test process.
 function trap(fn) {
@@ -520,32 +525,69 @@ function trap(fn) {
 const insideMsg = trap(() => mod.assertSafeExportDir('OUT',
   path.join(tmpRoot, 'exports'), repoRootReal));
 check('out-dir inside repo rejected', insideMsg === 'EXIT:1');
-const outsideDir = path.join(os.tmpdir(), 'irexpro-out-'
-  + String(Math.random()).slice(2));
+const outsideDir = path.join(trustedBase, 'out');
 const okOut = trap(() => mod.assertSafeExportDir('OUT', outsideDir,
   repoRootReal));
-check('out-dir outside repo accepted', okOut === null);
-// symlink escape: /tmp/link-out -> <repo>/exports must be rejected
-const linkOut = path.join(os.tmpdir(), 'irexpro-link-'
-  + String(Math.random()).slice(2));
+check('out-dir outside repo under a private trusted parent accepted',
+  okOut === null);
+// shared world-writable parent (/tmp) is NOT trusted for private evidence
+const tmpParent = trap(() => mod.assertSafeExportDir('OUT',
+  path.join(os.tmpdir(), 'irexpro-out-should-be-refused'), repoRootReal));
+check('world-writable parent (/tmp) rejected as untrusted',
+  tmpParent === 'EXIT:1');
+const missingParent = trap(() => mod.assertSafeExportDir('OUT',
+  path.join(trustedBase, 'missing', 'deeper', 'out'), repoRootReal));
+check('missing parent directory rejected (create the private parent first)',
+  missingParent === 'EXIT:1');
+// group/other-writable parent is rejected even when owned by us
+const sharedParent = path.join(trustedBase, 'shared');
+fsx.mkdirSync(sharedParent, { mode: 0o777 });
+fsx.chmodSync(sharedParent, 0o777);
+const sharedMsg = trap(() => mod.assertSafeExportDir('OUT',
+  path.join(sharedParent, 'out'), repoRootReal));
+check('group/other-writable parent rejected', sharedMsg === 'EXIT:1');
+// symlink escape: <trusted>/link-out -> <repo>/exports must be rejected
+const linkOut = path.join(trustedBase, 'link-out');
 fsx.mkdirSync(path.join(tmpRoot, 'exports'), { recursive: true });
 fsx.symlinkSync(path.join(tmpRoot, 'exports'), linkOut, 'dir');
 const escMsg = trap(() => mod.assertSafeExportDir('OUT', linkOut,
   repoRootReal));
 check('symlink escape into repo rejected', escMsg === 'EXIT:1');
-// keyring/out overlap
-const o1 = path.join(os.tmpdir(), 'a-parent-'
-  + String(Math.random()).slice(2));
+// keyring/out overlap: lexical
+const o1 = path.join(trustedBase, 'a-parent');
 const o2 = path.join(o1, 'child');
 const ovMsg = trap(() => mod.assertDisjointDirs(o1, o2));
 check('keyring/out overlap rejected', ovMsg === 'EXIT:1');
+// alias overlap: lexically disjoint, resolved overlapping (re-review)
+fsx.mkdirSync(path.join(trustedBase, 'real', 'child'), { recursive: true });
+// the sandbox umask may be 002 (dirs 0775): make the parent private so the
+// alias test exercises ONLY the resolved-overlap rule
+fsx.chmodSync(path.join(trustedBase, 'real'), 0o700);
+fsx.symlinkSync(path.join(trustedBase, 'real'),
+  path.join(trustedBase, 'alias'), 'dir');
+const lexOut = path.join(trustedBase, 'real');
+const lexKey = path.join(trustedBase, 'alias', 'child');
+check('alias paths are lexically disjoint (so the old check passed them)',
+  lexOut !== lexKey && !lexOut.startsWith(lexKey + path.sep)
+  && !lexKey.startsWith(lexOut + path.sep));
+const aliasMsg = trap(() => mod.assertDisjointDirs(
+  fsx.realpathSync(lexOut), fsx.realpathSync(lexKey)));
+check('alias paths rejected on the RESOLVED paths', aliasMsg === 'EXIT:1');
+// and assertSafeExportDir returns the resolved path for the caller to use
+let safeAlias = null;
+const safeAliasErr = trap(() => {
+  safeAlias = mod.assertSafeExportDir('KEYRING', lexKey, repoRootReal);
+});
+check('assertSafeExportDir exposes realAbs for resolved-path checks',
+  safeAliasErr === null && safeAlias
+  && safeAlias.realAbs === fsx.realpathSync(path.join(trustedBase, 'real',
+    'child')));
 const noOv = trap(() => mod.assertDisjointDirs(
-  path.join(os.tmpdir(), 'x1'), path.join(os.tmpdir(), 'x2')));
+  path.join(trustedBase, 'x1'), path.join(trustedBase, 'x2')));
 check('disjoint dirs accepted', noOv === null);
 
-// 12. exclusive creation + same-day overwrite rejection
-const exclDir = path.join(os.tmpdir(), 'irexpro-excl-'
-  + String(Math.random()).slice(2));
+// 12. exclusive creation (0700 at creation incl. ancestors) + overwrite
+const exclDir = path.join(trustedBase, 'excl');
 const created = mod.createExclusiveDir('OUT', exclDir);
 check('exclusive dir created with 0700',
   created === fsx.realpathSync(exclDir)
@@ -554,6 +596,13 @@ let eexist = null;
 eexist = trap(() => mod.createExclusiveDir('OUT', exclDir));
 check('re-creating the same dir aborts (no overwrite)',
   eexist === 'EXIT:1');
+// nested: missing ancestors are created privately too
+const nested = path.join(trustedBase, 'deep', 'a', 'b');
+mod.createExclusiveDir('OUT', nested);
+check('missing ancestors created with 0700 at creation (not umask default)',
+  (fsx.statSync(path.join(trustedBase, 'deep')).mode & 0o777) === 0o700
+  && (fsx.statSync(path.join(trustedBase, 'deep', 'a')).mode & 0o777) === 0o700
+  && (fsx.statSync(nested).mode & 0o777) === 0o700);
 const f1 = path.join(exclDir, 'artifact.txt');
 mod.writeNewRestricted(f1, 'v1');
 check('file written 0600 via wx',
@@ -565,6 +614,88 @@ try { mod.writeNewRestricted(f1, 'v2'); } catch (e) {
 }
 check('same-day file overwrite rejected with EEXIST',
   fileEexist === 'EEXIST' && fsx.readFileSync(f1, 'utf8') === 'v1');
+// atomic completion marker
+const atomDir = path.join(trustedBase, 'atomic');
+mod.createExclusiveDir('OUT', atomDir);
+const marker = path.join(atomDir, 'x.complete.json');
+mod.writeAtomicRestricted(marker, '{"complete":true}\n');
+check('atomic marker written 0600 with no temp file left behind',
+  fsx.readFileSync(marker, 'utf8') === '{"complete":true}\n'
+  && (fsx.statSync(marker).mode & 0o777) === 0o600
+  && fsx.readdirSync(atomDir).filter((n) => n.includes('.tmp-')).length === 0);
+check('atomic marker refuses to replace an existing marker (rename would '
+  + 'silently overwrite on POSIX)',
+  trap(() => mod.writeAtomicRestricted(marker, '{"complete":false}\n'))
+  === 'EXIT:1'
+  && fsx.readFileSync(marker, 'utf8') === '{"complete":true}\n');
+// partial-dir cleanup removes only files + the empty dir
+const partial = path.join(trustedBase, 'partial');
+mod.createExclusiveDir('OUT', partial);
+mod.writeNewRestricted(path.join(partial, 'a.csv'), 'x');
+mod.writeNewRestricted(path.join(partial, 'b.manifest.json'), '{}');
+mod.removePartialDir(partial);
+check('removePartialDir removes a half-published export directory',
+  !fsx.existsSync(partial));
+// log hygiene: DB error details never survive sanitization
+check('sanitizeError keeps only an error code class',
+  mod.sanitizeError(Object.assign(new Error('connect ECONNREFUSED '
+    + '10.0.0.5:5432 password=hunter2'), { code: 'ECONNREFUSED' }))
+  === 'ECONNREFUSED'
+  && mod.sanitizeError(new Error('password=hunter2 host=db.internal'))
+  === 'UNKNOWN'
+  && mod.sanitizeError(null) === 'UNKNOWN');
+
+// 12b. env-file parser regression (whitespace / quoted values / CRLF)
+{
+  const env = { ALREADY: 'keep-me' };
+  const n = mod.parseEnvFile([
+    '# comment',
+    '',
+    'DB_HOST =  db.internal  ',
+    'DB_PASSWORD="p@ss word # not a comment"',
+    "DB_NAME='irexpro_dev'",
+    'export DB_PORT=5432',
+    'DB_USER=app_user   # trailing comment',
+    'DB_SSL=true\r',
+    'ALREADY=overwritten?',
+    'not a valid line',
+    'DB_EMPTY=',
+  ].join('\n'), env);
+  check('env parser: whitespace, quotes, CRLF, export prefix, comments',
+    n === 7 && env.DB_HOST === 'db.internal'
+    && env.DB_PASSWORD === 'p@ss word # not a comment'
+    && env.DB_NAME === 'irexpro_dev' && env.DB_PORT === '5432'
+    && env.DB_USER === 'app_user' && env.DB_SSL === 'true'
+    && env.DB_EMPTY === '');
+  check('env parser never overrides an existing environment value',
+    env.ALREADY === 'keep-me');
+}
+
+// 12c. CLI: convention governance, broker-report numbers, boolean flag
+check('boolean flag takes no value and does not shift positionals',
+  (() => {
+    const p = mod.parseArgs(['u', 'c', '--require-fill-evidence']);
+    return p.error === undefined && p.requireFillEvidence === true;
+  })());
+check('boolean flag consumes nothing (next token is a positional)',
+  mod.parseArgs(['--require-fill-evidence', 'u', 'c']).userId === 'u');
+check('pnl-convention + provenance parse',
+  mod.parseArgs(['u', 'c', '--pnl-convention', 'NET_SIGNED_COSTS',
+    '--pnl-convention-provenance', 'doc/ref.md']).pnlConvention
+  === 'NET_SIGNED_COSTS');
+check('broker report numbers parse; defaults are declared convention',
+  (() => {
+    const p = mod.parseArgs(['u', 'c', '--broker-report-net-usd', '-123.45',
+      '--broker-report-gross-usd=100']);
+    return p.brokerReportNetUsd === '-123.45'
+      && p.brokerReportGrossUsd === '100'
+      && p.pnlConvention === 'GROSS_SEPARATE_SIGNED_COSTS'
+      && p.requireFillEvidence === false;
+  })());
+check('declared convention is the only one without provenance',
+  Object.entries(mod.PNL_CONVENTIONS)
+    .filter(([, v]) => !v.requiresProvenance).map(([k]) => k)
+    .join() === 'GROSS_SEPARATE_SIGNED_COSTS');
 
 // 13. repeatable-read read-only transaction snapshot
 check('session setup forces REPEATABLE READ READ ONLY',
@@ -586,6 +717,33 @@ check('real checkout: repo-scripts path is correctly rejected (the '
   trap(() => mod.assertSafeExportDir('OUT',
     path.join(realRepoRoot, 'scripts', 'evil-export'), realRepoRoot))
   === 'EXIT:1');
+
+// 15. the repository refuses export artifacts by name (re-review): no CSV,
+//     manifest, sidecar, completion marker or keyring can be committed
+{
+  const gi = fsx.readFileSync(path.join(realRepoRoot, '.gitignore'), 'utf8');
+  const lines = new Set(gi.split(/\r?\n/).map((l) => l.trim()));
+  check('.gitignore blocks exporter output dirs and artifacts',
+    lines.has('export-out/') && lines.has('export-keyring/')
+    && lines.has('v1_demo_trade_history_*')
+    && lines.has('pseudonym-map.json') && lines.has('*.key'));
+  // and git itself agrees for sample paths (every path must be ignored)
+  const samples = ['export-out/v1_demo_trade_history_20261130.csv',
+    'export-keyring/pseudonym-map.json',
+    'export-keyring/pseudonym.key',
+    'data/v1-demo-trade-history/v1_demo_trade_history_20261130.complete.json'];
+  let allIgnored = true;
+  for (const s of samples) {
+    const probe = spawnSync('git', ['-C', realRepoRoot, 'check-ignore', '-q', s]);
+    if (probe.status !== 0) allIgnored = false;
+  }
+  check('git check-ignore confirms every export artifact is ignored',
+    allIgnored);
+}
+
+// cleanup of the private test base
+fsx.rmSync(trustedBase, { recursive: true, force: true });
+fsx.rmSync(tmpRoot, { recursive: true, force: true });
 
 console.log();
 if (failures.length) {
