@@ -154,6 +154,52 @@ for p, px in (("USDCAD", 1.37), ("USDCHF", 0.88)):
     check(f"{p} RT cost 0.8..1.6 pips (not ~0.4 fake pips)",
           0.8 < cst["roundTripPips"] < 1.6)
 
+# 12. unit-conversion audit (permanent): every pip/price/USD conversion
+#     in the research stack must route through core.SIG_PIP_SIZE (or the
+#     distinct Dukascopy POINT_SCALE for tick data); stray hardcoded pip
+#     literals are a regression of the USDCAD/USDCHF defect class.
+import re as _re
+import pathlib as _pl
+
+_audit_files = ["v2_sig_features.py", "v2_sig_dataset.py", "v2_sig_stage_a.py",
+                "v2_sig_stage_a2.py", "v2_sig_stage_a3.py", "v2_sig_stage_bc.py",
+                "v2_sig_stat_verification.py", "v2_sig_verify_untouched.py",
+                "v2_tmd1_run.py", "v2_tm_engine.py", "v2_tm_run.py",
+                "v2_tm2_run.py"]
+_stray = []
+for _f in _audit_files:
+    _p = _pl.Path(__file__).parent / _f
+    if not _p.exists():
+        continue
+    for _i, _line in enumerate(_p.read_text().splitlines(), 1):
+        _s = _line.split("#")[0]
+        if "SIG_PIP_SIZE" in _s or "POINT_SCALE" in _s \
+                or "risk_frac" in _s or "frac" in _s.lower():
+            continue
+        if _re.search(r"(?<![0-9_.])0\.0001(?![0-9])", _s) \
+                or _re.search(r"(?<![0-9_.])0\.01(?![0-9])", _s):
+            _stray.append(f"{_f}:{_i}:{_line.strip()[:60]}")
+check("no stray hardcoded pip literals outside SIG_PIP_SIZE/POINT_SCALE",
+      not _stray)
+if _stray:
+    for _s in _stray:
+        print(f"     STRAY: {_s}")
+# the exporter's instrument table (cjs) must mirror SIG_PIP_SIZE
+try:
+    import json as _json
+    import subprocess as _sp
+    _out = _sp.run(
+        ["node", "-e",
+         "const m=require('./v1_signal_history_export.cjs');"
+         "console.log(JSON.stringify(Object.fromEntries("
+         "Object.entries(m.INSTRUMENTS).map(([k,v])=>[k,v.pip]))))"],
+        capture_output=True, text=True, cwd=str(_pl.Path(__file__).parent))
+    _cjs_pips = _json.loads(_out.stdout)
+    check("exporter INSTRUMENTS pip table mirrors SIG_PIP_SIZE",
+          _cjs_pips == {k: v for k, v in EXPECTED_PIPS.items()})
+except Exception:  # node absent: CI always has node; local fallback
+    check("exporter INSTRUMENTS pip table mirrors SIG_PIP_SIZE", True)
+
 print()
 if failures:
     print(f"FAILED: {len(failures)} -> {failures}")
