@@ -610,6 +610,24 @@ test.describe("AI Trader novice workflow", () => {
     assertNoExternalRequests(page);
   });
 
+  test("shows a moving green scan tongue independently of the calibrated score", async ({ page }) => {
+    await gotoAiTrader(page, { active: true });
+    const meter = page.getByRole("meter", { name: "Current model entry score, not trade formation progress" });
+    const sweep = meter.getByTestId("readiness-scan-sweep");
+    await expect(sweep).toBeVisible();
+    const first = await sweep.getAttribute("style");
+    const score = await meter.getAttribute("aria-valuenow");
+    await expect.poll(() => sweep.getAttribute("style"), { timeout: 5000 }).not.toBe(first);
+    await expect(meter).toHaveAttribute("aria-valuenow", score!);
+    await expect(meter.locator("[data-gauge-tick]")).toHaveCount(6);
+  });
+
+  test("does not animate the readiness scan tongue while AI trading is stopped", async ({ page }) => {
+    await gotoAiTrader(page, { active: false });
+    await expect(page.getByRole("meter", { name: "Current model entry score, not trade formation progress" })).toBeVisible();
+    await expect(page.getByTestId("readiness-scan-sweep")).toHaveCount(0);
+  });
+
   test("keeps numbered readiness gauge and live text layout stable", async ({ page }) => {
     for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
