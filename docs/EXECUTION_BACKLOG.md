@@ -325,3 +325,8 @@ Continue the next unblocked item in the active session. All parent workstreams r
 - Implemented on the product integration candidate: four-color numbered SVG dial (0, 20, 40, 60, 80, 100), actual model score pointer, separate scanner activity, and explicit distinction between visual bands and execution eligibility.
 - Reserved scrollable space for live notices, model signal strip, readiness text, scanner copy, entry evidence and DEMO diagnostic text; stable numeric figures and responsive sizes. Long messages remain readable, not discarded.
 - Added desktop/mobile Playwright regression for numbered dial and short/long text geometry. Require fresh exact-revision UI CI, visual acceptance and guarded release; no production deployment or trading-policy changes from these commits alone.
+
+### Follow-up — restore readiness scanner tongue (2026-11-30)
+
+- Restored the short green SVG sweep driven by the existing one-second scanner frame, independent of the actual score pointer and six calibration labels. Hidden when stopped or evidence is delayed; reduced-motion supported.
+- Added active/stopped browser regression coverage. Require exact-head CI, normal guarded release and runtime health verification. Initial VPS guard detected active trading; do not restart or bypass it.
