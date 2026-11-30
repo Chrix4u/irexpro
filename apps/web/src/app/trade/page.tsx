@@ -1477,6 +1477,8 @@ function TradeReadinessGauge({
   const tone = band === "READY" ? "ready" : band === "FORMING" ? "forming" : "waiting";
   const entryEvidence = summarizeDemoEntryEvidence(entryDiagnostic);
   const evidenceDelayed = entryEvidence?.delayed === true;
+  const scanActive = scanFrame.stageIndex >= 0 && !evidenceDelayed;
+  const scanAngle = -180 + Math.max(0, Math.min(100, scanFrame.sweepPercent)) * 1.8;
   const lastRunAge = lastRunAt
     ? Math.max(0, Math.floor((Date.now() - new Date(lastRunAt).getTime()) / 1000))
     : null;
@@ -1525,6 +1527,11 @@ function TradeReadinessGauge({
               </g>
             );
           })}
+          {scanActive && (
+            <g className="ai-readiness__dial-scan" data-testid="readiness-scan-sweep" style={{ transform: `rotate(${scanAngle}deg)` }}>
+              <path d="M 226 150 L 251 154 L 226 158 Z" fill="#34d399" stroke="#059669" strokeWidth="1" />
+            </g>
+          )}
           <g className="ai-readiness__dial-pointer" style={{ transform: `rotate(${angle}deg)` }}>
             <path d="M 160 151 L 268 154 L 160 157 Z" fill="currentColor" />
           </g>
@@ -1589,8 +1596,8 @@ function TradeReadinessGauge({
       </div>
       <p className="ai-readiness__disclaimer" tabIndex={0}>
         {tradeExpected
-          ? "The setup is eligible. Final dispatch checks can still prevent an order if conditions change."
-          : "The needle shows the model score. Color bands are visual guides, not execution permission. Scanner activity is shown separately."}
+          ? "The setup is eligible; final dispatch checks still apply. The small green sweep indicates interface activity, not a separate score."
+          : "The main needle shows the model score. The small green sweep is a visual activity indicator, not proof of fresh decisions or trade permission."}
       </p>
     </section>
   );
