@@ -70,3 +70,46 @@ test('settlement selection fails closed on wrong owner, ambiguous scope or accou
   assert.equal(result.work.length,1);assert.equal(result.counts.deferredByLimit,1);
   assert.equal(result.counts.invalid,1);
 });
+
+test('prospective quote failures retain precise reason without loosening marks',()=>{
+  const d={registeredAt:T+1000,instrument:'EURUSD',v1Mirror:null,v2:null};
+  const start=T+MINUTE,finish=start+HORIZON;
+  const row=(t)=>({bucket_time:new Date(t),source:'ctrader-broker-native',
+    last_quote_sample_at:new Date(t+59000),bid_close:1.1,ask_close:1.1002});
+  for(const [change,reason] of [
+    [{ask_close:1.1},'INVALID_SPREAD'],
+    [{bid_close:null},'QUOTE_ABSENT'],
+    [{source:'synthetic'},'SOURCE_MISMATCH'],
+    [{bucket_time:new Date(start-1)},'BUCKET_MISMATCH'],
+    [{last_quote_sample_at:null},'SAMPLE_TIME_ABSENT_OR_INVALID'],
+    [{last_quote_sample_at:new Date(start+44000)},'SAMPLE_OUTSIDE_FINAL_15S']
+  ]){
+    const r=settle(d,{...row(start),...change},row(finish));
+    assert.equal(r.status,'MISSING_FORWARD_QUOTE');
+    assert.deepEqual(r.quoteDiagnostics,{entry:reason,exit:'VALID'});
+  }
+  assert.deepEqual(settle(d,row(start),null).quoteDiagnostics,{entry:'VALID',exit:'BUCKET_ABSENT'});
+});
+test('paired opportunity totals compare same keys with abstentions, not missing quotes',()=>{
+  const scope={scopeHash:'owner-bound',accountType:'DEMO'};
+  const buy={direction:'BUY'},sell={direction:'SELL'},p=n=>({netOfSpreadPips:n});
+  const d=(key,a,b)=>({...scope,kind:'DECISION',key,v1Mirror:a,v2:b});
+  const s=(key,a,b)=>({...scope,kind:'SETTLEMENT',key,status:'SETTLED_QUOTE_ONLY',v1Mirror:a,v2:b});
+  const events=[d('a',buy,buy),s('a',p(4),p(4)),
+    d('b',buy,null),s('b',p(-3),null),
+    d('c',null,sell),s('c',null,p(-2)),
+    d('d',null,null),s('d',null,null),
+    d('e',buy,sell),s('e',p(-1),p(1)),
+    d('f',buy,buy),{kind:'SETTLEMENT',key:'f',status:'MISSING_FORWARD_QUOTE'},
+    d('g',buy,buy),{...s('g',p(99),p(99)),scopeHash:'wrong'},
+    d('h',buy,buy),s('h',p(99),p(99)),s('h',p(99),p(99)),
+    d('i',buy,buy),s('i',null,p(4))];
+  const r=summarize(events),m=r.pairedOpportunityComparison;
+  assert.equal(m.measured,5);assert.equal(m.invalidPairs,4);
+  assert.equal(m.v1TotalPips,0);assert.equal(m.v2TotalPips,3);
+  assert.equal(m.meanDeltaPips,.6);assert.equal(m.v2Better,2);
+  assert.equal(m.v1Better,1);assert.equal(m.tied,2);
+  for(const k of ['sameDirection','oppositeDirection','v1Only','v2Only','bothAbstain'])assert.equal(m[k],1);
+  assert.equal(r.missingQuoteReasons.LEGACY_UNCLASSIFIED,1);
+  assert.equal(m.actualBrokerComparison,false);
+});
