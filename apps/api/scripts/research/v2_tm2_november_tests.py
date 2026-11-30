@@ -6,6 +6,7 @@ dry-run fetch plan, and no network access.
 CI: python3 v2_tm2_november_tests.py  (numpy + pandas only)
 """
 
+import json
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -238,6 +239,41 @@ check("parse_ts accepts ISO-8601 UTC and epoch seconds",
       cov.parse_ts("2026-11-10T00:00:00Z")
       == cov.parse_ts("1794268800")
       == int(datetime(2026, 11, 10, tzinfo=timezone.utc).timestamp()))
+
+# ── frozen cohort (Amendment #4, re-review item 5): derived from the corpus
+#    VINTAGE, never from outcomes; every eligible entry keeps a full horizon
+last_bars = {p: report["per_pair"][p]["last_bar"] for p in cov.PAIRS}
+derived = cov.derive_cohort_window(last_bars, tm2.HORIZON_S,
+                                  cov.HORIZON_MARGIN_S)
+check("last eligible entry = earliest corpus end - horizon - margin",
+      derived["lastEligibleEntry"] == min(last_bars.values())
+      - tm2.HORIZON_S - cov.HORIZON_MARGIN_S)
+check("derivation follows the EARLIEST corpus end, not the latest",
+      cov.derive_cohort_window({**last_bars, "USDCHF": min(last_bars.values()) - 86400},
+                              tm2.HORIZON_S, cov.HORIZON_MARGIN_S)["lastEligibleEntry"]
+      == min(last_bars.values()) - 86400 - tm2.HORIZON_S - cov.HORIZON_MARGIN_S)
+freeze = cov.cohort_freeze(report, int(FIRST.timestamp()), tmp)
+check("cohort-freeze artifact carries window, vintage hashes and coverage",
+      freeze["artifact"] == "sig-tm2-frozen-cohort"
+      and freeze["start"] == int(FIRST.timestamp())
+      and freeze["end"] == derived["lastEligibleEntry"]
+      and freeze["coveragePass"] is True
+      and len(freeze["corpusVintage"]) == len(cov.PAIRS)
+      and all(len(h) == 64 for h in freeze["corpusVintage"].values())
+      and freeze["frozenBeforeReplay"] is True
+      and "AMENDMENT4" in freeze["amendment"])
+check("the frozen window itself passes the coverage validator",
+      cov.coverage_report(tmp, int(FIRST.timestamp()),
+                          freeze["end"])["pass"])
+freeze_path = tmp / "cohort-freeze.json"
+freeze_path.write_text(json.dumps(freeze))
+loaded = json.loads(freeze_path.read_text())
+_, dropped = tm2.apply_cohort([{"opened_at": freeze["start"] + 60.0},
+                                {"opened_at": freeze["end"] + 3600.0}],
+                               {}, loaded)
+check("freeze JSON round-trips through the replay's cohort loader",
+      dropped == {"outside_cohort_before": 0, "outside_cohort_after": 1}
+      and loaded["end"] == freeze["end"])
 
 print()
 if failures:

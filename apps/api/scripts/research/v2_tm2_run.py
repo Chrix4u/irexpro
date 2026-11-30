@@ -477,6 +477,8 @@ def map_entry(row: dict, ctx: dict):
         "dur_s": dur_s, "veto": veto, "cost_fn": make_cost_fn(pair),
         "v1_net_pnl": row["v1_net_pnl"],
         "v1_gross_pnl": row.get("v1_gross_pnl"),
+        "v1_commission": row.get("v1_commission"),
+        "v1_swap": row.get("v1_swap"),
         "v1_pnl_composition": row["v1_pnl_composition"],
         "lot_size": lot,
         "v1_close_reason": row.get("v1_close_reason"),
@@ -586,14 +588,16 @@ def replay_all(export_rows, ctx_by_pair, tick_loader=None):
     return out, excluded, coverage
 
 
-def usd_outcome(rr: dict, t: dict) -> float:
+def usd_outcome(rr: dict, t: dict, actual_commission: bool = False) -> float:
     """Monetary outcome of a simulated exit at the ACTUAL lot size.
 
     Gross is converted at the EXIT price (quote -> USD for USDJPY/USDCAD/
     USDCHF); costs are the frozen components: spread + slippage + financing
     in pips at the exit pip value, commission in USD ($7 per lot round
     trip). No lot-size fallback: a missing lot raises (the loader already
-    excludes such rows by name)."""
+    excludes such rows by name). With actual_commission=True the frozen
+    commission is replaced by the trade's ACTUAL broker commission from the
+    export (per lot) — a sensitivity view, never the primary."""
     pair = rr["pair"]
     lots = rr.get("lot_size")
     if lots is None or not (lots > 0 and math.isfinite(lots)):
@@ -605,9 +609,14 @@ def usd_outcome(rr: dict, t: dict) -> float:
     gross_usd = gross_quote if usd_quote else gross_quote / exit_
     pip = core.SIG_PIP_SIZE[pair]
     pip_value_exit = pip * 100000.0 if usd_quote else pip * 100000.0 / exit_
+    comm_per_lot = core.SIG_COMMISSION_USD_RT
+    vc = rr.get("v1_commission")
+    if actual_commission and vc is not None and math.isfinite(vc) \
+            and -vc >= 0:
+        comm_per_lot = -float(vc) / lots        # signed negative = cost
     # per-LOT pip value; the frozen cost components are in pips per unit
     costs_usd = ((t["spread_pips"] + t["slippage_pips"] + t["financing_pips"])
-                 * pip_value_exit + core.SIG_COMMISSION_USD_RT) * lots
+                 * pip_value_exit + comm_per_lot) * lots
     return gross_usd - costs_usd
 
 
@@ -680,6 +689,17 @@ def usd_block(rows, label: str) -> dict:
                     "same exits (USDJPY/USDCAD/USDCHF differ most); the "
                     "approximation is reported for disclosure only",
         }
+    # Realistic-cost sensitivity: the frozen $7/lot commission replaced by
+    # each trade's ACTUAL broker commission (per lot) from the export.
+    if any(r.get("v1_commission") is not None for r in rows):
+        out["actual_commission_sensitivity"] = {
+            pol: {
+                "total_net_usd": usd_stats(
+                    [usd_outcome(r, r[pol], True) for r in rows])["total_net_usd"],
+                "mean_abs_diff_vs_frozen_usd": float(np.mean(
+                    [abs(usd_outcome(r, r[pol], True)
+                         - usd_outcome(r, r[pol], False)) for r in rows])),
+            } for pol in ISOLATED_POLICIES}
     kept = [r for r in rows if not r["veto"]]
     vetoed = [r for r in rows if r["veto"]]
     out["P5_overlay_usd"] = {

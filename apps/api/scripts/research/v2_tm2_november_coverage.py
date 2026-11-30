@@ -137,6 +137,61 @@ def hour_key(t_epoch: int) -> int:
     return t_epoch // 3600
 
 
+def derive_cohort_window(last_bar_by_pair: dict, horizon_s: int,
+                         margin_s: int) -> dict:
+    """Frozen cohort (Amendment #4, re-review item 5): the last eligible
+    entry is derived from the corpus VINTAGE — the earliest corpus end
+    across the six pairs minus the full exit horizon and the partial-hour
+    margin — so every eligible entry has a COMPLETE exit path in the
+    acquired data. Derived before any performance result; never from
+    outcomes. A pre-registered completed cohort qualifies on its own: no
+    future November/December calendar data is required."""
+    last_bar = int(min(int(v) for v in last_bar_by_pair.values()))
+    end = last_bar - int(horizon_s) - int(margin_s)
+    return {
+        "lastBarCloseByPair": {k: int(v) for k, v in last_bar_by_pair.items()},
+        "minLastBarClose": last_bar,
+        "lastEligibleEntry": end,
+        "horizonS": int(horizon_s),
+        "marginS": int(margin_s),
+        "rule": "lastEligibleEntry = min over pairs(last M1 bar close) - "
+                "HORIZON_S - MARGIN_S (every eligible entry has a complete "
+                "exit horizon + margin in the acquired corpus)",
+    }
+
+
+def cohort_freeze(report: dict, first_entry: int, data_dir: Path) -> dict:
+    """Frozen cohort artifact consumed by the replay (--cohort-freeze)."""
+    import hashlib
+    vintage = {}
+    for f in sorted(Path(data_dir).glob("*_M1.csv")):
+        h = hashlib.sha256()
+        with open(f, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        vintage[f.name] = h.hexdigest()
+    derived = derive_cohort_window(
+        {p: v["last_bar"] for p, v in report["per_pair"].items()},
+        tm2.HORIZON_S, HORIZON_MARGIN_S)
+    return {
+        "artifact": "sig-tm2-frozen-cohort",
+        "amendment": "docs/research/AI_ENGINE_V2_TM2_AMENDMENT4_20261130.md",
+        "start": int(first_entry),
+        "end": int(derived["lastEligibleEntry"]),
+        "startUtc": datetime.fromtimestamp(int(first_entry), tz=timezone.utc).isoformat(),
+        "endUtc": datetime.fromtimestamp(derived["lastEligibleEntry"], tz=timezone.utc).isoformat(),
+        "derived": derived,
+        "corpusVintage": vintage,
+        "coverageChecks": report["checks"],
+        "coveragePass": report["pass"],
+        "rule": "entries with openedAt in [start, end] form the frozen "
+                "cohort; entries outside are excluded and counted against "
+                "the full frozen selection; frozen BEFORE any replay result",
+        "frozenBeforeReplay": True,
+        "generatedAt": datetime.now(tz=timezone.utc).isoformat(),
+    }
+
+
 def coverage_report(data_dir: Path, first_entry: int, last_entry: int):
     """Pure coverage computation — fully unit-tested on synthetic CSVs."""
     warmup_start = first_entry - WARMUP_S
@@ -250,13 +305,24 @@ def main() -> int:
     ap.add_argument("--first-entry", default="2026-11-10T00:00:00Z",
                     help="first actual DEMO entry (ISO-8601 UTC or epoch)")
     ap.add_argument("--last-entry", default="2026-11-30T23:59:59Z",
-                    help="last actual DEMO entry (ISO-8601 UTC or epoch)")
+                    help="last actual DEMO entry (ISO-8601 UTC or epoch); "
+                         "ignored with --freeze (derived from the corpus)")
+    ap.add_argument("--freeze", action="store_true",
+                    help="derive the last eligible entry from the corpus "
+                         "vintage (Amendment #4) and write cohort-freeze.json")
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
 
     data_dir = Path(args.data_dir)
     first_entry = parse_ts(args.first_entry)
     last_entry = parse_ts(args.last_entry)
+    if args.freeze:
+        # two-pass: the corpus vintage determines the last eligible entry
+        pre = coverage_report(data_dir, first_entry, last_entry)
+        derived = derive_cohort_window(
+            {p: v.get("last_bar", 0) for p, v in pre["per_pair"].items()},
+            tm2.HORIZON_S, HORIZON_MARGIN_S)
+        last_entry = derived["lastEligibleEntry"]
     report = coverage_report(data_dir, first_entry, last_entry)
 
     out = args.out or str(data_dir / "coverage-report.json")
@@ -265,6 +331,13 @@ def main() -> int:
                       ("checks", "cross_pair_sync_frac", "pass")},
                      indent=1))
     print(f"report -> {out}")
+    if args.freeze:
+        freeze = cohort_freeze(report, first_entry, data_dir)
+        freeze_path = str(data_dir / "cohort-freeze.json")
+        Path(freeze_path).write_text(json.dumps(freeze, indent=1))
+        print(f"cohort freeze -> {freeze_path} "
+              f"[{freeze['startUtc']} .. {freeze['endUtc']}] "
+              f"coverage_pass={freeze['coveragePass']}")
     if not report["pass"]:
         print("NOVEMBER_COVERAGE_INSUFFICIENT: acquire the missing "
               "months/hours before replaying (the TM2 replay refuses "

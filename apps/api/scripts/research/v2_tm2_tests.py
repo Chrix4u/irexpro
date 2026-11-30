@@ -583,6 +583,27 @@ check("entry-pip-value approximation disclosed, not used",
 check("P5 overlay in USD books abstentions as zero",
       abs(blk["P5_overlay_usd"]["all_decision_mean_P4_incl_abstentions_usd"]
           - float(np.mean([tm2.usd_outcome(r, r["P4"]) for r in usd_rows]))) < 1e-9)
+# realistic-cost sensitivity: the trade's ACTUAL broker commission per lot
+# replaces the frozen $7/lot only in the sensitivity view
+for r in usd_rows:
+    r["v1_commission"] = -0.35            # 0.1 lot -> $3.50/lot RT
+blk_c = tm2.usd_block(usd_rows, "unit")
+exp_actual = [tm2.usd_outcome(r, r["P4"], True) for r in usd_rows]
+check("actual-commission sensitivity reported and differs from frozen",
+      "actual_commission_sensitivity" in blk_c
+      and abs(blk_c["actual_commission_sensitivity"]["P4"]["total_net_usd"]
+              - sum(exp_actual)) < 1e-9
+      and abs(blk_c["actual_commission_sensitivity"]["P4"]["mean_abs_diff_vs_frozen_usd"]
+              - 0.35) < 1e-9
+      and abs(tm2.usd_outcome(usd_rows[0], usd_rows[0]["P4"], True)
+              - tm2.usd_outcome(usd_rows[0], usd_rows[0]["P4"], False)
+              - 0.35) < 1e-9)
+check("map_entry carries the actual commission through for the sensitivity",
+      tm2.map_entry({"tradeRef": "c", "pair": "EURUSD", "dir_long": True,
+                     "opened_at": opened, "entry_price_actual": 1.000071,
+                     "v1_net_pnl": 1.5, "v1_pnl_composition": "MATCH",
+                     "v1_commission": -0.7, "lot_size": 0.1}, ctx)[0]["v1_commission"]
+      == -0.7)
 
 # ---------------------------------------------- frozen cohort window
 cohort = {"start": 1769990000, "end": 1769999999, "cutoffUtc": "test"}
