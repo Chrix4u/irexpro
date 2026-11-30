@@ -42,17 +42,23 @@ function evaluate(bars,pair,now){
 // Use quote samples from the SAME connection and exactly the declared
 // future minute buckets. No backward fill, hindsight registration or
 // fallback across accounts. Missing marks remain excluded, never losses.
-function mark(row,bucket){
-  if(!row||stamp(row.bucket_time)!==bucket||row.source!=='ctrader-broker-native')return null;
+function inspectMark(row,bucket){
+  if(!row)return {reason:'BUCKET_ABSENT',mark:null};
+  if(stamp(row.bucket_time)!==bucket)return {reason:'BUCKET_MISMATCH',mark:null};
+  if(row.source!=='ctrader-broker-native')return {reason:'SOURCE_MISMATCH',mark:null};
+  if(row.bid_close==null||row.ask_close==null||row.bid_close===''||row.ask_close==='')return {reason:'QUOTE_ABSENT',mark:null};
   const at=stamp(row.last_quote_sample_at),bid=number(row.bid_close),ask=number(row.ask_close);
-  return Number.isFinite(at)&&at>=bucket+45000&&at<bucket+MINUTE&&
-    bid>0&&ask>bid&&Number.isFinite(ask)?{at,bid,ask}:null;
+  if(!(bid>0&&ask>bid&&Number.isFinite(ask)))return {reason:'INVALID_SPREAD',mark:null};
+  if(row.last_quote_sample_at==null||!Number.isFinite(at))return {reason:'SAMPLE_TIME_ABSENT_OR_INVALID',mark:null};
+  if(at<bucket+45000||at>=bucket+MINUTE)return {reason:'SAMPLE_OUTSIDE_FINAL_15S',mark:null};
+  return {reason:'VALID',mark:{at,bid,ask}};
 }
 function settle(d,first,last){
   const entryBucket=Math.ceil(d.registeredAt/MINUTE)*MINUTE;
   const exitBucket=entryBucket+HORIZON;
-  const a=mark(first,entryBucket),b=mark(last,exitBucket);
-  if(!a||!b)return {status:'MISSING_FORWARD_QUOTE'};
+  const entry=inspectMark(first,entryBucket),exit=inspectMark(last,exitBucket);
+  const a=entry.mark,b=exit.mark;
+  if(!a||!b)return {status:'MISSING_FORWARD_QUOTE',quoteDiagnostics:{entry:entry.reason,exit:exit.reason}};
   const pip=d.instrument.endsWith('JPY')?.01:.0001;
   const score=s=>{
     if(!s)return null;
@@ -70,7 +76,39 @@ function summarize(events){
     return {signals:decisions.filter(x=>x[key]).length,settled:values.length,
       positive:values.filter(x=>x>0).length,meanSpreadAdjustedPips:values.length?
       values.reduce((a,b)=>a+b,0)/values.length:null};};
-  return {registered:decisions.length,settled: settlements.filter(x=>x.status==='SETTLED_QUOTE_ONLY').length,
+  // Treat a verified abstention as zero only for opportunity-level paired
+  // comparison. Never score missing quotes as zero, or mix unrelated cohorts.
+  const counts={sameDirection:0,oppositeDirection:0,v1Only:0,v2Only:0,bothAbstain:0};
+  const missingReasons={};
+  const byKey=new Map(),duplicates=new Set();
+  for(const d of decisions){if(byKey.has(d.key))duplicates.add(d.key);byKey.set(d.key,d);}
+  const settlementCounts=new Map();
+  for(const x of settlements)settlementCounts.set(x.key,(settlementCounts.get(x.key)||0)+1);
+  let pairedN=0,v1Pips=0,v2Pips=0,v2Better=0,v1Better=0,tied=0,invalidPairs=0;
+  for(const x of settlements){
+    if(x.status!=='SETTLED_QUOTE_ONLY'){
+      const q=x.quoteDiagnostics;
+      const reason=q?q.entry+' / '+q.exit:'LEGACY_UNCLASSIFIED';
+      missingReasons[reason]=(missingReasons[reason]||0)+1;continue;
+    }
+    const d=byKey.get(x.key);
+    if(!d||duplicates.has(x.key)||settlementCounts.get(x.key)!==1||
+       d.scopeHash!==x.scopeHash||d.accountType!==x.accountType){invalidPairs++;continue;}
+    const valid=k=>d[k] ? ['BUY','SELL'].includes(d[k].direction)&&Number.isFinite(x[k]?.netOfSpreadPips) : x[k]===null;
+    if(!valid('v1Mirror')||!valid('v2')){invalidPairs++;continue;}
+    const a=d.v1Mirror?x.v1Mirror.netOfSpreadPips:0,b=d.v2?x.v2.netOfSpreadPips:0;
+    if(d.v1Mirror&&d.v2)counts[d.v1Mirror.direction===d.v2.direction?'sameDirection':'oppositeDirection']++;
+    else if(d.v1Mirror)counts.v1Only++;
+    else if(d.v2)counts.v2Only++;
+    else counts.bothAbstain++;
+    pairedN++;v1Pips+=a;v2Pips+=b;
+    if(b-a>1e-9)v2Better++;else if(a-b>1e-9)v1Better++;else tied++;
+  }
+  const pairedOpportunityComparison={measured:pairedN,invalidPairs,...counts,
+    v1TotalPips:v1Pips,v2TotalPips:v2Pips,meanDeltaPips:pairedN?(v2Pips-v1Pips)/pairedN:null,
+    v2Better,v1Better,tied,abstentionScoredAsZero:true,fullCostsIncluded:false,
+    actualBrokerComparison:false};
+  return {pairedOpportunityComparison,missingQuoteReasons:missingReasons,registered:decisions.length,settled: settlements.filter(x=>x.status==='SETTLED_QUOTE_ONLY').length,
     excluded: settlements.filter(x=>x.status!=='SETTLED_QUOTE_ONLY').length,
     pending:decisions.length-settlements.length,v1Mirror:metrics('v1Mirror'),v2:metrics('v2'),
     actualV1BrokerAuthorizedDecisions:decisions.reduce((n,x)=>n+(x.actualV1Authorized||0),0)};
