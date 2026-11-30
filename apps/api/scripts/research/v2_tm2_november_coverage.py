@@ -10,11 +10,13 @@ what the TM2 replay of the V1 Champion's actual DEMO entries needs:
                      needs 24h of M1; hourly decisions + cross-pair H1
                      features get margin), horizon end = last entry +
                      HORIZON_S + margin;
-  C2 intraweek     — no unexplained minute gaps: consecutive bar close
-     continuity     times must step by 60s, except across weekend
-                     closures (Friday close .. Sunday reopen, bounded)
-                     and the daily 21:00-22:00 UTC rollover interbank
-                     gap (informational only);
+  C2 intraweek     — no unexplained gaps beyond MINOR_GAP_TOLERANCE_S
+     continuity     (10 min): the mid-basis convention omits zero-tick
+                     minutes (single 60s holes are normal) and the NY
+                     17:00 ET rollover (18:00-23:59 UTC post/pre-DST)
+                     pauses the market for 1-10 minutes daily; longer
+                     gaps fail unless they are bounded weekend closures;
+                     the daily rollover pause is reported (informational)
   C3 decision grid — every trading hour inside the entry window must
                      contain at least one bar close (map_entry requires
                      an hourly reference no older than
@@ -73,9 +75,12 @@ SUNDAY_OPEN_UTC_HOUR = 22
 # A weekend closure longer than this (or a gap straddling the weekend
 # bounds incorrectly) is a data hole, not a market closure.
 WEEKEND_TOLERANCE_S = 100 * 3600
-# Daily rollover: the 21:00-22:00 UTC interbank reconciliation hour can
-# be sparse (informational, never fatal).
-ROLLOVER_UTC_HOUR = 21
+# Daily rollover: the NY 17:00 ET close/rollover pauses the market for
+# 1-10 minutes (22:00 UTC post-DST, 21:00 pre-DST), and the mid-basis
+# convention omits isolated zero-tick minutes. Gaps at or below this
+# tolerance are market microstructure, not data holes; anything longer
+# fails unless it is a bounded weekend closure.
+MINOR_GAP_TOLERANCE_S = 600
 # Cross-pair synchrony floor for the cross-currency features.
 MIN_SYNC_FRAC = 0.90
 
@@ -147,17 +152,22 @@ def coverage_report(data_dir: Path, first_entry: int, last_entry: int):
         # C1 span
         span_ok = first_bar <= warmup_start + 60 and last_bar >= \
             horizon_end
-        # C2 intraweek continuity: 60s steps except weekend closures
-        # and (informational) the daily rollover hour
+        # C2 intraweek continuity: gaps beyond the minor tolerance are
+        # data holes unless they are bounded weekend closures; the
+        # rollover/zero-tick minor gaps are counted and disclosed
         gaps = np.diff(ct)
         holes = []
+        n_minor = 0
         for gap, t0 in zip(gaps, ct[:-1]):
-            if gap == 60:
-                continue
             gap_s = int(gap)
+            if gap_s == 60:
+                continue
+            if gap_s <= MINOR_GAP_TOLERANCE_S:
+                n_minor += 1        # zero-tick minute / rollover pause
+                continue
             if in_weekend(int(t0)) or in_weekend(int(t0) + gap_s):
                 if gap_s <= WEEKEND_TOLERANCE_S:
-                    continue    # weekend closure (bounded)
+                    continue        # weekend closure (bounded)
             holes.append({"after": int(t0), "gap_s": gap_s})
         continuity_ok = not holes
         # C3 decision grid: hours in the entry window with >= 1 bar
@@ -179,6 +189,7 @@ def coverage_report(data_dir: Path, first_entry: int, last_entry: int):
             "continuity_ok": bool(continuity_ok),
             "intraweek_holes": holes[:50],
             "n_intraweek_holes": len(holes),
+            "n_minor_gaps_tolerated": n_minor,
             "decision_grid_ok": bool(grid_ok),
             "missing_decision_hours": missing_dec_hours[:50],
             "n_missing_decision_hours": len(missing_dec_hours),

@@ -30,7 +30,7 @@ alternative-source fetcher (hx_dukascopy_altsource.py):
 
 Usage:
   python3 v2_tm2_november_fetch.py [--dry-run] [--max-minutes 8]
-      [--sleep 0.05] [--start 2026-11-01] [--end 2026-12-01]
+      [--sleep 0.05] [--workers 4] [--start 2026-11-01] [--end 2026-12-01]
       [--out-dir /home/z/my-project/data/m1-november-20261130]
 
 --dry-run plans the hourly fetch schedule without network access
@@ -47,6 +47,7 @@ import statistics
 import struct
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -134,9 +135,12 @@ def minute_bars(dt: datetime, raw: bytes | None, sc: float, dg: int):
         ticks = minutes[key]
         mids = [m for m, _s in ticks]
         spreads = sorted(s for _m, s in ticks)
-        bars.append([key, round(mids[0], dg), round(max(mids), dg),
-                     round(min(mids), dg), round(mids[-1], dg),
-                     len(mids), int(round(statistics.median(spreads)))])
+        # timestamps stored as ISO strings: the resumable .state JSON
+        # must stay serializable (datetime objects are not)
+        bars.append([key.isoformat(), round(mids[0], dg),
+                     round(max(mids), dg), round(min(mids), dg),
+                     round(mids[-1], dg), len(mids),
+                     int(round(statistics.median(spreads)))])
     return bars
 
 
@@ -147,7 +151,8 @@ def fmt_price(v: float, dg: int) -> str:
 
 def process_pair(session, pair: str, start: datetime, end: datetime,
                  out_dir: Path, state_dir: Path, sleep: float,
-                 budget_end: float, dry_run: bool) -> dict:
+                 budget_end: float, dry_run: bool,
+                 workers: int = 4, retry_failed: bool = False) -> dict:
     dg = digits(pair)
     tag = f"{start:%Y%m%d}-{end:%Y%m%d}"
     state_path = state_dir / f"{pair}_{tag}.json"
@@ -162,32 +167,51 @@ def process_pair(session, pair: str, start: datetime, end: datetime,
                 "hours": len(plan),
                 "first": plan[0].isoformat() if plan else None,
                 "last": plan[-1].isoformat() if plan else None}
+    if retry_failed and state_path.exists():
+        # drop FAILED hours from the resume state so they are re-fetched
+        # (a failed hour contributes no bars and must not be silently
+        # skipped)
+        before = len(state["hours"])
+        state["hours"] = {k: v for k, v in state["hours"].items()
+                          if v.get("status") != "failed"}
+        dropped = before - len(state["hours"])
+        if dropped:
+            print(f"[nov {pair}] retrying {dropped} failed hours",
+                  flush=True)
     done = set(state["hours"])
     todo = [h for h in plan if h.strftime("%Y-%m-%dT%H") not in done]
     fetched = 0
-    for dt in todo:
-        if time.time() > budget_end:
-            state_path.write_text(json.dumps(state))
-            return {"status": "budget", "pair": pair, "fetched": fetched}
-        raw, st = fetch_hour(session, pair, dt)
-        if raw:
-            bars = minute_bars(dt, raw, scale(pair), dg)
-            if bars:
-                state["bars"].extend(bars)
-        state["hours"][dt.strftime("%Y-%m-%dT%H")] = {
-            "status": st, "bytes": len(raw) if raw else 0}
-        fetched += 1
-        if fetched % 100 == 0:
-            state_path.write_text(json.dumps(state))
-            print(f"[nov {pair}] {fetched}/{len(todo)} hours, "
-                  f"{len(state['bars'])} bars", flush=True)
+    sc = scale(pair)
+
+    def fetch_one(dt):
         time.sleep(sleep)
+        raw, st = fetch_hour(session, pair, dt)
+        return dt, raw, st
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for dt, raw, st in pool.map(fetch_one, todo):
+            if time.time() > budget_end:
+                # drain in-flight results, persist, and stop cleanly
+                state_path.write_text(json.dumps(state))
+                return {"status": "budget", "pair": pair,
+                        "fetched": fetched}
+            if raw:
+                bars = minute_bars(dt, raw, sc, dg)
+                if bars:
+                    state["bars"].extend(bars)
+            state["hours"][dt.strftime("%Y-%m-%dT%H")] = {
+                "status": st, "bytes": len(raw) if raw else 0}
+            fetched += 1
+            if fetched % 100 == 0:
+                state_path.write_text(json.dumps(state))
+                print(f"[nov {pair}] {fetched}/{len(todo)} hours, "
+                      f"{len(state['bars'])} bars", flush=True)
     state_path.write_text(json.dumps(state))
 
     bars = state["bars"]
     if not bars:
         return {"status": "empty", "pair": pair, "fetched": fetched}
-    bars.sort(key=lambda b: b[0])
+    bars.sort(key=lambda b: b[0])          # ISO strings sort chronologically
     prices = [b[4] for b in bars]
     if any(b[0] <= a[0] for a, b in zip(bars, bars[1:])):
         return {"status": "refused", "pair": pair,
@@ -196,7 +220,8 @@ def process_pair(session, pair: str, start: datetime, end: datetime,
     with out_csv.open("w", encoding="utf-8") as fh:
         fh.write("timestamp,open,high,low,close,volume,tick_volume,"
                  "spread_points,price_digits,quote_volume\n")
-        for key, o, h, l, c, vol, sp in bars:
+        for key_iso, o, h, l, c, vol, sp in bars:
+            key = datetime.fromisoformat(key_iso)
             fh.write(f"{key:%Y-%m-%dT%H:%M:%S}+00:00,"
                      f"{fmt_price(o, dg)},{fmt_price(h, dg)},"
                      f"{fmt_price(l, dg)},{fmt_price(c, dg)},"
@@ -210,8 +235,8 @@ def process_pair(session, pair: str, start: datetime, end: datetime,
                                            end.isoformat()],
         "bars": len(bars), "price_digits": dg,
         "mid_basis": True, "zero_tick_minutes_omitted": True,
-        "first_bar": bars[0][0].isoformat(),
-        "last_bar": bars[-1][0].isoformat(),
+        "first_bar": bars[0][0],
+        "last_bar": bars[-1][0],
         "price_min": round(min(prices), 5),
         "price_max": round(max(prices), 5),
         "hours_fetched": len(state["hours"]),
@@ -224,8 +249,7 @@ def process_pair(session, pair: str, start: datetime, end: datetime,
         json.dumps(man, indent=1))
     return {"status": "ok", "pair": pair, "bars": len(bars),
             "fetched": fetched, "csv": str(out_csv),
-            "first_bar": bars[0][0].isoformat(),
-            "last_bar": bars[-1][0].isoformat()}
+            "first_bar": bars[0][0], "last_bar": bars[-1][0]}
 
 
 def main() -> int:
@@ -233,6 +257,9 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--max-minutes", type=float, default=8.0)
     ap.add_argument("--sleep", type=float, default=0.05)
+    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--retry-failed", action="store_true",
+                    help="re-fetch hours whose 5 retry attempts failed")
     ap.add_argument("--start", default=DEFAULT_START)
     ap.add_argument("--end", default=DEFAULT_END)
     ap.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR))
@@ -258,7 +285,8 @@ def main() -> int:
     for pair in PAIRS:
         res = process_pair(session, pair, start, end, out_dir,
                            state_dir, args.sleep, budget_end,
-                           args.dry_run)
+                           args.dry_run, workers=args.workers,
+                           retry_failed=args.retry_failed)
         log["jobs"].append(res)
         print(f"[nov {pair}] {res['status']}"
               + (f" bars={res.get('bars')}" if res.get("bars") else ""),

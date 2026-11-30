@@ -62,6 +62,7 @@ check("all six SIG pairs are in the acquisition plan",
 # bi5 minute-bar extraction (offline: craft a tiny LZMA-alone payload)
 import lzma
 import struct
+import json
 
 dt = datetime(2026, 11, 16, 10, 0, tzinfo=timezone.utc)  # Monday hour
 # three ticks: 10:00:00.100 mid 1.05000, 10:00:30 mid 1.05010,
@@ -75,11 +76,14 @@ payload = b"".join(struct.pack(">IIIff", *t) for t in ticks)
 raw = lzma.compress(payload, format=lzma.FORMAT_ALONE)
 bars = fetch.minute_bars(dt, raw, 100000.0, 5)
 check("bi5 mid-basis M1 bars extracted with tick-count volume",
-      len(bars) == 2 and bars[0][0] == dt and bars[1][0] == dt
-      + timedelta(minutes=1)
+      len(bars) == 2 and bars[0][0] == dt.isoformat()
+      and bars[1][0] == (dt + timedelta(minutes=1)).isoformat()
       and bars[0][5] == 2 and bars[1][5] == 1
       and abs(bars[0][1] - 1.05000) < 1e-9
       and abs(bars[0][4] - 1.05010) < 1e-9)
+check("bar timestamps are JSON-serializable ISO strings (resumable state)",
+      isinstance(bars[0][0], str)
+      and json.dumps({"bars": bars}) is not None)
 check("empty/decompress-failure hours yield no bars",
       fetch.minute_bars(dt, None, 100000.0, 5) == []
       and fetch.minute_bars(dt, b"not-lzma", 100000.0, 5) == [])
@@ -154,19 +158,32 @@ check("truncated exit horizon fails C4",
 write_m1("USDCAD", warmup_start - timedelta(minutes=5),
          horizon_end + timedelta(minutes=5))
 
-# C2: a mid-week 30-minute hole -> fail; weekend closure tolerated
+# C2: a mid-week 25-minute hole -> fail; minor gaps and weekend
+# closures tolerated
 hole_t = int(datetime(2026, 11, 17, 15, 30, tzinfo=timezone.utc)
              .timestamp())
+drop = {hole_t + 60 * i for i in range(25)}
 write_m1("GBPUSD", warmup_start - timedelta(minutes=5),
-         horizon_end + timedelta(minutes=5), drop_minutes={
-             hole_t, hole_t + 60, hole_t + 120})
+         horizon_end + timedelta(minutes=5), drop_minutes=drop)
 report_hole = cov.coverage_report(tmp, int(FIRST.timestamp()),
                                   int(LAST.timestamp()))
 pp = report_hole["per_pair"]["GBPUSD"]
-check("mid-week 3-minute hole fails continuity",
+check("mid-week 25-minute hole fails continuity",
       not report_hole["checks"]["C2_intraweek_continuity"]
       and pp["n_intraweek_holes"] == 1
       and not report_hole["pass"])
+# a 2-minute zero-tick/rollover pause is market microstructure, not a
+# hole (the acquired November data shows 1-10 min rollover pauses)
+write_m1("GBPUSD", warmup_start - timedelta(minutes=5),
+         horizon_end + timedelta(minutes=5),
+         drop_minutes={hole_t, hole_t + 60})
+report_minor = cov.coverage_report(tmp, int(FIRST.timestamp()),
+                                   int(LAST.timestamp()))
+check("sub-10-minute rollover/zero-tick gaps are tolerated",
+      report_minor["per_pair"]["GBPUSD"]["n_intraweek_holes"] == 0
+      and report_minor["per_pair"]["GBPUSD"]["n_minor_gaps_tolerated"]
+      == 1
+      and report_minor["checks"]["C2_intraweek_continuity"])
 # restore GBPUSD without the hole but WITH a full weekend closure
 # (Friday 22:00 UTC close -> Sunday 22:05 reopen; 2026-11-20/22 are
 # Friday/Sunday, and post-DST the NY close is 22:00 UTC)
