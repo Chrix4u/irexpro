@@ -370,6 +370,21 @@ export async function loadLatestEndedTradingSession(): Promise<TradingSessionVie
     : null;
 }
 
+/** Independent current-session read for Stop; no risk/broker/activity dependency. */
+export async function loadVerifiedTradingSession(): Promise<{
+  known: boolean;
+  session: TradingSessionView | null;
+}> {
+  try {
+    const payload = await readWithSingleNetworkRetry(() =>
+      api.request<unknown>("/trading/sessions/active"),
+    );
+    return normalizeActiveTradingSessionPayload(payload) ?? { known: false, session: null };
+  } catch {
+    return { known: false, session: null };
+  }
+}
+
 /**
  * Compose existing authoritative API contracts for the trading workspace.
  *

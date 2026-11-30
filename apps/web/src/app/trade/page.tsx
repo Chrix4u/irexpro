@@ -79,6 +79,7 @@ import {
 } from "@/lib/trader-execution";
 import {
   loadTraderTerminalStatus,
+  loadVerifiedTradingSession,
   loadLatestEndedTradingSession,
   type TraderTerminalStatus,
   type TerminalBrokerView,
@@ -1965,6 +1966,8 @@ export default function AiTradingPage() {
   const seenPositionIds = useRef<Set<string>>(new Set());
   const seenExecutionStates = useRef<Map<string, string>>(new Map());
   const tradingRefreshInFlight = useRef(false);
+  const stopTargetRef = useRef<string | null>(null);
+  const sessionReadStartedAt = useRef(0);
   // Slow research/cockpit telemetry cannot delay broker balances, closed
   // trades or Start/Stop controls. Prevent overlapping 4s HTTP batches.
   const researchTelemetryInFlight = useRef(false);
@@ -1992,6 +1995,8 @@ export default function AiTradingPage() {
   const controlStateReady = Boolean(
     terminal?.risk && terminal?.sessionStateKnown,
   );
+  const sessionStatusUnverified = terminal?.sessionStateKnown !== true;
+  const verifiedSessionExists = terminal?.sessionStateKnown === true && Boolean(terminal.session);
   const automationOn =
     terminal?.sessionStateKnown === true &&
     (terminal.session?.status === "ACTIVE" ||
@@ -2252,7 +2257,10 @@ export default function AiTradingPage() {
         // Activity/position read models are useful context but must never make
         // the Start/Stop workspace unavailable when one of those secondary
         // endpoints has a transient server-side failure.
+        const readStartedAt = Date.now();
         const status = await loadTraderTerminalStatus();
+        sessionReadStartedAt.current = readStartedAt;
+        if (Date.now() - readStartedAt > 15_000) status.sessionStateKnown = false;
         // Preserve already-verified ended-session details while the fast
         // control poll refreshes; never carry them across broker accounts.
         setTerminal((previous) => ({
@@ -2491,6 +2499,8 @@ export default function AiTradingPage() {
         }
 
       } catch (requestError) {
+        // A failed authoritative refresh cannot preserve a prior STOPPED claim.
+        setTerminal((previous) => previous ? { ...previous, sessionStateKnown: false } : previous);
         setError(mapApiError(requestError).message);
       } finally {
         tradingRefreshInFlight.current = false;
@@ -2507,10 +2517,28 @@ export default function AiTradingPage() {
 
   useEffect(() => {
     if (!user) return;
-    const timer = window.setInterval(() => {
-      void refreshTradingData(false);
-    }, 4000);
-    return () => window.clearInterval(timer);
+    const refresh = () => void refreshTradingData(false);
+    const timer = window.setInterval(refresh, 4000);
+    // A slow activity feed must not leave a previously verified state displayed
+    // as current indefinitely. Unknown is neither RUNNING nor STOPPED.
+    const freshnessTimer = window.setInterval(() => {
+      if (Date.now() - sessionReadStartedAt.current > 15_000) {
+        setTerminal((previous) => previous?.sessionStateKnown
+          ? { ...previous, sessionStateKnown: false }
+          : previous);
+      }
+    }, 1000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.clearInterval(freshnessTimer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [user, refreshTradingData]);
 
   useEffect(() => {
@@ -2931,10 +2959,15 @@ export default function AiTradingPage() {
       notify.warning("Connect a broker account first.");
       return;
     }
-    if (!controlStateReady) {
+    if (!controlStateReady && !verifiedSessionExists) {
       notify.warning(
         "AI Trading controls are temporarily unavailable while risk protection and session status are being verified.",
       );
+      return;
+    }
+    if (!controlStateReady && verifiedSessionExists) {
+      stopTargetRef.current = terminal?.session?.id ?? null;
+      setPendingAutomationAction("STOP");
       return;
     }
     if (riskProtectionResettable) {
@@ -2942,6 +2975,7 @@ export default function AiTradingPage() {
       return;
     }
     if (automationSuspended) {
+      stopTargetRef.current = terminal?.session?.id ?? null;
       setPendingAutomationAction("STOP");
       return;
     }
@@ -2956,6 +2990,7 @@ export default function AiTradingPage() {
       notify.warning("Allocate capital before starting AI Trading.");
       return;
     }
+    stopTargetRef.current = automationOn ? terminal?.session?.id ?? null : null;
     setPendingAutomationAction(automationOn ? "STOP" : "START");
   }
 
@@ -3018,12 +3053,20 @@ export default function AiTradingPage() {
         );
       } else if (action === "STOP") {
         if (!terminal?.session) {
-          notify.warning("AI Trading is already stopped.");
+          notify.warning("No verified session is available. Refresh session status before stopping.");
           setPendingAutomationAction(null);
           return;
         }
 
-        const result = await api.stopTradingSession(terminal.session.id);
+        const confirmedSessionId = stopTargetRef.current;
+        const fresh = await loadVerifiedTradingSession();
+        if (!confirmedSessionId || !fresh.known || fresh.session?.id !== confirmedSessionId || terminal.session.id !== confirmedSessionId) {
+          setTerminal((previous) => previous ? { ...previous, sessionStateKnown: false } : previous);
+          throw new Error("Session state changed or could not be verified. Review the current session before trying Stop again.");
+        }
+        const result = await api.stopTradingSession(confirmedSessionId);
+        // Do not claim a new session state until an authoritative post-stop read.
+        setTerminal((previous) => previous ? { ...previous, sessionStateKnown: false } : previous);
         const summary = result.positionCloseSummary;
 
         // Keep the Stop UX in sync with the server-confirmed flatten immediately.
@@ -3434,7 +3477,10 @@ export default function AiTradingPage() {
           brokerConnectionId={selectedBroker?.id ?? null}
           active={automationOn}
           deferAutoOpen={pendingAutomationAction !== null}
-          onReviewStop={() => setPendingAutomationAction("STOP")}
+          onReviewStop={() => {
+            stopTargetRef.current = terminal?.session?.id ?? null;
+            setPendingAutomationAction("STOP");
+          }}
         />
         <section className="ai-trader__hero">
           <div>
@@ -3458,7 +3504,7 @@ export default function AiTradingPage() {
                           : "neutral"
               }
               active={automationOn}
-              label={`AI Trading ${automationSuspended ? "paused" : endedRiskResetAvailable ? "protected by risk limit" : automationOn ? "running" : "stopped"}`}
+              label={`AI Trading ${sessionStatusUnverified ? "status unverified" : automationSuspended ? "paused" : endedRiskResetAvailable ? "protected by risk limit" : automationOn ? "running" : "stopped"}`}
             />
             <Badge
               variant={
@@ -3469,7 +3515,9 @@ export default function AiTradingPage() {
                     : "info"
               }
             >
-              {automationRiskSuspended
+              {sessionStatusUnverified
+                ? "STATUS UNVERIFIED"
+                : automationRiskSuspended
                 ? "PAUSED · RISK LIMIT"
                 : automationBrokerSuspended
                   ? "PAUSED · BROKER"
@@ -3704,7 +3752,9 @@ export default function AiTradingPage() {
                             : "info"
                     }
                   >
-                    {demoAutomationNeedsActivation
+                    {sessionStatusUnverified
+                      ? "Session status unverified"
+                      : demoAutomationNeedsActivation
                       ? "Broker authorization required"
                       : automationRiskSuspended
                       ? "Paused by risk protection"
@@ -3754,7 +3804,11 @@ export default function AiTradingPage() {
                   block
                   className="ai-automation-action"
                   aria-label={
-                    riskProtectionResettable
+                    sessionStatusUnverified
+                      ? "Verifying AI session"
+                      : !controlStateReady && verifiedSessionExists
+                        ? "Stop AI Trading"
+                    : riskProtectionResettable
                       ? "Review risk protection and choose whether to reset and continue"
                       : endedRiskResetAvailable
                         ? "Review risk protection and choose whether to reset and start AI Trading"
@@ -3766,12 +3820,16 @@ export default function AiTradingPage() {
                   }
                   disabled={
                     !selectedBroker ||
-                    !controlStateReady ||
+                    (!controlStateReady && !verifiedSessionExists) ||
                     togglingAutomation
                   }
                   onClick={requestAutomationAction}
                 >
-                  {riskProtectionResettable
+                  {sessionStatusUnverified
+                    ? "Verifying AI session…"
+                    : !controlStateReady && verifiedSessionExists
+                      ? "Stop AI Trading"
+                    : riskProtectionResettable
                     ? "Reset Risk Protection & Resume AI"
                     : endedRiskResetAvailable
                       ? "Reset Risk Protection & Start AI"
