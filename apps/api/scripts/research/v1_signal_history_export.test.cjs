@@ -827,19 +827,46 @@ check('cohort flags parse (ISO and epoch forms)',
 const frozenCohort = mod.resolveCohort({
   cohortStart: '2026-11-10T00:00:00Z', cohortEnd: '2026-11-29T22:30:00Z',
   settlementCutoff: '2026-11-30T00:00:00Z',
-});
+}, Date.parse('2026-11-30T01:00:00Z'));
 check('resolveCohort derives the frozen window (start < end <= cutoff)',
   frozenCohort.startMs === Date.parse('2026-11-10T00:00:00Z')
   && frozenCohort.endMs === Date.parse('2026-11-29T22:30:00Z')
   && frozenCohort.cutoffMs === Date.parse('2026-11-30T00:00:00Z')
   && frozenCohort.startIso === '2026-11-10T00:00:00.000Z');
-check('settlement cutoff defaults to now when omitted',
+check('settlement cutoff is required (no time-dependent replay population)',
+  mod.resolveCohort({ cohortStart: '2026-11-10T00:00:00Z',
+    cohortEnd: '2026-11-10T01:00:00Z' }).error
+  === 'MISSING_COHORT_BOUND:--settlement-cutoff');
+check('future settlement cutoff fails closed',
+  mod.resolveCohort({ cohortStart: '2026-11-10T00:00:00Z',
+    cohortEnd: '2026-11-29T22:30:00Z',
+    settlementCutoff: '2026-12-01T00:00:00Z' },
+    Date.parse('2026-11-30T00:00:00Z')).error
+  === 'SETTLEMENT_CUTOFF_IN_FUTURE');
+const fullEconomics = {
+  aggregateSelected: {rows: 2, rowsWithCompleteCosts: 2,
+    rowsWithIncompleteCosts: 0, rowsWithRealised: 2},
+  cohort: {eligible: 2, excluded: 0, evidenceAbsentEligible: 0},
+};
+const matchingTotals = {net: {pass: true}, gross: {pass: true}};
+check('matching totals alone never certify independent deal identity',
+  !mod.certifyPairedClaim(fullEconomics, matchingTotals).eligible &&
+  mod.certifyPairedClaim(fullEconomics, matchingTotals).blockers.includes(
+    'INDEPENDENT_BROKER_DEAL_IDENTITY_MATCH_NOT_IMPLEMENTED'));
+check('incomplete costs and missing fill evidence are separate blockers',
   (() => {
-    const before = Date.now();
-    const c = mod.resolveCohort({ cohortStart: '2026-11-10T00:00:00Z',
-      cohortEnd: '2026-11-10T01:00:00Z' });
-    return c.cutoffMs >= before - 1000 && c.cutoffMs <= Date.now() + 1000;
+    const result = mod.certifyPairedClaim({
+      aggregateSelected: {...fullEconomics.aggregateSelected,
+        rowsWithCompleteCosts: 1, rowsWithIncompleteCosts: 1},
+      cohort: {eligible: 1, excluded: 1, evidenceAbsentEligible: 1},
+    }, matchingTotals);
+    return !result.eligible &&
+      result.blockers.includes('INCOMPLETE_SELECTED_ECONOMICS') &&
+      result.blockers.includes('INCOMPLETE_PAIRED_COHORT_OR_FILL_EVIDENCE');
   })());
+check('net-only reconciliation is insufficient',
+  mod.certifyPairedClaim(fullEconomics, {net: {pass: true}}).blockers.includes(
+    'INDEPENDENT_GROSS_AND_NET_TOTALS_REQUIRED'));
 check('missing cohort bounds are rejected (bounds are REQUIRED)',
   mod.resolveCohort({ cohortStart: '', cohortEnd: '' }).error
   === 'MISSING_COHORT_BOUND:--cohort-start'
@@ -852,7 +879,7 @@ check('end must be after start',
 check('settlement cutoff before the cohort end is rejected',
   mod.resolveCohort({ cohortStart: '2026-11-10T00:00:00Z',
     cohortEnd: '2026-11-29T22:30:00Z',
-    settlementCutoff: '2026-11-28T00:00:00Z' }).error
+    settlementCutoff: '2026-11-28T00:00:00Z' }, Date.parse('2026-11-30T01:00:00Z')).error
   === 'SETTLEMENT_CUTOFF_BEFORE_COHORT_END');
 check('malformed timestamps are rejected',
   mod.resolveCohort({ cohortStart: 'not-a-date',
@@ -860,7 +887,7 @@ check('malformed timestamps are rejected',
   === 'INVALID_TIMESTAMP:--cohort-start:not-a-date');
 check('epoch-seconds bounds parse (the cohort-freeze.json form)',
   mod.resolveCohort({ cohortStart: '1794268800', cohortEnd: '1795991400',
-    settlementCutoff: '1796016000' }).endMs === 1795991400000);
+    settlementCutoff: '1796016000' }, 1796016000000).endMs === 1795991400000);
 
 // 13. repeatable-read read-only transaction snapshot
 check('session setup forces REPEATABLE READ READ ONLY',
