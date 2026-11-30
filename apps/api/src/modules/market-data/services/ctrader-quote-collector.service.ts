@@ -26,6 +26,11 @@ const DEFAULT_INSTRUMENTS = ['EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', '
 const M1_WARM_TARGET = 600;
 const M1_REFRESH_COUNT = 60;
 const CONTEXT_REFRESH_COUNT = 40;
+// The research context requires 150 closed native M5 bars. Request a small
+// extra margin for a provider's forming bar; never increase request frequency.
+const M5_CONTEXT_RECOVERY_COUNT = 160;
+const M5_CONTEXT_REQUIRED_BARS = 150;
+const M5_CONTEXT_RECOVERY_COOLDOWN_MS = 15 * 60_000;
 const M1_REQUESTS_PER_CYCLE = 3;
 // Keep the exact 3 M1 + 1 provider-native context history requests per
 // 15-second cycle. Maintain M5 and M15's existing 6/16 share each, but
@@ -92,6 +97,7 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
   private readonly focusedContextOffsets = { M5: 0, M15: 0, H1: 0, H4: 0 };
   private readonly researchContextOffsets = { M5: 0, M15: 0, H1: 0, H4: 0 };
   private readonly warnedAt = new Map<string, number>();
+  private readonly contextRecoveryAttemptAt = new Map<string, number>();
   /** Last completed broker-native history persistence, not just request initiation. */
   private readonly lastSuccessfulCollectAt = new Map<string, string>();
   private readonly historicalRefreshFailures = new Map<string, number>();
@@ -346,6 +352,7 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
         this.historicalRefreshFailures.clear();
         this.latestBrokerClosedBarAt.clear();
         this.staleHistoricalResponses.clear();
+        this.contextRecoveryAttemptAt.clear();
         // When a FULL_AUTO session switches accounts, including a certified
         // Pepperstone LIVE binding, warm exact-account context without raising
         // provider request rates, importing DEMO bars, or fabricating spread.
@@ -486,6 +493,42 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
     }
   }
 
+  private async contextRequestCount(
+    connectionId: string,
+    instrument: string,
+    timeframe: (typeof CONTEXT_REFRESH_ROTATION)[number],
+    now: Date,
+  ): Promise<number> {
+    if (timeframe !== 'M5') return CONTEXT_REFRESH_COUNT;
+    const key = `${connectionId}:${instrument}`;
+    const nowMs = now.getTime();
+    const previous = this.contextRecoveryAttemptAt.get(key);
+    if (previous !== undefined && nowMs - previous < M5_CONTEXT_RECOVERY_COOLDOWN_MS) {
+      return CONTEXT_REFRESH_COUNT;
+    }
+    try {
+      const rows = await this.store.getStoredCandles(
+        connectionId, instrument, timeframe, M5_CONTEXT_REQUIRED_BARS, now,
+      );
+      const duration = 5 * 60_000;
+      const expectedLast = Math.floor(nowMs / duration) * duration - duration;
+      const complete =
+        rows.length === M5_CONTEXT_REQUIRED_BARS &&
+        rows.every((row, index) =>
+          row.source === 'ctrader-broker-native' &&
+          new Date(row.timestamp).getTime() ===
+            expectedLast - (M5_CONTEXT_REQUIRED_BARS - 1 - index) * duration,
+        );
+      if (complete) return CONTEXT_REFRESH_COUNT;
+      this.contextRecoveryAttemptAt.set(key, nowMs);
+      return M5_CONTEXT_RECOVERY_COUNT;
+    } catch {
+      // Continuity inspection is optional; preserve normal collection if the
+      // inspection itself is unavailable. No synthesized data or new requests.
+      return CONTEXT_REFRESH_COUNT;
+    }
+  }
+
   private async refreshContext(
     userId: string,
     connectionId: string,
@@ -495,6 +538,7 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
   ): Promise<void> {
     const minutes =
       timeframe === 'M5' ? 5 : timeframe === 'M15' ? 15 : timeframe === 'H1' ? 60 : 240;
+    const requestCount = await this.contextRequestCount(connectionId, instrument, timeframe, now);
     let lastError: unknown = null;
     // Single bounded retry for a failed historical context request. Only
     // historical OHLCV is retried; independent live quotes remain unaffected.
@@ -506,7 +550,7 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
           connectionId,
           instrument,
           timeframe,
-          CONTEXT_REFRESH_COUNT,
+          requestCount,
         );
         const closed = this.closedRows(rows, minutes, now);
         if (closed.length > 0) {
