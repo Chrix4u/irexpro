@@ -10,6 +10,7 @@ on:
       - 'apps/api/scripts/research/v2_tm_*.py'
       - 'apps/api/scripts/research/v2_tm2_*.py'
       - 'apps/api/scripts/research/v1_signal_history_export*.cjs'
+      - 'apps/api/scripts/research/v2_broker_deal_match*.cjs'
       - 'apps/api/scripts/research/v2_dataset_archive*.py'
       - '.github/workflows/v2-sig-research-ci.yml'
 
@@ -92,6 +93,8 @@ jobs:
         run: python3 apps/api/scripts/research/v2_mi_stream_tests.py
       - name: Unit tests (V1 DEMO export helpers)
         run: node apps/api/scripts/research/v1_signal_history_export.test.cjs
+      - name: Unit tests (private native broker deal matching)
+        run: node --test apps/api/scripts/research/v2_broker_deal_match.test.cjs
       - name: SQL integration regression (exporter decision linkage on real PostgreSQL)
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
