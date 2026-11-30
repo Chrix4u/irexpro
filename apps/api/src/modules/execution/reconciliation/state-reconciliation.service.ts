@@ -1205,9 +1205,10 @@ export class StateReconciliationService {
               where: { tradeId: trade.id, userId: trade.userId, brokerConnectionId: connection.id },
             });
             const observedAt = new Date();
-            const deals = await adapter.getClosedTrades(
+            if (!adapter.getCompleteClosedTrades) continue;
+            const deals = await adapter.getCompleteClosedTrades(
               new Date(Math.max(0, trade.openedAt.getTime() - 60_000)),
-              observedAt,
+              new Date(Math.min(observedAt.getTime(), trade.closedAt.getTime() + 60_000)),
             );
             const proof = provePepperstoneDemoAcknowledgedEntry({
               brokerId: connection.brokerId,
