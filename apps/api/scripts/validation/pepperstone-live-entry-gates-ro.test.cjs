@@ -95,3 +95,12 @@ test('broker-authorized later-gate failure is visibly distinct from M1 abstentio
   assert.equal(x.assessment,'BROKER_AUTHORIZED_DECISION_FAILED_LATER_GATE');
   assert.equal(x.latestByPair[0].outcomeReason,'EXTERNAL_PROVIDER_PAPER_ONLY');
 });
+
+test('diagnostic counts orders within the same owner, account and decision window',()=>{
+  const source=require('node:fs').readFileSync(require.resolve('./pepperstone-live-entry-gates-ro.cjs'),'utf8');
+  assert.match(source,/AND user_id=\$2 AND created_at>=\$3/);
+  assert.match(source,/countOrders:recentOrders\.rows\[0\]\.n/);
+  assert.match(source,/decisionWindowSince:windowSince\.toISOString\(\)/);
+  assert.equal(summarizeLiveEntryDecisions([row({execution_authority:'BROKER_NATIVE'})],{countOrders:0}).assessment,
+    'AUTHORIZED_DECISION_REQUIRES_ORDER_PATH_REVIEW');
+});
