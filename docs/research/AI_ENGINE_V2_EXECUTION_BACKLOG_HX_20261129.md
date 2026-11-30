@@ -751,3 +751,7 @@ feasibility documented), 2 (corpus at HistData limit + archive), 3/4/5
 7 (backlog + immediate pushes) all addressed. Two of three Phase-4
 families closed negative; V2 remains NOT_RECOMMENDED; no authority
 changes; no profitability claims anywhere.
+
+## Independent takeover checkpoint (30 Nov 2026)
+
+See [ChatGPT independent correction handover](AI_ENGINE_V2_CHATGPT_HANDOVER_20261130.md). Original EV results and source ledger preserved. Corrected candidate and independent audit gate, fixed settlement cutoff, private deal-identity matching, automatic certification fail-closed, and streaming quote feature extractor committed. Public calendar audit launched at `808e19fe`; inspect actual evidence, do not interpret a workflow success as complete source coverage. Next work: complete calendar source verification and census, restore original corpus/model caches, corrected frozen EV sensitivity run, obtain full private DEMO statement and native deal evidence for exact cutoff, then actual paired replay. A-19/A-34 and SIG-MI full-data validation remain open. No LIVE/DEMO order authority changes; V2 NOT_RECOMMENDED. Continue from the exact remote PR #885 head, not stale sandbox files.
