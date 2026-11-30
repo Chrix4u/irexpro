@@ -4094,8 +4094,6 @@ export default function AiTradingPage() {
                   trades={execution?.closedExecutions ?? []}
                   currency={realisedCurrency}
                 />
-                <details className="ai-dashboard-details ai-performance-advanced">
-                  <summary>Performance breakdown</summary>
                 <section className="ai-performance-quality" aria-label="Realized profit quality">
                   <div className="ai-performance-quality__head">
                     <div>
@@ -4137,7 +4135,6 @@ export default function AiTradingPage() {
                     </div>
                   </div>
                 </section>
-                </details>
               </section>
             </section>
 
@@ -6110,8 +6107,6 @@ export default function AiTradingPage() {
                 </div>
               </section>
 
-              <details className="ai-dashboard-details ai-activity-advanced">
-                <summary>Recent AI Activity</summary>
               <section
                 className="ai-section ai-history-card ai-section--activity"
                 aria-labelledby="recent-ai-activity-title"
@@ -6127,6 +6122,7 @@ export default function AiTradingPage() {
                     View all
                   </Link>
                 </div>
+                <div className="ai-history-viewport">
                 {!execution || execution.recentExecutions.length === 0 ? (
                   <Card className="ai-empty-card ai-empty-card--compact">
                     <strong>No execution activity yet</strong>
@@ -6142,8 +6138,8 @@ export default function AiTradingPage() {
                     ))}
                   </div>
                 )}
+                </div>
               </section>
-              </details>
             </section>
 
             <details className="ai-dashboard-details ai-engine-advanced">
