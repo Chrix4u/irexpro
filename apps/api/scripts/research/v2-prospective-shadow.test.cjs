@@ -39,3 +39,34 @@ test('missing outcomes not counted as losses; actual V1 counts separate',()=>{
   assert.equal(r.v1Mirror.signals,1);assert.equal(r.v1Mirror.settled,0);
   assert.equal(r.excluded,1);assert.equal(r.actualV1BrokerAuthorizedDecisions,2);
 });
+
+const {selectSettlementWork}=require('./v2-prospective-shadow-run.cjs');
+const {hash}=require('./v2-prospective-shadow.cjs');
+test('matured LIVE observations remain settleable after switching to DEMO',()=>{
+  const owner='owner',live={id:'live-original',account_type:'LIVE'},demo={id:'demo-active',account_type:'DEMO'};
+  const make=(key,c,at=T)=>({kind:'DECISION',key,scopeHash:hash([owner,c.id]),
+    accountType:c.account_type,instrument:'EURUSD',registeredAt:at});
+  const decisions=[make('live',live),make('demo',demo),make('immature',live,T+HORIZON)];
+  const result=selectSettlementWork(decisions,[live,demo],owner,T+HORIZON+3*MINUTE);
+  assert.deepEqual(result.work.map(x=>[x.decision.key,x.connection.id]),[['live','live-original'],['demo','demo-active']]);
+  assert.equal(result.counts.notMature,1);
+  assert.equal(result.work[0].start,T);
+  assert.equal(result.work[0].finish,T+HORIZON);
+  const missing=selectSettlementWork(decisions,[demo],owner,T+HORIZON+3*MINUTE);
+  assert.deepEqual(missing.work.map(x=>x.decision.key),['demo']);
+  assert.equal(missing.counts.unmatched,1);
+});
+test('settlement selection fails closed on wrong owner, ambiguous scope or account type',()=>{
+  const owner='owner',live={id:'live',account_type:'LIVE'};
+  const d={kind:'DECISION',key:'a',scopeHash:hash([owner,live.id]),accountType:'LIVE',
+    instrument:'EURUSD',registeredAt:T};
+  const now=T+HORIZON+3*MINUTE;
+  for(const [connections,scope] of [[[live],'different-owner'],[[live,live],owner],[[{...live,account_type:'DEMO'}],owner]]){
+    const result=selectSettlementWork([d],connections,scope,now);
+    assert.equal(result.work.length,0);assert.equal(result.counts.unmatched,1);
+  }
+  const result=selectSettlementWork([d,{...d,key:'b'}, {...d,key:'c',registeredAt:null},
+    {...d,key:'settled'},{kind:'SETTLEMENT',key:'settled'}],[live],owner,now,1);
+  assert.equal(result.work.length,1);assert.equal(result.counts.deferredByLimit,1);
+  assert.equal(result.counts.invalid,1);
+});
