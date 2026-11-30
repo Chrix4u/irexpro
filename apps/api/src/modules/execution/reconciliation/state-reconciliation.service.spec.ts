@@ -232,6 +232,7 @@ describe('StateReconciliationService', () => {
     getAccountInfo: jest.Mock;
     getPositionById: jest.Mock;
     getClosedTrades: jest.Mock;
+    getCompleteClosedTrades: jest.Mock;
     getOrderById: jest.Mock;
     modifyOrder: jest.Mock;
   };
@@ -254,6 +255,7 @@ describe('StateReconciliationService', () => {
       }),
       getPositionById: jest.fn().mockResolvedValue(null),
       getClosedTrades: jest.fn().mockResolvedValue([]),
+      getCompleteClosedTrades: jest.fn().mockResolvedValue([]),
       getOrderById: jest.fn().mockResolvedValue(null),
       modifyOrder: jest.fn().mockResolvedValue({ success: true, status: 'FILLED' }),
     };
@@ -625,7 +627,7 @@ describe('StateReconciliationService', () => {
               : [orphan],
           );
         tradeRepo.findOne.mockResolvedValue(terminal);
-        adapter.getClosedTrades.mockResolvedValue(scenario === 'missing-deal' ? [] : [deal]);
+        adapter.getCompleteClosedTrades.mockResolvedValue(scenario === 'missing-deal' ? [] : [deal]);
         if (scenario === 'still-open') {
           adapter.getOpenPositions.mockResolvedValue([{ externalOrderId: '123456' }]);
         }
