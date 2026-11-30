@@ -120,7 +120,7 @@ const BEGIN_SQL = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
 const KNOWN_FLAGS = new Set(['--out-dir', '--keyring-dir', '--pnl-convention',
   '--pnl-convention-provenance', '--broker-report-net-usd',
   '--broker-report-gross-usd', '--require-fill-evidence',
-  '--cohort-start', '--cohort-end', '--settlement-cutoff']);
+  '--cohort-start', '--cohort-end', '--settlement-cutoff', '--broker-evidence-json']);
 
 // Review finding 3 (2026-11-30): a pre-entry decision may only be
 // labelled as an entry's provenance via EXACT intent linkage
@@ -199,7 +199,8 @@ const SCOPE_SQL = `
          bc.status            AS "connectionStatus",
          bc.authorization_status AS "authorizationStatus",
          bc.broker_id         AS "brokerId",
-         bc.account_type      AS "accountType"
+         bc.account_type      AS "accountType",
+         bc.account_id        AS "accountId"
   FROM broker.broker_connections bc
   WHERE bc.user_id = $1
     AND bc.id = $2
@@ -231,20 +232,25 @@ function tradesSql(hasFillLedger, hasDecisions) {
     ent.fills           AS "entryEvidenceFills",
     ent.qty             AS "entryEvidenceQtyLots",
     ent.vwap            AS "entryEvidenceVwap",
+    ent.deal_ids        AS "entryEvidenceDealIds",
     ext.fills           AS "exitEvidenceFills",
     ext.qty             AS "exitEvidenceQtyLots",
-    ext.vwap            AS "exitEvidenceVwap"` : `,
+    ext.vwap            AS "exitEvidenceVwap",
+    ext.deal_ids        AS "exitEvidenceDealIds"` : `,
     NULL::int           AS "entryEvidenceFills",
     NULL::numeric       AS "entryEvidenceQtyLots",
     NULL::numeric       AS "entryEvidenceVwap",
+    NULL::text[]        AS "entryEvidenceDealIds",
     NULL::int           AS "exitEvidenceFills",
     NULL::numeric       AS "exitEvidenceQtyLots",
-    NULL::numeric       AS "exitEvidenceVwap"`;
+    NULL::numeric       AS "exitEvidenceVwap",
+    NULL::text[]        AS "exitEvidenceDealIds"`;
   const evidenceJoin = hasFillLedger ? `
   LEFT JOIN LATERAL (
     SELECT COUNT(*)::int AS fills,
            SUM(e.quantity) AS qty,
-           SUM(e.quantity * e.price) / NULLIF(SUM(e.quantity), 0) AS vwap
+           SUM(e.quantity * e.price) / NULLIF(SUM(e.quantity), 0) AS vwap,
+           ARRAY_AGG(e.provider_deal_id::text ORDER BY e.provider_deal_id) AS deal_ids
     FROM trading.orders o2
     JOIN trading.order_fill_evidence e
       ON e.order_id = o2.id
@@ -256,7 +262,8 @@ function tradesSql(hasFillLedger, hasDecisions) {
   LEFT JOIN LATERAL (
     SELECT COUNT(*)::int AS fills,
            SUM(e.quantity) AS qty,
-           SUM(e.quantity * e.price) / NULLIF(SUM(e.quantity), 0) AS vwap
+           SUM(e.quantity * e.price) / NULLIF(SUM(e.quantity), 0) AS vwap,
+           ARRAY_AGG(e.provider_deal_id::text ORDER BY e.provider_deal_id) AS deal_ids
     FROM trading.orders o3
     JOIN trading.order_fill_evidence e
       ON e.order_id = o3.id
@@ -309,6 +316,7 @@ function tradesSql(hasFillLedger, hasDecisions) {
   return `
   SELECT
     t.id                                                       AS "tradeId",
+    t.external_position_id                                     AS "nativePositionId",
     t.instrument,
     t.direction,
     t.opened_at                                                AS "openedAt",
@@ -882,7 +890,7 @@ function reconcileAggregate(selectedAggregate, brokerReport) {
 // may produce identical totals. Until an independently sourced, identity-level
 // broker statement matcher is wired into this read-only export, certification
 // must fail closed. Descriptive replay remains available, with exclusions.
-function certifyPairedClaim(stats, brokerRecon) {
+function certifyPairedClaim(stats, brokerRecon, independentMatch = null) {
   const selected = stats.aggregateSelected;
   const blockers = [];
   if (!brokerRecon?.net?.pass || !brokerRecon?.gross?.pass) {
@@ -898,13 +906,19 @@ function certifyPairedClaim(stats, brokerRecon) {
       stats.cohort.excluded !== 0 || stats.cohort.evidenceAbsentEligible !== 0) {
     blockers.push('INCOMPLETE_PAIRED_COHORT_OR_FILL_EVIDENCE');
   }
-  blockers.push('INDEPENDENT_BROKER_DEAL_IDENTITY_MATCH_NOT_IMPLEMENTED');
+  if (!independentMatch?.independentIdentityMatched) {
+    blockers.push('INDEPENDENT_BROKER_DEAL_IDENTITY_MATCH_UNVERIFIED');
+  }
+  // Operator-supplied data is not cryptographic proof of origin. Keep
+  // automatic certification disabled until a trusted provenance protocol
+  // is independently reviewed; expose successful identity comparisons.
+  blockers.push('INDEPENDENT_SOURCE_AUTHENTICITY_REVIEW_REQUIRED');
   return {
     eligible: false,
     reason: blockers.join('; '),
     blockers,
     aggregateAgreementOnly: Boolean(brokerRecon?.net?.pass && brokerRecon?.gross?.pass),
-    independentDealIdentityMatched: false,
+    independentDealIdentityMatched: independentMatch?.independentIdentityMatched === true,
   };
 }
 
@@ -1006,6 +1020,7 @@ function parseArgs(argv) {
     pnlConventionProvenance: flags['--pnl-convention-provenance'] ?? '',
     brokerReportNetUsd: flags['--broker-report-net-usd'] ?? '',
     brokerReportGrossUsd: flags['--broker-report-gross-usd'] ?? '',
+    brokerEvidenceJson: flags['--broker-evidence-json'] ?? '',
     requireFillEvidence: flags['--require-fill-evidence'] === 'true',
     cohortStart: flags['--cohort-start'] ?? '',
     cohortEnd: flags['--cohort-end'] ?? '',
@@ -1098,6 +1113,7 @@ function requireArgs() {
       + '[--out-dir DIR] [--keyring-dir DIR] '
       + '[--pnl-convention NAME --pnl-convention-provenance TEXT] '
       + '[--broker-report-net-usd X --broker-report-gross-usd Y] '
+      + '[--broker-evidence-json PRIVATE_FILE] '
       + '[--require-fill-evidence]  (bounds from cohort-freeze.json)',
     );
     process.exit(2);
@@ -1329,7 +1345,7 @@ async function main() {
   const args = requireArgs();
   const {
     userId, connectionId, outDir, keyringDir, convention,
-    conventionProvenance, brokerReport, requireFillEvidence, cohort,
+    conventionProvenance, brokerReport, requireFillEvidence, cohort, brokerEvidenceJson,
   } = args;
   if (!userId || !connectionId) fail('INVALID_SCOPE');
 
@@ -1353,6 +1369,43 @@ async function main() {
   // Disjointness on BOTH the lexical and the resolved paths (review).
   assertDisjointDirs(outSafe.abs, keySafe.abs);
   assertDisjointDirs(outSafe.realAbs, keySafe.realAbs);
+
+  // Optional private native evidence: never read from or publish in Git.
+  // The original provider evidence must be independently obtained, not
+  // generated from the application database. Only its digest and aggregate
+  // comparison result leave this process.
+  let privateReport = null;
+  let privateReportDigest = null;
+  if (brokerEvidenceJson) {
+    let fd;
+    try {
+      const abs = path.resolve(brokerEvidenceJson);
+      const resolved = fs.realpathSync(abs);
+      if (isInsideRepo(abs, repoRootReal) || isInsideRepo(resolved, repoRootReal)) {
+        throw new Error('PRIVATE_REPORT_INSIDE_REPO');
+      }
+      const parent = fs.statSync(path.dirname(resolved));
+      if ((parent.mode & 0o077) !== 0 ||
+          (process.getuid && parent.uid !== process.getuid())) throw new Error('UNTRUSTED_REPORT_PARENT');
+      fd = fs.openSync(resolved, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      const st = fs.fstatSync(fd);
+      const limit = 32 * 1024 * 1024;
+      if (!st.isFile() || st.size <= 0 || st.size > limit || (st.mode & 0o077) !== 0 ||
+          (process.getuid && st.uid !== process.getuid())) throw new Error('INVALID_PRIVATE_REPORT');
+      const data = Buffer.alloc(st.size + 1);
+      let n = 0;
+      while (n < data.length) {
+        const k = fs.readSync(fd, data, n, data.length - n, null);
+        if (!k) break;
+        n += k;
+      }
+      if (n !== st.size) throw new Error('REPORT_CHANGED_DURING_READ');
+      const bytes = data.subarray(0,n);
+      privateReportDigest = crypto.createHash('sha256').update(bytes).digest('hex');
+      privateReport = JSON.parse(bytes.toString('utf8'));
+    } catch { fail('PRIVATE_BROKER_EVIDENCE_INVALID'); }
+    finally { if (fd !== undefined) fs.closeSync(fd); }
+  }
 
   const { Client } = require('pg');
   const client = new Client({
@@ -1416,6 +1469,10 @@ async function main() {
       // report. Outside tolerance the export aborts.
       const brokerRecon = reconcileAggregate(stats.aggregateSelected,
         brokerReport);
+      const independentMatch = privateReport ? require('./v2_broker_deal_match.cjs')
+        .comparePrivateBrokerDeals({ rows: raw, report: privateReport, scope, cohort,
+          semantics: (row) => pnlSemantics(row, convention) }) : null;
+      if (independentMatch) independentMatch.sourceSha256 = privateReportDigest;
 
       // Pseudonymization: per-export salt kept ONLY in the keyring dir.
       const salt = crypto.randomBytes(32).toString('hex');
@@ -1643,7 +1700,8 @@ async function main() {
             net: Number(stats.aggregate.net.toFixed(6)),
           },
           brokerReportReconciliation: brokerRecon,
-          certifiedPairedClaim: certifyPairedClaim(stats, brokerRecon),
+          privateBrokerEvidenceComparison: independentMatch,
+          certifiedPairedClaim: certifyPairedClaim(stats, brokerRecon, independentMatch),
           fillEvidence: {
             quantityUnit: FILL_QTY_UNIT,
             status: stats.evidenceStatus,
