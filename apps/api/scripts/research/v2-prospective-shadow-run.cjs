@@ -11,6 +11,38 @@ function readLedger(p){
   if(!st.isFile()||(st.mode&0o077)!==0||st.size>MAX_LEDGER)throw Error('LEDGER_INVALID_OR_FULL');
   return fs.readFileSync(p,'utf8').split('\n').filter(Boolean).map(JSON.parse);
 }
+// Old observations may mature after the selected market source changes.
+// Match only the original owner-bound scope, never the currently active
+// account's prices. Unresolvable or ambiguous scopes remain pending.
+function selectSettlementWork(events,connections,owner,observedAt,limit=100){
+  const scopes=new Map();
+  for(const c of connections){
+    if(!c.id||!['DEMO','LIVE'].includes(c.account_type))continue;
+    const k=hash([owner,c.id]);
+    if(!scopes.has(k))scopes.set(k,[]);
+    scopes.get(k).push(c);
+  }
+  const settled=new Set(events.filter(e=>e.kind==='SETTLEMENT').map(e=>e.key));
+  const seen=new Set(),work=[];
+  const counts={notMature:0,unmatched:0,invalid:0,deferredByLimit:0};
+  for(const d of events){
+    if(d.kind!=='DECISION'||settled.has(d.key)||seen.has(d.key))continue;
+    seen.add(d.key);
+    if(typeof d.key!=='string'||!PAIRS.includes(d.instrument)||
+        !Number.isSafeInteger(d.registeredAt)||d.registeredAt<=0){
+      counts.invalid++;continue;
+    }
+    const start=Math.ceil(d.registeredAt/MINUTE)*MINUTE,finish=start+HORIZON;
+    if(observedAt<finish+3*MINUTE){counts.notMature++;continue;}
+    const matches=scopes.get(d.scopeHash)||[];
+    if(matches.length!==1||matches[0].account_type!==d.accountType){
+      counts.unmatched++;continue;
+    }
+    if(work.length>=limit){counts.deferredByLimit++;continue;}
+    work.push({decision:d,connection:matches[0],start,finish});
+  }
+  return {work,counts};
+}
 async function main(){
   const envPath=required('V2_SHADOW_API_ENV_PATH'),state=required('V2_SHADOW_STATE_DIR');
   const st=fs.lstatSync(state);
@@ -35,24 +67,24 @@ async function main(){
     const own=events.filter(e=>e.scopeHash===k);
     return {scopeAlias:k.slice(0,16),accountType:own[0].accountType,...summarize(own)};
   });
-  let accountType=null,sourceStatus='NO_UNIQUE_ACTIVE_SOURCE';
+  let accountType=null,sourceStatus='NO_UNIQUE_ACTIVE_SOURCE',settlementDiagnostics=null;
   await db.connect();
   try{
     await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const scope=(await db.query("SELECT DISTINCT b.id,b.account_type FROM broker.broker_connections b JOIN trading.trading_sessions s ON s.broker_connection_id=b.id AND s.user_id=b.user_id WHERE b.user_id=$1 AND b.broker_id='pepperstone-ctrader' AND b.account_type IN ('DEMO','LIVE') AND b.status='CONNECTED' AND b.deleted_at IS NULL AND s.status='ACTIVE'",[env.VPS_FOREX_SCANNER_USER_ID])).rows;
+    const known=(await db.query("SELECT id,account_type FROM broker.broker_connections WHERE user_id=$1 AND broker_id='pepperstone-ctrader' AND account_type IN ('DEMO','LIVE') AND status='CONNECTED' AND deleted_at IS NULL",[env.VPS_FOREX_SCANNER_USER_ID])).rows;
+    const selected=selectSettlementWork(events,known,env.VPS_FOREX_SCANNER_USER_ID,observedAt);
+    settlementDiagnostics={...selected.counts,processed:selected.work.length};
+    for(const {decision:d,connection:c,start,finish} of selected.work){
+      const rows=(await db.query("SELECT bucket_time,source,bid_close,ask_close,last_quote_sample_at FROM market_data.provider_quote_candles WHERE connection_id=$1 AND instrument=$2 AND timeframe='M1' AND bucket_time=ANY($3::timestamptz[])",[c.id,d.instrument,[new Date(start).toISOString(),new Date(finish).toISOString()]])).rows;
+      append({kind:'SETTLEMENT',key:d.key,scopeHash:d.scopeHash,accountType:d.accountType,settledAt:Date.now(),
+        ...settle(d,rows.find(r=>new Date(r.bucket_time).getTime()===start),rows.find(r=>new Date(r.bucket_time).getTime()===finish))});
+    }
     // Data source only. Even if LIVE market quotes are selected, V2 has no
     // account execution capability. Never mix accounts in a paired record.
     if(scope.length===1){
       const c=scope[0],scopeHash=hash([env.VPS_FOREX_SCANNER_USER_ID,c.id]);
       accountType=c.account_type;sourceStatus='ACTIVE_MARKET_SOURCE';
-      const pending=events.filter(e=>e.kind==='DECISION'&&e.scopeHash===scopeHash&&!keys.has('SETTLEMENT:'+e.key));
-      for(const d of pending.slice(0,100)){
-        const start=Math.ceil(d.registeredAt/MINUTE)*MINUTE,finish=start+HORIZON;
-        if(observedAt<finish+3*MINUTE)continue;
-        const rows=(await db.query("SELECT bucket_time,source,bid_close,ask_close,last_quote_sample_at FROM market_data.provider_quote_candles WHERE connection_id=$1 AND instrument=$2 AND timeframe='M1' AND bucket_time=ANY($3::timestamptz[])",[c.id,d.instrument,[new Date(start).toISOString(),new Date(finish).toISOString()]])).rows;
-        append({kind:'SETTLEMENT',key:d.key,scopeHash,accountType,settledAt:Date.now(),
-          ...settle(d,rows.find(r=>new Date(r.bucket_time).getTime()===start),rows.find(r=>new Date(r.bucket_time).getTime()===finish))});
-      }
       for(const pair of PAIRS){
         const bars=(await db.query("SELECT bucket_time,open,high,low,close,source FROM market_data.provider_quote_candles WHERE connection_id=$1 AND instrument=$2 AND timeframe='M5' AND bucket_time+INTERVAL '5 minutes'<=$3::timestamptz ORDER BY bucket_time DESC LIMIT 150",[c.id,pair,new Date(observedAt).toISOString()])).rows.reverse();
         const d=evaluate(bars,pair,Date.now());statuses[pair]=d.status;
@@ -66,7 +98,7 @@ async function main(){
     await db.query('ROLLBACK');
   }finally{await db.end();}
   const result={artifact:'v2-prospective-entry-shadow-v1',generatedAt:new Date().toISOString(),authority:'NONE',researchOnly:true,
-    sourceStatus,marketSourceAccountType:accountType,perInstrument:statuses,
+    sourceStatus,marketSourceAccountType:accountType,perInstrument:statuses,settlementDiagnostics,
     comparison:'V1 research mirror versus pinned V2 research entry policy; actual V1 authorization counts separate',
     horizon:'30 minute quote-spread-adjusted mark; not realized trades; commissions/swap/slippage excluded',
     comparisonsBySource:scopes()};
@@ -76,3 +108,5 @@ async function main(){
   console.log(JSON.stringify(result));
 }
 if(require.main===module)main().catch(()=>{console.error('V2_SHADOW_RUN_FAILED');process.exitCode=1;});
+
+module.exports={selectSettlementWork};
