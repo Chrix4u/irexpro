@@ -36,6 +36,7 @@ import { formatAgeSeconds } from "@/lib/duration";
 import { mapApiError } from "@/lib/error-mapping";
 import { loadLiveAccountPositions } from "@/lib/live-account";
 import { resolveAiOpenPositionRows } from "@/lib/ai-open-positions";
+import { describeOpenPositionFeed, type PositionFeedStatus } from "@/lib/open-position-feed";
 import { estimatePepperstoneDemoRoundTripCommission } from "@/lib/open-commission-presentation";
 import { closedTradePathPresentation } from "@/lib/trade-path-diagnostics";
 import { hasPendingClosedTradeSettlement, missingClosedTradeSettlementFields } from "@/lib/closed-trade-settlement";
@@ -1473,7 +1474,6 @@ function TradeReadinessGauge({
   entryDiagnostic: DemoFocusedEntryDiagnosticView | null;
 }) {
   const angle = -180 + Math.max(0, Math.min(100, score)) * 1.8;
-  const scanAngle = -180 + scanFrame.sweepPercent * 1.8;
   const tone = band === "READY" ? "ready" : band === "FORMING" ? "forming" : "waiting";
   const entryEvidence = summarizeDemoEntryEvidence(entryDiagnostic);
   const evidenceDelayed = entryEvidence?.delayed === true;
@@ -1501,20 +1501,44 @@ function TradeReadinessGauge({
         aria-valuenow={score}
         aria-valuetext={`${headline}. ${explainTradeReadinessScore(score, tradeExpected)}`}
       >
-        <div className="ai-readiness__arc" aria-hidden="true">
-          <span className="ai-readiness__scan-needle" style={{ transform: `rotate(${scanAngle}deg)` }} />
-          <span className="ai-readiness__needle" style={{ transform: `rotate(${angle}deg)` }} />
-          <span className="ai-readiness__hub" />
-        </div>
+        <svg className="ai-readiness__dial" viewBox="0 0 320 174" aria-hidden="true">
+          {[
+            { start: 0, end: 25, color: "#ef4444" },
+            { start: 25, end: 50, color: "#f97316" },
+            { start: 50, end: 75, color: "#eab308" },
+            { start: 75, end: 100, color: "#22c55e" },
+          ].map(({ start, end, color }) => {
+            const point = (value: number) => {
+              const radians = Math.PI + value * Math.PI / 100;
+              return `${160 + 140 * Math.cos(radians)} ${154 + 140 * Math.sin(radians)}`;
+            };
+            return <path key={start} d={`M ${point(start)} A 140 140 0 0 1 ${point(end)}`} stroke={color} strokeWidth="14" fill="none" />;
+          })}
+          {[0, 20, 40, 60, 80, 100].map((value) => {
+            const radians = Math.PI + value * Math.PI / 100;
+            const x = Math.cos(radians);
+            const y = Math.sin(radians);
+            return (
+              <g key={value} data-gauge-tick={value}>
+                <line x1={160 + 128 * x} y1={154 + 128 * y} x2={160 + 119 * x} y2={154 + 119 * y} stroke="currentColor" strokeWidth="1.5" />
+                <text x={160 + 103 * x} y={154 + 103 * y} textAnchor="middle" dominantBaseline="middle" fill="currentColor" fontSize="12" fontWeight="600">{value}</text>
+              </g>
+            );
+          })}
+          <g className="ai-readiness__dial-pointer" style={{ transform: `rotate(${angle}deg)` }}>
+            <path d="M 160 151 L 268 154 L 160 157 Z" fill="currentColor" />
+          </g>
+          <circle cx="160" cy="154" r="6" fill="var(--bg-card)" stroke="currentColor" strokeWidth="2" />
+        </svg>
         <strong className="ai-readiness__score">{score}</strong>
         <span className="ai-readiness__score-label">/ 100</span>
       </div>
-      <p className="ai-readiness__score-caption">
+      <p className="ai-readiness__score-caption" tabIndex={0}>
         {explainTradeReadinessScore(score, tradeExpected)}
       </p>
       <div className={`ai-readiness__scan-live${evidenceDelayed ? " ai-readiness__scan-live--delayed" : ""}`}>
         <span className="ai-readiness__scan-pulse" aria-hidden="true" />
-        <div>
+        <div className="ai-readiness__scan-copy" tabIndex={0}>
           <span>{evidenceDelayed ? "Scan evidence delayed" : "Scanner activity"}</span>
           <strong>{evidenceDelayed ? "Awaiting fresh model decisions" : scanFrame.stage.label}</strong>
           <small>
@@ -1537,7 +1561,7 @@ function TradeReadinessGauge({
           </div>
         ))}
       </div>
-      <div className="ai-readiness__copy">
+      <div className="ai-readiness__copy" role="region" aria-label="Current trade readiness explanation" tabIndex={0}>
         <strong>{headline}</strong>
         <p>{detail}</p>
         {instrument ? (
@@ -1546,22 +1570,27 @@ function TradeReadinessGauge({
           </span>
         ) : null}
       </div>
-      {entryEvidence ? (
-        <div className="ai-readiness__entry-evidence" role="status">
-          <strong>{entryEvidence.headline}</strong>
-          <small>{entryEvidence.detail}</small>
-          <small>Counts are repeated model checks, not independent opportunities.</small>
-        </div>
-      ) : null}
-      <div className="ai-readiness__legend" aria-hidden="true">
-        <span><i className="is-waiting" />Wait</span>
-        <span><i className="is-forming" />Forming</span>
-        <span><i className="is-ready" />Ready</span>
+      <div className="ai-readiness__entry-evidence" role="status" tabIndex={0}>
+        {entryEvidence ? (
+          <>
+            <strong>{entryEvidence.headline}</strong>
+            <small>{entryEvidence.detail}</small>
+            <small>Counts are repeated model checks, not independent opportunities.</small>
+          </>
+        ) : (
+          <small>No active DEMO entry evidence to display.</small>
+        )}
       </div>
-      <p className="ai-readiness__disclaimer">
+      <div className="ai-readiness__legend" aria-hidden="true">
+        <span><i style={{ background: "#ef4444" }} />0–25</span>
+        <span><i style={{ background: "#f97316" }} />25–50</span>
+        <span><i style={{ background: "#eab308" }} />50–75</span>
+        <span><i style={{ background: "#22c55e" }} />75–100</span>
+      </div>
+      <p className="ai-readiness__disclaimer" tabIndex={0}>
         {tradeExpected
-          ? "Green means the current setup is eligible. Final dispatch checks can still prevent an order if conditions change."
-          : "The white needle is the real readiness score. The moving teal sweep shows continuous scanning activity; it does not change the model score."}
+          ? "The setup is eligible. Final dispatch checks can still prevent an order if conditions change."
+          : "The needle shows the model score. Color bands are visual guides, not execution permission. Scanner activity is shown separately."}
       </p>
     </section>
   );
@@ -1854,7 +1883,7 @@ export default function AiTradingPage() {
     summary: ClosedTradeReportSummaryView;
   } | null>(null);
   const [livePositions, setLivePositions] = useState<LivePositionRowView[]>([]);
-  const [positionsLoaded, setPositionsLoaded] = useState(false);
+  const [positionFeedStatus, setPositionFeedStatus] = useState<PositionFeedStatus>("PENDING");
   const [market, setMarket] = useState<MarketIntelligenceView | null>(null);
   const [chartInstrument, setChartInstrument] = useState("EURUSD");
   const previousAiFocusRef = useRef<string | null>(null);
@@ -1927,6 +1956,21 @@ export default function AiTradingPage() {
   const latestEndedFetchedAt = useRef(0);
   const runtimeStatusInFlight = useRef(false);
   const positionsRefreshInFlight = useRef(false);
+  const positionRequestSequence = useRef(0);
+  const positionAppliedSequence = useRef(0);
+  const applyPositionRead = useCallback(
+    (sequence: number, rows: LivePositionRowView[] | null) => {
+      if (sequence < positionAppliedSequence.current) return;
+      positionAppliedSequence.current = sequence;
+      if (rows === null) {
+        setPositionFeedStatus("STALE");
+        return;
+      }
+      setLivePositions(rows);
+      setPositionFeedStatus("CURRENT");
+    },
+    [],
+  );
   const tacticalRefreshInFlight = useRef(false);
 
   const controlStateReady = Boolean(
@@ -2367,6 +2411,7 @@ export default function AiTradingPage() {
               to: realisedWindowEnd.toISOString(),
             })
           : Promise.resolve(null);
+        const positionReadSequence = ++positionRequestSequence.current;
         const [executionResult, positionsResult, realisedReportResult] =
           await Promise.allSettled([
             brokerId ? loadTraderExecutionSnapshot(brokerId) : Promise.resolve(null),
@@ -2392,10 +2437,7 @@ export default function AiTradingPage() {
           setExecution(snapshot);
           setExecutionScopedBrokerId(brokerId || null);
         }
-        if (positions) {
-          setLivePositions(positions);
-          setPositionsLoaded(true);
-        }
+        applyPositionRead(positionReadSequence, positions);
         if (brokerId && realisedReport && selectedBrokerIdRef.current === brokerId) {
           setRealised24hReport({
             brokerConnectionId: brokerId,
@@ -2437,7 +2479,7 @@ export default function AiTradingPage() {
         if (showSpinner) setLoading(false);
       }
     },
-    [user, emitActivityToasts],
+    [user, emitActivityToasts, applyPositionRead],
   );
 
   useEffect(() => {
@@ -2764,12 +2806,13 @@ export default function AiTradingPage() {
     const refreshPositions = async () => {
       if (positionsRefreshInFlight.current) return;
       positionsRefreshInFlight.current = true;
+      const sequence = ++positionRequestSequence.current;
       try {
         const next = await loadLiveAccountPositions();
-        if (!disposed) setLivePositions(next.positions);
+        if (!disposed) applyPositionRead(sequence, next.positions);
       } catch {
-        // The broader workspace refresh owns the user-facing warning. Keep the
-        // last authoritative snapshot instead of flashing empty/zero state.
+        if (!disposed) applyPositionRead(sequence, null);
+        // Retain last-known positions and label them as stale.
       } finally {
         positionsRefreshInFlight.current = false;
       }
@@ -2790,7 +2833,7 @@ export default function AiTradingPage() {
       document.removeEventListener("visibilitychange", refreshWhenVisible);
       window.removeEventListener("focus", refreshOnFocus);
     };
-  }, [user]);
+  }, [user, applyPositionRead]);
 
   useEffect(() => {
     if (!pendingAutomationAction) return;
@@ -2972,6 +3015,7 @@ export default function AiTradingPage() {
         // Otherwise unresolved/manual-looking rows stay visible until the
         // authoritative positions endpoint says they are gone.
         if (summary.state === "COMPLETE" && summary.targetCount !== null) {
+          positionAppliedSequence.current = ++positionRequestSequence.current;
           setLivePositions((current) => {
             const brokerPositions = current.filter(
               (position) => position.brokerConnectionId === selectedBroker.id,
@@ -2986,6 +3030,7 @@ export default function AiTradingPage() {
         // Refresh the positions resource directly after Stop instead of relying
         // solely on the broader workspace refresh, which can briefly retain its
         // pre-stop snapshot. A short second read absorbs provider persistence lag.
+        const immediateSequence = ++positionRequestSequence.current;
         try {
           const immediate = await loadLiveAccountPositions();
           const remainingForBroker = immediate.positions.filter(
@@ -2995,15 +3040,18 @@ export default function AiTradingPage() {
             summary.state === "COMPLETE" && summary.unresolvedCount === 0;
 
           if (!closureShouldBeComplete || remainingForBroker.length === 0) {
-            setLivePositions(immediate.positions);
+            applyPositionRead(immediateSequence, immediate.positions);
           } else {
+            applyPositionRead(immediateSequence, null);
             window.setTimeout(() => {
+              const sequence = ++positionRequestSequence.current;
               void loadLiveAccountPositions()
-                .then((latest) => setLivePositions(latest.positions))
-                .catch(() => undefined);
+                .then((latest) => applyPositionRead(sequence, latest.positions))
+                .catch(() => applyPositionRead(sequence, null));
             }, 500);
           }
         } catch {
+          applyPositionRead(immediateSequence, null);
           // The optimistic COMPLETE update above remains visible. The normal
           // polling loop will reconcile against the server on its next pass.
         }
@@ -3076,9 +3124,8 @@ export default function AiTradingPage() {
     }
   }
 
-  const aiOpenPositions = useMemo(
-    () =>
-      resolveAiOpenPositionRows({
+  const aiOpenPositions = useMemo(() => {
+    const rows = resolveAiOpenPositionRows({
         executionMode: terminal?.session?.executionMode ?? null,
         executionOpenPositions: execution?.openPositions ?? null,
         livePositions,
@@ -3090,9 +3137,11 @@ export default function AiTradingPage() {
           terminal?.primaryBroker?.displayName ??
           terminal?.primaryBroker?.brokerName ??
           null,
-      }),
-    [execution?.openPositions, livePositions, terminal],
-  );
+      });
+    return positionFeedStatus === "CURRENT"
+      ? rows
+      : rows.map((row) => ({ ...row, markIsStale: true }));
+  }, [execution?.openPositions, livePositions, terminal, positionFeedStatus]);
 
   async function closePositionNow(tradeId: string) {
     if (closingTradeId || closingAllPositions) return;
@@ -3230,24 +3279,23 @@ export default function AiTradingPage() {
   const averageLossDisplay = realised24hAverageLoss
     ? signedMoney(`-${realised24hAverageLoss}`, realisedCurrency)
     : "—";
-  const positionCurrencies = Array.from(
-    new Set(
-      aiOpenPositions
-        .map((position) => position.accountCurrency ?? "")
-        .filter(Boolean),
-    ),
-  );
-  const positionCurrency =
-    positionCurrencies.length === 1 ? positionCurrencies[0] : null;
-  const totalUnrealisedPnl =
-    aiOpenPositions.length > 0 && positionCurrencies.length === 1
-      ? sumDecimalStrings(
-          aiOpenPositions.map((position) => position.unrealisedPnl),
-        )
+  const positionDisplay = describeOpenPositionFeed(aiOpenPositions, positionFeedStatus);
+  const positionCurrency = positionDisplay.currency;
+  const totalUnrealisedPnl = positionDisplay.emptyConfirmed
+    ? "0"
+    : positionCurrency !== null
+      ? sumDecimalStrings(aiOpenPositions.map((position) => position.unrealisedPnl))
       : null;
-  const totalUnrealisedPnlUnavailable =
-    aiOpenPositions.length > 0 &&
-    (positionCurrencies.length !== 1 || totalUnrealisedPnl === null);
+  const totalUnrealisedPnlUnavailable = totalUnrealisedPnl === null;
+  const openPositionPnlLabel = positionDisplay.emptyConfirmed
+    ? money("0", allocation?.accountCurrency)
+    : aiOpenPositions.length === 0
+      ? positionFeedStatus === "PENDING" ? "Checking positions" : "Positions unavailable"
+      : positionCurrency === null
+        ? "Mixed or unknown currencies"
+        : totalUnrealisedPnlUnavailable
+          ? "Awaiting complete broker marks"
+          : `${positionDisplay.lastKnown ? "Last known · " : ""}${signedMoney(totalUnrealisedPnl, positionCurrency)}`;
   const tradeReadiness = deriveTradeReadinessUiState({
     automationOn,
     brokerAccountType: selectedBroker?.accountType ?? null,
@@ -3283,7 +3331,7 @@ export default function AiTradingPage() {
     watchedInstruments,
   });
   const activeModelUi = deriveActiveModelUiState(m1TacticalStatus);
-  const openPnlTone = totalUnrealisedPnlUnavailable || totalUnrealisedPnl == null
+  const openPnlTone = positionDisplay.lastKnown || totalUnrealisedPnlUnavailable || totalUnrealisedPnl == null
     ? "neutral"
     : Number(totalUnrealisedPnl) < 0
       ? "negative"
@@ -3434,6 +3482,10 @@ export default function AiTradingPage() {
           </div>
         </section>
 
+        <section className="ai-live-notices" aria-label="Trading notices" tabIndex={0}>
+        {!error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && (
+          <p className="ai-live-notices__empty">No current trading notices.</p>
+        )}
         {error && <Alert variant="error">{error}</Alert>}
         {terminal?.controlWarnings.map((warning) => (
           <Alert key={warning} variant="warning">
@@ -3471,6 +3523,8 @@ export default function AiTradingPage() {
           </Alert>
         )}
 
+        </section>
+
         {loading && !terminal ? (
           <Card title="Loading AI Trader">
             <LoadingSpinner text="Loading broker, allocation and trading activity…" />
@@ -3503,15 +3557,9 @@ export default function AiTradingPage() {
               />
               <FinancialKpi
                 label="Open P&L"
-                loading={!positionsLoaded && !activityWarning}
-                value={
-                  aiOpenPositions.length === 0
-                    ? money("0", allocation?.accountCurrency)
-                    : totalUnrealisedPnlUnavailable
-                      ? "Awaiting marks"
-                      : signedMoney(totalUnrealisedPnl, positionCurrency ?? allocation?.accountCurrency)
-                }
-                hint={`${aiOpenPositions.length} open position${aiOpenPositions.length === 1 ? "" : "s"}`}
+                loading={positionFeedStatus === "PENDING"}
+                value={openPositionPnlLabel}
+                hint={positionDisplay.countLabel}
                 tone={openPnlTone}
               />
             </section>
@@ -3522,7 +3570,7 @@ export default function AiTradingPage() {
                 <strong>{activeModelUi.label}</strong>
                 <small>{activeModelUi.engineCode}</small>
               </div>
-              <div className="ai-active-model-strip__signals">
+              <div className="ai-active-model-strip__signals" role="region" aria-label="Live model signal details" tabIndex={0}>
                 <span>{activeModelUi.authorityLabel}</span>
                 <span>{activeModelUi.planBLabel}</span>
                 <span>{activeModelUi.trainedExpertLabel}</span>
@@ -3977,7 +4025,7 @@ export default function AiTradingPage() {
                   </div>
                 )}
                 {automationOn && demoEntryDiagnostic?.scope === "ACTIVE_CTRADER_DEMO" && (
-                  <div className="ai-control-card__diagnosis" aria-label="Why no new DEMO trades">
+                  <div className="ai-control-card__diagnosis" role="region" aria-label="Why no new DEMO trades" tabIndex={0}>
                     <strong>Why no new trades? · Last 60 minutes</strong>
                     <small>
                       {demoEntryDiagnostic.evaluatedDecisions} M1 checks ·{" "}
@@ -4161,10 +4209,10 @@ export default function AiTradingPage() {
                 <Card className="ai-overview-card ai-overview-card--compact">
                   <span className="ai-control-card__label">Open positions</span>
                   <strong className="ai-overview-card__value">
-                    {aiOpenPositions.length}
+                    {positionDisplay.countLabel}
                   </strong>
                   <span className="muted text-sm">
-                    Live AI-managed positions
+                    AI-managed positions
                   </span>
                 </Card>
                 <Card className="ai-overview-card ai-overview-card--compact">
@@ -5916,21 +5964,14 @@ export default function AiTradingPage() {
                     <span>Total unrealized P&amp;L</span>
                     <strong
                       className={
-                        totalUnrealisedPnlUnavailable
+                        totalUnrealisedPnlUnavailable || positionDisplay.lastKnown
                           ? ""
                           : totalUnrealisedPnl?.startsWith("-")
                             ? "is-negative"
                             : "is-positive"
                       }
                     >
-                      {aiOpenPositions.length === 0
-                        ? money("0", allocation?.accountCurrency)
-                        : totalUnrealisedPnlUnavailable
-                          ? "Awaiting complete broker marks"
-                          : `${totalUnrealisedPnl!.startsWith("-") ? "" : "+"}${money(
-                              totalUnrealisedPnl,
-                              positionCurrency ?? allocation?.accountCurrency,
-                            )}`}
+                      {openPositionPnlLabel}
                     </strong>
                   </div>
                   <div
@@ -5955,8 +5996,8 @@ export default function AiTradingPage() {
                       Grid
                     </button>
                   </div>
-                  <Badge variant={aiOpenPositions.length ? "success" : "info"}>
-                    {aiOpenPositions.length} open
+                  <Badge variant={aiOpenPositions.length && !positionDisplay.lastKnown ? "success" : "info"}>
+                    {positionDisplay.countLabel}
                   </Badge>
                   {aiOpenPositions.length > 0 && (
                     <Button
@@ -5974,7 +6015,7 @@ export default function AiTradingPage() {
               </div>
               {aiOpenPositions.length === 0 ? (
                 <Card className="ai-empty-card">
-                  <strong>No positions open right now</strong>
+                  <strong>{positionDisplay.emptyConfirmed ? "No positions open right now" : "Current positions not verified"}</strong>
                   {recentExecutionActivity.executionCount > 0 ? (
                     <p className="muted">
                       <strong>AI traded in the last 24 hours:</strong>{" "}
@@ -6006,8 +6047,8 @@ export default function AiTradingPage() {
                     </p>
                   ) : null}
                   <p className="muted">
-                    Current unrealized P&amp;L:{" "}
-                    {money("0", allocation?.accountCurrency)}.
+                    {positionDisplay.emptyConfirmed ? "Current unrealized P&L: " : "Position feed: "}
+                    {openPositionPnlLabel}.
                   </p>
                   {latestClosedTrade ? (
                     <>
@@ -6322,7 +6363,7 @@ export default function AiTradingPage() {
                 </div>
                 <div>
                   <span>Open positions shown</span>
-                  <strong>{aiOpenPositions.length}</strong>
+                  <strong>{positionDisplay.countLabel}</strong>
                 </div>
               </div>
 
