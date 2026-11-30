@@ -7,7 +7,7 @@
  * trades and their associated decision history from the production
  * evidence database into a frozen, pseudonymized CSV + manifest consumed
  * by the research-only TM2 replay (apps/api/scripts/research/v2_tm2_run.py,
- * schema v2 per AI_ENGINE_V2_TM2_AMENDMENT2_20261130.md).
+ * schema v4 per AI_ENGINE_V2_TM2_AMENDMENT2/4_20261130.md).
  *
  * This script is the ONLY sanctioned path from the production evidence
  * base into research. It is READ-ONLY: the session is forced read-only
@@ -25,20 +25,47 @@
  *   - broker-native fill corroboration from the append-only
  *     trading.order_fill_evidence ledger when present.
  *
+ * P&L classification (schema v4, independent re-review 2026-11-30):
+ *   - ONE convention per export. The declared production convention
+ *     (realised_pnl = GROSS, commission/swap SIGNED, net = gross + costs)
+ *     is the sole default; an alternate (--pnl-convention NET_SIGNED_COSTS)
+ *     is applied ONLY when the operator names it AND supplies independent
+ *     provenance (--pnl-convention-provenance). No nearest-fit inference,
+ *     no positive-commission-to-rebate conversion.
+ *   - realizedPnlGross = the VERIFIED gross (blank when unverified); a row
+ *     that fails the convention is CONVENTION_MISMATCH and counts toward
+ *     the 10% abort threshold.
+ *   - Fill evidence is OK only when the complete ledger quantity equals
+ *     the executed units AND the VWAP matches within 2 pips.
+ *   - MFE/MAE is supported only with both extrema, a positive observation
+ *     count, an observation time on the trade's own path and the realized
+ *     gross inside the observed envelope.
+ *   - Explicit per-row paired-cohort policy: pairedCohortEligible /
+ *     cohortExclusionReason; the aggregate of the eligible cohort is
+ *     reconciled against --broker-report-net-usd / --broker-report-gross-usd
+ *     (the authoritative broker report) when supplied.
+ *
  * Safety:
  *   - pseudonymized identifiers (HMAC-SHA256 under a per-export salt;
  *     the salt and re-identification map stay in the operator keyring
  *     directory and are NEVER exported);
- *   - output files written 0600 inside a 0700 directory;
+ *   - output files written 0600 inside a 0700 directory created with mode
+ *     0700 under a private trusted parent;
  *   - refuses to write inside the repository work tree;
+ *   - the keyring is established BEFORE any CSV is published; an atomic
+ *     completion marker is written LAST (its presence = a complete export);
  *   - SHA-256 of the CSV in the manifest + a .sha256 sidecar for both
  *     artifacts;
+ *   - logs never contain raw trade ids or DB error details;
  *   - no credentials and no private broker records are emitted.
  *
  * Usage:
  *   node apps/api/scripts/research/v1_signal_history_export.cjs \
  *        <user-id> <broker-connection-id> \
- *        [--out-dir DIR] [--keyring-dir DIR]
+ *        [--out-dir DIR] [--keyring-dir DIR] \
+ *        [--pnl-convention NAME --pnl-convention-provenance TEXT] \
+ *        [--broker-report-net-usd X --broker-report-gross-usd Y] \
+ *        [--require-fill-evidence]
  *
  * Environment: DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, DB_SSL
  * (same variables as apps/api; see apps/api/.env.example — loaded from
@@ -48,6 +75,7 @@
  *   v1_demo_trade_history_<yyyymmdd>.csv
  *   v1_demo_trade_history_<yyyymmdd>.manifest.json
  *   v1_demo_trade_history_<yyyymmdd>.sha256
+ *   v1_demo_trade_history_<yyyymmdd>.complete.json   (atomic, written LAST)
  * and, in the SEPARATE keyring dir (do NOT copy to research):
  *   pseudonym.key, pseudonym-map.json
  *
@@ -59,7 +87,8 @@
  *     hardcoded "../../.." that resolves to apps/;
  *   - out/keyring dirs must be OUTSIDE the repository, lexically AND
  *     after realpath resolution (symlink escapes rejected);
- *   - out/keyring dirs must not contain one another (non-overlapping);
+ *   - out/keyring dirs must not contain one another on BOTH the lexical
+ *     and the resolved paths, and are re-checked after creation;
  *   - the leaf directories are created EXCLUSIVELY (they must not
  *     already exist) and every artifact file is opened with 'wx' —
  *     same-day overwrite is rejected, not silently clobbered;
@@ -77,7 +106,9 @@ const SESSION_SETUP_SQL = 'SET SESSION CHARACTERISTICS AS TRANSACTION '
   + 'ISOLATION LEVEL REPEATABLE READ READ ONLY';
 const BEGIN_SQL = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
 
-const KNOWN_FLAGS = new Set(['--out-dir', '--keyring-dir']);
+const KNOWN_FLAGS = new Set(['--out-dir', '--keyring-dir', '--pnl-convention',
+  '--pnl-convention-provenance', '--broker-report-net-usd',
+  '--broker-report-gross-usd', '--require-fill-evidence']);
 
 // Review finding 3 (2026-11-30): a pre-entry decision may only be
 // labelled as an entry's provenance via EXACT intent linkage
@@ -90,12 +121,45 @@ const PRE_ENTRY_DECISION_MAX_LAG_S = 300;
 const ACTIVE_ENGINE = 'irexpro-multimodel-ensemble-v1';
 const BROKER_ID = 'pepperstone-ctrader';
 const ACCOUNT_TYPE = 'DEMO';
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const ACCOUNT_CURRENCY = 'USD';
 const MIN_OPENED_AT = Date.parse('2020-01-01T00:00:00Z');
 const PNL_MATCH_REL_TOL = 0.02;   // 2% relative tolerance, price-implied vs recorded
 const PNL_MATCH_ABS_TOL_USD = 1.0; // + $1.00 absolute allowance (conversion rounding)
 const PNL_MISMATCH_ABORT_FRAC = 0.10;
+
+// Review (2026-11-30, independent re-review of f7b669da): the DECLARED
+// production convention is the SOLE default. A $1 + 2% tolerance cannot
+// identify a sign convention when several conventions fit the same row, so
+// the exporter never infers a convention by nearest fit. An alternate
+// convention is applied ONLY when the operator names it explicitly AND
+// supplies independent provenance (--pnl-convention-provenance). A
+// positive commission is never converted into a rebate by inference: the
+// former NET_POSITIVE_COMMISSION branch is removed.
+const DECLARED_PNL_CONVENTION = 'GROSS_SEPARATE_SIGNED_COSTS';
+const PNL_CONVENTIONS = {
+  GROSS_SEPARATE_SIGNED_COSTS: {
+    label: 'trading.trades.realised_pnl = GROSS; commission/swap SIGNED '
+      + '(negative = cost); net = gross + commission + swap',
+    requiresProvenance: false,
+  },
+  NET_SIGNED_COSTS: {
+    label: 'trading.trades.realised_pnl = NET; commission/swap SIGNED; '
+      + 'gross = net - commission - swap',
+    requiresProvenance: true,
+  },
+};
+// Fill-ledger reconciliation: the recorded fill QUANTITY must equal the
+// executed units (lotSize x 100,000) and the VWAP must equal the recorded
+// price within 2 pips — a count/VWAP-only check accepts partial ledgers.
+const FILL_QTY_REL_TOL = 0.005;
+const FILL_QTY_ABS_TOL_UNITS = 1.0;
+// MFE/MAE: the last engine observation must lie on the trade's own path and
+// the realized gross must sit inside the observed excursion envelope.
+const PATH_OBS_TIME_TOL_S = 300;
+// Aggregate reconciliation against the authoritative broker report.
+const BROKER_RECON_REL_TOL = 0.005;
+const BROKER_RECON_ABS_TOL_USD = 1.0;
 
 // Pip size (price units) and quote convention per supported instrument,
 // mirroring the frozen research cost model (v2_sig_core.SIG_PIP_SIZE).
@@ -143,16 +207,21 @@ function tradesSql(hasFillLedger, hasDecisions) {
   // Entry/exit corroboration VWAPs from the append-only fill ledger.
   const evidenceSel = hasFillLedger ? `,
     ent.fills           AS "entryEvidenceFills",
+    ent.qty             AS "entryEvidenceQty",
     ent.vwap            AS "entryEvidenceVwap",
     ext.fills           AS "exitEvidenceFills",
+    ext.qty             AS "exitEvidenceQty",
     ext.vwap            AS "exitEvidenceVwap"` : `,
     NULL::int           AS "entryEvidenceFills",
+    NULL::numeric       AS "entryEvidenceQty",
     NULL::numeric       AS "entryEvidenceVwap",
     NULL::int           AS "exitEvidenceFills",
+    NULL::numeric       AS "exitEvidenceQty",
     NULL::numeric       AS "exitEvidenceVwap"`;
   const evidenceJoin = hasFillLedger ? `
   LEFT JOIN LATERAL (
     SELECT COUNT(*)::int AS fills,
+           SUM(e.quantity) AS qty,
            SUM(e.quantity * e.price) / NULLIF(SUM(e.quantity), 0) AS vwap
     FROM trading.orders o2
     JOIN trading.order_fill_evidence e
@@ -164,6 +233,7 @@ function tradesSql(hasFillLedger, hasDecisions) {
   ) ent ON TRUE
   LEFT JOIN LATERAL (
     SELECT COUNT(*)::int AS fills,
+           SUM(e.quantity) AS qty,
            SUM(e.quantity * e.price) / NULLIF(SUM(e.quantity), 0) AS vwap
     FROM trading.orders o3
     JOIN trading.order_fill_evidence e
@@ -272,6 +342,9 @@ module.exports = {
   PNL_MATCH_REL_TOL, PNL_MATCH_ABS_TOL_USD, PNL_MISMATCH_ABORT_FRAC,
   SESSION_SETUP_SQL, BEGIN_SQL, KNOWN_FLAGS,
   ACCOUNT_CURRENCY, PRE_ENTRY_DECISION_MAX_LAG_S,
+  DECLARED_PNL_CONVENTION, PNL_CONVENTIONS, FILL_QTY_REL_TOL,
+  FILL_QTY_ABS_TOL_UNITS, PATH_OBS_TIME_TOL_S, BROKER_RECON_REL_TOL,
+  BROKER_RECON_ABS_TOL_USD,
 };
 
 // ── pure helpers (exported for tests) ────────────────────────────────────
@@ -313,86 +386,182 @@ function fitsWithinPnlTol(x, y) {
   return Math.abs(x - y) <= tol;
 }
 
-// Review finding 2 (2026-11-30): separate GROSS reconciliation from NET
-// derivation, and VERIFY the production signed semantics per row instead
-// of assuming them. Production documents (normalized-closed-trade
-// interface + execution-read service) declare: trading.trades.realised_pnl
-// = GROSS, commission/swap = SIGNED (negative = cost), net = gross +
-// commission + swap. The exporter verifies each row against one of three
-// conventions and exports the verified semantics:
-//   GROSS_SEPARATE_SIGNED_COSTS — realised_pnl is gross (costs separate)
-//   NET_SIGNED_COSTS            — realised_pnl is net, costs signed
-//   NET_POSITIVE_COMMISSION     — realised_pnl is net, commission a
-//                                 positive magnitude
-// A row matching none of them is a CONFLICT (MISMATCH) and counts toward
-// the abort threshold.
-function pnlSemantics(row) {
+// Review (2026-11-30 re-review): ONE convention per export — the declared
+// production convention by default, an operator-named alternate ONLY with
+// independent provenance. The exporter VERIFIES the row against that
+// convention; it never infers a convention by nearest fit and never
+// turns a positive commission into a rebate.
+//   grossReconciliation: MATCH | MISMATCH | UNVERIFIABLE_PRICES | MISSING_REALISED
+//   composition: MATCH | INCOMPLETE_COSTS | MISMATCH | ...
+// A row that does not satisfy the applied convention is a CONVENTION_MISMATCH
+// (counts toward the abort threshold) and is NEVER exported as verified
+// gross/net — it leaves the paired actual-outcome cohort explicitly.
+function pnlSemantics(row, convention = DECLARED_PNL_CONVENTION) {
+  const conv = Object.prototype.hasOwnProperty.call(PNL_CONVENTIONS, convention)
+    ? convention : DECLARED_PNL_CONVENTION;
   const impliedGross = priceImpliedGrossPnl(row);
   const realised = num(row.realisedPnl);
   const commission = num(row.commission);
   const swap = num(row.swap);
   const costsComplete = commission !== null && swap !== null;
+  const costs = costsComplete ? commission + swap : null;
   if (impliedGross === null) {
     return { semantics: 'UNVERIFIABLE_PRICES', gross: null, net: null,
              grossReconciliation: 'UNVERIFIABLE_PRICES',
-             composition: 'UNVERIFIABLE_PRICES' };
+             composition: 'UNVERIFIABLE_PRICES', convention: conv };
   }
   if (realised === null) {
     return { semantics: 'MISSING_REALISED', gross: null, net: null,
-             grossReconciliation: 'UNVERIFIABLE_PRICES',
-             composition: 'MISSING_REALISED' };
+             grossReconciliation: 'MISSING_REALISED',
+             composition: 'MISSING_REALISED', convention: conv };
   }
-  // (a) declared production convention: realised_pnl IS the gross
-  if (fitsWithinPnlTol(realised, impliedGross)) {
-    return {
-      semantics: 'GROSS_SEPARATE_SIGNED_COSTS', gross: realised,
-      net: costsComplete ? realised + commission + swap : null,
-      grossReconciliation: 'MATCH',
-      composition: costsComplete ? 'MATCH' : 'INCOMPLETE_COSTS',
-    };
+  if (conv === DECLARED_PNL_CONVENTION) {
+    if (fitsWithinPnlTol(realised, impliedGross)) {
+      return { semantics: conv, gross: realised,
+               net: costsComplete ? realised + costs : null,
+               grossReconciliation: 'MATCH',
+               composition: costsComplete ? 'MATCH' : 'INCOMPLETE_COSTS',
+               convention: conv };
+    }
+    return { semantics: 'CONVENTION_MISMATCH', gross: null, net: null,
+             grossReconciliation: 'MISMATCH', composition: 'MISMATCH',
+             convention: conv };
   }
-  // (b) realised_pnl is NET with signed costs: subtracting them back
-  //    out recovers the price-implied gross (net = gross + commission
-  //    + swap  =>  gross = net - commission - swap)
-  if (costsComplete
-      && fitsWithinPnlTol(realised - commission - swap, impliedGross)) {
-    return { semantics: 'NET_SIGNED_COSTS',
-             gross: realised - commission - swap, net: realised,
-             grossReconciliation: 'MATCH', composition: 'MATCH' };
+  // NET_SIGNED_COSTS (operator-named, provenance recorded): net = gross +
+  // commission + swap  =>  gross = net - commission - swap
+  if (costsComplete && fitsWithinPnlTol(realised - costs, impliedGross)) {
+    return { semantics: conv, gross: realised - costs, net: realised,
+             grossReconciliation: 'MATCH', composition: 'MATCH',
+             convention: conv };
   }
-  // (c) realised_pnl is NET with a positive commission magnitude
-  //    (net = gross - commission + swap  =>  gross = net + commission
-  //    - swap)
-  if (costsComplete
-      && fitsWithinPnlTol(realised + commission - swap, impliedGross)) {
-    return { semantics: 'NET_POSITIVE_COMMISSION',
-             gross: realised + commission - swap, net: realised,
-             grossReconciliation: 'MATCH', composition: 'MATCH' };
-  }
-  // Costs missing AND gross does not reconcile: semantics cannot be
-  // verified either way (never claimed as a hard mismatch).
   if (!costsComplete) {
     return { semantics: 'UNVERIFIABLE_SEMANTICS', gross: null, net: null,
              grossReconciliation: 'UNVERIFIABLE_PRICES',
-             composition: 'INCOMPLETE_COSTS' };
+             composition: 'INCOMPLETE_COSTS', convention: conv };
   }
-  return { semantics: 'CONFLICT', gross: null, net: null,
-           grossReconciliation: 'MISMATCH', composition: 'MISMATCH' };
+  return { semantics: 'CONVENTION_MISMATCH', gross: null, net: null,
+           grossReconciliation: 'MISMATCH', composition: 'MISMATCH',
+           convention: conv };
 }
 
-// Fill-evidence corroboration status per side (review finding 2:
-// incomplete/conflicting fills are surfaced per row, not only counted).
+// Disclosure only: would the OTHER known convention also fit within the
+// same tolerance? Counted in the manifest so the operator sees that the
+// data cannot distinguish conventions on those rows (never used to pick one).
+function alternateConventionAlsoFits(row, convention) {
+  const other = Object.keys(PNL_CONVENTIONS).find((k) => k !== convention);
+  if (!other) return false;
+  const impliedGross = priceImpliedGrossPnl(row);
+  const realised = num(row.realisedPnl);
+  const commission = num(row.commission);
+  const swap = num(row.swap);
+  if (impliedGross === null || realised === null) return false;
+  if (other === DECLARED_PNL_CONVENTION) {
+    return fitsWithinPnlTol(realised, impliedGross);
+  }
+  if (commission === null || swap === null) return false;
+  return fitsWithinPnlTol(realised - commission - swap, impliedGross);
+}
+
+// Fill-evidence corroboration status per side. A side is OK only when the
+// ledger's complete fill quantity equals the executed units AND its VWAP
+// equals the recorded price within 2 pips (review: count + VWAP alone
+// accepts a partial ledger). defect() names the reason for MISMATCH.
 function evidenceStatus(row, side) {
-  const fills = num(side === 'entry' ? row.entryEvidenceFills
-                                     : row.exitEvidenceFills);
-  const vwap = num(side === 'entry' ? row.entryEvidenceVwap
-                                    : row.exitEvidenceVwap);
-  const price = num(side === 'entry' ? row.fillPrice : row.exitPrice);
+  const entry = side === 'entry';
+  const fills = num(entry ? row.entryEvidenceFills : row.exitEvidenceFills);
+  const vwap = num(entry ? row.entryEvidenceVwap : row.exitEvidenceVwap);
+  const price = num(entry ? row.fillPrice : row.exitPrice);
   if (fills === null || fills <= 0 || vwap === null || price === null) {
     return 'ABSENT';
   }
   const tol = 2 * INSTRUMENTS[row.instrument].pip;
-  return Math.abs(vwap - price) <= tol ? 'OK' : 'MISMATCH';
+  if (Math.abs(vwap - price) > tol) return 'MISMATCH';
+  const qty = num(entry ? row.entryEvidenceQty : row.exitEvidenceQty);
+  const units = num(row.lotSize) * 100000.0;
+  if (qty === null || !Number.isFinite(units)) return 'MISMATCH';
+  if (Math.abs(qty - units) > FILL_QTY_ABS_TOL_UNITS
+      + FILL_QTY_REL_TOL * units) return 'MISMATCH';
+  return 'OK';
+}
+
+function evidenceDefect(row, side) {
+  if (evidenceStatus(row, side) !== 'MISMATCH') return '';
+  const entry = side === 'entry';
+  const vwap = num(entry ? row.entryEvidenceVwap : row.exitEvidenceVwap);
+  const price = num(entry ? row.fillPrice : row.exitPrice);
+  if (vwap !== null && price !== null
+      && Math.abs(vwap - price) > 2 * INSTRUMENTS[row.instrument].pip) {
+    return 'VWAP';
+  }
+  const qty = num(entry ? row.entryEvidenceQty : row.exitEvidenceQty);
+  const units = num(row.lotSize) * 100000.0;
+  if (qty === null || !Number.isFinite(units)) return 'QTY_UNKNOWN';
+  return qty < units ? 'QTY_SHORT' : 'QTY_OVER';
+}
+
+// MFE/MAE support (review): both extrema must be present and the engine
+// observation must lie on the trade's own path; the realized gross must
+// sit inside the observed envelope. Unsupported rows keep their raw values
+// but are labelled — never silently "supported".
+function pathExcursionStatus(row, sem) {
+  const mfe = num(row.maxFavorablePnl);
+  const mae = num(row.maxAdversePnl);
+  if (mfe === null && mae === null) return { supported: null, reason: '' };
+  const obsCount = num(row.pathObservationCount);
+  if (obsCount === null || !Number.isInteger(obsCount) || obsCount < 1) {
+    return { supported: false, reason: 'MISSING_OBSERVATIONS' };
+  }
+  if (mfe === null || mae === null) {
+    return { supported: false, reason: 'PARTIAL_EXTREMA' };
+  }
+  if (mfe < -PNL_MATCH_ABS_TOL_USD) {
+    return { supported: false, reason: 'MFE_NEGATIVE' };
+  }
+  if (!row.pathLastObservedAt) {
+    return { supported: false, reason: 'NO_OBSERVATION_TIME' };
+  }
+  const tobs = Date.parse(iso(row.pathLastObservedAt));
+  const t0 = Date.parse(iso(row.openedAt));
+  const t1 = Date.parse(iso(row.closedAt));
+  if (!Number.isFinite(tobs) || tobs < t0 - PATH_OBS_TIME_TOL_S * 1000
+      || tobs > t1 + PATH_OBS_TIME_TOL_S * 1000) {
+    return { supported: false, reason: 'OBSERVATION_TIME_OFF_PATH' };
+  }
+  if (sem.gross !== null) {
+    if (sem.gross > mfe + PNL_MATCH_ABS_TOL_USD) {
+      return { supported: false, reason: 'GROSS_ABOVE_MFE' };
+    }
+    if (sem.gross < -Math.abs(mae) - PNL_MATCH_ABS_TOL_USD) {
+      return { supported: false, reason: 'GROSS_BELOW_MAE' };
+    }
+  }
+  return { supported: true, reason: '' };
+}
+
+// Explicit per-row paired-cohort policy (review): a row enters the paired
+// actual-outcome cohort ONLY with a verified P&L convention, complete
+// signed costs (a net is required for pairing), an actual lot size (no
+// 0.1-lot fallback anywhere downstream) and non-conflicting fill evidence.
+// Absent ledger evidence is allowed by default but counted; --require-
+// fill-evidence makes it excluding.
+function cohortEligibility(row, sem, evEntry, evExit, requireFillEvidence) {
+  // Most specific cause first: without an actual lot size nothing can be
+  // verified (the price-implied gross needs the executed units).
+  if (num(row.lotSize) === null || num(row.lotSize) <= 0) {
+    return { eligible: false, reason: 'LOT_SIZE_MISSING' };
+  }
+  if (sem.grossReconciliation !== 'MATCH') {
+    return { eligible: false, reason: 'PNL_CONVENTION_UNVERIFIED' };
+  }
+  if (sem.net === null) return { eligible: false, reason: 'COSTS_INCOMPLETE' };
+  if (evEntry === 'MISMATCH' || evExit === 'MISMATCH') {
+    return { eligible: false, reason: 'FILL_EVIDENCE_MISMATCH' };
+  }
+  const absent = evEntry === 'ABSENT' || evExit === 'ABSENT';
+  if (absent && requireFillEvidence) {
+    return { eligible: false, reason: 'FILL_EVIDENCE_ABSENT' };
+  }
+  return { eligible: true, reason: absent ? 'EVIDENCE_ABSENT' : '' };
 }
 
 function pseudonymize(salt, kind, rawId) {
@@ -401,24 +570,36 @@ function pseudonymize(salt, kind, rawId) {
   return `${kind === 'trade' ? 'T' : 'X'}-${mac.slice(0, 16)}`;
 }
 
-function validateRows(rows) {
+function validateRows(rows, opts = {}) {
+  const convention = opts.pnlConvention ?? DECLARED_PNL_CONVENTION;
+  const requireFillEvidence = Boolean(opts.requireFillEvidence);
   const seen = new Set();
   const stats = {
     rows: rows.length,
+    pnlConvention: convention,
     pnlComposition: {},
     pnlSemantics: {},
     grossReconciliation: {},
+    altConventionAlsoFits: 0,
     evidenceStatus: { entry_ok: 0, entry_absent: 0, entry_mismatch: 0,
                      exit_ok: 0, exit_absent: 0, exit_mismatch: 0 },
+    evidenceDefects: {},
     accountingComplete: 0,
     mfeMaePresent: 0,
     mfeMaeSupported: 0,
     mfeMaeUnsupported: 0,
+    mfeMaeUnsupportedReasons: {},
     decisionRoutePresent: 0,
+    cohort: { eligible: 0, excluded: 0, exclusionReasons: {},
+              evidenceAbsentEligible: 0 },
+    aggregate: null,
   };
   const snapshotMax = Date.now() + 5 * 60 * 1000;
-  for (const row of rows) {
-    if (seen.has(row.tradeId)) fail('DUPLICATE_TRADE_ID', String(row.tradeId));
+  const agg = { rows: 0, gross: 0, commission: 0, swap: 0, net: 0 };
+  rows.forEach((row, i) => {
+    // Logs never carry raw trade ids or DB identifiers (review).
+    const label = `row#${i}`;
+    if (seen.has(row.tradeId)) fail('DUPLICATE_TRADE_ID', label);
     seen.add(row.tradeId);
     if (!Object.prototype.hasOwnProperty.call(INSTRUMENTS, row.instrument)) {
       fail('UNSUPPORTED_INSTRUMENT', String(row.instrument));
@@ -430,7 +611,7 @@ function validateRows(rows) {
     // denominated — a non-USD account row aborts the export (fail-closed).
     if (String(row.accountCurrency ?? '') !== ACCOUNT_CURRENCY) {
       fail('ACCOUNT_CURRENCY_NOT_USD',
-        `${row.tradeId}: account currency `
+        `${label}: account currency `
         + `${JSON.stringify(row.accountCurrency)} — the export math is `
         + `${ACCOUNT_CURRENCY}-denominated`);
     }
@@ -441,14 +622,20 @@ function validateRows(rows) {
     }
     const tc = Date.parse(iso(row.closedAt));
     if (!Number.isFinite(tc)) fail('INVALID_CLOSED_AT', String(row.closedAt));
-    if (tc < t) fail('CLOSED_BEFORE_OPENED', String(row.tradeId));
+    if (tc < t) fail('CLOSED_BEFORE_OPENED', label);
     const entry = num(row.fillPrice);
     const exit = num(row.exitPrice);
     const lots = num(row.lotSize);
-    if (entry === null || entry <= 0) fail('INVALID_FILL_PRICE', String(row.tradeId));
-    if (exit === null || exit <= 0) fail('INVALID_EXIT_PRICE', String(row.tradeId));
-    if (lots === null || lots <= 0) fail('INVALID_LOT_SIZE', String(row.tradeId));
-    if (num(row.realisedPnl) === null) fail('INVALID_REALISED_PNL', String(row.tradeId));
+    if (entry === null || entry <= 0) fail('INVALID_FILL_PRICE', label);
+    if (exit === null || exit <= 0) fail('INVALID_EXIT_PRICE', label);
+    // A present-but-corrupt lot size aborts; a MISSING lot size is an
+    // explicit cohort exclusion (never a 0.1-lot fallback downstream).
+    if (row.lotSize !== null && row.lotSize !== undefined
+        && row.lotSize !== '' && lots === null) {
+      fail('NON_NUMERIC_FIELD', `lotSize:${row.lotSize}`);
+    }
+    if (lots !== null && lots <= 0) fail('INVALID_LOT_SIZE', label);
+    if (num(row.realisedPnl) === null) fail('INVALID_REALISED_PNL', label);
     for (const [k, v] of Object.entries({ maxFavorablePnl: row.maxFavorablePnl,
                                           maxAdversePnl: row.maxAdversePnl,
                                           commission: row.commission,
@@ -457,8 +644,6 @@ function validateRows(rows) {
         fail('NON_NUMERIC_FIELD', `${k}:${v}`);
       }
     }
-    // Review finding 2: MFE/MAE is only independently supported when the
-    // engine path carries a POSITIVE observation count.
     const obsCount = num(row.pathObservationCount);
     if (row.pathObservationCount !== null
         && row.pathObservationCount !== undefined
@@ -466,26 +651,35 @@ function validateRows(rows) {
         && (obsCount === null || !Number.isInteger(obsCount)
           || obsCount < 0)) {
       fail('INVALID_PATH_OBSERVATION_COUNT',
-        `${row.tradeId}:${row.pathObservationCount}`);
+        `${label}:${row.pathObservationCount}`);
     }
-    if (num(row.maxFavorablePnl) !== null || num(row.maxAdversePnl) !== null) {
-      stats.mfeMaePresent += 1;
-      if (obsCount !== null && obsCount >= 1) {
-        stats.mfeMaeSupported += 1;
-      } else {
-        stats.mfeMaeUnsupported += 1;
-      }
+    const sem = pnlSemantics(row, convention);
+    if (alternateConventionAlsoFits(row, convention)) {
+      stats.altConventionAlsoFits += 1;
     }
-    if (num(row.commission) !== null && num(row.swap) !== null) {
-      stats.accountingComplete += 1;
-    }
-    const sem = pnlSemantics(row);
     stats.pnlComposition[sem.composition]
       = (stats.pnlComposition[sem.composition] ?? 0) + 1;
     stats.pnlSemantics[sem.semantics]
       = (stats.pnlSemantics[sem.semantics] ?? 0) + 1;
     stats.grossReconciliation[sem.grossReconciliation]
       = (stats.grossReconciliation[sem.grossReconciliation] ?? 0) + 1;
+    // MFE/MAE: both extrema, a positive observation count, an observation
+    // timestamp on the trade's own path, and the realized gross inside the
+    // observed envelope (review).
+    if (num(row.maxFavorablePnl) !== null || num(row.maxAdversePnl) !== null) {
+      stats.mfeMaePresent += 1;
+      const exc = pathExcursionStatus(row, sem);
+      if (exc.supported === true) {
+        stats.mfeMaeSupported += 1;
+      } else {
+        stats.mfeMaeUnsupported += 1;
+        stats.mfeMaeUnsupportedReasons[exc.reason]
+          = (stats.mfeMaeUnsupportedReasons[exc.reason] ?? 0) + 1;
+      }
+    }
+    if (num(row.commission) !== null && num(row.swap) !== null) {
+      stats.accountingComplete += 1;
+    }
     // Review finding 3: a labelled pre-entry decision must precede the
     // entry it is attributed to and carry an explicit linkage basis.
     if (row.preEntryDecisionAt) {
@@ -493,28 +687,79 @@ function validateRows(rows) {
       if (!Number.isFinite(td)) {
         fail('INVALID_PRE_ENTRY_DECISION_AT', String(row.preEntryDecisionAt));
       }
-      if (td > t) {
-        fail('PRE_ENTRY_DECISION_AFTER_ENTRY', String(row.tradeId));
-      }
+      if (td > t) fail('PRE_ENTRY_DECISION_AFTER_ENTRY', label);
       if (!row.preEntryDecisionLink) {
-        fail('PRE_ENTRY_DECISION_LINK_MISSING', String(row.tradeId));
+        fail('PRE_ENTRY_DECISION_LINK_MISSING', label);
       }
     }
     if (row.preEntryDecisionRoute) stats.decisionRoutePresent += 1;
+    const ev = {};
     for (const side of ['entry', 'exit']) {
       const st = evidenceStatus(row, side);
+      ev[side] = st;
       stats.evidenceStatus[`${side}_${st.toLowerCase()}`] += 1;
+      if (st === 'MISMATCH') {
+        const key = `${side}:${evidenceDefect(row, side)}`;
+        stats.evidenceDefects[key] = (stats.evidenceDefects[key] ?? 0) + 1;
+      }
     }
-  }
+    // Explicit paired-cohort policy: unverified rows are excluded BY NAME,
+    // never silently included in the paired actual-outcome cohort.
+    const elig = cohortEligibility(row, sem, ev.entry, ev.exit,
+      requireFillEvidence);
+    if (elig.eligible) {
+      stats.cohort.eligible += 1;
+      if (elig.reason === 'EVIDENCE_ABSENT') {
+        stats.cohort.evidenceAbsentEligible += 1;
+      }
+      agg.rows += 1;
+      agg.gross += sem.gross;
+      agg.commission += num(row.commission);
+      agg.swap += num(row.swap);
+      agg.net += sem.net;
+    } else {
+      stats.cohort.excluded += 1;
+      stats.cohort.exclusionReasons[elig.reason]
+        = (stats.cohort.exclusionReasons[elig.reason] ?? 0) + 1;
+    }
+  });
+  stats.aggregate = agg;
   const n = rows.length;
   const mismatches = stats.pnlComposition.MISMATCH ?? 0;
   if (n > 0 && mismatches / n > PNL_MISMATCH_ABORT_FRAC) {
-    fail('PNL_COMPOSITION_MISMATCH', `${mismatches}/${n} rows match no `
-      + `gross/commission/swap sign convention within the price-implied `
+    fail('PNL_CONVENTION_MISMATCH', `${mismatches}/${n} rows do not satisfy `
+      + `the applied convention ${convention} within the price-implied `
       + `tolerance (${PNL_MATCH_REL_TOL * 100}% + $`
       + `${PNL_MATCH_ABS_TOL_USD.toFixed(2)})`);
   }
   return stats;
+}
+
+// Reconcile the aggregate of the paired cohort against the authoritative
+// broker report totals (operator-supplied). Returns null when no report is
+// given; aborts when the aggregate is outside tolerance.
+function reconcileAggregate(aggregate, brokerReport) {
+  if (!brokerReport || brokerReport.netUsd === undefined) return null;
+  const out = {};
+  for (const [key, expected] of [['net', brokerReport.netUsd],
+                                 ['gross', brokerReport.grossUsd]]) {
+    if (expected === undefined || expected === null) continue;
+    const actual = aggregate[key];
+    const tol = BROKER_RECON_ABS_TOL_USD
+      + BROKER_RECON_REL_TOL * Math.abs(expected);
+    out[key] = { expected, actual: Number(actual.toFixed(6)),
+                 diff: Number((actual - expected).toFixed(6)),
+                 tolerance: Number(tol.toFixed(6)),
+                 pass: Math.abs(actual - expected) <= tol };
+  }
+  for (const [key, r] of Object.entries(out)) {
+    if (!r.pass) {
+      fail('BROKER_RECONCILIATION_FAILED',
+        `aggregate ${key} ${r.actual} vs broker report ${r.expected} `
+        + `(diff ${r.diff}, tolerance ${r.tolerance})`);
+    }
+  }
+  return out;
 }
 
 module.exports.esc = esc;
@@ -522,10 +767,16 @@ module.exports.num = num;
 module.exports.iso = iso;
 module.exports.priceImpliedGrossPnl = priceImpliedGrossPnl;
 module.exports.pnlSemantics = pnlSemantics;
+module.exports.alternateConventionAlsoFits = alternateConventionAlsoFits;
 module.exports.evidenceStatus = evidenceStatus;
+module.exports.evidenceDefect = evidenceDefect;
+module.exports.pathExcursionStatus = pathExcursionStatus;
+module.exports.cohortEligibility = cohortEligibility;
+module.exports.reconcileAggregate = reconcileAggregate;
 module.exports.pseudonymize = pseudonymize;
 module.exports.validateRows = validateRows;
 module.exports.parseArgs = parseArgs;
+module.exports.parseEnvFile = parseEnvFile;
 module.exports.resolveApiEnvPath = resolveApiEnvPath;
 module.exports.resolveRepoRoot = resolveRepoRoot;
 module.exports.isInsideRepo = isInsideRepo;
@@ -538,11 +789,13 @@ module.exports.COLUMNS = [
   'accountCurrency', 'entryPrice', 'exitPrice', 'lotSize',
   'realizedPnlGross', 'realisedPnlSemantics', 'grossReconciliation',
   'commission', 'swap', 'netPnlUsd', 'priceImpliedGrossPnlUsd',
-  'pnlComposition', 'maxFavorablePnl', 'maxAdversePnl', 'mfeMaeSource',
+  'pnlComposition', 'pairedCohortEligible', 'cohortExclusionReason',
+  'maxFavorablePnl', 'maxAdversePnl', 'mfeMaeSource',
   'pathObservationCount', 'pathLastObservedAt', 'closeReason',
   'stopLoss', 'takeProfit', 'trailingStopPips', 'entryEvidenceFills',
-  'entryEvidenceVwap', 'entryEvidenceStatus', 'exitEvidenceFills',
-  'exitEvidenceVwap', 'exitEvidenceStatus', 'signalSource',
+  'entryEvidenceQty', 'entryEvidenceVwap', 'entryEvidenceStatus',
+  'exitEvidenceFills', 'exitEvidenceQty', 'exitEvidenceVwap',
+  'exitEvidenceStatus', 'signalSource',
   'externalProviderCode', 'executionAuthorityPath', 'strategyRoute',
   'decisionPolicyVersion', 'modelVersion', 'timeframe',
   'preEntryDecisionRoute', 'preEntryDecisionAt', 'preEntryDecisionLink',
@@ -557,6 +810,8 @@ function fail(code, detail) {
 // Pure: option VALUES are consumed by their flag and never counted as
 // positionals (the old `.filter(a => !a.startsWith('--'))` counted
 // `--out-dir export-out` as THREE positionals and aborted with usage).
+const BOOLEAN_FLAGS = new Set(['--require-fill-evidence']);
+
 function parseArgs(argv) {
   const positionals = [];
   const flags = {};
@@ -573,6 +828,8 @@ function parseArgs(argv) {
       if (eq >= 0) {
         name = a.slice(0, eq);
         val = a.slice(eq + 1);
+      } else if (BOOLEAN_FLAGS.has(a)) {
+        val = 'true';
       } else {
         val = argv[i + 1];
         if (val !== undefined) i += 1;
@@ -592,7 +849,45 @@ function parseArgs(argv) {
     connectionId: positionals[1],
     outDir: flags['--out-dir'] ?? 'export-out',
     keyringDir: flags['--keyring-dir'] ?? 'export-keyring',
+    pnlConvention: flags['--pnl-convention'] ?? DECLARED_PNL_CONVENTION,
+    pnlConventionProvenance: flags['--pnl-convention-provenance'] ?? '',
+    brokerReportNetUsd: flags['--broker-report-net-usd'] ?? '',
+    brokerReportGrossUsd: flags['--broker-report-gross-usd'] ?? '',
+    requireFillEvidence: flags['--require-fill-evidence'] === 'true',
   };
+}
+
+// Convention governance: the declared production convention needs no
+// provenance; an alternate convention must be named AND carry independent
+// provenance. A forbidden name (the removed rebate inference) aborts.
+function resolvePnlConvention(parsed) {
+  const conv = parsed.pnlConvention;
+  if (!Object.prototype.hasOwnProperty.call(PNL_CONVENTIONS, conv)) {
+    return { error: `UNKNOWN_PNL_CONVENTION:${conv}` };
+  }
+  if (conv !== DECLARED_PNL_CONVENTION) {
+    const p = String(parsed.pnlConventionProvenance ?? '').trim();
+    if (p.length < 12) {
+      return { error: `PNL_CONVENTION_PROVENANCE_REQUIRED:${conv}` };
+    }
+    return { convention: conv, provenance: p };
+  }
+  return { convention: conv,
+           provenance: 'DECLARED_PRODUCTION: '
+             + 'normalized-closed-trade interface + execution-read service' };
+}
+
+function parseEnvNumbers(parsed) {
+  const out = {};
+  for (const [key, flag] of [['netUsd', parsed.brokerReportNetUsd],
+                             ['grossUsd', parsed.brokerReportGrossUsd]]) {
+    if (flag === '' || flag === undefined || flag === null) continue;
+    if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(String(flag))) {
+      return { error: `INVALID_NUMBER:${flag}` };
+    }
+    out[key] = Number(flag);
+  }
+  return { ok: true, report: out };
 }
 
 function requireArgs() {
@@ -601,11 +896,53 @@ function requireArgs() {
     console.error(
       `ARGS_ERROR(${parsed.error})\nUsage: node `
       + 'v1_signal_history_export.cjs <user-id> '
-      + '<broker-connection-id> [--out-dir DIR] [--keyring-dir DIR]',
+      + '<broker-connection-id> [--out-dir DIR] [--keyring-dir DIR] '
+      + '[--pnl-convention NAME --pnl-convention-provenance TEXT] '
+      + '[--broker-report-net-usd X --broker-report-gross-usd Y] '
+      + '[--require-fill-evidence]',
     );
     process.exit(2);
   }
-  return parsed;
+  const conv = resolvePnlConvention(parsed);
+  if (conv.error) {
+    console.error(`ARGS_ERROR(${conv.error})`);
+    process.exit(2);
+  }
+  const nums = parseEnvNumbers(parsed);
+  if (nums.error) {
+    console.error(`ARGS_ERROR(${nums.error})`);
+    process.exit(2);
+  }
+  return { ...parsed, convention: conv.convention,
+           conventionProvenance: conv.provenance,
+           brokerReport: nums.report };
+}
+
+// Pure env-file parser (exported for tests). Handles whitespace around
+// '=', single/double-quoted values (quotes stripped, inner whitespace
+// preserved), blank lines, '#' comments and an optional 'export ' prefix;
+// existing process.env values are never overridden.
+function parseEnvFile(text, env = process.env) {
+  let applied = 0;
+  for (const rawLine of String(text).split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const m = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (!m) continue;
+    const key = m[1];
+    let val = m[2].trim();
+    if (val.length >= 2 && ((val[0] === '"' && val[val.length - 1] === '"')
+        || (val[0] === "'" && val[val.length - 1] === "'"))) {
+      val = val.slice(1, -1);
+    } else {
+      val = val.replace(/\s+#.*$/, '').trim();
+    }
+    if (env[key] === undefined) {
+      env[key] = val;
+      applied += 1;
+    }
+  }
+  return applied;
 }
 
 // ── path resolution (review finding 4) ────────────────────────────────
@@ -696,18 +1033,17 @@ function writeNewRestricted(filePath, data) {
 }
 
 async function main() {
-  const { userId, connectionId, outDir, keyringDir } = requireArgs();
+  const args = requireArgs();
+  const {
+    userId, connectionId, outDir, keyringDir, convention,
+    conventionProvenance, brokerReport, requireFillEvidence,
+  } = args;
   if (!userId || !connectionId) fail('INVALID_SCOPE');
 
   const envPath = process.env.IREXPRO_API_ENV_PATH
     || resolveApiEnvPath(fs.realpathSync(__dirname));
   if (fs.existsSync(envPath)) {
-    for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
-      const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
-      if (m && !process.env[m[1]]) {
-        process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
-      }
-    }
+    parseEnvFile(fs.readFileSync(envPath, 'utf8'));
   }
 
   // Refuse to write anywhere inside the repository work tree — exported
@@ -721,7 +1057,9 @@ async function main() {
     + fs.realpathSync(__dirname));
   const outSafe = assertSafeExportDir('OUT', outDir, repoRootReal);
   const keySafe = assertSafeExportDir('KEYRING', keyringDir, repoRootReal);
+  // Disjointness on BOTH the lexical and the resolved paths (review).
   assertDisjointDirs(outSafe.abs, keySafe.abs);
+  assertDisjointDirs(outSafe.realAbs, keySafe.realAbs);
 
   const { Client } = require('pg');
   const client = new Client({
@@ -765,10 +1103,15 @@ async function main() {
       const raw = (await client.query(
         tradesSql(hasFillLedger, hasDecisions), [userId, connectionId],
       )).rows;
-      const stats = validateRows(raw);
+      const stats = validateRows(raw, {
+        pnlConvention: convention, requireFillEvidence,
+      });
       if (raw.length === 0) fail('EMPTY_EXPORT',
         'no closed champion trades in scope; identity diagnostics: '
         + JSON.stringify(identityDiag).slice(0, 800));
+      // Aggregate of the paired cohort vs the authoritative broker report
+      // (operator-supplied totals); outside tolerance the export aborts.
+      const brokerRecon = reconcileAggregate(stats.aggregate, brokerReport);
 
       // Pseudonymization: per-export salt kept ONLY in the keyring dir.
       const salt = crypto.randomBytes(32).toString('hex');
@@ -786,15 +1129,19 @@ async function main() {
         idMap.push({ tradeRef, tradeId: r.tradeId });
         byInstrument[r.instrument] = (byInstrument[r.instrument] ?? 0) + 1;
         byDirection[r.direction] += 1;
-        // Verified P&L semantics per row (review finding 2): gross
-        // reconciliation against the price-implied gross is separated
-        // from the net derivation, and the sign convention is verified
-        // rather than assumed.
-        const sem = pnlSemantics(r);
+        // One applied convention per export (review): the row is VERIFIED
+        // against it; realizedPnlGross carries the verified gross (never
+        // the raw realised_pnl under an unverified convention) and the
+        // paired-cohort decision is exported per row by name.
+        const sem = pnlSemantics(r, convention);
         const impliedGross = priceImpliedGrossPnl(r);
-        const obsCount = num(r.pathObservationCount);
+        const exc = pathExcursionStatus(r, sem);
         const mfeMaePresent = num(r.maxFavorablePnl) !== null
           || num(r.maxAdversePnl) !== null;
+        const evEntry = evidenceStatus(r, 'entry');
+        const evExit = evidenceStatus(r, 'exit');
+        const elig = cohortEligibility(r, sem, evEntry, evExit,
+          requireFillEvidence);
         const out = {
           tradeRef,
           instrument: r.instrument,
@@ -805,7 +1152,7 @@ async function main() {
           entryPrice: r.fillPrice,
           exitPrice: r.exitPrice,
           lotSize: r.lotSize,
-          realizedPnlGross: r.realisedPnl,
+          realizedPnlGross: sem.gross ?? '',
           realisedPnlSemantics: sem.semantics,
           grossReconciliation: sem.grossReconciliation,
           commission: r.commission ?? '',
@@ -813,12 +1160,13 @@ async function main() {
           netPnlUsd: sem.net ?? '',
           priceImpliedGrossPnlUsd: impliedGross ?? '',
           pnlComposition: sem.composition,
+          pairedCohortEligible: elig.eligible ? 'true' : 'false',
+          cohortExclusionReason: elig.reason,
           maxFavorablePnl: r.maxFavorablePnl ?? '',
           maxAdversePnl: r.maxAdversePnl ?? '',
           mfeMaeSource: mfeMaePresent
-            ? (obsCount !== null && obsCount >= 1
-              ? 'ENGINE_PATH_OBSERVATION' : 'UNSUPPORTED_MISSING_OBSERVATIONS')
-            : '',
+            ? (exc.supported === true ? 'ENGINE_PATH_OBSERVATION'
+              : `UNSUPPORTED_${exc.reason}`) : '',
           pathObservationCount: r.pathObservationCount ?? '',
           pathLastObservedAt: r.pathLastObservedAt
             ? iso(r.pathLastObservedAt) : '',
@@ -827,11 +1175,13 @@ async function main() {
           takeProfit: r.takeProfit ?? '',
           trailingStopPips: r.trailingStopPips ?? '',
           entryEvidenceFills: r.entryEvidenceFills ?? '',
+          entryEvidenceQty: r.entryEvidenceQty ?? '',
           entryEvidenceVwap: r.entryEvidenceVwap ?? '',
-          entryEvidenceStatus: evidenceStatus(r, 'entry'),
+          entryEvidenceStatus: evEntry,
           exitEvidenceFills: r.exitEvidenceFills ?? '',
+          exitEvidenceQty: r.exitEvidenceQty ?? '',
           exitEvidenceVwap: r.exitEvidenceVwap ?? '',
-          exitEvidenceStatus: evidenceStatus(r, 'exit'),
+          exitEvidenceStatus: evExit,
           signalSource: r.signalSource ?? '',
           externalProviderCode: r.externalProviderCode ?? '',
           executionAuthorityPath: r.executionAuthorityPath ?? '',
@@ -908,15 +1258,54 @@ async function main() {
         byDirection,
         columns: COLUMNS,
         accountCurrency: ACCOUNT_CURRENCY,
-        pnlSemantics: {
-          declared: 'trading.trades.realised_pnl = GROSS, commission/swap '
-            + '= SIGNED (negative = cost), net = gross + commission + swap '
-            + '(normalized-closed-trade interface; execution-read service)',
+        pnlConvention: {
+          applied: convention,
+          provenance: conventionProvenance,
+          declared: PNL_CONVENTIONS[DECLARED_PNL_CONVENTION].label,
           verifiedPerRow: 'realisedPnlSemantics column — each row is '
-            + 'reconciled against the price-implied gross under one of '
-            + 'GROSS_SEPARATE_SIGNED_COSTS / NET_SIGNED_COSTS / '
-            + 'NET_POSITIVE_COMMISSION; rows matching none are CONFLICT',
+            + 'reconciled against the price-implied gross under the ONE '
+            + 'applied convention; realizedPnlGross carries the verified '
+            + 'gross (blank when unverified). No convention is inferred by '
+            + 'nearest fit; a positive commission is never treated as a '
+            + 'rebate. Rows failing the convention are CONVENTION_MISMATCH.',
+          rowsWhereAlternateConventionAlsoFits: stats.altConventionAlsoFits,
           distribution: stats.pnlSemantics,
+        },
+        pairedCohort: {
+          policy: 'eligible iff the applied P&L convention is verified '
+            + '(grossReconciliation=MATCH), signed costs are complete '
+            + '(a net is required), an actual lot size exists (no 0.1-lot '
+            + 'fallback anywhere) and neither fill side conflicts; absent '
+            + 'ledger evidence is allowed but counted' + (requireFillEvidence
+              ? ' (--require-fill-evidence: absent evidence excludes)' : ''),
+          eligible: stats.cohort.eligible,
+          excluded: stats.cohort.excluded,
+          exclusionReasons: stats.cohort.exclusionReasons,
+          evidenceAbsentEligible: stats.cohort.evidenceAbsentEligible,
+          denominator: 'ALL export rows (validation.rows); the replay must '
+            + 'report eligibility and data-coverage exclusions against this '
+            + 'same denominator',
+        },
+        aggregatePairedCohort: {
+          ...stats.aggregate,
+          gross: Number(stats.aggregate.gross.toFixed(6)),
+          commission: Number(stats.aggregate.commission.toFixed(6)),
+          swap: Number(stats.aggregate.swap.toFixed(6)),
+          net: Number(stats.aggregate.net.toFixed(6)),
+        },
+        brokerReportReconciliation: brokerRecon,
+        fillEvidence: {
+          status: stats.evidenceStatus,
+          defects: stats.evidenceDefects,
+          rule: 'OK requires complete fill quantity == executed units '
+            + '(lot x 100,000, 0.5% + 1 unit) AND VWAP within 2 pips of '
+            + 'the recorded price',
+        },
+        mfeMae: {
+          present: stats.mfeMaePresent,
+          supported: stats.mfeMaeSupported,
+          unsupported: stats.mfeMaeUnsupported,
+          unsupportedReasons: stats.mfeMaeUnsupportedReasons,
         },
         validation: stats,
         evidenceLedger: hasFillLedger,

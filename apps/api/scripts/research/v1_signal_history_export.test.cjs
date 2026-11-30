@@ -62,8 +62,9 @@ check('missing prices -> null', mod.priceImpliedGrossPnl({
   exitPrice: null, lotSize: '0.1',
 }) === null);
 
-// 4. P&L semantics: gross reconciliation separated from net derivation
-//    (review finding 2)
+// 4. P&L classification (re-review 2026-11-30): ONE applied convention per
+//    export; the declared production convention is the sole default and
+//    is VERIFIED per row; no nearest-fit inference; no rebate inference.
 const grossRow = {
   instrument: 'EURUSD', direction: 'BUY', fillPrice: '1.10000',
   exitPrice: '1.10100', lotSize: '0.10',
@@ -71,54 +72,136 @@ const grossRow = {
 // (a) declared convention: realised_pnl is GROSS, costs signed separate
 const semGross = mod.pnlSemantics({ ...grossRow, realisedPnl: '10.4',
   commission: '-0.35', swap: '0' });
-check('gross-separate convention verified',
+check('declared convention verified; gross = realised, net = gross + costs',
   semGross.semantics === 'GROSS_SEPARATE_SIGNED_COSTS'
   && semGross.grossReconciliation === 'MATCH'
   && semGross.composition === 'MATCH'
-  && Math.abs(semGross.net - 10.05) < 1e-9);
+  && Math.abs(semGross.gross - 10.4) < 1e-9
+  && Math.abs(semGross.net - 10.05) < 1e-9
+  && semGross.convention === 'GROSS_SEPARATE_SIGNED_COSTS');
 check('composition INCOMPLETE_COSTS when commission/swap missing but gross matches',
   mod.pnlSemantics({ ...grossRow, realisedPnl: '10.0',
     commission: null, swap: null }).composition === 'INCOMPLETE_COSTS');
-// (b) realised_pnl is NET with signed costs (costs large enough to
-//     distinguish from the gross-separate convention)
-const semNetSigned = mod.pnlSemantics({ ...grossRow, realisedPnl: '6.0',
+// (b) a NET-stored row is NOT inferred: under the declared convention it
+//     is a CONVENTION_MISMATCH with blank gross/net (never "verified")
+const semNetUnderDeclared = mod.pnlSemantics({ ...grossRow, realisedPnl: '6.0',
   commission: '-4.0', swap: '0' });
-check('net-signed convention detected',
+check('net-stored row under the declared convention is a mismatch, not inferred',
+  semNetUnderDeclared.semantics === 'CONVENTION_MISMATCH'
+  && semNetUnderDeclared.grossReconciliation === 'MISMATCH'
+  && semNetUnderDeclared.gross === null && semNetUnderDeclared.net === null);
+// (c) the alternate convention verifies ONLY when named explicitly
+const semNetSigned = mod.pnlSemantics({ ...grossRow, realisedPnl: '6.0',
+  commission: '-4.0', swap: '0' }, 'NET_SIGNED_COSTS');
+check('alternate convention verifies only when named explicitly',
   semNetSigned.semantics === 'NET_SIGNED_COSTS'
   && semNetSigned.composition === 'MATCH'
   && Math.abs(semNetSigned.gross - 10.0) < 1e-9
   && Math.abs(semNetSigned.net - 6.0) < 1e-9);
-// (c) realised_pnl is NET with positive commission magnitude
-const semNetPos = mod.pnlSemantics({ ...grossRow, realisedPnl: '6.0',
+// (d) a positive commission is NEVER converted into a rebate by inference
+const semPosCommission = mod.pnlSemantics({ ...grossRow, realisedPnl: '6.0',
   commission: '4.0', swap: '0' });
-check('net-positive-commission convention detected',
-  semNetPos.semantics === 'NET_POSITIVE_COMMISSION'
-  && semNetPos.composition === 'MATCH'
-  && Math.abs(semNetPos.gross - 10.0) < 1e-9);
-// no convention fits -> CONFLICT / MISMATCH
+const semPosCommissionAlt = mod.pnlSemantics({ ...grossRow, realisedPnl: '6.0',
+  commission: '4.0', swap: '0' }, 'NET_SIGNED_COSTS');
+check('positive commission is never inferred as a rebate',
+  semPosCommission.semantics === 'CONVENTION_MISMATCH'
+  && semPosCommissionAlt.semantics === 'CONVENTION_MISMATCH'
+  && !Object.keys(mod.PNL_CONVENTIONS).includes('NET_POSITIVE_COMMISSION'));
+check('unknown convention falls back to the declared one',
+  mod.pnlSemantics({ ...grossRow, realisedPnl: '10.0', commission: '0',
+    swap: '0' }, 'SOMETHING_ELSE').convention
+  === 'GROSS_SEPARATE_SIGNED_COSTS');
+// no convention fits -> mismatch
 const semConflict = mod.pnlSemantics({ ...grossRow, realisedPnl: '5.0',
   commission: '-0.35', swap: '0' });
-check('no-convention row is CONFLICT/MISMATCH',
-  semConflict.semantics === 'CONFLICT'
+check('no-convention row is CONVENTION_MISMATCH',
+  semConflict.semantics === 'CONVENTION_MISMATCH'
   && semConflict.grossReconciliation === 'MISMATCH'
   && semConflict.composition === 'MISMATCH');
 check('unverifiable prices reported',
   mod.pnlSemantics({ ...grossRow, realisedPnl: '10.0',
     fillPrice: null }).composition === 'UNVERIFIABLE_PRICES');
+// disclosure: the alternate convention also fits when costs are small
+check('alternate-convention ambiguity disclosed, not used to pick',
+  mod.alternateConventionAlsoFits({ ...grossRow, realisedPnl: '10.4',
+    commission: '-0.35', swap: '0' }, 'GROSS_SEPARATE_SIGNED_COSTS') === true
+  && mod.alternateConventionAlsoFits({ ...grossRow, realisedPnl: '6.0',
+    commission: '-4.0', swap: '0' }, 'NET_SIGNED_COSTS') === false);
 
-// 4b. evidence status per row (incomplete/conflicting fills surfaced)
-check('evidence OK within 2 pips',
-  mod.evidenceStatus({ ...grossRow, fillPrice: '1.10000',
-    entryEvidenceFills: '1', entryEvidenceVwap: '1.10005' }, 'entry')
-  === 'OK');
+// 4b. evidence status per row: complete fill QUANTITY + VWAP (re-review)
+const evOk = { ...grossRow, fillPrice: '1.10000', entryEvidenceFills: '1',
+  entryEvidenceQty: '10000', entryEvidenceVwap: '1.10005' };
+check('evidence OK: complete quantity (0.1 lot = 10,000 units) within 2 pips',
+  mod.evidenceStatus(evOk, 'entry') === 'OK');
 check('evidence MISMATCH beyond 2 pips',
-  mod.evidenceStatus({ ...grossRow, fillPrice: '1.10000',
-    entryEvidenceFills: '2', entryEvidenceVwap: '1.10040' }, 'entry')
-  === 'MISMATCH');
+  mod.evidenceStatus({ ...evOk, entryEvidenceFills: '2',
+    entryEvidenceVwap: '1.10040' }, 'entry') === 'MISMATCH'
+  && mod.evidenceDefect({ ...evOk, entryEvidenceFills: '2',
+    entryEvidenceVwap: '1.10040' }, 'entry') === 'VWAP');
+check('partial ledger quantity (5,000 of 10,000 units) is a MISMATCH',
+  mod.evidenceStatus({ ...evOk, entryEvidenceQty: '5000' }, 'entry')
+  === 'MISMATCH'
+  && mod.evidenceDefect({ ...evOk, entryEvidenceQty: '5000' }, 'entry')
+  === 'QTY_SHORT');
+check('over-quantity ledger is a MISMATCH',
+  mod.evidenceDefect({ ...evOk, entryEvidenceQty: '20000' }, 'entry')
+  === 'QTY_OVER');
+check('quantity within 0.5% + 1 unit tolerance is OK (rounding)',
+  mod.evidenceStatus({ ...evOk, entryEvidenceQty: '10040' }, 'entry') === 'OK');
 check('evidence ABSENT without fills',
   mod.evidenceStatus({ ...grossRow, fillPrice: '1.10000',
-    entryEvidenceFills: null, entryEvidenceVwap: null }, 'entry')
-  === 'ABSENT');
+    entryEvidenceFills: null, entryEvidenceQty: null,
+    entryEvidenceVwap: null }, 'entry') === 'ABSENT');
+
+// 4c. MFE/MAE validation (re-review): both extrema, observation time on the
+//     path, realized gross inside the envelope
+const pathRow = { ...grossRow, realisedPnl: '10.0', commission: '-0.35',
+  swap: '0', openedAt: '2026-11-17T02:00:00Z',
+  closedAt: '2026-11-17T03:00:00Z', maxFavorablePnl: '12.0',
+  maxAdversePnl: '3.0', pathObservationCount: 61,
+  pathLastObservedAt: '2026-11-17T02:59:00Z' };
+const semPath = mod.pnlSemantics(pathRow);
+check('supported path: both extrema, observation on the path, gross inside',
+  mod.pathExcursionStatus(pathRow, semPath).supported === true);
+check('observation time after the close is off-path -> unsupported',
+  mod.pathExcursionStatus({ ...pathRow,
+    pathLastObservedAt: '2026-11-17T04:30:00Z' }, semPath).reason
+  === 'OBSERVATION_TIME_OFF_PATH');
+check('partial extrema (MFE without MAE) -> unsupported',
+  mod.pathExcursionStatus({ ...pathRow, maxAdversePnl: null },
+    semPath).reason === 'PARTIAL_EXTREMA');
+check('zero observations -> unsupported',
+  mod.pathExcursionStatus({ ...pathRow, pathObservationCount: 0 },
+    semPath).reason === 'MISSING_OBSERVATIONS');
+check('realized gross above MFE -> inconsistent -> unsupported',
+  mod.pathExcursionStatus({ ...pathRow, maxFavorablePnl: '8.0' },
+    semPath).reason === 'GROSS_ABOVE_MFE');
+check('no extrema at all -> nothing to support (null)',
+  mod.pathExcursionStatus({ ...pathRow, maxFavorablePnl: null,
+    maxAdversePnl: null }, semPath).supported === null);
+
+// 4d. explicit paired-cohort policy (re-review)
+check('verified + complete costs + lot + evidence OK -> eligible',
+  mod.cohortEligibility(pathRow, semPath, 'OK', 'OK', false).eligible === true);
+check('absent evidence eligible by default but flagged',
+  mod.cohortEligibility(pathRow, semPath, 'ABSENT', 'ABSENT', false).reason
+  === 'EVIDENCE_ABSENT'
+  && mod.cohortEligibility(pathRow, semPath, 'ABSENT', 'OK', true).reason
+  === 'FILL_EVIDENCE_ABSENT');
+check('unverified P&L convention -> excluded by name',
+  mod.cohortEligibility(pathRow, semConflict, 'OK', 'OK', false).reason
+  === 'PNL_CONVENTION_UNVERIFIED');
+check('incomplete costs -> excluded (a net is required for pairing)',
+  mod.cohortEligibility({ ...pathRow, commission: null, swap: null },
+    mod.pnlSemantics({ ...pathRow, commission: null, swap: null }),
+    'OK', 'OK', false).reason === 'COSTS_INCOMPLETE');
+check('missing lot size -> excluded (never a 0.1-lot fallback)',
+  mod.cohortEligibility({ ...pathRow, lotSize: null },
+    mod.pnlSemantics({ ...pathRow, lotSize: null }),
+    'ABSENT', 'ABSENT', false).eligible === false);
+check('fill evidence mismatch -> excluded',
+  mod.cohortEligibility(pathRow, semPath, 'OK', 'MISMATCH',
+    false).reason === 'FILL_EVIDENCE_MISMATCH');
 
 // 5. pseudonymization
 const p1 = mod.pseudonymize('salt-a', 'trade', 'uuid-1');
@@ -138,12 +221,16 @@ check('COLUMNS carry actual execution economics + verified semantics',
    'netPnlUsd', 'priceImpliedGrossPnlUsd', 'realisedPnlSemantics',
    'grossReconciliation', 'pnlComposition', 'accountCurrency',
    'maxFavorablePnl', 'maxAdversePnl', 'mfeMaeSource',
-   'entryEvidenceVwap', 'entryEvidenceStatus', 'exitEvidenceStatus',
+   'entryEvidenceVwap', 'entryEvidenceQty', 'entryEvidenceStatus',
+   'exitEvidenceQty', 'exitEvidenceStatus',
    'signalSource', 'externalProviderCode', 'executionAuthorityPath',
    'preEntryDecisionRoute'].every((c) => mod.COLUMNS.includes(c)));
 check('the mislabelled impliedNetPnl column is gone',
   !mod.COLUMNS.includes('impliedNetPnl'));
-check('schema version is 3', mod.SCHEMA_VERSION === 3);
+check('explicit per-row paired-cohort columns exported (re-review)',
+  mod.COLUMNS.includes('pairedCohortEligible')
+  && mod.COLUMNS.includes('cohortExclusionReason'));
+check('schema version is 4', mod.SCHEMA_VERSION === 4);
 
 // 7. SQL scope: Pepperstone DEMO, read-only intent, champion identity
 const sqlBoth = mod.tradesSql(true, true);
@@ -157,6 +244,10 @@ check('trades SQL carries fill-ledger + decision joins when available',
   sqlBoth.includes('trading.order_fill_evidence')
   && sqlBoth.includes("evidence_class = 'PROVIDER_DEAL'")
   && sqlBoth.includes('trading.m1_tactical_decisions'));
+check('fill-ledger lateral exports the complete fill quantity (re-review)',
+  sqlBoth.includes('SUM(e.quantity) AS qty')
+  && sqlBoth.includes('AS "entryEvidenceQty"')
+  && sqlBoth.includes('AS "exitEvidenceQty"'));
 // Review finding 3: decision linkage — exact intent link, instrument +
 // direction match, freshness bound, intent-first ordering, linkage basis
 check('decision join links by exact trade_intent_id first',
@@ -193,7 +284,8 @@ function baseRow(over) {
     pathObservationCount: 61, pathLastObservedAt: '2026-11-17T03:07:00Z',
     closeReason: 'TAKE_PROFIT', stopLoss: '1.04900', takeProfit: '1.05100',
     trailingStopPips: null, entryEvidenceFills: '1',
-    entryEvidenceVwap: '1.05000', exitEvidenceFills: '1',
+    entryEvidenceQty: '10000', entryEvidenceVwap: '1.05000',
+    exitEvidenceFills: '1', exitEvidenceQty: '10000',
     exitEvidenceVwap: '1.05100', signalSource: 'EXTERNAL_PROVIDER',
     externalProviderCode: mod.ACTIVE_ENGINE,
     executionAuthorityPath: 'PRIMARY_PLAN_B', strategyRoute: 'TREND_CONTINUATION',
@@ -213,14 +305,30 @@ check('validateRows accepts a clean row',
 check('evidence status counted ok',
   stats.evidenceStatus.entry_ok === 1
   && stats.evidenceStatus.exit_ok === 1);
+check('clean row enters the paired cohort; aggregate = verified economics',
+  stats.cohort.eligible === 1 && stats.cohort.excluded === 0
+  && Math.abs(stats.aggregate.gross - 9.4) < 1e-9
+  && Math.abs(stats.aggregate.commission + 0.35) < 1e-9
+  && Math.abs(stats.aggregate.net - 9.05) < 1e-9
+  && stats.aggregate.rows === 1);
 
 const statsNoEv = mod.validateRows([baseRow({
-  entryEvidenceFills: null, entryEvidenceVwap: null,
-  exitEvidenceFills: null, exitEvidenceVwap: null,
+  entryEvidenceFills: null, entryEvidenceQty: null, entryEvidenceVwap: null,
+  exitEvidenceFills: null, exitEvidenceQty: null, exitEvidenceVwap: null,
 })]);
 check('absent ledger evidence counted, not fatal',
   statsNoEv.evidenceStatus.entry_absent === 1
   && statsNoEv.evidenceStatus.exit_absent === 1);
+check('absent evidence stays eligible by default but is counted',
+  statsNoEv.cohort.eligible === 1
+  && statsNoEv.cohort.evidenceAbsentEligible === 1);
+const statsReqEv = mod.validateRows([baseRow({
+  entryEvidenceFills: null, entryEvidenceQty: null, entryEvidenceVwap: null,
+  exitEvidenceFills: null, exitEvidenceQty: null, exitEvidenceVwap: null,
+})], { requireFillEvidence: true });
+check('--require-fill-evidence excludes absent evidence by name',
+  statsReqEv.cohort.eligible === 0
+  && statsReqEv.cohort.exclusionReasons.FILL_EVIDENCE_ABSENT === 1);
 
 // 8b. MFE/MAE support requires a POSITIVE observation count (finding 2)
 const statsNoObs = mod.validateRows([baseRow({
@@ -228,12 +336,80 @@ const statsNoObs = mod.validateRows([baseRow({
 })]);
 check('MFE/MAE with zero observations is flagged unsupported',
   statsNoObs.mfeMaePresent === 1 && statsNoObs.mfeMaeSupported === 0
-  && statsNoObs.mfeMaeUnsupported === 1);
+  && statsNoObs.mfeMaeUnsupported === 1
+  && statsNoObs.mfeMaeUnsupportedReasons.MISSING_OBSERVATIONS === 1);
 const statsMissingObs = mod.validateRows([baseRow({
   pathObservationCount: null,
 })]);
 check('MFE/MAE with missing observations is flagged unsupported',
   statsMissingObs.mfeMaeUnsupported === 1);
+const statsOffPath = mod.validateRows([baseRow({
+  pathLastObservedAt: '2026-11-17T04:30:00Z',
+})]);
+check('MFE/MAE observation off the trade path is flagged unsupported',
+  statsOffPath.mfeMaeUnsupported === 1
+  && statsOffPath.mfeMaeUnsupportedReasons.OBSERVATION_TIME_OFF_PATH === 1);
+
+// 8d. explicit paired-cohort exclusions (re-review)
+const statsShort = mod.validateRows([baseRow({
+  entryEvidenceQty: '5000',           // partial ledger vs 10,000 units
+})]);
+check('partial fill-ledger quantity -> evidence MISMATCH + cohort exclusion',
+  statsShort.evidenceStatus.entry_mismatch === 1
+  && statsShort.evidenceDefects['entry:QTY_SHORT'] === 1
+  && statsShort.cohort.excluded === 1
+  && statsShort.cohort.exclusionReasons.FILL_EVIDENCE_MISMATCH === 1);
+const statsNoLot = mod.validateRows([baseRow({ lotSize: null })]);
+check('missing lot size -> explicit exclusion, no fallback',
+  statsNoLot.cohort.exclusionReasons.LOT_SIZE_MISSING === 1
+  && statsNoLot.cohort.eligible === 0);
+const statsNoCost = mod.validateRows([baseRow({
+  commission: null, swap: null,
+})]);
+check('incomplete costs -> explicit exclusion (no net to pair)',
+  statsNoCost.cohort.exclusionReasons.COSTS_INCOMPLETE === 1);
+// one mismatched row among twenty (5%, below the 10% abort threshold)
+const statsConvMismatch = mod.validateRows([
+  ...Array.from({ length: 19 }, (_, i) => baseRow({ tradeId: `c${i}` })),
+  baseRow({ tradeId: 'bad', realisedPnl: '3.0' }),
+]);
+check('convention mismatch -> explicit exclusion, not exported as verified',
+  statsConvMismatch.cohort.exclusionReasons.PNL_CONVENTION_UNVERIFIED === 1
+  && statsConvMismatch.pnlComposition.MISMATCH === 1
+  && statsConvMismatch.cohort.eligible === 19
+  && statsConvMismatch.aggregate.rows === 19
+  && Math.abs(statsConvMismatch.aggregate.net - 19 * 9.05) < 1e-9);
+const statsMixed = mod.validateRows([
+  baseRow({}), baseRow({ tradeId: 't2', lotSize: null }),
+]);
+check('aggregate covers eligible rows only (same denominator reported)',
+  statsMixed.rows === 2 && statsMixed.cohort.eligible === 1
+  && statsMixed.cohort.excluded === 1
+  && statsMixed.aggregate.rows === 1);
+
+// 8e. aggregate reconciliation against the authoritative broker report
+const agg = { rows: 2, gross: 20.0, commission: -0.7, swap: 0, net: 19.3 };
+check('aggregate reconciliation passes within tolerance',
+  (() => {
+    const r = mod.reconcileAggregate(agg, { netUsd: 19.3, grossUsd: 20.0 });
+    return r.net.pass === true && r.gross.pass === true
+      && r.net.diff === 0;
+  })());
+check('aggregate reconciliation tolerates $1 + 0.5% rounding',
+  mod.reconcileAggregate(agg, { netUsd: 19.35 }).net.pass === true);
+check('no broker report -> no reconciliation block',
+  mod.reconcileAggregate(agg, {}) === null
+  && mod.reconcileAggregate(agg, undefined) === null);
+// a failing reconciliation aborts the export (fail-closed)
+{
+  const script = `const m=require(${JSON.stringify(path.resolve(__dirname, 'v1_signal_history_export.cjs'))});`
+    + `try{m.reconcileAggregate(${JSON.stringify(agg)},{netUsd:100})}`
+    + `catch(e){};console.log('NO_ABORT')`;
+  const r = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8' });
+  check('aggregate outside tolerance aborts (BROKER_RECONCILIATION_FAILED)',
+    r.stdout.includes('NO_ABORT') === false
+    && (r.stderr || '').includes('BROKER_RECONCILIATION_FAILED'));
+}
 
 // abort paths run in a subprocess (validateRows exits the process)
 function abortCase(name, rows) {
@@ -254,6 +430,8 @@ abortCase('non-positive fill price aborts',
   [baseRow({ fillPrice: '0' })]);
 abortCase('non-numeric commission aborts',
   [baseRow({ commission: 'n/a' })]);
+abortCase('non-positive lot size aborts',
+  [baseRow({ lotSize: '0' })]);
 abortCase('non-USD account currency aborts (finding 2)',
   [baseRow({ accountCurrency: 'EUR' })]);
 abortCase('invalid path observation count aborts (finding 2)',
@@ -270,11 +448,22 @@ abortCase('mismatch fraction above 10% aborts',
     tradeId: `t${i}`, realisedPnl: i < 2 ? '5.0' : '10.4',
   })));
 
-// 8c. mismatch definition: rows that match NO sign convention count
-abortCase('net-signed rows that match nothing abort as conflicts',
+// 8c. mismatch definition: rows that do not satisfy the applied convention
+abortCase('rows satisfying no convention abort when above the threshold',
   Array.from({ length: 10 }, (_, i) => baseRow({
     tradeId: `n${i}`, realisedPnl: '3.0',
   })));
+
+// 8f. abort logs never contain raw trade ids (re-review)
+{
+  const script = `const m=require(${JSON.stringify(path.resolve(__dirname, 'v1_signal_history_export.cjs'))});`
+    + `try{m.validateRows([${JSON.stringify(baseRow({ tradeId: 'SECRET-UUID-42', direction: 'LONG' }))}])}`
+    + `catch(e){}`;
+  const r = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8' });
+  check('abort logs never leak raw trade ids',
+    (r.stderr || '').includes('SECRET-UUID-42') === false
+    && (r.stderr || '').includes('EXPORT_ABORTED(INVALID_DIRECTION)'));
+}
 
 // ── review finding 4 (2026-11-30): CLI parsing, path resolution,
 //    exclusive creation, symlink/overlap/overwrite guards ───────────────
