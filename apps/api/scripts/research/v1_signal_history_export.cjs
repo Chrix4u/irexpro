@@ -79,6 +79,14 @@ const BEGIN_SQL = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
 
 const KNOWN_FLAGS = new Set(['--out-dir', '--keyring-dir']);
 
+// Review finding 3 (2026-11-30): a pre-entry decision may only be
+// labelled as an entry's provenance via EXACT intent linkage
+// (m1_tactical_decisions.trade_intent_id = trades.trade_intent_id) or,
+// as a fallback, a same-instrument same-direction decision evaluated
+// within this freshness bound before the entry. An unrelated latest
+// decision must never be attributed to the entry.
+const PRE_ENTRY_DECISION_MAX_LAG_S = 300;
+
 const ACTIVE_ENGINE = 'irexpro-multimodel-ensemble-v1';
 const BROKER_ID = 'pepperstone-ctrader';
 const ACCOUNT_TYPE = 'DEMO';
@@ -165,20 +173,39 @@ function tradesSql(hasFillLedger, hasDecisions) {
     WHERE o3.trade_id = t.id AND o3.user_id = $1
       AND o3.direction <> t.direction
   ) ext ON TRUE` : '';
+  // Pre-entry decision provenance (review finding 3): exact intent
+  // linkage first; otherwise only a same-instrument same-direction
+  // decision evaluated within the freshness bound before the entry.
+  // The top-level route column is authoritative (the old join dug a
+  // governance jsonb path and matched ANY latest decision regardless
+  // of instrument, direction or staleness).
   const decisionSel = hasDecisions ? `,
     td.route            AS "preEntryDecisionRoute",
-    td.evaluated_at     AS "preEntryDecisionAt"` : `,
+    td.evaluated_at     AS "preEntryDecisionAt",
+    td.link             AS "preEntryDecisionLink"` : `,
     NULL::text          AS "preEntryDecisionRoute",
-    NULL::timestamptz   AS "preEntryDecisionAt"`;
+    NULL::timestamptz   AS "preEntryDecisionAt",
+    NULL::text          AS "preEntryDecisionLink"`;
   const decisionJoin = hasDecisions ? `
   LEFT JOIN LATERAL (
-    SELECT d.governance #>> '{multimodelEnsemble,strategyRoute}' AS route,
-           d.evaluated_at AS evaluated_at
+    SELECT d.route AS route,
+           d.evaluated_at AS evaluated_at,
+           CASE WHEN d.trade_intent_id = t.trade_intent_id
+                THEN 'INTENT_LINKED' ELSE 'CONTEXTUAL_5M' END AS link
     FROM trading.m1_tactical_decisions d
     WHERE d.user_id = $1
       AND d.broker_connection_id = $2
       AND d.evaluated_at <= t.opened_at
-    ORDER BY d.evaluated_at DESC
+      AND (
+        d.trade_intent_id = t.trade_intent_id
+        OR (
+          d.instrument = t.instrument
+          AND d.direction = t.direction
+          AND d.evaluated_at >= t.opened_at - INTERVAL '${PRE_ENTRY_DECISION_MAX_LAG_S} seconds'
+        )
+      )
+    ORDER BY (d.trade_intent_id = t.trade_intent_id) DESC,
+             d.evaluated_at DESC
     LIMIT 1
   ) td ON TRUE` : '';
   return `
@@ -244,7 +271,7 @@ module.exports = {
   SCOPE_SQL, IDENTITY_DIAG_SQL, tradesSql,
   PNL_MATCH_REL_TOL, PNL_MATCH_ABS_TOL_USD, PNL_MISMATCH_ABORT_FRAC,
   SESSION_SETUP_SQL, BEGIN_SQL, KNOWN_FLAGS,
-  ACCOUNT_CURRENCY,
+  ACCOUNT_CURRENCY, PRE_ENTRY_DECISION_MAX_LAG_S,
 };
 
 // ── pure helpers (exported for tests) ────────────────────────────────────
@@ -459,6 +486,20 @@ function validateRows(rows) {
       = (stats.pnlSemantics[sem.semantics] ?? 0) + 1;
     stats.grossReconciliation[sem.grossReconciliation]
       = (stats.grossReconciliation[sem.grossReconciliation] ?? 0) + 1;
+    // Review finding 3: a labelled pre-entry decision must precede the
+    // entry it is attributed to and carry an explicit linkage basis.
+    if (row.preEntryDecisionAt) {
+      const td = Date.parse(iso(row.preEntryDecisionAt));
+      if (!Number.isFinite(td)) {
+        fail('INVALID_PRE_ENTRY_DECISION_AT', String(row.preEntryDecisionAt));
+      }
+      if (td > t) {
+        fail('PRE_ENTRY_DECISION_AFTER_ENTRY', String(row.tradeId));
+      }
+      if (!row.preEntryDecisionLink) {
+        fail('PRE_ENTRY_DECISION_LINK_MISSING', String(row.tradeId));
+      }
+    }
     if (row.preEntryDecisionRoute) stats.decisionRoutePresent += 1;
     for (const side of ['entry', 'exit']) {
       const st = evidenceStatus(row, side);
@@ -504,7 +545,7 @@ module.exports.COLUMNS = [
   'exitEvidenceVwap', 'exitEvidenceStatus', 'signalSource',
   'externalProviderCode', 'executionAuthorityPath', 'strategyRoute',
   'decisionPolicyVersion', 'modelVersion', 'timeframe',
-  'preEntryDecisionRoute', 'preEntryDecisionAt',
+  'preEntryDecisionRoute', 'preEntryDecisionAt', 'preEntryDecisionLink',
 ];
 
 function fail(code, detail) {
@@ -801,6 +842,7 @@ async function main() {
           preEntryDecisionRoute: r.preEntryDecisionRoute ?? '',
           preEntryDecisionAt: r.preEntryDecisionAt
             ? iso(r.preEntryDecisionAt) : '',
+          preEntryDecisionLink: r.preEntryDecisionLink ?? '',
         };
         lines.push(COLUMNS.map((c) => esc(out[c])).join(','));
       }

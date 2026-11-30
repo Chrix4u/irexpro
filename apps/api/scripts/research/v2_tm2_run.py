@@ -80,7 +80,7 @@ EXPORT_COLUMNS = [
     "exitEvidenceVwap", "exitEvidenceStatus", "signalSource",
     "externalProviderCode", "executionAuthorityPath", "strategyRoute",
     "decisionPolicyVersion", "modelVersion", "timeframe",
-    "preEntryDecisionRoute", "preEntryDecisionAt",
+    "preEntryDecisionRoute", "preEntryDecisionAt", "preEntryDecisionLink",
 ]
 
 

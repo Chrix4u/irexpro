@@ -157,6 +157,24 @@ check('trades SQL carries fill-ledger + decision joins when available',
   sqlBoth.includes('trading.order_fill_evidence')
   && sqlBoth.includes("evidence_class = 'PROVIDER_DEAL'")
   && sqlBoth.includes('trading.m1_tactical_decisions'));
+// Review finding 3: decision linkage — exact intent link, instrument +
+// direction match, freshness bound, intent-first ordering, linkage basis
+check('decision join links by exact trade_intent_id first',
+  sqlBoth.includes('d.trade_intent_id = t.trade_intent_id')
+  && sqlBoth.includes("ORDER BY (d.trade_intent_id = t.trade_intent_id) DESC"));
+check('contextual fallback requires instrument + direction match',
+  sqlBoth.includes('d.instrument = t.instrument')
+  && sqlBoth.includes('d.direction = t.direction'));
+check('contextual fallback is bounded by the 300s freshness window',
+  sqlBoth.includes(`INTERVAL '${mod.PRE_ENTRY_DECISION_MAX_LAG_S} seconds'`)
+  && mod.PRE_ENTRY_DECISION_MAX_LAG_S === 300);
+check('decision route uses the authoritative top-level column',
+  sqlBoth.includes('d.route AS route')
+  && !sqlBoth.includes("governance #>> '{multimodelEnsemble"));
+check('linkage basis exported for provenance',
+  sqlBoth.includes("'INTENT_LINKED'")
+  && sqlBoth.includes("'CONTEXTUAL_5M'")
+  && mod.COLUMNS.includes('preEntryDecisionLink'));
 const sqlNone = mod.tradesSql(false, false);
 check('trades SQL degrades to NULL evidence without the ledger',
   !sqlNone.includes('order_fill_evidence')
@@ -182,6 +200,7 @@ function baseRow(over) {
     decisionPolicyVersion: 'v1', modelVersion: 'm1', timeframe: 'M1',
     preEntryDecisionRoute: 'TREND_CONTINUATION',
     preEntryDecisionAt: '2026-11-17T02:07:00Z',
+    preEntryDecisionLink: 'INTENT_LINKED',
   }, over);
 }
 
@@ -239,6 +258,10 @@ abortCase('non-USD account currency aborts (finding 2)',
   [baseRow({ accountCurrency: 'EUR' })]);
 abortCase('invalid path observation count aborts (finding 2)',
   [baseRow({ pathObservationCount: '-3' })]);
+abortCase('pre-entry decision after the entry aborts (finding 3)',
+  [baseRow({ preEntryDecisionAt: '2026-11-17T02:08:53.000Z' })]);
+abortCase('pre-entry decision without a linkage basis aborts (finding 3)',
+  [baseRow({ preEntryDecisionLink: '' })]);
 abortCase('openedAt outside plausible bounds aborts',
   [baseRow({ openedAt: '2015-01-01T00:00:00Z',
              closedAt: '2015-01-01T01:00:00Z' })]);
