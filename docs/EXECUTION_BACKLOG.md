@@ -330,3 +330,8 @@ Continue the next unblocked item in the active session. All parent workstreams r
 
 - Restored the short green SVG sweep driven by the existing one-second scanner frame, independent of the actual score pointer and six calibration labels. Hidden when stopped or evidence is delayed; reduced-motion supported.
 - Added active/stopped browser regression coverage. Require exact-head CI, normal guarded release and runtime health verification. Initial VPS guard detected active trading; do not restart or bypass it.
+
+### Follow-up — simplified everyday AI Trader dashboard (2026-11-30)
+
+- Prioritize broker controls, financial KPIs, readiness, performance, market chart and open/closed positions; preserve available and committed allocation. Technical model, research, scanner and execution diagnostics are collapsed by default, accessible on demand. Keep actionable errors, loss warnings, risk protections, real P&L and confirmation dialogs.
+- Reserve stable positions/history/notice/status regions; remove hover card movement and decorative runtime sweep. Preserve numbered dial and green activity tongue. Add default-layout geometry regression and revise tests for opt-in details. Require fresh UI CI and verified runtime release; guard reports active sessions and open/pending trades at initial check. No automatic stop or exposure change.
