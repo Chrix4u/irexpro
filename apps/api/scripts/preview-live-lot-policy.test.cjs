@@ -41,7 +41,7 @@ test('increased hypothetical model request does not bypass the stop and fee budg
 });
 test('preferred volume can be affordable with different equity under explicit hypothetical assumptions', () => {
   const r = preview({...base, equityUsd: '60', freeMarginUsd: '60', riskPercent: '10', leverageCeiling: '500', requestedLots: '0.20'});
-  assert.equal(r.maximumLotsEstimate, '0.10');
+  assert.equal(r.maximumLotsEstimate, '0.1');
   assert.equal(r.preferredTargetReached, true);
 });
 test('margin capacity can independently block even a broker-minimum lot', () => {
