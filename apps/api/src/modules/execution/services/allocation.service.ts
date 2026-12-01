@@ -17,7 +17,7 @@ import {
   accountLiveRiskPolicyView,
   resolveApprovedLiveExecutionPolicy,
   type ApprovedLiveExecutionPolicy,
-  validateAccountLiveRiskPolicy,
+  normalizeLiveRiskProposal,
   PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT,
 } from '../../risk/account-live-risk-policy';
 import type { AccountLiveRiskPolicyProposalDto } from '../../risk/dto/account-live-risk-policy.dto';
@@ -171,7 +171,9 @@ export class AllocationService {
   async getAccountLiveRiskPolicy(userId: string, brokerConnectionId: string) {
     const rows: Record<string, unknown>[] = await this.dataSource.query(
       `SELECT p.max_trade_risk_percent, p.max_daily_loss_percent, p.max_leverage_allowed,
-              b.account_leverage, c.live_risk_policy_proposal
+              b.account_leverage, c.live_risk_policy_proposal,
+              p.user_id, p.revision AS profile_revision, p.risk_acknowledgement_accepted,
+              p.approved_live_risk_policy, b.id AS connection_id, b.logical_account_key
        FROM broker.broker_connections b
        JOIN trading.capital_budgets c ON c.user_id=b.user_id
          AND c.logical_account_key=b.logical_account_key AND c.account_currency=b.account_currency
@@ -189,7 +191,7 @@ export class AllocationService {
   async saveAccountLiveRiskPolicyProposal(userId: string, dto: AccountLiveRiskPolicyProposalDto) {
     let proposal;
     try {
-      proposal = validateAccountLiveRiskPolicy(dto);
+      proposal = normalizeLiveRiskProposal(dto);
     } catch {
       throw new BadRequestException(
         'Invalid proposed limits: verify risk, daily loss, leverage and preferred lots',
@@ -540,7 +542,14 @@ export class AllocationService {
               'LIVE micro daily realised loss cannot be verified',
             );
           }
-          if (dailyLoss.gte(cap)) {
+          const approvedCandidateRisk = approvedLivePolicy
+            ? ExactDecimal.tryParse(envelope.projectedCostInclusiveRiskUsd)
+            : null;
+          if (
+            dailyLoss.gte(cap) ||
+            (approvedLivePolicy &&
+              (!approvedCandidateRisk || dailyLoss.add(approvedCandidateRisk).gt(cap)))
+          ) {
             throw new AllocationError(
               'ALLOCATION_LIVE_MICRO_DAILY_LOSS',
               `LIVE micro daily realised losses ${dailyLoss.toString()} USD ` +

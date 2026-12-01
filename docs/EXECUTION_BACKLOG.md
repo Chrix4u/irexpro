@@ -366,3 +366,10 @@ Continue the next unblocked item in the active session. All parent workstreams r
 - [x] Targeted tests: 65 API, 5 web, 9 offline preview; additional 11-test policy rerun passed.
 - [ ] Full migration and exact-head CI verification, independent review, and guarded release.
 - [ ] Implement and validate unified executable policy authority across scheduler, sizing, allocation, grant and dispatch boundaries; no active LIVE limit change in this proposal slice.
+
+### Executable account risk policy candidate — PR #914
+
+- [x] Implement revision-bound policy resolver and integrate scheduler, position sizing, allocation and final risk validation; preserve legacy limits absent approval.
+- [x] Implement scoped proposal acknowledgement/review fingerprint, disabled-by-default privileged approval, new-session revision binding, and owner revocation API. Preserve existing provider/order/risk authority and independent safeguards.
+- [x] Run overlapping targeted suites (75, 345, 18, 5 and 127 tests passed at intermediate checkpoints); synthetic fixtures are not broker certification.
+- [ ] Independently review approval/revocation races and broker-native manual pending-order proof; verify final exact-head migration, full CI, web UAT and DEMO replay. Do not enable approval or alter existing LIVE positions before verified release and explicit owner-selected daily and currency-exposure limits.

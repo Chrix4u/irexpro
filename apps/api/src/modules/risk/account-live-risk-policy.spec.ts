@@ -1,5 +1,8 @@
 import {
   accountLiveRiskPolicyView,
+  normalizeLiveRiskProposal,
+  readReviewableLiveRiskProposal,
+  liveRiskProposalFingerprint,
   readAccountLiveRiskPolicy,
   resolveApprovedLiveExecutionPolicy,
   validateAccountLiveRiskPolicy,
@@ -149,5 +152,48 @@ describe('Approved exact-account executable policy', () => {
         'USD',
       ),
     ).toThrow();
+  });
+});
+
+describe('reviewable proposal lineage', () => {
+  it('requires separate exposure settings and explicit consent before a review fingerprint exists', () => {
+    const policy = normalizeLiveRiskProposal(draft);
+    expect(readReviewableLiveRiskProposal(policy)).toBeNull();
+    expect(() =>
+      normalizeLiveRiskProposal({ ...draft, currencyExposureReducePercent: 8 }),
+    ).toThrow();
+    expect(() =>
+      normalizeLiveRiskProposal({
+        ...draft,
+        currencyExposureReducePercent: 8,
+        currencyExposureBlockPercent: 12,
+        acknowledgeRisk: false,
+      }),
+    ).toThrow();
+    const reviewable = readReviewableLiveRiskProposal(
+      normalizeLiveRiskProposal({
+        ...draft,
+        currencyExposureReducePercent: 8,
+        currencyExposureBlockPercent: 12,
+        acknowledgeRisk: true,
+      }),
+    )!;
+    const scope = {
+      userId: 'owner',
+      connectionId: 'account',
+      logicalAccountKey: 'key',
+      profileRevision: 7,
+    };
+    const fingerprint = liveRiskProposalFingerprint(scope, reviewable);
+    expect(fingerprint).toMatch(/^[a-f0-9]{64}$/);
+    expect(liveRiskProposalFingerprint({ ...scope, profileRevision: 8 }, reviewable)).not.toBe(
+      fingerprint,
+    );
+    expect(liveRiskProposalFingerprint({ ...scope, connectionId: 'other' }, reviewable)).not.toBe(
+      fingerprint,
+    );
+    expect(
+      liveRiskProposalFingerprint(scope, { ...reviewable, currencyExposureBlockPercent: 13 }),
+    ).not.toBe(fingerprint);
   });
 });

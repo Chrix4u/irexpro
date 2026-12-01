@@ -1,9 +1,26 @@
-import { forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  forwardRef,
+  Inject,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { ExactDecimal } from '../../common/utils/exact-decimal';
 import { RiskProfile } from './entities/risk-profile.entity';
-import { resolveApprovedLiveExecutionPolicy } from './account-live-risk-policy';
+import {
+  resolveApprovedLiveExecutionPolicy,
+  readReviewableLiveRiskProposal,
+  liveRiskProposalFingerprint,
+} from './account-live-risk-policy';
+import type {
+  ApproveAccountLiveRiskPolicyDto,
+  RevokeAccountLiveRiskPolicyDto,
+} from './dto/account-live-risk-policy.dto';
+import { CapitalBudget } from '../execution/entities/capital-budget.entity';
 import { evaluatePepperstoneLiveMicroRisk } from '../execution/services/pepperstone-live-micro-risk';
 import { RiskViolation } from './entities/risk-violation.entity';
 import { TradingSession, TradingSessionStatus } from '../execution/entities/trading-session.entity';
@@ -476,6 +493,19 @@ export class RiskService {
       accountState.currency?.trim().toUpperCase() ?? '',
     );
     if (approvedLivePolicy) {
+      if (
+        session.riskProfileSnapshot?.approvedLivePolicyRevision !==
+        approvedLivePolicy.profileRevision
+      ) {
+        return this.rejectAndRecord(
+          userId,
+          trade,
+          RiskRejectionCode.SESSION_AUTHORITY_MISMATCH,
+          'The account risk approval requires a newly authorized session bound to this policy revision',
+          contextSnapshot as RiskContextSnapshot,
+          evaluatedAt,
+        );
+      }
       // Keep the revision and user identity; final commitment fences this exact revision.
       profile = Object.assign(new RiskProfile(), profile, {
         maxTradeRiskPercent: approvedLivePolicy.maxTradeRiskPercent,
@@ -2036,8 +2066,9 @@ export class RiskService {
       const todayLoss = ExactDecimal.tryParse(exact.total);
       if (!todayLoss || !todayLoss.isNegative()) return false;
 
+      const approved = resolveApprovedLiveExecutionPolicy(profile, connection, accountCurrency);
       const maxLossAmount = ExactDecimal.percentOf(
-        profile.maxDailyLossPercent,
+        approved?.maxDailyLossPercent ?? profile.maxDailyLossPercent,
         openingBalance.toString(),
       );
       return todayLoss.abs().gte(maxLossAmount);
@@ -2056,6 +2087,217 @@ export class RiskService {
 
     const profile = this.profileRepo.create({ userId });
     return this.profileRepo.save(profile);
+  }
+
+  /**
+   * Privileged, release-gated approval of the exact acknowledged account proposal.
+   * Does not start a session, place an order, alter broker authority or reset a loss period.
+   */
+  async approveAccountLiveRiskPolicy(adminUserId: string, dto: ApproveAccountLiveRiskPolicyDto) {
+    // Disabled by default. The release operator must pin the independently
+    // reviewed proposal fingerprint, which includes exact owner/account/revision.
+    if (
+      process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_ENABLED !== 'enabled' ||
+      process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_FINGERPRINT !== dto.reviewFingerprint ||
+      !/^[a-f0-9]{64}$/.test(dto.reviewFingerprint)
+    ) {
+      throw new ForbiddenException(
+        'LIVE risk policy approval is not enabled for this reviewed proposal',
+      );
+    }
+    const connection = await this.brokerService.findConnectionById(
+      dto.brokerConnectionId,
+      dto.userId,
+    );
+    if (
+      !connection.logicalAccountKey ||
+      connection.accountType !== BrokerMode.LIVE ||
+      connection.brokerId !== 'pepperstone-ctrader' ||
+      connection.providerBrokerIdentity !== 'pepperstone' ||
+      connection.accountCurrency !== 'USD' ||
+      connection.status !== BrokerConnectionStatus.CONNECTED ||
+      !connection.liveTradingEnabled ||
+      !this.brokerService.isConnectionExecutable(connection)
+    ) {
+      throw new ForbiddenException('Exact eligible LIVE broker account required');
+    }
+    // Read-only provider proof. No broker mutation or session start.
+    const observation = await this.brokerService.getOpenPositionsForConnection(
+      connection.id,
+      dto.userId,
+    );
+    const snapshot = await this.brokerAccountSnapshotService.resolveFreshSnapshotForNewExposure(
+      connection.id,
+    );
+    if (
+      observation.connection.id !== connection.id ||
+      observation.connection.logicalAccountKey !== connection.logicalAccountKey ||
+      observation.positions.length !== 0 ||
+      snapshot.currency !== 'USD' ||
+      snapshot.openPositionsCount !== 0 ||
+      !snapshot.leverage ||
+      snapshot.leverage !== connection.accountLeverage ||
+      !ExactDecimal.tryParse(snapshot.equity ?? '')?.isPositive()
+    ) {
+      throw new ConflictException(
+        'LIVE risk policy approval requires verified quiescent broker state',
+      );
+    }
+    const result = await this.profileRepo.manager.transaction(async (em) => {
+      const profile = await em.getRepository(RiskProfile).findOne({
+        where: { userId: dto.userId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const currentConnection = await em.getRepository(BrokerConnection).findOne({
+        where: { id: connection.id, userId: dto.userId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (
+        !profile ||
+        profile.revision !== dto.expectedProfileRevision ||
+        !profile.riskAcknowledgementAccepted ||
+        !currentConnection ||
+        currentConnection.deletedAt ||
+        currentConnection.logicalAccountKey !== connection.logicalAccountKey ||
+        currentConnection.credentialGeneration !== connection.credentialGeneration ||
+        currentConnection.accountLeverage !== snapshot.leverage ||
+        !currentConnection.liveTradingEnabled ||
+        currentConnection.status !== BrokerConnectionStatus.CONNECTED ||
+        !this.brokerService.isConnectionExecutable(currentConnection)
+      ) {
+        throw new ConflictException('LIVE risk policy review authority changed');
+      }
+      const budget = await em.getRepository(CapitalBudget).findOne({
+        where: { userId: dto.userId, logicalAccountKey: connection.logicalAccountKey! },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const proposal = readReviewableLiveRiskProposal(budget?.liveRiskPolicyProposal);
+      if (!proposal || budget?.accountCurrency !== 'USD') {
+        throw new BadRequestException('Complete acknowledged account proposal required');
+      }
+      const fingerprint = liveRiskProposalFingerprint(
+        {
+          userId: dto.userId,
+          connectionId: connection.id,
+          logicalAccountKey: connection.logicalAccountKey!,
+          profileRevision: profile.revision,
+        },
+        proposal,
+      );
+      if (fingerprint !== dto.reviewFingerprint)
+        throw new ConflictException('Reviewed proposal changed');
+      const busy = await em.query(
+        `SELECT 1 WHERE
+         EXISTS (SELECT 1 FROM trading.trading_sessions WHERE user_id=$1 AND status<>'ENDED')
+         OR EXISTS (SELECT 1 FROM trading.trades WHERE user_id=$1 AND broker_connection_id=$2 AND status IN ('OPEN','PENDING','RECONCILIATION_PENDING'))
+         OR EXISTS (SELECT 1 FROM trading.orders o LEFT JOIN trading.trades t ON t.id=o.trade_id
+           WHERE o.broker_connection_id=$2 AND o.status IN ('CREATED','SUBMITTED','DISPATCH_COMMITTED','ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING')
+           AND (t.id IS NULL OR t.status<>'CLOSED'))
+         OR EXISTS (SELECT 1 FROM trading.trade_intents WHERE user_id=$1 AND broker_connection_id=$2 AND status='CREATED' AND expires_at>NOW())`,
+        [dto.userId, connection.id],
+      );
+      if (busy.length !== 0)
+        throw new ConflictException('End trading and settle all positions/orders before approval');
+      const {
+        currencyExposureReducePercent,
+        currencyExposureBlockPercent,
+        acknowledgeRisk,
+        ...policy
+      } = proposal;
+      void acknowledgeRisk;
+      const nextRevision = profile.revision + 1;
+      const record = {
+        brokerConnectionId: connection.id,
+        logicalAccountKey: connection.logicalAccountKey,
+        profileRevision: nextRevision,
+        policy,
+        currencyExposureReducePercent,
+        currencyExposureBlockPercent,
+        approvedBy: adminUserId,
+        approvedAt: new Date().toISOString(),
+        reviewFingerprint: fingerprint,
+      };
+      // Validate the exact record as consumed by all execution stages BEFORE persistence.
+      const resolved = resolveApprovedLiveExecutionPolicy(
+        { ...profile, revision: nextRevision, approvedLiveRiskPolicy: record },
+        currentConnection,
+        snapshot.currency!,
+      );
+      if (!resolved) throw new ConflictException('Approved policy scope could not be established');
+      profile.approvedLiveRiskPolicy = record;
+      await em.getRepository(RiskProfile).save(profile);
+      await this.bumpProfileRevisionAndAuthority(em, dto.userId, 'RISK_PROFILE_MATERIAL_EDIT');
+      return { policy: resolved, profileId: profile.id, reviewFingerprint: fingerprint };
+    });
+    await this.auditService.log({
+      actorUserId: adminUserId,
+      action: AuditAction.RISK_PROFILE_UPDATED,
+      resourceType: 'RiskProfile',
+      resourceId: result.profileId,
+      metadata: {
+        event: 'ACCOUNT_LIVE_RISK_POLICY_APPROVED',
+        targetUserId: dto.userId,
+        brokerConnectionId: connection.id,
+        policy: result.policy,
+        reviewFingerprint: result.reviewFingerprint,
+      },
+    });
+    return {
+      approvedPolicy: result.policy,
+      reviewFingerprint: result.reviewFingerprint,
+      sessionStarted: false,
+    };
+  }
+
+  /** Owner may revoke the exact approval without a release flag. No session is started. */
+  async revokeAccountLiveRiskPolicy(userId: string, dto: RevokeAccountLiveRiskPolicyDto) {
+    if (dto.acknowledgeReturnToBaseline !== true)
+      throw new BadRequestException('Explicit return-to-baseline acknowledgement required');
+    const connection = await this.brokerService.findConnectionById(dto.brokerConnectionId, userId);
+    const result = await this.profileRepo.manager.transaction(async (em) => {
+      const profile = await em.getRepository(RiskProfile).findOne({
+        where: { userId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const record = profile?.approvedLiveRiskPolicy;
+      if (
+        !profile ||
+        profile.revision !== dto.expectedProfileRevision ||
+        !record ||
+        !connection.logicalAccountKey ||
+        record.brokerConnectionId !== connection.id ||
+        record.logicalAccountKey !== connection.logicalAccountKey
+      ) {
+        throw new ConflictException(
+          'Exact approved account policy or current revision unavailable',
+        );
+      }
+      const busy = await em.query(
+        `SELECT 1 WHERE
+         EXISTS (SELECT 1 FROM trading.trading_sessions WHERE user_id=$1 AND status<>'ENDED')
+         OR EXISTS (SELECT 1 FROM trading.trades WHERE user_id=$1 AND broker_connection_id=$2 AND status IN ('OPEN','PENDING','RECONCILIATION_PENDING'))
+         OR EXISTS (SELECT 1 FROM trading.orders o LEFT JOIN trading.trades t ON t.id=o.trade_id
+           WHERE o.broker_connection_id=$2 AND o.status IN ('CREATED','SUBMITTED','DISPATCH_COMMITTED','ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING')
+           AND (t.id IS NULL OR t.status<>'CLOSED'))
+         OR EXISTS (SELECT 1 FROM trading.trade_intents WHERE user_id=$1 AND broker_connection_id=$2 AND status='CREATED' AND expires_at>NOW())`,
+        [userId, connection.id],
+      );
+      if (busy.length)
+        throw new ConflictException(
+          'End trading and settle local positions/orders before revocation',
+        );
+      await em.getRepository(RiskProfile).save({ id: profile.id, approvedLiveRiskPolicy: null });
+      await this.bumpProfileRevisionAndAuthority(em, userId, 'RISK_PROFILE_MATERIAL_EDIT');
+      return { profileId: profile.id, revoked: true, sessionStarted: false };
+    });
+    await this.auditService.log({
+      actorUserId: userId,
+      action: AuditAction.RISK_PROFILE_UPDATED,
+      resourceType: 'RiskProfile',
+      resourceId: result.profileId,
+      metadata: { event: 'ACCOUNT_LIVE_RISK_POLICY_REVOKED', brokerConnectionId: connection.id },
+    });
+    return { revoked: result.revoked, sessionStarted: result.sessionStarted };
   }
 
   async updateProfile(userId: string, dto: UpdateRiskProfileDto): Promise<RiskProfile> {
@@ -2099,6 +2341,9 @@ export class RiskService {
       'maxDailyLossPercent',
       'maxDrawdownPercent',
       'maxPositionSizeLot',
+      'minStopLossPips',
+      'maxVolatilityScore',
+      'rejectLowLiquidity',
       'allowedInstruments',
       'maxTradeRiskPercent',
       'maxLeverageAllowed',
@@ -2107,8 +2352,20 @@ export class RiskService {
     ];
     const materialChange = materialFields.some((field) => dto[field] !== undefined);
 
+    // A generic profile edit must not overwrite the server-approved record or
+    // roll back a newer revision loaded by a concurrent approval. Save only
+    // the fields explicitly submitted by this endpoint.
+    const profileUpdate: Partial<RiskProfile> = { id: profile.id, userId };
+    for (const field of materialFields) {
+      if (dto[field] !== undefined) {
+        (profileUpdate as Record<string, unknown>)[field] = profile[field as keyof RiskProfile];
+      }
+    }
+    if (dto.riskAcknowledgementAccepted === true && !wasAccepted) {
+      profileUpdate.riskAcknowledgementAcceptedAt = profile.riskAcknowledgementAcceptedAt;
+    }
     await this.profileRepo.manager.transaction(async (em) => {
-      await em.getRepository(RiskProfile).save(profile);
+      await em.getRepository(RiskProfile).save(profileUpdate);
       if (materialChange) {
         await this.bumpProfileRevisionAndAuthority(em, userId, 'RISK_PROFILE_MATERIAL_EDIT');
       }
@@ -2155,7 +2412,14 @@ export class RiskService {
       if (!row) row = profiles.create({ userId });
       row.killSwitchActive = active;
       row.killSwitchReason = reason ?? null;
-      await profiles.save(row);
+      // Never save a stale revision or approval record during an emergency edit.
+      const saved = await profiles.save({
+        id: row.id,
+        userId,
+        killSwitchActive: row.killSwitchActive,
+        killSwitchReason: row.killSwitchReason,
+      });
+      if (!row.id) row.id = saved.id;
 
       await this.bumpProfileRevisionAndAuthority(em, userId, 'KILL_SWITCH_TOGGLED');
 

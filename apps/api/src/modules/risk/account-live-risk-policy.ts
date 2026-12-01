@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { ExactDecimal } from '../../common/utils/exact-decimal';
 import type { RiskProfile } from './entities/risk-profile.entity';
 import type { BrokerConnection } from '../broker/entities/broker-connection.entity';
@@ -112,13 +113,60 @@ export function accountLiveRiskPolicyView(row: Record<string, unknown>) {
   ) {
     throw new Error('ACCOUNT_RISK_PROFILE_UNPROVABLE');
   }
+  const reviewable = readReviewableLiveRiskProposal(row.live_risk_policy_proposal);
+  const revision = typeof row.profile_revision === 'number' ? row.profile_revision : null;
+  const scope =
+    typeof row.user_id === 'string' &&
+    typeof row.connection_id === 'string' &&
+    typeof row.logical_account_key === 'string' &&
+    revision !== null
+      ? {
+          userId: row.user_id,
+          connectionId: row.connection_id,
+          logicalAccountKey: row.logical_account_key,
+          profileRevision: revision,
+        }
+      : null;
+  let approved: ApprovedLiveExecutionPolicy | null = null;
+  let approvedPolicyStale = false;
+  try {
+    approved = scope
+      ? resolveApprovedLiveExecutionPolicy(
+          {
+            userId: scope.userId,
+            revision: scope.profileRevision,
+            riskAcknowledgementAccepted: row.risk_acknowledgement_accepted === true,
+            approvedLiveRiskPolicy: row.approved_live_risk_policy as Record<string, unknown> | null,
+          },
+          {
+            id: scope.connectionId,
+            userId: scope.userId,
+            logicalAccountKey: scope.logicalAccountKey,
+            brokerId: 'pepperstone-ctrader',
+            providerBrokerIdentity: 'pepperstone',
+            accountType: 'LIVE' as BrokerConnection['accountType'],
+            accountCurrency: 'USD',
+            accountLeverage: typeof row.account_leverage === 'number' ? row.account_leverage : null,
+          },
+          'USD',
+        )
+      : null;
+  } catch {
+    approvedPolicyStale = true;
+  }
   return {
-    active: currentLiveRiskPolicy({
-      maxTradeRiskPercent: trade.toString(),
-      maxDailyLossPercent: daily.toString(),
-      maxLeverageAllowed: leverage,
-    }),
-    proposal: readAccountLiveRiskPolicy(row.live_risk_policy_proposal),
+    active:
+      approved ??
+      currentLiveRiskPolicy({
+        maxTradeRiskPercent: trade.toString(),
+        maxDailyLossPercent: daily.toString(),
+        maxLeverageAllowed: leverage,
+      }),
+    proposal: reviewable ?? readAccountLiveRiskPolicy(row.live_risk_policy_proposal),
+    approvedPolicyActive: approved !== null,
+    approvedPolicyStale,
+    profileRevision: revision,
+    reviewFingerprint: reviewable && scope ? liveRiskProposalFingerprint(scope, reviewable) : null,
     proposalOnly: true as const,
     brokerLeverage:
       typeof row.account_leverage === 'number' &&
@@ -127,10 +175,15 @@ export function accountLiveRiskPolicyView(row: Record<string, unknown>) {
         ? row.account_leverage
         : null,
     independentLimits: {
-      profileDailyLossPercentOfOpeningBalance: daily.toString(),
-      pilotGrossDailyLossPercentOfCurrentEquity: PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT,
-      currencyExposureReducePercent: String(M1_ALIGNED_CURRENCY_REDUCE_PERCENT),
-      currencyExposureBlockPercent: String(M1_ALIGNED_CURRENCY_BLOCK_PERCENT),
+      profileDailyLossPercentOfOpeningBalance: approved?.maxDailyLossPercent ?? daily.toString(),
+      pilotGrossDailyLossPercentOfCurrentEquity:
+        approved?.maxDailyLossPercent ?? PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT,
+      currencyExposureReducePercent: String(
+        approved?.currencyExposureReducePercent ?? M1_ALIGNED_CURRENCY_REDUCE_PERCENT,
+      ),
+      currencyExposureBlockPercent: String(
+        approved?.currencyExposureBlockPercent ?? M1_ALIGNED_CURRENCY_BLOCK_PERCENT,
+      ),
       brokerMarginRequired: true,
       stopLossRequired: true,
     },
@@ -139,7 +192,7 @@ export function accountLiveRiskPolicyView(row: Record<string, unknown>) {
 
 /**
  * The executable policy is intentionally a separate, revision-bound authority.
- * A saved proposal is NEVER read here. No HTTP route writes this authority.
+ * A saved proposal is NEVER read here. Approval requires the separate privileged release gate.
  */
 export interface ApprovedLiveExecutionPolicy extends AccountLiveRiskPolicy {
   profileRevision: number;
@@ -215,4 +268,90 @@ export function resolveApprovedLiveExecutionPolicy(
     currencyExposureReducePercent: reduce,
     currencyExposureBlockPercent: block,
   };
+}
+
+/** A reviewable proposal requires independently chosen exposure limits and explicit acknowledgement. */
+export interface ReviewableLiveRiskProposal extends AccountLiveRiskPolicy {
+  currencyExposureReducePercent: number;
+  currencyExposureBlockPercent: number;
+  acknowledgeRisk: true;
+}
+
+export function readReviewableLiveRiskProposal(value: unknown): ReviewableLiveRiskProposal | null {
+  const policy = readAccountLiveRiskPolicy(value);
+  if (!policy || typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const reduce = record.currencyExposureReducePercent;
+  const block = record.currencyExposureBlockPercent;
+  if (
+    record.acknowledgeRisk !== true ||
+    typeof reduce !== 'number' ||
+    !Number.isFinite(reduce) ||
+    typeof block !== 'number' ||
+    !Number.isFinite(block) ||
+    reduce <= 0 ||
+    block <= reduce ||
+    block > 20
+  )
+    return null;
+  return {
+    ...policy,
+    currencyExposureReducePercent: reduce,
+    currencyExposureBlockPercent: block,
+    acknowledgeRisk: true,
+  };
+}
+
+export function normalizeLiveRiskProposal(
+  input: Parameters<typeof validateAccountLiveRiskPolicy>[0] & {
+    currencyExposureReducePercent?: number;
+    currencyExposureBlockPercent?: number;
+    acknowledgeRisk?: boolean;
+  },
+): AccountLiveRiskPolicy | ReviewableLiveRiskProposal {
+  const base = validateAccountLiveRiskPolicy(input);
+  if (
+    input.currencyExposureReducePercent === undefined &&
+    input.currencyExposureBlockPercent === undefined &&
+    input.acknowledgeRisk === undefined
+  )
+    return base;
+  const reviewable = readReviewableLiveRiskProposal({
+    ...base,
+    currencyExposureReducePercent: input.currencyExposureReducePercent,
+    currencyExposureBlockPercent: input.currencyExposureBlockPercent,
+    acknowledgeRisk: input.acknowledgeRisk,
+  });
+  if (!reviewable) throw new Error('ACCOUNT_LIVE_POLICY_REVIEW_CONSENT_OR_EXPOSURE_INVALID');
+  return reviewable;
+}
+
+/** Binds a review to the exact owner, account, durable profile revision and normalized proposal. */
+export function liveRiskProposalFingerprint(
+  scope: {
+    userId: string;
+    connectionId: string;
+    logicalAccountKey: string;
+    profileRevision: number;
+  },
+  proposal: ReviewableLiveRiskProposal,
+): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        'account-live-risk-policy-review-v1',
+        scope.userId,
+        scope.connectionId,
+        scope.logicalAccountKey,
+        scope.profileRevision,
+        proposal.maxTradeRiskPercent,
+        proposal.maxDailyLossPercent,
+        proposal.maxEffectiveLeverage,
+        proposal.preferredLots,
+        proposal.currencyExposureReducePercent,
+        proposal.currencyExposureBlockPercent,
+        proposal.acknowledgeRisk,
+      ]),
+    )
+    .digest('hex');
 }
