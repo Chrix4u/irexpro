@@ -29,6 +29,7 @@ def load_module(name, filename):
 delivery = load_module("runtime_delivery", "fetch-verified-runtime-delivery.py")
 stager = load_module("runtime_stager", "stage-runtime-candidate.py")
 contract = load_module("runtime_contract", "candidate-service-contract.py")
+abi = load_module("runtime_abi", "verify-target-runtime-abi.py")
 
 
 def require(condition, reason):
@@ -120,6 +121,7 @@ def install(source, release_root, sha, run_id):
     with stage_lock(root):
         require(not final.exists() and not final.is_symlink(), "release already present")
         receipt = verify_delivery(source, sha, run_id)
+        target_abi = abi.verify(source)
         # Only this function's newly created scratch tree is cleaned on failure.
         # Existing releases, configurations, logs and the current pointer are untouched.
         scratch = Path(tempfile.mkdtemp(prefix=".install-", dir=root))
@@ -135,6 +137,7 @@ def install(source, release_root, sha, run_id):
                 with (source / "manifest" / name).open("rb") as inp, (evidence_root / name).open("xb") as out:
                     shutil.copyfileobj(inp, out)
             record = {**receipt, "status": "AUTHENTICATED_STAGED_NOT_ACTIVATED",
+                      "targetAbi": target_abi,
                       "requires": ["operator and independent release approval",
                                    "private configuration and model compatibility",
                                    "maintenance coordination and quiescence",
