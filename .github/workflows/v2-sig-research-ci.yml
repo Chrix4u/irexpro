@@ -12,6 +12,9 @@ on:
       - 'apps/api/scripts/research/v1_signal_history_export*.cjs'
       - 'apps/api/scripts/research/v2_broker_deal_match*.cjs'
       - 'apps/api/scripts/research/v2_dataset_archive*.py'
+      - 'apps/api/scripts/research/v2_entry_signal_*.py'
+      - 'apps/api/scripts/research/v2_full_cost_*.py'
+      - 'apps/api/scripts/research/v2_ev_schedule_audit*.py'
       - '.github/workflows/v2-sig-research-ci.yml'
 
 jobs:
@@ -71,6 +74,10 @@ jobs:
           python3 -m py_compile apps/api/scripts/research/v2_tm2_preflight.py
           python3 -m py_compile apps/api/scripts/research/v2_tm2_smoke_synthetic.py
           python3 -m py_compile apps/api/scripts/research/v2_dataset_archive.py
+          python3 -m py_compile apps/api/scripts/research/v2_entry_signal_families.py
+          python3 -m py_compile apps/api/scripts/research/v2_entry_signal_campaign.py
+          python3 -m py_compile apps/api/scripts/research/v2_full_cost_evaluation.py
+          python3 -m py_compile apps/api/scripts/research/v2_ev_schedule_audit.py
           python3 -m py_compile apps/api/scripts/research/hx_dukascopy_altsource.py
           node --check apps/api/scripts/research/v1_signal_history_export.cjs
       - name: Unit tests (SIG core invariants)
@@ -91,6 +98,10 @@ jobs:
         run: python3 apps/api/scripts/research/v2_ev_release_audit_tests.py
       - name: Unit tests (causal streaming tick features)
         run: python3 apps/api/scripts/research/v2_mi_stream_tests.py
+      - name: Unit tests (entry signal families)
+        run: python3 apps/api/scripts/research/v2_entry_signal_tests.py
+      - name: Unit tests (full-cost comparative framework)
+        run: python3 apps/api/scripts/research/v2_full_cost_tests.py
       - name: Unit tests (V1 DEMO export helpers)
         run: node apps/api/scripts/research/v1_signal_history_export.test.cjs
       - name: Unit tests (private native broker deal matching)
