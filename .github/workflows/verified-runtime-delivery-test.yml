@@ -9,6 +9,10 @@ on:
       - 'scripts/deployment/stage-runtime-candidate.py'
       - 'scripts/deployment/bind-runtime-candidates.py'
       - 'scripts/deployment/candidate-service-contract.py'
+      - 'scripts/deployment/test-runtime-image-pinning.py'
+      - 'scripts/deployment/package-ai-runtime-candidate.sh'
+      - 'scripts/deployment/verify-node-runtime-almalinux.sh'
+      - 'scripts/deployment/rehearse-packaged-schema.sh'
       - '.github/workflows/verified-runtime-delivery-test.yml'
 permissions:
   contents: read
@@ -25,3 +29,4 @@ jobs:
         run: |
           python3 scripts/deployment/test-fetch-verified-runtime-delivery.py
           python3 scripts/deployment/test-stage-authenticated-runtime.py
+          python3 scripts/deployment/test-runtime-image-pinning.py
