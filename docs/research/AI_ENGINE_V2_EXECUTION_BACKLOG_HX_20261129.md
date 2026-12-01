@@ -842,3 +842,21 @@ independently matched, 99 pending; entry-signal campaign closed negative;
 full-cost framework ready; DEMO replay blocked on operator evidence.
 V2 remains NOT_RECOMMENDED; no LIVE authority, risk-limit or promotion
 change; no profitability claim.
+
+### Push and publication checkpoint (2026-12-01)
+
+- Research branch pushed and the PR #885 head fast-forwarded
+  `c60a8fd5..74b5dbe5` (`research/ai-engine-v2-signal-discovery-20261129`);
+  mirror branch `research/ai-engine-v2-entry-signal-families-20261201` at
+  the same head. Release-review branch pushed:
+  `review/pr903-independent-release-review-20261201` @ `2c0f8b47`.
+- PR #903 independent release review posted directly:
+  https://github.com/Chrix4u/irexpro/pull/903#issuecomment-7297470480
+  (no approval; blockers B1–B6 documented).
+- PR #885 response to issuecomment-7276912852 posted directly:
+  https://github.com/Chrix4u/irexpro/pull/885#issuecomment-7297474783
+  (PPI date confirmed; 125/225 timestamps verified, 99 pending; corrected
+  EV rerun not authorized; DEMO replay blocked on operator evidence).
+- Push credentials are stored only on the research sandbox in a 0600
+  file outside the repository and never committed; future milestones
+  push immediately after each update.
