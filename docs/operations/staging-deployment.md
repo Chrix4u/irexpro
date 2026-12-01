@@ -1,5 +1,7 @@
 # Deterministic Staging Deployment and Rollback
 
+> **Hosted runtime transition — legacy CD held.** The historical VPS-build workflow below is retained for audit only and its deploy job is explicitly disabled, regardless of `STAGING_CD_ENABLED`. Do not invoke the legacy manual build or rollback commands during this transition. The exact-main gate establishes CI evidence, not permission to activate a candidate. Hosted build/signing, authenticated delivery and inactive installation are separate steps. Verify signed main provenance, database compatibility, private model/configuration parity, supervised rollback and independent operational approval before switching any service. The currently installed runtime and existing observers remain in place; do not change trading authority or automatically resume a session.
+
 ## Purpose
 
 This runbook defines the repository-controlled staging release process for iRexPro. It is designed to make the deployed revision explicit, auditable, reproducible, and fail-closed.
