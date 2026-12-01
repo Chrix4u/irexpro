@@ -28,8 +28,9 @@ for p in root.rglob("*"):
         raise SystemExit(f"unexpected runtime input: {p.relative_to(root)}")
 PY
 # Use the same distribution ABI and Python minor version as the target.
-docker pull docker.io/library/almalinux:9
-base="$(docker image inspect --format '{{index .RepoDigests 0}}' docker.io/library/almalinux:9)"
+# Pin the exact reviewed hosted ABI base; update only through a reviewed release.
+base='docker.io/library/almalinux@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047'
+docker pull "$base"
 test -n "$base"
 printf 'FROM %s\nRUN dnf -y install python3.11 python3.11-pip libgomp && dnf clean all\n' "$base" > "$scratch/image/Dockerfile"
 docker build --iidfile "$scratch/image-id" "$scratch/image"
