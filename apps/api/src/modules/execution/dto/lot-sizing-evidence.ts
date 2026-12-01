@@ -26,7 +26,7 @@ export interface LotSizingEvidence {
 
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
+    ? (value as Record<string, unknown>)
     : {};
 }
 function decimal(value: unknown): string | null {
@@ -42,8 +42,12 @@ function timestamp(value: unknown): string | null {
 export function toLotSizingEvidence(row: Record<string, unknown>): LotSizingEvidence {
   const s = record(row.sizing_inputs);
   const live = record(s.liveMicroPilotEnvelope);
-  const currency = typeof row.account_currency === 'string' && /^[A-Z]{3}$/.test(row.account_currency)
-    && row.account_currency === s.accountCurrency ? row.account_currency : null;
+  const currency =
+    typeof row.account_currency === 'string' &&
+    /^[A-Z]{3}$/.test(row.account_currency) &&
+    row.account_currency === s.accountCurrency
+      ? row.account_currency
+      : null;
   const usdLive = currency === 'USD' && live.artifact === 'pepperstone-usd-live-micro-pilot-v1';
   const before = decimal(s.lotsBeforeStepNormalization);
   const constraints: string[] = [];

@@ -6,11 +6,25 @@ describe('account-scoped historical lot sizing', () => {
   const connection = '22222222-2222-4222-8222-222222222222';
   const trade = '33333333-3333-4333-8333-333333333333';
   const query = jest.fn();
-  const service = new AllocationService({query} as unknown as DataSource, {} as BrokerService, {} as never, {} as never);
+  const service = new AllocationService(
+    { query } as unknown as DataSource,
+    {} as BrokerService,
+    {} as never,
+    {} as never,
+  );
   beforeEach(() => query.mockReset());
   it('uses a parameterized exact ownership/account/trade join, with no broker mutation', async () => {
-    query.mockResolvedValue([{allocated_lots: '0.01', trade_lots: '0.01', account_currency: 'USD', sizing_inputs: {accountCurrency: 'USD'}}]);
-    expect(await service.getTradeLotSizingEvidence(user, connection, trade)).toMatchObject({allocatedLots: '0.01'});
+    query.mockResolvedValue([
+      {
+        allocated_lots: '0.01',
+        trade_lots: '0.01',
+        account_currency: 'USD',
+        sizing_inputs: { accountCurrency: 'USD' },
+      },
+    ]);
+    expect(await service.getTradeLotSizingEvidence(user, connection, trade)).toMatchObject({
+      allocatedLots: '0.01',
+    });
     expect(query).toHaveBeenCalledTimes(1);
     const [sql, args] = query.mock.calls[0];
     expect(args).toEqual([user, connection, trade]);

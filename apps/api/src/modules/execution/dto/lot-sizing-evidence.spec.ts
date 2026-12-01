@@ -34,31 +34,56 @@ const sample = {
 describe('historical lot sizing evidence', () => {
   it('returns exact requested, allocated and recorded quantities with a proven leverage bound', () => {
     expect(toLotSizingEvidence(sample)).toMatchObject({
-      accountCurrency: 'USD', requestedLots: '0.028', allocatedLots: '0.01',
-      recordedTradeLots: '0.01', preferredLots: '0.1',
+      accountCurrency: 'USD',
+      requestedLots: '0.028',
+      allocatedLots: '0.01',
+      recordedTradeLots: '0.01',
+      preferredLots: '0.1',
       bindingConstraints: ['EFFECTIVE_LEVERAGE'],
-      liveCostRiskBudget: '1', liveCostRiskEstimate: '0.74', historicalOnly: true,
+      liveCostRiskBudget: '1',
+      liveCostRiskEstimate: '0.74',
+      historicalOnly: true,
     });
     expect(JSON.stringify(toLotSizingEvidence(sample))).not.toContain('never expose');
   });
   it('never labels a monetary value in the wrong currency', () => {
-    expect(toLotSizingEvidence({...sample, account_currency: 'EUR'})).toMatchObject({
-      accountCurrency: null, equityAtSizing: null, riskBudget: null, liveCostRiskBudget: null,
-      liveCostRiskEstimate: null, requiredMarginAtSizing: null,
+    expect(toLotSizingEvidence({ ...sample, account_currency: 'EUR' })).toMatchObject({
+      accountCurrency: null,
+      equityAtSizing: null,
+      riskBudget: null,
+      liveCostRiskBudget: null,
+      liveCostRiskEstimate: null,
+      requiredMarginAtSizing: null,
     });
   });
   it('reports a recorded cost step-down independently', () => {
     const s = sample.sizing_inputs;
-    expect(toLotSizingEvidence({...sample, sizing_inputs: {
-      ...s, liveMicroPilotEnvelope: {...s.liveMicroPilotEnvelope, costRiskStepDownFromLots: '0.02'},
-    }}).bindingConstraints).toEqual(['EFFECTIVE_LEVERAGE', 'LIVE_COST_INCLUSIVE_STEP_DOWN']);
+    expect(
+      toLotSizingEvidence({
+        ...sample,
+        sizing_inputs: {
+          ...s,
+          liveMicroPilotEnvelope: { ...s.liveMicroPilotEnvelope, costRiskStepDownFromLots: '0.02' },
+        },
+      }).bindingConstraints,
+    ).toEqual(['EFFECTIVE_LEVERAGE', 'LIVE_COST_INCLUSIVE_STEP_DOWN']);
   });
   it('does not infer a binding constraint for allocation-aware paper evidence', () => {
-    expect(toLotSizingEvidence({...sample, sizing_inputs: {...sample.sizing_inputs, allocationAwarePaper: true}}).bindingConstraints).toEqual([]);
+    expect(
+      toLotSizingEvidence({
+        ...sample,
+        sizing_inputs: { ...sample.sizing_inputs, allocationAwarePaper: true },
+      }).bindingConstraints,
+    ).toEqual([]);
   });
   it('handles legacy, malformed and missing evidence without inventing amounts', () => {
-    expect(toLotSizingEvidence({sizing_inputs: {equity: 'not numeric', computedAt: 'bad'}})).toMatchObject({
-      equityAtSizing: null, observedAt: null, requestedLots: null, bindingConstraints: [],
+    expect(
+      toLotSizingEvidence({ sizing_inputs: { equity: 'not numeric', computedAt: 'bad' } }),
+    ).toMatchObject({
+      equityAtSizing: null,
+      observedAt: null,
+      requestedLots: null,
+      bindingConstraints: [],
     });
   });
 });

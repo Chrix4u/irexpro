@@ -85,7 +85,9 @@ export class ExecutionController {
   }
 
   @Get('trades/:tradeId/lot-sizing')
-  @ApiOperation({ summary: 'Read historical lot sizing evidence for an owned trade and broker account' })
+  @ApiOperation({
+    summary: 'Read historical lot sizing evidence for an owned trade and broker account',
+  })
   @ApiQuery({ name: 'brokerConnectionId', required: true, type: String })
   async getTradeLotSizingEvidence(
     @CurrentUserId() userId: string,
@@ -93,7 +95,11 @@ export class ExecutionController {
     @Query('brokerConnectionId', ParseUUIDPipe) brokerConnectionId: string,
   ) {
     return {
-      evidence: await this.allocationService.getTradeLotSizingEvidence(userId, brokerConnectionId, tradeId),
+      evidence: await this.allocationService.getTradeLotSizingEvidence(
+        userId,
+        brokerConnectionId,
+        tradeId,
+      ),
     };
   }
 
