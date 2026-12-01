@@ -53,6 +53,9 @@ class AuthenticatedInstallTests(unittest.TestCase):
         p = patch.object(s.delivery, "attest")
         self.attest = p.start()
         self.addCleanup(p.stop)
+        p = patch.object(s.abi, "verify", return_value={"status": "SYNTHETIC_TARGET_ABI_PASS"})
+        self.abi = p.start()
+        self.addCleanup(p.stop)
         # External attestation/run metadata are synthetic fixtures only.
         # Real binder, archive extraction and service contract are exercised.
 
@@ -121,6 +124,13 @@ class AuthenticatedInstallTests(unittest.TestCase):
         self.assertEqual(self.attest.call_count, 2)
         self.assertEqual(self.validate_run.call_count, 1)
         self.assertEqual(self.main_sha.call_count, 2)
+        self.assert_old_intact()
+
+    def test_target_abi_mismatch_refused_before_install(self):
+        self.abi.side_effect = ValueError("target ABI mismatch")
+        with self.assertRaisesRegex(ValueError, "target ABI mismatch"):
+            s.install(self.source, self.releases, SHA, RUN)
+        self.assertFalse((self.releases / SHA).exists())
         self.assert_old_intact()
 
     def test_receipt_mismatch_refused(self):

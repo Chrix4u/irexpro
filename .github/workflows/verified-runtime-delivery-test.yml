@@ -13,6 +13,8 @@ on:
       - 'scripts/deployment/package-ai-runtime-candidate.sh'
       - 'scripts/deployment/verify-node-runtime-almalinux.sh'
       - 'scripts/deployment/rehearse-packaged-schema.sh'
+      - 'scripts/deployment/verify-target-runtime-abi.py'
+      - 'scripts/deployment/test-verify-target-runtime-abi.py'
       - '.github/workflows/verified-runtime-delivery-test.yml'
 permissions:
   contents: read
@@ -30,3 +32,4 @@ jobs:
           python3 scripts/deployment/test-fetch-verified-runtime-delivery.py
           python3 scripts/deployment/test-stage-authenticated-runtime.py
           python3 scripts/deployment/test-runtime-image-pinning.py
+          python3 scripts/deployment/test-verify-target-runtime-abi.py
