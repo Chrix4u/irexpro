@@ -76,6 +76,21 @@ describe('Pepperstone LIVE 0.01–1.00 lots: account-scoped risk-sized execution
     const one = check({ ...base, equityUsd: '5000', lots: '1', grossRiskAtStopUsd: '50' });
     expect(one.projectedCostInclusiveRiskUsd).toBe('68.2');
   });
+  it('uses explicitly supplied approved percentage while retaining all costs and volume checks', () => {
+    expect(check({ ...base, equityUsd: '100', approvedRiskPercent: '10' })).toEqual({
+      allowed: true,
+      code: null,
+      projectedCostInclusiveRiskUsd: '7',
+      maximumRiskUsd: '10',
+    });
+    expect(check({ ...base, equityUsd: '50', approvedRiskPercent: '10' }).allowed).toBe(false);
+    expect(check({ ...base, equityUsd: '10000', lots: '2', approvedRiskPercent: '10' }).code).toBe(
+      'LIVE_LOT_RANGE_LIMIT',
+    );
+    for (const approvedRiskPercent of ['0', '11', 'bad']) {
+      expect(() => check({ ...base, approvedRiskPercent })).toThrow();
+    }
+  });
   it('requires actual positive verified stop distance and equity', () => {
     for (const grossRiskAtStopUsd of ['0', '-1', 'bad']) {
       expect(() => check({ ...base, grossRiskAtStopUsd })).toThrow();

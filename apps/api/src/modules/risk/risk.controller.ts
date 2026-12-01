@@ -13,6 +13,13 @@ import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@ne
 import { RiskService } from './risk.service';
 import { ToggleKillSwitchDto } from './dto/kill-switch.dto';
 import { UpdateRiskProfileDto } from './dto/update-risk-profile.dto';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { RoleName } from '../users/entities/role.entity';
+import {
+  ApproveAccountLiveRiskPolicyDto,
+  RevokeAccountLiveRiskPolicyDto,
+} from './dto/account-live-risk-policy.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUserId } from '../../common/decorators/current-user.decorator';
 import { toRiskProfileResponse, toRiskViolationSummary } from './risk-response.mapper';
@@ -79,6 +86,30 @@ export class RiskController {
   async updateRiskProfile(@Body() dto: UpdateRiskProfileDto, @CurrentUserId() userId: string) {
     const profile = await this.riskService.updateProfile(userId, dto);
     return toRiskProfileResponse(profile);
+  }
+
+  @Post('account-live-policy/approve')
+  @UseGuards(RolesGuard)
+  @Roles(RoleName.SUPER_ADMIN)
+  @ApiOperation({
+    summary: 'Approve an exact independently reviewed LIVE account risk proposal (release-gated)',
+  })
+  async approveAccountLiveRiskPolicy(
+    @CurrentUserId() adminUserId: string,
+    @Body() dto: ApproveAccountLiveRiskPolicyDto,
+  ) {
+    return this.riskService.approveAccountLiveRiskPolicy(adminUserId, dto);
+  }
+
+  @Post('account-live-policy/revoke')
+  @ApiOperation({
+    summary: 'Revoke your exact account approval and return to baseline risk controls',
+  })
+  async revokeAccountLiveRiskPolicy(
+    @CurrentUserId() userId: string,
+    @Body() dto: RevokeAccountLiveRiskPolicyDto,
+  ) {
+    return this.riskService.revokeAccountLiveRiskPolicy(userId, dto);
   }
 
   // ─── Risk violations ──────────────────────────────────────────────────────

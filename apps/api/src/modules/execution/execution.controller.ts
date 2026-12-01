@@ -6,6 +6,7 @@ import {
   Get,
   Param,
   ParseIntPipe,
+  ParseUUIDPipe,
   Post,
   Query,
 } from '@nestjs/common';
@@ -24,6 +25,7 @@ import {
   type UserCapitalAllocationState,
 } from './services/allocation.service';
 import { SetCapitalAllocationDto } from './dto/set-capital-allocation.dto';
+import { AccountLiveRiskPolicyProposalDto } from '../risk/dto/account-live-risk-policy.dto';
 import {
   TradeExecutionResponseDto,
   toTradeExecutionResponse,
@@ -81,6 +83,46 @@ export class ExecutionController {
       }
       throw error;
     }
+  }
+
+  @Get('account-live-risk-policy')
+  @ApiOperation({ summary: 'Read current LIVE limits and the separate account risk proposal' })
+  @ApiQuery({ name: 'brokerConnectionId', required: true, type: String })
+  async getAccountLiveRiskPolicy(
+    @CurrentUserId() userId: string,
+    @Query('brokerConnectionId', ParseUUIDPipe) brokerConnectionId: string,
+  ) {
+    return this.allocationService.getAccountLiveRiskPolicy(userId, brokerConnectionId);
+  }
+
+  @Post('account-live-risk-policy/proposal')
+  @ApiOperation({
+    summary: 'Save account-specific risk preferences for review only, not activation',
+  })
+  async saveAccountLiveRiskPolicyProposal(
+    @CurrentUserId() userId: string,
+    @Body() dto: AccountLiveRiskPolicyProposalDto,
+  ) {
+    return this.allocationService.saveAccountLiveRiskPolicyProposal(userId, dto);
+  }
+
+  @Get('trades/:tradeId/lot-sizing')
+  @ApiOperation({
+    summary: 'Read historical lot sizing evidence for an owned trade and broker account',
+  })
+  @ApiQuery({ name: 'brokerConnectionId', required: true, type: String })
+  async getTradeLotSizingEvidence(
+    @CurrentUserId() userId: string,
+    @Param('tradeId', ParseUUIDPipe) tradeId: string,
+    @Query('brokerConnectionId', ParseUUIDPipe) brokerConnectionId: string,
+  ) {
+    return {
+      evidence: await this.allocationService.getTradeLotSizingEvidence(
+        userId,
+        brokerConnectionId,
+        tradeId,
+      ),
+    };
   }
 
   @Get('positions/open')

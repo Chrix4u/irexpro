@@ -1,3 +1,4 @@
+import { resolveApprovedLiveExecutionPolicy } from '../risk/account-live-risk-policy';
 import {
   ForbiddenException,
   forwardRef,
@@ -312,7 +313,20 @@ export class TradingService {
     // Sprint 32: snapshot the risk profile at session start so future edits
     // don't rewrite history. The snapshot is a deterministic JSON object of
     // risk-relevant fields (no credentials/secrets/PII).
+    const approvedLivePolicy = resolveApprovedLiveExecutionPolicy(
+      riskProfile,
+      connection,
+      opening.binding?.accountCurrency ?? '',
+    );
     const riskProfileSnapshot = this.riskService.createRiskProfileSnapshot(riskProfile);
+    if (approvedLivePolicy) {
+      Object.assign(riskProfileSnapshot, {
+        approvedLivePolicyRevision: approvedLivePolicy.profileRevision,
+        maxTradeRiskPercent: approvedLivePolicy.maxTradeRiskPercent,
+        maxDailyLossPercent: approvedLivePolicy.maxDailyLossPercent,
+        maxLeverageAllowed: approvedLivePolicy.maxEffectiveLeverage,
+      });
+    }
 
     const session = await this.executionService.startSession(
       userId,

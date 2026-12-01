@@ -221,6 +221,10 @@ export class RiskProfile {
   @Column({ name: 'revision', type: 'integer', default: 1 })
   revision: number;
 
+  /** Separate server-approved, exact-account, revision-bound policy. Never a user proposal. */
+  @Column({ name: 'approved_live_risk_policy', type: 'jsonb', nullable: true })
+  approvedLiveRiskPolicy?: Record<string, unknown> | null;
+
   // ─── Timestamps ───────────────────────────────────────────────────────────
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })

@@ -34,6 +34,8 @@ export function evaluatePepperstoneLiveMicroRisk(input: {
   lots: string;
   brokerMinimumLots: string;
   grossRiskAtStopUsd: string;
+  /** Only a server-resolved authority may supply this; omit for legacy certification. */
+  approvedRiskPercent?: string;
 }): {
   allowed: boolean;
   code:
@@ -60,9 +62,13 @@ export function evaluatePepperstoneLiveMicroRisk(input: {
     throw new Error('LIVE_LOT_INPUT_UNPROVABLE');
   }
   // Equity-proportional cap: $1 at $50 equity, $20 at $1,000 equity.
-  const riskCap = equity
-    .mul(ExactDecimal.parse(PEPPERSTONE_LIVE_PILOT_EQUITY_RISK_PERCENT))
-    .divByPowerOfTen(2);
+  const riskPercent = ExactDecimal.parse(
+    input.approvedRiskPercent ?? PEPPERSTONE_LIVE_PILOT_EQUITY_RISK_PERCENT,
+  );
+  if (!riskPercent.isPositive() || riskPercent.gt(ExactDecimal.parse('10'))) {
+    throw new Error('LIVE_LOT_INPUT_UNPROVABLE');
+  }
+  const riskCap = equity.mul(riskPercent).divByPowerOfTen(2);
   const projected = grossRisk
     .mul(ExactDecimal.parse(PEPPERSTONE_LIVE_PILOT_STOP_BUFFER_MULTIPLIER))
     .add(lots.mul(ExactDecimal.parse(PEPPERSTONE_LIVE_PILOT_COST_RESERVE_PER_LOT_USD)))
