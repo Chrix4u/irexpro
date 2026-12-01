@@ -111,7 +111,7 @@ jobs:
     name: Bind exact-revision runtime candidates (not deployable)
     needs: [build, ai-runtime]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       actions: read
@@ -121,6 +121,9 @@ jobs:
       # branch-only rehearsal must be repinned if its retained artifacts expire.
       PRIOR_SHA: ${{ github.event_name == 'pull_request' && github.head_ref == 'ops/runtime-candidate-binding-rehearsal-20261128' && github.event.pull_request.head.repo.full_name == github.repository && 'bc55f64c661ebed4b8d66143ddf7ba5ac26c1d53' || '' }}
       PRIOR_RUN: '46198478044'
+      # Exact source observed on the current VPS. Repin following approved cutover.
+      # Only exercise this for the designated PR and its eventual main build.
+      PRIOR_LEGACY_SHA: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && github.head_ref == 'ops/exact-prior-runtime-rehearsal-20261201' && github.event.pull_request.head.repo.full_name == github.repository) && '975eb2e71b9ad45e866b4519d04765f5ff7d6167' || '' }}
     steps:
       - name: Checkout exact candidate
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -190,6 +193,32 @@ jobs:
           path: ${{ runner.temp }}/prior-manifest
           github-token: ${{ github.token }}
           run-id: ${{ env.PRIOR_RUN }}
+      - name: Fetch and build exact previous legacy source off VPS
+        if: env.PRIOR_LEGACY_SHA != ''
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -z "$PRIOR_SHA"
+          prior="$RUNNER_TEMP/irexpro-prior-source"
+          test ! -e "$prior"
+          git init "$prior"
+          git -C "$prior" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C "$prior" fetch --no-tags --depth=1 origin "$PRIOR_LEGACY_SHA"
+          git -C "$prior" checkout --detach FETCH_HEAD
+          test "$(git -C "$prior" rev-parse HEAD)" = "$PRIOR_LEGACY_SHA"
+          for p in pnpm-lock.yaml services/ai-engine apps/api/src/database/migrations; do
+            test "$(git -C "$prior" rev-parse "HEAD:$p")" = "$(git rev-parse "HEAD:$p")"
+          done
+          cd "$prior"
+          corepack enable
+          export NEXT_PUBLIC_API_BASE_URL=/api/v1 NEXT_TELEMETRY_DISABLED=1
+          unset IREXPRO_HOSTED_STANDALONE IREXPRO_WEB_RELEASE_BUILD_DIR
+          corepack pnpm install --frozen-lockfile
+          corepack pnpm --filter @irexpro/api build
+          corepack pnpm --filter @irexpro/web build
+          corepack pnpm --filter @irexpro/admin build
+          test -z "$(git status --porcelain --untracked-files=no)"
+          printf 'PRIOR_LEGACY_ROOT=%s\n' "$prior" >> "$GITHUB_ENV"
       - name: Rehearse compiled migration chain and backup restore from bound artifact
         run: bash scripts/deployment/rehearse-packaged-schema.sh "$CANDIDATE_SHA" "$RUNNER_TEMP/node-candidate" "$RUNNER_TEMP/runtime-manifest.json" "$RUNNER_TEMP/packaged-schema-evidence.txt"
       - name: Recheck bound artifacts and exact rehearsal evidence
@@ -205,6 +234,13 @@ jobs:
           grep -Fx "prior_source_sha=$PRIOR_SHA" "$RUNNER_TEMP/packaged-schema-evidence.txt"
           grep -Fx 'prior_runtime_rollback=PASS' "$RUNNER_TEMP/packaged-schema-evidence.txt"
           grep -Fx 'prior_compiled_migrations_identical=PASS' "$RUNNER_TEMP/packaged-schema-evidence.txt"
+      - name: Require rebuilt exact legacy-source rollback evidence when selected
+        if: env.PRIOR_LEGACY_SHA != ''
+        run: |
+          grep -Fx "legacy_source_sha=$PRIOR_LEGACY_SHA" "$RUNNER_TEMP/packaged-schema-evidence.txt"
+          grep -Fx 'legacy_source_rebuilt_rollback=PASS' "$RUNNER_TEMP/packaged-schema-evidence.txt"
+          grep -Fx 'legacy_source_schema_fixture=PASS' "$RUNNER_TEMP/packaged-schema-evidence.txt"
+          grep -Fx 'actual_production_backup_restored=false' "$RUNNER_TEMP/packaged-schema-evidence.txt"
       - name: Retain combined candidate manifest
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
