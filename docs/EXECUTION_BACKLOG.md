@@ -28,6 +28,24 @@ Public-safe engineering checkpoint. Do not commit broker statements, customer in
 - [ ] RES-04 Compare session and position profit-protection hypotheses offline against unchanged baseline, including missed winners, loss tails, transaction costs, drawdown and sample uncertainty. Do not activate unvalidated policy.
 - [ ] RES-05 Review model registry, versions, data quality, promotion tests, drift detection, rollback and operator-visible provenance.
 
+## P1 — Cross-strategy intelligence and reversal rehabilitation (2026-12-02)
+
+Evidence: docs/IREXPRO_CROSS_STRATEGY_INTELLIGENCE_REVERSAL_REHAB_20261202.md. The November
+corpus reproduction (net-basis PF 0.6348; gross-basis PF 0.9577 — commissions destroyed a
+near-breakeven gross edge) and the owner-supplied private reversal audit motivated a decision-
+architecture rebuild rather than threshold tuning.
+
+- [x] XSI-01 Independently reproduce the public November corpus economics from raw deal prices (exact decimal arithmetic; 0 mismatches; balance chain exact).
+- [x] XSI-02 Fail-closed quarantine of DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE and every equivalent reversal-family path (explicit registry; default ON; no disable flag; strict M1_CONFIRMED_REVERSAL or arbitration-only passage; research evidence and position protection preserved).
+- [x] XSI-03 Six independent evaluators over ONE immutable multi-window snapshot (60/120/240/480 M1 + M5 structure + production feature view), full mandated assessment contract, no order path.
+- [x] XSI-04 Cross-strategy arbitration engine implementing the eight mandated rules, cost floor and one final authority per instrument decision; shadow-only unless IREXPRO_CROSS_STRATEGY_ARBITRATION=enabled.
+- [x] XSI-05 Rebuilt reversal confirmation: BOS/CHoCH, divergence, failed-breakout vs sweep discrimination, displacement, exhaustion; a weak opposing trend alone can never confirm a reversal; no look-ahead/repainting/unfinished-candle leakage (test-pinned).
+- [x] XSI-06 Cost-aware metrics + variants A-F replay harness with provenance tagging, no-lookahead proof and double-counting prevention; authentic third-party replay report committed.
+- [x] XSI-07 Read-only Strategy Intelligence dashboard panel + GET /ai/strategy-intelligence with per-strategy after-cost economics and honest (null-when-uncalibrated) probabilities.
+- [ ] XSI-08 Controlled DEMO qualification of the arbitration authority: enable the flag on the VPS DEMO scope, observe via the Strategy Intelligence panel and the persisted governance, and evaluate against the qualification gates. No LIVE promotion without it.
+- [ ] XSI-09 Variant-F trained entry models: requires a qualified streaming-tick dataset and chronological, purged walk-forward training against the established gates (never optimized on November outcomes).
+- [ ] XSI-10 Reproduce the owner-supplied private 282-trade cohort and its 156/282 opposite-direction coverage against the private ledger; the earlier 126 trades remain explicitly unverified until then.
+
 ## P1 — Platform modules
 
 - [ ] BRO-01 Audit direct broker OAuth, account selection, refresh/revocation, broker capabilities, precision, health and reconnect; test sandbox contracts and credential isolation. Review optional connectors separately against infrastructure cost and support constraints.
@@ -377,3 +395,11 @@ Continue the next unblocked item in the active session. All parent workstreams r
 - [x] Fix PAPER ledger lot display regression found in the nine-viewport web CI; preserve exact lot string and guard unbound diagnostic links. Seven targeted component tests passed. Rerun full required CI without weakening the failing browser assertion.
 
 - [x] Add strict native cTrader position and pending-order counts to the policy review; refuse unverifiable account identity, unrecognized working orders and nonempty native reconciliation. Three targeted suites passed (237 tests). External manual broker activity after the observation and independent concurrency verification remain release-review considerations.
+
+### Cross-strategy checkpoint — 2026-12-02
+
+- Branch `feat/cross-strategy-intelligence-20261202` from main `8d259736` (contains #914/#915). All XSI-01..07 slices committed with green suites (api 7,388 tests, web 341 tests, cross-strategy 77 + replay 20 + integration 291) and clean typechecks.
+- Quarantine is fail-closed ON by default: reversal-family pilot execution authority is revoked; the November evidence and protective management of existing positions are preserved; continuation paths are unaffected.
+- Arbitration is shadow-only until IREXPRO_CROSS_STRATEGY_ARBITRATION=enabled; enabling it is a runtime DEMO decision that must be followed by XSI-08 qualification. No LIVE authority was added or extended.
+- Genuine blockers: private-ledger access for the owner cohort (XSI-10), broker-native candles for Nov 14–Dec 1 replay, and a streaming-tick dataset for variant F (XSI-09). None are bypassed.
+- Next task: XSI-08 controlled DEMO qualification after review and merge.

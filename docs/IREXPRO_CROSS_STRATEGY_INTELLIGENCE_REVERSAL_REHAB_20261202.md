@@ -1,0 +1,178 @@
+# Cross-Strategy Intelligence and Reversal Rehabilitation — 2026-12-02
+
+Public-safe engineering evidence for the cross-strategy decision architecture
+(directive 2026-12-02). Owner-supplied private audit figures are NOT
+reproduced here; they remain in the private evidence store. Every number
+below is either independently recomputed from in-repo public evidence or
+clearly labelled as simulated/verified-third-party replay output.
+
+## 1. Independently reproduced November corpus anchors
+
+Recomputed from raw entry/closing prices in
+`apps/api/scripts/fixtures/pepperstone-demo-deal-fingerprints.csv` (424
+verified Pepperstone cTrader USD DEMO statement deals, 2026-11-10..23;
+script: `apps/api/scripts/research/cross-strategy/reproduce-november-corpus.cjs`,
+pinned by node:test):
+
+| Metric | Value |
+| --- | --- |
+| Deals | 424 |
+| Price-level gross recomputation mismatches (> $0.02) | 0 (max diff $0.0049) |
+| Balance chain | exact (50,000 → 42,954.79) |
+| Net | −$7,045.21 |
+| Gross (price P&L) | −$693.88 |
+| Commission residual | −$6,351.33 (90.3% of the net loss) |
+| Net wins / losses | 227 / 197 (53.54%) |
+| Profit factor (net basis / gross basis) | 0.6348 / 0.9577 |
+| Lots | 1,058.55 |
+| Commission family | −$6.00 per lot round-turn (worst −$9.00) |
+
+Key economic finding: gross-basis PF was 0.9577 — near breakeven BEFORE
+commissions. The account was destroyed by transaction costs, not by a large
+gross edge deficit. This drives the cost-first design of the arbitration
+engine (after-cost floor on every authorization).
+
+**Reproduction boundary:** the owner-supplied November 1 – December 1
+reversal-strategy cohort (282 trades, 280 financially complete) exists only
+in the private evidence store; the public repo carries neither its per-trade
+records nor its strategy/authority labels. It is NOT reproducible from
+public evidence and is not embedded here. The two net figures (owner
+−$7,042.95 vs public-corpus −$7,045.21) describe different cohorts; their
+closeness is a coincidence to be resolved against the private ledger, not
+evidence of equivalence.
+
+## 2. Fail-closed reversal-entry quarantine
+
+`apps/api/src/modules/ai/cross-strategy/reversal-entry-quarantine.ts` — ON BY
+DEFAULT, no disable flag. Quarantined authority paths (explicit registry):
+
+- `DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE` (the standing unmetered path)
+- `DEMO_ADVISORY_REVERSAL_EARLY_ENTRY_PILOT`
+- `DEMO_EXPERT_COUNTER_ENTRY_PILOT`
+- `DEMO_ALTERNATIVE_TIMING_TRIAL`
+- `CONFIRMED_REVERSAL_CROSS_SLEEVE_CANARY`
+- `M5_EARLY_TRANSITION_HANDOFF`
+
+Reversal-family entries (CONFIRMED_REVERSAL / EARLY_TRANSITION strategy
+routes) execute only via (a) explicit cross-strategy arbitration
+authorization (`IREXPRO_CROSS_STRATEGY_ARBITRATION=enabled`, default off) or
+(b) the strict path: PRIMARY_PLAN_B / HIGH_CONVICTION_RESCUE authority WITH
+decision-time M1 route `M1_CONFIRMED_REVERSAL` and no relaxed bridge
+(reversal-timing bridge, early-transition bridge). Unknown or missing
+evidence fails closed. Enforced at `canExecute` AND re-checked inside
+`submitPaperDecision` from the canonical submit-time flags (defense in
+depth). Continuation-family paths (PRIMARY_PLAN_B continuation,
+BOOTSTRAP/QUALIFIED_CONTINUATION, extension-exhaustion scout — which requires
+continuation timing) are not in scope. Original pilot evaluators still run
+and record research evidence; exit/protection services are untouched.
+
+## 3. Architecture
+
+- **Immutable shared snapshot** (`cross-strategy-snapshot.ts`): deep-frozen
+  multi-window M1 (60/120/240/480 where data permits, largest usable window
+  primary) + M5 structure + production-identical 60-bar feature view;
+  completed-candle-only admission; staleness fail-closed; provenance tags
+  (BROKER_NATIVE / VERIFIED_THIRD_PARTY / SYNTHETIC / PAPER); stable
+  fingerprint binding all consumers.
+- **Six independent evaluators** (`strategy-evaluators.ts`): bull/bear ×
+  trend-continuation / confirmed-reversal / early-transition, each returning
+  direction, score, calibrated probability (null unless a calibrated cohort
+  exists), market structure, trend strength/exhaustion, entry confirmation,
+  expected gross and after-cost return, supporting AND contradicting
+  evidence, invalidation conditions, BUY/SELL/ABSTAIN scoped to its own
+  side. Pure functions; no execution-pipeline imports (guarded by test).
+- **Arbitration engine** (`cross-strategy-arbiter.ts`): rules R1–R8 + cost
+  floor; exactly one final authority per instrument decision
+  (`decisionId`); agreement boost capped and only with ≥2 independent
+  evidence families; opposite-direction rejection never approves.
+- **Market structure** (`market-structure.ts`): confirmed non-repainting
+  swings, HH/HL/LH/LL price-delta trend classification, BOS/CHoCH, RSI
+  divergence, failed-breakout vs genuine-breakout sweep discrimination,
+  exhaustion, range compression; REVERSAL_CONFIRMED requires structural
+  break + displacement + independent corroboration — a weak opposing trend
+  alone can never qualify (pinned by test).
+- **Cost model** (`cross-strategy-cost-model.ts`): USD 6/lot commission
+  anchor, 25%-of-spread slippage, explicit OBSERVED_FILL vs MIDPOINT bases
+  to prevent double counting.
+
+## 4. Historical replay and counterfactual (variants A–F)
+
+Harness: `apps/api/src/modules/ai/replay/` (pure TS, jest-proven no-lookahead
+causality, SL-first conservative fills, provenance tagging). Authentic run:
+verified third-party HistData ASCII M1 (BID) bars, Nov 10–13 window (the
+free source covers Nov 1–13 only), 15-minute grid, six pairs, 2,238 decision
+points; observed baseline = the 424-deal public corpus. Report:
+`apps/api/scripts/research/cross-strategy/reports/authentic-replay-202611.json`.
+
+| Variant | Authorized | Notes |
+| --- | --- | --- |
+| A baseline (observed) | 424/424 | OBSERVED_FILL economics (above) |
+| B baseline minus quarantined | 0/424 | ALL 424 lack public authority attribution — counted explicitly as unattributable, never silently retained |
+| C strict M1 confirmed reversal | **0/2,238** | The strict standard never fired in the window |
+| D cross-strategy arbitration | 118/2,238 (5.3%) | Simulated net **+19.35R** after MIDPOINT-basis costs; 57 BUY / 61 SELL; 58 TARGET / 58 STOP / 2 HORIZON exits; avg 37.6 ms/decision |
+| E D + structural confirmation | 118/2,238 | Identical to D: D authorizations already carry structural confirmation by construction |
+| F trained-model advisory | not run | No qualified streaming-tick model exists in this environment; scores are never fabricated |
+
+Interpretation (evidence-bounded): variant C's zero matches the owner
+audit's original M1 classifications for the reversal cohort
+(CONFIRMED_REVERSAL = 0 of 282) — the strict standard essentially never
+fires on M1 timing, which is exactly why the (losing) bridge pilots existed.
+The arbitration engine is the first path in this codebase that (i) never
+executes a reversal without confirmed structure and (ii) still produces
+entries at all, with positive simulated after-cost expectancy on
+clearly-labelled third-party data. This is NOT broker evidence and NOT a
+qualification result.
+
+## 5. Why Early Transition wins often but loses money
+
+From the public in-repo 16–19 Nov cohort
+(`IREXPRO_AFTER_COST_PROFITABILITY_AND_CALIBRATION_BASELINE_20261119.md`):
+45 settled ET trades, 25 net wins (55.6%), PF 0.5383, net −$692.24,
+Plan-B expected R +0.4098 vs realized −0.2477. Derived exactly:
+payoff ratio 0.431 (average winner is 43% of the average loser); at that
+payoff, breakeven needs a 69.9% win rate — the sleeve wins only 55.6%.
+Average commission ≈ $10.47/trade (cohort −$1,267.20 over 121 trades)
+compounds the asymmetry. The transition thesis cuts winners early (profit
+protection at small R) while stops run the full 1R+ — the rehabilitation
+keeps ET as evidence (PENDING) that can strengthen, never authorize alone.
+
+## 6. Model training and qualification
+
+No new model is promoted. The F-variant hook requires an independently
+trained model with streaming tick/candle features; none exists in this
+environment, so F reports NOT-RUN rather than fabricating scores. The
+established gates are unchanged: EXTERNAL_PROVIDER_REVIEW_GATES (PF ≥ 1.15,
+Sharpe ≥ 1.0, drawdown ≤ 12%, ≥100 closed trades) and the
+economics-first gate (purged walk-forward, untouched holdout, DSR > 0,
+PBO ≤ 0.5). Any future F candidate must qualify through those gates on
+separate development/validation datasets before DEMO, let alone LIVE.
+
+## 7. Evidence gaps and genuine blockers
+
+1. The owner-supplied 282-trade cohort (and its 156/282 opposite-direction
+   coverage) is not reproducible from public evidence; reproduction requires
+   the private ledger. The 126 earlier trades remain explicitly unverified.
+2. Public deal records lack strategy/authority attribution and entry
+   timestamps, so variant B cannot retain/reject observed trades
+   meaningfully and missed-winners/prevented-losses linkage is limited to
+   simulation.
+3. Verified third-party data covers only Nov 1–13; Nov 14 – Dec 1 replays
+   need broker-native candles from the runtime database.
+4. No streaming tick dataset is available here, so variant F and calibrated
+   probabilities remain unimplemented-by-evidence (null, never fabricated).
+5. No runtime DEMO qualification has been performed: the arbitration
+   authority flag is default OFF and must complete controlled DEMO
+   qualification (with the Strategy Intelligence panel as the observation
+   surface) before any LIVE promotion proposal.
+
+## 8. Test matrix
+
+- Cross-strategy units: 77 tests (structure invariants, snapshot
+  immutability/no-unfinished-candle, evaluator contracts, arbitration rules,
+  quarantine registry).
+- Scheduler integration: 291 tests incl. 13 updated fail-closed contracts +
+  shared-fingerprint/one-arbiter integration + import-purity guard.
+- Replay: 20 tests incl. causality proof and double-counting guard; env-
+  guarded authentic replay suite (CI-skipped).
+- API suite: 7,388 passed; web suite: 341 passed incl. 9 panel specs;
+  Playwright e2e for the panel; typechecks clean.
