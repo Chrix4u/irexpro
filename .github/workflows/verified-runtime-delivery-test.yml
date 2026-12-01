@@ -1,0 +1,20 @@
+name: Verified Runtime Delivery Test
+on:
+  pull_request:
+    paths:
+      - 'scripts/deployment/fetch-verified-runtime-delivery.py'
+      - 'scripts/deployment/test-fetch-verified-runtime-delivery.py'
+      - '.github/workflows/verified-runtime-delivery-test.yml'
+permissions:
+  contents: read
+jobs:
+  delivery-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Validate fail-closed delivery contracts
+        run: python3 scripts/deployment/test-fetch-verified-runtime-delivery.py
