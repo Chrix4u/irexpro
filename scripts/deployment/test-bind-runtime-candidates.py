@@ -162,17 +162,45 @@ class BindingTests(unittest.TestCase):
             "legacy_source_schema_fixture=PASS\n"
             "legacy_ai_reuses_unchanged_candidate_package=true\n"
             "actual_production_backup_restored=false\n"
+            "legacy_contract_mode=source-advancing\n"
+            "legacy_schema_upgrade=PASS\n"
+            "legacy_upgrade_matches_fresh_install=PASS\n"
+            "legacy_upgraded_backup_restore=PASS\n"
+            "legacy_migration_prefix_contract=PASS\n"
+            "legacy_ai_engine_identical=PASS\n"
+            "legacy_preupgrade_PACKAGED_MIGRATIONS=81:" + "c" * 64 + "\n"
+            "legacy_upgraded_backup_sha256=" + "d" * 64 + "\n"
         )
         evidence.write_text(original + valid)
         binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
         for invalid in (
             valid.replace("b" * 40, self.sha),
             valid.replace("legacy_source_rebuilt_rollback=PASS\n", ""),
+            valid.replace("legacy_schema_upgrade=PASS\n", ""),
+            valid.replace("legacy_upgrade_matches_fresh_install=PASS\n", ""),
+            valid.replace("legacy_upgraded_backup_restore=PASS\n", ""),
             valid.replace("actual_production_backup_restored=false", "actual_production_backup_restored=true"),
             valid + "prior_source_sha=" + "c" * 40 + "\nprior_runtime_rollback=PASS\nprior_compiled_migrations_identical=PASS\n",
         ):
             evidence.write_text(original + invalid)
             with self.assertRaisesRegex(ValueError, "invalid rebuilt legacy rollback evidence"):
+                binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
+
+    def test_legacy_rejects_misleading_ledger_transition(self):
+        manifest, evidence = self.write_bound()
+        original = evidence.read_text()
+        valid = (
+            "legacy_source_sha=" + "c" * 40 + "\n"
+            "legacy_source_rebuilt_rollback=PASS\nlegacy_source_schema_fixture=PASS\n"
+            "legacy_ai_reuses_unchanged_candidate_package=true\nactual_production_backup_restored=false\n"
+            "legacy_contract_mode=source-advancing\nlegacy_schema_upgrade=PASS\n"
+            "legacy_upgrade_matches_fresh_install=PASS\nlegacy_upgraded_backup_restore=PASS\n"
+            "legacy_migration_prefix_contract=PASS\nlegacy_ai_engine_identical=PASS\n"
+            "legacy_upgraded_backup_sha256=" + "d" * 64 + "\n"
+        )
+        for invalid in ("83:" + "a" * 64, "82:" + "a" * 64, "81:" + "b" * 64):
+            evidence.write_text(original + valid + "legacy_preupgrade_PACKAGED_MIGRATIONS=" + invalid + "\n")
+            with self.assertRaisesRegex(ValueError, "invalid legacy schema upgrade ledger evidence"):
                 binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
 
     def test_refuse_duplicate_manifest_key(self):
