@@ -3578,6 +3578,8 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
                 afterCostExpectedR: a.expectedReturns.afterCostExpectedR,
                 calibratedProbability: a.calibratedProbability,
                 calibrationBasis: a.calibrationBasis,
+                supportingEvidence: a.supportingEvidence.map((e) => e.code),
+                contradictingEvidence: a.contradictingEvidence.map((e) => e.code),
               })),
             }
           : null,

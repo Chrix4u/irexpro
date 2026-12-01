@@ -866,6 +866,131 @@ export class M1TacticalEvidenceService {
     };
   }
 
+  /**
+   * Read-only Strategy Intelligence projection (directive 2026-12-02):
+   * recent persisted decisions that carry a cross-strategy governance
+   * record. Strict projection only — no credentials, no private economics,
+   * no execution authority.
+   */
+  async loadRecentCrossStrategyDecisions(input: {
+    userId: string;
+    brokerConnectionId?: string;
+    instruments?: string[];
+    limit?: number;
+  }): Promise<Record<string, unknown>[]> {
+    const limit = Math.max(1, Math.min(50, input.limit ?? 12));
+    const rows = (await this.dataSource.query(
+      `
+        SELECT d.instrument, d.direction, d.route, d.bar_time, d.evaluated_at,
+               d.execution_authority, d.blockers, d.governance
+        FROM trading.m1_tactical_decisions d
+        WHERE d.user_id = $1
+          AND d.governance ? 'crossStrategy'
+          AND ($2::text IS NULL OR d.broker_connection_id = $2)
+          AND (CARDINALITY($3::text[]) = 0 OR d.instrument = ANY($3::text[]))
+        ORDER BY d.evaluated_at DESC, d.instrument ASC
+        LIMIT $4
+      `,
+      [
+        input.userId,
+        input.brokerConnectionId ?? null,
+        input.instruments ?? [],
+        limit,
+      ],
+    )) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      instrument: row.instrument,
+      direction: row.direction,
+      route: row.route,
+      barTime: row.bar_time,
+      evaluatedAt: row.evaluated_at,
+      executionAuthority: row.execution_authority,
+      blockers: row.blockers,
+      crossStrategy: (row.governance as Record<string, unknown> | null)?.crossStrategy ?? null,
+      reversalQuarantine:
+        (row.governance as Record<string, unknown> | null)?.reversalQuarantine ?? null,
+    }));
+  }
+
+  /**
+   * Read-only per-strategy economics for the Strategy Intelligence panel
+   * (directive 2026-12-02 section 10): gross gains, gross losses,
+   * commissions and net P&L grouped by the cross-strategy attribution of
+   * the linked closed trades. Mirrors the after-cost convention
+   * realised_pnl - abs(commission) + swap; unsettled trades are counted,
+   * never zero-filled.
+   */
+  async loadStrategyEconomics(input: {
+    userId: string;
+    brokerConnectionId?: string;
+    days?: number;
+  }): Promise<
+    Array<{
+      strategy: string;
+      closedTrades: number;
+      unsettledTrades: number;
+      grossGainsUsd: number;
+      grossLossesUsd: number;
+      commissionsUsd: number;
+      netPnlUsd: number;
+    }>
+  > {
+    const rows = (await this.dataSource.query(
+      `
+        WITH linked AS (
+          SELECT
+            COALESCE(
+              d.governance->'crossStrategy'->'arbitration'->>'selectedFamily',
+              d.governance->'multimodelEnsemble'->>'strategyRoute',
+              'UNKNOWN'
+            ) AS strategy,
+            t.status, t.realised_pnl, t.commission, t.swap
+          FROM trading.m1_tactical_decisions d
+          LEFT JOIN LATERAL (
+            SELECT t.* FROM trading.trades t
+            WHERE t.trade_intent_id = d.trade_intent_id
+              AND t.user_id = d.user_id
+              AND t.broker_connection_id = d.broker_connection_id
+            ORDER BY t.opened_at DESC NULLS LAST, t.created_at DESC
+            LIMIT 1
+          ) t ON TRUE
+          WHERE d.user_id = $1
+            AND ($2::text IS NULL OR d.broker_connection_id = $2)
+            AND d.evaluated_at >= NOW() - ($3::int * INTERVAL '1 day')
+            AND d.trade_intent_id IS NOT NULL
+        )
+        SELECT strategy,
+               COUNT(*) FILTER (WHERE status = 'CLOSED' AND realised_pnl IS NOT NULL
+                 AND commission IS NOT NULL AND swap IS NOT NULL) AS closed_trades,
+               COUNT(*) FILTER (WHERE status IS DISTINCT FROM 'CLOSED' OR realised_pnl IS NULL
+                 OR commission IS NULL OR swap IS NULL) AS unsettled_trades,
+               COALESCE(SUM(GREATEST(realised_pnl - abs(commission) + swap, 0))
+                 FILTER (WHERE status = 'CLOSED' AND realised_pnl IS NOT NULL
+                   AND commission IS NOT NULL AND swap IS NOT NULL), 0) AS gross_gains,
+               COALESCE(SUM(LEAST(realised_pnl - abs(commission) + swap, 0))
+                 FILTER (WHERE status = 'CLOSED' AND realised_pnl IS NOT NULL
+                   AND commission IS NOT NULL AND swap IS NOT NULL), 0) AS gross_losses,
+               COALESCE(SUM(abs(commission)) FILTER (WHERE status = 'CLOSED'
+                 AND commission IS NOT NULL), 0) AS commissions,
+               COALESCE(SUM(realised_pnl - abs(commission) + swap) FILTER (WHERE status = 'CLOSED'
+                 AND realised_pnl IS NOT NULL AND commission IS NOT NULL AND swap IS NOT NULL), 0) AS net_pnl
+        FROM linked
+        GROUP BY strategy
+        ORDER BY strategy
+      `,
+      [input.userId, input.brokerConnectionId ?? null, input.days ?? 30],
+    )) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      strategy: String(row.strategy ?? 'UNKNOWN'),
+      closedTrades: Number(row.closed_trades ?? 0),
+      unsettledTrades: Number(row.unsettled_trades ?? 0),
+      grossGainsUsd: Number(row.gross_gains ?? 0),
+      grossLossesUsd: Number(row.gross_losses ?? 0),
+      commissionsUsd: Number(row.commissions ?? 0),
+      netPnlUsd: Number(row.net_pnl ?? 0),
+    }));
+  }
+
   async loadLatestDecisionStateForUser(
     userId: string,
     demoEntryInstruments: readonly string[] = [],

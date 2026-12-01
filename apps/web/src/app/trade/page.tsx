@@ -33,6 +33,7 @@ import { AiTraderLoading } from "./ai-trader-loading";
 import { api } from "@/lib/api";
 import { LotSizingEvidence, PositionLotSize } from "@/components/trading/LotSizingEvidence";
 import { AccountLiveRiskPolicy } from "@/components/trading/AccountLiveRiskPolicy";
+import { StrategyIntelligence } from "@/components/trading/StrategyIntelligence";
 import { readBrokerPreference, rememberBrokerPreference, resolveWorkspaceBrokerId } from "@/lib/trader-broker-preference";
 import { formatAgeSeconds } from "@/lib/duration";
 import { mapApiError } from "@/lib/error-mapping";
@@ -3729,6 +3730,9 @@ export default function AiTradingPage() {
                   selectedBroker.accountType === "LIVE" ? (
                     <AccountLiveRiskPolicy key={selectedBroker.id} brokerConnectionId={selectedBroker.id} />
                   ) : null}
+                {selectedBroker ? (
+                  <StrategyIntelligence key={selectedBroker.id} brokerConnectionId={selectedBroker.id} />
+                ) : null}
                 </div>
               </Card>
 

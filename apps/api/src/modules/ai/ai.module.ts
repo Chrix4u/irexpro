@@ -7,6 +7,7 @@ import { AiBidirectionalDecisionService } from './ai-bidirectional-decision.serv
 import { AiCopilotService } from './ai-copilot.service';
 import { AiController } from './ai.controller';
 import { AiDecisionExplorerController } from './ai-decision-explorer.controller';
+import { StrategyIntelligenceController } from './strategy-intelligence.controller';
 import { AiBidirectionalDecisionController } from './ai-bidirectional-decision.controller';
 import { AiCounterMirrorReportController } from './ai-counter-mirror-report.controller';
 import { AiCounterMirrorReportService } from './ai-counter-mirror-report.service';
@@ -81,6 +82,7 @@ import { ExternalSignalApiKeyGuard } from '../../common/guards/external-signal-a
   controllers: [
     AiController,
     AiDecisionExplorerController,
+    StrategyIntelligenceController,
     AiBidirectionalDecisionController,
     AiCounterMirrorReportController,
     AiCopilotController,
