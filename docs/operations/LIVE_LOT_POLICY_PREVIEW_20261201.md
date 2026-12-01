@@ -64,3 +64,9 @@ Targeted verification before the final revocation follow-up: 75 sizing/policy/al
 ## Browser regression correction
 
 Full CI at `61065e17` completed with 26 successful checks, two failures (web Playwright and the aggregate required gate), and three skipped checks. One PAPER ledger fallback scenario failed at all nine viewports because the recorded lot string was a bare text node beside the diagnostic action in the same table cell. The new `PositionLotSize` component renders the original lot string in its own span, independently of diagnostics, and suppresses the diagnostic request when the ledger row has no connection identity. No economic values, test expectations, or execution policy changed. Seven targeted component tests passed (including two new regression cases). The unchanged full browser suite must confirm the fix on the new exact revision. No release or activation is claimed.
+
+## Native pending-order approval guard
+
+The account-policy approval now uses the exact cTrader reconciliation response, counting every returned position and order rather than relying on the normalized working-order list, which intentionally omits unnormalizable orders. The broker read checks the connection's LIVE USD Pepperstone identity and the successful provider connection result before accepting evidence. Any nonzero count prevents approval, including manually placed or unrecognized pending orders. This is a conservative point-in-time observation, not a lock on external manual broker activity. The independent concurrency review and DEMO execution replay remain required; the production approval flag stays disabled.
+
+Three targeted suites passed, 237 tests total (cTrader adapter, broker service and account-policy approval). No live broker order or configuration was modified. Full exact-head hosted CI remains required.

@@ -9,6 +9,7 @@ import { GrantInvalidationService } from '../execution-authority/grant-invalidat
 import { BrokerConnection } from './entities/broker-connection.entity';
 import { BrokerAccount } from './entities/broker-account.entity';
 import { BrokerAdapterRegistry } from './adapters/broker-adapter.registry';
+import { CTraderAdapter } from './adapters/ctrader/ctrader.adapter';
 import { BrokerProviderRegistryService } from './registry/broker-provider-registry.service';
 import { CredentialEncryptionService } from './services/credential-encryption.service';
 import { AuditService } from '../audit/audit.service';
@@ -2215,6 +2216,75 @@ describe('BrokerService', () => {
       await expect(
         service.getCurrentPriceForConnection('user-1', 'conn-1', 'EURUSD'),
       ).resolves.toBeNull();
+    });
+  });
+
+  describe('native exposure proof', () => {
+    const liveConnection = () =>
+      connectedConnection({
+        brokerId: 'pepperstone-ctrader',
+        providerBrokerIdentity: 'pepperstone',
+        accountType: BrokerMode.LIVE,
+        accountId: '123456',
+        accountCurrency: 'USD',
+        logicalAccountKey: 'ctrader|pepperstone|123456',
+      });
+    const adapterFixture = () =>
+      Object.assign(Object.create(CTraderAdapter.prototype), {
+        setMode: jest.fn(),
+        connect: jest
+          .fn()
+          .mockResolvedValue({
+            success: true,
+            accountId: '123456',
+            accountType: BrokerMode.LIVE,
+            currency: 'USD',
+          }),
+        readNativeExposureCounts: jest
+          .fn()
+          .mockResolvedValue({ positionCount: 0, pendingOrderCount: 1 }),
+      });
+    it('returns unfiltered counts from the exact confirmed live provider identity', async () => {
+      connectionRepo.findOne.mockResolvedValue(liveConnection());
+      const adapter = adapterFixture();
+      registry.getAdapterForConnection.mockReturnValue(adapter);
+      await expect(service.readLivePolicyNativeExposure('conn-1', 'user-1')).resolves.toMatchObject(
+        { positionCount: 0, pendingOrderCount: 1 },
+      );
+      expect(adapter.readNativeExposureCounts).toHaveBeenCalledTimes(1);
+    });
+    it.each([
+      { success: false },
+      { accountId: 'other' },
+      { accountType: BrokerMode.DEMO },
+      { currency: 'EUR' },
+    ])('rejects provider identity drift before reading reconciliation %j', async (change) => {
+      connectionRepo.findOne.mockResolvedValue(liveConnection());
+      const adapter = adapterFixture();
+      adapter.connect.mockResolvedValueOnce({
+        success: true,
+        accountId: '123456',
+        accountType: BrokerMode.LIVE,
+        currency: 'USD',
+        ...change,
+      });
+      registry.getAdapterForConnection.mockReturnValue(adapter);
+      await expect(service.readLivePolicyNativeExposure('conn-1', 'user-1')).rejects.toThrow(
+        'Native exposure proof account identity mismatch',
+      );
+      expect(adapter.readNativeExposureCounts).not.toHaveBeenCalled();
+    });
+    it('refuses a demo connection before any native provider read', async () => {
+      connectionRepo.findOne.mockResolvedValue({
+        ...liveConnection(),
+        accountType: BrokerMode.DEMO,
+      });
+      const adapter = adapterFixture();
+      registry.getAdapterForConnection.mockReturnValue(adapter);
+      await expect(service.readLivePolicyNativeExposure('conn-1', 'user-1')).rejects.toThrow(
+        'exact Pepperstone LIVE USD account',
+      );
+      expect(adapter.connect).not.toHaveBeenCalled();
     });
   });
 

@@ -375,3 +375,5 @@ Continue the next unblocked item in the active session. All parent workstreams r
 - [ ] Independently review approval/revocation races and broker-native manual pending-order proof; verify final exact-head migration, full CI, web UAT and DEMO replay. Do not enable approval or alter existing LIVE positions before verified release and explicit owner-selected daily and currency-exposure limits.
 
 - [x] Fix PAPER ledger lot display regression found in the nine-viewport web CI; preserve exact lot string and guard unbound diagnostic links. Seven targeted component tests passed. Rerun full required CI without weakening the failing browser assertion.
+
+- [x] Add strict native cTrader position and pending-order counts to the policy review; refuse unverifiable account identity, unrecognized working orders and nonempty native reconciliation. Three targeted suites passed (237 tests). External manual broker activity after the observation and independent concurrency verification remain release-review considerations.

@@ -83,7 +83,9 @@ describe('release-gated account policy approval', () => {
     const broker = {
       findConnectionById: jest.fn().mockResolvedValue(connection),
       isConnectionExecutable: jest.fn().mockReturnValue(true),
-      getOpenPositionsForConnection: jest.fn().mockResolvedValue({ connection, positions: [] }),
+      readLivePolicyNativeExposure: jest
+        .fn()
+        .mockResolvedValue({ connection, positionCount: 0, pendingOrderCount: 0 }),
     };
     const audit = jest.fn().mockResolvedValue(undefined);
     const bump = jest.fn(async () => {
@@ -124,9 +126,10 @@ describe('release-gated account policy approval', () => {
   it('refuses an open broker position and a nonquiescent local session', async () => {
     enable();
     const f = fixture();
-    f.broker.getOpenPositionsForConnection.mockResolvedValueOnce({
+    f.broker.readLivePolicyNativeExposure.mockResolvedValueOnce({
       connection: f.connection,
-      positions: [{}],
+      positionCount: 1,
+      pendingOrderCount: 0,
     });
     await expect(f.service.approveAccountLiveRiskPolicy(admin, dto)).rejects.toThrow();
     expect(f.transaction).not.toHaveBeenCalled();
@@ -134,6 +137,18 @@ describe('release-gated account policy approval', () => {
     await expect(f.service.approveAccountLiveRiskPolicy(admin, dto)).rejects.toThrow();
     expect(f.save).not.toHaveBeenCalled();
     expect(f.bump).not.toHaveBeenCalled();
+  });
+  it('rejects a manual or unrecognized native pending order even with zero open positions', async () => {
+    enable();
+    const f = fixture();
+    f.broker.readLivePolicyNativeExposure.mockResolvedValueOnce({
+      connection: f.connection,
+      positionCount: 0,
+      pendingOrderCount: 1,
+    });
+    await expect(f.service.approveAccountLiveRiskPolicy(admin, dto)).rejects.toThrow();
+    expect(f.transaction).not.toHaveBeenCalled();
+    expect(f.save).not.toHaveBeenCalled();
   });
   it('stores the reviewed policy at the next authority revision without starting a session', async () => {
     enable();

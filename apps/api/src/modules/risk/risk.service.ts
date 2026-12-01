@@ -2122,7 +2122,7 @@ export class RiskService {
       throw new ForbiddenException('Exact eligible LIVE broker account required');
     }
     // Read-only provider proof. No broker mutation or session start.
-    const observation = await this.brokerService.getOpenPositionsForConnection(
+    const observation = await this.brokerService.readLivePolicyNativeExposure(
       connection.id,
       dto.userId,
     );
@@ -2132,7 +2132,8 @@ export class RiskService {
     if (
       observation.connection.id !== connection.id ||
       observation.connection.logicalAccountKey !== connection.logicalAccountKey ||
-      observation.positions.length !== 0 ||
+      observation.positionCount !== 0 ||
+      observation.pendingOrderCount !== 0 ||
       snapshot.currency !== 'USD' ||
       snapshot.openPositionsCount !== 0 ||
       !snapshot.leverage ||

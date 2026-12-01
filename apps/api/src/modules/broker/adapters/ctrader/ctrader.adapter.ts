@@ -492,6 +492,18 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     }
   }
 
+  /** Strict raw reconciliation evidence: never discard unrecognized working orders. */
+  async readNativeExposureCounts(): Promise<{ positionCount: number; pendingOrderCount: number }> {
+    const session = this.requireCurrentSession();
+    try {
+      const { positions, orders } = await this.fetchReconcile(session);
+      // Conservative: even a created position shell or an unknown order prevents approval.
+      return { positionCount: positions.length, pendingOrderCount: orders.length };
+    } catch (err) {
+      throw this.mapError(err);
+    }
+  }
+
   async getOpenPositions(): Promise<BrokerPosition[]> {
     const session = this.requireCurrentSession();
     try {
