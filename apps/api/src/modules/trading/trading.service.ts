@@ -1,5 +1,6 @@
 import { resolveApprovedLiveExecutionPolicy } from '../risk/account-live-risk-policy';
 import {
+  ConflictException,
   ForbiddenException,
   forwardRef,
   Inject,
@@ -313,11 +314,23 @@ export class TradingService {
     // Sprint 32: snapshot the risk profile at session start so future edits
     // don't rewrite history. The snapshot is a deterministic JSON object of
     // risk-relevant fields (no credentials/secrets/PII).
-    const approvedLivePolicy = resolveApprovedLiveExecutionPolicy(
-      riskProfile,
-      connection,
-      opening.binding?.accountCurrency ?? '',
-    );
+    // A stale or unprovable approved LIVE policy is a typed conflict, never
+    // an unhandled 500: the owner must revoke or re-approve it first. This
+    // stays fail-closed — no session may start on a broken approval chain.
+    let approvedLivePolicy: ReturnType<typeof resolveApprovedLiveExecutionPolicy> = null;
+    try {
+      approvedLivePolicy = resolveApprovedLiveExecutionPolicy(
+        riskProfile,
+        connection,
+        opening.binding?.accountCurrency ?? '',
+      );
+    } catch (error) {
+      throw new ConflictException(
+        'The approved LIVE risk policy for this account no longer matches the ' +
+          `current profile revision (${(error as Error).message}). Revoke or ` +
+          're-approve the account policy before starting a session.',
+      );
+    }
     const riskProfileSnapshot = this.riskService.createRiskProfileSnapshot(riskProfile);
     if (approvedLivePolicy) {
       Object.assign(riskProfileSnapshot, {

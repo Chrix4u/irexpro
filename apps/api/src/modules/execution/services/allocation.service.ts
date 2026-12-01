@@ -46,7 +46,12 @@ export type AllocationFailureCode =
   | 'ALLOCATION_ALREADY_RELEASED'
   | 'ALLOCATION_LIVE_MICRO_ONE_POSITION'
   | 'ALLOCATION_LIVE_MICRO_DAILY_LOSS'
-  | 'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE';
+  | 'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE'
+  /** The server-approved LIVE policy record no longer matches the current
+   *  profile revision (e.g. a material profile edit or kill-switch toggle
+   *  happened after approval). Fail closed with a typed, actionable error
+   *  instead of an unhandled exception; revoke or re-approve to proceed. */
+  | 'ALLOCATION_APPROVED_LIVE_POLICY_STALE';
 
 /** Typed fail-closed allocation rejection — carries the stable machine code. */
 export class AllocationError extends Error {
@@ -673,11 +678,21 @@ export class AllocationService {
         .findOne({ where: { userId } });
       if (!profile)
         throw new AllocationError('ALLOCATION_BUDGET_UNPROVABLE', 'LIVE risk profile unavailable');
-      approvedLiveExecutionPolicy = resolveApprovedLiveExecutionPolicy(
-        profile,
-        connection,
-        currency,
-      );
+      try {
+        approvedLiveExecutionPolicy = resolveApprovedLiveExecutionPolicy(
+          profile,
+          connection,
+          currency,
+        );
+      } catch (error) {
+        // Stale/unprovable approvals must surface as a typed allocation
+        // failure (HTTP 400 with code) for owners and as a fail-closed
+        // allowed:false for the scheduler — never an unhandled 500.
+        throw new AllocationError(
+          'ALLOCATION_APPROVED_LIVE_POLICY_STALE',
+          `the approved LIVE risk policy is stale or unprovable for the current profile revision (${(error as Error).message}); revoke or re-approve it`,
+        );
+      }
     }
 
     const aggregate = await this.dataSource.transaction((manager) =>

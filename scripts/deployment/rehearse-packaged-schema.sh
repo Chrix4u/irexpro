@@ -18,12 +18,14 @@ if [[ -n "$legacy_sha" || -n "$legacy_root" ]]; then
   test "$(realpath "$legacy_root")" = "$legacy_root"
   test "$(git -C "$legacy_root" rev-parse HEAD)" = "$legacy_sha"
   test -z "$(git -C "$legacy_root" status --porcelain --untracked-files=no)"
-  # Only unchanged dependency, model source and migration contracts are
-  # eligible for this legacy rollback fixture. Future schema upgrades need
-  # a separately approved migration-specific rehearsal.
-  for p in pnpm-lock.yaml services/ai-engine apps/api/src/database/migrations; do
-    test "$(git -C "$legacy_root" rev-parse "HEAD:$p")" = "$(git rev-parse "HEAD:$p")"
-  done
+  # Legacy rollback contract: the deployed AI-engine source must be
+  # byte-identical and every deployed migration must exist unchanged in the
+  # candidate (append-only). Strict mode additionally requires a byte-
+  # identical lockfile; the reviewed source-advancing mode allows an
+  # intentional dependency divergence (security overrides). The mode is
+  # pinned by the hosted-runtime workflow, never a per-run input.
+  python3 scripts/deployment/verify-legacy-source-contract.py \
+    --legacy-root "$legacy_root" --mode "${LEGACY_DRIFT_MODE:-strict}"
   test -f "$legacy_root/apps/api/dist/main.js"
   test -f "$legacy_root/apps/web/.next/BUILD_ID"
   test -f "$legacy_root/apps/admin/.next/BUILD_ID"
@@ -137,7 +139,19 @@ const { AppDataSource: ds } = require('./dist/database/data-source.js');
     }
     assert.equal(await ds.showMigrations(), false, 'unexpected pending migrations');
     const rows = await ds.query('SELECT timestamp::text, name FROM migrations ORDER BY timestamp, name');
-    assert.equal(rows.length, ds.migrations.length);
+    // Forward-compatible verification: a rebuilt predecessor may run against
+    // a ledger that contains APPENDED candidate-era migrations. The ledger
+    // can never be shorter than the code inventory, and every migration this
+    // build knows must already be recorded (showMigrations proves none are
+    // pending). The PACKAGED_MIGRATIONS fingerprint below still pins the
+    // exact ledger state, so install/restore/rollback stay comparable.
+    assert.ok(rows.length >= ds.migrations.length,
+      'ledger cannot be shorter than the code inventory');
+    const recorded = new Set(rows.map((row) => row.name));
+    for (const migration of ds.migrations) {
+      assert.ok(recorded.has(migration.name),
+        'code migration missing from ledger: ' + migration.name);
+    }
     const hash = require('node:crypto').createHash('sha256').update(JSON.stringify(rows)).digest('hex');
     console.log('PACKAGED_MIGRATIONS=' + rows.length + ':' + hash);
   } finally {
@@ -431,7 +445,8 @@ fi
   printf 'source_sha=%s\n' "$sha"
   if [[ -n "$legacy_sha" ]]; then
     printf 'legacy_source_sha=%s\n' "$legacy_sha"
-    printf '%s\n' 'legacy_source_rebuilt_rollback=PASS' 'legacy_source_schema_fixture=PASS' 'legacy_ai_reuses_unchanged_candidate_package=true' 'actual_production_backup_restored=false'
+    printf 'legacy_contract_mode=%s\n' "${LEGACY_DRIFT_MODE:-strict}"
+    printf '%s\n' 'legacy_source_rebuilt_rollback=PASS' 'legacy_source_schema_fixture=PASS' 'legacy_ai_reuses_unchanged_candidate_package=true' 'actual_production_backup_restored=false' 'legacy_ai_engine_identical=PASS' 'legacy_migration_prefix_contract=PASS'
   fi
   if [[ -n "$prior_sha" ]]; then
     printf 'prior_source_sha=%s\n' "$prior_sha"
