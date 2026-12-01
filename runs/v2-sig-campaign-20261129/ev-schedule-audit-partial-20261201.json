@@ -1,0 +1,2044 @@
+{
+  "artifact": "sig-ev-independent-release-audit-v1",
+  "partial": true,
+  "ledgerPath": "/home/z/my-project/repo/runs/v2-sig-campaign-20261129/ev-events-corrected-candidate-20261130.json",
+  "ledgerSha256": "9411fb1ce1ce8d4c4526d554fde6a98a38d2894573a3759f7ca3ebfc5ae2e89a",
+  "allInWindowHeadersMatched": false,
+  "counts": {
+    "MATCH": 125,
+    "OUTSIDE_WINDOW": 1,
+    "PENDING_SOURCE": 99
+  },
+  "sources": {
+    "bls": "https://www.bls.gov/schedule/{year}/home.htm (2021, 2022, 2024 retrieved; 2023/2025/2026 blocked by host 403)",
+    "fomc": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+  },
+  "records": [
+    {
+      "originalIndex": 0,
+      "family": "FOMC",
+      "expectedUtc": "2021-01-27T19:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20210127a.htm",
+      "actualUtc": "2021-01-27T19:00:00Z",
+      "sourceSha256": "deea42d1a42fcf3f558594382485c6dc0f03d2cecf249daddbceed77aaecf191",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 1,
+      "family": "FOMC",
+      "expectedUtc": "2021-03-17T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20210317a.htm",
+      "actualUtc": "2021-03-17T18:00:00Z",
+      "sourceSha256": "deea42d1a42fcf3f558594382485c6dc0f03d2cecf249daddbceed77aaecf191",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 2,
+      "family": "FOMC",
+      "expectedUtc": "2021-04-28T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20210428a.htm",
+      "actualUtc": "2021-04-28T18:00:00Z",
+      "sourceSha256": "deea42d1a42fcf3f558594382485c6dc0f03d2cecf249daddbceed77aaecf191",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 3,
+      "family": "FOMC",
+      "expectedUtc": "2021-06-16T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20210616a.htm",
+      "actualUtc": "2021-06-16T18:00:00Z",
+      "sourceSha256": "deea42d1a42fcf3f558594382485c6dc0f03d2cecf249daddbceed77aaecf191",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 4,
+      "family": "FOMC",
+      "expectedUtc": "2021-07-28T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20210728a.htm",
+      "actualUtc": "2021-07-28T18:00:00Z",
+      "sourceSha256": "deea42d1a42fcf3f558594382485c6dc0f03d2cecf249daddbceed77aaecf191",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 5,
+      "family": "FOMC",
+      "expectedUtc": "2021-09-22T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20210922a.htm",
+      "actualUtc": "2021-09-22T18:00:00Z",
+      "sourceSha256": "deea42d1a42fcf3f558594382485c6dc0f03d2cecf249daddbceed77aaecf191",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 6,
+      "family": "FOMC",
+      "expectedUtc": "2021-11-03T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20211103a.htm",
+      "actualUtc": "2021-11-03T18:00:00Z",
+      "sourceSha256": "deea42d1a42fcf3f558594382485c6dc0f03d2cecf249daddbceed77aaecf191",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 7,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2021-11-05T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_11052021.htm",
+      "actualUtc": "2021-11-05T12:30:00Z",
+      "sourceSha256": "aa378bbe1a33254c19043af540e4b8c7a6ea8a2d447e7ac0dbf5270561882aed",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 8,
+      "family": "PPI",
+      "expectedUtc": "2021-11-09T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_11092021.htm",
+      "actualUtc": "2021-11-09T13:30:00Z",
+      "sourceSha256": "8e96ee54b2308d96f247937eef0b35970e17a42b32915f37d37b2bfd67ee6ca5",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 9,
+      "family": "CPI",
+      "expectedUtc": "2021-11-10T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_11102021.htm",
+      "actualUtc": "2021-11-10T13:30:00Z",
+      "sourceSha256": "39669445b567f2ac65845c111720608a384ff49f18e16ad4c4033792bced19d7",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 10,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2021-12-03T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_12032021.htm",
+      "actualUtc": "2021-12-03T13:30:00Z",
+      "sourceSha256": "aa378bbe1a33254c19043af540e4b8c7a6ea8a2d447e7ac0dbf5270561882aed",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 11,
+      "family": "CPI",
+      "expectedUtc": "2021-12-10T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_12102021.htm",
+      "actualUtc": "2021-12-10T13:30:00Z",
+      "sourceSha256": "39669445b567f2ac65845c111720608a384ff49f18e16ad4c4033792bced19d7",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 12,
+      "family": "PPI",
+      "expectedUtc": "2021-12-14T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_12142021.htm",
+      "actualUtc": "2021-12-14T13:30:00Z",
+      "sourceSha256": "8e96ee54b2308d96f247937eef0b35970e17a42b32915f37d37b2bfd67ee6ca5",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 13,
+      "family": "FOMC",
+      "expectedUtc": "2021-12-15T19:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20211215a.htm",
+      "actualUtc": "2021-12-15T19:00:00Z",
+      "sourceSha256": "deea42d1a42fcf3f558594382485c6dc0f03d2cecf249daddbceed77aaecf191",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 14,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2022-01-07T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_01072022.htm",
+      "actualUtc": "2022-01-07T13:30:00Z",
+      "sourceSha256": "cb4415dd37f1d77ef97701b0389b35d35cd9d9cbec4e12cececedfd51cc337f8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 15,
+      "family": "CPI",
+      "expectedUtc": "2022-01-12T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_01122022.htm",
+      "actualUtc": "2022-01-12T13:30:00Z",
+      "sourceSha256": "f4654f95dd40351ba01c13c0744d9df52c7622bd0a5aac4f7480391f8cddf7f3",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 16,
+      "family": "PPI",
+      "expectedUtc": "2022-01-13T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_01132022.htm",
+      "actualUtc": "2022-01-13T13:30:00Z",
+      "sourceSha256": "f9f69457740846d35dceedcb8d0b7a91a373d503a02a927791936a933fe1373e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 17,
+      "family": "FOMC",
+      "expectedUtc": "2022-01-26T19:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20220126a.htm",
+      "actualUtc": "2022-01-26T19:00:00Z",
+      "sourceSha256": "13247722b5eb790539b65883149c8192c9eefae2183a0d4ae81f04ff55c9d0b6",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 18,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2022-02-04T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_02042022.htm",
+      "actualUtc": "2022-02-04T13:30:00Z",
+      "sourceSha256": "cb4415dd37f1d77ef97701b0389b35d35cd9d9cbec4e12cececedfd51cc337f8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 19,
+      "family": "CPI",
+      "expectedUtc": "2022-02-10T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_02102022.htm",
+      "actualUtc": "2022-02-10T13:30:00Z",
+      "sourceSha256": "f4654f95dd40351ba01c13c0744d9df52c7622bd0a5aac4f7480391f8cddf7f3",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 20,
+      "family": "PPI",
+      "expectedUtc": "2022-02-15T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_02152022.htm",
+      "actualUtc": "2022-02-15T13:30:00Z",
+      "sourceSha256": "f9f69457740846d35dceedcb8d0b7a91a373d503a02a927791936a933fe1373e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 21,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2022-03-04T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_03042022.htm",
+      "actualUtc": "2022-03-04T13:30:00Z",
+      "sourceSha256": "cb4415dd37f1d77ef97701b0389b35d35cd9d9cbec4e12cececedfd51cc337f8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 22,
+      "family": "CPI",
+      "expectedUtc": "2022-03-10T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_03102022.htm",
+      "actualUtc": "2022-03-10T13:30:00Z",
+      "sourceSha256": "f4654f95dd40351ba01c13c0744d9df52c7622bd0a5aac4f7480391f8cddf7f3",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 23,
+      "family": "PPI",
+      "expectedUtc": "2022-03-15T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_03152022.htm",
+      "actualUtc": "2022-03-15T12:30:00Z",
+      "sourceSha256": "f9f69457740846d35dceedcb8d0b7a91a373d503a02a927791936a933fe1373e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 24,
+      "family": "FOMC",
+      "expectedUtc": "2022-03-16T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20220316a.htm",
+      "actualUtc": "2022-03-16T18:00:00Z",
+      "sourceSha256": "13247722b5eb790539b65883149c8192c9eefae2183a0d4ae81f04ff55c9d0b6",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 25,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2022-04-01T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_04012022.htm",
+      "actualUtc": "2022-04-01T12:30:00Z",
+      "sourceSha256": "cb4415dd37f1d77ef97701b0389b35d35cd9d9cbec4e12cececedfd51cc337f8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 26,
+      "family": "CPI",
+      "expectedUtc": "2022-04-12T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_04122022.htm",
+      "actualUtc": "2022-04-12T12:30:00Z",
+      "sourceSha256": "f4654f95dd40351ba01c13c0744d9df52c7622bd0a5aac4f7480391f8cddf7f3",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 27,
+      "family": "PPI",
+      "expectedUtc": "2022-04-13T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_04132022.htm",
+      "actualUtc": "2022-04-13T12:30:00Z",
+      "sourceSha256": "f9f69457740846d35dceedcb8d0b7a91a373d503a02a927791936a933fe1373e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 28,
+      "family": "FOMC",
+      "expectedUtc": "2022-05-04T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20220504a.htm",
+      "actualUtc": "2022-05-04T18:00:00Z",
+      "sourceSha256": "13247722b5eb790539b65883149c8192c9eefae2183a0d4ae81f04ff55c9d0b6",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 29,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2022-05-06T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_05062022.htm",
+      "actualUtc": "2022-05-06T12:30:00Z",
+      "sourceSha256": "cb4415dd37f1d77ef97701b0389b35d35cd9d9cbec4e12cececedfd51cc337f8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 30,
+      "family": "CPI",
+      "expectedUtc": "2022-05-11T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_05112022.htm",
+      "actualUtc": "2022-05-11T12:30:00Z",
+      "sourceSha256": "f4654f95dd40351ba01c13c0744d9df52c7622bd0a5aac4f7480391f8cddf7f3",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 31,
+      "family": "PPI",
+      "expectedUtc": "2022-05-12T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_05122022.htm",
+      "actualUtc": "2022-05-12T12:30:00Z",
+      "sourceSha256": "f9f69457740846d35dceedcb8d0b7a91a373d503a02a927791936a933fe1373e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 32,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2022-06-03T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_06032022.htm",
+      "actualUtc": "2022-06-03T12:30:00Z",
+      "sourceSha256": "cb4415dd37f1d77ef97701b0389b35d35cd9d9cbec4e12cececedfd51cc337f8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 33,
+      "family": "CPI",
+      "expectedUtc": "2022-06-10T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_06102022.htm",
+      "actualUtc": "2022-06-10T12:30:00Z",
+      "sourceSha256": "f4654f95dd40351ba01c13c0744d9df52c7622bd0a5aac4f7480391f8cddf7f3",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 34,
+      "family": "PPI",
+      "expectedUtc": "2022-06-14T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_06142022.htm",
+      "actualUtc": "2022-06-14T12:30:00Z",
+      "sourceSha256": "f9f69457740846d35dceedcb8d0b7a91a373d503a02a927791936a933fe1373e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 35,
+      "family": "FOMC",
+      "expectedUtc": "2022-06-15T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20220615a.htm",
+      "actualUtc": "2022-06-15T18:00:00Z",
+      "sourceSha256": "13247722b5eb790539b65883149c8192c9eefae2183a0d4ae81f04ff55c9d0b6",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 36,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2022-07-08T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_07082022.htm",
+      "actualUtc": "2022-07-08T12:30:00Z",
+      "sourceSha256": "cb4415dd37f1d77ef97701b0389b35d35cd9d9cbec4e12cececedfd51cc337f8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 37,
+      "family": "CPI",
+      "expectedUtc": "2022-07-13T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_07132022.htm",
+      "actualUtc": "2022-07-13T12:30:00Z",
+      "sourceSha256": "f4654f95dd40351ba01c13c0744d9df52c7622bd0a5aac4f7480391f8cddf7f3",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 38,
+      "family": "PPI",
+      "expectedUtc": "2022-07-14T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_07142022.htm",
+      "actualUtc": "2022-07-14T12:30:00Z",
+      "sourceSha256": "f9f69457740846d35dceedcb8d0b7a91a373d503a02a927791936a933fe1373e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 39,
+      "family": "FOMC",
+      "expectedUtc": "2022-07-27T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20220727a.htm",
+      "actualUtc": "2022-07-27T18:00:00Z",
+      "sourceSha256": "13247722b5eb790539b65883149c8192c9eefae2183a0d4ae81f04ff55c9d0b6",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 40,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2022-08-05T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_08052022.htm",
+      "actualUtc": "2022-08-05T12:30:00Z",
+      "sourceSha256": "cb4415dd37f1d77ef97701b0389b35d35cd9d9cbec4e12cececedfd51cc337f8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 41,
+      "family": "CPI",
+      "expectedUtc": "2022-08-10T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_08102022.htm",
+      "actualUtc": "2022-08-10T12:30:00Z",
+      "sourceSha256": "f4654f95dd40351ba01c13c0744d9df52c7622bd0a5aac4f7480391f8cddf7f3",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 42,
+      "family": "PPI",
+      "expectedUtc": "2022-08-11T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_08112022.htm",
+      "actualUtc": "2022-08-11T12:30:00Z",
+      "sourceSha256": "f9f69457740846d35dceedcb8d0b7a91a373d503a02a927791936a933fe1373e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 43,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2022-09-02T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_09022022.htm",
+      "actualUtc": "2022-09-02T12:30:00Z",
+      "sourceSha256": "cb4415dd37f1d77ef97701b0389b35d35cd9d9cbec4e12cececedfd51cc337f8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 44,
+      "family": "CPI",
+      "expectedUtc": "2022-09-13T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_09132022.htm",
+      "actualUtc": "2022-09-13T12:30:00Z",
+      "sourceSha256": "f4654f95dd40351ba01c13c0744d9df52c7622bd0a5aac4f7480391f8cddf7f3",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 45,
+      "family": "PPI",
+      "expectedUtc": "2022-09-14T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_09142022.htm",
+      "actualUtc": "2022-09-14T12:30:00Z",
+      "sourceSha256": "f9f69457740846d35dceedcb8d0b7a91a373d503a02a927791936a933fe1373e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 46,
+      "family": "FOMC",
+      "expectedUtc": "2022-09-21T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20220921a.htm",
+      "actualUtc": "2022-09-21T18:00:00Z",
+      "sourceSha256": "13247722b5eb790539b65883149c8192c9eefae2183a0d4ae81f04ff55c9d0b6",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 47,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2022-10-07T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_10072022.htm",
+      "actualUtc": "2022-10-07T12:30:00Z",
+      "sourceSha256": "cb4415dd37f1d77ef97701b0389b35d35cd9d9cbec4e12cececedfd51cc337f8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 48,
+      "family": "PPI",
+      "expectedUtc": "2022-10-12T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_10122022.htm",
+      "actualUtc": "2022-10-12T12:30:00Z",
+      "sourceSha256": "f9f69457740846d35dceedcb8d0b7a91a373d503a02a927791936a933fe1373e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 49,
+      "family": "CPI",
+      "expectedUtc": "2022-10-13T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_10132022.htm",
+      "actualUtc": "2022-10-13T12:30:00Z",
+      "sourceSha256": "f4654f95dd40351ba01c13c0744d9df52c7622bd0a5aac4f7480391f8cddf7f3",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 50,
+      "family": "FOMC",
+      "expectedUtc": "2022-11-02T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20221102a.htm",
+      "actualUtc": "2022-11-02T18:00:00Z",
+      "sourceSha256": "13247722b5eb790539b65883149c8192c9eefae2183a0d4ae81f04ff55c9d0b6",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 51,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2022-11-04T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_11042022.htm",
+      "actualUtc": "2022-11-04T12:30:00Z",
+      "sourceSha256": "cb4415dd37f1d77ef97701b0389b35d35cd9d9cbec4e12cececedfd51cc337f8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 52,
+      "family": "CPI",
+      "expectedUtc": "2022-11-10T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_11102022.htm",
+      "actualUtc": "2022-11-10T13:30:00Z",
+      "sourceSha256": "f4654f95dd40351ba01c13c0744d9df52c7622bd0a5aac4f7480391f8cddf7f3",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 53,
+      "family": "PPI",
+      "expectedUtc": "2022-11-15T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_11152022.htm",
+      "actualUtc": "2022-11-15T13:30:00Z",
+      "sourceSha256": "f9f69457740846d35dceedcb8d0b7a91a373d503a02a927791936a933fe1373e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 54,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2022-12-02T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_12022022.htm",
+      "actualUtc": "2022-12-02T13:30:00Z",
+      "sourceSha256": "cb4415dd37f1d77ef97701b0389b35d35cd9d9cbec4e12cececedfd51cc337f8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 56,
+      "family": "PPI",
+      "expectedUtc": "2022-12-09T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_12092022.htm",
+      "actualUtc": "2022-12-09T13:30:00Z",
+      "sourceSha256": "f9f69457740846d35dceedcb8d0b7a91a373d503a02a927791936a933fe1373e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 55,
+      "family": "CPI",
+      "expectedUtc": "2022-12-13T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_12132022.htm",
+      "actualUtc": "2022-12-13T13:30:00Z",
+      "sourceSha256": "f4654f95dd40351ba01c13c0744d9df52c7622bd0a5aac4f7480391f8cddf7f3",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 57,
+      "family": "FOMC",
+      "expectedUtc": "2022-12-14T19:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20221214a.htm",
+      "actualUtc": "2022-12-14T19:00:00Z",
+      "sourceSha256": "13247722b5eb790539b65883149c8192c9eefae2183a0d4ae81f04ff55c9d0b6",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 58,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2023-01-06T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_01062023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 59,
+      "family": "CPI",
+      "expectedUtc": "2023-01-12T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_01122023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 60,
+      "family": "PPI",
+      "expectedUtc": "2023-01-18T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_01182023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 61,
+      "family": "FOMC",
+      "expectedUtc": "2023-02-01T19:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20230201a.htm",
+      "actualUtc": "2023-02-01T19:00:00Z",
+      "sourceSha256": "5b3b358754a76acac6336ec4eb56eae1b268a7f5c1fa6816a6c8e259156fa20c",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 62,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2023-02-03T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_02032023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 63,
+      "family": "CPI",
+      "expectedUtc": "2023-02-14T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_02142023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 64,
+      "family": "PPI",
+      "expectedUtc": "2023-02-16T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_02162023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 65,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2023-03-10T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_03102023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 66,
+      "family": "CPI",
+      "expectedUtc": "2023-03-14T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_03142023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 67,
+      "family": "PPI",
+      "expectedUtc": "2023-03-15T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_03152023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 68,
+      "family": "FOMC",
+      "expectedUtc": "2023-03-22T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20230322a.htm",
+      "actualUtc": "2023-03-22T18:00:00Z",
+      "sourceSha256": "5b3b358754a76acac6336ec4eb56eae1b268a7f5c1fa6816a6c8e259156fa20c",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 69,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2023-04-07T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_04072023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 70,
+      "family": "CPI",
+      "expectedUtc": "2023-04-12T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_04122023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 71,
+      "family": "PPI",
+      "expectedUtc": "2023-04-13T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_04132023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 72,
+      "family": "FOMC",
+      "expectedUtc": "2023-05-03T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20230503a.htm",
+      "actualUtc": "2023-05-03T18:00:00Z",
+      "sourceSha256": "5b3b358754a76acac6336ec4eb56eae1b268a7f5c1fa6816a6c8e259156fa20c",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 73,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2023-05-05T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_05052023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 74,
+      "family": "CPI",
+      "expectedUtc": "2023-05-10T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_05102023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 75,
+      "family": "PPI",
+      "expectedUtc": "2023-05-11T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_05112023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 76,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2023-06-02T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_06022023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 77,
+      "family": "CPI",
+      "expectedUtc": "2023-06-13T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_06132023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 78,
+      "family": "PPI",
+      "expectedUtc": "2023-06-14T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_06142023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 79,
+      "family": "FOMC",
+      "expectedUtc": "2023-06-14T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20230614a.htm",
+      "actualUtc": "2023-06-14T18:00:00Z",
+      "sourceSha256": "5b3b358754a76acac6336ec4eb56eae1b268a7f5c1fa6816a6c8e259156fa20c",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 80,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2023-07-07T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_07072023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 81,
+      "family": "CPI",
+      "expectedUtc": "2023-07-12T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_07122023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 82,
+      "family": "PPI",
+      "expectedUtc": "2023-07-13T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_07132023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 83,
+      "family": "FOMC",
+      "expectedUtc": "2023-07-26T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20230726a.htm",
+      "actualUtc": "2023-07-26T18:00:00Z",
+      "sourceSha256": "5b3b358754a76acac6336ec4eb56eae1b268a7f5c1fa6816a6c8e259156fa20c",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 84,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2023-08-04T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_08042023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 85,
+      "family": "CPI",
+      "expectedUtc": "2023-08-10T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_08102023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 86,
+      "family": "PPI",
+      "expectedUtc": "2023-08-11T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_08112023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 87,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2023-09-01T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_09012023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 88,
+      "family": "CPI",
+      "expectedUtc": "2023-09-13T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_09132023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 89,
+      "family": "PPI",
+      "expectedUtc": "2023-09-14T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_09142023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 90,
+      "family": "FOMC",
+      "expectedUtc": "2023-09-20T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20230920a.htm",
+      "actualUtc": "2023-09-20T18:00:00Z",
+      "sourceSha256": "5b3b358754a76acac6336ec4eb56eae1b268a7f5c1fa6816a6c8e259156fa20c",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 91,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2023-10-06T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_10062023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 92,
+      "family": "PPI",
+      "expectedUtc": "2023-10-11T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_10112023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 93,
+      "family": "CPI",
+      "expectedUtc": "2023-10-12T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_10122023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 94,
+      "family": "FOMC",
+      "expectedUtc": "2023-11-01T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20231101a.htm",
+      "actualUtc": "2023-11-01T18:00:00Z",
+      "sourceSha256": "5b3b358754a76acac6336ec4eb56eae1b268a7f5c1fa6816a6c8e259156fa20c",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 95,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2023-11-03T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_11032023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 96,
+      "family": "CPI",
+      "expectedUtc": "2023-11-14T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_11142023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 97,
+      "family": "PPI",
+      "expectedUtc": "2023-11-15T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_11152023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 98,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2023-12-08T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_12082023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 99,
+      "family": "CPI",
+      "expectedUtc": "2023-12-12T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_12122023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 100,
+      "family": "PPI",
+      "expectedUtc": "2023-12-13T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_12132023.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 101,
+      "family": "FOMC",
+      "expectedUtc": "2023-12-13T19:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20231213a.htm",
+      "actualUtc": "2023-12-13T19:00:00Z",
+      "sourceSha256": "5b3b358754a76acac6336ec4eb56eae1b268a7f5c1fa6816a6c8e259156fa20c",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 102,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2024-01-05T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_01052024.htm",
+      "actualUtc": "2024-01-05T13:30:00Z",
+      "sourceSha256": "d237e3debe63bdcf44957f29a7b3557ed8147cd4ddba120f729fadaa4da679b0",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 103,
+      "family": "CPI",
+      "expectedUtc": "2024-01-11T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_01112024.htm",
+      "actualUtc": "2024-01-11T13:30:00Z",
+      "sourceSha256": "57c897155d876f82f1f9e4cc3272a17f725a51ab52f85a09ef3e066a855d11d8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 104,
+      "family": "PPI",
+      "expectedUtc": "2024-01-12T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_01122024.htm",
+      "actualUtc": "2024-01-12T13:30:00Z",
+      "sourceSha256": "4b3d36509e98804a1594e065bd9bb62e8426ac213a8337523b4ee65ed08ddb02",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 105,
+      "family": "FOMC",
+      "expectedUtc": "2024-01-31T19:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20240131a.htm",
+      "actualUtc": "2024-01-31T19:00:00Z",
+      "sourceSha256": "afaeadff073f409fe6b9150d20045db61ac7ee3f1a14b9d2d74777d8f47b269e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 106,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2024-02-02T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_02022024.htm",
+      "actualUtc": "2024-02-02T13:30:00Z",
+      "sourceSha256": "d237e3debe63bdcf44957f29a7b3557ed8147cd4ddba120f729fadaa4da679b0",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 107,
+      "family": "CPI",
+      "expectedUtc": "2024-02-13T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_02132024.htm",
+      "actualUtc": "2024-02-13T13:30:00Z",
+      "sourceSha256": "57c897155d876f82f1f9e4cc3272a17f725a51ab52f85a09ef3e066a855d11d8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 108,
+      "family": "PPI",
+      "expectedUtc": "2024-02-16T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_02162024.htm",
+      "actualUtc": "2024-02-16T13:30:00Z",
+      "sourceSha256": "4b3d36509e98804a1594e065bd9bb62e8426ac213a8337523b4ee65ed08ddb02",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 109,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2024-03-08T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_03082024.htm",
+      "actualUtc": "2024-03-08T13:30:00Z",
+      "sourceSha256": "d237e3debe63bdcf44957f29a7b3557ed8147cd4ddba120f729fadaa4da679b0",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 110,
+      "family": "CPI",
+      "expectedUtc": "2024-03-12T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_03122024.htm",
+      "actualUtc": "2024-03-12T12:30:00Z",
+      "sourceSha256": "57c897155d876f82f1f9e4cc3272a17f725a51ab52f85a09ef3e066a855d11d8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 111,
+      "family": "PPI",
+      "expectedUtc": "2024-03-14T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_03142024.htm",
+      "actualUtc": "2024-03-14T12:30:00Z",
+      "sourceSha256": "4b3d36509e98804a1594e065bd9bb62e8426ac213a8337523b4ee65ed08ddb02",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 112,
+      "family": "FOMC",
+      "expectedUtc": "2024-03-20T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20240320a.htm",
+      "actualUtc": "2024-03-20T18:00:00Z",
+      "sourceSha256": "afaeadff073f409fe6b9150d20045db61ac7ee3f1a14b9d2d74777d8f47b269e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 113,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2024-04-05T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_04052024.htm",
+      "actualUtc": "2024-04-05T12:30:00Z",
+      "sourceSha256": "d237e3debe63bdcf44957f29a7b3557ed8147cd4ddba120f729fadaa4da679b0",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 114,
+      "family": "CPI",
+      "expectedUtc": "2024-04-10T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_04102024.htm",
+      "actualUtc": "2024-04-10T12:30:00Z",
+      "sourceSha256": "57c897155d876f82f1f9e4cc3272a17f725a51ab52f85a09ef3e066a855d11d8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 115,
+      "family": "PPI",
+      "expectedUtc": "2024-04-11T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_04112024.htm",
+      "actualUtc": "2024-04-11T12:30:00Z",
+      "sourceSha256": "4b3d36509e98804a1594e065bd9bb62e8426ac213a8337523b4ee65ed08ddb02",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 116,
+      "family": "FOMC",
+      "expectedUtc": "2024-05-01T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20240501a.htm",
+      "actualUtc": "2024-05-01T18:00:00Z",
+      "sourceSha256": "afaeadff073f409fe6b9150d20045db61ac7ee3f1a14b9d2d74777d8f47b269e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 117,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2024-05-03T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_05032024.htm",
+      "actualUtc": "2024-05-03T12:30:00Z",
+      "sourceSha256": "d237e3debe63bdcf44957f29a7b3557ed8147cd4ddba120f729fadaa4da679b0",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 118,
+      "family": "PPI",
+      "expectedUtc": "2024-05-14T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_05142024.htm",
+      "actualUtc": "2024-05-14T12:30:00Z",
+      "sourceSha256": "4b3d36509e98804a1594e065bd9bb62e8426ac213a8337523b4ee65ed08ddb02",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 119,
+      "family": "CPI",
+      "expectedUtc": "2024-05-15T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_05152024.htm",
+      "actualUtc": "2024-05-15T12:30:00Z",
+      "sourceSha256": "57c897155d876f82f1f9e4cc3272a17f725a51ab52f85a09ef3e066a855d11d8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 120,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2024-06-07T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_06072024.htm",
+      "actualUtc": "2024-06-07T12:30:00Z",
+      "sourceSha256": "d237e3debe63bdcf44957f29a7b3557ed8147cd4ddba120f729fadaa4da679b0",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 121,
+      "family": "CPI",
+      "expectedUtc": "2024-06-12T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_06122024.htm",
+      "actualUtc": "2024-06-12T12:30:00Z",
+      "sourceSha256": "57c897155d876f82f1f9e4cc3272a17f725a51ab52f85a09ef3e066a855d11d8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 122,
+      "family": "FOMC",
+      "expectedUtc": "2024-06-12T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20240612a.htm",
+      "actualUtc": "2024-06-12T18:00:00Z",
+      "sourceSha256": "afaeadff073f409fe6b9150d20045db61ac7ee3f1a14b9d2d74777d8f47b269e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 123,
+      "family": "PPI",
+      "expectedUtc": "2024-06-13T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_06132024.htm",
+      "actualUtc": "2024-06-13T12:30:00Z",
+      "sourceSha256": "4b3d36509e98804a1594e065bd9bb62e8426ac213a8337523b4ee65ed08ddb02",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 124,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2024-07-05T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_07052024.htm",
+      "actualUtc": "2024-07-05T12:30:00Z",
+      "sourceSha256": "d237e3debe63bdcf44957f29a7b3557ed8147cd4ddba120f729fadaa4da679b0",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 125,
+      "family": "CPI",
+      "expectedUtc": "2024-07-11T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_07112024.htm",
+      "actualUtc": "2024-07-11T12:30:00Z",
+      "sourceSha256": "57c897155d876f82f1f9e4cc3272a17f725a51ab52f85a09ef3e066a855d11d8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 126,
+      "family": "PPI",
+      "expectedUtc": "2024-07-12T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_07122024.htm",
+      "actualUtc": "2024-07-12T12:30:00Z",
+      "sourceSha256": "4b3d36509e98804a1594e065bd9bb62e8426ac213a8337523b4ee65ed08ddb02",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 127,
+      "family": "FOMC",
+      "expectedUtc": "2024-07-31T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20240731a.htm",
+      "actualUtc": "2024-07-31T18:00:00Z",
+      "sourceSha256": "afaeadff073f409fe6b9150d20045db61ac7ee3f1a14b9d2d74777d8f47b269e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 128,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2024-08-02T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_08022024.htm",
+      "actualUtc": "2024-08-02T12:30:00Z",
+      "sourceSha256": "d237e3debe63bdcf44957f29a7b3557ed8147cd4ddba120f729fadaa4da679b0",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 129,
+      "family": "PPI",
+      "expectedUtc": "2024-08-13T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_08132024.htm",
+      "actualUtc": "2024-08-13T12:30:00Z",
+      "sourceSha256": "4b3d36509e98804a1594e065bd9bb62e8426ac213a8337523b4ee65ed08ddb02",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 130,
+      "family": "CPI",
+      "expectedUtc": "2024-08-14T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_08142024.htm",
+      "actualUtc": "2024-08-14T12:30:00Z",
+      "sourceSha256": "57c897155d876f82f1f9e4cc3272a17f725a51ab52f85a09ef3e066a855d11d8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 131,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2024-09-06T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_09062024.htm",
+      "actualUtc": "2024-09-06T12:30:00Z",
+      "sourceSha256": "d237e3debe63bdcf44957f29a7b3557ed8147cd4ddba120f729fadaa4da679b0",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 132,
+      "family": "CPI",
+      "expectedUtc": "2024-09-11T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_09112024.htm",
+      "actualUtc": "2024-09-11T12:30:00Z",
+      "sourceSha256": "57c897155d876f82f1f9e4cc3272a17f725a51ab52f85a09ef3e066a855d11d8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 133,
+      "family": "PPI",
+      "expectedUtc": "2024-09-12T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_09122024.htm",
+      "actualUtc": "2024-09-12T12:30:00Z",
+      "sourceSha256": "4b3d36509e98804a1594e065bd9bb62e8426ac213a8337523b4ee65ed08ddb02",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 134,
+      "family": "FOMC",
+      "expectedUtc": "2024-09-18T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20240918a.htm",
+      "actualUtc": "2024-09-18T18:00:00Z",
+      "sourceSha256": "afaeadff073f409fe6b9150d20045db61ac7ee3f1a14b9d2d74777d8f47b269e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 135,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2024-10-04T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_10042024.htm",
+      "actualUtc": "2024-10-04T12:30:00Z",
+      "sourceSha256": "d237e3debe63bdcf44957f29a7b3557ed8147cd4ddba120f729fadaa4da679b0",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 136,
+      "family": "CPI",
+      "expectedUtc": "2024-10-10T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_10102024.htm",
+      "actualUtc": "2024-10-10T12:30:00Z",
+      "sourceSha256": "57c897155d876f82f1f9e4cc3272a17f725a51ab52f85a09ef3e066a855d11d8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 137,
+      "family": "PPI",
+      "expectedUtc": "2024-10-11T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_10112024.htm",
+      "actualUtc": "2024-10-11T12:30:00Z",
+      "sourceSha256": "4b3d36509e98804a1594e065bd9bb62e8426ac213a8337523b4ee65ed08ddb02",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 138,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2024-11-01T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_11012024.htm",
+      "actualUtc": "2024-11-01T12:30:00Z",
+      "sourceSha256": "d237e3debe63bdcf44957f29a7b3557ed8147cd4ddba120f729fadaa4da679b0",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 139,
+      "family": "FOMC",
+      "expectedUtc": "2024-11-07T19:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20241107a.htm",
+      "actualUtc": "2024-11-07T19:00:00Z",
+      "sourceSha256": "afaeadff073f409fe6b9150d20045db61ac7ee3f1a14b9d2d74777d8f47b269e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 140,
+      "family": "CPI",
+      "expectedUtc": "2024-11-13T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_11132024.htm",
+      "actualUtc": "2024-11-13T13:30:00Z",
+      "sourceSha256": "57c897155d876f82f1f9e4cc3272a17f725a51ab52f85a09ef3e066a855d11d8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 141,
+      "family": "PPI",
+      "expectedUtc": "2024-11-14T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_11142024.htm",
+      "actualUtc": "2024-11-14T13:30:00Z",
+      "sourceSha256": "4b3d36509e98804a1594e065bd9bb62e8426ac213a8337523b4ee65ed08ddb02",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 142,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2024-12-06T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_12062024.htm",
+      "actualUtc": "2024-12-06T13:30:00Z",
+      "sourceSha256": "d237e3debe63bdcf44957f29a7b3557ed8147cd4ddba120f729fadaa4da679b0",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 143,
+      "family": "CPI",
+      "expectedUtc": "2024-12-11T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_12112024.htm",
+      "actualUtc": "2024-12-11T13:30:00Z",
+      "sourceSha256": "57c897155d876f82f1f9e4cc3272a17f725a51ab52f85a09ef3e066a855d11d8",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 144,
+      "family": "PPI",
+      "expectedUtc": "2024-12-12T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_12122024.htm",
+      "actualUtc": "2024-12-12T13:30:00Z",
+      "sourceSha256": "4b3d36509e98804a1594e065bd9bb62e8426ac213a8337523b4ee65ed08ddb02",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 145,
+      "family": "FOMC",
+      "expectedUtc": "2024-12-18T19:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20241218a.htm",
+      "actualUtc": "2024-12-18T19:00:00Z",
+      "sourceSha256": "afaeadff073f409fe6b9150d20045db61ac7ee3f1a14b9d2d74777d8f47b269e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 146,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2025-01-10T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_01102025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 147,
+      "family": "PPI",
+      "expectedUtc": "2025-01-14T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_01142025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 148,
+      "family": "CPI",
+      "expectedUtc": "2025-01-15T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_01152025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 149,
+      "family": "FOMC",
+      "expectedUtc": "2025-01-29T19:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20250129a.htm",
+      "actualUtc": "2025-01-29T19:00:00Z",
+      "sourceSha256": "9f4f6f91f88b736624099d13df2e15bc28bd427a69ba66193d6983f38ceed149",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 150,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2025-02-07T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_02072025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 151,
+      "family": "CPI",
+      "expectedUtc": "2025-02-12T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_02122025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 152,
+      "family": "PPI",
+      "expectedUtc": "2025-02-13T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_02132025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 153,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2025-03-07T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_03072025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 154,
+      "family": "CPI",
+      "expectedUtc": "2025-03-12T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_03122025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 155,
+      "family": "PPI",
+      "expectedUtc": "2025-03-13T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_03132025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 156,
+      "family": "FOMC",
+      "expectedUtc": "2025-03-19T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20250319a.htm",
+      "actualUtc": "2025-03-19T18:00:00Z",
+      "sourceSha256": "9f4f6f91f88b736624099d13df2e15bc28bd427a69ba66193d6983f38ceed149",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 157,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2025-04-04T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_04042025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 158,
+      "family": "CPI",
+      "expectedUtc": "2025-04-10T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_04102025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 159,
+      "family": "PPI",
+      "expectedUtc": "2025-04-11T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_04112025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 160,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2025-05-02T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_05022025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 161,
+      "family": "FOMC",
+      "expectedUtc": "2025-05-07T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20250507a.htm",
+      "actualUtc": "2025-05-07T18:00:00Z",
+      "sourceSha256": "9f4f6f91f88b736624099d13df2e15bc28bd427a69ba66193d6983f38ceed149",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 162,
+      "family": "CPI",
+      "expectedUtc": "2025-05-13T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_05132025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 163,
+      "family": "PPI",
+      "expectedUtc": "2025-05-15T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_05152025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 164,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2025-06-06T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_06062025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 165,
+      "family": "CPI",
+      "expectedUtc": "2025-06-11T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_06112025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 166,
+      "family": "PPI",
+      "expectedUtc": "2025-06-12T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_06122025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 167,
+      "family": "FOMC",
+      "expectedUtc": "2025-06-18T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20250618a.htm",
+      "actualUtc": "2025-06-18T18:00:00Z",
+      "sourceSha256": "9f4f6f91f88b736624099d13df2e15bc28bd427a69ba66193d6983f38ceed149",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 168,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2025-07-03T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_07032025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 169,
+      "family": "CPI",
+      "expectedUtc": "2025-07-15T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_07152025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 170,
+      "family": "PPI",
+      "expectedUtc": "2025-07-16T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_07162025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 171,
+      "family": "FOMC",
+      "expectedUtc": "2025-07-30T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20250730a.htm",
+      "actualUtc": "2025-07-30T18:00:00Z",
+      "sourceSha256": "9f4f6f91f88b736624099d13df2e15bc28bd427a69ba66193d6983f38ceed149",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 172,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2025-08-01T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_08012025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 173,
+      "family": "CPI",
+      "expectedUtc": "2025-08-12T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_08122025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 174,
+      "family": "PPI",
+      "expectedUtc": "2025-08-14T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_08142025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 175,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2025-09-05T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_09052025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 176,
+      "family": "PPI",
+      "expectedUtc": "2025-09-10T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_09102025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 177,
+      "family": "CPI",
+      "expectedUtc": "2025-09-11T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_09112025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 178,
+      "family": "FOMC",
+      "expectedUtc": "2025-09-17T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20250917a.htm",
+      "actualUtc": "2025-09-17T18:00:00Z",
+      "sourceSha256": "9f4f6f91f88b736624099d13df2e15bc28bd427a69ba66193d6983f38ceed149",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 179,
+      "family": "CPI",
+      "expectedUtc": "2025-10-24T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_10242025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 180,
+      "family": "FOMC",
+      "expectedUtc": "2025-10-29T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20251029a.htm",
+      "actualUtc": "2025-10-29T18:00:00Z",
+      "sourceSha256": "9f4f6f91f88b736624099d13df2e15bc28bd427a69ba66193d6983f38ceed149",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 181,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2025-11-20T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_11202025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 182,
+      "family": "PPI",
+      "expectedUtc": "2025-11-25T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_11252025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 183,
+      "family": "FOMC",
+      "expectedUtc": "2025-12-10T19:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20251210a.htm",
+      "actualUtc": "2025-12-10T19:00:00Z",
+      "sourceSha256": "9f4f6f91f88b736624099d13df2e15bc28bd427a69ba66193d6983f38ceed149",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 184,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2025-12-16T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_12162025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 185,
+      "family": "CPI",
+      "expectedUtc": "2025-12-18T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_12182025.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 186,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2026-01-09T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_01092026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 187,
+      "family": "CPI",
+      "expectedUtc": "2026-01-13T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_01132026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 188,
+      "family": "PPI",
+      "expectedUtc": "2026-01-14T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_01142026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 189,
+      "family": "FOMC",
+      "expectedUtc": "2026-01-28T19:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260128a.htm",
+      "actualUtc": "2026-01-28T19:00:00Z",
+      "sourceSha256": "10f008046577be48569d5d267619625d15343d02040bd09bd0230ea4f01c844e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 190,
+      "family": "PPI",
+      "expectedUtc": "2026-01-30T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_01302026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 191,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2026-02-11T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_02112026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 192,
+      "family": "CPI",
+      "expectedUtc": "2026-02-13T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_02132026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 193,
+      "family": "PPI",
+      "expectedUtc": "2026-02-27T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_02272026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 194,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2026-03-06T13:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_03062026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 195,
+      "family": "CPI",
+      "expectedUtc": "2026-03-11T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_03112026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 196,
+      "family": "PPI",
+      "expectedUtc": "2026-03-18T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_03182026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 197,
+      "family": "FOMC",
+      "expectedUtc": "2026-03-18T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260318a.htm",
+      "actualUtc": "2026-03-18T18:00:00Z",
+      "sourceSha256": "10f008046577be48569d5d267619625d15343d02040bd09bd0230ea4f01c844e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 198,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2026-04-03T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_04032026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 199,
+      "family": "CPI",
+      "expectedUtc": "2026-04-10T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_04102026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 200,
+      "family": "PPI",
+      "expectedUtc": "2026-04-14T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_04142026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 201,
+      "family": "FOMC",
+      "expectedUtc": "2026-04-29T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260429a.htm",
+      "actualUtc": "2026-04-29T18:00:00Z",
+      "sourceSha256": "10f008046577be48569d5d267619625d15343d02040bd09bd0230ea4f01c844e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 202,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2026-05-08T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_05082026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 203,
+      "family": "CPI",
+      "expectedUtc": "2026-05-12T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_05122026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 204,
+      "family": "PPI",
+      "expectedUtc": "2026-05-13T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_05132026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 205,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2026-06-05T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_06052026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 206,
+      "family": "CPI",
+      "expectedUtc": "2026-06-10T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_06102026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 207,
+      "family": "PPI",
+      "expectedUtc": "2026-06-11T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_06112026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 208,
+      "family": "FOMC",
+      "expectedUtc": "2026-06-17T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260617a.htm",
+      "actualUtc": "2026-06-17T18:00:00Z",
+      "sourceSha256": "10f008046577be48569d5d267619625d15343d02040bd09bd0230ea4f01c844e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 209,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2026-07-02T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_07022026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 210,
+      "family": "CPI",
+      "expectedUtc": "2026-07-14T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_07142026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 211,
+      "family": "PPI",
+      "expectedUtc": "2026-07-15T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_07152026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 212,
+      "family": "FOMC",
+      "expectedUtc": "2026-07-29T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260729a.htm",
+      "actualUtc": "2026-07-29T18:00:00Z",
+      "sourceSha256": "10f008046577be48569d5d267619625d15343d02040bd09bd0230ea4f01c844e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 213,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2026-08-07T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_08072026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 214,
+      "family": "CPI",
+      "expectedUtc": "2026-08-12T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_08122026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 215,
+      "family": "PPI",
+      "expectedUtc": "2026-08-13T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_08132026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 216,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2026-09-04T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_09042026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 217,
+      "family": "PPI",
+      "expectedUtc": "2026-09-10T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_09102026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 218,
+      "family": "CPI",
+      "expectedUtc": "2026-09-11T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_09112026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 219,
+      "family": "FOMC",
+      "expectedUtc": "2026-09-16T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260916a.htm",
+      "actualUtc": "2026-09-16T18:00:00Z",
+      "sourceSha256": "10f008046577be48569d5d267619625d15343d02040bd09bd0230ea4f01c844e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 220,
+      "family": "EMPLOYMENT_SITUATION",
+      "expectedUtc": "2026-10-02T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/empsit_10022026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 221,
+      "family": "CPI",
+      "expectedUtc": "2026-10-14T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/cpi_10142026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 222,
+      "family": "PPI",
+      "expectedUtc": "2026-10-15T12:30:00Z",
+      "archiveUrl": "https://www.bls.gov/news.release/archives/ppi_10152026.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "PENDING_SOURCE"
+    },
+    {
+      "originalIndex": 223,
+      "family": "FOMC",
+      "expectedUtc": "2026-10-28T18:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261028a.htm",
+      "actualUtc": "2026-10-28T18:00:00Z",
+      "sourceSha256": "10f008046577be48569d5d267619625d15343d02040bd09bd0230ea4f01c844e",
+      "status": "MATCH"
+    },
+    {
+      "originalIndex": 224,
+      "family": "FOMC",
+      "expectedUtc": "2026-12-09T19:00:00Z",
+      "archiveUrl": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261209a.htm",
+      "actualUtc": null,
+      "sourceSha256": null,
+      "status": "OUTSIDE_WINDOW"
+    }
+  ],
+  "limitation": "PARTIAL audit. 2023, 2025 and 2026 BLS annual schedules were not retrievable from this sandbox. The corrected EV runner must not run until every in-window record is MATCH."
+}
