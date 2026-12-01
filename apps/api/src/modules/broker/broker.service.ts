@@ -11,6 +11,7 @@ import { IsNull, Repository } from 'typeorm';
 import { BrokerConnection } from './entities/broker-connection.entity';
 import { BrokerAccount } from './entities/broker-account.entity';
 import { BrokerAdapterRegistry } from './adapters/broker-adapter.registry';
+import { CTraderAdapter } from './adapters/ctrader/ctrader.adapter';
 import { CredentialEncryptionService } from './services/credential-encryption.service';
 import { BrokerOAuthTokenLifecycleService } from './services/broker-oauth-token-lifecycle.service';
 import { BrokerLinkOutboxService } from './services/broker-link-outbox.service';
@@ -1919,11 +1920,37 @@ export class BrokerService {
     );
   }
 
+  /** Native read-only exposure proof for the exact Pepperstone LIVE account. */
+  async readLivePolicyNativeExposure(connectionId: string, userId: string) {
+    const result = await this.readConnectionData(
+      connectionId,
+      userId,
+      async (adapter) => {
+        if (!(adapter instanceof CTraderAdapter)) {
+          throw new ForbiddenException('Native cTrader exposure evidence unavailable');
+        }
+        return adapter.readNativeExposureCounts();
+      },
+      true,
+    );
+    return { connection: result.connection, ...result.data };
+  }
+
   private async readConnectionPositions<T extends BrokerPositionDisplay>(
     connectionId: string,
     userId: string,
     read: (adapter: IBrokerAdapter) => Promise<T[]>,
   ): Promise<{ connection: BrokerConnection; positions: T[] }> {
+    const result = await this.readConnectionData(connectionId, userId, read);
+    return { connection: result.connection, positions: result.data };
+  }
+
+  private async readConnectionData<T>(
+    connectionId: string,
+    userId: string,
+    read: (adapter: IBrokerAdapter) => Promise<T>,
+    strictLivePolicyProof = false,
+  ): Promise<{ connection: BrokerConnection; data: T }> {
     const connection = await this.findConnectionById(connectionId, userId);
     if (connection.status !== BrokerConnectionStatus.CONNECTED) {
       throw new ForbiddenException(
@@ -1931,6 +1958,19 @@ export class BrokerService {
       );
     }
 
+    if (
+      strictLivePolicyProof &&
+      (connection.brokerId !== 'pepperstone-ctrader' ||
+        connection.providerBrokerIdentity !== 'pepperstone' ||
+        connection.accountType !== BrokerMode.LIVE ||
+        connection.accountCurrency !== 'USD' ||
+        !connection.accountId ||
+        !connection.logicalAccountKey)
+    ) {
+      throw new ForbiddenException(
+        'Native exposure proof requires an exact Pepperstone LIVE USD account',
+      );
+    }
     const adapter = this.adapterRegistry.getAdapterForConnection(
       connection.id,
       connection.brokerId,
@@ -1955,9 +1995,18 @@ export class BrokerService {
     adapter.setMode(connection.accountType);
 
     try {
-      await adapter.connect(credentials);
-      const positions = await read(adapter);
-      return { connection, positions };
+      const connected = await adapter.connect(credentials);
+      if (
+        strictLivePolicyProof &&
+        (!connected?.success ||
+          connected.accountId !== connection.accountId ||
+          connected.accountType !== BrokerMode.LIVE ||
+          connected.currency !== 'USD')
+      ) {
+        throw new ForbiddenException('Native exposure proof account identity mismatch');
+      }
+      const data = await read(adapter);
+      return { connection, data };
     } catch (err) {
       this.logger.warn(
         `getOpenPositions failed connection=${connectionId}: ${(err as Error).message}`,

@@ -67,6 +67,10 @@ export class CapitalBudget {
   })
   maxStrategyConcentration: string | null;
 
+  /** Account-bound draft only; never used to authorize new exposure. */
+  @Column({ name: 'live_risk_policy_proposal', type: 'jsonb', nullable: true })
+  liveRiskPolicyProposal?: Record<string, unknown> | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

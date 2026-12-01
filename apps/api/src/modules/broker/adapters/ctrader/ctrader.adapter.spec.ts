@@ -1467,6 +1467,30 @@ describe('CTraderAdapter', () => {
     });
   });
 
+  describe('native exposure counts for policy review', () => {
+    it('counts every native pending row, even unrecognized or unnormalizable rows', async () => {
+      scriptReconcile([], [{ orderId: 999, orderType: 999, orderStatus: 999 }]);
+      await connectDemo();
+      expect(await adapter.readNativeExposureCounts()).toEqual({
+        positionCount: 0,
+        pendingOrderCount: 1,
+      });
+    });
+    it('requires a native empty response before reporting no exposure', async () => {
+      scriptReconcile([], []);
+      await connectDemo();
+      expect(await adapter.readNativeExposureCounts()).toEqual({
+        positionCount: 0,
+        pendingOrderCount: 0,
+      });
+    });
+    it('rejects a disconnected adapter', async () => {
+      await expect(adapter.readNativeExposureCounts()).rejects.toMatchObject({
+        code: BrokerErrorCode.NOT_CONNECTED,
+      });
+    });
+  });
+
   describe('getOrderById (2181 — including completed orders)', () => {
     it('maps a ProtoOAOrderDetailsRes into BrokerOrderState', async () => {
       server.on(CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_REQ, (payload, envelope) =>

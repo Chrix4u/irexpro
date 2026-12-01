@@ -1,0 +1,92 @@
+import {
+  Equals,
+  IsBoolean,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Max,
+  Min,
+} from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
+
+export class AccountLiveRiskPolicyProposalDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  brokerConnectionId: string;
+
+  @ApiProperty({ description: 'Proposed per-trade risk limit as a decimal percentage string' })
+  @IsString()
+  maxTradeRiskPercent: string;
+
+  @ApiProperty({
+    description: 'Separately chosen proposed daily loss limit as a decimal percentage string',
+  })
+  @IsString()
+  maxDailyLossPercent: string;
+
+  @ApiProperty({ minimum: 1, maximum: 500 })
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  maxEffectiveLeverage: number;
+
+  @ApiProperty({ description: 'Preferred lot target, not an executable minimum' })
+  @IsString()
+  preferredLots: string;
+
+  @ApiProperty({
+    required: false,
+    description: 'Explicit aligned-currency exposure reduction threshold, percent',
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0.01)
+  @Max(20)
+  currencyExposureReducePercent?: number;
+
+  @ApiProperty({
+    required: false,
+    description: 'Explicit aligned-currency exposure blocking threshold, percent',
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0.01)
+  @Max(20)
+  currencyExposureBlockPercent?: number;
+
+  @ApiProperty({
+    required: false,
+    description: 'Explicit acknowledgement of the exact proposed automated-trading limits',
+  })
+  @IsOptional()
+  @IsBoolean()
+  acknowledgeRisk?: boolean;
+}
+
+/** Admin review is separately authorized and bound to the unchanged owner proposal. */
+export class ApproveAccountLiveRiskPolicyDto {
+  @IsUUID()
+  userId: string;
+  @IsUUID()
+  brokerConnectionId: string;
+  @IsInt()
+  @Min(1)
+  expectedProfileRevision: number;
+  @IsString()
+  @Matches(/^[a-f0-9]{64}$/)
+  reviewFingerprint: string;
+}
+
+/** Explicit return to the ordinary profile after a reviewed account policy. */
+export class RevokeAccountLiveRiskPolicyDto {
+  @IsUUID()
+  brokerConnectionId: string;
+  @IsInt()
+  @Min(1)
+  expectedProfileRevision: number;
+  @Equals(true)
+  acknowledgeReturnToBaseline: true;
+}

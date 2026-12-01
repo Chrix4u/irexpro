@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { TradingService } from './trading.service';
 import { BrokerService } from '../broker/broker.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
@@ -1888,6 +1888,108 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
       executionService.findSessionById.mockResolvedValue(mockSession({ userId: 'other-user' }));
       const session = await service.getSessionById('user-1', 'session-1');
       expect(session).toBeNull();
+    });
+  });
+  // ─── Account LIVE risk policy: stale approval is a typed conflict ─────────
+  describe('startTradingSession — stale approved LIVE policy (typed conflict, never 500)', () => {
+    const staleRecord = {
+      brokerConnectionId: 'conn-1',
+      logicalAccountKey: 'pepperstone:live:usd:acct-1',
+      profileRevision: 4, // profile has since moved to revision 7
+      policy: {
+        version: 1,
+        maxTradeRiskPercent: '1',
+        maxDailyLossPercent: '4',
+        maxEffectiveLeverage: 30,
+        preferredLots: '0.10',
+      },
+      currencyExposureReducePercent: 2,
+      currencyExposureBlockPercent: 6,
+    };
+    const liveConnection = () =>
+      buildHealthyConnection({
+        accountType: BrokerMode.LIVE,
+        brokerId: 'pepperstone-ctrader',
+        providerBrokerIdentity: 'pepperstone',
+        accountCurrency: 'USD',
+        logicalAccountKey: 'pepperstone:live:usd:acct-1',
+        accountLeverage: 30,
+        liveTradingEnabled: true,
+      });
+
+    beforeEach(() => {
+      brokerService.findConnectionById.mockReset().mockResolvedValue(liveConnection());
+      brokerAccountSnapshotService.readLatestAcceptedSnapshot.mockResolvedValue(null);
+      brokerAccountSnapshotService.resolveFreshSnapshotForNewExposure.mockResolvedValue(
+        buildAcceptedSnapshot({ currency: 'USD', balance: '1000.00', equity: '1010.00' }),
+      );
+      allocationService.getUserCapitalAllocationState.mockResolvedValue({
+        brokerConnectionId: 'conn-1',
+        logicalAccountKey: 'pepperstone:live:usd:acct-1',
+        accountCurrency: 'USD',
+        hasAllocation: true,
+        allocatedCapital: '1000',
+      });
+      riskService.getOrCreateProfile.mockResolvedValue({
+        id: 'profile-1',
+        userId: 'user-1',
+        revision: 7,
+        allowedTradingModes: AllowedTradingMode.SEMI_AUTO,
+        riskAcknowledgementAccepted: true,
+        approvedLiveRiskPolicy: staleRecord,
+      });
+      riskService.createRiskProfileSnapshot.mockImplementation((profile) => ({
+        maxDailyTrades: profile.maxDailyTrades ?? 10,
+        maxOpenTrades: profile.maxOpenTrades ?? 3,
+        snapshotVersion: 1,
+        snapshotCreatedAt: new Date().toISOString(),
+      }));
+      riskService.getViolations.mockResolvedValue([]);
+    });
+
+    it('rejects a session start with a typed ConflictException when the approval is stale', async () => {
+      await expect(
+        service.startTradingSession('user-1', 'conn-1', ExecutionMode.SEMI_AUTO),
+      ).rejects.toThrow(ConflictException);
+      expect(executionService.startSession).not.toHaveBeenCalled();
+    });
+
+    it('keeps the remediation actionable in the conflict message', async () => {
+      await expect(
+        service.startTradingSession('user-1', 'conn-1', ExecutionMode.SEMI_AUTO),
+      ).rejects.toThrow(/revoke or re-approve the account policy/i);
+    });
+
+    it('starts no session row on a stale approval (fail-closed)', async () => {
+      await expect(
+        service.startTradingSession('user-1', 'conn-1', ExecutionMode.SEMI_AUTO),
+      ).rejects.toThrow();
+      expect(executionService.startSession).not.toHaveBeenCalled();
+    });
+
+    it('binds the approved revision into the snapshot when the approval is fresh', async () => {
+      riskService.getOrCreateProfile.mockResolvedValue({
+        id: 'profile-1',
+        userId: 'user-1',
+        revision: 4,
+        allowedTradingModes: AllowedTradingMode.SEMI_AUTO,
+        riskAcknowledgementAccepted: true,
+        approvedLiveRiskPolicy: { ...staleRecord, profileRevision: 4 },
+      });
+      await service.startTradingSession('user-1', 'conn-1', ExecutionMode.SEMI_AUTO);
+      expect(executionService.startSession).toHaveBeenCalledWith(
+        'user-1',
+        'conn-1',
+        '1000.00',
+        expect.objectContaining({
+          approvedLivePolicyRevision: 4,
+          maxTradeRiskPercent: '1',
+          maxDailyLossPercent: '4',
+          maxLeverageAllowed: 30,
+        }),
+        ExecutionMode.SEMI_AUTO,
+        expect.objectContaining({ accountCurrency: 'USD' }),
+      );
     });
   });
 });

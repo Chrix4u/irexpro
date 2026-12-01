@@ -349,3 +349,31 @@ Continue the next unblocked item in the active session. All parent workstreams r
 - Integrate exact CI-green source blobs from #894, #895 and #896 (includes #893). Disjoint file paths. Require fresh combined CI, independent review and quiescent release; do not separately merge overlapping candidates afterward.
 - Read-only audit matched two rejected LIVE decisions to their original model candidates and stored intent protection prices; both model stop distances were exactly the configured minimum, but executable quote validation rejected shorter distances. Historical risk records do not preserve the executable quote; new evidence is prospective only. Do not re-anchor or widen LIVE protective levels or force execution on the basis of this audit.
 - Continue account-scoped research on feature parity and model admission using contemporaneous evidence, not raw cross-session comparisons. Runtime release guard currently blocks restart on active sessions and open/pending trades; do not bypass. V2 remains a read-only observation engine with incomplete native M5 context; no broker-connected V2 execution comparison certified.
+
+### Lot policy checkpoint — 2026-12-01 (PR #914)
+
+- [x] Reconstruct independent volume constraints from persisted allocation evidence, add offline preview regression coverage.
+- [x] Implement authenticated historical sizing diagnostics in API and both dashboard layouts; isolated tests passed (9 offline, 50 API, 3 UI); exact ownership query verified read-only.
+- [x] Repair candidate formatting and the two deployable dependency advisories reported by CI; local VPS-scoped audit and frozen lockfile validation passed.
+- [x] Verify provider-native expected-margin reads on the exact authorized DEMO account without submitting orders.
+- [ ] Design and independently validate account-specific risk authority, version binding and consistent model/risk/portfolio/margin policy. Separate desired volume from maximum permitted risk; preserve existing daily-loss and drawdown controls unless explicitly revised and validated.
+- [ ] Complete exact-head required CI, code review, full release gates and guarded deployment; no LIVE limit change or promotion from this checkpoint.
+
+### Account-local policy proposal follow-up — PR #914
+
+- [x] Add scoped, validated non-executable policy proposal persistence, API and dashboard editor; distinguish active versus proposed limits.
+- [x] Expose recorded pre/post scheduler volume in historical sizing explanations; share existing daily-loss and exposure constants without changing their values.
+- [x] Targeted tests: 65 API, 5 web, 9 offline preview; additional 11-test policy rerun passed.
+- [ ] Full migration and exact-head CI verification, independent review, and guarded release.
+- [ ] Implement and validate unified executable policy authority across scheduler, sizing, allocation, grant and dispatch boundaries; no active LIVE limit change in this proposal slice.
+
+### Executable account risk policy candidate — PR #914
+
+- [x] Implement revision-bound policy resolver and integrate scheduler, position sizing, allocation and final risk validation; preserve legacy limits absent approval.
+- [x] Implement scoped proposal acknowledgement/review fingerprint, disabled-by-default privileged approval, new-session revision binding, and owner revocation API. Preserve existing provider/order/risk authority and independent safeguards.
+- [x] Run overlapping targeted suites (75, 345, 18, 5 and 127 tests passed at intermediate checkpoints); synthetic fixtures are not broker certification.
+- [ ] Independently review approval/revocation races and broker-native manual pending-order proof; verify final exact-head migration, full CI, web UAT and DEMO replay. Do not enable approval or alter existing LIVE positions before verified release and explicit owner-selected daily and currency-exposure limits.
+
+- [x] Fix PAPER ledger lot display regression found in the nine-viewport web CI; preserve exact lot string and guard unbound diagnostic links. Seven targeted component tests passed. Rerun full required CI without weakening the failing browser assertion.
+
+- [x] Add strict native cTrader position and pending-order counts to the policy review; refuse unverifiable account identity, unrecognized working orders and nonempty native reconciliation. Three targeted suites passed (237 tests). External manual broker activity after the observation and independent concurrency verification remain release-review considerations.

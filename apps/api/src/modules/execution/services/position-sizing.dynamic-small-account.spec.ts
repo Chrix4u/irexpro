@@ -39,11 +39,18 @@ function fixture(options: {
   leverage?: number;
   brokerId?: string;
   stopLoss?: string;
+  approvedPolicy?: boolean;
 }) {
   const instrument = options.instrument ?? standardMicro;
   const marginPerLot = ExactDecimal.parse(options.marginPerLot ?? '3600');
   const broker = {
     findConnectionById: jest.fn().mockResolvedValue({
+      id: CONNECTION,
+      userId: USER,
+      logicalAccountKey: 'test-account',
+      providerBrokerIdentity: options.brokerId === 'pepperstone-ctrader' ? 'pepperstone' : null,
+      accountCurrency: 'USD',
+      accountLeverage: 500,
       accountType: options.accountType ?? 'DEMO',
       brokerId: options.brokerId ?? 'other-broker',
     }),
@@ -70,6 +77,26 @@ function fixture(options: {
   const profile = {
     findOne: jest.fn().mockResolvedValue({
       userId: USER,
+      revision: 7,
+      riskAcknowledgementAccepted: true,
+      ...(options.approvedPolicy
+        ? {
+            approvedLiveRiskPolicy: {
+              brokerConnectionId: CONNECTION,
+              logicalAccountKey: 'test-account',
+              profileRevision: 7,
+              policy: {
+                version: 1,
+                maxTradeRiskPercent: '10',
+                maxDailyLossPercent: '10',
+                maxEffectiveLeverage: 500,
+                preferredLots: '0.1',
+              },
+              currencyExposureReducePercent: 8,
+              currencyExposureBlockPercent: 12,
+            },
+          }
+        : {}),
       maxTradeRiskPercent: options.riskPercent ?? '2.00',
       maxDrawdownPercent: '10.00',
       maxPositionSizeLot: '1.0000',
@@ -181,6 +208,32 @@ describe('broker-aware account dynamic lot size (DEMO only)', () => {
     await expect(size()).rejects.toMatchObject({
       code: 'BROKER_MINIMUM_MARGIN_UNAFFORDABLE',
     });
+  });
+
+  it('sizes 0.10+ only with a separately approved exact-account policy and sufficient synthetic equity', async () => {
+    const options = {
+      equity: '100.00',
+      accountType: 'LIVE' as const,
+      brokerId: 'pepperstone-ctrader',
+      instrument: standardCent,
+      marginPerLot: '218',
+      stopLoss: '1.08450',
+      leverage: 30,
+    };
+    const legacy = await fixture(options).size('100.00', '0.20');
+    const approved = await fixture({ ...options, approvedPolicy: true }).size('100.00', '0.20');
+    expect(legacy.lots).toBe('0.02');
+    expect(approved.lots).toBe('0.14');
+    expect(approved.inputs.liveMicroPilotEnvelope).toMatchObject({
+      approvedPolicyRevision: 7,
+      maximumRiskUsd: '10',
+      projectedCostInclusiveRiskUsd: '9.72',
+    });
+    const small = await fixture({ ...options, equity: '50', approvedPolicy: true }).size(
+      '50',
+      '0.20',
+    );
+    expect(small.lots).toBe('0.07');
   });
 
   it('LIVE $50 steps down to 0.01 rather than rejecting a cost-expensive 0.02 candidate', async () => {

@@ -1,0 +1,189 @@
+import { RiskService } from './risk.service';
+import { RiskProfile } from './entities/risk-profile.entity';
+import { BrokerConnection } from '../broker/entities/broker-connection.entity';
+import { CapitalBudget } from '../execution/entities/capital-budget.entity';
+import { BrokerMode, BrokerConnectionStatus } from '../broker/interfaces/broker-adapter.interface';
+import {
+  liveRiskProposalFingerprint,
+  readReviewableLiveRiskProposal,
+  resolveApprovedLiveExecutionPolicy,
+} from './account-live-risk-policy';
+
+describe('release-gated account policy approval', () => {
+  const owner = '11111111-1111-4111-8111-111111111111';
+  const connectionId = '22222222-2222-4222-8222-222222222222';
+  const admin = '33333333-3333-4333-8333-333333333333';
+  const key = 'ctrader|pepperstone|synthetic';
+  const proposal = readReviewableLiveRiskProposal({
+    version: 1,
+    maxTradeRiskPercent: '10',
+    maxDailyLossPercent: '10',
+    maxEffectiveLeverage: 500,
+    preferredLots: '0.1',
+    currencyExposureReducePercent: 8,
+    currencyExposureBlockPercent: 12,
+    acknowledgeRisk: true,
+  })!;
+  const fingerprint = liveRiskProposalFingerprint(
+    { userId: owner, connectionId, logicalAccountKey: key, profileRevision: 7 },
+    proposal,
+  );
+  const dto = {
+    userId: owner,
+    brokerConnectionId: connectionId,
+    expectedProfileRevision: 7,
+    reviewFingerprint: fingerprint,
+  };
+  const originalEnabled = process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_ENABLED;
+  const originalFingerprint = process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_FINGERPRINT;
+  afterEach(() => {
+    if (originalEnabled === undefined) delete process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_ENABLED;
+    else process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_ENABLED = originalEnabled;
+    if (originalFingerprint === undefined)
+      delete process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_FINGERPRINT;
+    else process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_FINGERPRINT = originalFingerprint;
+  });
+  function fixture() {
+    const profile = {
+      id: 'profile',
+      userId: owner,
+      revision: 7,
+      riskAcknowledgementAccepted: true,
+      approvedLiveRiskPolicy: null as Record<string, unknown> | null,
+    };
+    const connection = {
+      id: connectionId,
+      userId: owner,
+      logicalAccountKey: key,
+      accountType: BrokerMode.LIVE,
+      brokerId: 'pepperstone-ctrader',
+      providerBrokerIdentity: 'pepperstone',
+      accountCurrency: 'USD',
+      accountLeverage: 500,
+      credentialGeneration: 1,
+      status: BrokerConnectionStatus.CONNECTED,
+      liveTradingEnabled: true,
+    };
+    const save = jest.fn(async (changes: Partial<typeof profile>) => {
+      Object.assign(profile, changes);
+      return profile;
+    });
+    const budget = { accountCurrency: 'USD', liveRiskPolicyProposal: proposal };
+    const query = jest.fn().mockResolvedValue([]);
+    const em = {
+      query,
+      getRepository: jest.fn((type) => {
+        if (type === RiskProfile) return { findOne: jest.fn().mockResolvedValue(profile), save };
+        if (type === BrokerConnection) return { findOne: jest.fn().mockResolvedValue(connection) };
+        if (type === CapitalBudget) return { findOne: jest.fn().mockResolvedValue(budget) };
+        throw new Error('unexpected repository');
+      }),
+    };
+    const transaction = jest.fn(async (cb) => cb(em));
+    const broker = {
+      findConnectionById: jest.fn().mockResolvedValue(connection),
+      isConnectionExecutable: jest.fn().mockReturnValue(true),
+      readLivePolicyNativeExposure: jest
+        .fn()
+        .mockResolvedValue({ connection, positionCount: 0, pendingOrderCount: 0 }),
+    };
+    const audit = jest.fn().mockResolvedValue(undefined);
+    const bump = jest.fn(async () => {
+      profile.revision++;
+    });
+    const service = Object.create(RiskService.prototype) as RiskService;
+    Object.assign(service, {
+      brokerService: broker,
+      brokerAccountSnapshotService: {
+        resolveFreshSnapshotForNewExposure: jest.fn().mockResolvedValue({
+          currency: 'USD',
+          equity: '100',
+          leverage: 500,
+          openPositionsCount: 0,
+        }),
+      },
+      profileRepo: { manager: { transaction } },
+      auditService: { log: audit },
+      bumpProfileRevisionAndAuthority: bump,
+    });
+    return { service, profile, connection, save, query, transaction, broker, audit, bump };
+  }
+  function enable() {
+    process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_ENABLED = 'enabled';
+    process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_FINGERPRINT = fingerprint;
+  }
+  it('is disabled by default and refuses a different release fingerprint before any broker call', async () => {
+    delete process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_ENABLED;
+    const f = fixture();
+    await expect(f.service.approveAccountLiveRiskPolicy(admin, dto)).rejects.toThrow();
+    expect(f.broker.findConnectionById).not.toHaveBeenCalled();
+    enable();
+    await expect(
+      f.service.approveAccountLiveRiskPolicy(admin, { ...dto, reviewFingerprint: '0'.repeat(64) }),
+    ).rejects.toThrow();
+    expect(f.transaction).not.toHaveBeenCalled();
+  });
+  it('refuses an open broker position and a nonquiescent local session', async () => {
+    enable();
+    const f = fixture();
+    f.broker.readLivePolicyNativeExposure.mockResolvedValueOnce({
+      connection: f.connection,
+      positionCount: 1,
+      pendingOrderCount: 0,
+    });
+    await expect(f.service.approveAccountLiveRiskPolicy(admin, dto)).rejects.toThrow();
+    expect(f.transaction).not.toHaveBeenCalled();
+    f.query.mockResolvedValueOnce([{ busy: true }]);
+    await expect(f.service.approveAccountLiveRiskPolicy(admin, dto)).rejects.toThrow();
+    expect(f.save).not.toHaveBeenCalled();
+    expect(f.bump).not.toHaveBeenCalled();
+  });
+  it('rejects a manual or unrecognized native pending order even with zero open positions', async () => {
+    enable();
+    const f = fixture();
+    f.broker.readLivePolicyNativeExposure.mockResolvedValueOnce({
+      connection: f.connection,
+      positionCount: 0,
+      pendingOrderCount: 1,
+    });
+    await expect(f.service.approveAccountLiveRiskPolicy(admin, dto)).rejects.toThrow();
+    expect(f.transaction).not.toHaveBeenCalled();
+    expect(f.save).not.toHaveBeenCalled();
+  });
+  it('stores the reviewed policy at the next authority revision without starting a session', async () => {
+    enable();
+    const f = fixture();
+    const result = await f.service.approveAccountLiveRiskPolicy(admin, dto);
+    expect(result).toMatchObject({
+      sessionStarted: false,
+      reviewFingerprint: fingerprint,
+      approvedPolicy: { profileRevision: 8, maxTradeRiskPercent: '10' },
+    });
+    expect(f.save).toHaveBeenCalledTimes(1);
+    expect(f.bump).toHaveBeenCalledTimes(1);
+    expect(f.audit).toHaveBeenCalledTimes(1);
+    expect(resolveApprovedLiveExecutionPolicy(f.profile, f.connection, 'USD')).toMatchObject({
+      profileRevision: 8,
+    });
+  });
+
+  it('revokes only the exact approval at the current revision and never starts a session', async () => {
+    enable();
+    const f = fixture();
+    await f.service.approveAccountLiveRiskPolicy(admin, dto);
+    const revoke = {
+      brokerConnectionId: connectionId,
+      expectedProfileRevision: 8,
+      acknowledgeReturnToBaseline: true as const,
+    };
+    await expect(
+      f.service.revokeAccountLiveRiskPolicy(owner, { ...revoke, expectedProfileRevision: 7 }),
+    ).rejects.toThrow();
+    f.query.mockResolvedValueOnce([{ busy: true }]);
+    await expect(f.service.revokeAccountLiveRiskPolicy(owner, revoke)).rejects.toThrow();
+    const result = await f.service.revokeAccountLiveRiskPolicy(owner, revoke);
+    expect(result).toEqual({ revoked: true, sessionStarted: false });
+    expect(f.profile.approvedLiveRiskPolicy).toBeNull();
+    expect(f.profile.revision).toBe(9);
+  });
+});
