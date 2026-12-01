@@ -16,9 +16,8 @@ for component in api web admin; do
   mkdir "$scratch/$component"
   tar --no-same-owner -xzf "$artifact/$component.tar.gz" -C "$scratch/$component"
 done
-# Resolve the tag once, then run the exact downloaded image ID and record its digest.
-# A versioned, digest-pinned release policy is still required for final certification.
-image=docker.io/library/almalinux:9
+# Pin the exact previously verified ABI base, then run its downloaded image ID.
+image='docker.io/library/almalinux@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047'
 docker pull "$image"
 image_id="$(docker image inspect --format '{{.Id}}' "$image")"
 image_digests="$(docker image inspect --format '{{json .RepoDigests}}' "$image")"
