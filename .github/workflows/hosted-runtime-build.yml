@@ -124,6 +124,13 @@ jobs:
       # Exact source observed on the current VPS. Repin following approved cutover.
       # Only exercise this for the designated PR and its eventual main build.
       PRIOR_LEGACY_SHA: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && github.head_ref == 'ops/exact-prior-runtime-rehearsal-20261201' && github.event.pull_request.head.repo.full_name == github.repository) && '975eb2e71b9ad45e866b4519d04765f5ff7d6167' || '' }}
+      # Source-advancing era (since #914): the legacy rollback rehearsal still
+      # requires a byte-identical AI-engine source and an unchanged (append-
+      # only) deployed migration prefix, but intentionally allows a reviewed
+      # dependency lockfile divergence for security overrides. Use 'strict'
+      # for pure-artifact candidates that must remain byte-identical to the
+      # deployed predecessor in lockfile and migration tree.
+      LEGACY_DRIFT_MODE: 'source-advancing'
     steps:
       - name: Checkout exact candidate
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -206,9 +213,12 @@ jobs:
           git -C "$prior" fetch --no-tags --depth=1 origin "$PRIOR_LEGACY_SHA"
           git -C "$prior" checkout --detach FETCH_HEAD
           test "$(git -C "$prior" rev-parse HEAD)" = "$PRIOR_LEGACY_SHA"
-          for p in pnpm-lock.yaml services/ai-engine apps/api/src/database/migrations; do
-            test "$(git -C "$prior" rev-parse "HEAD:$p")" = "$(git rev-parse "HEAD:$p")"
-          done
+          # Shared legacy rollback contract (single source of truth with
+          # rehearse-packaged-schema.sh): identical AI-engine source, every
+          # deployed migration unchanged in the candidate (append-only), and
+          # the lockfile rule governed by the reviewed LEGACY_DRIFT_MODE.
+          python3 scripts/deployment/verify-legacy-source-contract.py \
+            --legacy-root "$prior" --mode "$LEGACY_DRIFT_MODE"
           cd "$prior"
           corepack enable
           export NEXT_PUBLIC_API_BASE_URL=/api/v1 NEXT_TELEMETRY_DISABLED=1
@@ -238,8 +248,11 @@ jobs:
         if: env.PRIOR_LEGACY_SHA != ''
         run: |
           grep -Fx "legacy_source_sha=$PRIOR_LEGACY_SHA" "$RUNNER_TEMP/packaged-schema-evidence.txt"
+          grep -Fx "legacy_contract_mode=$LEGACY_DRIFT_MODE" "$RUNNER_TEMP/packaged-schema-evidence.txt"
           grep -Fx 'legacy_source_rebuilt_rollback=PASS' "$RUNNER_TEMP/packaged-schema-evidence.txt"
           grep -Fx 'legacy_source_schema_fixture=PASS' "$RUNNER_TEMP/packaged-schema-evidence.txt"
+          grep -Fx 'legacy_ai_engine_identical=PASS' "$RUNNER_TEMP/packaged-schema-evidence.txt"
+          grep -Fx 'legacy_migration_prefix_contract=PASS' "$RUNNER_TEMP/packaged-schema-evidence.txt"
           grep -Fx 'actual_production_backup_restored=false' "$RUNNER_TEMP/packaged-schema-evidence.txt"
       - name: Retain combined candidate manifest
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
