@@ -176,3 +176,95 @@ separate development/validation datasets before DEMO, let alone LIVE.
   guarded authentic replay suite (CI-skipped).
 - API suite: 7,388 passed; web suite: 341 passed incl. 9 panel specs;
   Playwright e2e for the panel; typechecks clean.
+
+## 9. Independent review corrections (2026-12-01, comment 7324788995)
+
+The independent technical review of head `2cef30f2` (HOLD) identified six
+areas. All are corrected on this branch; the corrections are summarized
+here and proven by tests.
+
+1. **Exact-head CI.** All 228 API lint errors are eliminated (224
+   prettier-formatting + 4 unused variables); the changed-file lint now
+   reports 0 errors (172 pre-existing `any` warnings remain in the legacy
+   6,000-line scheduler spec — warnings by repo lint policy, not failures).
+   The VPS Production Dependency Audit blockers (new advisories
+   ws GHSA-37g9-w4hg-h9qr HIGH, patched 6.2.7/7.5.14/8.23.0, and tar
+   GHSA-25mm-r35j-6hgm HIGH, patched 8.0.0) are resolved with explicit
+   pnpm overrides verified against the real audit locally. The Web
+   Playwright failure was a spec defect (a blanket API route starved the
+   auth fixtures of the selected broker); fixed with a URL-specific
+   interception and role-scoped locators — 9/9 viewports pass.
+2. **Runtime SQL defect (uuid = text, 42883).** Both Strategy Intelligence
+   evidence queries bind the optional connection filter as a REAL
+   `uuid` parameter, validate the input before the database (400-class
+   INVALID_UUID), and owner-scope every row through
+   `broker.broker_connections`. Proven on a real PostgreSQL 16 instance:
+   valid / omitted / invalid / foreign connection ids (17-test
+   pg-integration suite).
+3. **Economics integrity.** `loadStrategyEconomics` was reworked: the
+   attribution is the authoritative EXECUTED intent attribution (earliest
+   decision per intent; the shadow arbitration family never relabels a
+   trade), trades are deduplicated by identity (multiple decisions per
+   intent count once), ALL qualifying trades per intent are included,
+   values are grouped per actual account currency and never summed across
+   currencies, gross gains/losses are gross of costs with commissions and
+   swaps reported separately, incomplete settlements count as unsettled and
+   are never zero-filled, and the reporting window for closed trades is
+   `closed_at`. The aggregate reconciles exactly to independent ledger
+   totals over `trading.trades` (pinned by the pg-integration suite). The
+   panel contract (types, api-client, web) carries the currency and swap
+   columns.
+4. **Authority binding and DEMO scope.** The arbitration verdict alone is
+   never execution authority: a new binding module
+   (`cross-strategy-authority.ts`) binds the decision to the exact verified
+   DEMO account (owner-scoped, non-deleted, account_type DEMO,
+   broker-native market data), the exact instrument, direction, family,
+   snapshot fingerprint and a one-slot decision time; PAPER (paper-provider
+   simulation), LIVE and unverified scopes never bind (negative tests at
+   unit and scheduler-integration level). The quarantine now checks
+   QUARANTINED authority paths FIRST — a direction-only authorization can
+   never revive a banned legacy path; the new authority flows exclusively
+   through the dedicated `CROSS_STRATEGY_ARBITRATION` execution authority
+   path; the strict M1-confirmed-reversal route requires a POSITIVE
+   whitelist (PRIMARY_PLAN_B / HIGH_CONVICTION_RESCUE) — unknown or null
+   authority paths fail closed. Both the persist and submit paths re-derive
+   the binding (defense in depth); persisted records are labeled
+   `mode: shadow | authorized` with the full binding and refusal reason.
+5. **Production candle retrieval and snapshot binding.** The scheduler now
+   fetches up to 480 broker-native M1 bars from the SAME market-data source
+   as the tactical snapshot (`loadDeepM1History`), records requested vs
+   available vs used plus load latency, and never fabricates the deeper
+   history (per-window availability stays honest when the provider holds
+   only 60 bars). Windows additionally require CONTIGUOUS completed bars
+   (gaps mark the window unavailable — no interpolation), staleness is
+   validated across ALL timeframes including H1/H4, and the snapshot
+   fingerprint is now a SHA-256 digest over EVERY candle of EVERY timeframe
+   (OHLC + open time), the spread evidence, the provenance, the structure
+   policy and the history provenance — not a few summary fields. The
+   snapshot owns frozen copies of the admitted candles (caller inputs are
+   never mutated) and deep-freeze recurses through pre-frozen containers.
+6. **Replay evidence honesty.** The replay declares the candle price basis
+   (`BID`/`MID`/`ASK`): on BID bars a BUY enters at the ask (close +
+   spread) and a SELL exits at the ask, stop/target triggers use the
+   correct side, and any missing-spread bias is recorded in the outcome
+   assumptions instead of hidden. Every re-evaluation report carries a
+   FROZEN parameter manifest (arbitration/evaluator/M1/structure policy
+   versions, horizon, commission) and seven mandatory caveats: simulation
+   ≠ broker performance, the window is Nov 10–13 only, variants A and D
+   are non-comparable cohorts, overlap/portfolio/margin is not modeled,
+   horizon truncation, no swap/financing, and no prevented-loss proof.
+   The committed authentic November report is preserved unchanged; later
+   untouched periods must be evaluated with the frozen manifest and can
+   never be retrospectively promoted.
+
+### Updated test matrix
+
+- Cross-strategy units: 109+ (authority binding 18, quarantine 25 incl.
+  ordering/whitelist/binding-gate, snapshot 18 incl. full-fingerprint,
+  contiguity, H1/H4 freshness, history provenance).
+- Replay: 25 incl. frozen-manifest pinning, mandatory caveats, BID-basis
+  executable-price audit, committed-report preservation.
+- Real PostgreSQL integration: 17 (uuid contract, economics integrity +
+  ledger reconciliation, verified execution scope) — `test/jest-pg.json`.
+- API suite: 7,429 passed (515 suites). Web suite: 363 passed (40 suites).
+  Strategy Intelligence e2e: 9/9 viewports. API typecheck clean.

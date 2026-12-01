@@ -53,11 +53,7 @@ export interface SwingLabel {
   previous: SwingPoint;
 }
 
-export type StructureEventType =
-  | 'BOS_BULLISH'
-  | 'BOS_BEARISH'
-  | 'CHOCH_BULLISH'
-  | 'CHOCH_BEARISH';
+export type StructureEventType = 'BOS_BULLISH' | 'BOS_BEARISH' | 'CHOCH_BULLISH' | 'CHOCH_BEARISH';
 
 export interface StructureEvent {
   type: StructureEventType;
@@ -444,7 +440,11 @@ function detectSweep(
   }
   if (downSweep) {
     return {
-      failedBreakout: { side: 'DOWN', wickBeyondAtr: downWick / atrValue, index: candles.length - 1 },
+      failedBreakout: {
+        side: 'DOWN',
+        wickBeyondAtr: downWick / atrValue,
+        index: candles.length - 1,
+      },
       sweep: {
         side: 'DOWN',
         wickBeyondAtr: downWick / atrValue,
@@ -572,8 +572,16 @@ function classifyStructure(input: {
   exhaustion: ExhaustionEvidence;
 }): { classification: StructureClassification; direction: StructureDirection; reasons: string[] } {
   const {
-    candles, policy, trendState, events, displacementAtr,
-    rangeCompression, failedBreakout, sweep, divergence, exhaustion,
+    candles,
+    policy,
+    trendState,
+    events,
+    displacementAtr,
+    rangeCompression,
+    failedBreakout,
+    sweep,
+    divergence,
+    exhaustion,
   } = input;
   const reasons: string[] = [];
   const lastIndex = candles.length - 1;
@@ -589,10 +597,7 @@ function classifyStructure(input: {
     if (divergence.type === (direction === 'BULLISH' ? 'BULLISH_REGULAR' : 'BEARISH_REGULAR')) {
       found.push('RSI_DIVERGENCE');
     }
-    if (
-      failedBreakout &&
-      failedBreakout.side === (direction === 'BULLISH' ? 'DOWN' : 'UP')
-    ) {
+    if (failedBreakout && failedBreakout.side === (direction === 'BULLISH' ? 'DOWN' : 'UP')) {
       // A failed breakout of the prior extreme rejects the OLD move: a failed
       // DOWN-side breakout (sellers rejected the lows) corroborates BULLISH.
       found.push('FAILED_BREAKOUT');
@@ -614,9 +619,7 @@ function classifyStructure(input: {
     sweep.closedBackInside &&
     (!lastEvent || lastIndex - lastEvent.index > policy.structureFreshnessBars)
   ) {
-    reasons.push(
-      `SWEEP_${sweep.side}_WICK_${sweep.wickBeyondAtr.toFixed(2)}ATR_CLOSE_BACK_INSIDE`,
-    );
+    reasons.push(`SWEEP_${sweep.side}_WICK_${sweep.wickBeyondAtr.toFixed(2)}ATR_CLOSE_BACK_INSIDE`);
     return {
       classification: 'LIQUIDITY_SWEEP',
       direction: sweep.side === 'DOWN' ? 'LONG' : 'SHORT',
@@ -646,10 +649,7 @@ function classifyStructure(input: {
         reasons.push('STRUCTURE_BREAK_WITHOUT_CORROBORATION');
       }
     }
-    if (
-      bearishReversalEvent &&
-      (trendState === 'UPTREND' || lastEvent.type === 'CHOCH_BEARISH')
-    ) {
+    if (bearishReversalEvent && (trendState === 'UPTREND' || lastEvent.type === 'CHOCH_BEARISH')) {
       const corroborations = corroborated('BEARISH');
       if (displacementFor('BEARISH') && corroborations.length > 0) {
         reasons.push(`STRUCTURE_BREAK_${lastEvent.type}`);

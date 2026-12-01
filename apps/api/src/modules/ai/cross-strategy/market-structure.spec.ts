@@ -221,7 +221,8 @@ describe('no look-ahead and no unfinished-candle leakage', () => {
 describe('exhaustion evidence', () => {
   it('scores a stretched one-directional run higher than a fresh trend', () => {
     const stretched: number[] = [];
-    for (let index = 0; index < 30; index += 1) stretched.push((stretched[index - 1] ?? 1.1) + 0.0004);
+    for (let index = 0; index < 30; index += 1)
+      stretched.push((stretched[index - 1] ?? 1.1) + 0.0004);
     const fresh = rangeSeries(40).map((row) => Number(row.close));
     const stretchedAnalysis = analyzeStructure(seriesFromCloses(stretched));
     const freshAnalysis = analyzeStructure(seriesFromCloses(fresh));

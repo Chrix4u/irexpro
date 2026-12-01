@@ -8,11 +8,7 @@ import {
   CROSS_STRATEGY_M1_WINDOWS,
   type CrossStrategySnapshot,
 } from './cross-strategy-snapshot';
-import {
-  downtrendSeries,
-  rangeSeries,
-  uptrendSeries,
-} from './cross-strategy-fixtures.shared.spec';
+import { downtrendSeries, rangeSeries, uptrendSeries } from './cross-strategy-fixtures.shared.spec';
 
 const START = new Date('2026-11-20T10:00:00Z');
 
@@ -22,7 +18,12 @@ function decisionTimeAfter(bars: number, extraMs = 30_000): Date {
 }
 
 /** M1 series whose last bar closes exactly `extraMs` before the decision. */
-function m1Series(bars: number, decisionTime: Date, extraMs = 30_000, kind: 'up' | 'down' | 'range' = 'up') {
+function m1Series(
+  bars: number,
+  decisionTime: Date,
+  extraMs = 30_000,
+  kind: 'up' | 'down' | 'range' = 'up',
+) {
   const startTime = new Date(decisionTime.getTime() - extraMs - bars * 60_000);
   const build = kind === 'up' ? uptrendSeries : kind === 'down' ? downtrendSeries : rangeSeries;
   return build(bars, { startTime });
@@ -91,7 +92,9 @@ describe('buildCrossStrategySnapshot', () => {
     const snapshot = buildCrossStrategySnapshot(buildInput());
     expect(snapshot.windows.map((w) => w.window)).toEqual([...CROSS_STRATEGY_M1_WINDOWS]);
     for (const window of snapshot.windows) {
-      expect(window.available).toBe(window.bars >= { 60: 40, 120: 80, 240: 160, 480: 320 }[window.window]);
+      expect(window.available).toBe(
+        window.bars >= { 60: 40, 120: 80, 240: 160, 480: 320 }[window.window],
+      );
     }
     expect(snapshot.primaryWindow).toBe(480);
     expect(snapshot.complete).toBe(true);
@@ -122,10 +125,50 @@ describe('buildCrossStrategySnapshot', () => {
     const a = buildCrossStrategySnapshot(buildInput());
     const b = buildCrossStrategySnapshot(buildInput());
     expect(a.fingerprint).toBe(b.fingerprint);
-    const c = buildCrossStrategySnapshot(
-      buildInput({ decisionTime: decisionTimeAfter(479) }),
-    );
+    const c = buildCrossStrategySnapshot(buildInput({ decisionTime: decisionTimeAfter(479) }));
     expect(c.fingerprint).not.toBe(a.fingerprint);
+  });
+
+  it('binds the COMPLETE market state: a changed OHLC value on ANY timeframe changes the fingerprint (finding 5)', () => {
+    const base = buildInput();
+    const a = buildCrossStrategySnapshot(base);
+    // Same shape, same count, same timestamps — only ONE deep M1 close differs.
+    const m1Mutated = base.m1.map((candle, index) =>
+      index === 200 ? { ...candle, close: (Number(candle.close) + 0.0005).toFixed(6) } : candle,
+    );
+    const b = buildCrossStrategySnapshot(buildInput({ m1: m1Mutated }));
+    expect(b.m1.available).toBe(a.m1.available);
+    expect(b.fingerprint).not.toBe(a.fingerprint);
+
+    // Same for a deep H4 candle: identical last closes, different deep history.
+    const h4Mutated = base.h4.map((candle, index) =>
+      index === 3 ? { ...candle, low: (Number(candle.low) + 0.001).toFixed(6) } : candle,
+    );
+    const c = buildCrossStrategySnapshot(buildInput({ h4: h4Mutated }));
+    expect(c.fingerprint).not.toBe(a.fingerprint);
+
+    // Spread evidence and provenance are bound too.
+    const d = buildCrossStrategySnapshot(
+      buildInput({ spreadEvidence: { spreadPrice: 0.00008, sampleCount: 12 } }),
+    );
+    expect(d.fingerprint).not.toBe(a.fingerprint);
+    const e = buildCrossStrategySnapshot(buildInput({ provenance: 'SYNTHETIC' }));
+    expect(e.fingerprint).not.toBe(a.fingerprint);
+  });
+
+  it('emits the SHA-256 digest format (css- + 64 hex chars)', () => {
+    const snapshot = buildCrossStrategySnapshot(buildInput());
+    expect(snapshot.fingerprint).toMatch(/^css-[0-9a-f]{64}$/);
+  });
+
+  it('is immutable: the fingerprint cannot be decoupled from the market state (finding 5)', () => {
+    const snapshot: CrossStrategySnapshot = buildCrossStrategySnapshot(buildInput());
+    expect(Object.isFrozen(snapshot.m1.candles)).toBe(true);
+    expect(Object.isFrozen(snapshot.windows)).toBe(true);
+    // Mutating through any escape hatch throws in strict mode (deep freeze).
+    expect(() => {
+      (snapshot.m1.candles[0] as { close: string }).close = '9.9';
+    }).toThrow();
   });
 
   it('computes the production-identical feature view when context is sufficient', () => {
@@ -135,9 +178,7 @@ describe('buildCrossStrategySnapshot', () => {
   });
 
   it('carries provenance through so replay evidence cannot masquerade as broker data', () => {
-    const snapshot = buildCrossStrategySnapshot(
-      buildInput({ provenance: 'VERIFIED_THIRD_PARTY' }),
-    );
+    const snapshot = buildCrossStrategySnapshot(buildInput({ provenance: 'VERIFIED_THIRD_PARTY' }));
     expect(snapshot.provenance).toBe('VERIFIED_THIRD_PARTY');
   });
 
@@ -159,16 +200,88 @@ describe('buildCrossStrategySnapshot', () => {
     expect(w480.bars).toBe(200);
     expect(snapshot.primaryWindow).toBe(240);
   });
+
+  it('marks a window UNAVAILABLE when its bars are not contiguous (gap inside the window, finding 5)', () => {
+    const decisionTime = decisionTimeAfter(480);
+    const contiguous = m1Series(480, decisionTime);
+    // Remove one bar in the middle: a 1-minute gap inside the 480 window.
+    const gapped = [...contiguous.slice(0, 200), ...contiguous.slice(201)];
+    const snapshot = buildCrossStrategySnapshot(
+      buildInput({ decisionTime, m1: gapped, ...contextSeries(decisionTime) }),
+    );
+    expect(snapshot.m1.available).toBe(479);
+    const w480 = snapshot.windows.find((w) => w.window === 480)!;
+    expect(w480.bars).toBe(479);
+    expect(w480.contiguous).toBe(false);
+    expect(w480.available).toBe(false);
+    // A gap outside a smaller window leaves that window contiguous and usable.
+    const w60 = snapshot.windows.find((w) => w.window === 60)!;
+    expect(w60.contiguous).toBe(true);
+    expect(w60.available).toBe(true);
+    // The snapshot must never silently interpolate the missing bar.
+    expect(snapshot.m1.candles).toHaveLength(479);
+  });
+
+  it('validates freshness across ALL timeframes: a stale H1/H4 context marks the snapshot incomplete (finding 5)', () => {
+    const decisionTime = decisionTimeAfter(480);
+    // H1 context that stopped updating 4 hours ago (> 2h H1 staleness).
+    const staleH1 = contextSeries(new Date(decisionTime.getTime() - 4 * 60 * 60_000)).h1;
+    const snapshot = buildCrossStrategySnapshot(buildInput({ decisionTime, h1: staleH1 }));
+    expect(snapshot.stalenessReasons).toContain('H1_STALE');
+    expect(snapshot.complete).toBe(false);
+
+    const staleH4 = contextSeries(new Date(decisionTime.getTime() - 12 * 60 * 60_000)).h4;
+    const snapshotH4 = buildCrossStrategySnapshot(buildInput({ decisionTime, h4: staleH4 }));
+    expect(snapshotH4.stalenessReasons).toContain('H4_STALE');
+    expect(snapshotH4.complete).toBe(false);
+  });
+
+  it('records honest history provenance when the deep fetch is degraded (finding 5)', () => {
+    const decisionTime = decisionTimeAfter(480);
+    const snapshot = buildCrossStrategySnapshot(
+      buildInput({
+        decisionTime,
+        m1: m1Series(480, decisionTime),
+        ...contextSeries(decisionTime),
+        historyProvenance: {
+          deepHistoryRequested: 480,
+          deepHistoryAvailable: 60,
+          deepHistoryUsed: false,
+          deepHistoryLoadMs: 12,
+          tacticalM1Bars: 60,
+        },
+      }),
+    );
+    expect(snapshot.historyProvenance).toEqual({
+      deepHistoryRequested: 480,
+      deepHistoryAvailable: 60,
+      deepHistoryUsed: false,
+      deepHistoryLoadMs: 12,
+      tacticalM1Bars: 60,
+    });
+    // The fingerprint binds the history provenance: an identical series with
+    // different provenance is a DIFFERENT market-state record.
+    const without = buildCrossStrategySnapshot(buildInput());
+    expect(snapshot.fingerprint).not.toBe(without.fingerprint);
+  });
 });
 
 describe('snapshot context switching across regimes', () => {
   it('adapts structural classification between uptrend, downtrend and range regimes', () => {
     const decisionTime = decisionTimeAfter(480);
     const up = buildCrossStrategySnapshot(
-      buildInput({ decisionTime, m1: m1Series(480, decisionTime, 30_000, 'up'), ...contextSeries(decisionTime, 'up') }),
+      buildInput({
+        decisionTime,
+        m1: m1Series(480, decisionTime, 30_000, 'up'),
+        ...contextSeries(decisionTime, 'up'),
+      }),
     );
     const down = buildCrossStrategySnapshot(
-      buildInput({ decisionTime, m1: m1Series(480, decisionTime, 30_000, 'down'), ...contextSeries(decisionTime, 'down') }),
+      buildInput({
+        decisionTime,
+        m1: m1Series(480, decisionTime, 30_000, 'down'),
+        ...contextSeries(decisionTime, 'down'),
+      }),
     );
     const range = buildCrossStrategySnapshot(
       buildInput({
@@ -181,9 +294,7 @@ describe('snapshot context switching across regimes', () => {
     const downAnalysis = down.windows.find((w) => w.window === 480)!.analysis!;
     expect(upAnalysis.trendState).toBe('UPTREND');
     expect(downAnalysis.trendState).toBe('DOWNTREND');
-    const rangeStates = range.windows
-      .filter((w) => w.analysis)
-      .map((w) => w.analysis!.trendState);
+    const rangeStates = range.windows.filter((w) => w.analysis).map((w) => w.analysis!.trendState);
     expect(rangeStates.length).toBeGreaterThan(0);
     for (const state of rangeStates) {
       expect(['RANGE', 'UNDEFINED']).toContain(state);

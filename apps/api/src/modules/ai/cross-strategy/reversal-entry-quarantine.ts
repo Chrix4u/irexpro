@@ -1,6 +1,7 @@
 /**
  * Fail-closed quarantine of unsuccessful reversal-family entry authorities
- * (2026-12-02 directive, section 2).
+ * (2026-12-02 directive, section 2), corrected per independent review
+ * finding 4 (2026-12-01).
  *
  * The November 2026 evidence (independently reproduced corpus: net-basis PF
  * 0.6348; owner-supplied private audit: reversal cohort net-basis PF ~0.537)
@@ -11,31 +12,40 @@
  * This module is the single quarantine boundary applied by the scheduler to
  * EVERY path that could authorize a reversal-family entry
  * (CONFIRMED_REVERSAL or EARLY_TRANSITION strategy routes). Fail-closed
- * semantics:
+ * semantics, in evaluation order:
  *
- *   - Continuation-family entries are NOT blocked (different thesis, and the
- *     November continuation cohorts were the least-negative sleeves).
- *   - Reversal-family entries are blocked unless ONE of:
- *       a) the cross-strategy arbiter explicitly authorized the decision
- *          (requires the feature flag, structural confirmation and all
- *          arbitration rules), or
- *       b) the entry rides the strict path: PRIMARY_PLAN_B /
- *          HIGH_CONVICTION_RESCUE authority WITH M1 route
- *          M1_CONFIRMED_REVERSAL at decision time and NO relaxed
- *          confirmation mechanism (no timing bridge, no pilot artifact).
- *   - Unknown or missing evidence is treated as insufficient confirmation:
- *     the entry is blocked, never waved through.
- *   - The ORIGINAL pilot algorithms stay available for research evidence
- *     (their assessments continue to be recorded); only their EXECUTION
- *     authority is revoked. Historical evidence and protective management of
- *     existing positions (exit services) are untouched.
+ *   1. QUARANTINED AUTHORITY PATHS ARE CHECKED FIRST and are ALWAYS blocked.
+ *      A cross-strategy authorization can never revive a banned legacy
+ *      authority: the only escape for a reversal-family entry riding a
+ *      quarantined path is that the candidate is instead executed under the
+ *      new `CROSS_STRATEGY_ARBITRATION` authority path with a complete
+ *      decision-time binding (see cross-strategy-authority.ts).
+ *   2. Continuation-family entries are NOT blocked (different thesis, and
+ *      the November continuation cohorts were the least-negative sleeves).
+ *   3. Unknown/missing route evidence fails closed.
+ *   4. The STRICT path requires an M1 M1_CONFIRMED_REVERSAL route label at
+ *      decision time, no relaxed confirmation mechanism, AND a POSITIVE
+ *      whitelist of trusted authority paths (PRIMARY_PLAN_B /
+ *      HIGH_CONVICTION_RESCUE). Unknown or unlisted authority paths never
+ *      pass just because they are not on the quarantine list.
+ *   5. The new cross-strategy authority passes only when the execution
+ *      authority path is exactly CROSS_STRATEGY_ARBITRATION and the bound
+ *      authorization is present (instrument/direction/family/account/
+ *      snapshot-fingerprint/decision-time binding validated upstream).
+ *
+ * The ORIGINAL pilot algorithms stay available for research evidence (their
+ * assessments continue to be recorded); only their EXECUTION authority is
+ * revoked. Historical evidence and protective management of existing
+ * positions (exit services) are untouched.
  *
  * The quarantine is ON BY DEFAULT in code — it is the intended production
- * posture, not an opt-in experiment. There is no env flag to disable it; the
- * only path past it is the cross-strategy authority above.
+ * posture, not an opt-in experiment. There is no env flag to disable it.
  */
 
-export const REVERSAL_ENTRY_QUARANTINE_ARTIFACT = 'reversal-entry-quarantine-v1';
+import type { CrossStrategyAuthorityBinding } from './cross-strategy-authority';
+import { CROSS_STRATEGY_AUTHORITY_PATH } from './cross-strategy-authority';
+
+export const REVERSAL_ENTRY_QUARANTINE_ARTIFACT = 'reversal-entry-quarantine-v2';
 
 /**
  * Every authority artifact/path that historically permitted reversal-family
@@ -54,6 +64,19 @@ export const QUARANTINED_AUTHORITY_PATHS: readonly string[] = Object.freeze([
   'M5_EARLY_TRANSITION_HANDOFF',
 ]);
 
+/**
+ * POSITIVE whitelist of authority paths trusted to execute a reversal-family
+ * entry on the strict path (decision-time M1_CONFIRMED_REVERSAL timing, no
+ * relaxed confirmation). A path NOT on this list and NOT the new
+ * cross-strategy authority path is untrusted for reversal-family execution,
+ * even though it is not explicitly quarantined — unknown authority fails
+ * closed (independent review finding 4).
+ */
+export const STRICT_REVERSAL_AUTHORITY_PATHS: ReadonlySet<string> = new Set([
+  'PRIMARY_PLAN_B',
+  'HIGH_CONVICTION_RESCUE',
+]);
+
 const QUARANTINED_SET: ReadonlySet<string> = new Set(QUARANTINED_AUTHORITY_PATHS);
 
 export type ReversalEntryQuarantineReason =
@@ -61,6 +84,7 @@ export type ReversalEntryQuarantineReason =
   | 'QUARANTINED_AUTHORITY_PATH'
   | 'REVERSAL_WITHOUT_CONFIRMED_M1_REVERSAL'
   | 'RELAXED_CONFIRMATION_PATH'
+  | 'UNTRUSTED_AUTHORITY_PATH'
   | 'INSUFFICIENT_EVIDENCE_FAIL_CLOSED'
   | 'CROSS_STRATEGY_AUTHORIZED'
   | 'STRICT_M1_CONFIRMED_REVERSAL_ALLOWED';
@@ -93,12 +117,13 @@ export interface ReversalEntryQuarantineInput {
   reversalTimingBridge: boolean;
   /** EARLY_TRANSITION fallback tier selected (e.g. QUALIFIED/RECOVERY_PROBE). */
   earlyTransitionFallbackTier: string | null;
-  /** Cross-strategy arbitration authorization, when the feature is enabled. */
-  crossStrategyAuthorization: {
-    authorized: boolean;
-    decisionId: string;
-    decision: 'BUY' | 'SELL';
-  } | null;
+  /**
+   * Cross-strategy authority binding. This is the ONLY way the new
+   * arbitration authority may pass the quarantine, and it is only valid for
+   * the dedicated CROSS_STRATEGY_ARBITRATION authority path — never for a
+   * quarantined legacy path.
+   */
+  crossStrategyAuthorization: CrossStrategyAuthorityBinding | null;
 }
 
 function isReversalFamilyStrategyRoute(route: string | null): boolean {
@@ -154,32 +179,45 @@ export function evaluateReversalEntryQuarantine(
     };
   }
 
-  // The new cross-strategy authority is the intended rehabilitation path.
-  if (input.crossStrategyAuthorization?.authorized === true) {
-    return {
-      ...base,
-      blocked: false,
-      reason: 'CROSS_STRATEGY_AUTHORIZED',
-      quarantinedPath,
-    };
-  }
-
-  // Fail closed on unknown/missing evidence.
-  if (input.m1Route !== 'M1_CONFIRMED_REVERSAL' && input.m1Route !== 'M1_TREND_CONTINUATION' && input.m1Route !== 'M1_EARLY_TRANSITION' && input.m1Route !== 'ABSTAIN') {
-    return {
-      ...base,
-      blocked: true,
-      reason: 'INSUFFICIENT_EVIDENCE_FAIL_CLOSED',
-      quarantinedPath,
-    };
-  }
-
-  // Explicitly quarantined authority paths never execute reversal entries.
+  // --- Rule 1 (finding 4): quarantined authority paths are ALWAYS blocked,
+  // evaluated BEFORE any cross-strategy authorization. A direction-only
+  // authorization must never revive a banned legacy authority path.
   if (quarantinedPath != null) {
     return {
       ...base,
       blocked: true,
       reason: 'QUARANTINED_AUTHORITY_PATH',
+      quarantinedPath,
+    };
+  }
+
+  // --- The new cross-strategy authority path with a COMPLETE binding is the
+  // intended rehabilitation route (never reachable with a quarantined path,
+  // which was already blocked above).
+  if (
+    path === CROSS_STRATEGY_AUTHORITY_PATH &&
+    input.crossStrategyAuthorization != null &&
+    input.crossStrategyAuthorization.authorityPath === CROSS_STRATEGY_AUTHORITY_PATH
+  ) {
+    return {
+      ...base,
+      blocked: false,
+      reason: 'CROSS_STRATEGY_AUTHORIZED',
+      quarantinedPath: null,
+    };
+  }
+
+  // Fail closed on unknown/missing route evidence.
+  if (
+    input.m1Route !== 'M1_CONFIRMED_REVERSAL' &&
+    input.m1Route !== 'M1_TREND_CONTINUATION' &&
+    input.m1Route !== 'M1_EARLY_TRANSITION' &&
+    input.m1Route !== 'ABSTAIN'
+  ) {
+    return {
+      ...base,
+      blocked: true,
+      reason: 'INSUFFICIENT_EVIDENCE_FAIL_CLOSED',
       quarantinedPath,
     };
   }
@@ -204,6 +242,18 @@ export function evaluateReversalEntryQuarantine(
       ...base,
       blocked: true,
       reason: 'RELAXED_CONFIRMATION_PATH',
+      quarantinedPath,
+    };
+  }
+
+  // --- Rule 4 (finding 4): POSITIVE whitelist. The strict path only passes
+  // on a trusted, explicitly reviewed authority path; unknown or unlisted
+  // paths (including null) fail closed.
+  if (path == null || !STRICT_REVERSAL_AUTHORITY_PATHS.has(path)) {
+    return {
+      ...base,
+      blocked: true,
+      reason: 'UNTRUSTED_AUTHORITY_PATH',
       quarantinedPath,
     };
   }

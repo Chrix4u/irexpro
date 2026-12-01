@@ -151,14 +151,14 @@ export function computeCostAwareMetrics(trades: TradeRecord[]): CostAwareMetrics
     : null;
   const nets = settled.map((t) => t.netPnlUsd ?? 0);
   const mean = nets.length ? net / nets.length : 0;
-  const variance = nets.length > 1
-    ? nets.reduce((s, v) => s + (v - mean) ** 2, 0) / (nets.length - 1)
-    : 0;
+  const variance =
+    nets.length > 1 ? nets.reduce((s, v) => s + (v - mean) ** 2, 0) / (nets.length - 1) : 0;
   const std = Math.sqrt(variance);
 
   // Max drawdown over the chronological cumulative net sequence.
   const chronological = [...settled].sort(
-    (a, b) => new Date(a.closedAt ?? a.openedAt).getTime() - new Date(b.closedAt ?? b.openedAt).getTime(),
+    (a, b) =>
+      new Date(a.closedAt ?? a.openedAt).getTime() - new Date(b.closedAt ?? b.openedAt).getTime(),
   );
   let cumulative = 0;
   let peak = 0;

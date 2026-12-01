@@ -43,7 +43,8 @@ export type ArbitrationOutcome =
   | 'ABSTAIN_FAIL_CLOSED';
 
 export interface ArbitrationRuleTrace {
-  rule: 'R1_CONTINUATION_VS_WEAK_REVERSAL'
+  rule:
+    | 'R1_CONTINUATION_VS_WEAK_REVERSAL'
     | 'R2_CONTINUATION_VS_STRONG_REVERSAL'
     | 'R3_EXHAUSTED_CONTINUATION_CONFIRMED_REVERSAL'
     | 'R4_PULLBACK_WITHOUT_REVERSAL_CONFIRMATION'
@@ -238,9 +239,17 @@ export function arbitrateCrossStrategy(input: {
     shortContinuation.trendExhaustion >= policy.exhaustionFloorForReversalCandidate &&
     !bearishContinuationConfirmed;
   const r3ReversalReady = bullishReversalConfirmed
-    ? { direction: 'BUY' as const, assessment: longReversal, precondition: shortContinuationExhausted }
+    ? {
+        direction: 'BUY' as const,
+        assessment: longReversal,
+        precondition: shortContinuationExhausted,
+      }
     : bearishReversalConfirmed
-      ? { direction: 'SELL' as const, assessment: shortReversal, precondition: longContinuationExhausted }
+      ? {
+          direction: 'SELL' as const,
+          assessment: shortReversal,
+          precondition: longContinuationExhausted,
+        }
       : null;
   trace.push({
     rule: 'R3_EXHAUSTED_CONTINUATION_CONFIRMED_REVERSAL',
@@ -285,14 +294,26 @@ export function arbitrateCrossStrategy(input: {
   });
   if (longR1 && !shortR1) {
     return finalizeAuthorization(
-      snapshot, trace, policy, 'BUY', 'TREND_CONTINUATION', longContinuation,
-      assessments, input.expertAdvisory ?? null,
+      snapshot,
+      trace,
+      policy,
+      'BUY',
+      'TREND_CONTINUATION',
+      longContinuation,
+      assessments,
+      input.expertAdvisory ?? null,
     );
   }
   if (shortR1 && !longR1) {
     return finalizeAuthorization(
-      snapshot, trace, policy, 'SELL', 'TREND_CONTINUATION', shortContinuation,
-      assessments, input.expertAdvisory ?? null,
+      snapshot,
+      trace,
+      policy,
+      'SELL',
+      'TREND_CONTINUATION',
+      shortContinuation,
+      assessments,
+      input.expertAdvisory ?? null,
     );
   }
   if (longR1 && shortR1) {
@@ -353,10 +374,20 @@ function finalizeAuthorization(
   // --- R7: same-direction agreement, only where independently validated. ---
   const sameDirection: StrategyAssessment[] =
     direction === 'BUY'
-      ? [assessments.bullishTrendContinuation, assessments.bullishConfirmedReversal, assessments.bullishEarlyTransition]
-      : [assessments.bearishTrendContinuation, assessments.bearishConfirmedReversal, assessments.bearishEarlyTransition];
+      ? [
+          assessments.bullishTrendContinuation,
+          assessments.bullishConfirmedReversal,
+          assessments.bullishEarlyTransition,
+        ]
+      : [
+          assessments.bearishTrendContinuation,
+          assessments.bearishConfirmedReversal,
+          assessments.bearishEarlyTransition,
+        ];
   const supporters = sameDirection.filter(
-    (a) => a.strategyId !== selected.strategyId && (a.recommendation === direction || a.entryConfirmation.status === 'PENDING'),
+    (a) =>
+      a.strategyId !== selected.strategyId &&
+      (a.recommendation === direction || a.entryConfirmation.status === 'PENDING'),
   );
   const families = new Set<string>([...familiesOf(selected)]);
   for (const supporter of supporters) {
@@ -378,9 +409,18 @@ function finalizeAuthorization(
 
   // --- R8: opposite rejection is never approval (explicit trace). ----------
   const opposite = direction === 'BUY' ? 'SELL' : 'BUY';
-  const oppositeRejections = (direction === 'BUY'
-    ? [assessments.bearishTrendContinuation, assessments.bearishConfirmedReversal, assessments.bearishEarlyTransition]
-    : [assessments.bullishTrendContinuation, assessments.bullishConfirmedReversal, assessments.bullishEarlyTransition]
+  const oppositeRejections = (
+    direction === 'BUY'
+      ? [
+          assessments.bearishTrendContinuation,
+          assessments.bearishConfirmedReversal,
+          assessments.bearishEarlyTransition,
+        ]
+      : [
+          assessments.bullishTrendContinuation,
+          assessments.bullishConfirmedReversal,
+          assessments.bullishEarlyTransition,
+        ]
   ).filter((a) => a.recommendation === 'ABSTAIN');
   trace.push({
     rule: 'R8_OPPOSITE_REJECTION_NOT_APPROVAL',
@@ -391,8 +431,7 @@ function finalizeAuthorization(
   return {
     arbiterVersion: CROSS_STRATEGY_ARBITER_VERSION,
     decision: direction,
-    outcome:
-      family === 'TREND_CONTINUATION' ? 'AUTHORIZE_CONTINUATION' : 'AUTHORIZE_REVERSAL',
+    outcome: family === 'TREND_CONTINUATION' ? 'AUTHORIZE_CONTINUATION' : 'AUTHORIZE_REVERSAL',
     selectedFamily: family,
     confidence,
     afterCostExpectedR: afterCostR,

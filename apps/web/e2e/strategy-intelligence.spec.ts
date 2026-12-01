@@ -3,6 +3,14 @@
  * expandable panel on the trade cockpit, real endpoint interception, honest
  * probability display, no console errors, no failed or external requests,
  * no horizontal overflow across viewports.
+ *
+ * Route interception contract (fixed after the 2026-12-01 CI failure): the
+ * panel only renders when the trade page has a SELECTED BROKER, which the
+ * shared auth fixtures provide. A blanket catch-all API route registered
+ * here would take precedence over setupAuthInterception and starve the page
+ * of every fixture — so ONLY the strategy-intelligence endpoint is
+ * intercepted, with a URL-specific pattern, and everything else falls
+ * through to the shared fixtures.
  */
 import { test, expect } from "@playwright/test";
 import {
@@ -23,20 +31,29 @@ const strategyIntelligenceFixture = {
       barTime: "2026-12-02T09:29:00Z",
       evaluatedAt: "2026-12-02T09:30:00Z",
       executionAuthority: "NONE",
-      blockers: ["CROSS_STRATEGY_ARBITRATION_UNAVAILABLE"],
+      blockers: ["CROSS_STRATEGY_AUTHORITY_BINDING_ARBITRATION_DISABLED_SHADOW_ONLY"],
       crossStrategy: {
-        snapshotFingerprint: "css-abcdef12",
+        snapshotFingerprint:
+          "css-3f9a1c2b8d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
         provenance: "BROKER_NATIVE",
         primaryWindow: 480,
         complete: true,
         stalenessReasons: [],
         dataCompleteness: {
           m1Available: 480,
+          m1Requested: 480,
           m5Available: 96,
           windows: [
-            { window: 60, bars: 60, available: true },
-            { window: 480, bars: 480, available: true },
+            { window: 60, bars: 60, available: true, contiguous: true },
+            { window: 480, bars: 480, available: true, contiguous: true },
           ],
+          historyProvenance: {
+            deepHistoryRequested: 480,
+            deepHistoryAvailable: 480,
+            deepHistoryUsed: true,
+            deepHistoryLoadMs: 41,
+            tacticalM1Bars: 60,
+          },
         },
         arbitration: {
           decision: "BUY",
@@ -45,10 +62,23 @@ const strategyIntelligenceFixture = {
           confidence: 0.79,
           afterCostExpectedR: 1.42,
           decisionId: "csa-1234abcd",
+          snapshotFingerprint:
+            "css-3f9a1c2b8d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
           ruleTrace: [
             { rule: "R1_CONTINUATION_VS_WEAK_REVERSAL", detail: "longR1=true", outcome: "APPLY" },
           ],
           authorized: false,
+          mode: "shadow",
+        },
+        mode: "shadow",
+        executionAuthorityPath: "PRIMARY_PLAN_B",
+        authorityBinding: null,
+        authorityBindingRefusalReason: "ARBITRATION_DISABLED_SHADOW_ONLY",
+        scope: {
+          accountType: "DEMO",
+          ownerVerified: true,
+          marketDataAuthority: "BROKER_NATIVE",
+          reason: null,
         },
         assessments: [
           "BULLISH_TREND_CONTINUATION",
@@ -98,12 +128,14 @@ const strategyIntelligenceFixture = {
   strategyEconomics: [
     {
       strategy: "TREND_CONTINUATION",
+      currency: "USD",
       closedTrades: 12,
       unsettledTrades: 1,
-      grossGainsUsd: 210.5,
-      grossLossesUsd: -180.25,
-      commissionsUsd: 72,
-      netPnlUsd: -41.75,
+      grossGains: 210.5,
+      grossLosses: -180.25,
+      commissions: 72,
+      swaps: -1.5,
+      netPnl: -41.25,
     },
   ],
   readOnly: true,
@@ -114,18 +146,17 @@ test("strategy intelligence panel expands and shows arbitration evidence", async
   setupErrorCollectors(page);
   await setupAuthInterception(page);
 
-  await page.route("**/api/v1/**", (route) => {
-    const url = new URL(route.request().url());
-    const apiPath = url.pathname.split("/api/v1/")[1] ?? "";
-    if (apiPath === "ai/strategy-intelligence") {
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(strategyIntelligenceFixture),
-      });
-    }
-    return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
-  });
+  // Intercept ONLY the strategy-intelligence endpoint. Later-registered
+  // routes take precedence for their URL; every other request falls through
+  // to the shared auth fixtures (broker connections included) so the trade
+  // page actually renders the panel.
+  await page.route("**/api/v1/ai/strategy-intelligence**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(strategyIntelligenceFixture),
+    }),
+  );
 
   await page.goto("/trade");
 
@@ -133,14 +164,26 @@ test("strategy intelligence panel expands and shows arbitration evidence", async
   await expect(summary).toBeVisible();
   await summary.click();
 
-  await expect(page.getByText("Bullish Trend Continuation")).toBeVisible();
-  await expect(page.getByText("Bearish Confirmed Reversal")).toBeVisible();
-  await expect(page.getByText("Bearish Early Transition")).toBeVisible();
+  // Role-scoped locators: the same strategy names also appear in the
+  // evidence details list, so plain getByText would be ambiguous.
+  await expect(
+    page.getByRole("cell", { name: "Bullish Trend Continuation" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("cell", { name: "Bearish Confirmed Reversal" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("cell", { name: "Bearish Early Transition" }),
+  ).toBeVisible();
   await expect(page.getByText("AUTHORIZE_CONTINUATION")).toBeVisible();
   await expect(page.getByText("uncalibrated").first()).toBeVisible();
-  await expect(page.getByText(/no execution authority/).first()).toBeVisible();
-  await expect(page.getByText("$-41.75")).toBeVisible();
-  await expect(page.getByText("CROSS_STRATEGY_ARBITRATION_UNAVAILABLE").first()).toBeVisible();
+  await expect(page.getByText(/no execution authority|shadow/i).first()).toBeVisible();
+  // Money amounts carry the account-currency column, not a hard-coded $.
+  await expect(page.getByRole("cell", { name: "-41.25" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "USD" })).toBeVisible();
+  await expect(
+    page.getByText("CROSS_STRATEGY_AUTHORITY_BINDING_ARBITRATION_DISABLED_SHADOW_ONLY").first(),
+  ).toBeVisible();
 
   await assertNoHorizontalOverflow(page);
   assertNoConsoleErrors(page);

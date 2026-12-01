@@ -32,6 +32,25 @@ import {
 export type M1TacticalDecisionRoute = M1ReliabilityRoute | 'ABSTAIN';
 export type M1TacticalDecisionAuthority = 'NONE' | 'PAPER_ONLY_RESEARCH' | 'BROKER_NATIVE';
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Parse an OPTIONAL uuid query parameter into a bindable value.
+ * - absent/empty -> null (SQL: parameter unused)
+ * - valid uuid -> lowercase normalized uuid string
+ * - anything else -> Error (the caller must answer 400, never reach the
+ *   database with a text value that would compare against a uuid column —
+ *   independent review finding 2, 2026-12-01).
+ */
+export function parseOptionalUuid(value: string | null | undefined, field: string): string | null {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) return null;
+  if (!UUID_PATTERN.test(trimmed)) {
+    throw new Error(`INVALID_UUID:${field}`);
+  }
+  return trimmed.toLowerCase();
+}
+
 export interface M1TacticalDecisionInput {
   userId: string;
   brokerConnectionId: string;
@@ -867,10 +886,50 @@ export class M1TacticalEvidenceService {
   }
 
   /**
+   * Verified execution scope of a broker connection (independent review
+   * finding 4, 2026-12-01). The cross-strategy arbitration authority may
+   * only ever bind to a connection that is (a) owned by this exact user,
+   * (b) not soft-deleted and (c) an explicit DEMO account. LIVE and
+   * unresolvable connections return ownerVerified=false / their true
+   * account type so the caller can fail closed; nothing is assumed.
+   */
+  async loadBrokerConnectionExecutionScope(
+    userId: string,
+    brokerConnectionId: string,
+  ): Promise<{
+    accountType: 'DEMO' | 'LIVE' | 'UNKNOWN';
+    ownerVerified: boolean;
+    connectionStatus: string | null;
+  }> {
+    const rows = (await this.dataSource.query(
+      `
+        SELECT account_type, status
+        FROM broker.broker_connections
+        WHERE id = $1::uuid AND user_id = $2 AND deleted_at IS NULL
+        LIMIT 1
+      `,
+      [parseOptionalUuid(brokerConnectionId, 'brokerConnectionId'), userId],
+    )) as Array<{ account_type: string; status: string }>;
+    const row = rows[0];
+    if (!row) {
+      return { accountType: 'UNKNOWN', ownerVerified: false, connectionStatus: null };
+    }
+    const accountType =
+      row.account_type === 'DEMO' || row.account_type === 'LIVE' ? row.account_type : 'UNKNOWN';
+    return { accountType, ownerVerified: true, connectionStatus: row.status ?? null };
+  }
+
+  /**
    * Read-only Strategy Intelligence projection (directive 2026-12-02):
    * recent persisted decisions that carry a cross-strategy governance
    * record. Strict projection only — no credentials, no private economics,
    * no execution authority.
+   *
+   * SQL-contract (independent review finding 2, 2026-12-01): the optional
+   * broker connection filter is bound as a REAL uuid parameter and every
+   * returned row is owner-scoped through broker.broker_connections, so the
+   * query can never compare uuid = text (PostgreSQL 42883) and one owner can
+   * never observe another owner's connection scope.
    */
   async loadRecentCrossStrategyDecisions(input: {
     userId: string;
@@ -884,16 +943,18 @@ export class M1TacticalEvidenceService {
         SELECT d.instrument, d.direction, d.route, d.bar_time, d.evaluated_at,
                d.execution_authority, d.blockers, d.governance
         FROM trading.m1_tactical_decisions d
+        JOIN broker.broker_connections bc
+          ON bc.id = d.broker_connection_id AND bc.user_id = d.user_id
         WHERE d.user_id = $1
           AND d.governance ? 'crossStrategy'
-          AND ($2::text IS NULL OR d.broker_connection_id = $2)
+          AND ($2::uuid IS NULL OR d.broker_connection_id = $2::uuid)
           AND (CARDINALITY($3::text[]) = 0 OR d.instrument = ANY($3::text[]))
         ORDER BY d.evaluated_at DESC, d.instrument ASC
         LIMIT $4
       `,
       [
         input.userId,
-        input.brokerConnectionId ?? null,
+        parseOptionalUuid(input.brokerConnectionId, 'brokerConnectionId'),
         input.instruments ?? [],
         limit,
       ],
@@ -914,11 +975,27 @@ export class M1TacticalEvidenceService {
 
   /**
    * Read-only per-strategy economics for the Strategy Intelligence panel
-   * (directive 2026-12-02 section 10): gross gains, gross losses,
-   * commissions and net P&L grouped by the cross-strategy attribution of
-   * the linked closed trades. Mirrors the after-cost convention
-   * realised_pnl - abs(commission) + swap; unsettled trades are counted,
-   * never zero-filled.
+   * (directive 2026-12-02 section 10), reworked per independent review
+   * finding 3 (2026-12-01):
+   *
+   *   - Attribution is the AUTHORITATIVE EXECUTED intent attribution: the
+   *     earliest decision linked to the trade's intent. The shadow
+   *     arbitration selectedFamily is used ONLY when the trade demonstrably
+   *     executed under the new CROSS_STRATEGY_ARBITRATION authority; a
+   *     shadow decision never relabels an executed trade.
+   *   - Every qualifying trade is included exactly ONCE (deduplicated by
+   *     trade identity, not "latest trade per intent").
+   *   - Values are grouped per actual account currency and never summed
+   *     across currencies; realised_pnl/commission/swap are account-currency
+   *     amounts.
+   *   - grossGains/grossLosses are GROSS of costs (realised P&L only);
+   *     commissions and swaps are reported separately; netPnl = realised
+   *     − |commission| + swap. Settled means CLOSED with complete
+   *     settlement fields — incomplete settlements are counted as unsettled
+   *     and never zero-filled.
+   *   - The reporting window for closed trades is the trade's closed_at
+   *     (falling back to updated_at when closed_at is missing is NOT done:
+   *     a closed trade without closed_at is not settled evidence).
    */
   async loadStrategyEconomics(input: {
     userId: string;
@@ -927,67 +1004,91 @@ export class M1TacticalEvidenceService {
   }): Promise<
     Array<{
       strategy: string;
+      currency: string;
       closedTrades: number;
       unsettledTrades: number;
-      grossGainsUsd: number;
-      grossLossesUsd: number;
-      commissionsUsd: number;
-      netPnlUsd: number;
+      grossGains: number;
+      grossLosses: number;
+      commissions: number;
+      swaps: number;
+      netPnl: number;
     }>
   > {
     const rows = (await this.dataSource.query(
       `
-        WITH linked AS (
-          SELECT
+        WITH scoped_trades AS (
+          SELECT t.id AS trade_id, t.status, t.realised_pnl, t.commission, t.swap,
+                 COALESCE(t.account_currency, 'UNKNOWN') AS currency, t.trade_intent_id
+          FROM trading.trades t
+          JOIN broker.broker_connections bc
+            ON bc.id = t.broker_connection_id AND bc.user_id = t.user_id
+          WHERE t.user_id = $1
+            AND ($2::uuid IS NULL OR t.broker_connection_id = $2::uuid)
+            AND (
+              (t.status = 'CLOSED' AND t.closed_at IS NOT NULL
+                 AND t.closed_at >= NOW() - ($3::int * INTERVAL '1 day'))
+              OR (t.status <> 'CLOSED' AND t.opened_at IS NOT NULL
+                 AND t.opened_at >= NOW() - ($3::int * INTERVAL '1 day'))
+            )
+        ),
+        executed_attribution AS (
+          SELECT DISTINCT ON (d.trade_intent_id)
+            d.trade_intent_id,
             COALESCE(
-              d.governance->'crossStrategy'->'arbitration'->>'selectedFamily',
+              CASE
+                WHEN d.governance->'crossStrategy'->>'executionAuthorityPath'
+                       = 'CROSS_STRATEGY_ARBITRATION'
+                THEN d.governance->'crossStrategy'->'arbitration'->>'selectedFamily'
+              END,
+              ti.strategy_code,
               d.governance->'multimodelEnsemble'->>'strategyRoute',
-              'UNKNOWN'
-            ) AS strategy,
-            t.status, t.realised_pnl, t.commission, t.swap
+              'UNATTRIBUTED'
+            ) AS strategy
           FROM trading.m1_tactical_decisions d
-          LEFT JOIN LATERAL (
-            SELECT t.* FROM trading.trades t
-            WHERE t.trade_intent_id = d.trade_intent_id
-              AND t.user_id = d.user_id
-              AND t.broker_connection_id = d.broker_connection_id
-            ORDER BY t.opened_at DESC NULLS LAST, t.created_at DESC
-            LIMIT 1
-          ) t ON TRUE
+          LEFT JOIN trading.trade_intents ti ON ti.id = d.trade_intent_id
           WHERE d.user_id = $1
-            AND ($2::text IS NULL OR d.broker_connection_id = $2)
-            AND d.evaluated_at >= NOW() - ($3::int * INTERVAL '1 day')
+            AND ($2::uuid IS NULL OR d.broker_connection_id = $2::uuid)
             AND d.trade_intent_id IS NOT NULL
+          ORDER BY d.trade_intent_id, d.evaluated_at ASC, d.created_at ASC, d.id ASC
+        ),
+        attributed AS (
+          SELECT
+            st.trade_id, st.status, st.realised_pnl, st.commission, st.swap, st.currency,
+            COALESCE(ea.strategy, 'UNATTRIBUTED') AS strategy,
+            (st.status = 'CLOSED' AND st.realised_pnl IS NOT NULL
+               AND st.commission IS NOT NULL AND st.swap IS NOT NULL) AS settled
+          FROM scoped_trades st
+          LEFT JOIN executed_attribution ea ON ea.trade_intent_id = st.trade_intent_id
         )
         SELECT strategy,
-               COUNT(*) FILTER (WHERE status = 'CLOSED' AND realised_pnl IS NOT NULL
-                 AND commission IS NOT NULL AND swap IS NOT NULL) AS closed_trades,
-               COUNT(*) FILTER (WHERE status IS DISTINCT FROM 'CLOSED' OR realised_pnl IS NULL
-                 OR commission IS NULL OR swap IS NULL) AS unsettled_trades,
-               COALESCE(SUM(GREATEST(realised_pnl - abs(commission) + swap, 0))
-                 FILTER (WHERE status = 'CLOSED' AND realised_pnl IS NOT NULL
-                   AND commission IS NOT NULL AND swap IS NOT NULL), 0) AS gross_gains,
-               COALESCE(SUM(LEAST(realised_pnl - abs(commission) + swap, 0))
-                 FILTER (WHERE status = 'CLOSED' AND realised_pnl IS NOT NULL
-                   AND commission IS NOT NULL AND swap IS NOT NULL), 0) AS gross_losses,
-               COALESCE(SUM(abs(commission)) FILTER (WHERE status = 'CLOSED'
-                 AND commission IS NOT NULL), 0) AS commissions,
-               COALESCE(SUM(realised_pnl - abs(commission) + swap) FILTER (WHERE status = 'CLOSED'
-                 AND realised_pnl IS NOT NULL AND commission IS NOT NULL AND swap IS NOT NULL), 0) AS net_pnl
-        FROM linked
-        GROUP BY strategy
-        ORDER BY strategy
+               currency,
+               COUNT(*) FILTER (WHERE settled) AS closed_trades,
+               COUNT(*) FILTER (WHERE NOT settled) AS unsettled_trades,
+               COALESCE(SUM(realised_pnl) FILTER (WHERE settled AND realised_pnl > 0), 0) AS gross_gains,
+               COALESCE(SUM(realised_pnl) FILTER (WHERE settled AND realised_pnl < 0), 0) AS gross_losses,
+               COALESCE(SUM(ABS(commission)) FILTER (WHERE settled), 0) AS commissions,
+               COALESCE(SUM(swap) FILTER (WHERE settled), 0) AS swaps,
+               COALESCE(SUM(realised_pnl - ABS(commission) + swap) FILTER (WHERE settled), 0) AS net_pnl
+        FROM attributed
+        GROUP BY strategy, currency
+        ORDER BY strategy, currency
       `,
-      [input.userId, input.brokerConnectionId ?? null, input.days ?? 30],
+      [
+        input.userId,
+        parseOptionalUuid(input.brokerConnectionId, 'brokerConnectionId'),
+        input.days ?? 30,
+      ],
     )) as Array<Record<string, unknown>>;
     return rows.map((row) => ({
-      strategy: String(row.strategy ?? 'UNKNOWN'),
+      strategy: String(row.strategy ?? 'UNATTRIBUTED'),
+      currency: String(row.currency ?? 'UNKNOWN'),
       closedTrades: Number(row.closed_trades ?? 0),
       unsettledTrades: Number(row.unsettled_trades ?? 0),
-      grossGainsUsd: Number(row.gross_gains ?? 0),
-      grossLossesUsd: Number(row.gross_losses ?? 0),
-      commissionsUsd: Number(row.commissions ?? 0),
-      netPnlUsd: Number(row.net_pnl ?? 0),
+      grossGains: Number(row.gross_gains ?? 0),
+      grossLosses: Number(row.gross_losses ?? 0),
+      commissions: Number(row.commissions ?? 0),
+      swaps: Number(row.swaps ?? 0),
+      netPnl: Number(row.net_pnl ?? 0),
     }));
   }
 

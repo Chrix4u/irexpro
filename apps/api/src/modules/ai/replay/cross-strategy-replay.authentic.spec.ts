@@ -46,7 +46,10 @@ const GRID_STEP_MS = 15 * 60_000;
 
 /** HistData ASCII: `YYYYMMDD HHMMSS;open;high;low;close;volume` in EST. */
 function parseHistData(file: string): StructureCandleInput[] {
-  const rows = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter((line) => line.trim());
+  const rows = fs
+    .readFileSync(file, 'utf8')
+    .split(/\r?\n/)
+    .filter((line) => line.trim());
   const out: StructureCandleInput[] = [];
   for (const line of rows) {
     const [stamp, open, high, low, close] = line.split(';');
@@ -73,10 +76,19 @@ function parseHistData(file: string): StructureCandleInput[] {
 
 function observedDeals(): TradeRecord[] {
   const csvPath = path.join(
-    __dirname, '..', '..', '..', '..', 'scripts', 'fixtures',
+    __dirname,
+    '..',
+    '..',
+    '..',
+    '..',
+    'scripts',
+    'fixtures',
     'pepperstone-demo-deal-fingerprints.csv',
   );
-  const lines = fs.readFileSync(csvPath, 'utf8').split(/\r?\n/).filter((l) => l.trim());
+  const lines = fs
+    .readFileSync(csvPath, 'utf8')
+    .split(/\r?\n/)
+    .filter((l) => l.trim());
   const header = lines[0]!.split(',');
   const trades: TradeRecord[] = [];
   for (const line of lines.slice(1)) {
@@ -154,6 +166,11 @@ function observedDeals(): TradeRecord[] {
       decisionPoints,
       observedTrades: observed,
       provenance: 'VERIFIED_THIRD_PARTY',
+      // Finding 6 (2026-12-01): HistData publishes BID bars — declare the
+      // candle price basis so the executable-price audit (BUY enters at
+      // ask, SELL exits at ask) is applied and any missing-spread bias is
+      // recorded instead of hidden.
+      dataBasis: 'BID',
       variants: [
         'A_PRODUCTION_BASELINE',
         'B_BASELINE_MINUS_QUARANTINED',
@@ -174,7 +191,9 @@ function observedDeals(): TradeRecord[] {
     // never silently retained or dropped).
     const b = reports.find((r) => r.variant === 'B_BASELINE_MINUS_QUARANTINED')!;
     expect(b.authorizedCount).toBe(0);
-    expect(b.decisions.filter((d) => d.note === 'AUTHORITY_ATTRIBUTION_UNAVAILABLE')).toHaveLength(424);
+    expect(b.decisions.filter((d) => d.note === 'AUTHORITY_ATTRIBUTION_UNAVAILABLE')).toHaveLength(
+      424,
+    );
 
     // Variant F is not run without a qualified model.
     const f = reports.find((r) => r.variant === 'F_TRAINED_MODEL_ADVISORY')!;
@@ -183,7 +202,7 @@ function observedDeals(): TradeRecord[] {
     // Simulated variants must stay a small minority of grid points (a
     // strategy that trades constantly cannot survive costs).
     for (const report of reports) {
-      if (report.variant.startsWith(('C_'))) {
+      if (report.variant.startsWith('C_')) {
         const rate = report.authorizedCount / Math.max(1, report.decisions.length);
         expect(rate).toBeLessThan(0.2);
       }
@@ -242,7 +261,7 @@ function observedDeals(): TradeRecord[] {
     expect(fs.existsSync(outFile)).toBe(true);
 
     // Console summary for the research log.
-    // eslint-disable-next-line no-console
+
     console.log(
       'authentic replay summary:',
       JSON.stringify(

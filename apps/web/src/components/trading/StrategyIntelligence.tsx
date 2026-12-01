@@ -33,16 +33,32 @@ type Decision = {
   evaluatedAt: string;
   executionAuthority: string;
   blockers: string[];
-  crossStrategy: {
+                crossStrategy: {
     snapshotFingerprint: string;
     provenance: string;
     primaryWindow: number | null;
     complete: boolean;
     stalenessReasons: string[];
+    mode: "shadow" | "authorized";
+    executionAuthorityPath: string | null;
+    authorityBindingRefusalReason: string | null;
     dataCompleteness: {
       m1Available: number;
+      m1Requested: number;
       m5Available: number;
-      windows: { window: number; bars: number; available: boolean }[];
+      windows: {
+        window: number;
+        bars: number;
+        available: boolean;
+        contiguous: boolean;
+      }[];
+      historyProvenance: {
+        deepHistoryRequested: number;
+        deepHistoryAvailable: number;
+        deepHistoryUsed: boolean;
+        deepHistoryLoadMs: number;
+        tacticalM1Bars: number;
+      } | null;
     };
     arbitration: {
       decision: string;
@@ -53,6 +69,7 @@ type Decision = {
       decisionId: string;
       ruleTrace: { rule: string; detail: string; outcome: string }[];
       authorized: boolean;
+      mode: "shadow" | "authorized";
     };
     assessments: Assessment[];
   } | null;
@@ -68,12 +85,15 @@ type Decision = {
 
 type Economics = {
   strategy: string;
+  /** Actual account currency of the linked trades (never summed across currencies). */
+  currency: string;
   closedTrades: number;
   unsettledTrades: number;
-  grossGainsUsd: number;
-  grossLossesUsd: number;
-  commissionsUsd: number;
-  netPnlUsd: number;
+  grossGains: number;
+  grossLosses: number;
+  commissions: number;
+  swaps: number;
+  netPnl: number;
 };
 
 type Snapshot = {
@@ -100,7 +120,7 @@ const familyLabels: Record<string, string> = {
 };
 
 function money(value: number): string {
-  return `$${value.toFixed(2)}`;
+  return `${value.toFixed(2)}`;
 }
 
 /**
@@ -198,10 +218,10 @@ export function StrategyIntelligence({ brokerConnectionId }: { brokerConnectionI
                     <div>
                       <strong>Final arbitration:</strong>{" "}
                       {decision.crossStrategy.arbitration.decision} ·{" "}
-                      {decision.crossStrategy.arbitration.outcome}
-                      {decision.crossStrategy.arbitration.authorized
-                        ? " (authorized)"
-                        : " (no execution authority)"}{" "}
+                      {decision.crossStrategy.arbitration.outcome} ·{" "}
+                      {decision.crossStrategy.mode === "authorized"
+                        ? "authorized (bound execution authority)"
+                        : "shadow (no execution authority)"}{" "}
                       · confidence {decision.crossStrategy.arbitration.confidence.toFixed(2)}
                       {decision.crossStrategy.arbitration.afterCostExpectedR != null
                         ? ` · after-cost expected R ${decision.crossStrategy.arbitration.afterCostExpectedR.toFixed(2)}`
@@ -312,6 +332,11 @@ export function StrategyIntelligence({ brokerConnectionId }: { brokerConnectionI
             ))}
             <section aria-label="Strategy economics" style={{ marginTop: "0.75rem" }}>
               <h4>Strategy economics (last 30 days, after costs)</h4>
+              <small>
+                Grouped by executed strategy attribution and actual account currency; only
+                completely settled closed trades contribute money amounts. Gross amounts are
+                before commissions and swaps; net = gross &minus; commissions + swaps.
+              </small>
               {snapshot.strategyEconomics.length === 0 ? (
                 <p>No linked settled trades in the last 30 days.</p>
               ) : (
@@ -319,24 +344,28 @@ export function StrategyIntelligence({ brokerConnectionId }: { brokerConnectionI
                   <thead>
                     <tr>
                       <th>Strategy</th>
+                      <th>Currency</th>
                       <th>Closed</th>
                       <th>Unsettled</th>
                       <th>Gross gains</th>
                       <th>Gross losses</th>
                       <th>Commissions</th>
+                      <th>Swaps</th>
                       <th>Net</th>
                     </tr>
                   </thead>
                   <tbody>
                     {snapshot.strategyEconomics.map((row) => (
-                      <tr key={row.strategy}>
+                      <tr key={`${row.strategy}-${row.currency}`}>
                         <td>{row.strategy}</td>
+                        <td>{row.currency}</td>
                         <td>{row.closedTrades}</td>
                         <td>{row.unsettledTrades}</td>
-                        <td>{money(row.grossGainsUsd)}</td>
-                        <td>{money(row.grossLossesUsd)}</td>
-                        <td>{money(row.commissionsUsd)}</td>
-                        <td>{money(row.netPnlUsd)}</td>
+                        <td>{money(row.grossGains)}</td>
+                        <td>{money(row.grossLosses)}</td>
+                        <td>{money(row.commissions)}</td>
+                        <td>{money(row.swaps)}</td>
+                        <td>{money(row.netPnl)}</td>
                       </tr>
                     ))}
                   </tbody>

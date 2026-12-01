@@ -13,9 +13,7 @@
 import { ExecutionMode } from '../execution/interfaces/execution-authority';
 import * as fs from 'fs';
 import * as path from 'path';
-import {
-  M1_TACTICAL_ROLLOUT_POLICY_V8,
-} from './m1-tactical-scheduler.service';
+import { M1_TACTICAL_ROLLOUT_POLICY_V8 } from './m1-tactical-scheduler.service';
 import {
   cleanContinuationFeatures,
   driveFeatures,
@@ -49,9 +47,7 @@ describe('cross-strategy scheduler integration', () => {
     // Broker-native provenance flows through from the market snapshot.
     expect(buy.governance.crossStrategy.provenance).toBe('BROKER_NATIVE');
     // All six evaluator assessments are recorded with honest calibration.
-    const ids: string[] = buy.governance.crossStrategy.assessments.map(
-      (a: any) => a.strategyId,
-    );
+    const ids: string[] = buy.governance.crossStrategy.assessments.map((a: any) => a.strategyId);
     expect(ids).toEqual([
       'BULLISH_TREND_CONTINUATION',
       'BEARISH_TREND_CONTINUATION',
@@ -112,5 +108,86 @@ describe('cross-strategy scheduler integration', () => {
         );
       }
     }
+  });
+
+  it('labels the persisted record shadow unless the bound authority exists (finding 4)', async () => {
+    const h = harness();
+    await h.service.runOnce(new Date('2026-10-15T10:30:00.000Z'));
+    const record: any = h.recordDecision.mock.calls
+      .map((call: any[]) => call[0])
+      .find((value: any) => value.instrument === 'EURUSD' && value.direction === 'BUY');
+    expect(record?.governance.crossStrategy).not.toBeNull();
+    // Flag OFF (default): shadow mode, no binding, explicit refusal reason.
+    expect(record.governance.crossStrategy.mode).toBe('shadow');
+    expect(record.governance.crossStrategy.authorityBinding).toBeNull();
+    expect(record.governance.crossStrategy.authorityBindingRefusalReason).toBe(
+      'ARBITRATION_DISABLED_SHADOW_ONLY',
+    );
+    // The verified scope is recorded with the decision for audit.
+    expect(record.governance.crossStrategy.scope).toMatchObject({
+      accountType: 'DEMO',
+      ownerVerified: true,
+    });
+  });
+
+  it('fetches the deep M1 history once per instrument scan and records honest provenance (finding 5)', async () => {
+    const h = harness();
+    await h.service.runOnce(new Date('2026-10-15T10:30:00.000Z'));
+    expect(h.loadDeepM1History).toHaveBeenCalled();
+    const record: any = h.recordDecision.mock.calls
+      .map((call: any[]) => call[0])
+      .find((value: any) => value.instrument === 'EURUSD' && value.direction === 'BUY');
+    const completeness = record.governance.crossStrategy.dataCompleteness;
+    expect(completeness.m1Requested).toBe(480);
+    expect(completeness.historyProvenance).toMatchObject({
+      deepHistoryRequested: 480,
+      tacticalM1Bars: 60,
+    });
+  });
+
+  it('a LIVE connection scope never receives arbitration authorization (finding 4 negative test)', async () => {
+    const h = harness({
+      configValues: { IREXPRO_CROSS_STRATEGY_ARBITRATION: 'enabled' },
+      connectionScope: {
+        accountType: 'LIVE',
+        ownerVerified: true,
+        connectionStatus: 'CONNECTED',
+      },
+    });
+    await h.service.runOnce(new Date('2026-10-15T10:30:00.000Z'));
+    const records: any[] = h.recordDecision.mock.calls.map((call: any[]) => call[0]);
+    expect(records.length).toBeGreaterThan(0);
+    for (const record of records) {
+      // LIVE scope: no binding is ever produced, and the refusal reason is
+      // explicit — the arbitration authority is DEMO-only, fail closed.
+      expect(record.governance.crossStrategy.mode).toBe('shadow');
+      expect(record.governance.crossStrategy.authorityBinding).toBeNull();
+      expect(record.governance.crossStrategy.authorityBindingRefusalReason).toBe(
+        'SCOPE_LIVE_CONNECTION',
+      );
+      expect(record.executionAuthority).toBe('NONE');
+    }
+    expect(h.receiveSignal).not.toHaveBeenCalled();
+  });
+
+  it('an unverified connection scope never receives arbitration authorization (finding 4 negative test)', async () => {
+    const h = harness({
+      configValues: { IREXPRO_CROSS_STRATEGY_ARBITRATION: 'enabled' },
+      connectionScope: {
+        accountType: 'UNKNOWN',
+        ownerVerified: false,
+        connectionStatus: null,
+      },
+    });
+    await h.service.runOnce(new Date('2026-10-15T10:30:00.000Z'));
+    const records: any[] = h.recordDecision.mock.calls.map((call: any[]) => call[0]);
+    for (const record of records) {
+      expect(record.governance.crossStrategy.authorityBinding).toBeNull();
+      expect(record.governance.crossStrategy.authorityBindingRefusalReason).toBe(
+        'SCOPE_NOT_VERIFIED_DEMO',
+      );
+      expect(record.executionAuthority).toBe('NONE');
+    }
+    expect(h.receiveSignal).not.toHaveBeenCalled();
   });
 });

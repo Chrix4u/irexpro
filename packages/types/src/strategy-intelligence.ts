@@ -62,7 +62,16 @@ export interface StrategyIntelligenceArbitrationView {
   decisionId: string;
   snapshotFingerprint: string;
   ruleTrace: StrategyIntelligenceArbitrationRuleTraceView[];
+  /** The arbiter's own authorization verdict for its family/direction. */
   authorized: boolean;
+  /**
+   * How this record relates to execution: 'shadow' records are research
+   * evidence that never executed anything; 'authorized' is only ever set
+   * when the decision-time binding (exact verified DEMO account, instrument,
+   * direction, snapshot fingerprint and persisted authority) actually held.
+   * A shadow decision is never presented as execution authority.
+   */
+  mode: 'shadow' | 'authorized';
 }
 
 export interface StrategyIntelligenceQuarantineView {
@@ -107,6 +116,34 @@ export interface StrategyIntelligenceDecisionView {
 
 export interface StrategyIntelligenceView {
   decisions: StrategyIntelligenceDecisionView[];
+  readOnly: true;
+  executionAuthority: 'NONE';
+}
+
+/**
+ * Per-strategy economics of linked trades, grouped by the AUTHORITATIVE
+ * executed intent attribution AND by the actual account currency (values are
+ * never summed across currencies). grossGains/grossLosses are gross of costs;
+ * commissions and swaps are reported separately; netPnl = realised −
+ * |commission| + swap. Only completely settled CLOSED trades contribute
+ * money amounts; incomplete settlements are counted as unsettledTrades and
+ * never zero-filled.
+ */
+export interface StrategyIntelligenceEconomicsView {
+  strategy: string;
+  currency: string;
+  closedTrades: number;
+  unsettledTrades: number;
+  grossGains: number;
+  grossLosses: number;
+  commissions: number;
+  swaps: number;
+  netPnl: number;
+}
+
+export interface StrategyIntelligenceSnapshot {
+  decisions: StrategyIntelligenceDecisionView[];
+  strategyEconomics: StrategyIntelligenceEconomicsView[];
   readOnly: true;
   executionAuthority: 'NONE';
 }

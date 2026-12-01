@@ -47,20 +47,32 @@ const snapshot = (overrides: Record<string, unknown> = {}) => ({
       barTime: "2026-12-02T09:29:00Z",
       evaluatedAt: "2026-12-02T09:30:00Z",
       executionAuthority: "NONE",
-      blockers: ["CROSS_STRATEGY_ARBITRATION_UNAVAILABLE"],
+      blockers: ["CROSS_STRATEGY_AUTHORITY_BINDING_ARBITRATION_DISABLED_SHADOW_ONLY"],
       crossStrategy: {
-        snapshotFingerprint: "css-abcdef12",
+        snapshotFingerprint:
+          "css-3f9a1c2b8d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
         provenance: "BROKER_NATIVE",
         primaryWindow: 480,
         complete: true,
         stalenessReasons: [],
+        mode: "shadow",
+        executionAuthorityPath: "PRIMARY_PLAN_B",
+        authorityBindingRefusalReason: "ARBITRATION_DISABLED_SHADOW_ONLY",
         dataCompleteness: {
           m1Available: 480,
+          m1Requested: 480,
           m5Available: 96,
           windows: [
-            { window: 60, bars: 60, available: true },
-            { window: 480, bars: 480, available: true },
+            { window: 60, bars: 60, available: true, contiguous: true },
+            { window: 480, bars: 480, available: true, contiguous: true },
           ],
+          historyProvenance: {
+            deepHistoryRequested: 480,
+            deepHistoryAvailable: 480,
+            deepHistoryUsed: true,
+            deepHistoryLoadMs: 41,
+            tacticalM1Bars: 60,
+          },
         },
         arbitration: {
           decision: "BUY",
@@ -73,6 +85,7 @@ const snapshot = (overrides: Record<string, unknown> = {}) => ({
             { rule: "R1_CONTINUATION_VS_WEAK_REVERSAL", detail: "longR1=true", outcome: "APPLY" },
           ],
           authorized: false,
+          mode: "shadow",
         },
         assessments: [
           assessment("BULLISH_TREND_CONTINUATION", "BUY"),
@@ -96,12 +109,14 @@ const snapshot = (overrides: Record<string, unknown> = {}) => ({
   strategyEconomics: [
     {
       strategy: "TREND_CONTINUATION",
+      currency: "USD",
       closedTrades: 12,
       unsettledTrades: 1,
-      grossGainsUsd: 210.5,
-      grossLossesUsd: -180.25,
-      commissionsUsd: 72.0,
-      netPnlUsd: -41.75,
+      grossGains: 210.5,
+      grossLosses: -180.25,
+      commissions: 72.0,
+      swaps: -1.5,
+      netPnl: -43.25,
     },
   ],
   readOnly: true,
@@ -138,8 +153,8 @@ describe("StrategyIntelligence", () => {
     expect(screen.getAllByText("BUY").length).toBeGreaterThan(0);
     expect(screen.getAllByText("WAIT").length).toBeGreaterThan(0);
     expect(screen.getByText(/AUTHORIZE_CONTINUATION/)).toBeInTheDocument();
-    expect(screen.getAllByText(/no execution authority/).length).toBeGreaterThan(0);
-    expect(screen.getByText("$-41.75")).toBeInTheDocument();
+    expect(screen.getAllByText(/shadow \(no execution authority\)/).length).toBeGreaterThan(0);
+    expect(screen.getByText("-43.25")).toBeInTheDocument();
     expect(screen.getByText(/after-cost expected R 1.42/)).toBeInTheDocument();
   });
 
@@ -168,9 +183,48 @@ describe("StrategyIntelligence", () => {
     requestMock.mockResolvedValue(snapshot());
     render(<StrategyIntelligence brokerConnectionId="conn-1" />);
     fireEvent.click(screen.getByText("Strategy Intelligence"));
-    expect(await screen.findByText(/CROSS_STRATEGY_ARBITRATION_UNAVAILABLE/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/CROSS_STRATEGY_AUTHORITY_BINDING_ARBITRATION_DISABLED_SHADOW_ONLY/),
+    ).toBeInTheDocument();
     expect(screen.getByText(/NOT_APPLICABLE_CONTINUATION/)).toBeInTheDocument();
     expect(screen.getByText(/not blocked/)).toBeInTheDocument();
+  });
+
+  it("separates currencies and shows swaps (never sums across currencies)", async () => {
+    requestMock.mockResolvedValue(
+      snapshot({
+        strategyEconomics: [
+          {
+            strategy: "TREND_CONTINUATION",
+            currency: "USD",
+            closedTrades: 12,
+            unsettledTrades: 1,
+            grossGains: 210.5,
+            grossLosses: -180.25,
+            commissions: 72.0,
+            swaps: -1.5,
+            netPnl: -43.25,
+          },
+          {
+            strategy: "TREND_CONTINUATION",
+            currency: "EUR",
+            closedTrades: 2,
+            unsettledTrades: 0,
+            grossGains: 25.0,
+            grossLosses: 0,
+            commissions: 12.0,
+            swaps: 0,
+            netPnl: 13.0,
+          },
+        ],
+      }),
+    );
+    render(<StrategyIntelligence brokerConnectionId="conn-1" />);
+    fireEvent.click(screen.getByText("Strategy Intelligence"));
+    expect(await screen.findByText("Bullish Trend Continuation")).toBeInTheDocument();
+    expect(screen.getAllByText("USD").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("EUR").length).toBeGreaterThan(0);
+    expect(screen.getByText("-1.50")).toBeInTheDocument();
   });
 
   it("shows the analyzed candle windows and provenance", async () => {

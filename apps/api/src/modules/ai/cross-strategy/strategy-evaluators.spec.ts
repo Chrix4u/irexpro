@@ -94,9 +94,8 @@ function assertContract(assessment: StrategyAssessment, side: 'BULLISH' | 'BEARI
   expect(assessment.score).toBeLessThanOrEqual(1);
   // A bullish evaluator can only recommend BUY or ABSTAIN; a bearish one
   // only SELL or ABSTAIN. Never the opposite direction.
-  const allowed: StrategyAssessment['recommendation'][] = side === 'BULLISH'
-    ? ['BUY', 'ABSTAIN']
-    : ['SELL', 'ABSTAIN'];
+  const allowed: StrategyAssessment['recommendation'][] =
+    side === 'BULLISH' ? ['BUY', 'ABSTAIN'] : ['SELL', 'ABSTAIN'];
   expect(allowed).toContain(assessment.recommendation);
   // Calibrated probability is honest: null unless a cohort exists.
   expect(assessment.calibratedProbability).toBeNull();
@@ -144,7 +143,9 @@ describe('trend continuation evaluators', () => {
     // Final candle: fresh break with displacement.
     closes[closes.length - 1] = closes[closes.length - 2]! + 0.0009;
     const snapshot = snapshotWith(
-      seriesFromCloses(closes, { startTime: new Date(DECISION.getTime() - 30_000 - closes.length * 60_000) }),
+      seriesFromCloses(closes, {
+        startTime: new Date(DECISION.getTime() - 30_000 - closes.length * 60_000),
+      }),
     );
     const bullish = evaluateTrendContinuation(snapshot, EVALUATOR_POLICY_V1, 'BULLISH');
     const bearish = evaluateTrendContinuation(snapshot, EVALUATOR_POLICY_V1, 'BEARISH');
@@ -172,7 +173,10 @@ describe('confirmed reversal evaluators', () => {
     });
     const snapshot = snapshotWith(
       rows,
-      bullishReversalSeries(96, { startTime: new Date(DECISION.getTime() - 96 * 5 * 60_000), barMinutes: 5 }),
+      bullishReversalSeries(96, {
+        startTime: new Date(DECISION.getTime() - 96 * 5 * 60_000),
+        barMinutes: 5,
+      }),
     );
     const bullish = evaluateConfirmedReversal(snapshot, EVALUATOR_POLICY_V1, 'BULLISH');
     expect(['CONFIRMED', 'PENDING']).toContain(bullish.entryConfirmation.status);
@@ -186,7 +190,9 @@ describe('confirmed reversal evaluators', () => {
     const closes = rows.map((r) => Number(r.close));
     closes[closes.length - 1] = closes[closes.length - 2]! - 0.0002;
     const snapshot = snapshotWith(
-      seriesFromCloses(closes, { startTime: new Date(DECISION.getTime() - 30_000 - closes.length * 60_000) }),
+      seriesFromCloses(closes, {
+        startTime: new Date(DECISION.getTime() - 30_000 - closes.length * 60_000),
+      }),
     );
     const bearish = evaluateConfirmedReversal(snapshot, EVALUATOR_POLICY_V1, 'BEARISH');
     expect(bearish.entryConfirmation.status).toBe('REJECTED');
@@ -206,7 +212,9 @@ describe('early transition evaluators', () => {
     closes[closes.length - 2] = last + 0.0006;
     closes[closes.length - 1] = last + 0.001;
     const snapshot = snapshotWith(
-      seriesFromCloses(closes, { startTime: new Date(DECISION.getTime() - 30_000 - closes.length * 60_000) }),
+      seriesFromCloses(closes, {
+        startTime: new Date(DECISION.getTime() - 30_000 - closes.length * 60_000),
+      }),
     );
     const bullish = evaluateEarlyTransition(snapshot, EVALUATOR_POLICY_V1, 'BULLISH');
     expect(['PENDING', 'REJECTED', 'CONFIRMED']).toContain(bullish.entryConfirmation.status);

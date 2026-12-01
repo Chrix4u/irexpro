@@ -1,11 +1,14 @@
-import type { StrategyIntelligenceView } from '@irexpro/types/strategy-intelligence';
+import type {
+  StrategyIntelligenceSnapshot,
+  StrategyIntelligenceView,
+} from '@irexpro/types/strategy-intelligence';
 import type { ApiClient } from './index';
 
 export interface StrategyIntelligenceApi {
   getSnapshot(options?: {
     brokerConnectionId?: string;
     instruments?: string[];
-  }): Promise<StrategyIntelligenceView>;
+  }): Promise<StrategyIntelligenceSnapshot>;
 }
 
 /**
@@ -26,7 +29,7 @@ export function createStrategyIntelligenceApi(
         params.set('instruments', options.instruments.join(','));
       }
       const query = params.toString();
-      return client.request<StrategyIntelligenceView>(
+      return client.request<StrategyIntelligenceSnapshot>(
         `/ai/strategy-intelligence${query ? `?${query}` : ''}`,
       );
     },

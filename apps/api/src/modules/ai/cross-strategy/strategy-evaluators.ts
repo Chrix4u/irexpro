@@ -24,10 +24,7 @@ import { M1_TACTICAL_POLICY_V2 } from '../m1-tactical-candidate';
 import type { CrossStrategySnapshot } from './cross-strategy-snapshot';
 import { primaryStructure } from './cross-strategy-snapshot';
 import { estimateCosts, type CostModelResult } from './cross-strategy-cost-model';
-import type {
-  StructureAnalysis,
-  StructureClassification,
-} from './market-structure';
+import type { StructureAnalysis, StructureClassification } from './market-structure';
 
 export const STRATEGY_EVALUATOR_VERSION = 'strategy-evaluators-v1';
 
@@ -187,7 +184,19 @@ function baseAssessment(
   context: EvaluatorContext,
   family: StrategyFamily,
   strategyId: StrategyId,
-): Omit<StrategyAssessment, 'score' | 'recommendation' | 'marketStructure' | 'trendStrength' | 'trendExhaustion' | 'entryConfirmation' | 'expectedReturns' | 'supportingEvidence' | 'contradictingEvidence' | 'invalidationConditions'> & {
+): Omit<
+  StrategyAssessment,
+  | 'score'
+  | 'recommendation'
+  | 'marketStructure'
+  | 'trendStrength'
+  | 'trendExhaustion'
+  | 'entryConfirmation'
+  | 'expectedReturns'
+  | 'supportingEvidence'
+  | 'contradictingEvidence'
+  | 'invalidationConditions'
+> & {
   score: number;
   recommendation: TradeRecommendation;
   marketStructure: StrategyAssessment['marketStructure'];
@@ -252,9 +261,7 @@ export function evaluateTrendContinuation(
   const assessment = baseAssessment(
     context,
     'TREND_CONTINUATION',
-    side === 'BULLISH'
-      ? 'BULLISH_TREND_CONTINUATION'
-      : 'BEARISH_TREND_CONTINUATION',
+    side === 'BULLISH' ? 'BULLISH_TREND_CONTINUATION' : 'BEARISH_TREND_CONTINUATION',
   );
   const { features, structure, sign } = context;
   if (!features || !structure) {
@@ -276,11 +283,9 @@ export function evaluateTrendContinuation(
   const emaSeparation = aligned(features.emaSeparationAtr, sign);
   const emaSlope = aligned(features.emaSlopeAtr, sign);
   const m5BodyPressure3 = aligned(features.m5BodyPressure3, sign);
-  const breakoutAtr = sign > 0 ? features.breakoutUpAtr : features.breakoutDownAtr;
   const failedBreakoutWithDirection =
     sign > 0 ? features.failedBreakoutUp : features.failedBreakoutDown;
-  const trendAligned =
-    structure.trendState === (sign > 0 ? 'UPTREND' : 'DOWNTREND');
+  const trendAligned = structure.trendState === (sign > 0 ? 'UPTREND' : 'DOWNTREND');
   const exhaustion = structure.exhaustion.score;
 
   // Trend strength: structural trend + EMA geometry + HTF agreement + M5 body.
@@ -375,7 +380,11 @@ export function evaluateTrendContinuation(
   if (structuralContinuation && featureShape && exhaustion < policy.maxExhaustionForContinuation) {
     assessment.entryConfirmation = {
       status: 'CONFIRMED',
-      evidence: ['STRUCTURE_TREND_CONTINUATION_ALIGNED', 'FEATURE_CONTINUATION_SHAPE', 'EXHAUSTION_BELOW_FLOOR'],
+      evidence: [
+        'STRUCTURE_TREND_CONTINUATION_ALIGNED',
+        'FEATURE_CONTINUATION_SHAPE',
+        'EXHAUSTION_BELOW_FLOOR',
+      ],
     };
     assessment.recommendation = directionWords(context.side);
   } else if (structuralContinuation && featureShape) {
@@ -532,17 +541,13 @@ export function evaluateConfirmedReversal(
   } else if (structuralReversal && (featureImpulse || m5Confirmed)) {
     assessment.entryConfirmation = {
       status: 'PENDING',
-      evidence: [
-        'STRUCTURE_CONFIRMED_BUT_M1_IMPULSE_OR_M5_CONFIRMATION_INCOMPLETE',
-      ],
+      evidence: ['STRUCTURE_CONFIRMED_BUT_M1_IMPULSE_OR_M5_CONFIRMATION_INCOMPLETE'],
     };
   } else {
     assessment.entryConfirmation = {
       status: 'REJECTED',
       evidence: [
-        structuralReversal
-          ? 'REVERSAL_IMPULSE_NOT_PRESENT'
-          : 'NO_CONFIRMED_REVERSAL_STRUCTURE',
+        structuralReversal ? 'REVERSAL_IMPULSE_NOT_PRESENT' : 'NO_CONFIRMED_REVERSAL_STRUCTURE',
         ...(m5Confirmed ? [] : ['M5_CONFIRMATION_MISSING']),
       ],
     };
@@ -682,9 +687,7 @@ export function evaluateEarlyTransition(
   } else if (localImpulseAgainstHtf || (earlyStructure && divergenceAligned)) {
     assessment.entryConfirmation = {
       status: 'PENDING',
-      evidence: [
-        localImpulseAgainstHtf ? 'LOCAL_IMPULSE_ONLY' : 'EARLY_STRUCTURE_WITHOUT_IMPULSE',
-      ],
+      evidence: [localImpulseAgainstHtf ? 'LOCAL_IMPULSE_ONLY' : 'EARLY_STRUCTURE_WITHOUT_IMPULSE'],
     };
   } else {
     assessment.entryConfirmation = {

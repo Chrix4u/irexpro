@@ -45,6 +45,42 @@ import type { TradeRecord, ReplayProvenance } from './cost-metrics';
 
 export const CROSS_STRATEGY_REPLAY_VERSION = 'cross-strategy-replay-v1';
 
+/**
+ * FROZEN candidate parameters (independent review finding 6, 2026-12-01).
+ * Every re-evaluation variant runs with exactly these constants — the same
+ * frozen values the committed November 2026 report was produced with. The
+ * manifest is exported so any report can prove which parameters produced
+ * it, and a regression test pins it against accidental drift. Retrospective
+ * re-tuning on the evaluated window is prohibited; later untouched periods
+ * must be evaluated with this manifest unchanged.
+ */
+export const REPLAY_FROZEN_PARAMETERS = Object.freeze({
+  replayVersion: CROSS_STRATEGY_REPLAY_VERSION,
+  arbiterVersion: 'cross-strategy-arbiter-v1',
+  snapshotArtifact: 'cross-strategy-snapshot-v2',
+  evaluatorPolicy: 'EVALUATOR_POLICY_V1',
+  arbitrationPolicy: 'ARBITRATION_POLICY_V1',
+  m1TacticalPolicy: M1_TACTICAL_POLICY_V2.version,
+  structurePolicy: 'STRUCTURE_POLICY_V1',
+  costModel: 'cross-strategy-cost-v1',
+  evaluationHorizonBars: 240,
+  commissionPerLotRoundTurnUsd: 6,
+});
+
+/**
+ * Mandatory caveats attached to EVERY re-evaluation variant report so a
+ * simulated figure can never be mistaken for broker performance (finding 6).
+ */
+export const REPLAY_MANDATORY_CAVEATS: readonly string[] = Object.freeze([
+  'SIMULATION_NOT_BROKER_PERFORMANCE: all authorized-entry outcomes are simulated on historical candles; no order was placed, filled or settled.',
+  'EVALUATION_WINDOW_LIMITED: the committed authentic run covers Nov 10-13, 2026 only; no claim of robust out-of-sample profitability is made or implied.',
+  'COHORT_NON_COMPARABILITY: variant A walks the observed November owner cohort while C/D/E/F walk a separate decision grid; their counts and R sums are not comparable populations.',
+  'OVERLAP_AND_PORTFOLIO_NOT_MODELED: simultaneous authorizations across instruments are evaluated independently; real portfolio/margin/exposure constraints and overlapping positions are not replayed.',
+  'HORIZON_TRUNCATION: outcomes are capped at a 240-bar evaluation horizon; trades open at the horizon are valued at the last close, not at any actual exit.',
+  'NO_SWAP_OR_FINANCING: swap/financing costs are not modeled in the simulation; observed-fill baselines include them where the broker recorded them.',
+  'NO_PREVENTED_LOSS_PROOF: rejecting historical entries says nothing about what the account would have done instead; prevented-loss counts are observational, not counterfactual proof.',
+]);
+
 export type ReplayVariant =
   | 'A_PRODUCTION_BASELINE'
   | 'B_BASELINE_MINUS_QUARANTINED'
@@ -81,12 +117,16 @@ export interface ReplayDecisionPoint {
 
 export interface ReplayOutcome {
   basis: CostPriceBasis;
+  /** Candle price basis of the source series (executable-price audit). */
+  dataBasis: 'BID' | 'MID' | 'ASK';
   grossR: number;
   commissionR: number;
   totalCostR: number;
   netR: number;
   exit: 'STOP' | 'TARGET' | 'HORIZON';
   barsHeld: number;
+  /** Explicit executable-price assumptions applied (finding 6 audit). */
+  assumptions: string[];
 }
 
 export interface ReplayDecisionResult {
@@ -119,17 +159,30 @@ export interface ReplayVariantReport {
   newOpportunities: number;
   averageEvaluationMs: number;
   notes: string[];
+  /** Frozen parameters this variant ran with (finding 6). */
+  frozenParameters: Record<string, string | number>;
+  /** Mandatory simulation caveats (finding 6). */
+  caveats: string[];
 }
 
 function completedBefore(candles: StructureCandleInput[], minutes: number, at: Date) {
   const atMs = at.getTime();
   const durationMs = minutes * 60_000;
-  return candles.filter(
-    (candle) => new Date(candle.timestamp).getTime() + durationMs <= atMs,
-  );
+  return candles.filter((candle) => new Date(candle.timestamp).getTime() + durationMs <= atMs);
 }
 
-/** Conservative forward simulation: SL checked before TP within each bar. */
+/** Conservative forward simulation: SL checked before TP within each bar.
+ *
+ * Executable-price audit (finding 6): the source series' price basis is
+ * explicit. On BID bars a BUY enters at the ask (close + spread) and exits
+ * at the bid; a SELL enters at the bid and exits at the ask (exit price +
+ * spread). Stop/target triggers use the correct side: BUY stops when the
+ * BID low reaches the stop, BUY targets when the ASK (high + spread)
+ * reaches the target; SELL stops when the ASK (high - spread) reaches the
+ * stop, SELL targets when the BID low reaches the target. When the spread
+ * is unavailable the unadjusted price is used and the OPTIMISTIC bias is
+ * recorded explicitly — never hidden.
+ */
 function simulateOutcome(input: {
   instrument: string;
   direction: 'BUY' | 'SELL';
@@ -139,10 +192,45 @@ function simulateOutcome(input: {
   forward: StructureCandleInput[];
   commissionPerLotUsd: number;
   spreadPrice: number | null;
+  dataBasis: 'BID' | 'MID' | 'ASK';
 }): ReplayOutcome | null {
-  const { instrument, direction, entryPrice, stopDistance, targetR, forward } = input;
+  const { instrument, direction, stopDistance, targetR, forward } = input;
   if (forward.length === 0) return null;
   const sign = direction === 'BUY' ? 1 : -1;
+  const spread =
+    input.spreadPrice != null && Number.isFinite(input.spreadPrice) && input.spreadPrice > 0
+      ? input.spreadPrice
+      : null;
+  const assumptions: string[] = [];
+
+  // Executable entry price for the source basis.
+  let entryPrice = input.entryPrice;
+  if (input.dataBasis === 'BID') {
+    if (direction === 'BUY') {
+      if (spread != null) {
+        entryPrice = input.entryPrice + spread;
+        assumptions.push('BID_BASIS_BUY_ENTRY_AT_ASK_CLOSE_PLUS_SPREAD');
+      } else {
+        assumptions.push('BID_BASIS_SPREAD_UNAVAILABLE_BUY_ENTRY_OPTIMISTIC_BY_UNKNOWN_SPREAD');
+      }
+    } else {
+      assumptions.push('BID_BASIS_SELL_ENTRY_AT_BID_CLOSE');
+    }
+  } else if (input.dataBasis === 'ASK') {
+    if (direction === 'SELL') {
+      if (spread != null) {
+        entryPrice = input.entryPrice - spread;
+        assumptions.push('ASK_BASIS_SELL_ENTRY_AT_BID_CLOSE_MINUS_SPREAD');
+      } else {
+        assumptions.push('ASK_BASIS_SPREAD_UNAVAILABLE_SELL_ENTRY_OPTIMISTIC_BY_UNKNOWN_SPREAD');
+      }
+    } else {
+      assumptions.push('ASK_BASIS_BUY_ENTRY_AT_ASK_CLOSE');
+    }
+  } else {
+    assumptions.push('MID_BASIS_SYMMETRIC_PRICES_SPREAD_AS_COST');
+  }
+
   const stop = entryPrice - sign * stopDistance;
   const target = entryPrice + sign * stopDistance * targetR;
   const cost = estimateCosts(
@@ -167,9 +255,15 @@ function simulateOutcome(input: {
     const high = Number(candle.high);
     const low = Number(candle.low);
     const close = Number(candle.close);
+    // Correct-side trigger prices on BID/ASK bars (finding 6). On MID bars
+    // the offsets are zero and the check reduces to the symmetric case.
+    const buyStopLevel = low;
+    const buyTargetLevel = input.dataBasis === 'BID' ? high + (spread ?? 0) : high;
+    const sellStopLevel = input.dataBasis === 'BID' ? high - (spread ?? 0) : high;
+    const sellTargetLevel = low;
     // Conservative same-candle assumption: stop first.
-    const stopHit = direction === 'BUY' ? low <= stop : high >= stop;
-    const targetHit = direction === 'BUY' ? high >= target : low <= target;
+    const stopHit = direction === 'BUY' ? buyStopLevel <= stop : sellStopLevel >= stop;
+    const targetHit = direction === 'BUY' ? buyTargetLevel >= target : sellTargetLevel <= target;
     if (stopHit) {
       exit = 'STOP';
       exitPrice = stop;
@@ -186,15 +280,26 @@ function simulateOutcome(input: {
       exitPrice = close;
     }
   }
+  // Executable exit price for the source basis: a SELL buys back at the ask.
+  if (input.dataBasis === 'BID' && direction === 'SELL') {
+    if (spread != null) {
+      exitPrice = exitPrice + spread;
+      assumptions.push('BID_BASIS_SELL_EXIT_AT_ASK_PRICE_PLUS_SPREAD');
+    } else {
+      assumptions.push('BID_BASIS_SPREAD_UNAVAILABLE_SELL_EXIT_OPTIMISTIC_BY_UNKNOWN_SPREAD');
+    }
+  }
   const grossR = ((exitPrice - entryPrice) * sign) / stopDistance;
   return {
     basis: 'MIDPOINT',
+    dataBasis: input.dataBasis,
     grossR,
     commissionR: cost.commissionR,
     totalCostR: cost.totalCostR,
     netR: grossR - cost.totalCostR,
     exit,
     barsHeld,
+    assumptions,
   };
 }
 
@@ -271,6 +376,12 @@ export interface ReplayInput {
   provenance: ReplayProvenance;
   variants: ReplayVariant[];
   commissionPerLotUsd?: number;
+  /**
+   * Candle price basis of the source series (finding 6 audit): 'BID' bars
+   * need executable-side adjustments (BUY enters at ask, SELL exits at ask);
+   * 'MID' is the symmetric simulation basis. Defaults to 'MID'.
+   */
+  dataBasis?: 'BID' | 'MID' | 'ASK';
   /** Attribution map: observedTradeId -> execution authority path (for B). */
   authorityAttribution?: Record<string, string>;
   /** Qualified trained-model advisory (for F); null keeps F not-run. */
@@ -283,6 +394,11 @@ export function replayVariant(input: ReplayInput, variant: ReplayVariant): Repla
   const notes: string[] = [];
   const results: ReplayDecisionResult[] = [];
   const tradesById = new Map(input.observedTrades.map((t) => [t.tradeId, t]));
+  const dataBasis = input.dataBasis ?? 'MID';
+  notes.push(`DATA_BASIS_${dataBasis}_CANDLES`);
+  if (dataBasis === 'BID') {
+    notes.push('BID_BASIS_EXECUTABLE_PRICE_ADJUSTMENTS_APPLIED_WHERE_SPREAD_AVAILABLE');
+  }
 
   if (variant === 'F_TRAINED_MODEL_ADVISORY' && !input.modelAdvisoryScorer) {
     notes.push(
@@ -298,6 +414,8 @@ export function replayVariant(input: ReplayInput, variant: ReplayVariant): Repla
       newOpportunities: 0,
       averageEvaluationMs: 0,
       notes,
+      frozenParameters: { ...REPLAY_FROZEN_PARAMETERS },
+      caveats: [...REPLAY_MANDATORY_CAVEATS],
     };
   }
 
@@ -327,9 +445,10 @@ export function replayVariant(input: ReplayInput, variant: ReplayVariant): Repla
 
     // Variant A / B operate on observed history, not on re-evaluation.
     if (variant === 'A_PRODUCTION_BASELINE' || variant === 'B_BASELINE_MINUS_QUARANTINED') {
-      const authority = observed?.executionAuthorityPath
-        ?? input.authorityAttribution?.[point.observedTradeId ?? '']
-        ?? null;
+      const authority =
+        observed?.executionAuthorityPath ??
+        input.authorityAttribution?.[point.observedTradeId ?? ''] ??
+        null;
       const unattributable = observed != null && authority == null;
       if (variant === 'B_BASELINE_MINUS_QUARANTINED') {
         if (unattributable) {
@@ -403,7 +522,12 @@ export function replayVariant(input: ReplayInput, variant: ReplayVariant): Repla
 
     if (variant === 'C_STRICT_M1_CONFIRMED_REVERSAL') {
       const buyRoute = classifyM1TacticalRoute(buy, sell, snapshot.features, M1_TACTICAL_POLICY_V2);
-      const sellRoute = classifyM1TacticalRoute(sell, buy, snapshot.features, M1_TACTICAL_POLICY_V2);
+      const sellRoute = classifyM1TacticalRoute(
+        sell,
+        buy,
+        snapshot.features,
+        M1_TACTICAL_POLICY_V2,
+      );
       if (buyRoute.route === 'M1_CONFIRMED_REVERSAL' && buyRoute.eligible) {
         authorized = true;
         direction = 'BUY';
@@ -443,7 +567,8 @@ export function replayVariant(input: ReplayInput, variant: ReplayVariant): Repla
     if (authorized && direction && series) {
       const after = completedBefore(series.m1, 1, point.decisionTime);
       const decisionIndex = series.m1.findIndex(
-        (candle) => new Date(candle.timestamp).getTime() === snapshot.features!.latestM1OpenTime.getTime(),
+        (candle) =>
+          new Date(candle.timestamp).getTime() === snapshot.features!.latestM1OpenTime.getTime(),
       );
       const forwardStart = decisionIndex + 1;
       const forward = series.m1.slice(forwardStart, forwardStart + 240);
@@ -460,6 +585,7 @@ export function replayVariant(input: ReplayInput, variant: ReplayVariant): Repla
         forward,
         commissionPerLotUsd: input.commissionPerLotUsd ?? 6,
         spreadPrice: null,
+        dataBasis,
       });
       void after;
     }
@@ -506,6 +632,12 @@ export function replayVariant(input: ReplayInput, variant: ReplayVariant): Repla
         ? Math.round((results.reduce((s, r) => s + r.evaluationMs, 0) / results.length) * 100) / 100
         : 0,
     notes,
+    // Finding 6: every report carries the frozen parameter manifest and the
+    // mandatory simulation caveats — a simulated figure can never be
+    // mistaken for broker performance, and the parameters that produced it
+    // are always stated.
+    frozenParameters: { ...REPLAY_FROZEN_PARAMETERS },
+    caveats: [...REPLAY_MANDATORY_CAVEATS],
   };
 }
 

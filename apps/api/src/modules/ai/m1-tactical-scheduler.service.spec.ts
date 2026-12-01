@@ -85,11 +85,23 @@ function snapshot(instrument: string, decisionTime: Date): M1TacticalMarketSnaps
   };
 }
 
-export function harness(options: { marketDataErrorFor?: string; warm?: boolean } = {}) {
+export function harness(
+  options: {
+    marketDataErrorFor?: string;
+    warm?: boolean;
+    configValues?: Record<string, unknown>;
+    connectionScope?: {
+      accountType: 'DEMO' | 'LIVE' | 'UNKNOWN';
+      ownerVerified: boolean;
+      connectionStatus: string | null;
+    };
+  } = {},
+) {
   const configValues: Record<string, unknown> = {
     'vpsForexScanner.enabled': true,
     'vpsForexScanner.userId': 'user-1',
     'vpsForexScanner.brokerConnectionId': 'conn-1',
+    ...(options.configValues ?? {}),
   };
   const config = {
     get: jest.fn((key: string, fallback?: unknown) => configValues[key] ?? fallback),
@@ -98,6 +110,10 @@ export function harness(options: { marketDataErrorFor?: string; warm?: boolean }
     if (options.marketDataErrorFor === instrument) throw new Error('M1 data failure');
     return options.warm === false ? null : snapshot(instrument, at);
   });
+  const loadDeepM1History = jest.fn(
+    async (_connectionId: string, instrument: string, at: Date, count: number) =>
+      snapshot(instrument, at).m1.slice(-Math.min(count, 480)),
+  );
   const getLastReadiness = jest.fn((_connectionId: string, instrument: string) =>
     options.warm === false
       ? {
@@ -109,7 +125,11 @@ export function harness(options: { marketDataErrorFor?: string; warm?: boolean }
         }
       : null,
   );
-  const marketData = { loadSnapshot, getLastReadiness } as unknown as M1TacticalMarketDataService;
+  const marketData = {
+    loadSnapshot,
+    loadDeepM1History,
+    getLastReadiness,
+  } as unknown as M1TacticalMarketDataService;
   const assess = jest.fn().mockResolvedValue({ state: 'CLEAR' });
   const macro = { assess } as unknown as MacroEventRiskService;
   const recordDecision = jest.fn(async (value: any) => ({
@@ -138,6 +158,13 @@ export function harness(options: { marketDataErrorFor?: string; warm?: boolean }
     markShadowOutcome15mV1,
     loadMatureLowVolRangeLeaders,
     markLowVolRangeShadowOutcome,
+    loadBrokerConnectionExecutionScope: jest.fn().mockResolvedValue(
+      options.connectionScope ?? {
+        accountType: 'DEMO',
+        ownerVerified: true,
+        connectionStatus: 'CONNECTED',
+      },
+    ),
   } as unknown as M1TacticalEvidenceService;
   const receiveSignal = jest.fn();
   const signal = { receiveSignal } as unknown as AiSignalService;
@@ -145,6 +172,7 @@ export function harness(options: { marketDataErrorFor?: string; warm?: boolean }
   return {
     service,
     loadSnapshot,
+    loadDeepM1History,
     getLastReadiness,
     assess,
     recordDecision,
@@ -958,9 +986,7 @@ export function phase2Harness(
           : '',
         IREXPRO_OWNER_DEMO_PREDISPATCH_FEE_CONFLUENCE_SHADOW:
           options.enableOwnerPredispatchConfluenceShadow ? 'enabled' : '',
-        IREXPRO_CROSS_STRATEGY_ARBITRATION: options.enableCrossStrategyArbitration
-          ? 'enabled'
-          : '',
+        IREXPRO_CROSS_STRATEGY_ARBITRATION: options.enableCrossStrategyArbitration ? 'enabled' : '',
         VPS_FOREX_SCANNER_USER_ID:
           options.counterPilotOwnerId ??
           (options.enableContinuousAdvisory || options.enableOwnerLossAdvisory ? 'user-1' : ''),
@@ -968,7 +994,10 @@ export function phase2Harness(
       return values[key] ?? fallback;
     }),
   } as unknown as ConfigService;
-  const marketData = { loadSnapshot: jest.fn() } as unknown as M1TacticalMarketDataService;
+  const marketData = {
+    loadSnapshot: jest.fn(),
+    loadDeepM1History: jest.fn().mockResolvedValue([]),
+  } as unknown as M1TacticalMarketDataService;
   const macro = {
     assess: jest.fn().mockResolvedValue({ state: options.macroState ?? 'CLEAR' }),
   } as unknown as MacroEventRiskService;
@@ -1105,6 +1134,11 @@ export function phase2Harness(
     loadOpenPaperRiskPositions,
     loadLatestM5EarlyTransitionEvidence,
     loadExtensionExhaustionShadowReliability,
+    loadBrokerConnectionExecutionScope: jest.fn().mockResolvedValue({
+      accountType: 'DEMO',
+      ownerVerified: true,
+      connectionStatus: 'CONNECTED',
+    }),
     loadFastStopRegimeBrake,
     loadPortfolioNetLossStreakBrake,
     loadMultimodelLossStreakBrake,

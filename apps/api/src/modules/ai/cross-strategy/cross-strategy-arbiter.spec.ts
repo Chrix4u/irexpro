@@ -11,7 +11,7 @@ import type { CrossStrategyAssessments, StrategyAssessment } from './strategy-ev
 import { STRATEGY_EVALUATOR_VERSION, type StrategyFamily } from './strategy-evaluators';
 import type { CrossStrategySnapshot } from './cross-strategy-snapshot';
 import { buildCrossStrategySnapshot } from './cross-strategy-snapshot';
-import { rangeSeries, uptrendSeries } from './cross-strategy-fixtures.shared.spec';
+import { uptrendSeries } from './cross-strategy-fixtures.shared.spec';
 
 const START = new Date('2026-11-20T10:00:00Z');
 const DECISION = new Date(START.getTime() + 480 * 60_000 + 30_000);
@@ -120,18 +120,30 @@ describe('R6 fail-closed', () => {
       snapshot,
       assessments: assessments({
         snapshotFingerprint: snapshot.fingerprint,
-        bullishTrendContinuation: assessment('BULLISH_TREND_CONTINUATION', 'BULLISH', 'TREND_CONTINUATION', {
-          snapshotFingerprint: snapshot.fingerprint,
-          entryConfirmation: { status: 'CONFIRMED', evidence: [] },
-        }),
-        bearishTrendContinuation: assessment('BEARISH_TREND_CONTINUATION', 'BEARISH', 'TREND_CONTINUATION', {
-          snapshotFingerprint: snapshot.fingerprint,
-          entryConfirmation: { status: 'CONFIRMED', evidence: [] },
-        }),
+        bullishTrendContinuation: assessment(
+          'BULLISH_TREND_CONTINUATION',
+          'BULLISH',
+          'TREND_CONTINUATION',
+          {
+            snapshotFingerprint: snapshot.fingerprint,
+            entryConfirmation: { status: 'CONFIRMED', evidence: [] },
+          },
+        ),
+        bearishTrendContinuation: assessment(
+          'BEARISH_TREND_CONTINUATION',
+          'BEARISH',
+          'TREND_CONTINUATION',
+          {
+            snapshotFingerprint: snapshot.fingerprint,
+            entryConfirmation: { status: 'CONFIRMED', evidence: [] },
+          },
+        ),
       }),
     });
     expect(decision.outcome).toBe('ABSTAIN_FAIL_CLOSED');
-    expect(decision.failClosedReasons).toContain('CONTRADICTORY_CONFIRMED_EVIDENCE_BOTH_DIRECTIONS');
+    expect(decision.failClosedReasons).toContain(
+      'CONTRADICTORY_CONFIRMED_EVIDENCE_BOTH_DIRECTIONS',
+    );
   });
 
   it('fails closed when the snapshot is incomplete (stale market data)', () => {
@@ -177,16 +189,26 @@ describe('R2 conflict resolution', () => {
       snapshot,
       assessments: assessments({
         snapshotFingerprint: fp,
-        bullishTrendContinuation: assessment('BULLISH_TREND_CONTINUATION', 'BULLISH', 'TREND_CONTINUATION', {
-          snapshotFingerprint: fp,
-          score: 0.8,
-          entryConfirmation: { status: 'CONFIRMED', evidence: [] },
-        }),
-        bearishConfirmedReversal: assessment('BEARISH_CONFIRMED_REVERSAL', 'BEARISH', 'CONFIRMED_REVERSAL', {
-          snapshotFingerprint: fp,
-          score: 0.75,
-          entryConfirmation: { status: 'CONFIRMED', evidence: [] },
-        }),
+        bullishTrendContinuation: assessment(
+          'BULLISH_TREND_CONTINUATION',
+          'BULLISH',
+          'TREND_CONTINUATION',
+          {
+            snapshotFingerprint: fp,
+            score: 0.8,
+            entryConfirmation: { status: 'CONFIRMED', evidence: [] },
+          },
+        ),
+        bearishConfirmedReversal: assessment(
+          'BEARISH_CONFIRMED_REVERSAL',
+          'BEARISH',
+          'CONFIRMED_REVERSAL',
+          {
+            snapshotFingerprint: fp,
+            score: 0.75,
+            entryConfirmation: { status: 'CONFIRMED', evidence: [] },
+          },
+        ),
       }),
     });
     expect(decision.decision).toBe('ABSTAIN');
@@ -204,20 +226,30 @@ describe('R1 continuation over weak reversal', () => {
       snapshot,
       assessments: assessments({
         snapshotFingerprint: fp,
-        bullishTrendContinuation: assessment('BULLISH_TREND_CONTINUATION', 'BULLISH', 'TREND_CONTINUATION', {
-          snapshotFingerprint: fp,
-          score: 0.8,
-          recommendation: 'BUY',
-          entryConfirmation: { status: 'CONFIRMED', evidence: [] },
-          supportingEvidence: [
-            { code: 'STRUCTURE', detail: 'uptrend', family: 'STRUCTURE' },
-            { code: 'MOM', detail: 'momentum', family: 'MOMENTUM' },
-          ],
-        }),
-        bearishConfirmedReversal: assessment('BEARISH_CONFIRMED_REVERSAL', 'BEARISH', 'CONFIRMED_REVERSAL', {
-          snapshotFingerprint: fp,
-          score: 0.2,
-        }),
+        bullishTrendContinuation: assessment(
+          'BULLISH_TREND_CONTINUATION',
+          'BULLISH',
+          'TREND_CONTINUATION',
+          {
+            snapshotFingerprint: fp,
+            score: 0.8,
+            recommendation: 'BUY',
+            entryConfirmation: { status: 'CONFIRMED', evidence: [] },
+            supportingEvidence: [
+              { code: 'STRUCTURE', detail: 'uptrend', family: 'STRUCTURE' },
+              { code: 'MOM', detail: 'momentum', family: 'MOMENTUM' },
+            ],
+          },
+        ),
+        bearishConfirmedReversal: assessment(
+          'BEARISH_CONFIRMED_REVERSAL',
+          'BEARISH',
+          'CONFIRMED_REVERSAL',
+          {
+            snapshotFingerprint: fp,
+            score: 0.2,
+          },
+        ),
       }),
     });
     expect(decision.decision).toBe('BUY');
@@ -233,22 +265,32 @@ describe('R1 continuation over weak reversal', () => {
       snapshot,
       assessments: assessments({
         snapshotFingerprint: fp,
-        bullishTrendContinuation: assessment('BULLISH_TREND_CONTINUATION', 'BULLISH', 'TREND_CONTINUATION', {
-          snapshotFingerprint: fp,
-          score: 0.8,
-          recommendation: 'BUY',
-          entryConfirmation: { status: 'CONFIRMED', evidence: [] },
-          expectedReturns: {
-            grossExpectedR: 1.6,
-            afterCostExpectedR: 0.01,
-            probabilityAdjustedR: null,
-            cost: null,
+        bullishTrendContinuation: assessment(
+          'BULLISH_TREND_CONTINUATION',
+          'BULLISH',
+          'TREND_CONTINUATION',
+          {
+            snapshotFingerprint: fp,
+            score: 0.8,
+            recommendation: 'BUY',
+            entryConfirmation: { status: 'CONFIRMED', evidence: [] },
+            expectedReturns: {
+              grossExpectedR: 1.6,
+              afterCostExpectedR: 0.01,
+              probabilityAdjustedR: null,
+              cost: null,
+            },
           },
-        }),
-        bearishConfirmedReversal: assessment('BEARISH_CONFIRMED_REVERSAL', 'BEARISH', 'CONFIRMED_REVERSAL', {
-          snapshotFingerprint: fp,
-          score: 0.2,
-        }),
+        ),
+        bearishConfirmedReversal: assessment(
+          'BEARISH_CONFIRMED_REVERSAL',
+          'BEARISH',
+          'CONFIRMED_REVERSAL',
+          {
+            snapshotFingerprint: fp,
+            score: 0.2,
+          },
+        ),
       }),
     });
     expect(decision.decision).toBe('ABSTAIN');
@@ -265,22 +307,32 @@ describe('R3 exhausted continuation + confirmed reversal', () => {
       snapshot,
       assessments: assessments({
         snapshotFingerprint: fp,
-        bullishTrendContinuation: assessment('BULLISH_TREND_CONTINUATION', 'BULLISH', 'TREND_CONTINUATION', {
-          snapshotFingerprint: fp,
-          score: 0.5,
-          trendExhaustion: 0.8,
-          entryConfirmation: { status: 'PENDING', evidence: [] },
-        }),
-        bearishConfirmedReversal: assessment('BEARISH_CONFIRMED_REVERSAL', 'BEARISH', 'CONFIRMED_REVERSAL', {
-          snapshotFingerprint: fp,
-          score: 0.7,
-          recommendation: 'SELL',
-          entryConfirmation: { status: 'CONFIRMED', evidence: [] },
-          supportingEvidence: [
-            { code: 'BREAK', detail: 'choch', family: 'STRUCTURE' },
-            { code: 'DIV', detail: 'divergence', family: 'MOMENTUM' },
-          ],
-        }),
+        bullishTrendContinuation: assessment(
+          'BULLISH_TREND_CONTINUATION',
+          'BULLISH',
+          'TREND_CONTINUATION',
+          {
+            snapshotFingerprint: fp,
+            score: 0.5,
+            trendExhaustion: 0.8,
+            entryConfirmation: { status: 'PENDING', evidence: [] },
+          },
+        ),
+        bearishConfirmedReversal: assessment(
+          'BEARISH_CONFIRMED_REVERSAL',
+          'BEARISH',
+          'CONFIRMED_REVERSAL',
+          {
+            snapshotFingerprint: fp,
+            score: 0.7,
+            recommendation: 'SELL',
+            entryConfirmation: { status: 'CONFIRMED', evidence: [] },
+            supportingEvidence: [
+              { code: 'BREAK', detail: 'choch', family: 'STRUCTURE' },
+              { code: 'DIV', detail: 'divergence', family: 'MOMENTUM' },
+            ],
+          },
+        ),
       }),
     });
     expect(decision.decision).toBe('SELL');
@@ -296,17 +348,27 @@ describe('R3 exhausted continuation + confirmed reversal', () => {
       snapshot,
       assessments: assessments({
         snapshotFingerprint: fp,
-        bullishTrendContinuation: assessment('BULLISH_TREND_CONTINUATION', 'BULLISH', 'TREND_CONTINUATION', {
-          snapshotFingerprint: fp,
-          score: 0.5,
-          trendExhaustion: 0.1,
-        }),
-        bearishConfirmedReversal: assessment('BEARISH_CONFIRMED_REVERSAL', 'BEARISH', 'CONFIRMED_REVERSAL', {
-          snapshotFingerprint: fp,
-          score: 0.7,
-          recommendation: 'SELL',
-          entryConfirmation: { status: 'CONFIRMED', evidence: [] },
-        }),
+        bullishTrendContinuation: assessment(
+          'BULLISH_TREND_CONTINUATION',
+          'BULLISH',
+          'TREND_CONTINUATION',
+          {
+            snapshotFingerprint: fp,
+            score: 0.5,
+            trendExhaustion: 0.1,
+          },
+        ),
+        bearishConfirmedReversal: assessment(
+          'BEARISH_CONFIRMED_REVERSAL',
+          'BEARISH',
+          'CONFIRMED_REVERSAL',
+          {
+            snapshotFingerprint: fp,
+            score: 0.7,
+            recommendation: 'SELL',
+            entryConfirmation: { status: 'CONFIRMED', evidence: [] },
+          },
+        ),
       }),
     });
     expect(decision.authorized).toBe(false);
@@ -350,31 +412,48 @@ describe('R7 same-direction agreement (bounded boost)', () => {
       snapshot,
       assessments: assessments({
         snapshotFingerprint: fp,
-        bullishTrendContinuation: assessment('BULLISH_TREND_CONTINUATION', 'BULLISH', 'TREND_CONTINUATION', {
-          snapshotFingerprint: fp,
-          score: 0.8,
-          recommendation: 'BUY',
-          entryConfirmation: { status: 'CONFIRMED', evidence: [] },
-          supportingEvidence: [
-            { code: 'STRUCTURE', detail: 'uptrend', family: 'STRUCTURE' },
-            { code: 'MOM', detail: 'momentum', family: 'MOMENTUM' },
-          ],
-        }),
-        bullishEarlyTransition: assessment('BULLISH_EARLY_TRANSITION', 'BULLISH', 'EARLY_TRANSITION', {
-          snapshotFingerprint: fp,
-          entryConfirmation: { status: 'PENDING', evidence: [] },
-          supportingEvidence: [{ code: 'DIV', detail: 'div', family: 'MOMENTUM' }],
-        }),
-        bearishConfirmedReversal: assessment('BEARISH_CONFIRMED_REVERSAL', 'BEARISH', 'CONFIRMED_REVERSAL', {
-          snapshotFingerprint: fp,
-          score: 0.2,
-        }),
+        bullishTrendContinuation: assessment(
+          'BULLISH_TREND_CONTINUATION',
+          'BULLISH',
+          'TREND_CONTINUATION',
+          {
+            snapshotFingerprint: fp,
+            score: 0.8,
+            recommendation: 'BUY',
+            entryConfirmation: { status: 'CONFIRMED', evidence: [] },
+            supportingEvidence: [
+              { code: 'STRUCTURE', detail: 'uptrend', family: 'STRUCTURE' },
+              { code: 'MOM', detail: 'momentum', family: 'MOMENTUM' },
+            ],
+          },
+        ),
+        bullishEarlyTransition: assessment(
+          'BULLISH_EARLY_TRANSITION',
+          'BULLISH',
+          'EARLY_TRANSITION',
+          {
+            snapshotFingerprint: fp,
+            entryConfirmation: { status: 'PENDING', evidence: [] },
+            supportingEvidence: [{ code: 'DIV', detail: 'div', family: 'MOMENTUM' }],
+          },
+        ),
+        bearishConfirmedReversal: assessment(
+          'BEARISH_CONFIRMED_REVERSAL',
+          'BEARISH',
+          'CONFIRMED_REVERSAL',
+          {
+            snapshotFingerprint: fp,
+            score: 0.2,
+          },
+        ),
       }),
     });
     expect(withAgreement.decision).toBe('BUY');
     expect(withAgreement.confidence).toBeGreaterThan(0.8);
     // Boost is capped by policy.
-    expect(withAgreement.confidence).toBeLessThanOrEqual(0.8 + ARBITRATION_POLICY_V1.maxAgreementConfidenceBoost);
+    expect(withAgreement.confidence).toBeLessThanOrEqual(
+      0.8 + ARBITRATION_POLICY_V1.maxAgreementConfidenceBoost,
+    );
     expect(trace(withAgreement, 'R7_SAME_DIRECTION_AGREEMENT')!.outcome).toBe('APPLY');
   });
 
@@ -385,22 +464,37 @@ describe('R7 same-direction agreement (bounded boost)', () => {
       snapshot,
       assessments: assessments({
         snapshotFingerprint: fp,
-        bullishTrendContinuation: assessment('BULLISH_TREND_CONTINUATION', 'BULLISH', 'TREND_CONTINUATION', {
-          snapshotFingerprint: fp,
-          score: 0.8,
-          recommendation: 'BUY',
-          entryConfirmation: { status: 'CONFIRMED', evidence: [] },
-          supportingEvidence: [{ code: 'ONLY', detail: 'single family', family: 'STRUCTURE' }],
-        }),
-        bullishEarlyTransition: assessment('BULLISH_EARLY_TRANSITION', 'BULLISH', 'EARLY_TRANSITION', {
-          snapshotFingerprint: fp,
-          entryConfirmation: { status: 'PENDING', evidence: [] },
-          supportingEvidence: [{ code: 'SAME', detail: 'same family', family: 'STRUCTURE' }],
-        }),
-        bearishConfirmedReversal: assessment('BEARISH_CONFIRMED_REVERSAL', 'BEARISH', 'CONFIRMED_REVERSAL', {
-          snapshotFingerprint: fp,
-          score: 0.2,
-        }),
+        bullishTrendContinuation: assessment(
+          'BULLISH_TREND_CONTINUATION',
+          'BULLISH',
+          'TREND_CONTINUATION',
+          {
+            snapshotFingerprint: fp,
+            score: 0.8,
+            recommendation: 'BUY',
+            entryConfirmation: { status: 'CONFIRMED', evidence: [] },
+            supportingEvidence: [{ code: 'ONLY', detail: 'single family', family: 'STRUCTURE' }],
+          },
+        ),
+        bullishEarlyTransition: assessment(
+          'BULLISH_EARLY_TRANSITION',
+          'BULLISH',
+          'EARLY_TRANSITION',
+          {
+            snapshotFingerprint: fp,
+            entryConfirmation: { status: 'PENDING', evidence: [] },
+            supportingEvidence: [{ code: 'SAME', detail: 'same family', family: 'STRUCTURE' }],
+          },
+        ),
+        bearishConfirmedReversal: assessment(
+          'BEARISH_CONFIRMED_REVERSAL',
+          'BEARISH',
+          'CONFIRMED_REVERSAL',
+          {
+            snapshotFingerprint: fp,
+            score: 0.2,
+          },
+        ),
       }),
     });
     expect(noIndependent.decision).toBe('BUY');
@@ -416,20 +510,30 @@ describe('R8 opposite rejection is never approval', () => {
       snapshot,
       assessments: assessments({
         snapshotFingerprint: fp,
-        bullishTrendContinuation: assessment('BULLISH_TREND_CONTINUATION', 'BULLISH', 'TREND_CONTINUATION', {
-          snapshotFingerprint: fp,
-          score: 0.8,
-          recommendation: 'BUY',
-          entryConfirmation: { status: 'CONFIRMED', evidence: [] },
-          supportingEvidence: [
-            { code: 'A', detail: 'a', family: 'STRUCTURE' },
-            { code: 'B', detail: 'b', family: 'MOMENTUM' },
-          ],
-        }),
-        bearishConfirmedReversal: assessment('BEARISH_CONFIRMED_REVERSAL', 'BEARISH', 'CONFIRMED_REVERSAL', {
-          snapshotFingerprint: fp,
-          score: 0.2,
-        }),
+        bullishTrendContinuation: assessment(
+          'BULLISH_TREND_CONTINUATION',
+          'BULLISH',
+          'TREND_CONTINUATION',
+          {
+            snapshotFingerprint: fp,
+            score: 0.8,
+            recommendation: 'BUY',
+            entryConfirmation: { status: 'CONFIRMED', evidence: [] },
+            supportingEvidence: [
+              { code: 'A', detail: 'a', family: 'STRUCTURE' },
+              { code: 'B', detail: 'b', family: 'MOMENTUM' },
+            ],
+          },
+        ),
+        bearishConfirmedReversal: assessment(
+          'BEARISH_CONFIRMED_REVERSAL',
+          'BEARISH',
+          'CONFIRMED_REVERSAL',
+          {
+            snapshotFingerprint: fp,
+            score: 0.2,
+          },
+        ),
       }),
     });
     const r8 = trace(decision, 'R8_OPPOSITE_REJECTION_NOT_APPROVAL')!;
@@ -441,8 +545,14 @@ describe('R8 opposite rejection is never approval', () => {
 describe('single final authority', () => {
   it('produces exactly one decision id per instrument decision time', () => {
     const snapshot = liveSnapshot();
-    const a = arbitrateCrossStrategy({ snapshot, assessments: assessments({ snapshotFingerprint: snapshot.fingerprint }) });
-    const b = arbitrateCrossStrategy({ snapshot, assessments: assessments({ snapshotFingerprint: snapshot.fingerprint }) });
+    const a = arbitrateCrossStrategy({
+      snapshot,
+      assessments: assessments({ snapshotFingerprint: snapshot.fingerprint }),
+    });
+    const b = arbitrateCrossStrategy({
+      snapshot,
+      assessments: assessments({ snapshotFingerprint: snapshot.fingerprint }),
+    });
     expect(a.decisionId).toBe(b.decisionId);
     expect(a.decisionId).toMatch(/^csa-[0-9a-f]{8}$/);
     expect(a.snapshotFingerprint).toBe(snapshot.fingerprint);
@@ -463,26 +573,43 @@ describe('single final authority', () => {
       expertAdvisory: expert,
       assessments: assessments({
         snapshotFingerprint: fp,
-        bullishTrendContinuation: assessment('BULLISH_TREND_CONTINUATION', 'BULLISH', 'TREND_CONTINUATION', {
-          snapshotFingerprint: fp,
-          score: 0.8,
-          recommendation: 'BUY',
-          entryConfirmation: { status: 'CONFIRMED', evidence: [] },
-          supportingEvidence: [{ code: 'ONLY', detail: 'single family', family: 'STRUCTURE' }],
-        }),
-        bullishEarlyTransition: assessment('BULLISH_EARLY_TRANSITION', 'BULLISH', 'EARLY_TRANSITION', {
-          snapshotFingerprint: fp,
-          entryConfirmation: { status: 'PENDING', evidence: [] },
-        }),
-        bearishConfirmedReversal: assessment('BEARISH_CONFIRMED_REVERSAL', 'BEARISH', 'CONFIRMED_REVERSAL', {
-          snapshotFingerprint: fp,
-          score: 0.2,
-        }),
+        bullishTrendContinuation: assessment(
+          'BULLISH_TREND_CONTINUATION',
+          'BULLISH',
+          'TREND_CONTINUATION',
+          {
+            snapshotFingerprint: fp,
+            score: 0.8,
+            recommendation: 'BUY',
+            entryConfirmation: { status: 'CONFIRMED', evidence: [] },
+            supportingEvidence: [{ code: 'ONLY', detail: 'single family', family: 'STRUCTURE' }],
+          },
+        ),
+        bullishEarlyTransition: assessment(
+          'BULLISH_EARLY_TRANSITION',
+          'BULLISH',
+          'EARLY_TRANSITION',
+          {
+            snapshotFingerprint: fp,
+            entryConfirmation: { status: 'PENDING', evidence: [] },
+          },
+        ),
+        bearishConfirmedReversal: assessment(
+          'BEARISH_CONFIRMED_REVERSAL',
+          'BEARISH',
+          'CONFIRMED_REVERSAL',
+          {
+            snapshotFingerprint: fp,
+            score: 0.2,
+          },
+        ),
       }),
     });
     // Expert + structure = 2 families => boost applies, but the expert alone
     // is never the basis of authorization.
     expect(decision.decision).toBe('BUY');
-    expect(trace(decision, 'R7_SAME_DIRECTION_AGREEMENT')!.detail).toContain('independentFamilies=2');
+    expect(trace(decision, 'R7_SAME_DIRECTION_AGREEMENT')!.detail).toContain(
+      'independentFamilies=2',
+    );
   });
 });

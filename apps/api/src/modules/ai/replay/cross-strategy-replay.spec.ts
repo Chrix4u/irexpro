@@ -1,14 +1,19 @@
 /**
  * Replay harness spec: no-lookahead proof, fail-closed evidence gaps,
  * cost accounting (no double counting), variant semantics (A-F),
- * incomplete-settlement handling and provenance tagging.
+ * incomplete-settlement handling, provenance tagging, the frozen-parameter
+ * manifest and the executable-price (BID/MID/ASK) audit.
  */
+import * as fs from 'fs';
+import * as path from 'path';
 import {
   replayVariant,
   runReplayComparison,
   QUARANTINED_FOR_VARIANT_B,
+  REPLAY_FROZEN_PARAMETERS,
   type ReplayInput,
 } from './cross-strategy-replay';
+import { M1_TACTICAL_POLICY_V2 } from '../m1-tactical-candidate';
 import { computeCostAwareMetrics, type TradeRecord } from './cost-metrics';
 import {
   bullishReversalSeries,
@@ -92,7 +97,9 @@ describe('variant A/B semantics', () => {
     );
     expect(report.authorizedCount).toBe(0);
     expect(report.decisions[0]!.note).toBe('AUTHORITY_ATTRIBUTION_UNAVAILABLE');
-    expect(report.notes[0]).toContain('UNATTRIBUTABLE_BASELINE_TRADE_t-1');
+    expect(
+      report.notes.find((note) => note.includes('UNATTRIBUTABLE_BASELINE_TRADE_t-1')),
+    ).toBeDefined();
   });
 
   it('B retains trades attributed to non-quarantined authorities', () => {
@@ -200,7 +207,11 @@ describe('F trained-model advisory', () => {
   it('is NOT RUN without a qualified model (no fabricated scores)', () => {
     const report = replayVariant(baseInput({ variants: [] }), 'F_TRAINED_MODEL_ADVISORY');
     expect(report.authorizedCount).toBe(0);
-    expect(report.notes[0]).toContain('F_TRAINED_MODEL_ADVISORY_NOT_RUN_NO_QUALIFIED_MODEL');
+    expect(
+      report.notes.find((note) =>
+        note.includes('F_TRAINED_MODEL_ADVISORY_NOT_RUN_NO_QUALIFIED_MODEL'),
+      ),
+    ).toBeDefined();
   });
 
   it('requires the advisory to align with the arbitration direction', () => {
@@ -274,7 +285,13 @@ describe('cost-aware metrics', () => {
     const trades = [
       observedTrade({ tradeId: 'w1', netPnlUsd: 30, grossPnlUsd: 36, commissionUsd: -6, lots: 1 }),
       observedTrade({ tradeId: 'w2', netPnlUsd: 20, grossPnlUsd: 26, commissionUsd: -6, lots: 1 }),
-      observedTrade({ tradeId: 'l1', netPnlUsd: -25, grossPnlUsd: -19, commissionUsd: -6, lots: 1 }),
+      observedTrade({
+        tradeId: 'l1',
+        netPnlUsd: -25,
+        grossPnlUsd: -19,
+        commissionUsd: -6,
+        lots: 1,
+      }),
       observedTrade({
         tradeId: 'unsettled',
         netPnlUsd: null,
@@ -311,14 +328,32 @@ describe('cost-aware metrics', () => {
     ]);
     expect(metrics.observedFillTrades).toBe(1);
     expect(metrics.midpointSimulatedTrades).toBe(1);
-    expect(metrics.byProvenance.map((p) => p.key)).toEqual(['BROKER_NATIVE', 'VERIFIED_THIRD_PARTY']);
+    expect(metrics.byProvenance.map((p) => p.key)).toEqual([
+      'BROKER_NATIVE',
+      'VERIFIED_THIRD_PARTY',
+    ]);
   });
 
   it('computes max drawdown over the chronological cumulative sequence', () => {
     const metrics = computeCostAwareMetrics([
-      observedTrade({ tradeId: 'a', netPnlUsd: 10, grossPnlUsd: 16, closedAt: '2026-11-20T11:00:00Z' }),
-      observedTrade({ tradeId: 'b', netPnlUsd: -30, grossPnlUsd: -24, closedAt: '2026-11-20T12:00:00Z' }),
-      observedTrade({ tradeId: 'c', netPnlUsd: 15, grossPnlUsd: 21, closedAt: '2026-11-20T13:00:00Z' }),
+      observedTrade({
+        tradeId: 'a',
+        netPnlUsd: 10,
+        grossPnlUsd: 16,
+        closedAt: '2026-11-20T11:00:00Z',
+      }),
+      observedTrade({
+        tradeId: 'b',
+        netPnlUsd: -30,
+        grossPnlUsd: -24,
+        closedAt: '2026-11-20T12:00:00Z',
+      }),
+      observedTrade({
+        tradeId: 'c',
+        netPnlUsd: 15,
+        grossPnlUsd: 21,
+        closedAt: '2026-11-20T13:00:00Z',
+      }),
     ]);
     // Sequence: +10, -20, -5 -> peak 10, trough -20 => drawdown 30.
     expect(metrics.maxDrawdownUsd).toBe(30);
@@ -371,6 +406,123 @@ describe('fixture sanity for the replay window', () => {
 
   it('seriesFromCloses still supports explicit 1-minute spacing', () => {
     const rows = seriesFromCloses([1.1, 1.1001, 1.1002], { startTime: START });
-    expect(new Date(rows[1]!.timestamp).getTime() - new Date(rows[0]!.timestamp).getTime()).toBe(60_000);
+    expect(new Date(rows[1]!.timestamp).getTime() - new Date(rows[0]!.timestamp).getTime()).toBe(
+      60_000,
+    );
+  });
+});
+
+describe('executable-price audit and frozen parameters (finding 6, 2026-12-01)', () => {
+  it('every report carries the FROZEN parameter manifest — parameters cannot drift silently', () => {
+    const report = replayVariant(baseInput({ variants: [] }), 'D_CROSS_STRATEGY_ARBITRATION');
+    expect(report.frozenParameters).toMatchObject({
+      replayVersion: 'cross-strategy-replay-v1',
+      arbiterVersion: 'cross-strategy-arbiter-v1',
+      evaluationHorizonBars: 240,
+      commissionPerLotRoundTurnUsd: 6,
+    });
+    // The manifest matches the exported constants exactly.
+    expect(report.frozenParameters.m1TacticalPolicy).toBe(M1_TACTICAL_POLICY_V2.version);
+    expect(report.frozenParameters).toEqual({ ...REPLAY_FROZEN_PARAMETERS });
+  });
+
+  it('every report carries the mandatory simulation caveats (simulated figures are never broker performance)', () => {
+    for (const variant of [
+      'A_PRODUCTION_BASELINE',
+      'D_CROSS_STRATEGY_ARBITRATION',
+      'F_TRAINED_MODEL_ADVISORY',
+    ] as const) {
+      const report = replayVariant(baseInput({ variants: [] }), variant);
+      expect(report.caveats.length).toBeGreaterThanOrEqual(7);
+      expect(report.caveats.join('\n')).toContain('SIMULATION_NOT_BROKER_PERFORMANCE');
+      expect(report.caveats.join('\n')).toContain('EVALUATION_WINDOW_LIMITED');
+      expect(report.caveats.join('\n')).toContain('COHORT_NON_COMPARABILITY');
+      expect(report.caveats.join('\n')).toContain('OVERLAP_AND_PORTFOLIO_NOT_MODELED');
+      expect(report.caveats.join('\n')).toContain('HORIZON_TRUNCATION');
+      expect(report.caveats.join('\n')).toContain('NO_SWAP_OR_FINANCING');
+      expect(report.caveats.join('\n')).toContain('NO_PREVENTED_LOSS_PROOF');
+    }
+  });
+
+  it('records the candle data basis on every outcome and report (MID default)', () => {
+    const report = replayVariant(
+      baseInput({
+        seriesByInstrument: {
+          EURUSD: {
+            instrument: 'EURUSD',
+            m1: [
+              ...bullishReversalSeries(BARS, { startTime: START }),
+              ...uptrendSeries(240, { startTime: atMinute(BARS) }),
+            ],
+          },
+        },
+        decisionPoints: [{ instrument: 'EURUSD', decisionTime: atEnd() }],
+        variants: [],
+      }),
+      'D_CROSS_STRATEGY_ARBITRATION',
+    );
+    expect(report.notes).toContain('DATA_BASIS_MID_CANDLES');
+    for (const decision of report.decisions) {
+      if (decision.outcome) {
+        expect(decision.outcome.dataBasis).toBe('MID');
+        expect(decision.outcome.assumptions).toContain('MID_BASIS_SYMMETRIC_PRICES_SPREAD_AS_COST');
+      }
+    }
+  });
+
+  it('BID-basis outcomes apply executable-side adjustments and record the missing-spread bias', () => {
+    const m1 = [
+      ...bullishReversalSeries(BARS, { startTime: START }),
+      ...uptrendSeries(240, { startTime: atMinute(BARS) }),
+    ];
+    const input = baseInput({
+      seriesByInstrument: { EURUSD: { instrument: 'EURUSD', m1 } },
+      decisionPoints: [{ instrument: 'EURUSD', decisionTime: atEnd() }],
+      variants: [],
+      dataBasis: 'BID',
+    });
+    const report = replayVariant(input, 'D_CROSS_STRATEGY_ARBITRATION');
+    expect(report.notes).toContain('DATA_BASIS_BID_CANDLES');
+    const withOutcome = report.decisions.filter((decision) => decision.outcome != null);
+    expect(withOutcome.length).toBeGreaterThan(0);
+    for (const decision of withOutcome) {
+      expect(decision.outcome!.dataBasis).toBe('BID');
+      const assumptions = decision.outcome!.assumptions.join('\n');
+      if (decision.direction === 'BUY') {
+        // No spread available on BID bars: the BUY entry is optimistic by an
+        // unknown spread — the bias is RECORDED, never hidden.
+        expect(assumptions).toContain(
+          'BID_BASIS_SPREAD_UNAVAILABLE_BUY_ENTRY_OPTIMISTIC_BY_UNKNOWN_SPREAD',
+        );
+      } else {
+        expect(assumptions).toContain('BID_BASIS_SELL_ENTRY_AT_BID_CLOSE');
+        expect(assumptions).toContain(
+          'BID_BASIS_SPREAD_UNAVAILABLE_SELL_EXIT_OPTIMISTIC_BY_UNKNOWN_SPREAD',
+        );
+      }
+    }
+  });
+
+  it('the committed authentic November report is preserved unchanged (original research results stand)', () => {
+    const reportPath = path.join(
+      __dirname,
+      '..',
+      '..',
+      '..',
+      '..',
+      'scripts',
+      'research',
+      'cross-strategy',
+      'reports',
+      'authentic-replay-202611.json',
+    );
+    const committed = JSON.parse(fs.readFileSync(reportPath, 'utf8')) as {
+      dataProvenance?: { marketData?: string };
+      variants?: Array<{ variant: string; authorizedCount: number }>;
+    };
+    expect(committed.dataProvenance?.marketData).toContain('HISTDATA_ASCII_M1_BID');
+    const d = committed.variants?.find((v) => v.variant === 'D_CROSS_STRATEGY_ARBITRATION');
+    // The frozen original result: 118/2238 authorizations on Nov 10-13.
+    expect(d?.authorizedCount).toBe(118);
   });
 });

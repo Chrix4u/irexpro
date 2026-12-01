@@ -6,12 +6,21 @@ import {
 } from './demo-focused-instruments';
 import { orderM1DemoSixPairScan } from './m1-demo-six-pair-scan-order';
 import type { CrossStrategySnapshot } from './cross-strategy/cross-strategy-snapshot';
-import { buildCrossStrategySnapshot } from './cross-strategy/cross-strategy-snapshot';
+import {
+  buildCrossStrategySnapshot,
+  CROSS_STRATEGY_M1_WINDOWS,
+} from './cross-strategy/cross-strategy-snapshot';
 import type { CrossStrategyAssessments } from './cross-strategy/strategy-evaluators';
 import { evaluateAllStrategies } from './cross-strategy/strategy-evaluators';
 import type { CrossStrategyArbitrationDecision } from './cross-strategy/cross-strategy-arbiter';
 import { arbitrateCrossStrategy } from './cross-strategy/cross-strategy-arbiter';
 import { evaluateReversalEntryQuarantine } from './cross-strategy/reversal-entry-quarantine';
+import {
+  bindCrossStrategyAuthorization,
+  CROSS_STRATEGY_AUTHORITY_PATH,
+  type CrossStrategyAuthorityBinding,
+  type VerifiedBrokerScope,
+} from './cross-strategy/cross-strategy-authority';
 export {
   DEMO_FOCUSED_ENTRY_INSTRUMENTS_V1,
   DEMO_SIX_PAIR_ENTRY_INSTRUMENTS_V2,
@@ -799,6 +808,43 @@ interface CrossStrategyExecutionContext {
   snapshot: CrossStrategySnapshot;
   assessments: CrossStrategyAssessments;
   decision: CrossStrategyArbitrationDecision;
+  /** Decision-time verified broker scope (finding 4). */
+  scope: VerifiedBrokerScope;
+  /** Binding result for the scan's candidate directions (finding 4). */
+  bindings: Record<
+    'BUY' | 'SELL',
+    { binding: CrossStrategyAuthorityBinding | null; reason: string | null }
+  >;
+}
+
+/**
+ * Resolve the verified broker scope for the scan (finding 4): the exact
+ * connection row owned by this user, its account type, and whether the
+ * market data at decision time is broker-native. Any resolution failure is
+ * fail-closed (scope unverified -> the arbitration authority never binds).
+ */
+async function resolveVerifiedBrokerScope(
+  evidence: M1TacticalEvidenceService,
+  userId: string,
+  brokerConnectionId: string,
+  marketDataAuthority: 'BROKER_NATIVE' | 'OTHER',
+): Promise<VerifiedBrokerScope> {
+  try {
+    const scope = await evidence.loadBrokerConnectionExecutionScope(userId, brokerConnectionId);
+    return {
+      accountType: scope.accountType,
+      ownerVerified: scope.ownerVerified,
+      marketDataAuthority,
+      reason: scope.ownerVerified ? null : 'CONNECTION_NOT_FOUND_FOR_USER',
+    };
+  } catch (error) {
+    return {
+      accountType: 'UNKNOWN',
+      ownerVerified: false,
+      marketDataAuthority,
+      reason: `SCOPE_RESOLUTION_FAILED:${(error as Error).message}`,
+    };
+  }
 }
 
 @Injectable()
@@ -1184,13 +1230,32 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
     // immutable multi-window snapshot ONCE per instrument minute, run the six
     // independent evaluators and the central arbitration. Shadow-only unless
     // IREXPRO_CROSS_STRATEGY_ARBITRATION=enabled; evaluators never order.
+    // Finding 4 (2026-12-01): the arbitration authorization is BOUND at
+    // decision time to the verified exact DEMO scope, instrument, direction,
+    // snapshot fingerprint and decision time; PAPER/LIVE/unverified scopes
+    // never bind (fail closed).
     const crossStrategyStartedAt = Date.now();
     let crossStrategyContext: CrossStrategyExecutionContext | null = null;
     try {
+      // Finding 5 (2026-12-01): supply the deeper M1 history the adaptive
+      // 120/240/480 windows actually need, from the SAME broker source as
+      // the tactical snapshot. The provider returns exactly what it holds;
+      // requested vs available is recorded and shallower history is never
+      // fabricated.
+      const deepHistoryStartedAt = Date.now();
+      const deepM1History = await this.marketData.loadDeepM1History(
+        brokerConnectionId,
+        instrument,
+        decisionTime,
+        Math.max(...CROSS_STRATEGY_M1_WINDOWS),
+        { requireExecutionBrokerSource },
+      );
+      const deepHistoryMs = Math.max(0, Date.now() - deepHistoryStartedAt);
+      const crossStrategyM1 = deepM1History.length >= market.m1.length ? deepM1History : market.m1;
       const crossStrategySnapshot = buildCrossStrategySnapshot({
         instrument: market.instrument,
         decisionTime: market.decisionTime,
-        m1: market.m1,
+        m1: crossStrategyM1,
         m5: market.m5,
         m15: market.m15,
         h1: market.h1,
@@ -1205,16 +1270,58 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
               sampleCount: market.spreadEvidence.sampleCount,
             }
           : null,
+        historyProvenance: {
+          deepHistoryRequested: Math.max(...CROSS_STRATEGY_M1_WINDOWS),
+          deepHistoryAvailable: deepM1History.length,
+          deepHistoryUsed: crossStrategyM1 === deepM1History,
+          deepHistoryLoadMs: deepHistoryMs,
+          tacticalM1Bars: market.m1.length,
+        },
       });
       const crossStrategyAssessments = evaluateAllStrategies(crossStrategySnapshot);
       const crossStrategyDecision = arbitrateCrossStrategy({
         snapshot: crossStrategySnapshot,
         assessments: crossStrategyAssessments,
       });
+      const verifiedScope = await resolveVerifiedBrokerScope(
+        this.evidence,
+        userId,
+        brokerConnectionId,
+        market.marketDataAuthority === 'BROKER_NATIVE' ? 'BROKER_NATIVE' : 'OTHER',
+      );
+      // Pre-compute bindings for both candidate directions so the persist and
+      // submit paths consume the SAME bound value (defense in depth). The
+      // arbitration authority exists ONLY when the feature flag is enabled
+      // (default off => shadow-only); with the flag off no binding is ever
+      // produced, so the new authority path can never silently activate.
+      const arbitrationFeatureEnabled =
+        this.config.get<string>('IREXPRO_CROSS_STRATEGY_ARBITRATION', '') === 'enabled';
+      const candidateDirections: Array<'BUY' | 'SELL'> = ['BUY', 'SELL'];
+      const bindings = Object.fromEntries(
+        candidateDirections.map((direction) => {
+          if (!arbitrationFeatureEnabled) {
+            return [
+              direction,
+              { binding: null, reason: 'ARBITRATION_DISABLED_SHADOW_ONLY' as const },
+            ];
+          }
+          const result = bindCrossStrategyAuthorization({
+            decision: crossStrategyDecision,
+            candidate: { instrument: market.instrument, direction },
+            scope: verifiedScope,
+            userId,
+            brokerConnectionId,
+            now: decisionTime,
+          });
+          return [direction, { binding: result.binding, reason: result.reason }];
+        }),
+      ) as CrossStrategyExecutionContext['bindings'];
       crossStrategyContext = {
         snapshot: crossStrategySnapshot,
         assessments: crossStrategyAssessments,
         decision: crossStrategyDecision,
+        scope: verifiedScope,
+        bindings,
       };
     } catch (error) {
       this.logger.warn(
@@ -2930,52 +3037,53 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
     // ---------------------------------------------------------------------
     // Cross-strategy intelligence + fail-closed reversal-entry quarantine
     // (directive 2026-12-02). The quarantine is ON BY DEFAULT and cannot be
-    // disabled by configuration; the ONLY path past it for a reversal-family
-    // entry is (a) explicit cross-strategy arbitration authorization (feature
-    // flag, default off => arbitration is shadow-only) or (b) the strict
-    // PRIMARY_PLAN_B / HIGH_CONVICTION_RESCUE route with an M1
-    // M1_CONFIRMED_REVERSAL timing label and no relaxed confirmation bridge.
+    // disabled by configuration; the ONLY paths past it for a reversal-family
+    // entry are (a) the new CROSS_STRATEGY_ARBITRATION authority with a
+    // complete decision-time binding (feature flag, default off => shadow
+    // only) or (b) the strict PRIMARY_PLAN_B / HIGH_CONVICTION_RESCUE route
+    // with an M1 M1_CONFIRMED_REVERSAL timing label and no relaxed
+    // confirmation bridge. Quarantined legacy authority paths are checked
+    // FIRST and can never be revived by an arbitration authorization
+    // (independent review finding 4, 2026-12-01).
     // ---------------------------------------------------------------------
     const crossStrategyArbitrationEnabled =
       this.config.get<string>('IREXPRO_CROSS_STRATEGY_ARBITRATION', '') === 'enabled';
+    // Finding 4: authorization is the decision-time BOUND authority —
+    // instrument, direction, family, exact verified DEMO account, snapshot
+    // fingerprint and decision-time freshness all validated. A direction-only
+    // match can never authorize anything.
     const crossStrategyAuthorizedForCandidate =
-      crossStrategyArbitrationEnabled &&
-      crossStrategyContext?.decision?.authorized === true &&
-      crossStrategyContext.decision.decision === candidate.direction
-        ? {
-            authorized: true as const,
-            decisionId: crossStrategyContext.decision.decisionId,
-            decision: crossStrategyContext.decision.decision,
-          }
-        : null;
+      crossStrategyContext?.bindings[candidate.direction]?.binding ?? null;
+    const crossStrategyBindingRefusalReason =
+      crossStrategyContext?.bindings[candidate.direction]?.reason ?? 'ARBITRATION_UNAVAILABLE';
     // Mirror of the submit-time authority-path resolution using the
     // persistCandidate-side flags; submitPaperDecision re-checks with the
     // canonical flags as defense in depth.
     const persistUseM5Handoff = m5EarlyTransitionHandoffEligible && !demoAlternativeTrial.eligible;
     const persistUseFallback =
-      professionalM1FallbackExecutable &&
-      !demoAlternativeTrial.eligible &&
-      !persistUseM5Handoff;
+      professionalM1FallbackExecutable && !demoAlternativeTrial.eligible && !persistUseM5Handoff;
     const persistUseScout =
       extensionExhaustionDemoScoutExecutable &&
       !demoAlternativeTrial.eligible &&
       !persistUseM5Handoff &&
       !persistUseFallback;
-    const executionAuthorityPathAtPersist = demoAlternativeTrial.eligible
-      ? demoAlternativeTrial.artifact === COUNTER_PILOT_ARTIFACT
-        ? 'DEMO_EXPERT_COUNTER_ENTRY_PILOT'
-        : demoAlternativeTrial.artifact === ADVISORY_ALTERNATE_ARTIFACT
-          ? demoAlternativeTrial.continuousEvidence
-            ? 'DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE'
-            : 'DEMO_ADVISORY_REVERSAL_EARLY_ENTRY_PILOT'
-          : 'DEMO_ALTERNATIVE_TIMING_TRIAL'
-      : persistUseFallback
-        ? (professionalM1Fallback?.tier ?? null)
-        : persistUseM5Handoff
-          ? 'M5_EARLY_TRANSITION_HANDOFF'
-          : persistUseScout
-            ? 'EXTENSION_EXHAUSTION_DEMO_SCOUT'
-            : (multimodelDemo?.authority.authorityPath ?? null);
+    const executionAuthorityPathAtPersist = crossStrategyAuthorizedForCandidate
+      ? CROSS_STRATEGY_AUTHORITY_PATH
+      : demoAlternativeTrial.eligible
+        ? demoAlternativeTrial.artifact === COUNTER_PILOT_ARTIFACT
+          ? 'DEMO_EXPERT_COUNTER_ENTRY_PILOT'
+          : demoAlternativeTrial.artifact === ADVISORY_ALTERNATE_ARTIFACT
+            ? demoAlternativeTrial.continuousEvidence
+              ? 'DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE'
+              : 'DEMO_ADVISORY_REVERSAL_EARLY_ENTRY_PILOT'
+            : 'DEMO_ALTERNATIVE_TIMING_TRIAL'
+        : persistUseFallback
+          ? (professionalM1Fallback?.tier ?? null)
+          : persistUseM5Handoff
+            ? 'M5_EARLY_TRANSITION_HANDOFF'
+            : persistUseScout
+              ? 'EXTENSION_EXHAUSTION_DEMO_SCOUT'
+              : (multimodelDemo?.authority.authorityPath ?? null);
     const reversalEntryQuarantine = evaluateReversalEntryQuarantine({
       strategyRoute: persistUseM5Handoff
         ? 'EARLY_TRANSITION'
@@ -3035,9 +3143,11 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
             : []),
           ...(crossStrategyArbitrationEnabled && !crossStrategyAuthorizedForCandidate
             ? [
-                crossStrategyContext?.decision
-                  ? `CROSS_STRATEGY_ARBITRATION_${crossStrategyContext.decision.decision}_NOT_${candidate.direction}`
-                  : 'CROSS_STRATEGY_ARBITRATION_UNAVAILABLE',
+                !crossStrategyContext?.decision
+                  ? 'CROSS_STRATEGY_ARBITRATION_UNAVAILABLE'
+                  : crossStrategyBindingRefusalReason === 'DIRECTION_MISMATCH'
+                    ? `CROSS_STRATEGY_ARBITRATION_${crossStrategyContext.decision.decision}_NOT_${candidate.direction}`
+                    : `CROSS_STRATEGY_AUTHORITY_BINDING_${crossStrategyBindingRefusalReason}`,
               ]
             : []),
           ...(crossSleeveReversalCanary ? [] : (demoProfitabilityReliabilityGate?.blockers ?? [])),
@@ -3541,7 +3651,11 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
         // Cross-strategy intelligence (directive 2026-12-02): the shared
         // immutable snapshot, six evaluator summaries, ONE arbitration
         // decision and the fail-closed reversal-entry quarantine record.
-        // Research evidence only; execution authority stays with the gates.
+        // Finding 4 (2026-12-01): the record is explicitly labeled shadow vs
+        // authorized; a shadow decision is never presented as execution
+        // authority, and an authorized record always carries the full
+        // decision-time binding (exact verified DEMO account, instrument,
+        // direction, family, snapshot fingerprint, decision time).
         crossStrategy: crossStrategyContext
           ? {
               snapshotFingerprint: crossStrategyContext.snapshot.fingerprint,
@@ -3551,14 +3665,26 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
               stalenessReasons: crossStrategyContext.snapshot.stalenessReasons,
               dataCompleteness: {
                 m1Available: crossStrategyContext.snapshot.m1.available,
+                m1Requested: crossStrategyContext.snapshot.m1.requested,
                 m5Available: crossStrategyContext.snapshot.m5.available,
                 windows: crossStrategyContext.snapshot.windows.map((w) => ({
                   window: w.window,
                   bars: w.bars,
                   available: w.available,
+                  contiguous: w.contiguous,
                 })),
+                historyProvenance: crossStrategyContext.snapshot.historyProvenance,
               },
               arbitration: crossStrategyContext.decision,
+              mode: crossStrategyAuthorizedForCandidate
+                ? ('authorized' as const)
+                : ('shadow' as const),
+              executionAuthorityPath: executionAuthorityPathAtPersist,
+              authorityBinding: crossStrategyAuthorizedForCandidate,
+              authorityBindingRefusalReason: crossStrategyAuthorizedForCandidate
+                ? null
+                : crossStrategyBindingRefusalReason,
+              scope: crossStrategyContext.scope,
               assessments: [
                 crossStrategyContext.assessments.bullishTrendContinuation,
                 crossStrategyContext.assessments.bearishTrendContinuation,
@@ -3947,7 +4073,9 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       modelLossStreakReason: string | null;
     },
     crossStrategyContext: CrossStrategyExecutionContext | null = null,
-    reversalEntryQuarantineAtPersist: ReturnType<typeof evaluateReversalEntryQuarantine> | null = null,
+    reversalEntryQuarantineAtPersist: ReturnType<
+      typeof evaluateReversalEntryQuarantine
+    > | null = null,
   ): Promise<void> {
     const session = this.executionService
       ? await this.executionService.getActiveSession(userId)
@@ -4008,22 +4136,32 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
             : (multimodelDemo?.authority.authorityPath ?? null);
     const crossStrategyArbitrationEnabledAtSubmit =
       this.config.get<string>('IREXPRO_CROSS_STRATEGY_ARBITRATION', '') === 'enabled';
-    const crossStrategyAuthorizedAtSubmit =
-      crossStrategyArbitrationEnabledAtSubmit &&
-      crossStrategyContext?.decision?.authorized === true &&
-      crossStrategyContext.decision.decision === candidate.direction
-        ? {
-            authorized: true as const,
-            decisionId: crossStrategyContext.decision.decisionId,
-            decision: crossStrategyContext.decision.decision,
-          }
+    // Finding 4 (2026-12-01): the submit path re-derives the BOUND authority
+    // from the shared context (verified exact DEMO scope, instrument,
+    // direction, family, snapshot fingerprint, decision-time freshness). The
+    // precomputed binding is never trusted blindly; a direction-only match
+    // authorizes nothing. PAPER/LIVE/unverified scopes can never bind.
+    const crossStrategyBindingAtSubmit =
+      crossStrategyContext && crossStrategyArbitrationEnabledAtSubmit
+        ? bindCrossStrategyAuthorization({
+            decision: crossStrategyContext.decision,
+            candidate: { instrument: candidate.instrument, direction: candidate.direction },
+            scope: crossStrategyContext.scope,
+            userId,
+            brokerConnectionId,
+            now: decisionTime,
+          })
         : null;
+    const crossStrategyAuthorizedAtSubmit = crossStrategyBindingAtSubmit?.binding ?? null;
+    const executionAuthorityPathAtSubmitResolved = crossStrategyAuthorizedAtSubmit
+      ? CROSS_STRATEGY_AUTHORITY_PATH
+      : executionAuthorityPathAtSubmit;
     const reversalEntryQuarantineAtSubmit = evaluateReversalEntryQuarantine({
       strategyRoute: useM5EarlyTransitionHandoff
         ? 'EARLY_TRANSITION'
         : (multimodelDemo?.ensemble.strategyRoute ?? null),
       m1Route: routeDecision.route,
-      executionAuthorityPath: executionAuthorityPathAtSubmit,
+      executionAuthorityPath: executionAuthorityPathAtSubmitResolved,
       reversalTimingBridge:
         multimodelDemo?.authority.reversalTimingBridge === true &&
         demoAlternativeTrial?.eligible !== true,
@@ -4032,9 +4170,9 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
     });
     const reversalQuarantineRecordAtSubmit = reversalEntryQuarantineAtSubmit.blocked
       ? reversalEntryQuarantineAtSubmit
-      : (reversalEntryQuarantineAtPersist?.blocked === true
-          ? reversalEntryQuarantineAtPersist
-          : reversalEntryQuarantineAtSubmit);
+      : reversalEntryQuarantineAtPersist?.blocked === true
+        ? reversalEntryQuarantineAtPersist
+        : reversalEntryQuarantineAtSubmit;
     const quarantineAtSubmit =
       reversalEntryQuarantineAtSubmit.blocked || reversalEntryQuarantineAtPersist?.blocked === true
         ? reversalQuarantineRecordAtSubmit
@@ -4048,17 +4186,18 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       );
       return;
     }
-    if (
-      crossStrategyArbitrationEnabledAtSubmit &&
-      crossStrategyAuthorizedAtSubmit === null
-    ) {
+    if (crossStrategyArbitrationEnabledAtSubmit && crossStrategyAuthorizedAtSubmit === null) {
       await this.evidence.markOutcomeState(
         decisionId,
         'RISK_REJECTED',
         new Date(),
-        crossStrategyContext?.decision
-          ? `CROSS_STRATEGY_ARBITRATION_${crossStrategyContext.decision.decision}_NOT_${candidate.direction}`
-          : 'CROSS_STRATEGY_ARBITRATION_UNAVAILABLE',
+        !crossStrategyContext?.decision
+          ? 'CROSS_STRATEGY_ARBITRATION_UNAVAILABLE'
+          : crossStrategyBindingAtSubmit?.reason === 'DIRECTION_MISMATCH'
+            ? `CROSS_STRATEGY_ARBITRATION_${crossStrategyContext.decision.decision}_NOT_${candidate.direction}`
+            : `CROSS_STRATEGY_AUTHORITY_BINDING_${
+                crossStrategyBindingAtSubmit?.reason ?? 'ARBITRATION_UNAVAILABLE'
+              }`,
       );
       return;
     }
@@ -4661,8 +4800,10 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
                   m1_route: reversalQuarantineRecordAtSubmit.m1Route,
                   execution_authority_path: reversalQuarantineRecordAtSubmit.executionAuthorityPath,
                   quarantined_path: reversalQuarantineRecordAtSubmit.quarantinedPath,
-                  cross_strategy_decision_id: reversalQuarantineRecordAtSubmit.crossStrategyDecisionId,
-                  research_evidence_preserved: reversalQuarantineRecordAtSubmit.researchEvidencePreserved,
+                  cross_strategy_decision_id:
+                    reversalQuarantineRecordAtSubmit.crossStrategyDecisionId,
+                  research_evidence_preserved:
+                    reversalQuarantineRecordAtSubmit.researchEvidencePreserved,
                 }
               : null,
             cross_strategy_arbitration: crossStrategyContext?.decision

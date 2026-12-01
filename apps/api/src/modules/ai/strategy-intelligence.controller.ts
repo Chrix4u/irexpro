@@ -1,8 +1,30 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUserId } from '../../common/decorators/current-user.decorator';
 import { M1TacticalEvidenceService } from './m1-tactical-evidence.service';
+import { parseOptionalUuid } from './m1-tactical-evidence.service';
 
+/**
+ * Response contract — mirrors @irexpro/types/strategy-intelligence (the API
+ * deliberately does not depend on the frontend-safe types package; the
+ * contract test pins the two together).
+ */
+interface StrategyIntelligenceSnapshotResponse {
+  decisions: Record<string, unknown>[];
+  strategyEconomics: Array<{
+    strategy: string;
+    currency: string;
+    closedTrades: number;
+    unsettledTrades: number;
+    grossGains: number;
+    grossLosses: number;
+    commissions: number;
+    swaps: number;
+    netPnl: number;
+  }>;
+  readOnly: true;
+  executionAuthority: 'NONE';
+}
 @ApiTags('AI')
 @Controller('ai')
 export class StrategyIntelligenceController {
@@ -19,27 +41,32 @@ export class StrategyIntelligenceController {
     @CurrentUserId() userId: string,
     @Query('brokerConnectionId') brokerConnectionId?: string,
     @Query('instruments') instruments?: string,
-  ): Promise<{
-    decisions: unknown[];
-    strategyEconomics: unknown[];
-    readOnly: true;
-    executionAuthority: 'NONE';
-  }> {
+  ): Promise<StrategyIntelligenceSnapshotResponse> {
     const instrumentList = (instruments ?? '')
       .split(',')
       .map((value) => value.trim().toUpperCase())
       .filter(Boolean);
-    const connectionId = brokerConnectionId?.trim() || undefined;
+    // Independent review finding 2 (2026-12-01): reject a non-uuid connection
+    // filter with an explicit 400 instead of letting a text value reach the
+    // uuid comparison in the evidence queries.
+    let connectionId: string | null;
+    try {
+      connectionId = parseOptionalUuid(brokerConnectionId, 'brokerConnectionId');
+    } catch {
+      throw new BadRequestException(
+        'brokerConnectionId must be a valid connection uuid or omitted',
+      );
+    }
     const [rows, economics] = await Promise.all([
       this.evidence.loadRecentCrossStrategyDecisions({
         userId,
-        brokerConnectionId: connectionId,
+        brokerConnectionId: connectionId ?? undefined,
         instruments: instrumentList.length > 0 ? instrumentList : undefined,
         limit: 12,
       }),
       this.evidence.loadStrategyEconomics({
         userId,
-        brokerConnectionId: connectionId,
+        brokerConnectionId: connectionId ?? undefined,
         days: 30,
       }),
     ]);

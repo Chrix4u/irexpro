@@ -103,13 +103,21 @@ export function bullishReversalSeries(
   bars = 60,
   options: { startTime?: Date; barMinutes?: number } = {},
 ): StructureCandleInput[] {
-  const base = downtrendSeries(bars - 4, { startTime: options.startTime, step: 0.00015, barMinutes: options.barMinutes });
+  const base = downtrendSeries(bars - 4, {
+    startTime: options.startTime,
+    step: 0.00015,
+    barMinutes: options.barMinutes,
+  });
   const closes = base.map((row) => Number(row.close));
   const lastClose = closes[closes.length - 1]!;
   const start = options.startTime ?? new Date('2026-11-20T10:00:00Z');
-  const minute = (offset: number) => new Date(start.getTime() + offset * MINUTE_MS);
   // Recovery candles: strong bullish displacement closing above the recent swing high.
-  const recovery = [lastClose + 0.0002, lastClose + 0.00045, lastClose + 0.00075, lastClose + 0.0011];
+  const recovery = [
+    lastClose + 0.0002,
+    lastClose + 0.00045,
+    lastClose + 0.00075,
+    lastClose + 0.0011,
+  ];
   const rows = seriesFromCloses([...closes, ...recovery], {
     startTime: start,
     barMinutes: options.barMinutes,
