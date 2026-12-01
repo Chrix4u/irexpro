@@ -1,6 +1,9 @@
 import copy
 import hashlib
 import importlib.util
+import os
+import shutil
+import subprocess
 from pathlib import Path
 import stat
 import tempfile
@@ -70,6 +73,36 @@ class DeliveryTests(unittest.TestCase):
             p, meta = self.archive(root, d.MEMBERS["manifest"])
             d.extract_zip(p, root / "out", meta, "manifest")
             self.assertEqual({x.name for x in (root / "out").iterdir()}, d.MEMBERS["manifest"])
+
+    def test_private_creation_ignores_permissive_umask(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            old = os.umask(0)
+            try:
+                with d.open_private(root / "receipt", text=True) as stream:
+                    stream.write("fixture")
+                self.assertEqual(stat.S_IMODE((root / "receipt").stat().st_mode), 0o600)
+                p, meta = self.archive(root, d.MEMBERS["manifest"])
+                d.extract_zip(p, root / "out", meta, "manifest")
+                for file in (root / "out").iterdir():
+                    self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
+                with self.assertRaises(FileExistsError):
+                    d.open_private(root / "receipt")
+            finally:
+                os.umask(old)
+
+    @unittest.skipUnless(shutil.which("setfacl"), "POSIX ACL tool unavailable")
+    def test_private_creation_with_inherited_default_acl(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            subprocess.run(["setfacl", "-m", "d:u::rwx,d:g::rwx,d:o::r-x", str(root)], check=True)
+            with d.open_private(root / "receipt", text=True) as stream:
+                stream.write("fixture")
+            self.assertEqual(stat.S_IMODE((root / "receipt").stat().st_mode), 0o600)
+            p, meta = self.archive(root, d.MEMBERS["manifest"])
+            d.extract_zip(p, root / "out", meta, "manifest")
+            for file in (root / "out").iterdir():
+                self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
 
     def test_zip_tampering_and_traversal(self):
         with tempfile.TemporaryDirectory() as temp:
