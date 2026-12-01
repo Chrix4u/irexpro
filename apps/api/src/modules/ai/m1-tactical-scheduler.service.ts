@@ -5,6 +5,13 @@ import {
   DEMO_FOCUSED_ENTRY_INSTRUMENTS_V4,
 } from './demo-focused-instruments';
 import { orderM1DemoSixPairScan } from './m1-demo-six-pair-scan-order';
+import type { CrossStrategySnapshot } from './cross-strategy/cross-strategy-snapshot';
+import { buildCrossStrategySnapshot } from './cross-strategy/cross-strategy-snapshot';
+import type { CrossStrategyAssessments } from './cross-strategy/strategy-evaluators';
+import { evaluateAllStrategies } from './cross-strategy/strategy-evaluators';
+import type { CrossStrategyArbitrationDecision } from './cross-strategy/cross-strategy-arbiter';
+import { arbitrateCrossStrategy } from './cross-strategy/cross-strategy-arbiter';
+import { evaluateReversalEntryQuarantine } from './cross-strategy/reversal-entry-quarantine';
 export {
   DEMO_FOCUSED_ENTRY_INSTRUMENTS_V1,
   DEMO_SIX_PAIR_ENTRY_INSTRUMENTS_V2,
@@ -785,6 +792,15 @@ export interface M1TacticalScanTiming {
   state: 'COMPLETED' | 'MARKET_NOT_READY' | 'FEATURES_UNAVAILABLE' | 'ERROR';
 }
 
+/** Cross-strategy intelligence context: ONE immutable snapshot, six evaluator
+ *  assessments and ONE arbitration decision shared by both direction
+ *  candidates of the same instrument minute (directive 2026-12-02). */
+interface CrossStrategyExecutionContext {
+  snapshot: CrossStrategySnapshot;
+  assessments: CrossStrategyAssessments;
+  decision: CrossStrategyArbitrationDecision;
+}
+
 @Injectable()
 export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(M1TacticalSchedulerService.name);
@@ -1164,6 +1180,54 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       return null;
     }
 
+    // Cross-strategy intelligence (directive 2026-12-02): build the shared
+    // immutable multi-window snapshot ONCE per instrument minute, run the six
+    // independent evaluators and the central arbitration. Shadow-only unless
+    // IREXPRO_CROSS_STRATEGY_ARBITRATION=enabled; evaluators never order.
+    const crossStrategyStartedAt = Date.now();
+    let crossStrategyContext: CrossStrategyExecutionContext | null = null;
+    try {
+      const crossStrategySnapshot = buildCrossStrategySnapshot({
+        instrument: market.instrument,
+        decisionTime: market.decisionTime,
+        m1: market.m1,
+        m5: market.m5,
+        m15: market.m15,
+        h1: market.h1,
+        h4: market.h4,
+        provenance:
+          market.marketDataAuthority === 'BROKER_NATIVE'
+            ? 'BROKER_NATIVE'
+            : 'PAPER_PROVIDER_SIMULATION',
+        spreadEvidence: market.spreadEvidence
+          ? {
+              spreadPrice: market.spreadEvidence.spreadPrice,
+              sampleCount: market.spreadEvidence.sampleCount,
+            }
+          : null,
+      });
+      const crossStrategyAssessments = evaluateAllStrategies(crossStrategySnapshot);
+      const crossStrategyDecision = arbitrateCrossStrategy({
+        snapshot: crossStrategySnapshot,
+        assessments: crossStrategyAssessments,
+      });
+      crossStrategyContext = {
+        snapshot: crossStrategySnapshot,
+        assessments: crossStrategyAssessments,
+        decision: crossStrategyDecision,
+      };
+    } catch (error) {
+      this.logger.warn(
+        `Cross-strategy evaluation unavailable ${instrument}: ${(error as Error).message}`,
+      );
+    }
+    if (timing) {
+      (timing as { crossStrategyMs?: number }).crossStrategyMs = Math.max(
+        0,
+        Date.now() - crossStrategyStartedAt,
+      );
+    }
+
     // Start ONE broker-native expert score immediately after the completed
     // market snapshot is verified, overlapping the independent event-risk,
     // reliability and scout reads. BUY and SELL still receive separate
@@ -1225,6 +1289,7 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
         market.paperSimulationSpreadPrice,
         trainedExpertForSlot,
         market,
+        crossStrategyContext,
       );
     }
 
@@ -1580,6 +1645,7 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
     paperSimulationSpreadPrice?: number,
     trainedExpertForSlot?: (direction: 'BUY' | 'SELL') => Promise<HighConvictionOverlay>,
     brokerMarketContext?: M1TacticalMarketSnapshot,
+    crossStrategyContext?: CrossStrategyExecutionContext | null,
   ): Promise<void> {
     if (!features) return;
     // Observational timings only; never consulted by risk or entry authority.
@@ -2861,6 +2927,68 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       shadowBrokerFeeP90R: demoBrokerCommissionShadowGate?.brokerFeeP90R ?? null,
       shadowAfterFeeExpectedR: demoBrokerCommissionShadowGate?.afterFeeExpectedR ?? null,
     };
+    // ---------------------------------------------------------------------
+    // Cross-strategy intelligence + fail-closed reversal-entry quarantine
+    // (directive 2026-12-02). The quarantine is ON BY DEFAULT and cannot be
+    // disabled by configuration; the ONLY path past it for a reversal-family
+    // entry is (a) explicit cross-strategy arbitration authorization (feature
+    // flag, default off => arbitration is shadow-only) or (b) the strict
+    // PRIMARY_PLAN_B / HIGH_CONVICTION_RESCUE route with an M1
+    // M1_CONFIRMED_REVERSAL timing label and no relaxed confirmation bridge.
+    // ---------------------------------------------------------------------
+    const crossStrategyArbitrationEnabled =
+      this.config.get<string>('IREXPRO_CROSS_STRATEGY_ARBITRATION', '') === 'enabled';
+    const crossStrategyAuthorizedForCandidate =
+      crossStrategyArbitrationEnabled &&
+      crossStrategyContext?.decision?.authorized === true &&
+      crossStrategyContext.decision.decision === candidate.direction
+        ? {
+            authorized: true as const,
+            decisionId: crossStrategyContext.decision.decisionId,
+            decision: crossStrategyContext.decision.decision,
+          }
+        : null;
+    // Mirror of the submit-time authority-path resolution using the
+    // persistCandidate-side flags; submitPaperDecision re-checks with the
+    // canonical flags as defense in depth.
+    const persistUseM5Handoff = m5EarlyTransitionHandoffEligible && !demoAlternativeTrial.eligible;
+    const persistUseFallback =
+      professionalM1FallbackExecutable &&
+      !demoAlternativeTrial.eligible &&
+      !persistUseM5Handoff;
+    const persistUseScout =
+      extensionExhaustionDemoScoutExecutable &&
+      !demoAlternativeTrial.eligible &&
+      !persistUseM5Handoff &&
+      !persistUseFallback;
+    const executionAuthorityPathAtPersist = demoAlternativeTrial.eligible
+      ? demoAlternativeTrial.artifact === COUNTER_PILOT_ARTIFACT
+        ? 'DEMO_EXPERT_COUNTER_ENTRY_PILOT'
+        : demoAlternativeTrial.artifact === ADVISORY_ALTERNATE_ARTIFACT
+          ? demoAlternativeTrial.continuousEvidence
+            ? 'DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE'
+            : 'DEMO_ADVISORY_REVERSAL_EARLY_ENTRY_PILOT'
+          : 'DEMO_ALTERNATIVE_TIMING_TRIAL'
+      : persistUseFallback
+        ? (professionalM1Fallback?.tier ?? null)
+        : persistUseM5Handoff
+          ? 'M5_EARLY_TRANSITION_HANDOFF'
+          : persistUseScout
+            ? 'EXTENSION_EXHAUSTION_DEMO_SCOUT'
+            : (multimodelDemo?.authority.authorityPath ?? null);
+    const reversalEntryQuarantine = evaluateReversalEntryQuarantine({
+      strategyRoute: persistUseM5Handoff
+        ? 'EARLY_TRANSITION'
+        : (multimodelDemo?.ensemble.strategyRoute ?? null),
+      m1Route: routeDecision.route,
+      executionAuthorityPath: executionAuthorityPathAtPersist,
+      reversalTimingBridge:
+        multimodelDemo?.authority.reversalTimingBridge === true && !demoAlternativeTrial.eligible,
+      earlyTransitionFallbackTier: professionalM1Fallback?.tier ?? null,
+      crossStrategyAuthorization: crossStrategyAuthorizedForCandidate,
+    });
+    const crossStrategyGatePassed =
+      !crossStrategyArbitrationEnabled || crossStrategyAuthorizedForCandidate !== null;
     const canExecute =
       preliminaryCanExecute &&
       !oppositePositionStateUnavailable &&
@@ -2877,7 +3005,9 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       !qualifiedContinuationCanaryHistoryUnavailable &&
       !demoPrimaryOnlyProbation.blocked &&
       !demoBrokerCommissionGate.blocked &&
-      !demoContinuationPause.blocked;
+      !demoContinuationPause.blocked &&
+      !reversalEntryQuarantine.blocked &&
+      crossStrategyGatePassed;
     const effectiveGovernanceBlockers =
       microDriftOnlyRescue || localImpulseDriftOnlyRescue ? [] : governance.blockers;
     const researchBlockers = unique([
@@ -2900,6 +3030,16 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
     const blockers = professionalDemoPhase
       ? unique([
           ...(!demoInstrumentAllowed ? ['M1_DEMO_INSTRUMENT_RESEARCH_ONLY'] : []),
+          ...(reversalEntryQuarantine.blocked
+            ? [`M1_REVERSAL_EVIDENCE_QUARANTINED_${reversalEntryQuarantine.reason}`]
+            : []),
+          ...(crossStrategyArbitrationEnabled && !crossStrategyAuthorizedForCandidate
+            ? [
+                crossStrategyContext?.decision
+                  ? `CROSS_STRATEGY_ARBITRATION_${crossStrategyContext.decision.decision}_NOT_${candidate.direction}`
+                  : 'CROSS_STRATEGY_ARBITRATION_UNAVAILABLE',
+              ]
+            : []),
           ...(crossSleeveReversalCanary ? [] : (demoProfitabilityReliabilityGate?.blockers ?? [])),
           ...(multimodelDirectionConflict ? ['MULTIMODEL_TRAINED_EXPERT_DIRECTION_CONFLICT'] : []),
           // An independently qualified DEMO alternate can legitimately use
@@ -3394,6 +3534,51 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       candidate: { ...candidate },
       governance: {
         ...governance,
+        // Fail-closed reversal-entry quarantine record (directive
+        // 2026-12-02). Top-level so it is present even when the
+        // cross-strategy context is unavailable (defense in depth).
+        reversalQuarantine: reversalEntryQuarantine,
+        // Cross-strategy intelligence (directive 2026-12-02): the shared
+        // immutable snapshot, six evaluator summaries, ONE arbitration
+        // decision and the fail-closed reversal-entry quarantine record.
+        // Research evidence only; execution authority stays with the gates.
+        crossStrategy: crossStrategyContext
+          ? {
+              snapshotFingerprint: crossStrategyContext.snapshot.fingerprint,
+              provenance: crossStrategyContext.snapshot.provenance,
+              primaryWindow: crossStrategyContext.snapshot.primaryWindow,
+              complete: crossStrategyContext.snapshot.complete,
+              stalenessReasons: crossStrategyContext.snapshot.stalenessReasons,
+              dataCompleteness: {
+                m1Available: crossStrategyContext.snapshot.m1.available,
+                m5Available: crossStrategyContext.snapshot.m5.available,
+                windows: crossStrategyContext.snapshot.windows.map((w) => ({
+                  window: w.window,
+                  bars: w.bars,
+                  available: w.available,
+                })),
+              },
+              arbitration: crossStrategyContext.decision,
+              assessments: [
+                crossStrategyContext.assessments.bullishTrendContinuation,
+                crossStrategyContext.assessments.bearishTrendContinuation,
+                crossStrategyContext.assessments.bullishConfirmedReversal,
+                crossStrategyContext.assessments.bearishConfirmedReversal,
+                crossStrategyContext.assessments.bullishEarlyTransition,
+                crossStrategyContext.assessments.bearishEarlyTransition,
+              ].map((a) => ({
+                strategyId: a.strategyId,
+                recommendation: a.recommendation,
+                score: a.score,
+                entryConfirmation: a.entryConfirmation.status,
+                trendStrength: a.trendStrength,
+                trendExhaustion: a.trendExhaustion,
+                marketStructure: a.marketStructure,
+                afterCostExpectedR: a.expectedReturns.afterCostExpectedR,
+                calibratedProbability: a.calibratedProbability,
+              })),
+            }
+          : null,
         // Strictly decision-time, broker-native computed features. The OOD
         // research learner must see the actual extension/RSI/volatility
         // magnitudes rather than only the binary HARD_HIGH/HARD_LOW labels.
@@ -3560,6 +3745,8 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
             modelLossStreakActive: multimodelLossStreakBrake?.active === true,
             modelLossStreakReason: multimodelLossStreakBrake?.reason ?? null,
           },
+          crossStrategyContext ?? null,
+          reversalEntryQuarantine,
         );
       } finally {
         timings.orderDispatchMs = Math.max(0, Date.now() - dispatchStartedAt);
@@ -3755,6 +3942,8 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       modelLossStreakActive: boolean;
       modelLossStreakReason: string | null;
     },
+    crossStrategyContext: CrossStrategyExecutionContext | null = null,
+    reversalEntryQuarantineAtPersist: ReturnType<typeof evaluateReversalEntryQuarantine> | null = null,
   ): Promise<void> {
     const session = this.executionService
       ? await this.executionService.getActiveSession(userId)
@@ -3792,6 +3981,83 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       !useM5EarlyTransitionHandoff &&
       !useProfessionalM1Fallback &&
       extensionExhaustionDemoScout?.eligible === true;
+    // ---------------------------------------------------------------------
+    // Cross-strategy quarantine + arbitration re-check (defense in depth,
+    // directive 2026-12-02). Recomputed from the CANONICAL submit-time
+    // authority flags; any disagreement with the persistCandidate-side
+    // decision still fails closed. No configuration can disable this.
+    // ---------------------------------------------------------------------
+    const executionAuthorityPathAtSubmit: string | null = demoAlternativeTrial?.eligible
+      ? demoAlternativeTrial.artifact === COUNTER_PILOT_ARTIFACT
+        ? 'DEMO_EXPERT_COUNTER_ENTRY_PILOT'
+        : demoAlternativeTrial.artifact === ADVISORY_ALTERNATE_ARTIFACT
+          ? demoAlternativeTrial.continuousEvidence
+            ? 'DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE'
+            : 'DEMO_ADVISORY_REVERSAL_EARLY_ENTRY_PILOT'
+          : 'DEMO_ALTERNATIVE_TIMING_TRIAL'
+      : useProfessionalM1Fallback
+        ? (professionalM1Fallback?.tier ?? null)
+        : useM5EarlyTransitionHandoff
+          ? 'M5_EARLY_TRANSITION_HANDOFF'
+          : useExtensionExhaustionDemoScout
+            ? 'EXTENSION_EXHAUSTION_DEMO_SCOUT'
+            : (multimodelDemo?.authority.authorityPath ?? null);
+    const crossStrategyArbitrationEnabledAtSubmit =
+      this.config.get<string>('IREXPRO_CROSS_STRATEGY_ARBITRATION', '') === 'enabled';
+    const crossStrategyAuthorizedAtSubmit =
+      crossStrategyArbitrationEnabledAtSubmit &&
+      crossStrategyContext?.decision?.authorized === true &&
+      crossStrategyContext.decision.decision === candidate.direction
+        ? {
+            authorized: true as const,
+            decisionId: crossStrategyContext.decision.decisionId,
+            decision: crossStrategyContext.decision.decision,
+          }
+        : null;
+    const reversalEntryQuarantineAtSubmit = evaluateReversalEntryQuarantine({
+      strategyRoute: useM5EarlyTransitionHandoff
+        ? 'EARLY_TRANSITION'
+        : (multimodelDemo?.ensemble.strategyRoute ?? null),
+      m1Route: routeDecision.route,
+      executionAuthorityPath: executionAuthorityPathAtSubmit,
+      reversalTimingBridge:
+        multimodelDemo?.authority.reversalTimingBridge === true &&
+        demoAlternativeTrial?.eligible !== true,
+      earlyTransitionFallbackTier: professionalM1Fallback?.tier ?? null,
+      crossStrategyAuthorization: crossStrategyAuthorizedAtSubmit,
+    });
+    const reversalQuarantineRecordAtSubmit = reversalEntryQuarantineAtSubmit.blocked
+      ? reversalEntryQuarantineAtSubmit
+      : (reversalEntryQuarantineAtPersist?.blocked === true
+          ? reversalEntryQuarantineAtPersist
+          : reversalEntryQuarantineAtSubmit);
+    const quarantineAtSubmit =
+      reversalEntryQuarantineAtSubmit.blocked || reversalEntryQuarantineAtPersist?.blocked === true
+        ? reversalQuarantineRecordAtSubmit
+        : null;
+    if (quarantineAtSubmit) {
+      await this.evidence.markOutcomeState(
+        decisionId,
+        'RISK_REJECTED',
+        new Date(),
+        `M1_REVERSAL_EVIDENCE_QUARANTINED_${quarantineAtSubmit.reason}`,
+      );
+      return;
+    }
+    if (
+      crossStrategyArbitrationEnabledAtSubmit &&
+      crossStrategyAuthorizedAtSubmit === null
+    ) {
+      await this.evidence.markOutcomeState(
+        decisionId,
+        'RISK_REJECTED',
+        new Date(),
+        crossStrategyContext?.decision
+          ? `CROSS_STRATEGY_ARBITRATION_${crossStrategyContext.decision.decision}_NOT_${candidate.direction}`
+          : 'CROSS_STRATEGY_ARBITRATION_UNAVAILABLE',
+      );
+      return;
+    }
     const requiredExecutionMode = professionalDemoPhase
       ? ExecutionMode.FULL_AUTO
       : ExecutionMode.PAPER_ONLY;
@@ -4379,21 +4645,37 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
                 ? 'M1_PROFESSIONAL_FALLBACK'
                 : 'DEMO_FULL_AUTO_PROMOTED'
               : null,
-            multimodel_execution_authority_path: demoAlternativeTrial?.eligible
-              ? demoAlternativeTrial.artifact === COUNTER_PILOT_ARTIFACT
-                ? 'DEMO_EXPERT_COUNTER_ENTRY_PILOT'
-                : demoAlternativeTrial.artifact === ADVISORY_ALTERNATE_ARTIFACT
-                  ? demoAlternativeTrial.continuousEvidence
-                    ? 'DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE'
-                    : 'DEMO_ADVISORY_REVERSAL_EARLY_ENTRY_PILOT'
-                  : 'DEMO_ALTERNATIVE_TIMING_TRIAL'
-              : useProfessionalM1Fallback
-                ? professionalM1Fallback?.tier
-                : useM5EarlyTransitionHandoff
-                  ? 'M5_EARLY_TRANSITION_HANDOFF'
-                  : useExtensionExhaustionDemoScout
-                    ? 'EXTENSION_EXHAUSTION_DEMO_SCOUT'
-                    : (multimodelDemo?.authority.authorityPath ?? null),
+            // Canonical submit-time authority path (also consumed by the
+            // reversal-entry quarantine re-check above).
+            multimodel_execution_authority_path: executionAuthorityPathAtSubmit,
+            reversal_entry_quarantine: reversalQuarantineRecordAtSubmit
+              ? {
+                  artifact: reversalQuarantineRecordAtSubmit.artifact,
+                  blocked: reversalQuarantineRecordAtSubmit.blocked,
+                  reason: reversalQuarantineRecordAtSubmit.reason,
+                  strategy_route: reversalQuarantineRecordAtSubmit.strategyRoute,
+                  m1_route: reversalQuarantineRecordAtSubmit.m1Route,
+                  execution_authority_path: reversalQuarantineRecordAtSubmit.executionAuthorityPath,
+                  quarantined_path: reversalQuarantineRecordAtSubmit.quarantinedPath,
+                  cross_strategy_decision_id: reversalQuarantineRecordAtSubmit.crossStrategyDecisionId,
+                  research_evidence_preserved: reversalQuarantineRecordAtSubmit.researchEvidencePreserved,
+                }
+              : null,
+            cross_strategy_arbitration: crossStrategyContext?.decision
+              ? {
+                  decision: crossStrategyContext.decision.decision,
+                  outcome: crossStrategyContext.decision.outcome,
+                  selected_family: crossStrategyContext.decision.selectedFamily,
+                  confidence: crossStrategyContext.decision.confidence,
+                  after_cost_expected_r: crossStrategyContext.decision.afterCostExpectedR,
+                  decision_id: crossStrategyContext.decision.decisionId,
+                  snapshot_fingerprint: crossStrategyContext.decision.snapshotFingerprint,
+                  rule_trace: crossStrategyContext.decision.ruleTrace,
+                  execution_authority: crossStrategyContext.decision.authorized
+                    ? 'CROSS_STRATEGY_ARBITRATED'
+                    : 'NONE',
+                }
+              : null,
             m5_early_transition_handoff: useM5EarlyTransitionHandoff,
             m5_early_transition_handoff_reason: useM5EarlyTransitionHandoff
               ? m5EarlyTransitionHandoff.reason

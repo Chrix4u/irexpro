@@ -2407,14 +2407,17 @@ describe('M1 professional v8 DEMO promotion', () => {
           { observedAt: new Date('2026-10-15T10:00:00Z'), netR: -0.1 },
         ],
       },
-      evidenceByRoute: { M1_EARLY_TRANSITION: [] },
+      evidenceByRoute: { M1_TREND_CONTINUATION: [] },
     });
     h.isPepperstoneDemoBrokerConnection.mockResolvedValue(true);
     h.loadRecentlyProtectedSameSideReentry.mockResolvedValue({
       active: true,
       cooldownRemainingSeconds: 165,
     });
-    await driveFeatures(h, transitionFeatures(), { brokerConnectionId: 'demo-conn-2' });
+    // Continuation features: the cooldown mechanism is route-agnostic, and
+    // only continuation routes still execute under the 2026-12-02 reversal
+    // quarantine.
+    await driveFeatures(h, cleanContinuationFeatures(), { brokerConnectionId: 'demo-conn-2' });
     expect(h.isPepperstoneDemoBrokerConnection).toHaveBeenCalledWith({
       userId: 'user-1',
       brokerConnectionId: 'demo-conn-2',
@@ -2459,22 +2462,26 @@ describe('M1 professional v8 DEMO promotion', () => {
 
     await driveFeatures(h, transitionFeatures(), { brokerConnectionId: 'demo-conn-2' });
 
+    // Bootstrap reliability research still loads from both connections...
     expect(h.loadShadowPairSideOutcomes).toHaveBeenCalledWith(
       expect.objectContaining({ brokerConnectionId: 'demo-conn-2' }),
     );
     expect(h.loadShadowPairSideOutcomes).toHaveBeenCalledWith(
       expect.objectContaining({ brokerConnectionId: 'conn-1' }),
     );
-    expect(h.receiveSignal).toHaveBeenCalledTimes(1);
-    // Commission research cannot delay or gate an already-executable DEMO trade.
-    expect(h.loadPriorClosedCommissionRiskR).not.toHaveBeenCalled();
-    expect(h.receiveSignal.mock.calls[0]![0].metadata).toEqual(
-      expect.objectContaining({
-        m1_scout_broker_native_reliability_samples: 0,
-        m1_scout_bootstrap_reliability_samples: 3,
-        m1_scout_evidence_connection_ids: ['demo-conn-2', 'conn-1'],
-      }),
+    // ...but the early-transition execution is quarantined (2026-12-02):
+    // research evidence preserved, execution authority revoked.
+    const record = h.recordDecision.mock.calls.find(([v]) => v.direction === 'BUY')?.[0];
+    expect(record?.governance.reversalQuarantine).toMatchObject({
+      blocked: true,
+      reason: 'REVERSAL_WITHOUT_CONFIRMED_M1_REVERSAL',
+      researchEvidencePreserved: true,
+    });
+    expect(record?.blockers).toContain(
+      'M1_REVERSAL_EVIDENCE_QUARANTINED_REVERSAL_WITHOUT_CONFIRMED_M1_REVERSAL',
     );
+    expect(record?.executionAuthority).toBe('NONE');
+    expect(h.receiveSignal).not.toHaveBeenCalled();
   });
 
   it('stops using paper bootstrap evidence once cTrader has three native reliability samples', async () => {
@@ -2503,18 +2510,20 @@ describe('M1 professional v8 DEMO promotion', () => {
 
     await driveFeatures(h, transitionFeatures(), { brokerConnectionId: 'demo-conn-2' });
 
+    // Native-first bootstrap selection is preserved as research: only the
+    // native connection is consulted once it has three samples.
     expect(h.loadShadowPairSideOutcomes).toHaveBeenCalledTimes(1);
     expect(h.loadShadowPairSideOutcomes).toHaveBeenCalledWith(
       expect.objectContaining({ brokerConnectionId: 'demo-conn-2' }),
     );
-    expect(h.receiveSignal).toHaveBeenCalledTimes(1);
-    expect(h.receiveSignal.mock.calls[0]![0].metadata).toEqual(
-      expect.objectContaining({
-        m1_scout_broker_native_reliability_samples: 3,
-        m1_scout_bootstrap_reliability_samples: 0,
-        m1_scout_evidence_connection_ids: ['demo-conn-2'],
-      }),
-    );
+    // Execution is quarantined (2026-12-02) for the early-transition route.
+    const record = h.recordDecision.mock.calls.find(([v]) => v.direction === 'BUY')?.[0];
+    expect(record?.governance.reversalQuarantine).toMatchObject({
+      blocked: true,
+      reason: 'REVERSAL_WITHOUT_CONFIRMED_M1_REVERSAL',
+      researchEvidencePreserved: true,
+    });
+    expect(h.receiveSignal).not.toHaveBeenCalled();
   });
 
   it('halves adaptive risk after the first exact pair/side winner-to-loser giveback while keeping the setup eligible', async () => {
@@ -2534,9 +2543,9 @@ describe('M1 professional v8 DEMO promotion', () => {
         { observedAt: new Date('2026-10-15T09:30:00.000Z'), netR: 0.2 },
       ],
       evidenceByRoute: {
-        M1_EARLY_TRANSITION: [
+        M1_TREND_CONTINUATION: [
           {
-            route: 'M1_EARLY_TRANSITION',
+            route: 'M1_TREND_CONTINUATION',
             instrument: 'EURUSD',
             direction: 'BUY',
             policyVersion: 'm1-tactical-v2-m5-lifecycle',
@@ -2550,7 +2559,7 @@ describe('M1 professional v8 DEMO promotion', () => {
       },
     });
 
-    await driveFeatures(h, transitionFeatures(), { brokerConnectionId: 'demo-conn-2' });
+    await driveFeatures(h, cleanContinuationFeatures(), { brokerConnectionId: 'demo-conn-2' });
 
     expect(h.receiveSignal).toHaveBeenCalledTimes(1);
     expect(h.receiveSignal.mock.calls[0]![0].metadata).toEqual(
@@ -2570,10 +2579,10 @@ describe('M1 professional v8 DEMO promotion', () => {
         brokerConnectionId: 'demo-conn-2',
       },
       shadowPairSideOutcomes: matureHealthyOutcomes,
-      evidenceByRoute: { M1_EARLY_TRANSITION: [] },
+      evidenceByRoute: { M1_TREND_CONTINUATION: [] },
     });
 
-    await driveFeatures(h, transitionFeatures(), { brokerConnectionId: 'demo-conn-2' });
+    await driveFeatures(h, cleanContinuationFeatures(), { brokerConnectionId: 'demo-conn-2' });
 
     expect(h.receiveSignal).toHaveBeenCalledTimes(1);
     const signal = h.receiveSignal.mock.calls[0]![0];
@@ -2914,18 +2923,23 @@ describe('M1 V8 multi-model DEMO authority', () => {
       },
       { brokerConnectionId: 'demo-conn-2' },
     );
-    expect(h.receiveSignal).toHaveBeenCalledTimes(1);
-    expect(h.receiveSignal).toHaveBeenCalledWith(
-      expect.objectContaining({
-        suggestedVolume: 0.2,
-        metadata: expect.objectContaining({
-          m5_early_transition_handoff: true,
-          multimodel_execution_authority_path: 'M5_EARLY_TRANSITION_HANDOFF',
-          extension_exhaustion_demo_scout: false,
-        }),
-      }),
-    );
+    // Precedence is preserved (the qualified M5 handoff still outranks the
+    // extension-exhaustion scout), but as an early-transition authority path
+    // its EXECUTION is revoked by the fail-closed reversal-entry quarantine
+    // (directive 2026-12-02). Research evidence stays recorded.
     expect(h.loadExtensionExhaustionShadowReliability).not.toHaveBeenCalled();
+    const record = h.recordDecision.mock.calls.find(([v]) => v.direction === 'BUY')?.[0];
+    expect(record?.governance.reversalQuarantine).toMatchObject({
+      blocked: true,
+      reason: 'QUARANTINED_AUTHORITY_PATH',
+      quarantinedPath: 'M5_EARLY_TRANSITION_HANDOFF',
+      researchEvidencePreserved: true,
+    });
+    expect(record?.blockers).toContain(
+      'M1_REVERSAL_EVIDENCE_QUARANTINED_QUARANTINED_AUTHORITY_PATH',
+    );
+    expect(record?.executionAuthority).toBe('NONE');
+    expect(h.receiveSignal).not.toHaveBeenCalled();
   });
 
   it('promotes a fresh durable M5 early transition as a 0.20 DEMO canary when cTrader M1 confirms continuation', async () => {
@@ -2982,20 +2996,21 @@ describe('M1 V8 multi-model DEMO authority', () => {
       direction: 'BUY',
       asOf: new Date('2026-10-15T10:30:00.000Z'),
     });
-    expect(h.receiveSignal).toHaveBeenCalledTimes(1);
-    expect(h.receiveSignal).toHaveBeenCalledWith(
-      expect.objectContaining({
-        brokerConnectionId: 'demo-conn-2',
-        suggestedVolume: 0.2,
-        strategyCode: 'external-irexpro-multimodel-ensemble',
-        metadata: expect.objectContaining({
-          multimodel_execution_authority_path: 'M5_EARLY_TRANSITION_HANDOFF',
-          m5_early_transition_handoff: true,
-          m5_early_transition_handoff_reason: 'M5_EARLY_TRANSITION_M1_CONFIRMED_PROBE',
-          m5_early_transition_net_expected_r: 0.31,
-        }),
-      }),
+    // Fail-closed reversal-entry quarantine (2026-12-02): the M5 handoff
+    // evidence still loads and takes precedence, but an early-transition
+    // path can no longer authorize execution without arbitration.
+    const record = h.recordDecision.mock.calls.find(([v]) => v.direction === 'BUY')?.[0];
+    expect(record?.governance.reversalQuarantine).toMatchObject({
+      blocked: true,
+      reason: 'QUARANTINED_AUTHORITY_PATH',
+      quarantinedPath: 'M5_EARLY_TRANSITION_HANDOFF',
+      researchEvidencePreserved: true,
+    });
+    expect(record?.blockers).toContain(
+      'M1_REVERSAL_EVIDENCE_QUARANTINED_QUARANTINED_AUTHORITY_PATH',
     );
+    expect(record?.executionAuthority).toBe('NONE');
+    expect(h.receiveSignal).not.toHaveBeenCalled();
   });
 
   it('blocks independently admitted M5 handoff after three net losses anywhere in the same DEMO session', async () => {
@@ -3511,17 +3526,20 @@ describe('M1 V8 multi-model DEMO authority', () => {
         maxLot: 4,
         route: 'CONFIRMED_REVERSAL',
       });
-      expect(record?.executionAuthority).toBe('BROKER_NATIVE');
-      expect(h.receiveSignal).toHaveBeenCalledWith(
-        expect.objectContaining({
-          direction: 'BUY',
-          suggestedVolume: expect.any(Number),
-          metadata: expect.objectContaining({
-            m1_pepperstone_demo_advisory_alternates: true,
-            multimodel_execution_authority_path: 'DEMO_ADVISORY_REVERSAL_EARLY_ENTRY_PILOT',
-          }),
-        }),
+      // Fail-closed reversal-entry quarantine (2026-12-02): the advisory
+      // pilot still evaluates ELIGIBLE (research evidence preserved) but its
+      // execution authority is revoked.
+      expect(record?.executionAuthority).toBe('NONE');
+      expect(record?.governance.reversalQuarantine).toMatchObject({
+        blocked: true,
+        reason: 'QUARANTINED_AUTHORITY_PATH',
+        quarantinedPath: 'DEMO_ADVISORY_REVERSAL_EARLY_ENTRY_PILOT',
+        researchEvidencePreserved: true,
+      });
+      expect(record?.blockers).toContain(
+        'M1_REVERSAL_EVIDENCE_QUARANTINED_QUARANTINED_AUTHORITY_PATH',
       );
+      expect(h.receiveSignal).not.toHaveBeenCalled();
       expect(h.closeTrade).not.toHaveBeenCalled();
       expect(h.loadDemoAlternativeTrialEntryCount).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -3624,12 +3642,27 @@ describe('M1 V8 multi-model DEMO authority', () => {
         continuousEvidence: true,
         route: 'CONFIRMED_REVERSAL',
       });
-      expect(record?.executionAuthority).toBe('BROKER_NATIVE');
+      // Fail-closed reversal-entry quarantine (2026-12-02): the continuous
+      // advisory evidence collection is preserved as research, but the
+      // standing unmetered DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE execution
+      // authority is revoked.
+      expect(record?.executionAuthority).toBe('NONE');
+      expect(record?.governance.reversalQuarantine).toMatchObject({
+        blocked: true,
+        reason: 'QUARANTINED_AUTHORITY_PATH',
+        quarantinedPath: 'DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE',
+        researchEvidencePreserved: true,
+      });
+      expect(record?.blockers).toContain(
+        'M1_REVERSAL_EVIDENCE_QUARANTINED_QUARANTINED_AUTHORITY_PATH',
+      );
       expect(record?.governance.ownerDemoPreDispatchFeeConfluenceShadow).toMatchObject({
         artifact: 'owner-demo-predispatch-fee-dual-abstain-research-v1',
         evaluationPhase: 'BEFORE_DURABLE_DECISION_AND_BEFORE_ORDER_DISPATCH',
-        ownerDemoScopeVerified: true,
-        selectedForDispatch: true,
+        // The pre-dispatch owner-scope verification no longer runs for a
+        // quarantined entry (fail closed), so the shadow records false.
+        ownerDemoScopeVerified: false,
+        selectedForDispatch: false,
         researchOnly: true,
         strategyRoute: 'CONFIRMED_REVERSAL',
         noOrderBlock: true,
@@ -3647,13 +3680,10 @@ describe('M1 V8 multi-model DEMO authority', () => {
       );
       expect(h.loadDemoAlternativeTrialEntryCount).not.toHaveBeenCalled();
       expect(h.isPepperstoneDemoBrokerConnection).toHaveBeenCalled();
-      expect(h.loadOwnerPepperstoneDemoAdvisoryRecentNet).toHaveBeenCalledWith(
-        expect.objectContaining({
-          instrument: 'EURUSD',
-          direction: 'BUY',
-          strategyRoute: 'CONFIRMED_REVERSAL',
-        }),
-      );
+      // Pre-dispatch research (advisory recent net) no longer runs for a
+      // quarantined entry; the pattern-memory research lookup still runs and
+      // its shadow evidence stays recorded (research preserved).
+      expect(h.loadOwnerPepperstoneDemoAdvisoryRecentNet).not.toHaveBeenCalled();
       expect(h.loadOwnerPepperstoneDemoPatternHistory).toHaveBeenCalledWith(
         expect.objectContaining({
           instrument: 'EURUSD',
@@ -3665,33 +3695,8 @@ describe('M1 V8 multi-model DEMO authority', () => {
         artifact: 'pepperstone-demo-causal-pattern-memory-v1',
         shadowOnly: true,
         modifiesExecution: false,
-        hypothesis: 'INSUFFICIENT_MATCHED_HISTORY',
       });
-      expect(h.receiveSignal).toHaveBeenCalledWith(
-        expect.objectContaining({
-          direction: 'BUY',
-          suggestedVolume: expect.any(Number),
-          metadata: expect.objectContaining({
-            m1_pepperstone_demo_advisory_alternates: true,
-            m1_pepperstone_demo_continuous_evidence: true,
-            m1_advisory_quality_risk_artifact:
-              'pepperstone-demo-continuous-advisory-quality-risk-v1',
-            m1_advisory_quality_risk_fraction: 0.35,
-            m1_pattern_memory_artifact: 'pepperstone-demo-causal-pattern-memory-v1',
-            m1_pattern_memory_hypothesis: 'INSUFFICIENT_MATCHED_HISTORY',
-            m1_pattern_memory_shadow_only: true,
-            m1_high_conviction_ceiling_eligible: false,
-            m1_high_conviction_ceiling_reason: 'INDEPENDENT_EXPERT_UNCONFIRMED',
-            m1_high_conviction_ceiling_lots: 4,
-            m1_high_conviction_stop_unchanged: true,
-            multimodel_execution_authority_path: 'DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE',
-            m1_pepperstone_demo_alternative_trial_expires_at: null,
-          }),
-        }),
-      );
-      const sent = h.receiveSignal.mock.calls[0]?.[0];
-      expect(sent.suggestedVolume).toBeGreaterThan(0);
-      expect(sent.suggestedVolume).toBeLessThan(2);
+      expect(h.receiveSignal).not.toHaveBeenCalled();
       expect(h.closeTrade).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
@@ -3781,24 +3786,20 @@ describe('M1 V8 multi-model DEMO authority', () => {
         sourceSide: 'SELL',
         maxLot: 4,
       });
-      expect(decision?.executionAuthority).toBe('BROKER_NATIVE');
-      expect(h.receiveSignal).toHaveBeenCalledWith(
-        expect.objectContaining({
-          direction: 'BUY',
-          suggestedVolume: expect.any(Number),
-          metadata: expect.objectContaining({
-            m1_pepperstone_demo_counter_pilot: true,
-            m1_pepperstone_demo_counter_source_side: 'SELL',
-            multimodel_execution_authority_path: 'DEMO_EXPERT_COUNTER_ENTRY_PILOT',
-          }),
-        }),
+      // Fail-closed reversal-entry quarantine (2026-12-02): the counter
+      // pilot still qualifies (research evidence preserved) but can no
+      // longer authorize a reversal-family entry.
+      expect(decision?.executionAuthority).toBe('NONE');
+      expect(decision?.governance.reversalQuarantine).toMatchObject({
+        blocked: true,
+        reason: 'QUARANTINED_AUTHORITY_PATH',
+        quarantinedPath: 'DEMO_EXPERT_COUNTER_ENTRY_PILOT',
+        researchEvidencePreserved: true,
+      });
+      expect(decision?.blockers).toContain(
+        'M1_REVERSAL_EVIDENCE_QUARANTINED_QUARANTINED_AUTHORITY_PATH',
       );
-      const counterOrder = h.receiveSignal.mock.calls.find(
-        ([signal]) =>
-          signal.direction === 'BUY' && signal.metadata?.m1_pepperstone_demo_counter_pilot === true,
-      )?.[0];
-      expect(counterOrder?.suggestedVolume).toBeGreaterThan(0);
-      expect(counterOrder?.suggestedVolume).toBeLessThanOrEqual(4);
+      expect(h.receiveSignal).not.toHaveBeenCalled();
       expect(h.closeTrade).not.toHaveBeenCalled();
       expect(h.loadDemoAlternativeTrialEntryCount).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -3902,18 +3903,21 @@ describe('M1 V8 multi-model DEMO authority', () => {
         reason: 'ELIGIBLE',
         maxLot: 0.01,
       });
-      expect(decided?.executionAuthority).toBe('BROKER_NATIVE');
-      expect(decided?.governance.demoContinuationPause.blocked).toBe(false);
-      expect(h.receiveSignal).toHaveBeenCalledWith(
-        expect.objectContaining({
-          direction: 'BUY',
-          suggestedVolume: 0.01,
-          metadata: expect.objectContaining({
-            m1_pepperstone_demo_alternative_trial: true,
-            multimodel_execution_authority_path: 'DEMO_ALTERNATIVE_TIMING_TRIAL',
-          }),
-        }),
+      // Fail-closed reversal-entry quarantine (2026-12-02): the timeboxed
+      // trial still evaluates (research evidence preserved) but its
+      // reversal execution authority is revoked.
+      expect(decided?.executionAuthority).toBe('NONE');
+      expect(decided?.governance.reversalQuarantine).toMatchObject({
+        blocked: true,
+        reason: 'QUARANTINED_AUTHORITY_PATH',
+        quarantinedPath: 'DEMO_ALTERNATIVE_TIMING_TRIAL',
+        researchEvidencePreserved: true,
+      });
+      expect(decided?.blockers).toContain(
+        'M1_REVERSAL_EVIDENCE_QUARANTINED_QUARANTINED_AUTHORITY_PATH',
       );
+      expect(decided?.governance.demoContinuationPause.blocked).toBe(false);
+      expect(h.receiveSignal).not.toHaveBeenCalled();
       expect(h.loadDemoAlternativeTrialEntryCount).toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
@@ -4113,8 +4117,19 @@ describe('M1 V8 multi-model DEMO authority', () => {
       reason: 'DISABLED',
     });
     expect(record?.blockers).not.toContain('M1_PEPPERSTONE_DEMO_TREND_CONTINUATION_PAUSED');
-    expect(record?.executionAuthority).toBe('BROKER_NATIVE');
-    expect(h.receiveSignal).toHaveBeenCalledTimes(1);
+    // The continuation pause still neither grants nor vetoes, but the
+    // separately qualified reversal now hits the fail-closed quarantine:
+    // a CONFIRMED_REVERSAL label with M1 continuation timing is exactly the
+    // November failure mode (reversal without confirmed reversal timing).
+    expect(record?.executionAuthority).toBe('NONE');
+    expect(record?.governance.reversalQuarantine).toMatchObject({
+      blocked: true,
+      reason: 'REVERSAL_WITHOUT_CONFIRMED_M1_REVERSAL',
+    });
+    expect(record?.blockers).toContain(
+      'M1_REVERSAL_EVIDENCE_QUARANTINED_REVERSAL_WITHOUT_CONFIRMED_M1_REVERSAL',
+    );
+    expect(h.receiveSignal).not.toHaveBeenCalled();
   });
 
   it('persists pair-side loss-streak research without changing a qualified Plan B order', async () => {
@@ -5808,16 +5823,18 @@ describe('M1 V8 multi-model DEMO authority', () => {
 
     await driveFeatures(h, cleanContinuationFeatures(), { brokerConnectionId: 'demo-conn-2' });
 
-    expect(h.receiveSignal).toHaveBeenCalledTimes(1);
-    expect(h.receiveSignal).toHaveBeenCalledWith(
-      expect.objectContaining({
-        confidenceScore: 0.738,
-        strategyCode: 'external-irexpro-multimodel-ensemble',
-        metadata: expect.objectContaining({
-          multimodel_execution_authority_path: 'HIGH_CONVICTION_RESCUE',
-          multimodel_trained_expert_confidence: 0.738,
-        }),
-      }),
+    // Fail-closed reversal-entry quarantine (2026-12-02): unanimous trained
+    // experts cannot substitute for confirmed reversal timing on the
+    // EARLY_TRANSITION sleeve.
+    expect(h.receiveSignal).not.toHaveBeenCalled();
+    const record = h.recordDecision.mock.calls.find(([v]) => v.direction === 'BUY')?.[0];
+    expect(record?.governance.reversalQuarantine).toMatchObject({
+      blocked: true,
+      reason: 'REVERSAL_WITHOUT_CONFIRMED_M1_REVERSAL',
+      researchEvidencePreserved: true,
+    });
+    expect(record?.blockers).toContain(
+      'M1_REVERSAL_EVIDENCE_QUARANTINED_REVERSAL_WITHOUT_CONFIRMED_M1_REVERSAL',
     );
   });
 

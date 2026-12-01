@@ -41,7 +41,9 @@ export const REVERSAL_ENTRY_QUARANTINE_ARTIFACT = 'reversal-entry-quarantine-v1'
  * Every authority artifact/path that historically permitted reversal-family
  * execution without a decision-time M1 confirmed-reversal route. Kept as an
  * explicit registry so new pilots must deliberately register (and justify)
- * rather than inherit authority implicitly.
+ * rather than inherit authority implicitly. The extension-exhaustion scout
+ * is NOT listed: it requires M1 continuation timing, so it is a continuation
+ * thesis outside this quarantine's scope.
  */
 export const QUARANTINED_AUTHORITY_PATHS: readonly string[] = Object.freeze([
   'DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE',
@@ -50,7 +52,6 @@ export const QUARANTINED_AUTHORITY_PATHS: readonly string[] = Object.freeze([
   'DEMO_ALTERNATIVE_TIMING_TRIAL',
   'CONFIRMED_REVERSAL_CROSS_SLEEVE_CANARY',
   'M5_EARLY_TRANSITION_HANDOFF',
-  'EXTENSION_EXHAUSTION_DEMO_SCOUT',
 ]);
 
 const QUARANTINED_SET: ReadonlySet<string> = new Set(QUARANTINED_AUTHORITY_PATHS);
