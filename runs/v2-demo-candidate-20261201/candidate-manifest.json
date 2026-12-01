@@ -1,0 +1,102 @@
+{
+  "artifact": "irexpro-v2-demo-candidate-card-v1",
+  "candidateId": "v2-demo-candidate-20261201",
+  "createdAt": "2026-12-01T00:00:00Z",
+  "status": "NOT_QUALIFIED",
+  "authority": "NONE",
+  "brokerExecution": false,
+  "liveAuthorityChanged": false,
+  "riskProtectionsRelaxed": false,
+  "promotionRequested": false,
+  "modelIdentity": {
+    "name": "V2 research challenger (frozen V1-composite entry + EI-1 exit preset)",
+    "version": "v2-intelligence-engine-v1",
+    "sourceCommits": {
+      "researchBase": "c60a8fd5374b40eafae88ee6586c8da90d68307d",
+      "prospectiveObserver": "e14f7d135d1b9cd0a69ca9919a33a7c35ac3ddd0",
+      "entrySignalResearch": "c9b03f2bb9c1769d6a95e6ad8068647f4e9332f3"
+    },
+    "componentSha256": {
+      "v2-engine-features.cjs": "db43840c3ab6764ff5af0624e056952e765017289423d51a80515f83b7ca2d01",
+      "v2-intelligence-engine.cjs": "ab7c83e0c5758b69db26e226fe15be334ed6dc07a1bdd060117336d9c3055493",
+      "v2-exit-intelligence-contract.cjs": "68994fa1c14c5cacc1b4d11b3dc91609b2354b67a0b33075dd560a0544beeed3",
+      "v2-prospective-shadow.cjs": "fd8f31a941200c8aac1f8c38615c98fec563e71762b0a019bc94ab5636a7dac5",
+      "v2-prospective-shadow-run.cjs": "d86631d8073e02d7bb4d455529f383183104f2f7cf94a151adc03d5f0c83fdfb",
+      "v2_entry_signal_families.py": "3efa6bb3e7e4d36d82a8c52f4c6abded1e78bf3bb87b898ee7c636c4044f011d",
+      "v2_full_cost_evaluation.py": "bede648a16df46f0dd8d7392a5ba5a8cbce1d092ce358821dbe75ffe3c2ec1ae"
+    },
+    "trainingData": {
+      "corpus": "canonical M1, 305/366 pair-months, 2021-11..2026-11",
+      "census": "census-m1-corpus-20261130Tsession4.json",
+      "note": "No model was trained on the untouched holdout; the entry-signal campaign selected thresholds on dev only."
+    }
+  },
+  "frozenConfiguration": {
+    "configVersion": "v2-demo-config-20261201",
+    "entryGateDirectionQuality": 0.60,
+    "confidenceFloor": 0.55,
+    "riskFraction": 0.002,
+    "minLots": 0.01,
+    "maxLots": 0.20,
+    "reversalMomentumAtr": 0.50,
+    "reversalCooldownBars": 6,
+    "reversalVetoBars": 6,
+    "forwardWindowBars": 6,
+    "exitPolicyArtifact": "v2-ei1-challenger-preset-v1",
+    "instruments": ["AUDUSD", "EURUSD", "GBPUSD", "USDCAD", "USDCHF", "USDJPY"],
+    "decisionGrid": "M5 close",
+    "horizonMinutes": [60, 120, 240]
+  },
+  "evidence": {
+    "entrySignalCampaign": {
+      "artifact": "runs/v2-entry-signal-campaign-20261201/entry-signal-campaign-20261201.json",
+      "result": "NEGATIVE",
+      "detail": "9 quote-derived families; 8 no valid dev threshold; FALSE_BREAKOUT H240 selected then failed val/test/holdout; cost drag 0.26-0.47 R dominates a near-zero gross edge."
+    },
+    "tm3ExitIntelligence": {
+      "result": "NEGATIVE",
+      "detail": "All five exit mechanisms failed H1+H2; ELD harmful."
+    },
+    "sigEvEconomicEvents": {
+      "result": "NEGATIVE",
+      "detail": "EV1/EV2/EV3 failed; family closed."
+    },
+    "tm2ActualDemoReplay": {
+      "result": "BLOCKED",
+      "detail": "No operator schema-v5 export or independent broker evidence; no comparative result exists."
+    },
+    "prospectiveObserver": {
+      "result": "QUOTE_ONLY_DESCRIPTIVE",
+      "detail": "32 registered, 11 measurable, V1 mirror -7.40 pips, V2 -4.60 pips, 21 excluded; separate positive-spread coverage 20. Not broker execution, not full cost, not a superiority claim."
+    }
+  },
+  "gates": {
+    "execution": "NOT_PASSED",
+    "accounting": "NOT_PASSED",
+    "risk": "NOT_PASSED",
+    "statistical": "NOT_PASSED",
+    "promotion": "NOT_PASSED"
+  },
+  "gateDetail": {
+    "execution": "No isolated DEMO account, no broker execution, no order adapter. The observer is read-only.",
+    "accounting": "No independently matched broker evidence, no certified paired cohort, no complete costs.",
+    "risk": "No DEMO risk-gate evaluation; risk protections unchanged.",
+    "statistical": "No credible out-of-sample net profitability; the entry-signal campaign is negative and the shadow n=11 is descriptive only.",
+    "promotion": "V2 remains NOT_RECOMMENDED."
+  },
+  "reporting": {
+    "separateFromV1": true,
+    "deterministicEvidence": true,
+    "quoteOnlyLabeled": true,
+    "measuredVsEstimatedCosts": true,
+    "noProfitabilityClaim": true
+  },
+  "nextSteps": [
+    "Complete the 99 pending BLS event-schedule verifications.",
+    "Run the corrected frozen EV experiment without retuning once the audit is complete.",
+    "Restore the replay corpus view and original cohort-freeze.json.",
+    "Obtain the operator schema-v5 export and independent broker evidence.",
+    "Run the actual-DEMO replay once and produce the comparative V1/V2 report.",
+    "Only then evaluate DEMO qualification; no LIVE promotion."
+  ]
+}
