@@ -301,7 +301,19 @@ export function replayVariant(input: ReplayInput, variant: ReplayVariant): Repla
     };
   }
 
-  for (const point of input.decisionPoints) {
+  // Observational variants (A/B) walk the OBSERVED trade records — one
+  // decision point per historical trade; re-evaluation variants walk the
+  // supplied decision grid.
+  const points: ReplayDecisionPoint[] =
+    variant === 'A_PRODUCTION_BASELINE' || variant === 'B_BASELINE_MINUS_QUARANTINED'
+      ? input.observedTrades.map((t) => ({
+          instrument: t.instrument,
+          decisionTime: new Date(t.closedAt ?? t.openedAt),
+          observedTradeId: t.tradeId,
+        }))
+      : input.decisionPoints;
+
+  for (const point of points) {
     const startedAt = Date.now();
     const series = input.seriesByInstrument[point.instrument];
     const observed = point.observedTradeId ? tradesById.get(point.observedTradeId) : undefined;
