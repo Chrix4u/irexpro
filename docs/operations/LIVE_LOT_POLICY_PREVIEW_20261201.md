@@ -1,7 +1,7 @@
 # LIVE lot policy preview and integration gates
 
 ## Scope
-This branch adds an **offline analysis-only** preview. It does not change order authorization, risk profile validation, live pilot settings, broker connections, sessions, stops, or deployed runtime. The estimate is not a broker margin quote or an executable sizing decision.
+This branch adds an **offline analysis-only** preview and an authenticated, historical read-only lot-sizing diagnostics endpoint and UI. It does not change order authorization, risk profile validation, live pilot settings, broker connections, sessions, stops, or deployed runtime. The estimate is not a broker margin quote or an executable sizing decision.
 
 ## Independent constraints
 The current USD Pepperstone pilot has a 2% all-in equity budget, 0.10 preferred lots (not a floor), and 1.00 maximum lots. The durable risk profile and upstream model request can be independently more restrictive. The profile DTO currently caps automated risk at 5% and effective leverage at 100. Changing a single cap cannot establish that the desired lot is affordable.
@@ -17,9 +17,22 @@ The tool accepts explicit decimal-string scenario inputs as JSON on stdin, or ca
 - [x] Reproduce the old pilot in isolated, deterministic tests.
 - [x] Demonstrate independently binding model, risk, leverage and margin constraints and strict leverage equality.
 - [ ] Introduce account-scoped, versioned policy draft and read-only UI preview. Do not share a higher-risk DEMO policy with LIVE.
-- [ ] Integrate detailed explanations with the existing persisted sizing evidence and dashboard.
+- [x] Integrate detailed explanations with the existing persisted sizing evidence and dashboard (draft source only).
 - [ ] Validate DEMO independently with broker-observed margin and actual costs, including nonlinear margin, currency conversion, concurrent exposure and loss protections.
 - [ ] Verify all authorization, profile, scheduler and final validation paths agree; never use the offline tool as an execution authority.
 - [ ] Review any material LIVE policy change independently before enabling it; preserve existing position management and fail-closed verification.
 
 No deployment or real-money policy change is included in this PR.
+
+## Historical evidence integration
+
+`GET /execution/trades/:tradeId/lot-sizing?brokerConnectionId=...` uses the authenticated user ID and exact connection/trade identity. The join also requires the same logical account and currency. It returns a bounded historical view or null, never raw broker metadata, credentials, or authorization material. The card and table layouts load the explanation only when requested; stale responses from a previous account are ignored. No new broker request is performed.
+
+Verification of source commits `a5460dcb` and `30699506` in an isolated temporary source extraction, using existing dependencies:
+- Offline regression suite: 9 passed.
+- Four targeted API suites: 50 passed.
+- UI component suite: 3 passed.
+- Read-only SQL shape verified on one existing LIVE trade: owned/account-matched query returned one record; mismatched user and account returned zero. No customer values committed.
+- No complete release build, authenticated HTTP browser UAT, broker DEMO validation, or deployment was performed.
+
+The UI test initially failed in the isolated extraction because the mocked API module was absent from the extracted tree. Including the original module resolved the harness error; all three tests then passed. The production checkout remained unchanged.
