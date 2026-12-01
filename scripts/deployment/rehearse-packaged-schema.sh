@@ -63,14 +63,14 @@ mkdir "$scratch/ai-image"
 # Pull known images before creating the isolated, no-egress network.
 pg_image='postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55'
 docker pull "$pg_image"
-docker pull docker.io/library/almalinux:9
-docker pull docker.io/library/redis:7-alpine
-redis_image="$(docker image inspect --format '{{.Id}}' docker.io/library/redis:7-alpine)"
-redis_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' docker.io/library/redis:7-alpine)"
-test -n "$redis_digest"
-node_image="$(docker image inspect --format '{{.Id}}' docker.io/library/almalinux:9)"
+# Use exact bases from the verified hosted runtime rehearsal.
+base_digest='docker.io/library/almalinux@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047'
+redis_digest='docker.io/library/redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe'
+docker pull "$base_digest"
+docker pull "$redis_digest"
+redis_image="$(docker image inspect --format '{{.Id}}' "$redis_digest")"
+node_image="$(docker image inspect --format '{{.Id}}' "$base_digest")"
 node_bin="$(realpath "$(command -v node)")"
-base_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' docker.io/library/almalinux:9)"
 test -n "$base_digest"
 printf 'FROM %s\nRUN dnf -y install python3.11 libgomp && dnf clean all\n' "$base_digest" > "$scratch/ai-image/Dockerfile"
 docker build --iidfile "$scratch/ai-image-id" "$scratch/ai-image"
