@@ -32,6 +32,7 @@ import { OwnerDemoLossClusterNotice } from "@/components/trading/OwnerDemoLossCl
 import { AiTraderLoading } from "./ai-trader-loading";
 import { api } from "@/lib/api";
 import { LotSizingEvidence } from "@/components/trading/LotSizingEvidence";
+import { AccountLiveRiskPolicy } from "@/components/trading/AccountLiveRiskPolicy";
 import { readBrokerPreference, rememberBrokerPreference, resolveWorkspaceBrokerId } from "@/lib/trader-broker-preference";
 import { formatAgeSeconds } from "@/lib/duration";
 import { mapApiError } from "@/lib/error-mapping";
@@ -3724,14 +3725,7 @@ export default function AiTradingPage() {
                 </span>
                 {selectedBroker?.brokerId === "pepperstone-ctrader" &&
                   selectedBroker.accountType === "LIVE" ? (
-                    <span className="ai-control-card__hint">
-                      LIVE lot sizing: preferred 0.10–1.00 lots; broker-supported
-                      micro sizes such as 0.01 or 0.04 remain available when
-                      the account, stop-loss, margin and estimated trading costs
-                      permit them. The AI never forces 0.10 lots. With $50
-                      equity, its current estimated risk budget is at most
-                      2% ($1) per trade; actual slippage can exceed estimates.
-                    </span>
+                    <AccountLiveRiskPolicy key={selectedBroker.id} brokerConnectionId={selectedBroker.id} />
                   ) : null}
                 </div>
               </Card>

@@ -1,5 +1,5 @@
 import * as crypto from 'crypto';
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { ExactDecimal } from '../../../common/utils/exact-decimal';
@@ -11,6 +11,12 @@ import type { SizedPosition } from './position-sizing.service';
 import type { TradeIntent } from '../entities/trade-intent.entity';
 import { ExecutionMode } from '../interfaces/execution-authority';
 import { toLotSizingEvidence, type LotSizingEvidence } from '../dto/lot-sizing-evidence';
+import {
+  accountLiveRiskPolicyView,
+  validateAccountLiveRiskPolicy,
+  PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT,
+} from '../../risk/account-live-risk-policy';
+import type { AccountLiveRiskPolicyProposalDto } from '../../risk/dto/account-live-risk-policy.dto';
 
 /**
  * Round 6 live-execution completion (§3) — typed failure codes for the
@@ -155,6 +161,53 @@ export class AllocationService {
     private readonly budgetRepo: Repository<CapitalBudget>,
   ) {}
 
+  /** Account-scoped draft preferences, deliberately separate from executable policy. */
+  async getAccountLiveRiskPolicy(userId: string, brokerConnectionId: string) {
+    const rows: Record<string, unknown>[] = await this.dataSource.query(
+      `SELECT p.max_trade_risk_percent, p.max_daily_loss_percent, p.max_leverage_allowed,
+              b.account_leverage, c.live_risk_policy_proposal
+       FROM broker.broker_connections b
+       JOIN trading.capital_budgets c ON c.user_id=b.user_id
+         AND c.logical_account_key=b.logical_account_key AND c.account_currency=b.account_currency
+       JOIN trading.risk_profiles p ON p.user_id=b.user_id
+       WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL
+         AND b.broker_id='pepperstone-ctrader' AND b.provider_broker_identity='pepperstone'
+         AND b.account_type='LIVE' AND b.account_currency='USD' LIMIT 2`,
+      [userId, brokerConnectionId],
+    );
+    if (rows.length !== 1) throw new NotFoundException('Account risk policy unavailable');
+    return accountLiveRiskPolicyView(rows[0]);
+  }
+
+  /** Save a proposal only, with no change to any grants, session or active risk settings. */
+  async saveAccountLiveRiskPolicyProposal(userId: string, dto: AccountLiveRiskPolicyProposalDto) {
+    let proposal;
+    try {
+      proposal = validateAccountLiveRiskPolicy(dto);
+    } catch {
+      throw new BadRequestException(
+        'Invalid proposed limits: verify risk, daily loss, leverage and preferred lots',
+      );
+    }
+    const rows: Array<{ id: string }> = await this.dataSource.query(
+      `WITH updated AS (
+         UPDATE trading.capital_budgets c
+         SET live_risk_policy_proposal=$3::jsonb, updated_at=NOW()
+         FROM broker.broker_connections b
+         WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL
+           AND b.broker_id='pepperstone-ctrader' AND b.provider_broker_identity='pepperstone'
+           AND b.account_type='LIVE' AND b.account_currency='USD'
+           AND c.user_id=b.user_id AND c.logical_account_key=b.logical_account_key
+           AND c.account_currency=b.account_currency
+           AND EXISTS (SELECT 1 FROM trading.risk_profiles p WHERE p.user_id=b.user_id)
+         RETURNING c.id
+       ) SELECT id FROM updated`,
+      [userId, dto.brokerConnectionId, JSON.stringify(proposal)],
+    );
+    if (rows.length !== 1) throw new NotFoundException('Account risk policy unavailable');
+    return this.getAccountLiveRiskPolicy(userId, dto.brokerConnectionId);
+  }
+
   /** Read a historical decision only for the authenticated user and exact broker connection. */
   async getTradeLotSizingEvidence(
     userId: string,
@@ -162,7 +215,7 @@ export class AllocationService {
     tradeId: string,
   ): Promise<LotSizingEvidence | null> {
     const rows: Record<string, unknown>[] = await this.dataSource.query(
-      `SELECT a.sizing_inputs, a.allocated_lots, a.account_currency, t.lot_size AS trade_lots
+      `SELECT a.sizing_inputs, a.allocated_lots, a.account_currency, t.lot_size AS trade_lots, i.metadata AS intent_metadata
        FROM trading.trades t
        JOIN trading.capital_allocations a
          ON a.trade_intent_id = t.trade_intent_id
@@ -170,6 +223,8 @@ export class AllocationService {
         AND a.broker_connection_id = t.broker_connection_id
         AND a.logical_account_key = t.logical_account_key
         AND a.account_currency = t.account_currency
+       JOIN trading.trade_intents i ON i.id=t.trade_intent_id AND i.user_id=t.user_id
+         AND i.broker_connection_id=t.broker_connection_id AND i.logical_account_key=t.logical_account_key
        JOIN broker.broker_connections b
          ON b.id = t.broker_connection_id AND b.user_id = t.user_id
        WHERE t.user_id = $1 AND t.broker_connection_id = $2 AND t.id = $3
@@ -428,7 +483,9 @@ export class AllocationService {
             [intent.brokerConnectionId],
           );
           const dailyLoss = ExactDecimal.tryParse(String(losses[0]?.daily_loss ?? ''));
-          const cap = currentEquity.mul(ExactDecimal.parse('0.04'));
+          const cap = currentEquity
+            .mul(ExactDecimal.parse(PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT))
+            .divByPowerOfTen(2);
           if (!dailyLoss || dailyLoss.lt(ExactDecimal.ZERO)) {
             throw new AllocationError(
               'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',

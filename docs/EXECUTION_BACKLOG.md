@@ -358,3 +358,11 @@ Continue the next unblocked item in the active session. All parent workstreams r
 - [x] Verify provider-native expected-margin reads on the exact authorized DEMO account without submitting orders.
 - [ ] Design and independently validate account-specific risk authority, version binding and consistent model/risk/portfolio/margin policy. Separate desired volume from maximum permitted risk; preserve existing daily-loss and drawdown controls unless explicitly revised and validated.
 - [ ] Complete exact-head required CI, code review, full release gates and guarded deployment; no LIVE limit change or promotion from this checkpoint.
+
+### Account-local policy proposal follow-up — PR #914
+
+- [x] Add scoped, validated non-executable policy proposal persistence, API and dashboard editor; distinguish active versus proposed limits.
+- [x] Expose recorded pre/post scheduler volume in historical sizing explanations; share existing daily-loss and exposure constants without changing their values.
+- [x] Targeted tests: 65 API, 5 web, 9 offline preview; additional 11-test policy rerun passed.
+- [ ] Full migration and exact-head CI verification, independent review, and guarded release.
+- [ ] Implement and validate unified executable policy authority across scheduler, sizing, allocation, grant and dispatch boundaries; no active LIVE limit change in this proposal slice.

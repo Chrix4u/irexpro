@@ -7,6 +7,8 @@ type Evidence = {
   observedAt: string | null;
   accountCurrency: string | null;
   requestedLots: string | null;
+  schedulerInitialLots?: string | null;
+  schedulerFinalLots?: string | null;
   allocatedLots: string | null;
   recordedTradeLots: string | null;
   preferredLots: string | null;
@@ -71,6 +73,8 @@ export function LotSizingEvidence({ tradeId, brokerConnectionId }: {
         {state === "ready" && evidence && (
           <div style={{ fontSize: "0.85rem", padding: 8, minWidth: 180, border: "1px solid currentColor", borderRadius: 6 }}>
             <strong>At the original sizing decision</strong>
+            {evidence.schedulerInitialLots && <div>Initial strategy ceiling: {evidence.schedulerInitialLots}</div>}
+            {evidence.schedulerFinalLots && <div>After scheduler checks: {evidence.schedulerFinalLots}</div>}
             <div>AI requested: {evidence.requestedLots ?? "Unavailable"}</div>
             <div>Preferred: {evidence.preferredLots ?? "Unavailable"}</div>
             <div>Allocated: {evidence.allocatedLots ?? "Unavailable"}</div>

@@ -5,6 +5,8 @@ export interface LotSizingEvidence {
   observedAt: string | null;
   accountCurrency: string | null;
   requestedLots: string | null;
+  schedulerInitialLots: string | null;
+  schedulerFinalLots: string | null;
   allocatedLots: string | null;
   recordedTradeLots: string | null;
   preferredLots: string | null;
@@ -41,6 +43,9 @@ function timestamp(value: unknown): string | null {
 
 export function toLotSizingEvidence(row: Record<string, unknown>): LotSizingEvidence {
   const s = record(row.sizing_inputs);
+  const meta = record(row.intent_metadata);
+  const schedulerDecimal = (value: unknown) =>
+    decimal(typeof value === 'number' && Number.isFinite(value) ? String(value) : value);
   const live = record(s.liveMicroPilotEnvelope);
   const currency =
     typeof row.account_currency === 'string' &&
@@ -71,6 +76,8 @@ export function toLotSizingEvidence(row: Record<string, unknown>): LotSizingEvid
     observedAt: timestamp(s.computedAt),
     accountCurrency: currency,
     requestedLots: decimal(s.requestedLotUpperBound),
+    schedulerInitialLots: schedulerDecimal(meta.m1_scout_requested_volume_cap),
+    schedulerFinalLots: schedulerDecimal(meta.m1_scout_execution_volume_cap),
     allocatedLots: decimal(row.allocated_lots),
     recordedTradeLots: decimal(row.trade_lots),
     preferredLots: decimal(s.preferredLotTarget),
