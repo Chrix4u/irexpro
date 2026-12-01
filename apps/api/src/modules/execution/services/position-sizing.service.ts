@@ -11,6 +11,7 @@ import {
   PEPPERSTONE_LIVE_PILOT_PREFERRED_MIN_LOTS,
 } from './pepperstone-live-micro-risk';
 import { RiskProfile } from '../../risk/entities/risk-profile.entity';
+import { resolveApprovedLiveExecutionPolicy } from '../../risk/account-live-risk-policy';
 import { BrokerService } from '../../broker/broker.service';
 import { BrokerFxConversionService } from '../../market-data/services/broker-fx-conversion.service';
 import { RiskOrderGeometryService } from '../../risk/risk-order-geometry.service';
@@ -146,7 +147,8 @@ export interface PositionSizingInputs {
     artifact: 'pepperstone-usd-live-micro-pilot-v1';
     maxLots: '1';
     requestedMinimumLots: '0.01';
-    preferredMinimumLots: '0.10';
+    preferredMinimumLots: string;
+    approvedPolicyRevision?: number;
     brokerMinimumLots: string;
     costRiskStepDownFromLots: string | null;
     maximumRiskUsd: string;
@@ -409,7 +411,14 @@ export class PositionSizingService {
         `no risk profile for user ${userId}`,
       );
     }
-    const riskPercent = ExactDecimal.tryParse(profile.maxTradeRiskPercent);
+    const approvedLivePolicy = resolveApprovedLiveExecutionPolicy(
+      profile,
+      sizingConnection,
+      accountCurrency,
+    );
+    const riskPercent = ExactDecimal.tryParse(
+      approvedLivePolicy?.maxTradeRiskPercent ?? profile.maxTradeRiskPercent,
+    );
     if (!riskPercent || !riskPercent.isPositive()) {
       throw new PositionSizingError(
         'RISK_BUDGET_UNPARSEABLE',
@@ -424,7 +433,9 @@ export class PositionSizingService {
       );
     }
 
-    const maxLeverageAllowed = ExactDecimal.tryParse(String(profile.maxLeverageAllowed));
+    const maxLeverageAllowed = ExactDecimal.tryParse(
+      String(approvedLivePolicy?.maxEffectiveLeverage ?? profile.maxLeverageAllowed),
+    );
     if (!maxLeverageAllowed || !maxLeverageAllowed.isPositive()) {
       throw new PositionSizingError(
         'RISK_BUDGET_UNPARSEABLE',
@@ -1183,6 +1194,9 @@ export class PositionSizingService {
           equityUsd: equity.toString(),
           lots: candidateLots.toString(),
           brokerMinimumLots: minLot.toString(),
+          ...(approvedLivePolicy
+            ? { approvedRiskPercent: approvedLivePolicy.maxTradeRiskPercent }
+            : {}),
           grossRiskAtStopUsd: candidateLots
             .mul(riskPerLot)
             .divUp(quotePerAccountCurrency, LOT_SCALE)
@@ -1252,7 +1266,10 @@ export class PositionSizingService {
         artifact: 'pepperstone-usd-live-micro-pilot-v1',
         maxLots: '1',
         requestedMinimumLots: '0.01',
-        preferredMinimumLots: '0.10',
+        preferredMinimumLots: approvedLivePolicy?.preferredLots ?? '0.10',
+        ...(approvedLivePolicy
+          ? { approvedPolicyRevision: approvedLivePolicy.profileRevision }
+          : {}),
         brokerMinimumLots: minLot.toString(),
         costRiskStepDownFromLots: lots.lt(proposedLots) ? proposedLots.toString() : null,
         maximumRiskUsd: liveMicroResult.maximumRiskUsd,
@@ -1327,10 +1344,14 @@ export class PositionSizingService {
       policyMinimumExecutableLot: policyMinimumExecutableLot?.toString() ?? null,
       policyMinimumLotLifted,
       preferredLotTarget: pepperstoneLiveMicro
-        ? PEPPERSTONE_LIVE_PILOT_PREFERRED_MIN_LOTS
+        ? (approvedLivePolicy?.preferredLots ?? PEPPERSTONE_LIVE_PILOT_PREFERRED_MIN_LOTS)
         : (policyMinimumExecutableLot?.toString() ?? null),
       lotSelectionReason: pepperstoneLiveMicro
-        ? lots.gte(ExactDecimal.parse(PEPPERSTONE_LIVE_PILOT_PREFERRED_MIN_LOTS))
+        ? lots.gte(
+            ExactDecimal.parse(
+              approvedLivePolicy?.preferredLots ?? PEPPERSTONE_LIVE_PILOT_PREFERRED_MIN_LOTS,
+            ),
+          )
           ? 'PREFERRED_LOT_ACHIEVED'
           : 'BROKER_RISK_SCALED_DOWN'
         : allocationAwarePaper && policyMinimumExecutableLot

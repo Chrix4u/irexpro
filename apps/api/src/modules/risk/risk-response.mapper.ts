@@ -26,13 +26,15 @@ export function toRiskViolationSummary(violation: RiskViolation): RiskViolationS
  */
 export function toRiskProfileResponse(
   profile: RiskProfile,
-): Omit<RiskProfile, 'maxDailyTrades' | 'maxOpenTrades'> {
+): Omit<RiskProfile, 'maxDailyTrades' | 'maxOpenTrades' | 'approvedLiveRiskPolicy'> {
   const {
     maxDailyTrades: legacyDailyTradeCap,
     maxOpenTrades: legacyOpenPositionCap,
+    approvedLiveRiskPolicy: internalPolicy,
     ...publicProfile
   } = profile;
   void legacyDailyTradeCap;
   void legacyOpenPositionCap;
+  void internalPolicy;
   return publicProfile;
 }

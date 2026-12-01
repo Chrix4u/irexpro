@@ -1,5 +1,6 @@
 import { ExactDecimal } from '../../common/utils/exact-decimal';
 import type { RiskProfile } from './entities/risk-profile.entity';
+import type { BrokerConnection } from '../broker/entities/broker-connection.entity';
 import {
   M1_ALIGNED_CURRENCY_REDUCE_PERCENT,
   M1_ALIGNED_CURRENCY_BLOCK_PERCENT,
@@ -133,5 +134,85 @@ export function accountLiveRiskPolicyView(row: Record<string, unknown>) {
       brokerMarginRequired: true,
       stopLossRequired: true,
     },
+  };
+}
+
+/**
+ * The executable policy is intentionally a separate, revision-bound authority.
+ * A saved proposal is NEVER read here. No HTTP route writes this authority.
+ */
+export interface ApprovedLiveExecutionPolicy extends AccountLiveRiskPolicy {
+  profileRevision: number;
+  currencyExposureReducePercent: number;
+  currencyExposureBlockPercent: number;
+}
+
+export function resolveApprovedLiveExecutionPolicy(
+  profile: Pick<
+    RiskProfile,
+    'userId' | 'revision' | 'riskAcknowledgementAccepted' | 'approvedLiveRiskPolicy'
+  >,
+  connection: Pick<
+    BrokerConnection,
+    | 'id'
+    | 'userId'
+    | 'logicalAccountKey'
+    | 'brokerId'
+    | 'providerBrokerIdentity'
+    | 'accountType'
+    | 'accountCurrency'
+    | 'accountLeverage'
+  >,
+  currency: string,
+): ApprovedLiveExecutionPolicy | null {
+  if (
+    connection.userId !== profile.userId ||
+    connection.brokerId !== 'pepperstone-ctrader' ||
+    connection.providerBrokerIdentity !== 'pepperstone' ||
+    connection.accountType !== 'LIVE' ||
+    connection.accountCurrency !== 'USD' ||
+    currency !== 'USD' ||
+    !connection.logicalAccountKey
+  )
+    return null;
+  const record = profile.approvedLiveRiskPolicy;
+  if (record == null) return null;
+  if (
+    record.brokerConnectionId !== connection.id ||
+    record.logicalAccountKey !== connection.logicalAccountKey
+  )
+    return null;
+  if (
+    record.profileRevision !== profile.revision ||
+    !Number.isInteger(profile.revision) ||
+    profile.revision <= 0 ||
+    profile.riskAcknowledgementAccepted !== true
+  ) {
+    throw new Error('APPROVED_LIVE_POLICY_STALE_OR_UNACKNOWLEDGED');
+  }
+  const policy = readAccountLiveRiskPolicy(record.policy);
+  const reduce = record.currencyExposureReducePercent;
+  const block = record.currencyExposureBlockPercent;
+  if (
+    !policy ||
+    typeof reduce !== 'number' ||
+    !Number.isFinite(reduce) ||
+    typeof block !== 'number' ||
+    !Number.isFinite(block) ||
+    reduce <= 0 ||
+    block <= reduce ||
+    block > 20 ||
+    !connection.accountLeverage ||
+    !Number.isInteger(connection.accountLeverage) ||
+    connection.accountLeverage < 1
+  ) {
+    throw new Error('APPROVED_LIVE_POLICY_UNPROVABLE');
+  }
+  return {
+    ...policy,
+    profileRevision: profile.revision,
+    maxEffectiveLeverage: Math.min(policy.maxEffectiveLeverage, connection.accountLeverage),
+    currencyExposureReducePercent: reduce,
+    currencyExposureBlockPercent: block,
   };
 }

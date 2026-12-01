@@ -3638,11 +3638,15 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
     }
 
     let allocatedCapital = 0;
+    let approvedLivePolicy: Awaited<
+      ReturnType<AllocationService['getUserCapitalAllocationState']>
+    >['approvedLiveExecutionPolicy'];
     try {
       const allocation = await this.allocationService.getUserCapitalAllocationState(
         userId,
         brokerConnectionId,
       );
+      approvedLivePolicy = allocation.approvedLiveExecutionPolicy;
       if (allocation.hasAllocation && allocation.allocatedCapital) {
         allocatedCapital = Number(allocation.allocatedCapital);
       }
@@ -3668,19 +3672,22 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       return { allowed: false, volumeCap: 0, decision, productFloorBlocked: false };
     }
 
-    const riskAdjustedVolumeCap = pepperstoneDemoRiskPilot
-      ? capM1DemoRequestedVolumeByRisk({
-          allocatedCapital,
-          instrument: candidate.instrument,
-          entryPrice: candidate.entry,
-          stopLoss: candidate.stopLoss,
-          requestedVolumeCap,
-          ...(demoTrialPreScreenRiskPercent !== undefined
-            ? { maxTradeRiskPercent: demoTrialPreScreenRiskPercent }
-            : {}),
-          volumeStep: 0.001,
-        }).volumeCap
-      : requestedVolumeCap;
+    const riskAdjustedVolumeCap =
+      pepperstoneDemoRiskPilot || approvedLivePolicy
+        ? capM1DemoRequestedVolumeByRisk({
+            allocatedCapital,
+            instrument: candidate.instrument,
+            entryPrice: candidate.entry,
+            stopLoss: candidate.stopLoss,
+            requestedVolumeCap,
+            ...(approvedLivePolicy
+              ? { maxTradeRiskPercent: Number(approvedLivePolicy.maxTradeRiskPercent) }
+              : demoTrialPreScreenRiskPercent !== undefined
+                ? { maxTradeRiskPercent: demoTrialPreScreenRiskPercent }
+                : {}),
+            volumeStep: 0.001,
+          }).volumeCap
+        : requestedVolumeCap;
     return findLargestClearM1Volume({
       allocatedCapital,
       positions,
@@ -3691,12 +3698,17 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
         stopLoss: candidate.stopLoss,
       },
       requestedVolumeCap: riskAdjustedVolumeCap,
-      ...(pepperstoneDemoRiskPilot
+      ...(approvedLivePolicy
         ? {
-            alignedReducePercent: M1_PEPPERSTONE_DEMO_ALIGNED_CURRENCY_TARGET_PERCENT,
-            alignedBlockPercent: M1_PEPPERSTONE_DEMO_ALIGNED_CURRENCY_BLOCK_PERCENT,
+            alignedReducePercent: approvedLivePolicy.currencyExposureReducePercent,
+            alignedBlockPercent: approvedLivePolicy.currencyExposureBlockPercent,
           }
-        : {}),
+        : pepperstoneDemoRiskPilot
+          ? {
+              alignedReducePercent: M1_PEPPERSTONE_DEMO_ALIGNED_CURRENCY_TARGET_PERCENT,
+              alignedBlockPercent: M1_PEPPERSTONE_DEMO_ALIGNED_CURRENCY_BLOCK_PERCENT,
+            }
+          : {}),
       // Screening floor only, not permission to execute a 0.001-lot trade.
       productFloor: Number(PAPER_BROKER_AWARE_EXPOSURE_SEARCH_FLOOR),
       // This is a pre-screen, NOT executable broker sizing. Broker spec,

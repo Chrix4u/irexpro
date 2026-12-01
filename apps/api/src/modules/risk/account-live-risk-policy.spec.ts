@@ -1,6 +1,7 @@
 import {
   accountLiveRiskPolicyView,
   readAccountLiveRiskPolicy,
+  resolveApprovedLiveExecutionPolicy,
   validateAccountLiveRiskPolicy,
 } from './account-live-risk-policy';
 
@@ -64,5 +65,89 @@ describe('Account-local LIVE risk policy proposal', () => {
       brokerLeverage: null,
     });
     expect(() => accountLiveRiskPolicyView({})).toThrow('ACCOUNT_RISK_PROFILE_UNPROVABLE');
+  });
+});
+
+describe('Approved exact-account executable policy', () => {
+  const connection = {
+    id: 'connection',
+    userId: 'owner',
+    logicalAccountKey: 'ctrader|pepperstone|account',
+    brokerId: 'pepperstone-ctrader',
+    providerBrokerIdentity: 'pepperstone',
+    accountType: 'LIVE' as never,
+    accountCurrency: 'USD',
+    accountLeverage: 300,
+  };
+  const profile = {
+    userId: 'owner',
+    revision: 7,
+    riskAcknowledgementAccepted: true,
+    approvedLiveRiskPolicy: {
+      brokerConnectionId: connection.id,
+      logicalAccountKey: connection.logicalAccountKey,
+      profileRevision: 7,
+      policy: validateAccountLiveRiskPolicy(draft),
+      currencyExposureReducePercent: 8,
+      currencyExposureBlockPercent: 12,
+    },
+  };
+  it('resolves only a separate approved record and clamps leverage to the broker', () => {
+    expect(resolveApprovedLiveExecutionPolicy(profile, connection, 'USD')).toMatchObject({
+      maxTradeRiskPercent: '10',
+      maxEffectiveLeverage: 300,
+      profileRevision: 7,
+      currencyExposureReducePercent: 8,
+      currencyExposureBlockPercent: 12,
+    });
+    expect(
+      resolveApprovedLiveExecutionPolicy(
+        { ...profile, approvedLiveRiskPolicy: null },
+        connection,
+        'USD',
+      ),
+    ).toBeNull();
+  });
+  it('cannot cross into DEMO, another owner, another account or currency', () => {
+    for (const changed of [
+      { accountType: 'DEMO' as never },
+      { userId: 'other' },
+      { id: 'other' },
+      { logicalAccountKey: 'other' },
+      { accountCurrency: 'EUR' },
+      { providerBrokerIdentity: 'other' },
+    ])
+      expect(
+        resolveApprovedLiveExecutionPolicy(profile, { ...connection, ...changed }, 'USD'),
+      ).toBeNull();
+    expect(resolveApprovedLiveExecutionPolicy(profile, connection, 'EUR')).toBeNull();
+  });
+  it('fails closed on stale authority, missing acknowledgement or invalid exposure thresholds', () => {
+    expect(() =>
+      resolveApprovedLiveExecutionPolicy({ ...profile, revision: 8 }, connection, 'USD'),
+    ).toThrow();
+    expect(() =>
+      resolveApprovedLiveExecutionPolicy(
+        { ...profile, riskAcknowledgementAccepted: false },
+        connection,
+        'USD',
+      ),
+    ).toThrow();
+    expect(() =>
+      resolveApprovedLiveExecutionPolicy(profile, { ...connection, accountLeverage: 0 }, 'USD'),
+    ).toThrow();
+    expect(() =>
+      resolveApprovedLiveExecutionPolicy(
+        {
+          ...profile,
+          approvedLiveRiskPolicy: {
+            ...profile.approvedLiveRiskPolicy,
+            currencyExposureBlockPercent: 8,
+          },
+        },
+        connection,
+        'USD',
+      ),
+    ).toThrow();
   });
 });

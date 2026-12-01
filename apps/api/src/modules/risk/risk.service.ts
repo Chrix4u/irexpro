@@ -3,6 +3,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { ExactDecimal } from '../../common/utils/exact-decimal';
 import { RiskProfile } from './entities/risk-profile.entity';
+import { resolveApprovedLiveExecutionPolicy } from './account-live-risk-policy';
+import { evaluatePepperstoneLiveMicroRisk } from '../execution/services/pepperstone-live-micro-risk';
 import { RiskViolation } from './entities/risk-violation.entity';
 import { TradingSession, TradingSessionStatus } from '../execution/entities/trading-session.entity';
 // Round 6 live-execution completion (§16): the autonomous session lifecycle.
@@ -289,7 +291,7 @@ export class RiskService {
     appliedRules.push('EXECUTION_CONTROL:OK');
 
     // 1a. Kill switch (checked before session resolution — fastest rejection)
-    const profile = await this.getOrCreateProfile(userId);
+    let profile = await this.getOrCreateProfile(userId);
     contextSnapshot.killSwitchActive = profile.killSwitchActive;
 
     if (profile.killSwitchActive) {
@@ -466,6 +468,22 @@ export class RiskService {
         'Broker account state unavailable — cannot verify account-level limits (fail-closed)',
         contextSnapshot as RiskContextSnapshot,
         evaluatedAt,
+      );
+    }
+    const approvedLivePolicy = resolveApprovedLiveExecutionPolicy(
+      profile,
+      connection,
+      accountState.currency?.trim().toUpperCase() ?? '',
+    );
+    if (approvedLivePolicy) {
+      // Keep the revision and user identity; final commitment fences this exact revision.
+      profile = Object.assign(new RiskProfile(), profile, {
+        maxTradeRiskPercent: approvedLivePolicy.maxTradeRiskPercent,
+        maxDailyLossPercent: approvedLivePolicy.maxDailyLossPercent,
+        maxLeverageAllowed: approvedLivePolicy.maxEffectiveLeverage,
+      });
+      appliedRules.push(
+        'ACCOUNT_LIVE_RISK_POLICY:APPROVED_REVISION:' + approvedLivePolicy.profileRevision,
       );
     }
     contextSnapshot.brokerBalance = accountState.balance;
@@ -1633,6 +1651,41 @@ export class RiskService {
         ),
         quoteRef: geometry.quoteRef,
       };
+    }
+    const approvedLivePolicy = resolveApprovedLiveExecutionPolicy(
+      profile,
+      connection,
+      accountCurrency,
+    );
+    if (approvedLivePolicy) {
+      // Fresh geometry, exact account currency and the broker's native minimum are
+      // required again; sizing evidence alone is not a risk grant.
+      const brokerMinimumLots = geometry.instrumentSpec?.minLot;
+      const result =
+        brokerMinimumLots && riskAtStop.isPositive()
+          ? evaluatePepperstoneLiveMicroRisk({
+              equityUsd: equity.toString(),
+              lots: quantity.toString(),
+              brokerMinimumLots,
+              grossRiskAtStopUsd: riskAtStop.toString(),
+              approvedRiskPercent: approvedLivePolicy.maxTradeRiskPercent,
+            })
+          : null;
+      if (!result?.allowed) {
+        appliedRules.push('ACCOUNT_LIVE_RISK_POLICY:ALL_IN_RISK');
+        return {
+          rejection: await this.rejectAndRecord(
+            userId,
+            trade,
+            RiskRejectionCode.MAX_TRADE_RISK_EXCEEDED,
+            'Approved LIVE policy: cost-inclusive risk or broker minimum cannot be verified within the authorized limit',
+            contextSnapshot,
+            evaluatedAt,
+          ),
+          quoteRef: geometry.quoteRef,
+        };
+      }
+      appliedRules.push('ACCOUNT_LIVE_RISK_POLICY:ALL_IN_RISK_OK');
     }
     appliedRules.push('MAX_TRADE_RISK:OK');
 

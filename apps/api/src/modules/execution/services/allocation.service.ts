@@ -6,6 +6,8 @@ import { ExactDecimal } from '../../../common/utils/exact-decimal';
 import { CapitalAllocation, CapitalAllocationStatus } from '../entities/capital-allocation.entity';
 import { CapitalBudget } from '../entities/capital-budget.entity';
 import { BrokerService } from '../../broker/broker.service';
+import { RiskProfile } from '../../risk/entities/risk-profile.entity';
+import { BrokerConnection } from '../../broker/entities/broker-connection.entity';
 import { isUniqueViolation } from '../../broker/utils/db-unique-violation';
 import type { SizedPosition } from './position-sizing.service';
 import type { TradeIntent } from '../entities/trade-intent.entity';
@@ -13,6 +15,8 @@ import { ExecutionMode } from '../interfaces/execution-authority';
 import { toLotSizingEvidence, type LotSizingEvidence } from '../dto/lot-sizing-evidence';
 import {
   accountLiveRiskPolicyView,
+  resolveApprovedLiveExecutionPolicy,
+  type ApprovedLiveExecutionPolicy,
   validateAccountLiveRiskPolicy,
   PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT,
 } from '../../risk/account-live-risk-policy';
@@ -95,6 +99,8 @@ export interface UserCapitalAllocationState {
   openPositionCommitments: string;
   /** Remaining pool capacity available for additional AI trades. */
   availableCapital: string | null;
+  /** Server-approved exact-account policy, never a user draft. */
+  approvedLiveExecutionPolicy?: ApprovedLiveExecutionPolicy;
 }
 
 /** Aggregate buckets of one account's ACTIVE allocations. */
@@ -428,6 +434,43 @@ export class AllocationService {
         if (
           sized.inputs.liveMicroPilotEnvelope?.artifact === 'pepperstone-usd-live-micro-pilot-v1'
         ) {
+          const envelope = sized.inputs.liveMicroPilotEnvelope;
+          let approvedLivePolicy: ApprovedLiveExecutionPolicy | null = null;
+          if (envelope.approvedPolicyRevision !== undefined) {
+            const profile = await manager
+              .getRepository(RiskProfile)
+              .findOne({ where: { userId: intent.userId } });
+            const connection = await manager.getRepository(BrokerConnection).findOne({
+              where: { id: intent.brokerConnectionId, userId: intent.userId },
+            });
+            if (profile && connection) {
+              approvedLivePolicy = resolveApprovedLiveExecutionPolicy(
+                profile,
+                connection,
+                currentCurrency,
+              );
+            }
+            if (
+              !approvedLivePolicy ||
+              approvedLivePolicy.profileRevision !== envelope.approvedPolicyRevision ||
+              connection?.logicalAccountKey !== logicalAccountKey
+            ) {
+              throw new AllocationError(
+                'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
+                'Approved LIVE risk policy changed after sizing',
+              );
+            }
+            const allInRisk = ExactDecimal.tryParse(envelope.projectedCostInclusiveRiskUsd);
+            const currentRiskBudget = currentEquity
+              .mul(ExactDecimal.parse(approvedLivePolicy.maxTradeRiskPercent))
+              .divByPowerOfTen(2);
+            if (!allInRisk?.isPositive() || allInRisk.gt(currentRiskBudget)) {
+              throw new AllocationError(
+                'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
+                'Approved LIVE risk budget no longer covers sized position',
+              );
+            }
+          }
           if (committed.isPositive()) {
             throw new AllocationError(
               'ALLOCATION_LIVE_MICRO_ONE_POSITION',
@@ -484,7 +527,12 @@ export class AllocationService {
           );
           const dailyLoss = ExactDecimal.tryParse(String(losses[0]?.daily_loss ?? ''));
           const cap = currentEquity
-            .mul(ExactDecimal.parse(PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT))
+            .mul(
+              ExactDecimal.parse(
+                approvedLivePolicy?.maxDailyLossPercent ??
+                  PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT,
+              ),
+            )
             .divByPowerOfTen(2);
           if (!dailyLoss || dailyLoss.lt(ExactDecimal.ZERO)) {
             throw new AllocationError(
@@ -604,6 +652,25 @@ export class AllocationService {
       );
     }
 
+    let approvedLiveExecutionPolicy: ApprovedLiveExecutionPolicy | null = null;
+    if (
+      connection.brokerId === 'pepperstone-ctrader' &&
+      connection.accountType === 'LIVE' &&
+      connection.providerBrokerIdentity === 'pepperstone' &&
+      currency === 'USD'
+    ) {
+      const profile = await this.dataSource
+        .getRepository(RiskProfile)
+        .findOne({ where: { userId } });
+      if (!profile)
+        throw new AllocationError('ALLOCATION_BUDGET_UNPROVABLE', 'LIVE risk profile unavailable');
+      approvedLiveExecutionPolicy = resolveApprovedLiveExecutionPolicy(
+        profile,
+        connection,
+        currency,
+      );
+    }
+
     const aggregate = await this.dataSource.transaction((manager) =>
       this.aggregateActiveAllocations(manager, userId, connection.logicalAccountKey!),
     );
@@ -624,6 +691,7 @@ export class AllocationService {
       pendingOrderCommitments: aggregate.pendingOrders,
       openPositionCommitments: aggregate.openPositions,
       availableCapital: remaining.toString(),
+      ...(approvedLiveExecutionPolicy ? { approvedLiveExecutionPolicy } : {}),
     };
   }
 
