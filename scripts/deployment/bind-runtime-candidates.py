@@ -143,19 +143,39 @@ def verify_bound(sha, node, ai, manifest, evidence):
         "legacy_ai_reuses_unchanged_candidate_package": "true",
         "actual_production_backup_restored": "false",
     }
-    legacy_keys = set(legacy_checks) | {"legacy_source_sha"}
+    legacy_upgrade_checks = {
+        "legacy_schema_upgrade": "PASS",
+        "legacy_upgrade_matches_fresh_install": "PASS",
+        "legacy_upgraded_backup_restore": "PASS",
+        "legacy_migration_prefix_contract": "PASS",
+        "legacy_ai_engine_identical": "PASS",
+    }
+    legacy_keys = set(legacy_checks) | set(legacy_upgrade_checks) | {
+        "legacy_source_sha", "legacy_contract_mode", "legacy_preupgrade_PACKAGED_MIGRATIONS",
+        "legacy_upgraded_backup_sha256",
+    }
     if legacy_keys.intersection(fields):
         predecessor = fields.get("legacy_source_sha", "")
         if (prior_keys.intersection(fields)
                 or not re.fullmatch(r"[0-9a-f]{40}", predecessor)
                 or predecessor == sha
-                or any(fields.get(k) != v for k, v in legacy_checks.items())):
+                or fields.get("legacy_contract_mode") not in {"strict", "source-advancing"}
+                or any(fields.get(k) != v for k, v in (legacy_checks | legacy_upgrade_checks).items())
+                or not re.fullmatch(r"[0-9a-f]{64}", fields.get("legacy_upgraded_backup_sha256", ""))):
             raise ValueError("invalid rebuilt legacy rollback evidence")
     if not re.fullmatch(r"[0-9a-f]{64}", fields.get("backup_sha256", "")):
         raise ValueError("invalid rehearsal backup digest")
     migrations = re.fullmatch(r"([1-9][0-9]*):[0-9a-f]{64}", fields.get("PACKAGED_MIGRATIONS", ""))
     if not migrations or int(migrations[1]) < 20:
         raise ValueError("invalid rehearsal migration inventory")
+    if legacy_keys.intersection(fields):
+        before = re.fullmatch(r"([1-9][0-9]*):([0-9a-f]{64})",
+                              fields.get("legacy_preupgrade_PACKAGED_MIGRATIONS", ""))
+        after = re.fullmatch(r"([1-9][0-9]*):([0-9a-f]{64})", fields["PACKAGED_MIGRATIONS"])
+        if (not before or not after or int(before[1]) < 20 or int(before[1]) > int(after[1])
+                or ((before[1] == after[1]) != (before[2] == after[2]))
+                or (fields["legacy_contract_mode"] == "strict" and before[1] != after[1])):
+            raise ValueError("invalid legacy schema upgrade ledger evidence")
     return actual
 
 

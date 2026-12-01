@@ -74,6 +74,10 @@ jobs:
           bash scripts/deployment/test-lightworld-runner-phase1.sh
           python3 scripts/deployment/test-trading-diagnostics.py
           python3 scripts/deployment/test-verify-legacy-source-contract.py
+          node --test scripts/deployment/test-migration-ledger-contract.cjs
+
+      - name: Rehearse isolated port-scoped maintenance boundary
+        run: sudo bash scripts/deployment/rehearse-maintenance-ingress.sh
 
       - name: Test exact-main staging release gate policy
         run: node scripts/deployment/main-staging-release-gate.mjs --self-test

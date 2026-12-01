@@ -120,6 +120,7 @@ run_migrations() {
   docker run --rm -i --network "$network" --cap-drop ALL \
     --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
     -v "$api_mount" -v "$node_bin:/usr/local/bin/node:ro" \
+    -v "$(realpath scripts/deployment/migration-ledger-contract.cjs):/migration-ledger-contract.cjs:ro" \
     -w "$api_cwd" -e HOME=/tmp -e DB_HOST=disposable-db -e DB_PORT=5432 \
     -e DB_USER=postgres -e DB_PASSWORD -e DB_NAME="$db_name" -e DB_SSL=false \
     -e DB_LOGGING=false -e OPERATION="$operation" "$node_image" node - <<'NODE'
@@ -132,26 +133,23 @@ const { AppDataSource: ds } = require('./dist/database/data-source.js');
   assert.equal(ds.options.synchronize, false);
   await ds.initialize();
   try {
+    const { migrationInventory, assertLedger, planUpgrade } = require('/migration-ledger-contract.cjs');
     assert.ok(ds.migrations.length >= 20, 'complete migration chain expected');
-    if (process.env.OPERATION === 'install') {
+    const inventory = migrationInventory(ds.migrations);
+    const readLedger = () => ds.query('SELECT timestamp::text, name FROM migrations ORDER BY timestamp, name');
+    const operation = process.env.OPERATION;
+    assert.ok(['install', 'verify', 'upgrade', 'verify-predecessor'].includes(operation));
+    if (operation === 'install') {
       const applied = await ds.runMigrations({ transaction: 'each' });
-      assert.equal(applied.length, ds.migrations.length);
+      assert.deepEqual(migrationInventory(applied), inventory, 'fresh install must apply complete inventory');
+    } else if (operation === 'upgrade') {
+      const pending = planUpgrade(inventory, await readLedger());
+      const applied = await ds.runMigrations({ transaction: 'each' });
+      assert.deepEqual(migrationInventory(applied), pending, 'upgrade must apply exactly the appended migrations');
     }
     assert.equal(await ds.showMigrations(), false, 'unexpected pending migrations');
-    const rows = await ds.query('SELECT timestamp::text, name FROM migrations ORDER BY timestamp, name');
-    // Forward-compatible verification: a rebuilt predecessor may run against
-    // a ledger that contains APPENDED candidate-era migrations. The ledger
-    // can never be shorter than the code inventory, and every migration this
-    // build knows must already be recorded (showMigrations proves none are
-    // pending). The PACKAGED_MIGRATIONS fingerprint below still pins the
-    // exact ledger state, so install/restore/rollback stay comparable.
-    assert.ok(rows.length >= ds.migrations.length,
-      'ledger cannot be shorter than the code inventory');
-    const recorded = new Set(rows.map((row) => row.name));
-    for (const migration of ds.migrations) {
-      assert.ok(recorded.has(migration.name),
-        'code migration missing from ledger: ' + migration.name);
-    }
+    const rows = await readLedger();
+    assertLedger(inventory, rows, operation === 'verify-predecessor');
     const hash = require('node:crypto').createHash('sha256').update(JSON.stringify(rows)).digest('hex');
     console.log('PACKAGED_MIGRATIONS=' + rows.length + ':' + hash);
   } finally {
@@ -162,7 +160,7 @@ NODE
 }
 if [[ -n "$legacy_sha" ]]; then legacy_active=true; fi
 run_migrations irexpro_candidate_schema install | tee "$scratch/install.log"
-legacy_active=false
+# Keep the predecessor active until its restored schema and services are verified.
 # Add a small independent fixture to prove restored row integrity as well as schema.
 docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -d irexpro_candidate_schema -c 'CREATE TABLE public.ci_runtime_restore_probe(id integer PRIMARY KEY, amount integer NOT NULL CHECK(amount > 0)); INSERT INTO public.ci_runtime_restore_probe VALUES (1, 125), (2, 375);'
 docker exec "$db" pg_dump -U postgres -d irexpro_candidate_schema --format=custom --no-owner --no-privileges > "$scratch/schema.dump"
@@ -341,8 +339,8 @@ for service in "$api" "$ai" "$web" "$admin"; do
 done
 }
 # For the exact deployed legacy-source fixture, boot the rebuilt predecessor
-# first against its own restored schema. AI code and dependency contract are
-# identical; the unchanged hosted AI package is reused, not the VPS venv.
+# first against its own restored schema. AI source is identical; dependency
+# differences are verified by the pinned source-advancing contract.
 if [[ -n "$legacy_sha" ]]; then
   legacy_active=true
   run_migrations irexpro_candidate_restore verify | tee "$scratch/legacy-before.log"
@@ -350,7 +348,25 @@ if [[ -n "$legacy_sha" ]]; then
   start_core
   verify_core_services
   stop_core
+  run_migrations irexpro_candidate_restore verify | tee "$scratch/legacy-preupgrade.log"
+  test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/legacy-preupgrade.log")" = "$source_state"
   legacy_active=false
+  # Apply the exact candidate suffix to the restored predecessor, not the live DB.
+  legacy_state="$source_state"
+  run_migrations irexpro_candidate_restore upgrade | tee "$scratch/upgrade.log"
+  source_state="$(grep '^PACKAGED_MIGRATIONS=' "$scratch/upgrade.log")"
+  docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'CREATE DATABASE irexpro_candidate_fresh'
+  docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -d irexpro_candidate_fresh -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"'
+  run_migrations irexpro_candidate_fresh install | tee "$scratch/fresh.log"
+  test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/fresh.log")" = "$source_state"
+  test "$(docker exec "$db" psql -At -v ON_ERROR_STOP=1 -U postgres -d irexpro_candidate_restore -c 'SELECT count(*) || chr(58) || sum(amount) FROM public.ci_runtime_restore_probe')" = '2:500'
+  docker exec "$db" pg_dump -U postgres -d irexpro_candidate_restore --format=custom --no-owner --no-privileges > "$scratch/upgraded.dump"
+  test -s "$scratch/upgraded.dump"
+  docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'CREATE DATABASE irexpro_candidate_upgraded_restore'
+  docker exec -i "$db" pg_restore -U postgres -d irexpro_candidate_upgraded_restore --no-owner --no-privileges --exit-on-error < "$scratch/upgraded.dump"
+  run_migrations irexpro_candidate_upgraded_restore verify | tee "$scratch/upgraded-restore.log"
+  test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/upgraded-restore.log")" = "$source_state"
+  test "$(docker exec "$db" psql -At -v ON_ERROR_STOP=1 -U postgres -d irexpro_candidate_upgraded_restore -c 'SELECT count(*) || chr(58) || sum(amount) FROM public.ci_runtime_restore_probe')" = '2:500'
 fi
 start_core
 verify_core_services
@@ -371,11 +387,13 @@ if [[ -n "$legacy_sha" ]]; then
   legacy_active=true
   start_core
   verify_core_services
-  run_migrations irexpro_candidate_restore verify | tee "$scratch/legacy-rollback.log"
+  run_migrations irexpro_candidate_restore verify-predecessor | tee "$scratch/legacy-rollback.log"
   test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/legacy-rollback.log")" = "$source_state"
   test "$(docker exec "$db" psql -At -v ON_ERROR_STOP=1 -U postgres -d irexpro_candidate_restore -c 'SELECT count(*) || chr(58) || sum(amount) FROM public.ci_runtime_restore_probe')" = '2:500'
   stop_core
   legacy_active=false
+  run_migrations irexpro_candidate_restore verify | tee "$scratch/candidate-return.log"
+  test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/candidate-return.log")" = "$source_state"
   start_core
   verify_core_services
 fi
@@ -446,6 +464,9 @@ fi
   if [[ -n "$legacy_sha" ]]; then
     printf 'legacy_source_sha=%s\n' "$legacy_sha"
     printf 'legacy_contract_mode=%s\n' "${LEGACY_DRIFT_MODE:-strict}"
+    printf 'legacy_preupgrade_%s\n' "$legacy_state"
+    printf '%s\n' 'legacy_schema_upgrade=PASS' 'legacy_upgrade_matches_fresh_install=PASS' 'legacy_upgraded_backup_restore=PASS'
+    printf 'legacy_upgraded_backup_sha256=%s\n' "$(sha256sum "$scratch/upgraded.dump" | awk '{print $1}')"
     printf '%s\n' 'legacy_source_rebuilt_rollback=PASS' 'legacy_source_schema_fixture=PASS' 'legacy_ai_reuses_unchanged_candidate_package=true' 'actual_production_backup_restored=false' 'legacy_ai_engine_identical=PASS' 'legacy_migration_prefix_contract=PASS'
   fi
   if [[ -n "$prior_sha" ]]; then
