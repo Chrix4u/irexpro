@@ -137,6 +137,20 @@ def verify_bound(sha, node, ai, manifest, evidence):
                 or fields.get("prior_runtime_rollback") != "PASS"
                 or fields.get("prior_compiled_migrations_identical") != "PASS"):
             raise ValueError("invalid prior-runtime rollback evidence")
+    legacy_checks = {
+        "legacy_source_rebuilt_rollback": "PASS",
+        "legacy_source_schema_fixture": "PASS",
+        "legacy_ai_reuses_unchanged_candidate_package": "true",
+        "actual_production_backup_restored": "false",
+    }
+    legacy_keys = set(legacy_checks) | {"legacy_source_sha"}
+    if legacy_keys.intersection(fields):
+        predecessor = fields.get("legacy_source_sha", "")
+        if (prior_keys.intersection(fields)
+                or not re.fullmatch(r"[0-9a-f]{40}", predecessor)
+                or predecessor == sha
+                or any(fields.get(k) != v for k, v in legacy_checks.items())):
+            raise ValueError("invalid rebuilt legacy rollback evidence")
     if not re.fullmatch(r"[0-9a-f]{64}", fields.get("backup_sha256", "")):
         raise ValueError("invalid rehearsal backup digest")
     migrations = re.fullmatch(r"([1-9][0-9]*):[0-9a-f]{64}", fields.get("PACKAGED_MIGRATIONS", ""))
