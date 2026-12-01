@@ -349,3 +349,12 @@ Continue the next unblocked item in the active session. All parent workstreams r
 - Integrate exact CI-green source blobs from #894, #895 and #896 (includes #893). Disjoint file paths. Require fresh combined CI, independent review and quiescent release; do not separately merge overlapping candidates afterward.
 - Read-only audit matched two rejected LIVE decisions to their original model candidates and stored intent protection prices; both model stop distances were exactly the configured minimum, but executable quote validation rejected shorter distances. Historical risk records do not preserve the executable quote; new evidence is prospective only. Do not re-anchor or widen LIVE protective levels or force execution on the basis of this audit.
 - Continue account-scoped research on feature parity and model admission using contemporaneous evidence, not raw cross-session comparisons. Runtime release guard currently blocks restart on active sessions and open/pending trades; do not bypass. V2 remains a read-only observation engine with incomplete native M5 context; no broker-connected V2 execution comparison certified.
+
+### Lot policy checkpoint — 2026-12-01 (PR #914)
+
+- [x] Reconstruct independent volume constraints from persisted allocation evidence, add offline preview regression coverage.
+- [x] Implement authenticated historical sizing diagnostics in API and both dashboard layouts; isolated tests passed (9 offline, 50 API, 3 UI); exact ownership query verified read-only.
+- [x] Repair candidate formatting and the two deployable dependency advisories reported by CI; local VPS-scoped audit and frozen lockfile validation passed.
+- [x] Verify provider-native expected-margin reads on the exact authorized DEMO account without submitting orders.
+- [ ] Design and independently validate account-specific risk authority, version binding and consistent model/risk/portfolio/margin policy. Separate desired volume from maximum permitted risk; preserve existing daily-loss and drawdown controls unless explicitly revised and validated.
+- [ ] Complete exact-head required CI, code review, full release gates and guarded deployment; no LIVE limit change or promotion from this checkpoint.

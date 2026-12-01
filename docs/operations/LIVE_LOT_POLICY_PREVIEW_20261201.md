@@ -36,3 +36,11 @@ Verification of source commits `a5460dcb` and `30699506` in an isolated temporar
 - No complete release build, authenticated HTTP browser UAT, broker DEMO validation, or deployment was performed.
 
 The UI test initially failed in the isolated extraction because the mocked API module was absent from the extracted tree. Including the original module resolved the harness error; all three tests then passed. The production checkout remained unchanged.
+
+## Release remediation and broker read-only check
+
+- API CI reported Prettier-only lint errors in the new diagnostics; formatted the changed files.
+- Patched the two reported VPS deployment dependency advisories (cross-spawn GHSA-ghv9-86vm-4v8m and engine.io GHSA-v775-f652-7rv6). Regenerated the lockfile with the pinned pnpm version and checked frozen lockfile consistency. The repository's VPS-scoped production audit passed locally. Mobile-only advisory findings are outside that gate and remain a separate workstream; no security exemptions added.
+- A provider-authenticated USD Pepperstone DEMO expected-margin read verified three candidate volume increments including the preferred target and a larger increment. No new order, position modification, credential renewal or account configuration write was made. This validates the margin query, not strategy profitability, LIVE permission, a fill, or a higher risk policy. Exact private account evidence stays off GitHub.
+- The active LIVE policy still has independent per-user profile bounds, a cost-inclusive pilot cap, a model quantity ceiling and a separate daily realized-loss guard. Account-specific risk authority is not yet implemented. Do not raise any one bound in isolation or assume margin affordability establishes acceptable loss.
+- Full exact-head CI, review, release authorization and quiescence checks remain mandatory. The runtime was not redeployed.
