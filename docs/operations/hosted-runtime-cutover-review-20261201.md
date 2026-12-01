@@ -26,3 +26,7 @@ Revision: `68b4a2cae8a5205b83318543dbd6158cf2a2de06` (signed hosted run 46576703
 ## Remaining independent review
 
 The existing independently reviewed #903 was a non-deployable candidate. Request independent review of the exact merged signed revision, #910 evidence comments and this operational procedure; verify whether the current-schema plus prior full restore evidence is sufficient for a no-migration release, or specify a fresh full restore requirement. A new full-data copy on the VPS must account for disk pressure. No independent approval is inferred from this document or passing CI.
+
+## Superseding source changes (2026-12-01)
+
+The above signed-candidate observations are historical evidence for revision 68b4a2ca only. Main has since advanced through #914 and #915, including a new append-only migration and security dependency corrections. Do not activate the superseded staged candidate or treat the historical no-migration checklist as approval for a schema-changing release. Require fresh exact-main signed evidence, actual predecessor-to-candidate schema upgrade/rollback rehearsal, authenticated staging, target-specific private parity, and a reviewed maintenance and supervisor-switch procedure for the new revision. This PR remains a disposable network-fixture test, not that operational approval.
