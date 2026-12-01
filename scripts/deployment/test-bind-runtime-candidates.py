@@ -153,6 +153,28 @@ class BindingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid prior-runtime rollback evidence"):
                 binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
 
+    def test_legacy_rebuilt_rollback_evidence_is_complete_and_honest(self):
+        manifest, evidence = self.write_bound()
+        original = evidence.read_text()
+        valid = (
+            "legacy_source_sha=" + "b" * 40 + "\n"
+            "legacy_source_rebuilt_rollback=PASS\n"
+            "legacy_source_schema_fixture=PASS\n"
+            "legacy_ai_reuses_unchanged_candidate_package=true\n"
+            "actual_production_backup_restored=false\n"
+        )
+        evidence.write_text(original + valid)
+        binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
+        for invalid in (
+            valid.replace("b" * 40, self.sha),
+            valid.replace("legacy_source_rebuilt_rollback=PASS\n", ""),
+            valid.replace("actual_production_backup_restored=false", "actual_production_backup_restored=true"),
+            valid + "prior_source_sha=" + "c" * 40 + "\nprior_runtime_rollback=PASS\nprior_compiled_migrations_identical=PASS\n",
+        ):
+            evidence.write_text(original + invalid)
+            with self.assertRaisesRegex(ValueError, "invalid rebuilt legacy rollback evidence"):
+                binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
+
     def test_refuse_duplicate_manifest_key(self):
         manifest, evidence = self.write_bound()
         manifest.write_text(manifest.read_text().replace('"sourceSha":', '"sourceSha": "bad", "sourceSha":'))
