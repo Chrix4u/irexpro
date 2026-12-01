@@ -67,3 +67,7 @@ runtime also remains a valid rollback after the migration is applied
   exactly one file is appended.
 - `services/ai-engine` is byte-identical between the deployed predecessor
   and the candidate.
+
+## Post-merge rehearsal correction
+
+Exact-main run 46695536879 failed after restoring the 82-migration predecessor schema: candidate verification ran before the new migration. The corrected sequence verifies the restored predecessor, boots its services, applies only the candidate's verified append-only suffix, compares its ledger to a fresh candidate install, backs up/restores the upgraded fixture, then rehearses predecessor rollback against the upgraded database and verifies candidate recovery. The dedicated PR branch explicitly exercises the deployed predecessor, rather than skipping this main-only branch. This is synthetic hosted evidence, not production backup restoration or deployment approval.

@@ -377,3 +377,8 @@ Continue the next unblocked item in the active session. All parent workstreams r
 - [x] Fix PAPER ledger lot display regression found in the nine-viewport web CI; preserve exact lot string and guard unbound diagnostic links. Seven targeted component tests passed. Rerun full required CI without weakening the failing browser assertion.
 
 - [x] Add strict native cTrader position and pending-order counts to the policy review; refuse unverifiable account identity, unrecognized working orders and nonempty native reconciliation. Three targeted suites passed (237 tests). External manual broker activity after the observation and independent concurrency verification remain release-review considerations.
+
+
+### OPS-03 / REL-03: exact predecessor schema upgrade rehearsal correction (2026-12-01)
+
+- Main #915 candidate failed the hosted rehearsal on the restored predecessor schema before the appended migration was applied. Preserve exact-source provenance and the legacy CD hold; test the actual old-to-new migration, fresh-install ledger equivalence, upgraded backup restoration, old runtime rollback and candidate recovery in isolated hosted CI. Require the exact predecessor branch rehearsal before merging this correction. The production database, runtime and trading authority remain untouched.
