@@ -103,7 +103,7 @@ export function bullishReversalSeries(
   bars = 60,
   options: { startTime?: Date; barMinutes?: number } = {},
 ): StructureCandleInput[] {
-  const base = downtrendSeries(bars - 6, { startTime: options.startTime, step: 0.00015, barMinutes: options.barMinutes });
+  const base = downtrendSeries(bars - 4, { startTime: options.startTime, step: 0.00015, barMinutes: options.barMinutes });
   const closes = base.map((row) => Number(row.close));
   const lastClose = closes[closes.length - 1]!;
   const start = options.startTime ?? new Date('2026-11-20T10:00:00Z');
