@@ -14,6 +14,20 @@ fail() {
   exit 1
 }
 
+# Until an authenticated artifact-only cutover is independently accepted,
+# no main release gate or repository variable may enable legacy VPS builds.
+python3 - "$WORKFLOW" <<'PY'
+import sys, yaml
+workflow = yaml.safe_load(open(sys.argv[1]))
+condition = workflow["jobs"]["deploy"].get("if", "")
+expected = (
+    "false && (github.event.workflow_run.conclusion == 'success' && "
+    "github.event.workflow_run.head_branch == 'main' && vars.STAGING_CD_ENABLED == 'true')"
+)
+if not isinstance(condition, str) or " ".join(condition.split()) != expected:
+    raise SystemExit("Legacy VPS build path must remain explicitly held during transition")
+PY
+
 # The following assertions intentionally search for literal shell expressions
 # inside the workflow source; expansion would make the regression ineffective.
 # shellcheck disable=SC2016
