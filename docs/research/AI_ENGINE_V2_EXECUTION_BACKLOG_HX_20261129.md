@@ -755,3 +755,90 @@ changes; no profitability claims anywhere.
 ## Independent takeover checkpoint (30 Nov 2026)
 
 See [ChatGPT independent correction handover](AI_ENGINE_V2_CHATGPT_HANDOVER_20261130.md). Original EV results and source ledger preserved. Corrected candidate and independent audit gate, fixed settlement cutoff, private deal-identity matching, automatic certification fail-closed, and streaming quote feature extractor committed. Public calendar audit launched at `808e19fe`; inspect actual evidence, do not interpret a workflow success as complete source coverage. Next work: complete calendar source verification and census, restore original corpus/model caches, corrected frozen EV sensitivity run, obtain full private DEMO statement and native deal evidence for exact cutoff, then actual paired replay. A-19/A-34 and SIG-MI full-data validation remain open. No LIVE/DEMO order authority changes; V2 NOT_RECOMMENDED. Continue from the exact remote PR #885 head, not stale sandbox files.
+
+## Session checkpoint — 1 December 2026 (z.ai continuation)
+
+Branch: `research/ai-engine-v2-entry-signal-families-20261201` (based on
+PR #885 head `c60a8fd5`). Research-only; no authority changes.
+
+- [x] **PR #903 independent release review** (candidate `7d86ad7f`).
+  Reviewed the full 41-file diff; executed 60 deployment tests, 5
+  observation-bundle tests, 19 audit tests and 136 Jest tests locally —
+  all green. Static review of `hosted-runtime-build.yml` confirmed
+  `branches: [main]` by byte dump (an earlier terminal rendering showed a
+  false `ain]`). Findings: **no independent approval**; six deployment
+  blockers (B1 prior-version rollback not rehearsed for this PR because
+  `PRIOR_SHA` is branch-gated; B2 fresh-schema-only rehearsal, no
+  production-backup upgrade; B3 target interpreter/OS compatibility
+  asserted, not gated; B4 no signed provenance for PR artifacts; B5
+  floating Docker base tags; B6 candidate explicitly
+  `CANDIDATE_ONLY_NOT_DEPLOYABLE`). Optional: extend risk-geometry
+  evidence to all rejection stages, add recovery telemetry, fix the
+  ended-session Stop label edge, wire the new validation scripts into CI,
+  pin `pg`/`dotenv` for the shadow artifact. Review committed on
+  `review/pr903-independent-release-review-20261201`; GitHub posting was
+  not possible in this environment (no credentials), so the review is
+  prepared as `docs/reviews/PR903_INDEPENDENT_RELEASE_REVIEW_20261201.md`.
+- [x] **PPI November 2022 correction independently confirmed.** The BLS
+  release header states 8:30 a.m. ET Friday, December 9, 2022
+  (`ppi_12092022.htm`); the corrected candidate already carries
+  `2022-12-09T13:30:00Z`. CPI December 13, 2022 and the November 2, 2022
+  FOMC are separately confirmed. Original `ev-events-20261130.json` and
+  `sig-ev-20261130.json` remain untouched.
+- [x] **Independent event-schedule audit — PARTIAL.** 125/225 records
+  matched against official sources (47 FOMC via the Fed calendar, 78 BLS
+  via the 2021/2022/2024 annual schedule pages), 1 future FOMC outside the
+  frozen window, **99 BLS records pending** (2023, 2025, 2026 annual pages
+  returned 403 from this sandbox and the web-fetch quota was exhausted).
+  The corrected EV runner requires `allInWindowHeadersMatched: true`, so
+  **the corrected EV rerun is NOT authorized**. Report:
+  `ev-schedule-audit-partial-20261201.json`. The partial audit is evidence
+  of progress, not a certificate.
+- [x] **New entry-signal family campaign — single-shot NEGATIVE.** Nine
+  quote-derived families (quote pressure, acceleration, spread regime,
+  volatility compression, MTF agreement, exhaustion, session, false
+  breakout, cost-aware) on 305/366 pair-months, six majors, chronological
+  dev/val/test/holdout plus quarterly walk-forward, Pepperstone Razor
+  costs, matched random-direction baseline and Holm across 27 tests.
+  Eight families never found a valid dev threshold: mean gross R was
+  within ±0.08 of zero while mean cost R was 0.26–0.47. The one selected
+  family (`FALSE_BREAKOUT` H240, 709 dev trades) failed val (−0.60 R),
+  test (+0.30 R, CI [−0.70, +1.14], randomisation p=0.68, Holm p=0.64)
+  and holdout (−0.29 R, p=0.73). No family confirmed; no retuning; the
+  holdout was read once. Pre-registration, module, tests, artifact and
+  results are committed. This is a genuine negative result, not a
+  re-tune of the SIG holdout.
+- [x] **Full-cost comparative framework** — measured vs estimated costs,
+  entry/exit spread, commission, swap, slippage/latency, instrument pip
+  value, account-currency conversion, actual lots, turnover, frequency,
+  net expectancy, drawdown, profit factor and bootstrap uncertainty.
+  Tests cover pip values, long/short netting, measured/estimated split,
+  swap estimation, currency conversion, portfolio metrics and refusals.
+  The framework is ready for the DEMO replay but does not claim any
+  result.
+- [x] **DEMO replay readiness** — machinery is complete and CI-locked;
+  the actual replay is **BLOCKED**. `v2_tm2_preflight.py` returns
+  `BLOCKED` on `dataset_corpus_binding`, `dataset_present`,
+  `cohort_freeze_present` (sandbox restoration items) and
+  `OPERATOR_EXPORT_NOT_PERFORMED` (substantive: no actual DEMO broker
+  evidence exists and none may be manufactured). Schema-v5 certification
+  is fail-closed: it requires independent gross/net totals, complete
+  selected economics, complete paired cohort/fill evidence, independent
+  deal identity, exact cohort bounds and a fixed settlement cutoff, and
+  still adds `INDEPENDENT_SOURCE_AUTHENTICITY_REVIEW_REQUIRED` with
+  `eligible: false`. No comparative V1/V2 performance result exists.
+- [ ] **Next (unblocked):** complete the 99 pending BLS schedule
+  verifications when the host is reachable; then run the corrected frozen
+  EV experiment without retuning. Restore the replay corpus view and the
+  original `cohort-freeze.json` from frozen storage. Prepare the isolated
+  V2 DEMO candidate (model identity, versioned config, deterministic
+  evidence) without activating broker execution.
+- [ ] **Blocked:** actual-DEMO replay and any certified paired claim
+  (operator export + independent source authenticity review).
+
+**Checkpoint (2026-12-01):** PR #903 reviewed (no approval, six
+deployment blockers); PPI date confirmed; 125/225 event timestamps
+independently matched, 99 pending; entry-signal campaign closed negative;
+full-cost framework ready; DEMO replay blocked on operator evidence.
+V2 remains NOT_RECOMMENDED; no LIVE authority, risk-limit or promotion
+change; no profitability claim.
