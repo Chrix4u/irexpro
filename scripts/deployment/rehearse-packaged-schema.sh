@@ -7,6 +7,27 @@ umask 077
 [[ "$#" == 4 && "$1" =~ ^[0-9a-f]{40}$ && -n "${RUNNER_TEMP:-}" ]] || exit 2
 sha="$1"; artifact="$2"; manifest="$3"; evidence="$4"
 test "$(git rev-parse HEAD)" = "$sha"
+# Optional exact legacy source rebuilt off-server; not an archive of the VPS.
+legacy_sha="${PRIOR_LEGACY_SHA:-}"
+legacy_root="${PRIOR_LEGACY_ROOT:-}"
+legacy_active=false
+if [[ -n "$legacy_sha" || -n "$legacy_root" ]]; then
+  [[ "$legacy_sha" =~ ^[0-9a-f]{40}$ && "$legacy_sha" != "$sha" ]]
+  test -z "${PRIOR_SHA:-}"
+  test "$legacy_root" = "$RUNNER_TEMP/irexpro-prior-source"
+  test "$(realpath "$legacy_root")" = "$legacy_root"
+  test "$(git -C "$legacy_root" rev-parse HEAD)" = "$legacy_sha"
+  test -z "$(git -C "$legacy_root" status --porcelain --untracked-files=no)"
+  # Only unchanged dependency, model source and migration contracts are
+  # eligible for this legacy rollback fixture. Future schema upgrades need
+  # a separately approved migration-specific rehearsal.
+  for p in pnpm-lock.yaml services/ai-engine apps/api/src/database/migrations; do
+    test "$(git -C "$legacy_root" rev-parse "HEAD:$p")" = "$(git rev-parse "HEAD:$p")"
+  done
+  test -f "$legacy_root/apps/api/dist/main.js"
+  test -f "$legacy_root/apps/web/.next/BUILD_ID"
+  test -f "$legacy_root/apps/admin/.next/BUILD_ID"
+fi
 test "$artifact" = "$RUNNER_TEMP/node-candidate"
 test "$manifest" = "$RUNNER_TEMP/runtime-manifest.json"
 test "$evidence" = "$RUNNER_TEMP/packaged-schema-evidence.txt"
@@ -90,10 +111,14 @@ docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -d irexpro_candidate_schem
 # Execute the packaged DataSource and its compiled migration modules, not a TS mirror.
 run_migrations() {
   local db_name="$1" operation="$2"
+  local api_mount="$release/api:/candidate:ro" api_cwd=/candidate
+  if [[ "$legacy_active" == true ]]; then
+    api_mount="$legacy_root:/legacy:ro"; api_cwd=/legacy/apps/api
+  fi
   docker run --rm -i --network "$network" --cap-drop ALL \
     --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
-    -v "$release/api:/candidate:ro" -v "$node_bin:/usr/local/bin/node:ro" \
-    -w /candidate -e HOME=/tmp -e DB_HOST=disposable-db -e DB_PORT=5432 \
+    -v "$api_mount" -v "$node_bin:/usr/local/bin/node:ro" \
+    -w "$api_cwd" -e HOME=/tmp -e DB_HOST=disposable-db -e DB_PORT=5432 \
     -e DB_USER=postgres -e DB_PASSWORD -e DB_NAME="$db_name" -e DB_SSL=false \
     -e DB_LOGGING=false -e OPERATION="$operation" "$node_image" node - <<'NODE'
 const assert = require('node:assert/strict');
@@ -121,7 +146,9 @@ const { AppDataSource: ds } = require('./dist/database/data-source.js');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 NODE
 }
+if [[ -n "$legacy_sha" ]]; then legacy_active=true; fi
 run_migrations irexpro_candidate_schema install | tee "$scratch/install.log"
+legacy_active=false
 # Add a small independent fixture to prove restored row integrity as well as schema.
 docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -d irexpro_candidate_schema -c 'CREATE TABLE public.ci_runtime_restore_probe(id integer PRIMARY KEY, amount integer NOT NULL CHECK(amount > 0)); INSERT INTO public.ci_runtime_restore_probe VALUES (1, 125), (2, 375);'
 docker exec "$db" pg_dump -U postgres -d irexpro_candidate_schema --format=custom --no-owner --no-privileges > "$scratch/schema.dump"
@@ -150,11 +177,17 @@ BROKER_ENCRYPTION_KEY="$(openssl rand -hex 16)"
 NESTJS_INTERNAL_API_KEY="$(openssl rand -hex 32)"
 export JWT_SECRET COOKIE_SECRET MFA_ENCRYPTION_KEY AUTH_VERIFICATION_PEPPER BROKER_ENCRYPTION_KEY NESTJS_INTERNAL_API_KEY
 start_core() {
+local api_mount="$release/api:/candidate:ro" api_cwd=/candidate
+local -a launch_api=("${api_argv[@]}")
+if [[ "$legacy_active" == true ]]; then
+  api_mount="$legacy_root:/legacy:ro"; api_cwd=/legacy/apps/api
+  launch_api=(node dist/main.js)
+fi
 api="$(docker run -d --network "$network" --cap-drop ALL \
   --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
-  -v "$release/api:/candidate:ro" -v "$node_bin:/usr/local/bin/node:ro" \
-  -w /candidate -e HOME=/tmp -e NODE_ENV=production \
+  -v "$api_mount" -v "$node_bin:/usr/local/bin/node:ro" \
+  -w "$api_cwd" -e HOME=/tmp -e NODE_ENV=production \
   -e APP_HOST=127.0.0.1 -e APP_PORT=19054 -e API_PREFIX=api/v1 \
   -e DB_HOST=disposable-db -e DB_PORT=5432 -e DB_USER=postgres \
   -e DB_PASSWORD -e DB_NAME=irexpro_candidate_restore -e DB_SSL=false \
@@ -182,7 +215,7 @@ api="$(docker run -d --network "$network" --cap-drop ALL \
       fi
     done
     exec "$@"
-  ' -- "${api_argv[@]}")"
+  ' -- "${launch_api[@]}")"
 if ! docker exec -i "$api" node - <<'NODE'
 const assert = require('node:assert/strict');
 (async () => {
@@ -226,11 +259,16 @@ ai="$(docker run -d --network "container:$api" --cap-drop ALL \
 start_frontend() {
   local component="$1" port="$2"
   local -a argv
+  local mount="$release/$component:/candidate:rw" cwd="/candidate/apps/$component"
   mapfile -t argv < "$scratch/$component.argv"
+  if [[ "$legacy_active" == true ]]; then
+    mount="$legacy_root:/legacy:rw"; cwd="/legacy/apps/$component"
+    argv=(node node_modules/next/dist/bin/next start -p "$port" -H 127.0.0.1)
+  fi
   docker run -d --network "container:$api" --cap-drop ALL \
     --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
-    -v "$release/$component:/candidate:rw" -v "$node_bin:/usr/local/bin/node:ro" \
-    -w "/candidate/apps/$component" -e HOME=/tmp -e NODE_ENV=production \
+    -v "$mount" -v "$node_bin:/usr/local/bin/node:ro" \
+    -w "$cwd" -e HOME=/tmp -e NODE_ENV=production \
     -e HOSTNAME=127.0.0.1 -e PORT="$port" -e NEXT_TELEMETRY_DISABLED=1 \
     "$node_image" "${argv[@]}"
 }
@@ -288,6 +326,18 @@ for service in "$api" "$ai" "$web" "$admin"; do
   test "$(docker inspect --format '{{.State.Running}}' "$service")" = true
 done
 }
+# For the exact deployed legacy-source fixture, boot the rebuilt predecessor
+# first against its own restored schema. AI code and dependency contract are
+# identical; the unchanged hosted AI package is reused, not the VPS venv.
+if [[ -n "$legacy_sha" ]]; then
+  legacy_active=true
+  run_migrations irexpro_candidate_restore verify | tee "$scratch/legacy-before.log"
+  test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/legacy-before.log")" = "$source_state"
+  start_core
+  verify_core_services
+  stop_core
+  legacy_active=false
+fi
 start_core
 verify_core_services
 # Rehearse process recovery only inside the disposable hosted network. No
@@ -298,6 +348,23 @@ for service in "$ai" "$web" "$admin"; do
 done
 # Rehearse an actual previous package against the same restored synthetic
 # database. The pinned PR baseline is deliberately not a production release.
+if [[ -n "$legacy_sha" ]]; then
+  # Deliberate failure in the candidate's isolated frontend. Restore
+  # exact legacy-source launch contracts against the SAME synthetic DB.
+  docker stop --time 15 "$web" >/dev/null
+  test "$(docker inspect --format '{{.State.Running}}' "$web")" = false
+  stop_core
+  legacy_active=true
+  start_core
+  verify_core_services
+  run_migrations irexpro_candidate_restore verify | tee "$scratch/legacy-rollback.log"
+  test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/legacy-rollback.log")" = "$source_state"
+  test "$(docker exec "$db" psql -At -v ON_ERROR_STOP=1 -U postgres -d irexpro_candidate_restore -c 'SELECT count(*) || chr(58) || sum(amount) FROM public.ci_runtime_restore_probe')" = '2:500'
+  stop_core
+  legacy_active=false
+  start_core
+  verify_core_services
+fi
 prior_sha="${PRIOR_SHA:-}"
 if [[ -n "$prior_sha" ]]; then
   [[ "$prior_sha" =~ ^[0-9a-f]{40}$ && "$prior_sha" != "$sha" ]]
@@ -362,6 +429,10 @@ PY
 fi
 {
   printf 'source_sha=%s\n' "$sha"
+  if [[ -n "$legacy_sha" ]]; then
+    printf 'legacy_source_sha=%s\n' "$legacy_sha"
+    printf '%s\n' 'legacy_source_rebuilt_rollback=PASS' 'legacy_source_schema_fixture=PASS' 'legacy_ai_reuses_unchanged_candidate_package=true' 'actual_production_backup_restored=false'
+  fi
   if [[ -n "$prior_sha" ]]; then
     printf 'prior_source_sha=%s\n' "$prior_sha"
     printf '%s\n' 'prior_runtime_rollback=PASS' 'prior_compiled_migrations_identical=PASS'
