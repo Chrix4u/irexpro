@@ -6,6 +6,7 @@ import {
   Get,
   Param,
   ParseIntPipe,
+  ParseUUIDPipe,
   Post,
   Query,
 } from '@nestjs/common';
@@ -81,6 +82,19 @@ export class ExecutionController {
       }
       throw error;
     }
+  }
+
+  @Get('trades/:tradeId/lot-sizing')
+  @ApiOperation({ summary: 'Read historical lot sizing evidence for an owned trade and broker account' })
+  @ApiQuery({ name: 'brokerConnectionId', required: true, type: String })
+  async getTradeLotSizingEvidence(
+    @CurrentUserId() userId: string,
+    @Param('tradeId', ParseUUIDPipe) tradeId: string,
+    @Query('brokerConnectionId', ParseUUIDPipe) brokerConnectionId: string,
+  ) {
+    return {
+      evidence: await this.allocationService.getTradeLotSizingEvidence(userId, brokerConnectionId, tradeId),
+    };
   }
 
   @Get('positions/open')
