@@ -31,7 +31,7 @@ import type { StrategyLossBrakeOwnerStatus } from "@/components/trading/Strategy
 import { OwnerDemoLossClusterNotice } from "@/components/trading/OwnerDemoLossClusterNotice";
 import { AiTraderLoading } from "./ai-trader-loading";
 import { api } from "@/lib/api";
-import { LotSizingEvidence } from "@/components/trading/LotSizingEvidence";
+import { LotSizingEvidence, PositionLotSize } from "@/components/trading/LotSizingEvidence";
 import { AccountLiveRiskPolicy } from "@/components/trading/AccountLiveRiskPolicy";
 import { readBrokerPreference, rememberBrokerPreference, resolveWorkspaceBrokerId } from "@/lib/trader-broker-preference";
 import { formatAgeSeconds } from "@/lib/duration";
@@ -1123,7 +1123,7 @@ function PositionCard({
           <dd>{money(position.swap, position.accountCurrency)}</dd>
         </div>
       </dl>
-      <LotSizingEvidence key={`${position.brokerConnectionId}:${position.id}`} tradeId={position.id} brokerConnectionId={position.brokerConnectionId} />
+      {position.brokerConnectionId && <LotSizingEvidence key={`${position.brokerConnectionId}:${position.id}`} tradeId={position.id} brokerConnectionId={position.brokerConnectionId} />}
       <div className="ai-position-card__foot">
         <span>
           {compactBrokerLabel(position.brokerName)} · {position.environment}
@@ -1195,7 +1195,9 @@ function PositionTable({
                   {position.direction}
                 </Badge>
               </td>
-              <td>{position.lotSize}<LotSizingEvidence key={`${position.brokerConnectionId}:${position.id}`} tradeId={position.id} brokerConnectionId={position.brokerConnectionId} /></td>
+              <td>
+                <PositionLotSize lotSize={position.lotSize} tradeId={position.id} brokerConnectionId={position.brokerConnectionId} />
+              </td>
               <td>{position.fillPrice ?? position.requestedEntryPrice}</td>
               <td>
                 <strong>{position.currentPrice ?? "—"}</strong>

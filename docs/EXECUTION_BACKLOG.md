@@ -373,3 +373,5 @@ Continue the next unblocked item in the active session. All parent workstreams r
 - [x] Implement scoped proposal acknowledgement/review fingerprint, disabled-by-default privileged approval, new-session revision binding, and owner revocation API. Preserve existing provider/order/risk authority and independent safeguards.
 - [x] Run overlapping targeted suites (75, 345, 18, 5 and 127 tests passed at intermediate checkpoints); synthetic fixtures are not broker certification.
 - [ ] Independently review approval/revocation races and broker-native manual pending-order proof; verify final exact-head migration, full CI, web UAT and DEMO replay. Do not enable approval or alter existing LIVE positions before verified release and explicit owner-selected daily and currency-exposure limits.
+
+- [x] Fix PAPER ledger lot display regression found in the nine-viewport web CI; preserve exact lot string and guard unbound diagnostic links. Seven targeted component tests passed. Rerun full required CI without weakening the failing browser assertion.

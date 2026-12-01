@@ -94,3 +94,19 @@ export function LotSizingEvidence({ tradeId, brokerConnectionId }: {
     </div>
   );
 }
+
+/** Keep the recorded lot value distinct from the diagnostic action and its text. */
+export function PositionLotSize({ lotSize, tradeId, brokerConnectionId }: {
+  lotSize: string;
+  tradeId: string;
+  brokerConnectionId: string;
+}) {
+  return (
+    <>
+      <span>{lotSize}</span>
+      {brokerConnectionId && (
+        <LotSizingEvidence key={brokerConnectionId + ":" + tradeId} tradeId={tradeId} brokerConnectionId={brokerConnectionId} />
+      )}
+    </>
+  );
+}

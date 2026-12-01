@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor, act } from "@testing-library/react";
-import { LotSizingEvidence } from "./LotSizingEvidence";
+import { LotSizingEvidence, PositionLotSize } from "./LotSizingEvidence";
 import { api } from "@/lib/api";
 jest.mock("@/lib/api", () => ({ api: { request: jest.fn() } }));
 const request = api.request as jest.Mock;
@@ -38,5 +38,24 @@ describe("historical position sizing", () => {
     await act(async () => { resolve({ evidence }); });
     await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("Why this lot size?"));
     expect(screen.queryByText("AI requested: 0.028")).not.toBeInTheDocument();
+  });
+});
+
+describe("position lot display", () => {
+  beforeEach(() => request.mockReset());
+  it("preserves the exact recorded lot value independently of the diagnostic action", async () => {
+    request.mockResolvedValue({ evidence });
+    render(<table><tbody><tr><td><PositionLotSize lotSize="0.1000" tradeId="trade" brokerConnectionId="account" /></td></tr></tbody></table>);
+    expect(screen.getByText("0.1000", { exact: true })).toBeVisible();
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Why this lot size?" }));
+    expect(await screen.findByText("AI requested: 0.028")).toBeVisible();
+    expect(screen.getByText("0.1000", { exact: true })).toBeVisible();
+  });
+  it("preserves an unbound PAPER ledger position without an invalid diagnostic link", () => {
+    render(<table><tbody><tr><td><PositionLotSize lotSize="0.1000" tradeId="trade" brokerConnectionId="" /></td></tr></tbody></table>);
+    expect(screen.getByText("0.1000", { exact: true })).toBeVisible();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(request).not.toHaveBeenCalled();
   });
 });
