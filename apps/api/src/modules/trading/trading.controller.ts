@@ -4,6 +4,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Header,
   Headers,
   Logger,
   NotFoundException,
@@ -299,6 +300,7 @@ export class TradingController {
    * GET /api/v1/trading/sessions/active
    */
   @Get('active')
+  @Header('Cache-Control', 'private, no-store, max-age=0')
   @ApiOperation({ summary: 'Get the current non-ended trading control session' })
   @ApiResponse({ status: 200, type: ActiveTradingSessionResponseDto })
   async getActive(@CurrentUserId() userId: string): Promise<ActiveTradingSessionResponseDto> {

@@ -102,3 +102,25 @@ test('cannot mistake a strategy forecast for an order submission',()=>{
  assert.doesNotMatch(source,/\b(UPDATE|DELETE|INSERT)\s+(INTO|trading|broker)\b/i);
  assert.match(source,/brokerOrderAuthority:false/);
 });
+
+test('forming-candle scorer supports the source and installed runtime without changing model selection',()=>{
+ const {resolveResearchRuntime}=require('./owner-demo-forming-candle-forward-shadow.cjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'irexpro-research-layout-'));
+ try{
+  const source=resolveResearchRuntime(path.join(root,'apps/api/scripts'));
+  assert.equal(source.engine,path.join(root,'services/ai-engine'));
+  assert.equal(source.python,path.join(source.engine,'.venv/bin/python'));
+  assert.deepEqual(source.prefix,[]);
+  fs.writeFileSync(path.join(root,'SOURCE_SHA'),'a'.repeat(40)+'\n');
+  fs.mkdirSync(path.join(root,'ai/deps'),{recursive:true});
+  fs.mkdirSync(path.join(root,'ai/scripts'));
+  fs.writeFileSync(path.join(root,'ai/scripts/research_forming_candle_forward_score.py'),'# synthetic fixture');
+  const runtime=resolveResearchRuntime(path.join(root,'api/scripts'));
+  assert.equal(runtime.engine,path.join(root,'ai'));
+  assert.equal(runtime.python,'/usr/bin/python3.11');
+  assert.deepEqual(runtime.prefix,['-S']);
+  assert.equal(runtime.deps,path.join(root,'ai/deps'));
+  fs.writeFileSync(path.join(root,'SOURCE_SHA'),'invalid');
+  assert.throws(()=>resolveResearchRuntime(path.join(root,'api/scripts')),/INVALID_RESEARCH_RUNTIME_REVISION/);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

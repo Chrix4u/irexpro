@@ -337,3 +337,15 @@ Continue the next unblocked item in the active session. All parent workstreams r
 - Reserve stable positions/history/notice/status regions; remove hover card movement and decorative runtime sweep. Preserve numbered dial and green activity tongue. Add default-layout geometry regression and revise tests for opt-in details. Require fresh UI CI and verified runtime release; guard reports active sessions and open/pending trades at initial check. No automatic stop or exposure change.
 
 **Owner clarification:** Recent Performance (gross gains/losses, costs, win rate, all-in losses, net P&L and chart), Open Positions (table/grid, prices, path metrics, costs, protection levels and close actions), Closed Trades and Recent AI Activity must remain visible by default. Keep both history panels side by side on desktop and stacked on mobile, with independently bounded scroll regions. Only technical model/research explanations are optional disclosures. Browser acceptance explicitly requires these four sections visible without expansion.
+
+### Native M5 context recovery — 2026-11-30
+
+- Add bounded native history recovery on incomplete account-scoped M5 continuity. Use 160 bars for recovery instead of 40, with per-source/instrument cooldown; retain the existing request schedule, independent quote lane, provenance and fail-closed execution checks. No synthetic prices or model/risk/authority changes.
+- Local isolated collector suite: 38/38 passed at d8506dfe; require exact-head CI, independent review and guarded deployment before operational verification. Confirm actual provider history completeness without assuming requested count equals returned count.
+- Stop geometry: #893 reproduces the LIVE sub-minimum executable stop scenarios; preserve original stop/target and mandatory protection. Next: audit pre-submission diagnostics and identical-snapshot DEMO/LIVE parity in test fixtures; distinguish ordinary risk rejections from data defects. Do not force trades or weaken capital limits. No production changes made.
+
+### Integrated recovery and risk-evidence candidate — 2026-11-30
+
+- Integrate exact CI-green source blobs from #894, #895 and #896 (includes #893). Disjoint file paths. Require fresh combined CI, independent review and quiescent release; do not separately merge overlapping candidates afterward.
+- Read-only audit matched two rejected LIVE decisions to their original model candidates and stored intent protection prices; both model stop distances were exactly the configured minimum, but executable quote validation rejected shorter distances. Historical risk records do not preserve the executable quote; new evidence is prospective only. Do not re-anchor or widen LIVE protective levels or force execution on the basis of this audit.
+- Continue account-scoped research on feature parity and model admission using contemporaneous evidence, not raw cross-session comparisons. Runtime release guard currently blocks restart on active sessions and open/pending trades; do not bypass. V2 remains a read-only observation engine with incomplete native M5 context; no broker-connected V2 execution comparison certified.

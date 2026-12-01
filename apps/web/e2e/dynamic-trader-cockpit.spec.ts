@@ -964,9 +964,12 @@ test.describe("AI Trader novice workflow", () => {
       page.getByText(/AI session status could not be verified/i),
     ).toBeVisible();
 
-    const startButton = page.getByRole("button", { name: "Start AI Trading" });
-    await expect(startButton).toBeVisible();
-    await expect(startButton).toBeDisabled();
+    const verificationButton = page.getByRole("button", { name: "Verifying AI session" });
+    await expect(verificationButton).toBeVisible();
+    await expect(verificationButton).toBeDisabled();
+    await expect(page.getByText("STATUS UNVERIFIED", { exact: true })).toBeVisible();
+    await expect(page.getByText("Session status unverified", { exact: true })).toBeVisible();
+    await expect(page.getByText("STOPPED", { exact: true })).toHaveCount(0);
     await expect(
       page
         .getByLabel("Trading session")
@@ -1172,8 +1175,10 @@ test.describe("AI Trader novice workflow", () => {
     await dialog
       .getByRole("button", { name: "Stop & Close AI Positions" })
       .click();
-    expect(stopRequests).toBe(1);
+    // Stop performs an additional authoritative session GET before POST.
+    await expect.poll(() => stopRequests).toBe(1);
     await expect(dialog).toHaveCount(0);
+    expect(stopRequests).toBe(1);
 
     assertNoExternalRequests(page);
   });

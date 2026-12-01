@@ -1,0 +1,106 @@
+import importlib.util
+import io
+import json
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location(
+    "installer", Path(__file__).with_name("stage-runtime-candidate.py"))
+installer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(installer)
+
+
+class CandidateLayoutTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.archive = self.root / "sample.tar.gz"
+
+    def make_archive(self, name="app/main.py", kind=tarfile.REGTYPE, linkname=""):
+        with tarfile.open(self.archive, "w:gz") as target:
+            item = tarfile.TarInfo(name)
+            item.type = kind
+            item.linkname = linkname
+            if kind == tarfile.REGTYPE:
+                item.size = 2
+                target.addfile(item, io.BytesIO(b"ok"))
+            else:
+                target.addfile(item)
+
+    def test_regular_file(self):
+        self.make_archive()
+        installer.extract_component(self.archive, self.root / "installed")
+        self.assertEqual((self.root / "installed/app/main.py").read_bytes(), b"ok")
+
+    def test_traversal(self):
+        self.make_archive("../escape")
+        with self.assertRaises(ValueError):
+            installer.extract_component(self.archive, self.root / "installed")
+        self.assertFalse((self.root / "escape").exists())
+
+    def test_config_rejected(self):
+        self.make_archive("app/.env.production")
+        with self.assertRaisesRegex(ValueError, "configuration"):
+            installer.extract_component(self.archive, self.root / "installed")
+
+    def test_special_file_rejected(self):
+        self.make_archive("device", tarfile.FIFOTYPE)
+        with self.assertRaisesRegex(ValueError, "unsupported"):
+            installer.extract_component(self.archive, self.root / "installed")
+
+    def test_absolute_link_rejected(self):
+        self.make_archive("alias", tarfile.SYMTYPE, "/outside")
+        with self.assertRaisesRegex(ValueError, "absolute"):
+            installer.extract_component(self.archive, self.root / "installed")
+
+    def test_escape_link_rejected(self):
+        self.make_archive("alias", tarfile.SYMTYPE, "../outside")
+        with self.assertRaises((ValueError, tarfile.FilterError)):
+            installer.extract_component(self.archive, self.root / "installed")
+
+    def test_existing_destination_refused(self):
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            installer.stage("a" * 40, self.root, self.root, self.archive, self.root)
+
+    def test_bound_install_complete_layout(self):
+        sha = "a" * 40
+        node, ai = self.root / "node", self.root / "ai"
+        roots = {"node": node, "ai": ai}
+        for kind, root in roots.items():
+            root.mkdir()
+            for name in installer.binder.COMPONENTS[kind]:
+                if name.endswith(".tar.gz"):
+                    continue
+                value = "fixture"
+                if name == "SOURCE_SHA":
+                    value = sha
+                elif name == "STATUS":
+                    value = installer.binder.STATUSES[kind]
+                elif name == "TARGET_ABI_SMOKE":
+                    value = ("AlmaLinux 9 isolated Node runtime smoke PASS" if kind == "node"
+                             else "Native imports PASS\nRelocated preinstalled dependency inventory PASS\nOffline AI health PASS")
+                (root / name).write_text(value)
+        for kind, name, entrypoint, required in installer.LAYOUT.values():
+            with tarfile.open(roots[kind] / name, "w:gz") as archive:
+                for path in (entrypoint, required):
+                    item = tarfile.TarInfo(path)
+                    item.size = 2
+                    archive.addfile(item, io.BytesIO(b"ok"))
+        for kind, root in roots.items():
+            (root / "SHA256SUMS").write_text("".join(
+                f"{installer.binder.digest(root / name)}  {name}\n"
+                for name in sorted(installer.binder.COMPONENTS[kind])))
+        manifest = self.root / "manifest.json"
+        manifest.write_text(json.dumps(installer.binder.bind(sha, node, ai)))
+        release = self.root / "release"
+        plan = installer.stage(sha, node, ai, manifest, release)
+        self.assertEqual(set(plan["services"]), set(installer.LAYOUT))
+        self.assertEqual((release / "SOURCE_SHA").read_text().strip(), sha)
+        self.assertEqual(plan["status"], "CANDIDATE_ONLY_NOT_DEPLOYABLE")
+
+
+if __name__ == "__main__":
+    unittest.main()

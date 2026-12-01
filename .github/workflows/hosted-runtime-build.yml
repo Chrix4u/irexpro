@@ -1,0 +1,330 @@
+name: Hosted Runtime Build Candidate
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'services/ai-engine/**'
+      - 'scripts/deployment/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.github/workflows/hosted-runtime-build.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'services/ai-engine/**'
+      - 'scripts/deployment/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.github/workflows/hosted-runtime-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hosted-runtime-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compile runtime components off VPS (candidate only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      NEXT_PUBLIC_API_BASE_URL: /api/v1
+      NEXT_TELEMETRY_DISABLED: '1'
+      IREXPRO_HOSTED_STANDALONE: '1'
+      CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+      - name: Verify source identity
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+          cache: pnpm
+      - name: Install locked dependencies on hosted runner
+        run: pnpm install --frozen-lockfile
+      - name: Test relocation of research-only script references
+        run: node --test apps/api/scripts/audit-owner-demo-weak-reversal-ceiling-forward.test.cjs apps/api/scripts/owner-demo-forming-candle-forward-shadow.test.cjs scripts/deployment/test-bundle-observation-runtime.cjs
+      - name: Compile server and browser applications
+        run: |
+          pnpm --filter @irexpro/api build
+          pnpm --filter @irexpro/web build
+          pnpm --filter @irexpro/admin build
+      - name: Test API and web
+        run: |
+          # Match API CI's established exit behavior for known Jest open handles.
+          # Assertion failures still fail the job; packaging cannot run on red tests.
+          pnpm --filter @irexpro/api exec jest --runInBand --forceExit
+          pnpm --filter @irexpro/web test --runInBand
+      - name: Assemble and smoke-test Node runtime candidates
+        run: bash scripts/deployment/package-node-runtime-candidate.sh "$CANDIDATE_SHA" "$RUNNER_TEMP/irexpro-node-runtime"
+      - name: Verify candidate on target-compatible AlmaLinux 9
+        run: bash scripts/deployment/verify-node-runtime-almalinux.sh "$RUNNER_TEMP/irexpro-node-runtime"
+      - name: Retain hosted Node runtime candidates
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: irexpro-node-runtime-candidate-${{ env.CANDIDATE_SHA }}
+          path: ${{ runner.temp }}/irexpro-node-runtime/
+          if-no-files-found: error
+          retention-days: 14
+
+  ai-runtime:
+    name: Assemble and verify offline Python runtime candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+      - name: Package and test locked AI runtime on AlmaLinux 9
+        run: bash scripts/deployment/package-ai-runtime-candidate.sh "$CANDIDATE_SHA" "$RUNNER_TEMP/irexpro-ai-runtime"
+      - name: Retain verified offline AI runtime candidate
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: irexpro-ai-runtime-candidate-${{ env.CANDIDATE_SHA }}
+          path: ${{ runner.temp }}/irexpro-ai-runtime/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  bind-runtime:
+    name: Bind exact-revision runtime candidates (not deployable)
+    needs: [build, ai-runtime]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    env:
+      CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+      # Exact previously green PR artifact, not a production release. This
+      # branch-only rehearsal must be repinned if its retained artifacts expire.
+      PRIOR_SHA: ${{ github.event_name == 'pull_request' && github.head_ref == 'ops/runtime-candidate-binding-rehearsal-20261128' && github.event.pull_request.head.repo.full_name == github.repository && 'bc55f64c661ebed4b8d66143ddf7ba5ac26c1d53' || '' }}
+      PRIOR_RUN: '46198478044'
+      # Exact source observed on the current VPS. Repin following approved cutover.
+      # Only exercise this for the designated PR and its eventual main build.
+      PRIOR_LEGACY_SHA: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && github.head_ref == 'ops/exact-prior-runtime-rehearsal-20261201' && github.event.pull_request.head.repo.full_name == github.repository) && '975eb2e71b9ad45e866b4519d04765f5ff7d6167' || '' }}
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+      - name: Test fail-closed manifest binding
+        run: python3 scripts/deployment/test-bind-runtime-candidates.py
+      - name: Test clean candidate layout and unsafe archive refusal
+        run: |
+          python3 scripts/deployment/test-stage-runtime-candidate.py
+          python3 scripts/deployment/test-candidate-service-contract.py
+      - name: Download exact Node candidate
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: irexpro-node-runtime-candidate-${{ env.CANDIDATE_SHA }}
+          path: ${{ runner.temp }}/node-candidate
+      - name: Download exact AI candidate
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: irexpro-ai-runtime-candidate-${{ env.CANDIDATE_SHA }}
+          path: ${{ runner.temp }}/ai-candidate
+      - name: Verify both manifests and bind component digests
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          python3 scripts/deployment/bind-runtime-candidates.py \
+            --sha "$CANDIDATE_SHA" --node "$RUNNER_TEMP/node-candidate" \
+            --ai "$RUNNER_TEMP/ai-candidate" --output "$RUNNER_TEMP/runtime-manifest.json"
+      - name: Setup target Node interpreter for isolated schema rehearsal
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Verify exact previous successful hosted run
+        if: env.PRIOR_SHA != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR_RUN" | jq -e --arg sha "$PRIOR_SHA" --arg repo "$GITHUB_REPOSITORY" --arg run "$PRIOR_RUN" '
+            (.id|tostring) == $run and .head_sha == $sha and
+            .head_repository.full_name == $repo and .event == "pull_request" and
+            .path == ".github/workflows/hosted-runtime-build.yml" and
+            .status == "completed" and .conclusion == "success"
+          ' >/dev/null
+      - name: Download previous exact Node candidate
+        if: env.PRIOR_SHA != ''
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: irexpro-node-runtime-candidate-${{ env.PRIOR_SHA }}
+          path: ${{ runner.temp }}/prior-node
+          github-token: ${{ github.token }}
+          run-id: ${{ env.PRIOR_RUN }}
+      - name: Download previous exact AI candidate
+        if: env.PRIOR_SHA != ''
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: irexpro-ai-runtime-candidate-${{ env.PRIOR_SHA }}
+          path: ${{ runner.temp }}/prior-ai
+          github-token: ${{ github.token }}
+          run-id: ${{ env.PRIOR_RUN }}
+      - name: Download previous bound candidate manifest
+        if: env.PRIOR_SHA != ''
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: irexpro-combined-runtime-manifest-${{ env.PRIOR_SHA }}
+          path: ${{ runner.temp }}/prior-manifest
+          github-token: ${{ github.token }}
+          run-id: ${{ env.PRIOR_RUN }}
+      - name: Fetch and build exact previous legacy source off VPS
+        if: env.PRIOR_LEGACY_SHA != ''
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -z "$PRIOR_SHA"
+          prior="$RUNNER_TEMP/irexpro-prior-source"
+          test ! -e "$prior"
+          git init "$prior"
+          git -C "$prior" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C "$prior" fetch --no-tags --depth=1 origin "$PRIOR_LEGACY_SHA"
+          git -C "$prior" checkout --detach FETCH_HEAD
+          test "$(git -C "$prior" rev-parse HEAD)" = "$PRIOR_LEGACY_SHA"
+          for p in pnpm-lock.yaml services/ai-engine apps/api/src/database/migrations; do
+            test "$(git -C "$prior" rev-parse "HEAD:$p")" = "$(git rev-parse "HEAD:$p")"
+          done
+          cd "$prior"
+          corepack enable
+          export NEXT_PUBLIC_API_BASE_URL=/api/v1 NEXT_TELEMETRY_DISABLED=1
+          unset IREXPRO_HOSTED_STANDALONE IREXPRO_WEB_RELEASE_BUILD_DIR
+          corepack pnpm install --frozen-lockfile
+          corepack pnpm --filter @irexpro/api build
+          corepack pnpm --filter @irexpro/web build
+          corepack pnpm --filter @irexpro/admin build
+          test -z "$(git status --porcelain --untracked-files=no)"
+          printf 'PRIOR_LEGACY_ROOT=%s\n' "$prior" >> "$GITHUB_ENV"
+      - name: Rehearse compiled migration chain and backup restore from bound artifact
+        run: bash scripts/deployment/rehearse-packaged-schema.sh "$CANDIDATE_SHA" "$RUNNER_TEMP/node-candidate" "$RUNNER_TEMP/runtime-manifest.json" "$RUNNER_TEMP/packaged-schema-evidence.txt"
+      - name: Recheck bound artifacts and exact rehearsal evidence
+        run: |
+          python3 scripts/deployment/bind-runtime-candidates.py \
+            --sha "$CANDIDATE_SHA" --node "$RUNNER_TEMP/node-candidate" \
+            --ai "$RUNNER_TEMP/ai-candidate" \
+            --verify-manifest "$RUNNER_TEMP/runtime-manifest.json" \
+            --evidence "$RUNNER_TEMP/packaged-schema-evidence.txt"
+      - name: Require exact previous-version rehearsal evidence when selected
+        if: env.PRIOR_SHA != ''
+        run: |
+          grep -Fx "prior_source_sha=$PRIOR_SHA" "$RUNNER_TEMP/packaged-schema-evidence.txt"
+          grep -Fx 'prior_runtime_rollback=PASS' "$RUNNER_TEMP/packaged-schema-evidence.txt"
+          grep -Fx 'prior_compiled_migrations_identical=PASS' "$RUNNER_TEMP/packaged-schema-evidence.txt"
+      - name: Require rebuilt exact legacy-source rollback evidence when selected
+        if: env.PRIOR_LEGACY_SHA != ''
+        run: |
+          grep -Fx "legacy_source_sha=$PRIOR_LEGACY_SHA" "$RUNNER_TEMP/packaged-schema-evidence.txt"
+          grep -Fx 'legacy_source_rebuilt_rollback=PASS' "$RUNNER_TEMP/packaged-schema-evidence.txt"
+          grep -Fx 'legacy_source_schema_fixture=PASS' "$RUNNER_TEMP/packaged-schema-evidence.txt"
+          grep -Fx 'actual_production_backup_restored=false' "$RUNNER_TEMP/packaged-schema-evidence.txt"
+      - name: Retain combined candidate manifest
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: irexpro-combined-runtime-manifest-${{ env.CANDIDATE_SHA }}
+          path: |
+            ${{ runner.temp }}/runtime-manifest.json
+            ${{ runner.temp }}/packaged-schema-evidence.txt
+          if-no-files-found: error
+          retention-days: 3
+
+  attest-main-candidate:
+    name: Attest trusted main runtime manifest (candidate only)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Chrix4u/irexpro'
+    needs: [bind-runtime]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      # Never run candidate source or checkout in the signing job.
+      - name: Download manifest from this successful main build
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: irexpro-combined-runtime-manifest-${{ github.sha }}
+          path: ${{ runner.temp }}/trusted-main-manifest
+      - name: Sign bound manifest and rehearsal evidence
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: |
+            ${{ runner.temp }}/trusted-main-manifest/runtime-manifest.json
+            ${{ runner.temp }}/trusted-main-manifest/packaged-schema-evidence.txt
+
+  verify-main-provenance:
+    name: Verify signed main candidate provenance (not release approval)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Chrix4u/irexpro'
+    needs: [attest-main-candidate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: ${{ github.sha }}
+      CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Checkout exact candidate verification source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+      - name: Download same-run main candidate manifest
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: irexpro-combined-runtime-manifest-${{ github.sha }}
+          path: ${{ runner.temp }}/trusted-main-manifest
+      - name: Verify signer workflow, main ref, exact commit and hosted runner
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for file in runtime-manifest.json packaged-schema-evidence.txt; do
+            gh attestation verify "$RUNNER_TEMP/trusted-main-manifest/$file" \
+              --repo Chrix4u/irexpro \
+              --signer-workflow Chrix4u/irexpro/.github/workflows/hosted-runtime-build.yml \
+              --source-ref refs/heads/main --source-digest "$SOURCE_SHA" \
+              --deny-self-hosted-runners
+          done
+      - name: Download same-run Node component
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: irexpro-node-runtime-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/node-candidate
+      - name: Download same-run AI component
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: irexpro-ai-runtime-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/ai-candidate
+      - name: Recompute component integrity against authenticated manifest
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python3 scripts/deployment/bind-runtime-candidates.py \
+            --sha "$SOURCE_SHA" --node "$RUNNER_TEMP/node-candidate" \
+            --ai "$RUNNER_TEMP/ai-candidate" \
+            --verify-manifest "$RUNNER_TEMP/trusted-main-manifest/runtime-manifest.json" \
+            --evidence "$RUNNER_TEMP/trusted-main-manifest/packaged-schema-evidence.txt"

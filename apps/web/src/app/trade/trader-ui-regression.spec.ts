@@ -190,3 +190,18 @@ describe('AI Trader production UI regression contract', () => {
     expect(pageSource).not.toContain('brokerConnectionId: selectedBrokerId');
   });
 });
+
+describe('authoritative session status and Stop identity', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'page.tsx'), 'utf8');
+  it('labels unverified session status rather than claiming stopped', () => {
+    expect(source).toContain('sessionStatusUnverified');
+    expect(source).toContain('"Session status unverified"');
+    expect(source).toContain('sessionStateKnown: false');
+  });
+  it('pins the confirmed Stop target and checks it independently before requesting Stop', () => {
+    expect(source).toContain('const confirmedSessionId = stopTargetRef.current');
+    expect(source).toContain('const fresh = await loadVerifiedTradingSession()');
+    expect(source).toContain('fresh.session?.id !== confirmedSessionId');
+    expect(source).toContain('api.stopTradingSession(confirmedSessionId)');
+  });
+});
