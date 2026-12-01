@@ -2232,14 +2232,12 @@ describe('BrokerService', () => {
     const adapterFixture = () =>
       Object.assign(Object.create(CTraderAdapter.prototype), {
         setMode: jest.fn(),
-        connect: jest
-          .fn()
-          .mockResolvedValue({
-            success: true,
-            accountId: '123456',
-            accountType: BrokerMode.LIVE,
-            currency: 'USD',
-          }),
+        connect: jest.fn().mockResolvedValue({
+          success: true,
+          accountId: '123456',
+          accountType: BrokerMode.LIVE,
+          currency: 'USD',
+        }),
         readNativeExposureCounts: jest
           .fn()
           .mockResolvedValue({ positionCount: 0, pendingOrderCount: 1 }),
