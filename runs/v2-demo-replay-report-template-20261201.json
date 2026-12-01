@@ -1,0 +1,85 @@
+{
+  "artifact": "irexpro-v2-demo-replay-comparative-report-v1",
+  "template": true,
+  "status": "NO_RESULT",
+  "generatedAt": null,
+  "candidate": {
+    "candidateId": "v2-demo-candidate-20261201",
+    "configVersion": "v2-demo-config-20261201",
+    "modelIdentitySha256": "NO_RESULT",
+    "sourceCommit": "NO_RESULT"
+  },
+  "cohort": {
+    "cohortStart": "2026-11-10T00:00:00Z",
+    "cohortEnd": "2026-11-29T22:30:00Z",
+    "settlementCutoff": "2026-11-30T00:00:00Z",
+    "selectionSha256": "NO_RESULT",
+    "exportManifestSha256": "NO_RESULT",
+    "brokerEvidenceSha256": "NO_RESULT"
+  },
+  "denominators": {
+    "fullFrozenSelection": "NO_RESULT",
+    "eligibilityExclusionsByReason": "NO_RESULT",
+    "dataCoverageExclusionsByReason": "NO_RESULT",
+    "cohortExclusions": "NO_RESULT"
+  },
+  "arms": {
+    "V1_ACTUAL": {
+      "totalNetUsd": "NO_RESULT",
+      "meanNetUsd": "NO_RESULT",
+      "measuredCostUsd": "NO_RESULT",
+      "estimatedCostUsd": "NO_RESULT",
+      "profitFactor": "NO_RESULT",
+      "winRate": "NO_RESULT",
+      "avgWinUsd": "NO_RESULT",
+      "avgLossUsd": "NO_RESULT",
+      "maxDrawdownUsd": "NO_RESULT",
+      "maxDrawdownPct": "NO_RESULT",
+      "turnoverUnits": "NO_RESULT",
+      "tradesPerDay": "NO_RESULT",
+      "meanNetCi": "NO_RESULT",
+      "profitFactorCi": "NO_RESULT"
+    },
+    "P0_NAIVE": "NO_RESULT",
+    "P1_ISOLATED": "NO_RESULT",
+    "P2_ISOLATED": "NO_RESULT",
+    "P3_ISOLATED": "NO_RESULT",
+    "P4_FULL_MANAGEMENT": "NO_RESULT",
+    "P5_COST_AWARE_OVERLAY": "NO_RESULT"
+  },
+  "pairedComparison": {
+    "pairedN": "NO_RESULT",
+    "v1TotalPips": "NO_RESULT",
+    "v2TotalPips": "NO_RESULT",
+    "meanDeltaPips": "NO_RESULT",
+    "meanDeltaUsd": "NO_RESULT",
+    "deltaCiLow": "NO_RESULT",
+    "deltaCiHigh": "NO_RESULT",
+    "avoidedLossesUsd": "NO_RESULT",
+    "improvedLosers": "NO_RESULT",
+    "harmedWinners": "NO_RESULT",
+    "harmUsd": "NO_RESULT"
+  },
+  "executionRealism": {
+    "entryPathBasis": "NO_RESULT",
+    "perArmAmbiguity": "NO_RESULT",
+    "unambiguousSubsetSensitivity": "NO_RESULT",
+    "tickCoverage": "NO_RESULT",
+    "fillTimePrecision": "NO_RESULT"
+  },
+  "costDisclosure": {
+    "exitPriceConversion": "NO_RESULT",
+    "actualCommissionSensitivity": "NO_RESULT",
+    "measuredVsEstimated": "NO_RESULT"
+  },
+  "certification": {
+    "eligible": false,
+    "blockers": [
+      "NO_OPERATOR_EXPORT",
+      "NO_INDEPENDENT_BROKER_EVIDENCE",
+      "NO_INDEPENDENT_SOURCE_AUTHENTICITY_REVIEW",
+      "NO_CERTIFIED_COHORT_IDENTITY"
+    ]
+  },
+  "claimBoundary": "Template only. No actual DEMO replay has run. No profitability, superiority or promotion claim is made. Do not fill any field from DB sums or hypothetical quote outcomes; fill only from independently matched broker evidence."
+}
