@@ -1,0 +1,17 @@
+{
+ "scenario": "SIG_STAGE_A3",
+ "horizon": 240,
+ "devRows": 89539,
+ "seed": 20261129,
+ "seqLen": 24,
+ "epochs": 5,
+ "H13_gru": {
+  "auc": 0.5010997869426964
+ },
+ "H13_tcn": {
+  "auc": 0.5038581373016593
+ },
+ "H14_regime_ensemble": {
+  "auc": 0.5098841318937231
+ }
+}

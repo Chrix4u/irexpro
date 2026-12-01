@@ -1,0 +1,2683 @@
+{
+  "families": {
+    "QUOTE_PRESSURE": {
+      "H60": {
+        "selected": {
+          "threshold": 0.05,
+          "trades": 549741,
+          "meanNetR": -0.38052549689499754,
+          "meanGrossR": -0.016414961978907277,
+          "meanCostR": 0.36411053491609024,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H120": {
+        "selected": {
+          "threshold": 0.05,
+          "trades": 545906,
+          "meanNetR": -0.37331776668530464,
+          "meanGrossR": -0.009568827503867339,
+          "meanCostR": 0.3637489391814373,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H240": {
+        "selected": {
+          "threshold": 0.05,
+          "trades": 536110,
+          "meanNetR": -0.3328978121234883,
+          "meanGrossR": 0.031731925872097076,
+          "meanCostR": 0.3646297379955854,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      }
+    },
+    "ACCELERATION": {
+      "H60": {
+        "selected": {
+          "threshold": 0.05,
+          "trades": 521444,
+          "meanNetR": -0.3865300190776587,
+          "meanGrossR": -0.024216395865589393,
+          "meanCostR": 0.36231362321206934,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H120": {
+        "selected": {
+          "threshold": 0.05,
+          "trades": 517515,
+          "meanNetR": -0.3877176929866715,
+          "meanGrossR": -0.025835326693330562,
+          "meanCostR": 0.36188236629334103,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H240": {
+        "selected": {
+          "threshold": 0.05,
+          "trades": 508355,
+          "meanNetR": -0.3816200779467171,
+          "meanGrossR": -0.018871681192538337,
+          "meanCostR": 0.36274839675417875,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      }
+    },
+    "SPREAD_REGIME": {
+      "H60": {
+        "selected": {
+          "threshold": 1,
+          "trades": 402821,
+          "meanNetR": -0.3616233665259952,
+          "meanGrossR": -0.009506285726925735,
+          "meanCostR": 0.3521170807990695,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H120": {
+        "selected": {
+          "threshold": 1,
+          "trades": 401269,
+          "meanNetR": -0.368520257937784,
+          "meanGrossR": -0.016656007940460998,
+          "meanCostR": 0.3518642499973231,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H240": {
+        "selected": {
+          "threshold": 1,
+          "trades": 395647,
+          "meanNetR": -0.36175370353312203,
+          "meanGrossR": -0.009386343789199529,
+          "meanCostR": 0.35236735974392264,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      }
+    },
+    "VOL_COMPRESSION": {
+      "H60": {
+        "selected": {
+          "threshold": 0.1,
+          "trades": 311896,
+          "meanNetR": -0.4501428984011207,
+          "meanGrossR": -0.012363793414740773,
+          "meanCostR": 0.43777910498637995,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H120": {
+        "selected": {
+          "threshold": 0.1,
+          "trades": 307044,
+          "meanNetR": -0.4441797642320505,
+          "meanGrossR": -0.0055656452234854855,
+          "meanCostR": 0.4386141190085651,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H240": {
+        "selected": {
+          "threshold": 0.1,
+          "trades": 296259,
+          "meanNetR": -0.43051295741794005,
+          "meanGrossR": 0.012773233633582234,
+          "meanCostR": 0.4432861910515222,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      }
+    },
+    "MTF_AGREEMENT": {
+      "H60": {
+        "selected": {
+          "threshold": 1,
+          "trades": 1077112,
+          "meanNetR": -0.371379990951073,
+          "meanGrossR": -0.009428253405862131,
+          "meanCostR": 0.3619517375452108,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H120": {
+        "selected": {
+          "threshold": 1,
+          "trades": 1069280,
+          "meanNetR": -0.37125612379455375,
+          "meanGrossR": -0.009714734034631158,
+          "meanCostR": 0.36154138975992256,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H240": {
+        "selected": {
+          "threshold": 1,
+          "trades": 1050039,
+          "meanNetR": -0.3761750345297528,
+          "meanGrossR": -0.013779399539670495,
+          "meanCostR": 0.3623956349900823,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      }
+    },
+    "EXHAUSTION": {
+      "H60": {
+        "selected": {
+          "threshold": 2.0,
+          "trades": 250446,
+          "meanNetR": -0.32553636597917585,
+          "meanGrossR": 0.034807618633163326,
+          "meanCostR": 0.3603439846123392,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H120": {
+        "selected": {
+          "threshold": 2.0,
+          "trades": 248814,
+          "meanNetR": -0.3228433186378725,
+          "meanGrossR": 0.03713236267010679,
+          "meanCostR": 0.3599756813079793,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H240": {
+        "selected": {
+          "threshold": 2.0,
+          "trades": 244677,
+          "meanNetR": -0.34352143256673456,
+          "meanGrossR": 0.017231856319315127,
+          "meanCostR": 0.3607532888860497,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      }
+    },
+    "SESSION": {
+      "H60": {
+        "selected": {
+          "threshold": 1,
+          "trades": 452754,
+          "meanNetR": -0.28098830887970855,
+          "meanGrossR": -0.017194808456786247,
+          "meanCostR": 0.26379350042292227,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H120": {
+        "selected": {
+          "threshold": 1,
+          "trades": 453487,
+          "meanNetR": -0.29643625061291784,
+          "meanGrossR": -0.03278222664404541,
+          "meanCostR": 0.2636540239688725,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H240": {
+        "selected": {
+          "threshold": 1,
+          "trades": 453135,
+          "meanNetR": -0.3360329960457648,
+          "meanGrossR": -0.07242054626489416,
+          "meanCostR": 0.2636124497808707,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      }
+    },
+    "FALSE_BREAKOUT": {
+      "H60": {
+        "selected": {
+          "threshold": 0.05,
+          "trades": 9761,
+          "meanNetR": -0.2684604102526077,
+          "meanGrossR": 0.12703778188577053,
+          "meanCostR": 0.3954981921383782,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H120": {
+        "selected": {
+          "threshold": 0.05,
+          "trades": 9688,
+          "meanNetR": -0.23991188029943072,
+          "meanGrossR": 0.1554116576224382,
+          "meanCostR": 0.39532353792186886,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H240": {
+        "selected": {
+          "threshold": 0.2,
+          "trades": 709,
+          "meanNetR": 0.29084425704554945,
+          "meanGrossR": 0.7612778160261541,
+          "meanCostR": 0.47043355898060474,
+          "status": "SELECTED"
+        },
+        "partitions": {
+          "val": {
+            "family": "FALSE_BREAKOUT",
+            "horizon": 240,
+            "threshold": 0.2,
+            "partition": "val",
+            "trades": 139,
+            "meanNetR": -0.6034580295711656,
+            "ciLow": -1.8404631751962897,
+            "ciHigh": 0.646699328271554,
+            "p": 0.3788,
+            "holmP": null,
+            "randomizationP": 0.3995,
+            "delta": -0.2016901041581008,
+            "deltaCiLow": -1.4201914306715337,
+            "deltaCiHigh": 1.0326771542658617,
+            "winRate": 0.4748201438848921
+          },
+          "test": {
+            "family": "FALSE_BREAKOUT",
+            "horizon": 240,
+            "threshold": 0.2,
+            "partition": "test",
+            "trades": 128,
+            "meanNetR": 0.3001994470232424,
+            "ciLow": -0.7048279228471684,
+            "ciHigh": 1.1351129965603217,
+            "p": 0.6406,
+            "holmP": 0.6406,
+            "randomizationP": 0.6811,
+            "delta": 0.7688501994388517,
+            "deltaCiLow": -0.22055688574545684,
+            "deltaCiHigh": 1.6100122918327746,
+            "winRate": 0.4921875
+          },
+          "holdout": {
+            "family": "FALSE_BREAKOUT",
+            "horizon": 240,
+            "threshold": 0.2,
+            "partition": "holdout",
+            "trades": 267,
+            "meanNetR": -0.29366152088423364,
+            "ciLow": -1.2396890381336807,
+            "ciHigh": 0.7417118195850981,
+            "p": 0.6864,
+            "holmP": 0.6864,
+            "randomizationP": 0.7267,
+            "delta": 0.22160715935725578,
+            "deltaCiLow": -0.7836044706919902,
+            "deltaCiHigh": 1.3741855649246444,
+            "winRate": 0.44569288389513106
+          }
+        }
+      }
+    },
+    "COST_AWARE": {
+      "H60": {
+        "selected": {
+          "threshold": 2.0,
+          "trades": 437542,
+          "meanNetR": -0.2932206013156118,
+          "meanGrossR": -0.01275582238227771,
+          "meanCostR": 0.2804647789333341,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H120": {
+        "selected": {
+          "threshold": 2.0,
+          "trades": 434159,
+          "meanNetR": -0.3006944103212568,
+          "meanGrossR": -0.020778607512537746,
+          "meanCostR": 0.2799158028087191,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      },
+      "H240": {
+        "selected": {
+          "threshold": 2.0,
+          "trades": 424086,
+          "meanNetR": -0.35519830326000834,
+          "meanGrossR": -0.07543358450402894,
+          "meanCostR": 0.27976471875597936,
+          "status": "NO_VALID_THRESHOLD"
+        },
+        "partitions": {}
+      }
+    }
+  },
+  "selection": {
+    "QUOTE_PRESSURE": {
+      "H60": {
+        "threshold": 0.05,
+        "trades": 549741,
+        "meanNetR": -0.38052549689499754,
+        "meanGrossR": -0.016414961978907277,
+        "meanCostR": 0.36411053491609024,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H120": {
+        "threshold": 0.05,
+        "trades": 545906,
+        "meanNetR": -0.37331776668530464,
+        "meanGrossR": -0.009568827503867339,
+        "meanCostR": 0.3637489391814373,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H240": {
+        "threshold": 0.05,
+        "trades": 536110,
+        "meanNetR": -0.3328978121234883,
+        "meanGrossR": 0.031731925872097076,
+        "meanCostR": 0.3646297379955854,
+        "status": "NO_VALID_THRESHOLD"
+      }
+    },
+    "ACCELERATION": {
+      "H60": {
+        "threshold": 0.05,
+        "trades": 521444,
+        "meanNetR": -0.3865300190776587,
+        "meanGrossR": -0.024216395865589393,
+        "meanCostR": 0.36231362321206934,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H120": {
+        "threshold": 0.05,
+        "trades": 517515,
+        "meanNetR": -0.3877176929866715,
+        "meanGrossR": -0.025835326693330562,
+        "meanCostR": 0.36188236629334103,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H240": {
+        "threshold": 0.05,
+        "trades": 508355,
+        "meanNetR": -0.3816200779467171,
+        "meanGrossR": -0.018871681192538337,
+        "meanCostR": 0.36274839675417875,
+        "status": "NO_VALID_THRESHOLD"
+      }
+    },
+    "SPREAD_REGIME": {
+      "H60": {
+        "threshold": 1,
+        "trades": 402821,
+        "meanNetR": -0.3616233665259952,
+        "meanGrossR": -0.009506285726925735,
+        "meanCostR": 0.3521170807990695,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H120": {
+        "threshold": 1,
+        "trades": 401269,
+        "meanNetR": -0.368520257937784,
+        "meanGrossR": -0.016656007940460998,
+        "meanCostR": 0.3518642499973231,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H240": {
+        "threshold": 1,
+        "trades": 395647,
+        "meanNetR": -0.36175370353312203,
+        "meanGrossR": -0.009386343789199529,
+        "meanCostR": 0.35236735974392264,
+        "status": "NO_VALID_THRESHOLD"
+      }
+    },
+    "VOL_COMPRESSION": {
+      "H60": {
+        "threshold": 0.1,
+        "trades": 311896,
+        "meanNetR": -0.4501428984011207,
+        "meanGrossR": -0.012363793414740773,
+        "meanCostR": 0.43777910498637995,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H120": {
+        "threshold": 0.1,
+        "trades": 307044,
+        "meanNetR": -0.4441797642320505,
+        "meanGrossR": -0.0055656452234854855,
+        "meanCostR": 0.4386141190085651,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H240": {
+        "threshold": 0.1,
+        "trades": 296259,
+        "meanNetR": -0.43051295741794005,
+        "meanGrossR": 0.012773233633582234,
+        "meanCostR": 0.4432861910515222,
+        "status": "NO_VALID_THRESHOLD"
+      }
+    },
+    "MTF_AGREEMENT": {
+      "H60": {
+        "threshold": 1,
+        "trades": 1077112,
+        "meanNetR": -0.371379990951073,
+        "meanGrossR": -0.009428253405862131,
+        "meanCostR": 0.3619517375452108,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H120": {
+        "threshold": 1,
+        "trades": 1069280,
+        "meanNetR": -0.37125612379455375,
+        "meanGrossR": -0.009714734034631158,
+        "meanCostR": 0.36154138975992256,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H240": {
+        "threshold": 1,
+        "trades": 1050039,
+        "meanNetR": -0.3761750345297528,
+        "meanGrossR": -0.013779399539670495,
+        "meanCostR": 0.3623956349900823,
+        "status": "NO_VALID_THRESHOLD"
+      }
+    },
+    "EXHAUSTION": {
+      "H60": {
+        "threshold": 2.0,
+        "trades": 250446,
+        "meanNetR": -0.32553636597917585,
+        "meanGrossR": 0.034807618633163326,
+        "meanCostR": 0.3603439846123392,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H120": {
+        "threshold": 2.0,
+        "trades": 248814,
+        "meanNetR": -0.3228433186378725,
+        "meanGrossR": 0.03713236267010679,
+        "meanCostR": 0.3599756813079793,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H240": {
+        "threshold": 2.0,
+        "trades": 244677,
+        "meanNetR": -0.34352143256673456,
+        "meanGrossR": 0.017231856319315127,
+        "meanCostR": 0.3607532888860497,
+        "status": "NO_VALID_THRESHOLD"
+      }
+    },
+    "SESSION": {
+      "H60": {
+        "threshold": 1,
+        "trades": 452754,
+        "meanNetR": -0.28098830887970855,
+        "meanGrossR": -0.017194808456786247,
+        "meanCostR": 0.26379350042292227,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H120": {
+        "threshold": 1,
+        "trades": 453487,
+        "meanNetR": -0.29643625061291784,
+        "meanGrossR": -0.03278222664404541,
+        "meanCostR": 0.2636540239688725,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H240": {
+        "threshold": 1,
+        "trades": 453135,
+        "meanNetR": -0.3360329960457648,
+        "meanGrossR": -0.07242054626489416,
+        "meanCostR": 0.2636124497808707,
+        "status": "NO_VALID_THRESHOLD"
+      }
+    },
+    "FALSE_BREAKOUT": {
+      "H60": {
+        "threshold": 0.05,
+        "trades": 9761,
+        "meanNetR": -0.2684604102526077,
+        "meanGrossR": 0.12703778188577053,
+        "meanCostR": 0.3954981921383782,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H120": {
+        "threshold": 0.05,
+        "trades": 9688,
+        "meanNetR": -0.23991188029943072,
+        "meanGrossR": 0.1554116576224382,
+        "meanCostR": 0.39532353792186886,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H240": {
+        "threshold": 0.2,
+        "trades": 709,
+        "meanNetR": 0.29084425704554945,
+        "meanGrossR": 0.7612778160261541,
+        "meanCostR": 0.47043355898060474,
+        "status": "SELECTED"
+      }
+    },
+    "COST_AWARE": {
+      "H60": {
+        "threshold": 2.0,
+        "trades": 437542,
+        "meanNetR": -0.2932206013156118,
+        "meanGrossR": -0.01275582238227771,
+        "meanCostR": 0.2804647789333341,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H120": {
+        "threshold": 2.0,
+        "trades": 434159,
+        "meanNetR": -0.3006944103212568,
+        "meanGrossR": -0.020778607512537746,
+        "meanCostR": 0.2799158028087191,
+        "status": "NO_VALID_THRESHOLD"
+      },
+      "H240": {
+        "threshold": 2.0,
+        "trades": 424086,
+        "meanNetR": -0.35519830326000834,
+        "meanGrossR": -0.07543358450402894,
+        "meanCostR": 0.27976471875597936,
+        "status": "NO_VALID_THRESHOLD"
+      }
+    }
+  },
+  "walkForward": {
+    "QUOTE_PRESSURE": {
+      "H60": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 209683,
+            "meanNetR": -0.3745868337837671,
+            "meanGrossR": -0.021377975500858064,
+            "meanCostR": 0.353208858282909,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 206693,
+            "meanNetR": -0.3843042969125642,
+            "meanGrossR": -0.03858696127089296,
+            "meanCostR": 0.34571733564167123,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 204148,
+            "meanNetR": -0.38969151050222667,
+            "meanGrossR": -0.030316969265315533,
+            "meanCostR": 0.3593745412369112,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 205078,
+            "meanNetR": -0.3804631760984988,
+            "meanGrossR": -0.019240903458138805,
+            "meanCostR": 0.36122227264036,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 201889,
+            "meanNetR": -0.45470298884465116,
+            "meanGrossR": -0.04344646014266974,
+            "meanCostR": 0.41125652870198137,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H120": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 207900,
+            "meanNetR": -0.36314375753393385,
+            "meanGrossR": -0.010331522630145206,
+            "meanCostR": 0.35281223490378866,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 204826,
+            "meanNetR": -0.37507340069706097,
+            "meanGrossR": -0.02990479644405759,
+            "meanCostR": 0.3451686042530034,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 202335,
+            "meanNetR": -0.39793223772061326,
+            "meanGrossR": -0.03915680248119911,
+            "meanCostR": 0.3587754352394142,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 203293,
+            "meanNetR": -0.387465180970287,
+            "meanGrossR": -0.026850656466924708,
+            "meanCostR": 0.3606145245033623,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 200035,
+            "meanNetR": -0.48858328742593937,
+            "meanGrossR": -0.07776406887915795,
+            "meanCostR": 0.41081921854678144,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H240": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 204269,
+            "meanNetR": -0.32283813861260635,
+            "meanGrossR": 0.03081091528294679,
+            "meanCostR": 0.3536490538955532,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 201173,
+            "meanNetR": -0.34220063746408813,
+            "meanGrossR": 0.0035292151534038045,
+            "meanCostR": 0.3457298526174919,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 198774,
+            "meanNetR": -0.3789938901428485,
+            "meanGrossR": -0.01966594065659208,
+            "meanCostR": 0.35932794948625646,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 199707,
+            "meanNetR": -0.3833473967290531,
+            "meanGrossR": -0.022222954507029,
+            "meanCostR": 0.36112444222202406,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 196446,
+            "meanNetR": -0.4707681205495993,
+            "meanGrossR": -0.05929034091619983,
+            "meanCostR": 0.41147777963339954,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ]
+    },
+    "ACCELERATION": {
+      "H60": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 198350,
+            "meanNetR": -0.3663987243885524,
+            "meanGrossR": -0.014788736529689013,
+            "meanCostR": 0.3516099878588633,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 195164,
+            "meanNetR": -0.38185842230142464,
+            "meanGrossR": -0.037752985048943276,
+            "meanCostR": 0.3441054372524814,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 192534,
+            "meanNetR": -0.4020874559442952,
+            "meanGrossR": -0.04403906802456133,
+            "meanCostR": 0.3580483879197338,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 192399,
+            "meanNetR": -0.4110642355916213,
+            "meanGrossR": -0.05126982475132406,
+            "meanCostR": 0.3597944108402972,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 189039,
+            "meanNetR": -0.49033488658978824,
+            "meanGrossR": -0.08001947201335864,
+            "meanCostR": 0.4103154145764296,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H120": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 196562,
+            "meanNetR": -0.3657061765423666,
+            "meanGrossR": -0.014500210081470129,
+            "meanCostR": 0.3512059664608965,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 193409,
+            "meanNetR": -0.38262361846953835,
+            "meanGrossR": -0.039048519207276214,
+            "meanCostR": 0.34357509926226204,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 190843,
+            "meanNetR": -0.41483398158752016,
+            "meanGrossR": -0.0573388900843581,
+            "meanCostR": 0.3574950915031621,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 190742,
+            "meanNetR": -0.4422850842961053,
+            "meanGrossR": -0.08307670056894587,
+            "meanCostR": 0.35920838372715946,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 187376,
+            "meanNetR": -0.5247820231823237,
+            "meanGrossR": -0.11490142905567852,
+            "meanCostR": 0.4098805941266452,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H240": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 192999,
+            "meanNetR": -0.35786916432890786,
+            "meanGrossR": -0.00580305740823748,
+            "meanCostR": 0.3520661069206703,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 189923,
+            "meanNetR": -0.38387416437464345,
+            "meanGrossR": -0.039749586830589205,
+            "meanCostR": 0.3441245775440542,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 187445,
+            "meanNetR": -0.4085605122501486,
+            "meanGrossR": -0.0505934466061806,
+            "meanCostR": 0.357967065643968,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 187386,
+            "meanNetR": -0.44159096323887403,
+            "meanGrossR": -0.08197868454529685,
+            "meanCostR": 0.35961227869357726,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 184085,
+            "meanNetR": -0.49695041383911204,
+            "meanGrossR": -0.0864008769749557,
+            "meanCostR": 0.4105495368641563,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ]
+    },
+    "SPREAD_REGIME": {
+      "H60": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 156392,
+            "meanNetR": -0.3542819057720164,
+            "meanGrossR": -0.012745884482468557,
+            "meanCostR": 0.34153602128954785,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 159207,
+            "meanNetR": -0.35961735986298293,
+            "meanGrossR": -0.018884210422070436,
+            "meanCostR": 0.34073314944091243,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 159877,
+            "meanNetR": -0.38151072288891696,
+            "meanGrossR": -0.0272606779888694,
+            "meanCostR": 0.35425004490004747,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 159277,
+            "meanNetR": -0.37571584339684244,
+            "meanGrossR": -0.01923282148474208,
+            "meanCostR": 0.3564830219121004,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 153451,
+            "meanNetR": -0.4229668224995305,
+            "meanGrossR": -0.011920675478133155,
+            "meanCostR": 0.41104614702139736,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H120": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 155384,
+            "meanNetR": -0.34127134907692,
+            "meanGrossR": 9.591160561479106e-05,
+            "meanCostR": 0.3413672606825348,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 158183,
+            "meanNetR": -0.351821993936187,
+            "meanGrossR": -0.011334837990342926,
+            "meanCostR": 0.34048715594584417,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 158869,
+            "meanNetR": -0.3843357159942864,
+            "meanGrossR": -0.03042247185338114,
+            "meanCostR": 0.3539132441409053,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 158264,
+            "meanNetR": -0.36458844231233817,
+            "meanGrossR": -0.008467831187839534,
+            "meanCostR": 0.3561206111244986,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 152462,
+            "meanNetR": -0.4073713053937552,
+            "meanGrossR": 0.003465624796488635,
+            "meanCostR": 0.41083693019024387,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H240": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 153091,
+            "meanNetR": -0.3051099390537054,
+            "meanGrossR": 0.036781234818853974,
+            "meanCostR": 0.3418911738725594,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 155829,
+            "meanNetR": -0.319726628965066,
+            "meanGrossR": 0.021056143476637222,
+            "meanCostR": 0.34078277244170313,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 156467,
+            "meanNetR": -0.3435914366292582,
+            "meanGrossR": 0.010358391807977709,
+            "meanCostR": 0.3539498284372359,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 155809,
+            "meanNetR": -0.26258233031957834,
+            "meanGrossR": 0.09354131524520766,
+            "meanCostR": 0.35612364556478593,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 150062,
+            "meanNetR": -0.30870251741813765,
+            "meanGrossR": 0.10261663843567875,
+            "meanCostR": 0.4113191558538164,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ]
+    },
+    "VOL_COMPRESSION": {
+      "H60": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 0.1,
+            "trades": 121631,
+            "meanNetR": -0.4270277454171859,
+            "meanGrossR": -0.005553660706865822,
+            "meanCostR": 0.4214740847103201,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 0.1,
+            "trades": 120174,
+            "meanNetR": -0.49023460104046884,
+            "meanGrossR": -0.0764630007168356,
+            "meanCostR": 0.41377160032363336,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 0.1,
+            "trades": 118367,
+            "meanNetR": -0.5027443015480768,
+            "meanGrossR": -0.07277392467797672,
+            "meanCostR": 0.42997037687010004,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 0.1,
+            "trades": 117300,
+            "meanNetR": -0.4940437058569798,
+            "meanGrossR": -0.06152187376637446,
+            "meanCostR": 0.4325218320906054,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 0.1,
+            "trades": 114870,
+            "meanNetR": -0.5966436268085109,
+            "meanGrossR": -0.10273364989942388,
+            "meanCostR": 0.49390997690908706,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H120": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 0.1,
+            "trades": 119549,
+            "meanNetR": -0.42894321087822035,
+            "meanGrossR": -0.006797954954642353,
+            "meanCostR": 0.42214525592357804,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 0.1,
+            "trades": 118132,
+            "meanNetR": -0.5056987328532676,
+            "meanGrossR": -0.09154344374069161,
+            "meanCostR": 0.414155289112576,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 0.1,
+            "trades": 116381,
+            "meanNetR": -0.5257193533123691,
+            "meanGrossR": -0.095376547362341,
+            "meanCostR": 0.4303428059500281,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 0.1,
+            "trades": 115388,
+            "meanNetR": -0.5422982685757927,
+            "meanGrossR": -0.1094885062994292,
+            "meanCostR": 0.4328097622763635,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 0.1,
+            "trades": 113064,
+            "meanNetR": -0.6486387237162318,
+            "meanGrossR": -0.1541761433068562,
+            "meanCostR": 0.4944625804093755,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H240": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 0.1,
+            "trades": 115455,
+            "meanNetR": -0.4232704935831702,
+            "meanGrossR": 0.002737643787969481,
+            "meanCostR": 0.4260081373711398,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 0.1,
+            "trades": 114086,
+            "meanNetR": -0.4863304350339543,
+            "meanGrossR": -0.06883535263053109,
+            "meanCostR": 0.41749508240342315,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 0.1,
+            "trades": 112488,
+            "meanNetR": -0.5059983348047491,
+            "meanGrossR": -0.07247874237967525,
+            "meanCostR": 0.4335195924250738,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 0.1,
+            "trades": 111467,
+            "meanNetR": -0.5795218832648386,
+            "meanGrossR": -0.14363542725857842,
+            "meanCostR": 0.43588645600626014,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 0.1,
+            "trades": 109253,
+            "meanNetR": -0.6531947831624392,
+            "meanGrossR": -0.15472321401584166,
+            "meanCostR": 0.4984715691465974,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ]
+    },
+    "MTF_AGREEMENT": {
+      "H60": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 410531,
+            "meanNetR": -0.353649247485391,
+            "meanGrossR": -0.002152674981840159,
+            "meanCostR": 0.3514965725035508,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 404046,
+            "meanNetR": -0.35597866693244673,
+            "meanGrossR": -0.012067329050243903,
+            "meanCostR": 0.3439113378822028,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 398583,
+            "meanNetR": -0.37213242469412494,
+            "meanGrossR": -0.01435996000518796,
+            "meanCostR": 0.35777246468893703,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 398597,
+            "meanNetR": -0.3667922604606215,
+            "meanGrossR": -0.007104675640550635,
+            "meanCostR": 0.3596875848200709,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 391764,
+            "meanNetR": -0.41969005205471993,
+            "meanGrossR": -0.009664700788746008,
+            "meanCostR": 0.410025351265974,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H120": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 406868,
+            "meanNetR": -0.32924704949107453,
+            "meanGrossR": 0.02186431811646366,
+            "meanCostR": 0.35111136760753825,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 400420,
+            "meanNetR": -0.34371669286275586,
+            "meanGrossR": -0.00032965212980724334,
+            "meanCostR": 0.34338704073294857,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 395028,
+            "meanNetR": -0.36661836547108406,
+            "meanGrossR": -0.009400265116955974,
+            "meanCostR": 0.3572181003541281,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 395042,
+            "meanNetR": -0.35195443491973405,
+            "meanGrossR": 0.007158132681643277,
+            "meanCostR": 0.3591125676013773,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 388192,
+            "meanNetR": -0.4109117342184951,
+            "meanGrossR": -0.0013344146472774425,
+            "meanCostR": 0.40957731957121774,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H240": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 399509,
+            "meanNetR": -0.2824265358939409,
+            "meanGrossR": 0.06948317581664977,
+            "meanCostR": 0.35190971171059066,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 393135,
+            "meanNetR": -0.33131934328178275,
+            "meanGrossR": 0.012563823488729073,
+            "meanCostR": 0.3438831667705118,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 387983,
+            "meanNetR": -0.3472717217390336,
+            "meanGrossR": 0.010346797119037455,
+            "meanCostR": 0.35761851885807094,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 387997,
+            "meanNetR": -0.28440700470110236,
+            "meanGrossR": 0.07505753633287332,
+            "meanCostR": 0.3594645410339757,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 381208,
+            "meanNetR": -0.35959606375414405,
+            "meanGrossR": 0.05064027455742227,
+            "meanCostR": 0.4102363383115663,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ]
+    },
+    "EXHAUSTION": {
+      "H60": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 96486,
+            "meanNetR": -0.3114256258683155,
+            "meanGrossR": 0.03862214550316085,
+            "meanCostR": 0.3500477713714763,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 95251,
+            "meanNetR": -0.29068439544004854,
+            "meanGrossR": 0.052630778724590155,
+            "meanCostR": 0.3433151741646387,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 93893,
+            "meanNetR": -0.30927266277331456,
+            "meanGrossR": 0.04702484423488825,
+            "meanCostR": 0.35629750700820284,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 93186,
+            "meanNetR": -0.3245903266952202,
+            "meanGrossR": 0.03331626118064779,
+            "meanCostR": 0.35790658787586804,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 91507,
+            "meanNetR": -0.34659081359970917,
+            "meanGrossR": 0.0633819167064574,
+            "meanCostR": 0.40997273030616666,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H120": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 95718,
+            "meanNetR": -0.3010858029429637,
+            "meanGrossR": 0.04862644386962414,
+            "meanCostR": 0.3497122468125879,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 94498,
+            "meanNetR": -0.2774863836756027,
+            "meanGrossR": 0.0654199809254621,
+            "meanCostR": 0.3429063646010648,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 93156,
+            "meanNetR": -0.2846795520206472,
+            "meanGrossR": 0.07119824978059217,
+            "meanCostR": 0.3558778018012394,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 92480,
+            "meanNetR": -0.2949042754212128,
+            "meanGrossR": 0.06261960520465455,
+            "meanCostR": 0.3575238806258673,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 90792,
+            "meanNetR": -0.32092256922944523,
+            "meanGrossR": 0.08883681811514516,
+            "meanCostR": 0.40975938734459044,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H240": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 94100,
+            "meanNetR": -0.3415988435657406,
+            "meanGrossR": 0.008883966462369886,
+            "meanCostR": 0.35048281002811044,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 92909,
+            "meanNetR": -0.31079432840577703,
+            "meanGrossR": 0.03265938330205037,
+            "meanCostR": 0.3434537117078274,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 91597,
+            "meanNetR": -0.3062256280802844,
+            "meanGrossR": 0.05017086232886447,
+            "meanCostR": 0.35639649040914884,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 90882,
+            "meanNetR": -0.30489169219211143,
+            "meanGrossR": 0.053113192628761484,
+            "meanCostR": 0.3580048848208729,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 89215,
+            "meanNetR": -0.35296228838166205,
+            "meanGrossR": 0.05753141129279575,
+            "meanCostR": 0.41049369967445787,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ]
+    },
+    "SESSION": {
+      "H60": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 172563,
+            "meanNetR": -0.23642856923933106,
+            "meanGrossR": 0.03154075573048747,
+            "meanCostR": 0.2679693249698185,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 169827,
+            "meanNetR": -0.23495156650600582,
+            "meanGrossR": 0.03176989467593864,
+            "meanCostR": 0.2667214611819445,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 167162,
+            "meanNetR": -0.24748650157839538,
+            "meanGrossR": 0.03180815890458448,
+            "meanCostR": 0.27929466048297985,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 167162,
+            "meanNetR": -0.261229963023138,
+            "meanGrossR": 0.02004759759107083,
+            "meanCostR": 0.2812775606142089,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 164289,
+            "meanNetR": -0.2813790880587199,
+            "meanGrossR": 0.0362232095761484,
+            "meanCostR": 0.31760229763486836,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H120": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 172520,
+            "meanNetR": -0.18532666676428972,
+            "meanGrossR": 0.08262516675002925,
+            "meanCostR": 0.26795183351431895,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 169797,
+            "meanNetR": -0.21323726595791043,
+            "meanGrossR": 0.05345116721166235,
+            "meanCostR": 0.26668843316957275,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 167160,
+            "meanNetR": -0.24183029884337837,
+            "meanGrossR": 0.03745981962122238,
+            "meanCostR": 0.2792901184646008,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 167160,
+            "meanNetR": -0.23955309899487684,
+            "meanGrossR": 0.04171994332552982,
+            "meanCostR": 0.2812730423204067,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 164216,
+            "meanNetR": -0.26434847015559526,
+            "meanGrossR": 0.05327239111620439,
+            "meanCostR": 0.3176208612717996,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H240": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 172412,
+            "meanNetR": -0.09829626611734067,
+            "meanGrossR": 0.16961883254246585,
+            "meanCostR": 0.2679150986598065,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 169692,
+            "meanNetR": -0.2077560501241608,
+            "meanGrossR": 0.05889978531530097,
+            "meanCostR": 0.26665583543946175,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 167160,
+            "meanNetR": -0.2606060142468997,
+            "meanGrossR": 0.018684104217701065,
+            "meanCostR": 0.2792901184646008,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 167150,
+            "meanNetR": -0.16956369756458126,
+            "meanGrossR": 0.11171728812792546,
+            "meanCostR": 0.2812809856925067,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 1,
+            "trades": 164160,
+            "meanNetR": -0.21788103714516568,
+            "meanGrossR": 0.0997501255196344,
+            "meanCostR": 0.31763116266480007,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ]
+    },
+    "FALSE_BREAKOUT": {
+      "H60": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 3517,
+            "meanNetR": -0.27311407169578406,
+            "meanGrossR": 0.10133040070102586,
+            "meanCostR": 0.37444447239681,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 3452,
+            "meanNetR": -0.2676494820564657,
+            "meanGrossR": 0.09544072807791763,
+            "meanCostR": 0.36309021013438336,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 0.15,
+            "trades": 633,
+            "meanNetR": 0.016299802903732945,
+            "meanGrossR": 0.4308704117416789,
+            "meanCostR": 0.41457060883794605,
+            "status": "SELECTED"
+          },
+          "summary": {
+            "family": "FALSE_BREAKOUT",
+            "horizon": 60,
+            "threshold": 0.15,
+            "partition": "wf:2026-Q1",
+            "trades": 154,
+            "meanNetR": -0.38360943231088396,
+            "ciLow": -0.8243611190381758,
+            "ciHigh": 0.04662876472293307,
+            "p": 0.0808,
+            "holmP": null,
+            "randomizationP": 0.5144,
+            "delta": 0.012982800162220698,
+            "deltaCiLow": -0.4189666432372076,
+            "deltaCiHigh": 0.40371275552796015,
+            "winRate": 0.43506493506493504
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 0.2,
+            "trades": 260,
+            "meanNetR": 0.0884891107642938,
+            "meanGrossR": 0.5213764871119683,
+            "meanCostR": 0.4328873763476745,
+            "status": "SELECTED"
+          },
+          "summary": {
+            "family": "FALSE_BREAKOUT",
+            "horizon": 60,
+            "threshold": 0.2,
+            "partition": "wf:2026-Q2",
+            "trades": 79,
+            "meanNetR": -0.3436245185766679,
+            "ciLow": -1.0402733354500995,
+            "ciHigh": 0.13362675584535036,
+            "p": 0.1564,
+            "holmP": null,
+            "randomizationP": 0.6558,
+            "delta": 0.11579465633335745,
+            "deltaCiLow": -0.6212720993006242,
+            "deltaCiHigh": 0.6230078574426571,
+            "winRate": 0.4936708860759494
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 3544,
+            "meanNetR": -0.37251036984632174,
+            "meanGrossR": 0.0568387417380005,
+            "meanCostR": 0.42934911158432226,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H120": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 0.2,
+            "trades": 258,
+            "meanNetR": 0.2878359868895871,
+            "meanGrossR": 0.7439422308226659,
+            "meanCostR": 0.4561062439330787,
+            "status": "SELECTED"
+          },
+          "summary": {
+            "family": "FALSE_BREAKOUT",
+            "horizon": 120,
+            "threshold": 0.2,
+            "partition": "wf:2025-Q3",
+            "trades": 72,
+            "meanNetR": 0.9087571302974538,
+            "ciLow": 0.17694064580550745,
+            "ciHigh": 1.6556952766191875,
+            "p": 0.0138,
+            "holmP": null,
+            "randomizationP": 0.1094,
+            "delta": 1.3613644835184449,
+            "deltaCiLow": 0.6345990964241943,
+            "deltaCiHigh": 2.0722972610011605,
+            "winRate": 0.6666666666666666
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 0.2,
+            "trades": 255,
+            "meanNetR": 0.3527695378268239,
+            "meanGrossR": 0.7876147643209631,
+            "meanCostR": 0.4348452264941393,
+            "status": "SELECTED"
+          },
+          "summary": {
+            "family": "FALSE_BREAKOUT",
+            "horizon": 120,
+            "threshold": 0.2,
+            "partition": "wf:2025-Q4",
+            "trades": 58,
+            "meanNetR": -0.08106780786787005,
+            "ciLow": -0.9386691580239205,
+            "ciHigh": 0.6140380957756252,
+            "p": 0.6978,
+            "holmP": null,
+            "randomizationP": 0.9204,
+            "delta": 0.41737498551744456,
+            "deltaCiLow": -0.4338074754899385,
+            "deltaCiHigh": 1.0938322704199885,
+            "winRate": 0.4827586206896552
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 0.2,
+            "trades": 267,
+            "meanNetR": 0.11544535496284786,
+            "meanGrossR": 0.555829851873864,
+            "meanCostR": 0.4403844969110162,
+            "status": "SELECTED"
+          },
+          "summary": {
+            "family": "FALSE_BREAKOUT",
+            "horizon": 120,
+            "threshold": 0.2,
+            "partition": "wf:2026-Q1",
+            "trades": 58,
+            "meanNetR": -0.43025940841002114,
+            "ciLow": -1.5795259999784528,
+            "ciHigh": 0.92785248908794,
+            "p": 0.6096,
+            "holmP": null,
+            "randomizationP": 0.559,
+            "delta": -0.027908418886089748,
+            "deltaCiLow": -1.084974274688038,
+            "deltaCiHigh": 1.3529532624456357,
+            "winRate": 0.43103448275862066
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 0.2,
+            "trades": 257,
+            "meanNetR": 0.1740168088209113,
+            "meanGrossR": 0.6056906112698769,
+            "meanCostR": 0.4316738024489656,
+            "status": "SELECTED"
+          },
+          "summary": {
+            "family": "FALSE_BREAKOUT",
+            "horizon": 120,
+            "threshold": 0.2,
+            "partition": "wf:2026-Q2",
+            "trades": 79,
+            "meanNetR": -0.6709183249151918,
+            "ciLow": -1.6651180070124167,
+            "ciHigh": 0.08102943180929949,
+            "p": 0.0842,
+            "holmP": null,
+            "randomizationP": 0.337,
+            "delta": -0.21090051202765014,
+            "deltaCiLow": -1.2214683531127732,
+            "deltaCiHigh": 0.5242272234909716,
+            "winRate": 0.46835443037974683
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 3513,
+            "meanNetR": -0.3328405773318607,
+            "meanGrossR": 0.0956413758571526,
+            "meanCostR": 0.42848195318901333,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H240": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 0.2,
+            "trades": 260,
+            "meanNetR": 0.2628107752019516,
+            "meanGrossR": 0.71713746627675,
+            "meanCostR": 0.4543266910747986,
+            "status": "SELECTED"
+          },
+          "summary": {
+            "family": "FALSE_BREAKOUT",
+            "horizon": 240,
+            "threshold": 0.2,
+            "partition": "wf:2025-Q3",
+            "trades": 72,
+            "meanNetR": 0.18852992272651944,
+            "ciLow": -0.8981060011717036,
+            "ciHigh": 1.0183302619087133,
+            "p": 0.8526,
+            "holmP": null,
+            "randomizationP": 0.8024,
+            "delta": 0.6396708499498575,
+            "deltaCiLow": -0.4614409501610333,
+            "deltaCiHigh": 1.4286910009640919,
+            "winRate": 0.5138888888888888
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 0.2,
+            "trades": 257,
+            "meanNetR": 0.0655377520273785,
+            "meanGrossR": 0.498748108061304,
+            "meanCostR": 0.43321035603392555,
+            "status": "SELECTED"
+          },
+          "summary": {
+            "family": "FALSE_BREAKOUT",
+            "horizon": 240,
+            "threshold": 0.2,
+            "partition": "wf:2025-Q4",
+            "trades": 56,
+            "meanNetR": 0.44377454969045793,
+            "ciLow": -0.9672961756401466,
+            "ciHigh": 1.8709824484476842,
+            "p": 0.4908,
+            "holmP": null,
+            "randomizationP": 0.645,
+            "delta": 0.9453972435545487,
+            "deltaCiLow": -0.33924590933083654,
+            "deltaCiHigh": 2.416784123697207,
+            "winRate": 0.4642857142857143
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 3444,
+            "meanNetR": -0.4176650079590482,
+            "meanGrossR": -0.04250669930626911,
+            "meanCostR": 0.37515830865277905,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 3489,
+            "meanNetR": -0.37526838289003517,
+            "meanGrossR": 0.004222627528192147,
+            "meanCostR": 0.37949101041822725,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 0.05,
+            "trades": 3434,
+            "meanNetR": -0.32001711480037603,
+            "meanGrossR": 0.10929521540400566,
+            "meanCostR": 0.4293123302043817,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ]
+    },
+    "COST_AWARE": {
+      "H60": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 169711,
+            "meanNetR": -0.2552018803121587,
+            "meanGrossR": 0.02163883425716627,
+            "meanCostR": 0.27684071456932496,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 170775,
+            "meanNetR": -0.29123525826746993,
+            "meanGrossR": -0.008731769285117317,
+            "meanCostR": 0.28250348898235267,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 164785,
+            "meanNetR": -0.3016271140371854,
+            "meanGrossR": -0.013199599893739849,
+            "meanCostR": 0.2884275141434456,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 164621,
+            "meanNetR": -0.29930559074501767,
+            "meanGrossR": -0.009475655111718074,
+            "meanCostR": 0.2898299356332996,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 147450,
+            "meanNetR": -0.3355829698857575,
+            "meanGrossR": -0.023192133418280043,
+            "meanCostR": 0.31239083646747745,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H120": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 168046,
+            "meanNetR": -0.24415482546980533,
+            "meanGrossR": 0.0321820271073589,
+            "meanCostR": 0.27633685257716417,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 169299,
+            "meanNetR": -0.30568959730385825,
+            "meanGrossR": -0.023582926266785303,
+            "meanCostR": 0.2821066710370729,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 163514,
+            "meanNetR": -0.3239092257983374,
+            "meanGrossR": -0.03579304958803914,
+            "meanCostR": 0.2881161762102983,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 163337,
+            "meanNetR": -0.3363097751125991,
+            "meanGrossR": -0.04678747758587403,
+            "meanCostR": 0.2895222975267251,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 146147,
+            "meanNetR": -0.3625056097163258,
+            "meanGrossR": -0.05044510557186565,
+            "meanCostR": 0.31206050414446007,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ],
+      "H240": [
+        {
+          "quarter": "2025-Q3",
+          "start": "2025-07-01",
+          "end": "2025-10-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 164084,
+            "meanNetR": -0.2104440656230816,
+            "meanGrossR": 0.06561615928844425,
+            "meanCostR": 0.2760602249115258,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2025-Q4",
+          "start": "2025-10-01",
+          "end": "2026-01-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 165762,
+            "meanNetR": -0.31329589905141103,
+            "meanGrossR": -0.031339529916181344,
+            "meanCostR": 0.28195636913522965,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q1",
+          "start": "2026-01-01",
+          "end": "2026-04-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 160310,
+            "meanNetR": -0.323310607549731,
+            "meanGrossR": -0.03538840397541476,
+            "meanCostR": 0.28792220357431625,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q2",
+          "start": "2026-04-01",
+          "end": "2026-07-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 159936,
+            "meanNetR": -0.3252521347317566,
+            "meanGrossR": -0.035934940171766676,
+            "meanCostR": 0.28931719455998994,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        },
+        {
+          "quarter": "2026-Q3",
+          "start": "2026-07-01",
+          "end": "2026-10-01",
+          "selected": {
+            "threshold": 2.0,
+            "trades": 143010,
+            "meanNetR": -0.3837752852757892,
+            "meanGrossR": -0.07179374247795109,
+            "meanCostR": 0.31198154279783813,
+            "status": "NO_VALID_THRESHOLD"
+          }
+        }
+      ]
+    }
+  },
+  "verdicts": {
+    "QUOTE_PRESSURE_H60": "NO_VALID_THRESHOLD",
+    "QUOTE_PRESSURE_H120": "NO_VALID_THRESHOLD",
+    "QUOTE_PRESSURE_H240": "NO_VALID_THRESHOLD",
+    "ACCELERATION_H60": "NO_VALID_THRESHOLD",
+    "ACCELERATION_H120": "NO_VALID_THRESHOLD",
+    "ACCELERATION_H240": "NO_VALID_THRESHOLD",
+    "SPREAD_REGIME_H60": "NO_VALID_THRESHOLD",
+    "SPREAD_REGIME_H120": "NO_VALID_THRESHOLD",
+    "SPREAD_REGIME_H240": "NO_VALID_THRESHOLD",
+    "VOL_COMPRESSION_H60": "NO_VALID_THRESHOLD",
+    "VOL_COMPRESSION_H120": "NO_VALID_THRESHOLD",
+    "VOL_COMPRESSION_H240": "NO_VALID_THRESHOLD",
+    "MTF_AGREEMENT_H60": "NO_VALID_THRESHOLD",
+    "MTF_AGREEMENT_H120": "NO_VALID_THRESHOLD",
+    "MTF_AGREEMENT_H240": "NO_VALID_THRESHOLD",
+    "EXHAUSTION_H60": "NO_VALID_THRESHOLD",
+    "EXHAUSTION_H120": "NO_VALID_THRESHOLD",
+    "EXHAUSTION_H240": "NO_VALID_THRESHOLD",
+    "SESSION_H60": "NO_VALID_THRESHOLD",
+    "SESSION_H120": "NO_VALID_THRESHOLD",
+    "SESSION_H240": "NO_VALID_THRESHOLD",
+    "FALSE_BREAKOUT_H60": "NO_VALID_THRESHOLD",
+    "FALSE_BREAKOUT_H120": "NO_VALID_THRESHOLD",
+    "FALSE_BREAKOUT_H240": "TEST_FAIL",
+    "COST_AWARE_H60": "NO_VALID_THRESHOLD",
+    "COST_AWARE_H120": "NO_VALID_THRESHOLD",
+    "COST_AWARE_H240": "NO_VALID_THRESHOLD"
+  },
+  "holm": {
+    "test": {
+      "FALSE_BREAKOUT_H240": 0.6406
+    },
+    "holdout": {
+      "FALSE_BREAKOUT_H240": 0.6864
+    }
+  },
+  "meta": {
+    "artifact": "v2-entry-signal-campaign-v1",
+    "generatedAt": "2026-12-01T00:39:22.385175+00:00",
+    "preregistration": "docs/research/AI_ENGINE_V2_ENTRY_SIGNAL_FAMILIES_PREREGISTRATION_20261201.md",
+    "dataDir": "/home/z/my-project/data/m1",
+    "corpusCensusSha256": "ea1d645c4916f6ae638f27a130dc5bf242efebcbb140c8654416b0eb54a36ce9",
+    "seed": 20261201,
+    "horizons": [
+      60,
+      120,
+      240
+    ],
+    "families": [
+      "QUOTE_PRESSURE",
+      "ACCELERATION",
+      "SPREAD_REGIME",
+      "VOL_COMPRESSION",
+      "MTF_AGREEMENT",
+      "EXHAUSTION",
+      "SESSION",
+      "FALSE_BREAKOUT",
+      "COST_AWARE"
+    ],
+    "bounds": {
+      "dev": [
+        1635724800,
+        1735689600
+      ],
+      "val": [
+        1735689600,
+        1751328000
+      ],
+      "test": [
+        1751328000,
+        1767225600
+      ],
+      "holdout": [
+        1767225600,
+        1796083200
+      ]
+    },
+    "quarters": [
+      [
+        "2025-Q3",
+        "2025-07-01",
+        "2025-10-01"
+      ],
+      [
+        "2025-Q4",
+        "2025-10-01",
+        "2026-01-01"
+      ],
+      [
+        "2026-Q1",
+        "2026-01-01",
+        "2026-04-01"
+      ],
+      [
+        "2026-Q2",
+        "2026-04-01",
+        "2026-07-01"
+      ],
+      [
+        "2026-Q3",
+        "2026-07-01",
+        "2026-10-01"
+      ]
+    ],
+    "quoteDerivedProxiesOnly": true,
+    "orderFlowEvidence": false,
+    "actualBrokerExecution": false,
+    "researchOnly": true,
+    "authority": "NONE"
+  }
+}

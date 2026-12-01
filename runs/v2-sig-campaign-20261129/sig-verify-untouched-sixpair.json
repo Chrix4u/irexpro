@@ -1,0 +1,564 @@
+{
+ "scenario": "SIG_VERIFY_UNTOUCHED",
+ "horizon": 240,
+ "seed": 20261129,
+ "dataset": "/home/z/my-project/repo/runs/v2-sig-campaign-20261129/dataset-beyond-20261130",
+ "pairs": [
+  "EURUSD",
+  "GBPUSD",
+  "USDJPY",
+  "AUDUSD",
+  "USDCAD",
+  "USDCHF"
+ ],
+ "windows": {
+  "test": "2026-01..03 (Stage-C comparability)",
+  "beyond": "2026-04..10 (untouched by any SIG fit)"
+ },
+ "targets": {
+  "H6": {
+   "test": {
+    "n": 8997,
+    "model_spearman": 0.3597913918788059,
+    "atrNow_spearman": 0.1627371104736918,
+    "modelMinus_atrNow": {
+     "diff": 0.19705428140511408,
+     "low": 0.1567712952602526,
+     "high": 0.23822831215865034,
+     "p": 0.001,
+     "blockLength": 40,
+     "nBoot": 1999,
+     "n": 8997
+    },
+    "rv24_spearman": 0.2514143616982668,
+    "modelMinus_rv24": {
+     "diff": 0.10837703018053907,
+     "low": 0.07617884761988047,
+     "high": 0.14327465698671077,
+     "p": 0.001,
+     "blockLength": 40,
+     "nBoot": 1999,
+     "n": 8997
+    },
+    "persistence_spearman": 0.14528313662841505,
+    "modelMinus_persistence": {
+     "diff": 0.21450825525039083,
+     "low": 0.1873060581751542,
+     "high": 0.24465343163323636,
+     "p": 0.001,
+     "blockLength": 40,
+     "nBoot": 1999,
+     "n": 8997
+    },
+    "model_mbb": {
+     "low": 0.3313557352343474,
+     "high": 0.3884332702412222,
+     "p": 0.001,
+     "blockLength": 40,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "EURUSD": {
+      "model": 0.33641176808784967,
+      "atrNow": 0.26873952656718575
+     },
+     "GBPUSD": {
+      "model": 0.3642314751513841,
+      "atrNow": 0.17782567721873468
+     },
+     "USDJPY": {
+      "model": 0.24580776383660746,
+      "atrNow": 0.18659561197267718
+     },
+     "AUDUSD": {
+      "model": 0.31140084045176203,
+      "atrNow": 0.2939391297560305
+     },
+     "USDCAD": {
+      "model": 0.29393075280686065,
+      "atrNow": 0.20574425362814855
+     },
+     "USDCHF": {
+      "model": 0.36167701787783607,
+      "atrNow": 0.20122530354217308
+     }
+    }
+   },
+   "beyond": {
+    "n": 21230,
+    "model_spearman": 0.35182461426662487,
+    "atrNow_spearman": 0.03991022834830043,
+    "modelMinus_atrNow": {
+     "diff": 0.31191438591832443,
+     "low": 0.2783964297488703,
+     "high": 0.3464342166049336,
+     "p": 0.001,
+     "blockLength": 52,
+     "nBoot": 1999,
+     "n": 21230
+    },
+    "rv24_spearman": 0.1840847160857164,
+    "modelMinus_rv24": {
+     "diff": 0.16773989818090848,
+     "low": 0.14653580696619917,
+     "high": 0.19352010202247294,
+     "p": 0.001,
+     "blockLength": 52,
+     "nBoot": 1999,
+     "n": 21230
+    },
+    "persistence_spearman": 0.12230637971292234,
+    "modelMinus_persistence": {
+     "diff": 0.22951823455370252,
+     "low": 0.20949186836667202,
+     "high": 0.2519472811407927,
+     "p": 0.001,
+     "blockLength": 52,
+     "nBoot": 1999,
+     "n": 21230
+    },
+    "model_mbb": {
+     "low": 0.33357031168176876,
+     "high": 0.36987479175571103,
+     "p": 0.001,
+     "blockLength": 52,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "EURUSD": {
+      "model": 0.34074639926434663,
+      "atrNow": 0.1452327683464988
+     },
+     "GBPUSD": {
+      "model": 0.3838926215036384,
+      "atrNow": 0.1283700470823757
+     },
+     "USDJPY": {
+      "model": 0.34387923420368927,
+      "atrNow": 0.34527260055428566
+     },
+     "AUDUSD": {
+      "model": 0.2590038893462159,
+      "atrNow": 0.14828226653041995
+     },
+     "USDCAD": {
+      "model": 0.337750820998157,
+      "atrNow": 0.06746181301376722
+     },
+     "USDCHF": {
+      "model": 0.2983533465100361,
+      "atrNow": 0.07212906215487712
+     }
+    }
+   }
+  },
+  "H8_mfe": {
+   "test": {
+    "n": 8997,
+    "model_spearman": 0.2762948902709706,
+    "atrNow_spearman": -0.033793641476170706,
+    "modelMinus_atrNow": {
+     "diff": 0.3100885317471413,
+     "low": 0.2556361509510552,
+     "high": 0.3634948580329672,
+     "p": 0.001,
+     "blockLength": 41,
+     "nBoot": 1999,
+     "n": 8997
+    },
+    "rv24_spearman": -0.043976843225032335,
+    "modelMinus_rv24": {
+     "diff": 0.3202717334960029,
+     "low": 0.26772170705540366,
+     "high": 0.37467817036336803,
+     "p": 0.001,
+     "blockLength": 41,
+     "nBoot": 1999,
+     "n": 8997
+    },
+    "persistence_spearman": 0.026232903889044253,
+    "modelMinus_persistence": {
+     "diff": 0.25006198638192634,
+     "low": 0.20349980224192682,
+     "high": 0.2927509878436665,
+     "p": 0.001,
+     "blockLength": 41,
+     "nBoot": 1999,
+     "n": 8997
+    },
+    "model_mbb": {
+     "low": 0.24513260995844502,
+     "high": 0.3070568409009002,
+     "p": 0.001,
+     "blockLength": 41,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "EURUSD": {
+      "model": 0.26819680992994865,
+      "atrNow": -0.037707865009777713
+     },
+     "GBPUSD": {
+      "model": 0.28984515539647043,
+      "atrNow": 0.010021862623905128
+     },
+     "USDJPY": {
+      "model": 0.22670131098295412,
+      "atrNow": -0.1251558737360817
+     },
+     "AUDUSD": {
+      "model": 0.2128374556894961,
+      "atrNow": -0.05903200600218589
+     },
+     "USDCAD": {
+      "model": 0.34075209221249286,
+      "atrNow": -0.09678492120945993
+     },
+     "USDCHF": {
+      "model": 0.3075274950349311,
+      "atrNow": -0.0867910212890098
+     }
+    }
+   },
+   "beyond": {
+    "n": 21230,
+    "model_spearman": 0.295267629112952,
+    "atrNow_spearman": -0.06484669586532146,
+    "modelMinus_atrNow": {
+     "diff": 0.36011432497827345,
+     "low": 0.32963543308978477,
+     "high": 0.39264259315217553,
+     "p": 0.001,
+     "blockLength": 54,
+     "nBoot": 1999,
+     "n": 21230
+    },
+    "rv24_spearman": -0.039137471755154085,
+    "modelMinus_rv24": {
+     "diff": 0.3344051008681061,
+     "low": 0.3053483946293158,
+     "high": 0.36696563839359647,
+     "p": 0.001,
+     "blockLength": 54,
+     "nBoot": 1999,
+     "n": 21230
+    },
+    "persistence_spearman": 0.033975836369867084,
+    "modelMinus_persistence": {
+     "diff": 0.26129179274308495,
+     "low": 0.23628259400719795,
+     "high": 0.2875222798901788,
+     "p": 0.001,
+     "blockLength": 54,
+     "nBoot": 1999,
+     "n": 21230
+    },
+    "model_mbb": {
+     "low": 0.27822288482056634,
+     "high": 0.3150274529375324,
+     "p": 0.001,
+     "blockLength": 54,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "EURUSD": {
+      "model": 0.2751405863527038,
+      "atrNow": -0.04509990942447053
+     },
+     "GBPUSD": {
+      "model": 0.3125208076871256,
+      "atrNow": -0.023607382096172993
+     },
+     "USDJPY": {
+      "model": 0.24199300466495605,
+      "atrNow": -0.06854060393950835
+     },
+     "AUDUSD": {
+      "model": 0.30117609060633127,
+      "atrNow": -0.07535073967413142
+     },
+     "USDCAD": {
+      "model": 0.2968458470839648,
+      "atrNow": -0.14244978854541576
+     },
+     "USDCHF": {
+      "model": 0.34493008176262696,
+      "atrNow": -0.13124834147369419
+     }
+    }
+   }
+  },
+  "H8_mae": {
+   "test": {
+    "n": 8997,
+    "model_spearman": 0.23963428239612417,
+    "atrNow_spearman": -0.019055128872159675,
+    "modelMinus_atrNow": {
+     "diff": 0.2586894112682838,
+     "low": 0.21091409899194502,
+     "high": 0.3126905464288935,
+     "p": 0.001,
+     "blockLength": 41,
+     "nBoot": 1999,
+     "n": 8997
+    },
+    "rv24_spearman": -0.011741748661738065,
+    "modelMinus_rv24": {
+     "diff": 0.2513760310578622,
+     "low": 0.1989089904822107,
+     "high": 0.30516323343635443,
+     "p": 0.001,
+     "blockLength": 41,
+     "nBoot": 1999,
+     "n": 8997
+    },
+    "persistence_spearman": 0.01294895689720766,
+    "modelMinus_persistence": {
+     "diff": 0.2266853254989165,
+     "low": 0.18248842392500667,
+     "high": 0.2800465033461985,
+     "p": 0.001,
+     "blockLength": 41,
+     "nBoot": 1999,
+     "n": 8997
+    },
+    "model_mbb": {
+     "low": 0.20649034794212254,
+     "high": 0.2747913589014085,
+     "p": 0.001,
+     "blockLength": 41,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "EURUSD": {
+      "model": 0.3104903684330184,
+      "atrNow": -0.04813380595862435
+     },
+     "GBPUSD": {
+      "model": 0.3720389244617442,
+      "atrNow": -0.10285299815422316
+     },
+     "USDJPY": {
+      "model": 0.22652413457994844,
+      "atrNow": -0.02715160477902954
+     },
+     "AUDUSD": {
+      "model": 0.28940405645426387,
+      "atrNow": -0.031513334251453244
+     },
+     "USDCAD": {
+      "model": 0.2519204267268957,
+      "atrNow": 0.008425894219160244
+     },
+     "USDCHF": {
+      "model": 0.2712279472878982,
+      "atrNow": -0.02468103246684961
+     }
+    }
+   },
+   "beyond": {
+    "n": 21230,
+    "model_spearman": 0.23337591825702542,
+    "atrNow_spearman": -0.05762351672972889,
+    "modelMinus_atrNow": {
+     "diff": 0.2909994349867543,
+     "low": 0.2602181668619869,
+     "high": 0.32299172804534965,
+     "p": 0.001,
+     "blockLength": 54,
+     "nBoot": 1999,
+     "n": 21230
+    },
+    "rv24_spearman": -0.04736451009073124,
+    "modelMinus_rv24": {
+     "diff": 0.28074042834775664,
+     "low": 0.2476962821671009,
+     "high": 0.3152302175725332,
+     "p": 0.001,
+     "blockLength": 54,
+     "nBoot": 1999,
+     "n": 21230
+    },
+    "persistence_spearman": 0.0407063718621963,
+    "modelMinus_persistence": {
+     "diff": 0.1926695463948291,
+     "low": 0.1648077759281552,
+     "high": 0.22159193939387645,
+     "p": 0.001,
+     "blockLength": 54,
+     "nBoot": 1999,
+     "n": 21230
+    },
+    "model_mbb": {
+     "low": 0.21077763419041531,
+     "high": 0.2576113750972561,
+     "p": 0.001,
+     "blockLength": 54,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "EURUSD": {
+      "model": 0.2980204613529107,
+      "atrNow": -0.10713157503872667
+     },
+     "GBPUSD": {
+      "model": 0.333056389125816,
+      "atrNow": -0.13495434537916698
+     },
+     "USDJPY": {
+      "model": 0.1121942297050553,
+      "atrNow": -0.0681033798378764
+     },
+     "AUDUSD": {
+      "model": 0.18326804185268294,
+      "atrNow": -0.10540384477963961
+     },
+     "USDCAD": {
+      "model": 0.2922543921566505,
+      "atrNow": -0.030444831056947348
+     },
+     "USDCHF": {
+      "model": 0.2909831077353802,
+      "atrNow": -0.04713727743985252
+     }
+    }
+   }
+  },
+  "H9": {
+   "test": {
+    "n": 6392,
+    "model_spearman": 0.4574979537285461,
+    "atrNow_spearman": 0.026205854338692384,
+    "modelMinus_atrNow": {
+     "diff": 0.43129209938985374,
+     "low": 0.4020869068241168,
+     "high": 0.4600324178339243,
+     "p": 0.001,
+     "blockLength": 31,
+     "nBoot": 1999,
+     "n": 6392
+    },
+    "rv24_spearman": 0.028786463408859618,
+    "modelMinus_rv24": {
+     "diff": 0.42871149031968653,
+     "low": 0.3965214346510485,
+     "high": 0.45831558041686454,
+     "p": 0.001,
+     "blockLength": 31,
+     "nBoot": 1999,
+     "n": 6392
+    },
+    "persistence_spearman": -0.08811074169927649,
+    "modelMinus_persistence": {
+     "diff": 0.5456086954278226,
+     "low": 0.5073047730752981,
+     "high": 0.5832228622192135,
+     "p": 0.001,
+     "blockLength": 31,
+     "nBoot": 1999,
+     "n": 6392
+    },
+    "model_mbb": {
+     "low": 0.43631440140406524,
+     "high": 0.4787732454850698,
+     "p": 0.001,
+     "blockLength": 31,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "EURUSD": {
+      "model": 0.44967450312415536,
+      "atrNow": 0.046071138513163315
+     },
+     "GBPUSD": {
+      "model": 0.5267182711909861,
+      "atrNow": 0.045611290143674474
+     },
+     "USDJPY": {
+      "model": 0.3850962915833844,
+      "atrNow": 0.07151257036907199
+     },
+     "AUDUSD": {
+      "model": 0.38960053146161433,
+      "atrNow": 0.021114091860027124
+     },
+     "USDCAD": {
+      "model": 0.49061686957441886,
+      "atrNow": 0.05733623452010673
+     },
+     "USDCHF": {
+      "model": 0.4938469882600846,
+      "atrNow": 0.07642525918132542
+     }
+    }
+   },
+   "beyond": {
+    "n": 14588,
+    "model_spearman": 0.4236710008127105,
+    "atrNow_spearman": 0.05203498703198615,
+    "modelMinus_atrNow": {
+     "diff": 0.3716360137807243,
+     "low": 0.35022472005197014,
+     "high": 0.3945652105832119,
+     "p": 0.001,
+     "blockLength": 41,
+     "nBoot": 1999,
+     "n": 14588
+    },
+    "rv24_spearman": -0.0038627592118219826,
+    "modelMinus_rv24": {
+     "diff": 0.42753376002453247,
+     "low": 0.4051431431027756,
+     "high": 0.4515075995080766,
+     "p": 0.001,
+     "blockLength": 41,
+     "nBoot": 1999,
+     "n": 14588
+    },
+    "persistence_spearman": -0.11552335367253577,
+    "modelMinus_persistence": {
+     "diff": 0.5391943544852462,
+     "low": 0.5152498042332286,
+     "high": 0.5650654500597827,
+     "p": 0.001,
+     "blockLength": 41,
+     "nBoot": 1999,
+     "n": 14588
+    },
+    "model_mbb": {
+     "low": 0.40788768103839884,
+     "high": 0.4389382420397439,
+     "p": 0.001,
+     "blockLength": 41,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "EURUSD": {
+      "model": 0.4539361504128422,
+      "atrNow": 0.07064143666850926
+     },
+     "GBPUSD": {
+      "model": 0.4434817174802675,
+      "atrNow": 0.0441065537161946
+     },
+     "USDJPY": {
+      "model": 0.377095104635872,
+      "atrNow": 0.02930219781900828
+     },
+     "AUDUSD": {
+      "model": 0.38027807624655013,
+      "atrNow": 0.08653521716812408
+     },
+     "USDCAD": {
+      "model": 0.4551621919600888,
+      "atrNow": 0.08282208201630167
+     },
+     "USDCHF": {
+      "model": 0.4190678221591357,
+      "atrNow": 0.05595753570256329
+     }
+    }
+   }
+  }
+ }
+}

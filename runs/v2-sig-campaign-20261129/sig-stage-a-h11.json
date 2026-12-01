@@ -1,0 +1,22 @@
+{
+ "scenario": "SIG_STAGE_A_H11",
+ "horizon": 240,
+ "seed": 20261129,
+ "microCols": [
+  "m5_mom",
+  "m5_mom6",
+  "m5_vol6",
+  "m5_donPos",
+  "m5_runLen",
+  "m15_mom",
+  "m15_vol6",
+  "m15_donPos",
+  "m1SpreadZ"
+ ],
+ "B1_auc": 0.5092340657161301,
+ "B1plusMicro_auc": 0.5101720212170351,
+ "H11_upliftVsB1": 0.00093795550090503,
+ "B2_auc": 0.5147823677431563,
+ "B2plusMicro_auc": 0.5148701082887828,
+ "H11_upliftVsB2": 8.774054562643574e-05
+}

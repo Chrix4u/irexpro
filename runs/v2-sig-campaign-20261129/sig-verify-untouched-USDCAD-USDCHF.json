@@ -1,0 +1,432 @@
+{
+ "scenario": "SIG_VERIFY_UNTOUCHED",
+ "horizon": 240,
+ "seed": 20261129,
+ "dataset": "/home/z/my-project/repo/runs/v2-sig-campaign-20261129/dataset",
+ "pairs": [
+  "USDCAD",
+  "USDCHF"
+ ],
+ "windows": {
+  "test": "2026-01..03 (Stage-C comparability)",
+  "beyond": "2026-04..10 (untouched by any SIG fit)"
+ },
+ "targets": {
+  "H6": {
+   "test": {
+    "n": 3000,
+    "model_spearman": 0.37991989862417314,
+    "atrNow_spearman": 0.1338624486637292,
+    "modelMinus_atrNow": {
+     "diff": 0.24605744996044393,
+     "low": 0.18216892021876893,
+     "high": 0.3113506559722951,
+     "p": 0.001,
+     "blockLength": 29,
+     "nBoot": 1999,
+     "n": 3000
+    },
+    "rv24_spearman": 0.2450188925361749,
+    "modelMinus_rv24": {
+     "diff": 0.13490100608799824,
+     "low": 0.08217929004214333,
+     "high": 0.20447860427540046,
+     "p": 0.001,
+     "blockLength": 29,
+     "nBoot": 1999,
+     "n": 3000
+    },
+    "persistence_spearman": 0.16343744271284016,
+    "modelMinus_persistence": {
+     "diff": 0.21648245591133297,
+     "low": 0.16669232947692553,
+     "high": 0.2724453422717047,
+     "p": 0.001,
+     "blockLength": 29,
+     "nBoot": 1999,
+     "n": 3000
+    },
+    "model_mbb": {
+     "low": 0.3398115373706069,
+     "high": 0.4181398745212496,
+     "p": 0.001,
+     "blockLength": 29,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "USDCAD": {
+      "model": 0.32417236397066956,
+      "atrNow": 0.20574425362814855
+     },
+     "USDCHF": {
+      "model": 0.3648700322756867,
+      "atrNow": 0.20122530354217308
+     }
+    }
+   },
+   "beyond": {
+    "n": 7262,
+    "model_spearman": 0.3376877108097411,
+    "atrNow_spearman": 0.02968917534186625,
+    "modelMinus_atrNow": {
+     "diff": 0.3079985354678748,
+     "low": 0.2616004111299967,
+     "high": 0.36417081922150113,
+     "p": 0.001,
+     "blockLength": 39,
+     "nBoot": 1999,
+     "n": 7262
+    },
+    "rv24_spearman": 0.16782562912288632,
+    "modelMinus_rv24": {
+     "diff": 0.16986208168685477,
+     "low": 0.12977920492134232,
+     "high": 0.2171590068123379,
+     "p": 0.001,
+     "blockLength": 39,
+     "nBoot": 1999,
+     "n": 7262
+    },
+    "persistence_spearman": 0.0948975792183545,
+    "modelMinus_persistence": {
+     "diff": 0.24279013159138657,
+     "low": 0.20797260927221375,
+     "high": 0.2819245295434244,
+     "p": 0.001,
+     "blockLength": 39,
+     "nBoot": 1999,
+     "n": 7262
+    },
+    "model_mbb": {
+     "low": 0.3059816850763646,
+     "high": 0.3710558295894325,
+     "p": 0.001,
+     "blockLength": 39,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "USDCAD": {
+      "model": 0.32928985295474383,
+      "atrNow": 0.06746181301376722
+     },
+     "USDCHF": {
+      "model": 0.29152621312241217,
+      "atrNow": 0.07212906215487712
+     }
+    }
+   }
+  },
+  "H8_mfe": {
+   "test": {
+    "n": 3000,
+    "model_spearman": 0.22292286093686267,
+    "atrNow_spearman": -0.08433577818988316,
+    "modelMinus_atrNow": {
+     "diff": 0.30725863912674584,
+     "low": 0.1998529621836625,
+     "high": 0.411713444123716,
+     "p": 0.001,
+     "blockLength": 29,
+     "nBoot": 1999,
+     "n": 3000
+    },
+    "rv24_spearman": -0.06129764627866069,
+    "modelMinus_rv24": {
+     "diff": 0.2842205072155234,
+     "low": 0.19816224099580457,
+     "high": 0.37151479687942185,
+     "p": 0.001,
+     "blockLength": 29,
+     "nBoot": 1999,
+     "n": 3000
+    },
+    "persistence_spearman": -0.013594981226227694,
+    "modelMinus_persistence": {
+     "diff": 0.23651784216309035,
+     "low": 0.15927077454119717,
+     "high": 0.31235765570640617,
+     "p": 0.001,
+     "blockLength": 29,
+     "nBoot": 1999,
+     "n": 3000
+    },
+    "model_mbb": {
+     "low": 0.16246717542698388,
+     "high": 0.2861134232419659,
+     "p": 0.001,
+     "blockLength": 29,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "USDCAD": {
+      "model": 0.3128017498582108,
+      "atrNow": -0.09678492120945993
+     },
+     "USDCHF": {
+      "model": 0.2030154581156445,
+      "atrNow": -0.0867910212890098
+     }
+    }
+   },
+   "beyond": {
+    "n": 7262,
+    "model_spearman": 0.23129416487912188,
+    "atrNow_spearman": -0.13027453415324167,
+    "modelMinus_atrNow": {
+     "diff": 0.36156869903236355,
+     "low": 0.30252752128200683,
+     "high": 0.41874055681326866,
+     "p": 0.001,
+     "blockLength": 39,
+     "nBoot": 1999,
+     "n": 7262
+    },
+    "rv24_spearman": -0.05053135333204043,
+    "modelMinus_rv24": {
+     "diff": 0.2818255182111623,
+     "low": 0.23712149989328213,
+     "high": 0.3269540207567505,
+     "p": 0.001,
+     "blockLength": 39,
+     "nBoot": 1999,
+     "n": 7262
+    },
+    "persistence_spearman": 0.01287595324502104,
+    "modelMinus_persistence": {
+     "diff": 0.21841821163410086,
+     "low": 0.17800684066506423,
+     "high": 0.25945332262321397,
+     "p": 0.001,
+     "blockLength": 39,
+     "nBoot": 1999,
+     "n": 7262
+    },
+    "model_mbb": {
+     "low": 0.19315479142714023,
+     "high": 0.26816640892160976,
+     "p": 0.001,
+     "blockLength": 39,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "USDCAD": {
+      "model": 0.2561768166269559,
+      "atrNow": -0.14244978854541576
+     },
+     "USDCHF": {
+      "model": 0.25080850819096395,
+      "atrNow": -0.13124834147369419
+     }
+    }
+   }
+  },
+  "H8_mae": {
+   "test": {
+    "n": 3000,
+    "model_spearman": 0.2595917027426584,
+    "atrNow_spearman": -0.011958221708697012,
+    "modelMinus_atrNow": {
+     "diff": 0.27154992445135545,
+     "low": 0.1871612201734689,
+     "high": 0.36157976410886267,
+     "p": 0.001,
+     "blockLength": 29,
+     "nBoot": 1999,
+     "n": 3000
+    },
+    "rv24_spearman": -9.045334504201635e-06,
+    "modelMinus_rv24": {
+     "diff": 0.2596007480771626,
+     "low": 0.18539445513271724,
+     "high": 0.34284414247157136,
+     "p": 0.001,
+     "blockLength": 29,
+     "nBoot": 1999,
+     "n": 3000
+    },
+    "persistence_spearman": 0.06549269351937051,
+    "modelMinus_persistence": {
+     "diff": 0.1940990092232879,
+     "low": 0.13002884113653793,
+     "high": 0.26495824437313825,
+     "p": 0.001,
+     "blockLength": 29,
+     "nBoot": 1999,
+     "n": 3000
+    },
+    "model_mbb": {
+     "low": 0.21176854479787874,
+     "high": 0.3097518830508453,
+     "p": 0.001,
+     "blockLength": 29,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "USDCAD": {
+      "model": 0.24922917406280024,
+      "atrNow": 0.008425894219160244
+     },
+     "USDCHF": {
+      "model": 0.26869766348766433,
+      "atrNow": -0.02468103246684961
+     }
+    }
+   },
+   "beyond": {
+    "n": 7262,
+    "model_spearman": 0.27232184790170794,
+    "atrNow_spearman": -0.03988882483715852,
+    "modelMinus_atrNow": {
+     "diff": 0.31221067273886643,
+     "low": 0.2609905346933609,
+     "high": 0.364956806916858,
+     "p": 0.001,
+     "blockLength": 38,
+     "nBoot": 1999,
+     "n": 7262
+    },
+    "rv24_spearman": -0.013077258880078886,
+    "modelMinus_rv24": {
+     "diff": 0.2853991067817868,
+     "low": 0.23347795628710943,
+     "high": 0.33697990028236285,
+     "p": 0.001,
+     "blockLength": 38,
+     "nBoot": 1999,
+     "n": 7262
+    },
+    "persistence_spearman": 0.07146098593845188,
+    "modelMinus_persistence": {
+     "diff": 0.20086086196325606,
+     "low": 0.15771385591324594,
+     "high": 0.24268595862591638,
+     "p": 0.001,
+     "blockLength": 38,
+     "nBoot": 1999,
+     "n": 7262
+    },
+    "model_mbb": {
+     "low": 0.23957375457348876,
+     "high": 0.3059498529485425,
+     "p": 0.001,
+     "blockLength": 38,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "USDCAD": {
+      "model": 0.28820075329877004,
+      "atrNow": -0.030444831056947348
+     },
+     "USDCHF": {
+      "model": 0.2599460683660311,
+      "atrNow": -0.04713727743985252
+     }
+    }
+   }
+  },
+  "H9": {
+   "test": {
+    "n": 2117,
+    "model_spearman": 0.49614621231833544,
+    "atrNow_spearman": 0.06291010845648405,
+    "modelMinus_atrNow": {
+     "diff": 0.4332361038618514,
+     "low": 0.38503592540200926,
+     "high": 0.47832827249135035,
+     "p": 0.001,
+     "blockLength": 22,
+     "nBoot": 1999,
+     "n": 2117
+    },
+    "rv24_spearman": 0.03440276195696527,
+    "modelMinus_rv24": {
+     "diff": 0.46174345036137016,
+     "low": 0.40112918498443456,
+     "high": 0.5151453589269325,
+     "p": 0.001,
+     "blockLength": 22,
+     "nBoot": 1999,
+     "n": 2117
+    },
+    "persistence_spearman": -0.11131025400330005,
+    "modelMinus_persistence": {
+     "diff": 0.6074564663216355,
+     "low": 0.5470809044107662,
+     "high": 0.6714239613376256,
+     "p": 0.001,
+     "blockLength": 22,
+     "nBoot": 1999,
+     "n": 2117
+    },
+    "model_mbb": {
+     "low": 0.4626482015289162,
+     "high": 0.5271555221211928,
+     "p": 0.001,
+     "blockLength": 22,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "USDCAD": {
+      "model": 0.49956556445474626,
+      "atrNow": 0.05733623452010673
+     },
+     "USDCHF": {
+      "model": 0.49152126267560753,
+      "atrNow": 0.07642525918132542
+     }
+    }
+   },
+   "beyond": {
+    "n": 5043,
+    "model_spearman": 0.4530542264723213,
+    "atrNow_spearman": 0.06763330971244463,
+    "modelMinus_atrNow": {
+     "diff": 0.38542091675987666,
+     "low": 0.35388545460393894,
+     "high": 0.41859269104018604,
+     "p": 0.001,
+     "blockLength": 31,
+     "nBoot": 1999,
+     "n": 5043
+    },
+    "rv24_spearman": -0.015699028918203656,
+    "modelMinus_rv24": {
+     "diff": 0.4687532553905249,
+     "low": 0.432703471307405,
+     "high": 0.5064260309216176,
+     "p": 0.001,
+     "blockLength": 31,
+     "nBoot": 1999,
+     "n": 5043
+    },
+    "persistence_spearman": -0.12309350201418459,
+    "modelMinus_persistence": {
+     "diff": 0.5761477284865059,
+     "low": 0.5362176880320414,
+     "high": 0.620233392048448,
+     "p": 0.001,
+     "blockLength": 31,
+     "nBoot": 1999,
+     "n": 5043
+    },
+    "model_mbb": {
+     "low": 0.4288140962451912,
+     "high": 0.4785854857468461,
+     "p": 0.001,
+     "blockLength": 31,
+     "note": "1,999 replicates, exact ranks (core.bootstrap_index_stat)"
+    },
+    "perPair": {
+     "USDCAD": {
+      "model": 0.4734337831568787,
+      "atrNow": 0.08282208201630167
+     },
+     "USDCHF": {
+      "model": 0.43282722403087914,
+      "atrNow": 0.05595753570256329
+     }
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,151 @@
+{
+ "artifact": "tm2-clock-verification-202603",
+ "purpose": "independent verification of the clock transformation on the provider-revised 202603 months (Amendment #4 \u00a77)",
+ "rule": "daily NY rollover pause at 22 UTC before the 2026-03-08 US DST change and 21 UTC after it (mode over trading days); minute-aligned unique bars; decision rows are exact :00 closes",
+ "dstChangeUtc": "2026-03-08T07:00:00+00:00",
+ "allConsistent": true,
+ "perPair": {
+  "EURUSD": {
+   "file": "EURUSD_202603_M1.csv",
+   "bars": 31980,
+   "firstBar": "2026-03-01T22:00:00+00:00",
+   "lastBar": "2026-04-01T04:59:00+00:00",
+   "minuteAligned": true,
+   "unique": true,
+   "hourlyDecisionRows": 534,
+   "decisionGridOnHourCloses": true,
+   "rolloverDaysFound": 16,
+   "rolloverHourBeforeDstChange": {
+    "21": 1,
+    "22": 2,
+    "3": 1
+   },
+   "rolloverHourAfterDstChange": {
+    "21": 6,
+    "3": 1,
+    "19": 1,
+    "2": 1,
+    "20": 1,
+    "4": 1,
+    "22": 1
+   },
+   "rolloverModeBefore": 22,
+   "rolloverModeAfter": 21,
+   "clockConsistent": true
+  },
+  "GBPUSD": {
+   "file": "GBPUSD_202603_M1.csv",
+   "bars": 31946,
+   "firstBar": "2026-03-01T22:00:00+00:00",
+   "lastBar": "2026-04-01T04:59:00+00:00",
+   "minuteAligned": true,
+   "unique": true,
+   "hourlyDecisionRows": 534,
+   "decisionGridOnHourCloses": true,
+   "rolloverDaysFound": 18,
+   "rolloverHourBeforeDstChange": {
+    "22": 4
+   },
+   "rolloverHourAfterDstChange": {
+    "21": 10,
+    "20": 1,
+    "4": 1,
+    "22": 2
+   },
+   "rolloverModeBefore": 22,
+   "rolloverModeAfter": 21,
+   "clockConsistent": true
+  },
+  "USDJPY": {
+   "file": "USDJPY_202603_M1.csv",
+   "bars": 31932,
+   "firstBar": "2026-03-01T22:00:00+00:00",
+   "lastBar": "2026-04-01T04:59:00+00:00",
+   "minuteAligned": true,
+   "unique": true,
+   "hourlyDecisionRows": 533,
+   "decisionGridOnHourCloses": true,
+   "rolloverDaysFound": 17,
+   "rolloverHourBeforeDstChange": {
+    "22": 3
+   },
+   "rolloverHourAfterDstChange": {
+    "21": 12,
+    "22": 2
+   },
+   "rolloverModeBefore": 22,
+   "rolloverModeAfter": 21,
+   "clockConsistent": true
+  },
+  "AUDUSD": {
+   "file": "AUDUSD_202603_M1.csv",
+   "bars": 31970,
+   "firstBar": "2026-03-01T22:00:00+00:00",
+   "lastBar": "2026-04-01T04:59:00+00:00",
+   "minuteAligned": true,
+   "unique": true,
+   "hourlyDecisionRows": 533,
+   "decisionGridOnHourCloses": true,
+   "rolloverDaysFound": 16,
+   "rolloverHourBeforeDstChange": {
+    "22": 4
+   },
+   "rolloverHourAfterDstChange": {
+    "21": 10,
+    "22": 2
+   },
+   "rolloverModeBefore": 22,
+   "rolloverModeAfter": 21,
+   "clockConsistent": true
+  },
+  "USDCAD": {
+   "file": "USDCAD_202603_M1.csv",
+   "bars": 31941,
+   "firstBar": "2026-03-01T22:04:00+00:00",
+   "lastBar": "2026-04-01T04:59:00+00:00",
+   "minuteAligned": true,
+   "unique": true,
+   "hourlyDecisionRows": 534,
+   "decisionGridOnHourCloses": true,
+   "rolloverDaysFound": 18,
+   "rolloverHourBeforeDstChange": {
+    "21": 1,
+    "22": 3
+   },
+   "rolloverHourAfterDstChange": {
+    "21": 10,
+    "22": 4
+   },
+   "rolloverModeBefore": 22,
+   "rolloverModeAfter": 21,
+   "clockConsistent": true
+  },
+  "USDCHF": {
+   "file": "USDCHF_202603_M1.csv",
+   "bars": 31942,
+   "firstBar": "2026-03-01T22:00:00+00:00",
+   "lastBar": "2026-04-01T04:59:00+00:00",
+   "minuteAligned": true,
+   "unique": true,
+   "hourlyDecisionRows": 534,
+   "decisionGridOnHourCloses": true,
+   "rolloverDaysFound": 20,
+   "rolloverHourBeforeDstChange": {
+    "22": 4
+   },
+   "rolloverHourAfterDstChange": {
+    "21": 8,
+    "20": 2,
+    "3": 1,
+    "5": 1,
+    "4": 1,
+    "22": 2,
+    "0": 1
+   },
+   "rolloverModeBefore": 22,
+   "rolloverModeAfter": 21,
+   "clockConsistent": true
+  }
+ },
+ "disclosure": "consistency of the CURRENT files' clock is verified directly; this does not and cannot prove identity with the original (pre-revision) 202603 bytes, which are not available. Original byte identity is NOT claimed."
+}

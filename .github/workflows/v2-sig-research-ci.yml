@@ -1,0 +1,127 @@
+name: Research - V2 SIG Signal Discovery
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'apps/api/scripts/research/v2_sig_*.py'
+      - 'apps/api/scripts/research/v2_ev_release_audit*.py'
+      - 'apps/api/scripts/research/v2_mi_stream*.py'
+      - 'apps/api/scripts/research/v2_tm_*.py'
+      - 'apps/api/scripts/research/v2_tm2_*.py'
+      - 'apps/api/scripts/research/v1_signal_history_export*.cjs'
+      - 'apps/api/scripts/research/v2_broker_deal_match*.cjs'
+      - 'apps/api/scripts/research/v2_dataset_archive*.py'
+      - 'apps/api/scripts/research/v2_entry_signal_*.py'
+      - 'apps/api/scripts/research/v2_full_cost_*.py'
+      - 'apps/api/scripts/research/v2_ev_schedule_audit*.py'
+      - '.github/workflows/v2-sig-research-ci.yml'
+
+jobs:
+  sig-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      # Real PostgreSQL for the exporter's decision-linkage SQL regression
+      # (ORDER BY ... DESC sorts NULLs FIRST — a string test cannot prove it)
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: pip install numpy pandas requests
+      - name: Install PostgreSQL client for the SQL regression (outside the repo tree)
+        run: |
+          mkdir -p /tmp/pgtest && cd /tmp/pgtest && npm init -y >/dev/null \
+            && npm install --no-audit --no-fund --silent pg@8
+          node -e "console.log('pg', require('/tmp/pgtest/node_modules/pg/package.json').version)"
+      - name: Syntax-check the SIG research stack
+        run: |
+          python3 -m py_compile apps/api/scripts/research/v2_sig_core.py
+          python3 -m py_compile apps/api/scripts/research/v2_sig_features.py
+          python3 -m py_compile apps/api/scripts/research/v2_sig_dataset.py
+          python3 -m py_compile apps/api/scripts/research/v2_sig_stage_a.py
+          python3 -m py_compile apps/api/scripts/research/v2_sig_stage_a2.py
+          python3 -m py_compile apps/api/scripts/research/v2_sig_stage_a3.py
+          python3 -m py_compile apps/api/scripts/research/v2_sig_stage_bc.py
+          python3 -m py_compile apps/api/scripts/research/v2_sig_cs_run.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm_engine.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm_run.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm2_run.py
+          python3 -m py_compile apps/api/scripts/research/v2_tmd1_run.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm3_engine.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm3_run.py
+          python3 -m py_compile apps/api/scripts/research/v2_sig_ev_run.py
+          python3 -m py_compile apps/api/scripts/research/v2_ev_release_audit.py
+          python3 -m py_compile apps/api/scripts/research/v2_mi_stream.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm2_november_fetch.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm2_november_coverage.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm2_corpus_build.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm2_clock_verify_202603.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm2_preflight.py
+          python3 -m py_compile apps/api/scripts/research/v2_tm2_smoke_synthetic.py
+          python3 -m py_compile apps/api/scripts/research/v2_dataset_archive.py
+          python3 -m py_compile apps/api/scripts/research/v2_entry_signal_families.py
+          python3 -m py_compile apps/api/scripts/research/v2_entry_signal_campaign.py
+          python3 -m py_compile apps/api/scripts/research/v2_full_cost_evaluation.py
+          python3 -m py_compile apps/api/scripts/research/v2_ev_schedule_audit.py
+          python3 -m py_compile apps/api/scripts/research/hx_dukascopy_altsource.py
+          node --check apps/api/scripts/research/v1_signal_history_export.cjs
+      - name: Unit tests (SIG core invariants)
+        run: python3 apps/api/scripts/research/v2_sig_tests.py
+      - name: Unit tests (TM engine simulator)
+        run: python3 apps/api/scripts/research/v2_tm_tests.py
+      - name: Unit tests (TM2 replay machinery)
+        run: python3 apps/api/scripts/research/v2_tm2_tests.py
+      - name: Unit tests (November acquisition + coverage pipeline)
+        run: python3 apps/api/scripts/research/v2_tm2_november_tests.py
+      - name: Unit tests (TM-D1 cost-dominance floor)
+        run: python3 apps/api/scripts/research/v2_tmd1_tests.py
+      - name: Unit tests (TM3 exit-intelligence engine + frozen-engine parity)
+        run: python3 apps/api/scripts/research/v2_tm3_tests.py
+      - name: Unit tests (SIG-EV event windows + event-block bootstrap)
+        run: python3 apps/api/scripts/research/v2_sig_ev_tests.py
+      - name: Unit tests (independent event release audit)
+        run: python3 apps/api/scripts/research/v2_ev_release_audit_tests.py
+      - name: Unit tests (causal streaming tick features)
+        run: python3 apps/api/scripts/research/v2_mi_stream_tests.py
+      - name: Unit tests (entry signal families)
+        run: python3 apps/api/scripts/research/v2_entry_signal_tests.py
+      - name: Unit tests (full-cost comparative framework)
+        run: python3 apps/api/scripts/research/v2_full_cost_tests.py
+      - name: Unit tests (V1 DEMO export helpers)
+        run: node apps/api/scripts/research/v1_signal_history_export.test.cjs
+      - name: Unit tests (private native broker deal matching)
+        run: node --test apps/api/scripts/research/v2_broker_deal_match.test.cjs
+      - name: SQL integration regression (exporter decision linkage on real PostgreSQL)
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+          NODE_PATH: /tmp/pgtest/node_modules
+        run: node apps/api/scripts/research/v1_signal_history_export.pgtest.cjs
+      - name: Unit tests (dataset archive)
+        run: python3 apps/api/scripts/research/v2_dataset_archive_tests.py
+      - name: Research-only invariant
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          root = pathlib.Path('apps/api/scripts/research')
+          banned = ('services/ai-engine', 'services/execution')
+          for f in list(root.glob('v2_sig_*.py')) + list(root.glob('v2_tm_*.py')):
+              text = f.read_text()
+              for b in banned:
+                  assert b not in text, f'{f.name} references {b}'
+          print('SIG/TM modules are research-only: no production references')
+          PY

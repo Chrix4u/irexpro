@@ -1,0 +1,340 @@
+{
+ "scenario": "SIG_EV_ECONOMIC_EVENT_INTELLIGENCE",
+ "preregistration": "docs/research/AI_ENGINE_V2_PHASE4_DIRECTIONAL_PREREGISTRATION_20261130.md",
+ "amendment": "docs/research/AI_ENGINE_V2_SIG_EV_AMENDMENT1_20261130.md",
+ "eventList": {
+  "path": "/home/z/my-project/repo/runs/v2-sig-campaign-20261129/ev-events-20261130.json",
+  "sha256": "48722b728b68f108ec13d8f18af438840fddfeb37bfd972a451e94fd2098f292"
+ },
+ "corpus": {
+  "dir": "/home/z/my-project/data/m1",
+  "censusSha256": "ea1d645c4916f6ae638f27a130dc5bf242efebcbb140c8654416b0eb54a36ce9"
+ },
+ "seed": 20261129,
+ "excludedEvents": {
+  "dev:month_missing": 25,
+  "dev:event_dropped": 61,
+  "dev:gap": 13,
+  "dev:no_pre_bar": 23,
+  "val:gap": 1,
+  "val:event_dropped": 7,
+  "val:no_pre_bar": 6,
+  "fresh:no_pre_bar": 8,
+  "fresh:event_dropped": 10,
+  "fresh:gap": 2,
+  "outside:month_missing": 1,
+  "outside:event_dropped": 1
+ },
+ "usableEvents": 146,
+ "hypotheses": {
+  "EV1_H120": {
+   "dev": {
+    "nEvents": 96,
+    "nRows": 576,
+    "point": 0.44281165957138896,
+    "low": 0.36625517474823266,
+    "high": 0.5208858007976953,
+    "p": 0.1566,
+    "nBoot": 9999
+   },
+   "val": {
+    "nEvents": 22,
+    "nRows": 132,
+    "point": 0.45686680469289165,
+    "low": 0.30565420179435754,
+    "high": 0.6060606060606061,
+    "p": 0.5726,
+    "nBoot": 9999
+   },
+   "test": {
+    "nEvents": 12,
+    "nRows": 72,
+    "point": 0.32857142857142857,
+    "low": 0.16904761904761906,
+    "high": 0.5,
+    "p": 0.0522,
+    "nBoot": 9999
+   },
+   "fresh": {
+    "nEvents": 16,
+    "nRows": 96,
+    "point": 0.46034858387799565,
+    "low": 0.27534965034965037,
+    "high": 0.6568674339300937,
+    "p": 0.6976,
+    "nBoot": 9999
+   },
+   "direction": "AUC > 0.5"
+  },
+  "EV1_H240": {
+   "dev": {
+    "nEvents": 96,
+    "nRows": 576,
+    "point": 0.4705978123228693,
+    "low": 0.39574738604150367,
+    "high": 0.5471387702637702,
+    "p": 0.459,
+    "nBoot": 9999
+   },
+   "val": {
+    "nEvents": 22,
+    "nRows": 132,
+    "point": 0.4456140350877193,
+    "low": 0.29165064102564103,
+    "high": 0.5997307893064633,
+    "p": 0.4844,
+    "nBoot": 9999
+   },
+   "test": {
+    "nEvents": 12,
+    "nRows": 72,
+    "point": 0.4027027027027027,
+    "low": 0.1999071207430341,
+    "high": 0.6130030959752322,
+    "p": 0.377,
+    "nBoot": 9999
+   },
+   "fresh": {
+    "nEvents": 16,
+    "nRows": 96,
+    "point": 0.4635258358662614,
+    "low": 0.2897721083382848,
+    "high": 0.6478260869565218,
+    "p": 0.702,
+    "nBoot": 9999
+   },
+   "direction": "AUC > 0.5"
+  },
+  "EV2_H120": {
+   "dev": {
+    "nEvents": 96,
+    "nRows": 576,
+    "point": 0.5307468734548173,
+    "low": 0.48054750609271885,
+    "high": 0.5792346661701501,
+    "p": 0.2434,
+    "nBoot": 9999
+   },
+   "val": {
+    "nEvents": 22,
+    "nRows": 132,
+    "point": 0.5348516218081435,
+    "low": 0.42669129531286076,
+    "high": 0.6449392239364187,
+    "p": 0.5308,
+    "nBoot": 9999
+   },
+   "test": {
+    "nEvents": 12,
+    "nRows": 72,
+    "point": 0.5071428571428571,
+    "low": 0.3356054530874098,
+    "high": 0.6647955092221332,
+    "p": 0.9862,
+    "nBoot": 9999
+   },
+   "fresh": {
+    "nEvents": 16,
+    "nRows": 96,
+    "point": 0.6973856209150326,
+    "low": 0.5398684876302025,
+    "high": 0.8359788359788359,
+    "p": 0.0156,
+    "nBoot": 9999
+   },
+   "direction": "AUC > 0.5"
+  },
+  "EV2_H240": {
+   "dev": {
+    "nEvents": 96,
+    "nRows": 576,
+    "point": 0.5550597571123627,
+    "low": 0.5042999811503027,
+    "high": 0.6041666666666666,
+    "p": 0.0316,
+    "nBoot": 9999
+   },
+   "val": {
+    "nEvents": 22,
+    "nRows": 132,
+    "point": 0.412046783625731,
+    "low": 0.3064914118139925,
+    "high": 0.5204253707961203,
+    "p": 0.108,
+    "nBoot": 9999
+   },
+   "test": {
+    "nEvents": 12,
+    "nRows": 72,
+    "point": 0.41544401544401544,
+    "low": 0.26525096525096525,
+    "high": 0.5751160990712069,
+    "p": 0.3058,
+    "nBoot": 9999
+   },
+   "fresh": {
+    "nEvents": 16,
+    "nRows": 96,
+    "point": 0.6567520625271385,
+    "low": 0.49385637510637515,
+    "high": 0.812517640034737,
+    "p": 0.0616,
+    "nBoot": 9999
+   },
+   "direction": "AUC > 0.5"
+  },
+  "EV2raw_H120": {
+   "dev": {
+    "nEvents": 96,
+    "nRows": 576,
+    "point": 0.46925312654518264,
+    "low": 0.42076533382985,
+    "high": 0.5194524939072811,
+    "p": 0.2434,
+    "nBoot": 9999
+   },
+   "val": {
+    "nEvents": 22,
+    "nRows": 132,
+    "point": 0.46514837819185645,
+    "low": 0.35506077606358116,
+    "high": 0.5733087046871392,
+    "p": 0.5308,
+    "nBoot": 9999
+   },
+   "test": {
+    "nEvents": 12,
+    "nRows": 72,
+    "point": 0.4928571428571429,
+    "low": 0.3352044907778669,
+    "high": 0.6643945469125903,
+    "p": 0.9862,
+    "nBoot": 9999
+   },
+   "fresh": {
+    "nEvents": 16,
+    "nRows": 96,
+    "point": 0.3026143790849673,
+    "low": 0.164021164021164,
+    "high": 0.4601315123697975,
+    "p": 0.0156,
+    "nBoot": 9999
+   }
+  },
+  "EV2raw_H240": {
+   "dev": {
+    "nEvents": 96,
+    "nRows": 576,
+    "point": 0.44494024288763734,
+    "low": 0.3958333333333333,
+    "high": 0.4957000188496971,
+    "p": 0.0316,
+    "nBoot": 9999
+   },
+   "val": {
+    "nEvents": 22,
+    "nRows": 132,
+    "point": 0.587953216374269,
+    "low": 0.47957462920387967,
+    "high": 0.6935085881860075,
+    "p": 0.108,
+    "nBoot": 9999
+   },
+   "test": {
+    "nEvents": 12,
+    "nRows": 72,
+    "point": 0.5845559845559846,
+    "low": 0.4248839009287926,
+    "high": 0.7347490347490347,
+    "p": 0.3058,
+    "nBoot": 9999
+   },
+   "fresh": {
+    "nEvents": 16,
+    "nRows": 96,
+    "point": 0.3432479374728615,
+    "low": 0.18748235996526272,
+    "high": 0.5061436248936245,
+    "p": 0.0616,
+    "nBoot": 9999
+   }
+  },
+  "EV3_magnitude_sharpening": {
+   "dev": {
+    "nEvent": 2593,
+    "nBase": 86964,
+    "point": -0.14603277159478129,
+    "low": -0.2196447755931988,
+    "high": -0.074770954297198,
+    "p": 0.0002,
+    "nBoot": 9999,
+    "spearman_event": 0.25973754425104817,
+    "spearman_base": 0.40577031584582945,
+    "blockLength": 22,
+    "note": "delta interval: event-side moving-block bootstrap with the baseline treated as fixed (10-40x larger reference population from the same pair-months); disclosed in the results document"
+   },
+   "val": {
+    "nEvent": 462,
+    "nBase": 19404,
+    "point": -0.07075547429111867,
+    "low": -0.2413302795918208,
+    "high": 0.07562678165258686,
+    "p": 0.3252,
+    "nBoot": 9999,
+    "spearman_event": 0.29037166637971384,
+    "spearman_base": 0.3611271406708325,
+    "blockLength": 11,
+    "note": "delta interval: event-side moving-block bootstrap with the baseline treated as fixed (10-40x larger reference population from the same pair-months); disclosed in the results document"
+   },
+   "test": {
+    "nEvent": 600,
+    "nBase": 17394,
+    "point": -0.03211445280452796,
+    "low": -0.19084009721477893,
+    "high": 0.10982454934877389,
+    "p": 0.6646,
+    "nBoot": 9999,
+    "spearman_event": 0.3271372151812266,
+    "spearman_base": 0.3592516679857546,
+    "blockLength": 14,
+    "note": "delta interval: event-side moving-block bootstrap with the baseline treated as fixed (10-40x larger reference population from the same pair-months); disclosed in the results document"
+   },
+   "fresh": {
+    "nEvent": 952,
+    "nBase": 34031,
+    "point": -0.2032059869247899,
+    "low": -0.35267236009588243,
+    "high": -0.0755010325988799,
+    "p": 0.0022,
+    "nBoot": 9999,
+    "spearman_event": 0.1486201754577405,
+    "spearman_base": 0.3518261623825304,
+    "blockLength": 17,
+    "note": "delta interval: event-side moving-block bootstrap with the baseline treated as fixed (10-40x larger reference population from the same pair-months); disclosed in the results document"
+   }
+  }
+ },
+ "dev_discovery_bars": {
+  "EV1_H120": false,
+  "EV2_H120": true,
+  "EV1_H240": false,
+  "EV2_H240": true,
+  "EV3": false
+ },
+ "holm_test": {
+  "EV1_H120": 0.261,
+  "EV2raw_H240": 1.0,
+  "EV1_H240": 1.0,
+  "EV3": 1.0,
+  "EV2raw_H120": 1.0
+ },
+ "verdicts": {
+  "EV1_H120": "DISCOVERY_FAIL_DEV",
+  "EV1_H240": "DISCOVERY_FAIL_DEV",
+  "EV2_H120": "TEST_FAIL",
+  "EV2_H240": "TEST_FAIL",
+  "EV3": "DISCOVERY_FAIL_DEV"
+ },
+ "code_commit": "cbfe964a11dd98123c4e256d41af468a1c71d0ba",
+ "generatedAt": "2026-11-30T10:10:39.366200+00:00"
+}

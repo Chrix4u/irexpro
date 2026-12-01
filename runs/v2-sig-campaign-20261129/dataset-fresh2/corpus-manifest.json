@@ -1,0 +1,67 @@
+{
+ "seed": 20261129,
+ "boundaries": {
+  "devEnd": 1743465600,
+  "valEnd": 1767225600,
+  "testEnd": 1775001600,
+  "freshEnd": 1796083200
+ },
+ "pairs": {
+  "EURUSD": {
+   "sha256": "0b1d1396c25f3280c7673a077c9a7c4bbe81103d37dc38fb41fbae2d6c810a5f",
+   "bytes": 161447
+  },
+  "GBPUSD": {
+   "sha256": "39a30c8669b8d25e6777b4963567b836cbd28d463f468d5e3b59134a63b3e9eb",
+   "bytes": 160766
+  },
+  "USDJPY": {
+   "sha256": "3cf9bc4f312d397a0596eab64dfb9f6254036d479f77bd6ceac199e0e21e0b2d",
+   "bytes": 274235
+  },
+  "AUDUSD": {
+   "sha256": "69b9803e57967dfca169a3529aa3955f771ccd838a086f84baf90500ca034365",
+   "bytes": 161477
+  },
+  "USDCAD": {
+   "sha256": "fe9fd22c4c53ddf0d61ff6315872673a413e1f0c9116c0492963ac8ee0ee28db",
+   "bytes": 160107
+  },
+  "USDCHF": {
+   "sha256": "81eed683c76c200140c25b1d43801b9936b310535d34cf76ef65d7243e377ea1",
+   "bytes": 161595
+  }
+ },
+ "inputManifests": [
+  {
+   "file": "AUDUSD_202611_M1.manifest.json",
+   "sha256": "f95c328a5c743bcf7734673b9cfe5436bcf416c471d5138d0214892d56fa74fa",
+   "clockState": "clean"
+  },
+  {
+   "file": "EURUSD_202611_M1.manifest.json",
+   "sha256": "57f378b9b11d12b5a052262a437ad1c5a8fb1bab3382b944e831391288e02a09",
+   "clockState": "clean"
+  },
+  {
+   "file": "GBPUSD_202611_M1.manifest.json",
+   "sha256": "f57822b6905246117da40d1266d39d5fd40c0cc56b18b3000235ee6b530ebe44",
+   "clockState": "clean"
+  },
+  {
+   "file": "USDCAD_202611_M1.manifest.json",
+   "sha256": "cad80a35b08d82e5c4c0a99f4c5f000aaeb92449c914b3b5beb0412546688ab3",
+   "clockState": "clean"
+  },
+  {
+   "file": "USDCHF_202611_M1.manifest.json",
+   "sha256": "2fd26564655aa1f596fc2d886dbed4bb921ff4daea39bac8b37dcef800b8f12f",
+   "clockState": "clean"
+  }
+ ],
+ "manifestSummary": {
+  "clean": 5,
+  "flagged": 0,
+  "preHXSchema": 0
+ }
+}

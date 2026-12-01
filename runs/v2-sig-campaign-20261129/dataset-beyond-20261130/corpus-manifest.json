@@ -1,0 +1,432 @@
+{
+ "seed": 20261129,
+ "boundaries": {
+  "devEnd": 1743465600,
+  "valEnd": 1767225600,
+  "testEnd": 1775001600,
+  "freshEnd": 1796083200
+ },
+ "pairs": {
+  "EURUSD": {
+   "sha256": "74f26736685b6c66a7232b674f2d53ab4be0314c2e4ed417a03d7923787d675d",
+   "bytes": 3414293
+  },
+  "GBPUSD": {
+   "sha256": "ca8c46de950809beb6fdd9b51fdefb0ee1eb564f9bde904f0413375cc6672ea9",
+   "bytes": 3411790
+  },
+  "USDJPY": {
+   "sha256": "f75935f6073bc9f185c7c289f7c5d132001ac694e4e3193e9ebe64e50fe8d7d9",
+   "bytes": 3090715
+  },
+  "AUDUSD": {
+   "sha256": "a5cb7dfffc79cfc87bfe9f88b5d26755a692976e36a153cd730ce72ee8fd8b80",
+   "bytes": 3408785
+  },
+  "USDCAD": {
+   "sha256": "1ce21a7f1c4519cab05e49515f2b994340821fad92331c1392c3081b3f70800a",
+   "bytes": 3396365
+  },
+  "USDCHF": {
+   "sha256": "1f2a24c41bae36d06529e394666a978ec9da4a632eb7c4e038d4cee42f5f22c7",
+   "bytes": 3423499
+  }
+ },
+ "inputManifests": [
+  {
+   "file": "AUDUSD_202511_M1.manifest.json",
+   "sha256": "22186fc5877c6f394cda38257e0ebfe1042025027d309c99a87044f0c5811cd4",
+   "clockState": "clean"
+  },
+  {
+   "file": "AUDUSD_202512_M1.manifest.json",
+   "sha256": "8f73477cff467f261adf8f024cdba6c5b0737aa3407567253ae6fabb8ac77a84",
+   "clockState": "clean"
+  },
+  {
+   "file": "AUDUSD_202601_M1.manifest.json",
+   "sha256": "274f7a9dd03cfff346f0947571a7a71b60994b6a9178c7658884334052477911",
+   "clockState": "clean"
+  },
+  {
+   "file": "AUDUSD_202602_M1.manifest.json",
+   "sha256": "7c3ad5fe2e81fc79811050513ce4621247b3b24781597d7b89e63373932459d3",
+   "clockState": "clean"
+  },
+  {
+   "file": "AUDUSD_202603_M1.manifest.json",
+   "sha256": "f0e1127033f1cc19506e20eae5ba9f65a6d5f6f6dc388ae61a8c0b16201dca74",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "AUDUSD_202604_M1.manifest.json",
+   "sha256": "b2fa6f373170ec299165a6edd22a46cf1489c6fff6ecf12c508e1eeaac7e3e4f",
+   "clockState": "flagged"
+  },
+  {
+   "file": "AUDUSD_202605_M1.manifest.json",
+   "sha256": "47594bb0b951954656e4ec000b8cefc2b3cb55b04febb41cca2f208469a59652",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "AUDUSD_202606_M1.manifest.json",
+   "sha256": "233029a38409594ba4a98bff7ccffe9dc899499e0596bd5c55800199be88786e",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "AUDUSD_202607_M1.manifest.json",
+   "sha256": "a8a902f952b73f0197d4ca74a6dbc6273286f5c5419f3f7b5ef15ceb51447b94",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "AUDUSD_202608_M1.manifest.json",
+   "sha256": "56e1842783618f3b6a5c38b9d39f374cee2b898efe010f69209610b87a4fed98",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "AUDUSD_202609_M1.manifest.json",
+   "sha256": "64b9ef0a7d07f3b7456803cc55d53b41d4f22d7e43ee603178c4e1dc8a987ad4",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "AUDUSD_202610_M1.manifest.json",
+   "sha256": "9e0544f64588b82a0d2df8b3c273e8c21ef97e41035e3171dce491d249f27847",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "AUDUSD_202611_M1.manifest.json",
+   "sha256": "f95c328a5c743bcf7734673b9cfe5436bcf416c471d5138d0214892d56fa74fa",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "EURUSD_202511_M1.manifest.json",
+   "sha256": "400232d5aaa0a5e57ba43536f5a30428f8edea49840350e09f426f193225fd29",
+   "clockState": "clean"
+  },
+  {
+   "file": "EURUSD_202512_M1.manifest.json",
+   "sha256": "228ba26494df1ef84e69a318ca1fca5abcecd6933859b8d8c7e47cd97f6fe533",
+   "clockState": "clean"
+  },
+  {
+   "file": "EURUSD_202601_M1.manifest.json",
+   "sha256": "0b661155ed80981408d499a06dc3466cb88db35a5fcadc989f634030c9db0767",
+   "clockState": "clean"
+  },
+  {
+   "file": "EURUSD_202602_M1.manifest.json",
+   "sha256": "4b1c7fecba676f4302e4a570a8fc34a5687ebc33e53f6466bc0217d04e54f6b2",
+   "clockState": "clean"
+  },
+  {
+   "file": "EURUSD_202603_M1.manifest.json",
+   "sha256": "f19f533bc6c899f9918221ce8ac058aaf4e7c43d448fbf944217a71d7697b212",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "EURUSD_202604_M1.manifest.json",
+   "sha256": "90a5c498de397987fec36669481a1562d261ab813bdb929df061551537e6a580",
+   "clockState": "flagged"
+  },
+  {
+   "file": "EURUSD_202605_M1.manifest.json",
+   "sha256": "3762491d1a105603e8ec8a0d6ee05a3fd26c7ef1c74f6810f76cee34a3a3a082",
+   "clockState": "flagged"
+  },
+  {
+   "file": "EURUSD_202606_M1.manifest.json",
+   "sha256": "84bb3a145614794f776bb9f95dbcc7d4528518954efbce15c68a6c58d95e20b3",
+   "clockState": "flagged"
+  },
+  {
+   "file": "EURUSD_202607_M1.manifest.json",
+   "sha256": "b423a10ca696597f8c87310135313e289a63c6e37f6b1a957bccee6faccdbb81",
+   "clockState": "flagged"
+  },
+  {
+   "file": "EURUSD_202608_M1.manifest.json",
+   "sha256": "a3219144e1a1d34797443cefabe48847e3a4d384dce6bed7d9ad27294309145c",
+   "clockState": "flagged"
+  },
+  {
+   "file": "EURUSD_202609_M1.manifest.json",
+   "sha256": "23af16f7b896a3b649854f146405f944288d031f84d52521d58f5f52e5c3d9c0",
+   "clockState": "flagged"
+  },
+  {
+   "file": "EURUSD_202610_M1.manifest.json",
+   "sha256": "2502c787ea0fc4605296572b305e56b456e2ed7cd2c0c1fcbcd953c4d53e43b4",
+   "clockState": "flagged"
+  },
+  {
+   "file": "EURUSD_202611_M1.manifest.json",
+   "sha256": "57f378b9b11d12b5a052262a437ad1c5a8fb1bab3382b944e831391288e02a09",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "GBPUSD_202511_M1.manifest.json",
+   "sha256": "dfd6b4981fe9525083afe6107e2298793778fe49ba419a8fd1957e9773d23990",
+   "clockState": "clean"
+  },
+  {
+   "file": "GBPUSD_202512_M1.manifest.json",
+   "sha256": "10ce41a30d1770f56225302489f10f96e354c086c1836089157049b92a15988f",
+   "clockState": "clean"
+  },
+  {
+   "file": "GBPUSD_202601_M1.manifest.json",
+   "sha256": "3c75c09a06898cf31ac1c2abf37f27d04b71753500e168726a8da4eb059e9dde",
+   "clockState": "clean"
+  },
+  {
+   "file": "GBPUSD_202602_M1.manifest.json",
+   "sha256": "67ec04e80bcf4cb2287b60da3c64992f151dca10d87b6128eed902fb16fa6398",
+   "clockState": "clean"
+  },
+  {
+   "file": "GBPUSD_202603_M1.manifest.json",
+   "sha256": "c480b7af09599da46b84a5d5f99856919b0c6b51a517145f5395ea01d0d81499",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "GBPUSD_202604_M1.manifest.json",
+   "sha256": "f0134345b5e1916de5bc59503c16e404a891ca9489c27f379cdf1011b7cd1a04",
+   "clockState": "flagged"
+  },
+  {
+   "file": "GBPUSD_202605_M1.manifest.json",
+   "sha256": "fcba2d987c7957540e96dc19ddf78a61eb44613519485101b712e0722015ed0c",
+   "clockState": "flagged"
+  },
+  {
+   "file": "GBPUSD_202606_M1.manifest.json",
+   "sha256": "8bef8726be07648909e07a7b7ef0576c1ff3962a61a253e660db217c5b5c6d8b",
+   "clockState": "flagged"
+  },
+  {
+   "file": "GBPUSD_202607_M1.manifest.json",
+   "sha256": "717b808242a3b529a84efdcde8829a99d1dee07bf3776eb0dffb799e79ccc2a2",
+   "clockState": "flagged"
+  },
+  {
+   "file": "GBPUSD_202608_M1.manifest.json",
+   "sha256": "4d394ad96675ea1b5b1cdedeae53d4cd37b28c6eca744bdc3b6ac552dc892361",
+   "clockState": "flagged"
+  },
+  {
+   "file": "GBPUSD_202609_M1.manifest.json",
+   "sha256": "6d3ac4d36b7fe610b93e3e8a7080d0f67ed339eb62e616023b6b4d15363b3ec2",
+   "clockState": "flagged"
+  },
+  {
+   "file": "GBPUSD_202610_M1.manifest.json",
+   "sha256": "0cd7394b426ef8f6e198f6869196d4030a62b3e253fa8ea78e9487b0b9462507",
+   "clockState": "flagged"
+  },
+  {
+   "file": "GBPUSD_202611_M1.manifest.json",
+   "sha256": "f57822b6905246117da40d1266d39d5fd40c0cc56b18b3000235ee6b530ebe44",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCAD_202511_M1.manifest.json",
+   "sha256": "e7ff18735d38af4fdaa8cf5d474591e6cbf3e6a83b3b92f9b55f8aa9b1a39121",
+   "clockState": "clean"
+  },
+  {
+   "file": "USDCAD_202512_M1.manifest.json",
+   "sha256": "e30110798d8ecfaba761aed3610fb566a92b583b7303ce41fda2b1bc4ca4eabd",
+   "clockState": "clean"
+  },
+  {
+   "file": "USDCAD_202601_M1.manifest.json",
+   "sha256": "d606f67d1b88f1ef944ca43e5080ed19779f85dbb1e2c02afedfc2a780b6ceb0",
+   "clockState": "clean"
+  },
+  {
+   "file": "USDCAD_202602_M1.manifest.json",
+   "sha256": "502b18ed4577bd02689e14cae827858c2940679c8b63b0e34e31f3748538f242",
+   "clockState": "clean"
+  },
+  {
+   "file": "USDCAD_202603_M1.manifest.json",
+   "sha256": "bc4770d87e1b6ace6bd289eac55cb1ff0cbf2e4bc5c1ab7e1cafa410ed9ff218",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCAD_202604_M1.manifest.json",
+   "sha256": "c470bdb548024f84ff9af2ba0c9a898d4554cff5054872e976bff35c23d57705",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCAD_202605_M1.manifest.json",
+   "sha256": "d97fe620c2171147178a2f1055a2b324e482fc5f961fa3fb2d3fcbe32c470fe6",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCAD_202606_M1.manifest.json",
+   "sha256": "0a44bbd0a91af9fed508d758f3ea784b339156e23c9bda03595c56116f4cb53e",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCAD_202607_M1.manifest.json",
+   "sha256": "3865c6eda084a022cfd4383de101af1ed5ca95bceadc0a8b6aed2ef90ff3527b",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCAD_202608_M1.manifest.json",
+   "sha256": "9a2f4ecca3c378908cb6afe1e475b6e8770d363e4534bd06a56734a138dae96f",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCAD_202609_M1.manifest.json",
+   "sha256": "ceedcd63bc2a2d452b7a6b1db8e1a86dbc00471b6bfd28332c066b5adfef87b3",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCAD_202610_M1.manifest.json",
+   "sha256": "b126542fd4f6456db2e33e40d6261ebf46d5f3e880e336b3c1024d2e6ecc9fe3",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCAD_202611_M1.manifest.json",
+   "sha256": "cad80a35b08d82e5c4c0a99f4c5f000aaeb92449c914b3b5beb0412546688ab3",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCHF_202511_M1.manifest.json",
+   "sha256": "68afe0437d0ffcd8a081c0c4bdc4abc141a8ffa0045022a4687097b8a0b3ead1",
+   "clockState": "clean"
+  },
+  {
+   "file": "USDCHF_202512_M1.manifest.json",
+   "sha256": "b49fd42167adfb534f0ff163e8d45f55b0187cfbf3e2e460a5869fde1f5c8b6f",
+   "clockState": "clean"
+  },
+  {
+   "file": "USDCHF_202601_M1.manifest.json",
+   "sha256": "0bbc20c76c445398fa438faeb304933fc394be6cff5f05a6437143ea59b98642",
+   "clockState": "clean"
+  },
+  {
+   "file": "USDCHF_202602_M1.manifest.json",
+   "sha256": "9ae600d165edd67e8007e629bafe8a7c6034c4c34c056b9d8c3924e0eb7e8d8b",
+   "clockState": "clean"
+  },
+  {
+   "file": "USDCHF_202603_M1.manifest.json",
+   "sha256": "2bccec82aed2c0cb123a4e91773cb61dfd0b75bfbd24cd69060fb0fb4492986b",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCHF_202604_M1.manifest.json",
+   "sha256": "7dd71132c49d4c094092d62002bbb2ae4cc77f9ab4610764eef90648e25c37d7",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCHF_202605_M1.manifest.json",
+   "sha256": "83c36822493d140f9b708e32a3e78bcf79aab9b49471c4237078f682e8b6060e",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCHF_202606_M1.manifest.json",
+   "sha256": "201aa321f0ac16f7a22b97eb410c65e414e75872769821d052b264918ada737e",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCHF_202607_M1.manifest.json",
+   "sha256": "f26fee4d31fe831e524dc612666faf3ecb696b03a761043ff2e1a04dce016e2c",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCHF_202608_M1.manifest.json",
+   "sha256": "a4e430a722972bfbaf4837c4393ebe38a5cf5acac1fe53311d6e0c31fc73c18c",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCHF_202609_M1.manifest.json",
+   "sha256": "d348ca9f66843b6358d2713330e0dd4f026ead1f65bb529733d61e50ff4aa283",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCHF_202610_M1.manifest.json",
+   "sha256": "259775faa9c394dfa4bf630b735ce84c42b6ec374d5a2a03a762422b7d986125",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDCHF_202611_M1.manifest.json",
+   "sha256": "2fd26564655aa1f596fc2d886dbed4bb921ff4daea39bac8b37dcef800b8f12f",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDJPY_202511_M1.manifest.json",
+   "sha256": "19a6003ff37806f2baccfdff14dd9be62853b28edf11582667af148d7b659a1f",
+   "clockState": "clean"
+  },
+  {
+   "file": "USDJPY_202512_M1.manifest.json",
+   "sha256": "e38acf1cb92418736bbe15367e41b12e932b4807d26e5a14b10ae93b65593c17",
+   "clockState": "clean"
+  },
+  {
+   "file": "USDJPY_202601_M1.manifest.json",
+   "sha256": "320ad365e0992a34a70116beeb726682290d03e82d812e4a40c5d8d55c202333",
+   "clockState": "clean"
+  },
+  {
+   "file": "USDJPY_202602_M1.manifest.json",
+   "sha256": "bf2488bb86c2cdf971c11cf3dc49c494f61e7ab255cb4ad41d9d6bed4f21e4c8",
+   "clockState": "clean"
+  },
+  {
+   "file": "USDJPY_202603_M1.manifest.json",
+   "sha256": "0bc74c4df62be110f3df1ca87a86459b564196a3449ab6c515e0a4aad6384f1c",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDJPY_202604_M1.manifest.json",
+   "sha256": "79f86cacfedab270b488e780790cd0050c20d2e5bc52e96181f6a99494751d43",
+   "clockState": "pre-HX-schema"
+  },
+  {
+   "file": "USDJPY_202605_M1.manifest.json",
+   "sha256": "64dcae47155fbce5209a6a566c721afd009fbb7568b6f9330f02969efd830dbb",
+   "clockState": "flagged"
+  },
+  {
+   "file": "USDJPY_202606_M1.manifest.json",
+   "sha256": "f94e0267ab9f27f524387d259fe75d950dde838fc4a574e59e7561a0ea1cf560",
+   "clockState": "flagged"
+  },
+  {
+   "file": "USDJPY_202607_M1.manifest.json",
+   "sha256": "81dbe4aafbb05d8ab73a5509ba3b7db0f6f323178f2f4739ab06c6827d794bc2",
+   "clockState": "flagged"
+  },
+  {
+   "file": "USDJPY_202608_M1.manifest.json",
+   "sha256": "8b099dd4f4692b972012174b64e78833c43d75f86b7da5216ac9f0a5b138e0f2",
+   "clockState": "flagged"
+  },
+  {
+   "file": "USDJPY_202609_M1.manifest.json",
+   "sha256": "8ddd93d519d8ac43933005ee0793ba555e31cb714372b955582a30fed130e85a",
+   "clockState": "flagged"
+  },
+  {
+   "file": "USDJPY_202610_M1.manifest.json",
+   "sha256": "73f9e747b509170ccf3784491960868b6803240ec9aff89022ca4385566fe247",
+   "clockState": "flagged"
+  },
+  {
+   "file": "USDJPY_202611_M1.manifest.json",
+   "sha256": "96b18ae09c26df99292e042d7813354cd0f1251e13cb76d37c51f4127ec83970",
+   "clockState": "pre-HX-schema"
+  }
+ ],
+ "manifestSummary": {
+  "clean": 24,
+  "flagged": 21,
+  "preHXSchema": 33
+ }
+}
