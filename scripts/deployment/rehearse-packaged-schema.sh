@@ -155,7 +155,7 @@ api="$(docker run -d --network "$network" --cap-drop ALL \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   -v "$release/api:/candidate:ro" -v "$node_bin:/usr/local/bin/node:ro" \
   -w /candidate -e HOME=/tmp -e NODE_ENV=production \
-  -e APP_HOST=127.0.0.1 -e APP_PORT=39054 -e API_PREFIX=api/v1 \
+  -e APP_HOST=127.0.0.1 -e APP_PORT=19054 -e API_PREFIX=api/v1 \
   -e DB_HOST=disposable-db -e DB_PORT=5432 -e DB_USER=postgres \
   -e DB_PASSWORD -e DB_NAME=irexpro_candidate_restore -e DB_SSL=false \
   -e DB_SYNCHRONIZE=false -e DB_LOGGING=false \
@@ -170,12 +170,23 @@ api="$(docker run -d --network "$network" --cap-drop ALL \
   -e MULTIMODEL_BROKER_EXPERT_ENABLED=false -e BROKER_PARITY_V7_ENABLED=false \
   -e BROKER_PARITY_V7_SIGNAL_EXECUTION_ENABLED=false -e V8_DEDICATED_PAPER_ENABLED=false \
   -e AI_ENGINE_SCHEDULER_ENABLED=false -e PAYSTACK_ENABLED=false -e STRIPE_ENABLED=false \
-  -e NESTJS_INTERNAL_API_KEY -e AI_ENGINE_BASE_URL=http://127.0.0.1:39053/api/v1 \
-  "$node_image" "${api_argv[@]}")"
+  -e NESTJS_INTERNAL_API_KEY -e AI_ENGINE_BASE_URL=http://127.0.0.1:19053/api/v1 \
+  "$node_image" /bin/bash -ec '
+    # Nest opens outbound PostgreSQL/Redis sockets before binding HTTP.
+    # Never use ephemeral-range ports for the shared rehearsal namespace.
+    read -r low high < /proc/sys/net/ipv4/ip_local_port_range
+    for port in 19051 19052 19053 19054; do
+      if (( port >= low && port <= high )); then
+        echo "Unsafe rehearsal port overlaps ephemeral range" >&2
+        exit 1
+      fi
+    done
+    exec "$@"
+  ' -- "${api_argv[@]}")"
 if ! docker exec -i "$api" node - <<'NODE'
 const assert = require('node:assert/strict');
 (async () => {
-  const origin = 'http://127.0.0.1:39054/api/v1';
+  const origin = 'http://127.0.0.1:19054/api/v1';
   let ready = false;
   for (let i = 0; i < 60; i++) {
     try {
@@ -210,8 +221,8 @@ ai="$(docker run -d --network "container:$api" --cap-drop ALL \
   -e PYTHONPATH=/candidate/deps -e AI_ENGINE_ENV=production \
   -e AI_SIGNAL_MODE=paper -e AI_SCHEDULER_ENABLED=false -e AI_ALLOW_MOCK_MARKET_DATA=false \
   -e REDIS_HOST=disposable-redis -e REDIS_PORT=6379 -e REDIS_PASSWORD= \
-  -e NESTJS_INTERNAL_API_KEY -e NESTJS_API_BASE_URL=http://127.0.0.1:39054/api/v1 \
-  "$ai_image" "${ai_argv[@]}" --host 127.0.0.1 --port 39053)"
+  -e NESTJS_INTERNAL_API_KEY -e NESTJS_API_BASE_URL=http://127.0.0.1:19054/api/v1 \
+  "$ai_image" "${ai_argv[@]}" --host 127.0.0.1 --port 19053)"
 start_frontend() {
   local component="$1" port="$2"
   local -a argv
@@ -223,8 +234,8 @@ start_frontend() {
     -e HOSTNAME=127.0.0.1 -e PORT="$port" -e NEXT_TELEMETRY_DISABLED=1 \
     "$node_image" "${argv[@]}"
 }
-web="$(start_frontend web 39051)"
-admin="$(start_frontend admin 39052)"
+web="$(start_frontend web 19051)"
+admin="$(start_frontend admin 19052)"
 }
 stop_core() {
   # Only IDs created by this disposable rehearsal, never host processes.
@@ -249,21 +260,21 @@ async function waitFor(url, validate) {
 }
 (async () => {
   await Promise.all([
-    waitFor('http://127.0.0.1:39053/api/v1/health', async r => {
+    waitFor('http://127.0.0.1:19053/api/v1/health', async r => {
       if (r.status !== 200) return false;
       const state = await r.json();
       return state.status === 'ok' && state.signal_mode === 'paper' && state.scheduler_enabled === false;
     }),
-    waitFor('http://127.0.0.1:39051/login', async r => {
+    waitFor('http://127.0.0.1:19051/login', async r => {
       await r.body?.cancel();
       return r.status === 200;
     }),
-    waitFor('http://127.0.0.1:39052/', async r => {
+    waitFor('http://127.0.0.1:19052/', async r => {
       await r.body?.cancel();
       return [200, 307, 308].includes(r.status);
     }),
   ]);
-  const api = await fetch('http://127.0.0.1:39054/api/v1/health/ready', { signal: AbortSignal.timeout(2000) });
+  const api = await fetch('http://127.0.0.1:19054/api/v1/health/ready', { signal: AbortSignal.timeout(2000) });
   assert.equal(api.status, 200);
   assert.equal((await api.json()).status, 'ready');
   console.log('All four packaged services concurrently healthy in isolated network');
@@ -335,7 +346,7 @@ PY
   # Deliberately fail one frontend in this isolated fixture to exercise rollback.
   docker stop --time 15 "$web" >/dev/null
   test "$(docker inspect --format '{{.State.Running}}' "$web")" = false
-  docker exec "$api" node -e 'fetch("http://127.0.0.1:39051/login",{signal:AbortSignal.timeout(2000)}).then(r=>{if(r.status===200)process.exitCode=1;}).catch(()=>{})'
+  docker exec "$api" node -e 'fetch("http://127.0.0.1:19051/login",{signal:AbortSignal.timeout(2000)}).then(r=>{if(r.status===200)process.exitCode=1;}).catch(()=>{})'
   test "$(realpath "$scratch/current")" = "$candidate_release"
   stop_core
   ln -s "$prior_sha" "$scratch/.next-runtime"
