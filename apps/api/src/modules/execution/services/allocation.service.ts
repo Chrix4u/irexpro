@@ -10,6 +10,7 @@ import { isUniqueViolation } from '../../broker/utils/db-unique-violation';
 import type { SizedPosition } from './position-sizing.service';
 import type { TradeIntent } from '../entities/trade-intent.entity';
 import { ExecutionMode } from '../interfaces/execution-authority';
+import { toLotSizingEvidence, type LotSizingEvidence } from '../dto/lot-sizing-evidence';
 
 /**
  * Round 6 live-execution completion (§3) — typed failure codes for the
@@ -153,6 +154,30 @@ export class AllocationService {
     @InjectRepository(CapitalBudget)
     private readonly budgetRepo: Repository<CapitalBudget>,
   ) {}
+
+  /** Read a historical decision only for the authenticated user and exact broker connection. */
+  async getTradeLotSizingEvidence(
+    userId: string,
+    brokerConnectionId: string,
+    tradeId: string,
+  ): Promise<LotSizingEvidence | null> {
+    const rows: Record<string, unknown>[] = await this.dataSource.query(
+      `SELECT a.sizing_inputs, a.allocated_lots, a.account_currency, t.lot_size AS trade_lots
+       FROM trading.trades t
+       JOIN trading.capital_allocations a
+         ON a.trade_intent_id = t.trade_intent_id
+        AND a.user_id = t.user_id
+        AND a.broker_connection_id = t.broker_connection_id
+        AND a.logical_account_key = t.logical_account_key
+        AND a.account_currency = t.account_currency
+       JOIN broker.broker_connections b
+         ON b.id = t.broker_connection_id AND b.user_id = t.user_id
+       WHERE t.user_id = $1 AND t.broker_connection_id = $2 AND t.id = $3
+       LIMIT 1`,
+      [userId, brokerConnectionId, tradeId],
+    );
+    return rows.length === 1 ? toLotSizingEvidence(rows[0]) : null;
+  }
 
   /**
    * Resolve (or reserve) the capital allocation for ONE AI decision.
