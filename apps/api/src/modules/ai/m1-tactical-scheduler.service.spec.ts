@@ -85,7 +85,7 @@ function snapshot(instrument: string, decisionTime: Date): M1TacticalMarketSnaps
   };
 }
 
-function harness(options: { marketDataErrorFor?: string; warm?: boolean } = {}) {
+export function harness(options: { marketDataErrorFor?: string; warm?: boolean } = {}) {
   const configValues: Record<string, unknown> = {
     'vpsForexScanner.enabled': true,
     'vpsForexScanner.userId': 'user-1',
@@ -800,7 +800,7 @@ describe('M1TacticalSchedulerService shadow phase', () => {
   });
 });
 
-function cleanContinuationFeatures(): M1TacticalFeatureSnapshot {
+export function cleanContinuationFeatures(): M1TacticalFeatureSnapshot {
   return {
     artifact: M1_TACTICAL_FEATURE_ARTIFACT,
     instrument: 'EURUSD',
@@ -837,7 +837,7 @@ function cleanContinuationFeatures(): M1TacticalFeatureSnapshot {
   };
 }
 
-function phase2Harness(
+export function phase2Harness(
   options: {
     session?: Record<string, unknown> | null;
     currentSession?: Record<string, unknown> | null;
@@ -856,6 +856,7 @@ function phase2Harness(
     enableHighConvictionSixLots?: boolean;
     enableOwnerLossAdvisory?: boolean;
     enableOwnerPredispatchConfluenceShadow?: boolean;
+    enableCrossStrategyArbitration?: boolean;
     rollout?: any;
     evidenceByRoute?: Record<string, any[]>;
     shadowPairSideOutcomes?: Array<{ observedAt: Date; netR: number }>;
@@ -957,6 +958,9 @@ function phase2Harness(
           : '',
         IREXPRO_OWNER_DEMO_PREDISPATCH_FEE_CONFLUENCE_SHADOW:
           options.enableOwnerPredispatchConfluenceShadow ? 'enabled' : '',
+        IREXPRO_CROSS_STRATEGY_ARBITRATION: options.enableCrossStrategyArbitration
+          ? 'enabled'
+          : '',
         VPS_FOREX_SCANNER_USER_ID:
           options.counterPilotOwnerId ??
           (options.enableContinuousAdvisory || options.enableOwnerLossAdvisory ? 'user-1' : ''),
@@ -1590,7 +1594,7 @@ function transitionFeatures(): M1TacticalFeatureSnapshot {
   };
 }
 
-async function driveFeatures(
+export async function driveFeatures(
   h: ReturnType<typeof phase2Harness>,
   features: M1TacticalFeatureSnapshot,
   options: {

@@ -3571,11 +3571,13 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
                 recommendation: a.recommendation,
                 score: a.score,
                 entryConfirmation: a.entryConfirmation.status,
+                entryConfirmationEvidence: a.entryConfirmation.evidence,
                 trendStrength: a.trendStrength,
                 trendExhaustion: a.trendExhaustion,
                 marketStructure: a.marketStructure,
                 afterCostExpectedR: a.expectedReturns.afterCostExpectedR,
                 calibratedProbability: a.calibratedProbability,
+                calibrationBasis: a.calibrationBasis,
               })),
             }
           : null,
