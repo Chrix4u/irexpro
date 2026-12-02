@@ -150,7 +150,7 @@ function approvedConfig(overrides: Record<string, string> = {}): ContractConfigR
     ...overrides,
   };
   return {
-    get: <T,>(key: string, defaultValue?: T) =>
+    get: <T>(key: string, defaultValue?: T) =>
       (key in values ? values[key] : (defaultValue as T)) as T,
   } as ContractConfigReader;
 }
@@ -238,12 +238,14 @@ function connectionRow(overrides: Record<string, unknown> = {}) {
 }
 
 /** The full truthful stack (positive path). */
-function truthfulStack(overrides: {
-  intents?: any[];
-  decisions?: any[];
-  grants?: any[];
-  connections?: any[];
-} = {}) {
+function truthfulStack(
+  overrides: {
+    intents?: any[];
+    decisions?: any[];
+    grants?: any[];
+    connections?: any[];
+  } = {},
+) {
   return {
     intents: overrides.intents ?? intentRow(contractClaim()),
     decisions: overrides.decisions ?? decisionRow(authorizedGovernance()),
@@ -318,7 +320,11 @@ describe('StrategyExecutionContractService.verifyAtFinalDispatch', () => {
 
   it('intents with NO scheduler identity at all (manual orders) are out of scope', async () => {
     const service = makeService({});
-    const result = await service.verifyAtFinalDispatch({ ...baseInput, signalId: null, tradeIntentId: null });
+    const result = await service.verifyAtFinalDispatch({
+      ...baseInput,
+      signalId: null,
+      tradeIntentId: null,
+    });
     expect(result).toEqual({ applies: false, ok: true });
   });
 
@@ -576,7 +582,9 @@ describe('StrategyExecutionContractService.verifyAtFinalDispatch', () => {
     });
     const service = makeService({
       intents: intentRow(
-        contractClaim({ originalExecutionAuthorityPath: 'DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE' }),
+        contractClaim({
+          originalExecutionAuthorityPath: 'DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE',
+        }),
       ),
       decisions: decisionRow(governance),
     });
@@ -743,7 +751,9 @@ describe('StrategyExecutionContractService.verifyAtFinalDispatch', () => {
   });
 
   it('a LIVE connection at dispatch time fails closed (DEMO-only authority)', async () => {
-    const service = makeService(truthfulStack({ connections: connectionRow({ account_type: 'LIVE' }) }));
+    const service = makeService(
+      truthfulStack({ connections: connectionRow({ account_type: 'LIVE' }) }),
+    );
     const result = await service.verifyAtFinalDispatch(baseInput);
     expect(result).toMatchObject({
       applies: true,
@@ -812,7 +822,9 @@ describe('StrategyExecutionContractService.verifyAtFinalDispatch', () => {
   });
 
   it('an UNPROVEN native account identity (null account id) fails closed', async () => {
-    const service = makeService(truthfulStack({ connections: connectionRow({ account_id: null }) }));
+    const service = makeService(
+      truthfulStack({ connections: connectionRow({ account_id: null }) }),
+    );
     const result = await service.verifyAtFinalDispatch(baseInput);
     expect(result).toMatchObject({
       applies: true,
@@ -822,7 +834,10 @@ describe('StrategyExecutionContractService.verifyAtFinalDispatch', () => {
   });
 
   it('an unreadable store fails closed (never silently verified)', async () => {
-    const service = makeService({ intents: intentRow(contractClaim()), error: new Error('db down') });
+    const service = makeService({
+      intents: intentRow(contractClaim()),
+      error: new Error('db down'),
+    });
     const result = await service.verifyAtFinalDispatch(baseInput);
     expect(result).toMatchObject({
       applies: true,

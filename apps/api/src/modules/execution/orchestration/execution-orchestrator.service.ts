@@ -423,12 +423,7 @@ export class ExecutionOrchestrator {
           `(${intent.instrument} ${intent.direction}, signal=${intent.signalId ?? 'n/a'}): ` +
           `${verification.reason}`,
       );
-      await this.applyStrategyContractOrderRejection(
-        intent,
-        orderId,
-        reason,
-        verification.reason,
-      );
+      await this.applyStrategyContractOrderRejection(intent, orderId, reason, verification.reason);
       // The typed FinalDispatchBlockedException proves ZERO provider calls —
       // executeTrade applies the DEFINITELY_NOT_SENT trade outcome (CAS
       // PENDING → REJECTED) and terminally rejects the intent, exactly like
@@ -520,8 +515,7 @@ export class ExecutionOrchestrator {
     const freshness = this.checkContractFreshness(contract);
     if (freshness.ok) return;
     this.logger.warn(
-      `Strategy execution contract blocked order ${orderId} at ${stage}: ` +
-        `${freshness.reason}`,
+      `Strategy execution contract blocked order ${orderId} at ${stage}: ` + `${freshness.reason}`,
     );
     await this.applyStrategyContractOrderRejection(
       intent,

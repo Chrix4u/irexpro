@@ -112,7 +112,7 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
   /** Mutable dispatch-boundary configuration (revocation tests flip it). */
   let configValues: Record<string, string>;
   const configReader: ContractConfigReader = {
-    get: <T,>(key: string, defaultValue?: T) =>
+    get: <T>(key: string, defaultValue?: T) =>
       (key in configValues ? configValues[key] : (defaultValue as T)) as T,
   };
 
@@ -836,9 +836,13 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
 
   it('LEGACY: a non-claiming intent with a SHADOW decision (the durable definition of legacy) dispatches exactly as before', async () => {
     const signalId = 'aaaaaa01-0000-4000-8000-000000000002';
-    await seedClaimingIntent(signalId, { confidenceScore: 0.7 }, {
-      strategyCode: 'external-irexpro-m1-tactical',
-    });
+    await seedClaimingIntent(
+      signalId,
+      { confidenceScore: 0.7 },
+      {
+        strategyCode: 'external-irexpro-m1-tactical',
+      },
+    );
     // Legacy = the arbitration stayed SHADOW (no authorized binding) — the
     // durable state PROVES the dispatch never claims the new authority.
     const governance = decisionGovernanceBase() as any;
@@ -1096,11 +1100,9 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
 
   it('STRATEGY CODE (third review): an M1-tactical fallback intent never claims the cross-strategy authority', async () => {
     const signalId = 'aaaaaa01-0000-4000-8000-000000000016';
-    await seedClaimingIntent(
-      signalId,
-      contractClaimMetadata(),
-      { strategyCode: 'external-irexpro-m1-tactical' },
-    );
+    await seedClaimingIntent(signalId, contractClaimMetadata(), {
+      strategyCode: 'external-irexpro-m1-tactical',
+    });
     await seedDecision({ signalId, governance: decisionGovernanceBase() });
     const trade = await driveTrade(signalId);
     expect(placeOrder).not.toHaveBeenCalled();
@@ -1232,8 +1234,6 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
     expect(placeOrder).not.toHaveBeenCalled();
     expect(trade.status).toBe('REJECTED');
     const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
-    expect(persisted?.brokerRejectionReason ?? '').toContain(
-      '[NATIVE_ACCOUNT_IDENTITY_MISMATCH]',
-    );
+    expect(persisted?.brokerRejectionReason ?? '').toContain('[NATIVE_ACCOUNT_IDENTITY_MISMATCH]');
   });
 });

@@ -486,7 +486,8 @@ export class StrategyExecutionContractService {
         applies: true,
         ok: false,
         reason: 'GRANT_PAYLOAD_MISMATCH',
-        detail: 'the RiskGrant referenced by this dispatch does not exist — the grant payload is unproven',
+        detail:
+          'the RiskGrant referenced by this dispatch does not exist — the grant payload is unproven',
       };
     }
     const grantOrderPayload = jsonObject(grant.orderPayload);
@@ -498,7 +499,7 @@ export class StrategyExecutionContractService {
       grant.status === 'INVALIDATED' ||
       grantOrderPayload == null ||
       nullableString(grantOrderPayload.instrument) !== intentRow.instrument ||
-      (nullableString(grantOrderPayload.direction) !== intentRow.direction)
+      nullableString(grantOrderPayload.direction) !== intentRow.direction
     ) {
       return {
         applies: true,
@@ -534,9 +535,7 @@ export class StrategyExecutionContractService {
           'the dispatch-boundary configuration reader is unavailable — the current cross-strategy enablement cannot be proven (fail closed)',
       };
     }
-    if (
-      this.config.get<string>(CROSS_STRATEGY_ARBITRATION_FLAG, '') !== 'enabled'
-    ) {
+    if (this.config.get<string>(CROSS_STRATEGY_ARBITRATION_FLAG, '') !== 'enabled') {
       return {
         applies: true,
         ok: false,
@@ -545,9 +544,7 @@ export class StrategyExecutionContractService {
           'the IREXPRO_CROSS_STRATEGY_ARBITRATION flag is not enabled at dispatch time — the cross-strategy authority was revoked via configuration between submit and dispatch',
       };
     }
-    const approvedUserId = this.config
-      .get<string>(CROSS_STRATEGY_APPROVED_USER_KEY, '')
-      .trim();
+    const approvedUserId = this.config.get<string>(CROSS_STRATEGY_APPROVED_USER_KEY, '').trim();
     const approvedConnectionId = this.config
       .get<string>(CROSS_STRATEGY_APPROVED_CONNECTION_KEY, '')
       .trim();
@@ -696,7 +693,11 @@ export class StrategyExecutionContractService {
   ): { ok: true } | { ok: false; reason: 'AUTHORIZATION_EXPIRED'; detail: string } {
     const decisionMs = Date.parse(contract.decisionTime);
     const ageMs = now.getTime() - decisionMs;
-    if (!Number.isFinite(decisionMs) || ageMs < 0 || ageMs > MAX_CROSS_STRATEGY_AUTHORIZATION_AGE_MS) {
+    if (
+      !Number.isFinite(decisionMs) ||
+      ageMs < 0 ||
+      ageMs > MAX_CROSS_STRATEGY_AUTHORIZATION_AGE_MS
+    ) {
       return {
         ok: false,
         reason: 'AUTHORIZATION_EXPIRED',
@@ -731,7 +732,12 @@ export class StrategyExecutionContractService {
         ORDER BY created_at DESC
         LIMIT 1
       `,
-      [input.userId, parseOptionalUuid(input.brokerConnectionId), intentUuid, input.signalId ?? null],
+      [
+        input.userId,
+        parseOptionalUuid(input.brokerConnectionId),
+        intentUuid,
+        input.signalId ?? null,
+      ],
     )) as Array<Record<string, unknown>>;
     const row = rows[0];
     if (!row) return null;
@@ -993,9 +999,7 @@ const REQUIRED_CLAIM_FIELDS: ReadonlyArray<[string, 'string' | 'number']> = [
 ];
 
 /** First required claim field that is absent or of the wrong type, or null. */
-export function firstMissingClaimField(
-  claim: Record<string, unknown> | null,
-): string | null {
+export function firstMissingClaimField(claim: Record<string, unknown> | null): string | null {
   if (!claim) return 'cross_strategy_execution_contract';
   for (const [field, kind] of REQUIRED_CLAIM_FIELDS) {
     const value = claim[field];

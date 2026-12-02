@@ -38,7 +38,10 @@
  * exact-decimal domain CAS), and every ambiguous case defers (matched:false)
  * instead of guessing.
  */
-import type { BrokerClosedTrade, BrokerOrderState } from '../../broker/interfaces/broker-adapter.interface';
+import type {
+  BrokerClosedTrade,
+  BrokerOrderState,
+} from '../../broker/interfaces/broker-adapter.interface';
 import {
   proveCtraderEntryOrderPositionRef,
   proveUniqueCtraderDemoSettlement,
@@ -98,9 +101,7 @@ function closedDeal(overrides: Partial<BrokerClosedTrade> = {}): BrokerClosedTra
   };
 }
 
-function providerEntryOrder(
-  overrides: Partial<BrokerOrderState> = {},
-): BrokerOrderState {
+function providerEntryOrder(overrides: Partial<BrokerOrderState> = {}): BrokerOrderState {
   return {
     providerOrderId: ENTRY_ORDER_ID,
     providerPositionId: POSITION_ID,
@@ -118,24 +119,33 @@ describe('native order-id / position-id identity — reconciliation regression p
 
   describe('proveCtraderEntryOrderPositionRef (the identity bridge)', () => {
     it('a provider-authoritative FILLED entry order proves the native position id with exact geometry', () => {
-      expect(
-        proveCtraderEntryOrderPositionRef(baseTrade(), providerEntryOrder()),
-      ).toBe(POSITION_ID);
+      expect(proveCtraderEntryOrderPositionRef(baseTrade(), providerEntryOrder())).toBe(
+        POSITION_ID,
+      );
     });
 
     it('the ORDER id and POSITION id namespaces are NEVER interchangeable — a missing/zero/non-numeric position id proves nothing', () => {
       expect(
-        proveCtraderEntryOrderPositionRef(baseTrade(), providerEntryOrder({ providerPositionId: undefined })),
+        proveCtraderEntryOrderPositionRef(
+          baseTrade(),
+          providerEntryOrder({ providerPositionId: undefined }),
+        ),
       ).toBeNull();
       expect(
-        proveCtraderEntryOrderPositionRef(baseTrade(), providerEntryOrder({ providerPositionId: '0' })),
+        proveCtraderEntryOrderPositionRef(
+          baseTrade(),
+          providerEntryOrder({ providerPositionId: '0' }),
+        ),
       ).toBeNull();
       expect(
-        proveCtraderEntryOrderPositionRef(baseTrade(), providerEntryOrder({ providerPositionId: 'not-native' })),
+        proveCtraderEntryOrderPositionRef(
+          baseTrade(),
+          providerEntryOrder({ providerPositionId: 'not-native' }),
+        ),
       ).toBeNull();
     });
 
-    it('a provider order for a DIFFERENT native order id never proves this trade\'s position id', () => {
+    it("a provider order for a DIFFERENT native order id never proves this trade's position id", () => {
       expect(
         proveCtraderEntryOrderPositionRef(
           baseTrade(),
@@ -146,16 +156,10 @@ describe('native order-id / position-id identity — reconciliation regression p
 
     it('an unfilled or geometry-mismatched entry order never proves the position id (no price/volume guessing)', () => {
       expect(
-        proveCtraderEntryOrderPositionRef(
-          baseTrade(),
-          providerEntryOrder({ status: 'WORKING' }),
-        ),
+        proveCtraderEntryOrderPositionRef(baseTrade(), providerEntryOrder({ status: 'WORKING' })),
       ).toBeNull();
       expect(
-        proveCtraderEntryOrderPositionRef(
-          baseTrade(),
-          providerEntryOrder({ direction: 'SELL' }),
-        ),
+        proveCtraderEntryOrderPositionRef(baseTrade(), providerEntryOrder({ direction: 'SELL' })),
       ).toBeNull();
       expect(
         proveCtraderEntryOrderPositionRef(
@@ -304,7 +308,13 @@ describe('native order-id / position-id identity — reconciliation regression p
       } as Trade;
     }
 
-    const input = (overrides: { order?: Partial<Order>; trade?: Partial<Trade>; deals?: BrokerClosedTrade[] } = {}) => ({
+    const input = (
+      overrides: {
+        order?: Partial<Order>;
+        trade?: Partial<Trade>;
+        deals?: BrokerClosedTrade[];
+      } = {},
+    ) => ({
       brokerId: 'pepperstone-ctrader',
       accountType: 'DEMO',
       accountUserId: userId,
@@ -315,7 +325,7 @@ describe('native order-id / position-id identity — reconciliation regression p
       observedAt: new Date('2026-11-20T12:00:00Z'),
     });
 
-    it('returns the closing order\'s OWN native order id, the position id and the deal id — three separate fields', () => {
+    it("returns the closing order's OWN native order id, the position id and the deal id — three separate fields", () => {
       const proof = provePepperstoneDemoClosedOrderFill(input());
       expect(proof.matched).toBe(true);
       if (proof.matched) {
@@ -340,7 +350,7 @@ describe('native order-id / position-id identity — reconciliation regression p
       }
     });
 
-    it('the proof keys EXACTLY on the trade\'s proven position ref — a deal keyed by any other native id never books a fill', () => {
+    it("the proof keys EXACTLY on the trade's proven position ref — a deal keyed by any other native id never books a fill", () => {
       // externalPositionId: null → the durable externalOrderId IS the
       // trade's proven position ref for the runner population (the trade
       // entity documents external_order_id as the broker order/POSITION
@@ -395,9 +405,7 @@ describe('native order-id / position-id identity — reconciliation regression p
       expect(
         provePepperstoneDemoClosedOrderFill(
           input({
-            deals: [
-              closedDeal({ closedAt: new Date('2026-11-20T11:00:02Z') }),
-            ],
+            deals: [closedDeal({ closedAt: new Date('2026-11-20T11:00:02Z') })],
           }),
         ),
       ).toMatchObject({ matched: false, reason: 'EXACT_BROKER_CLOSE_DEAL_ECONOMICS_MISMATCH' });

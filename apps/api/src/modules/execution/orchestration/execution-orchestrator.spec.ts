@@ -3,10 +3,7 @@ import { ModuleRef } from '@nestjs/core';
 import { ExecutionOrchestrator } from './execution-orchestrator.service';
 import { FinalDispatchBoundary, FinalDispatchBlockedException } from './final-dispatch-boundary';
 import type { StrategyExecutionContractService } from './strategy-execution-contract.service';
-import {
-  BrokerAdapterError,
-  BrokerErrorCode,
-} from '../../broker/interfaces/broker-adapter.errors';
+import { BrokerAdapterError, BrokerErrorCode } from '../../broker/interfaces/broker-adapter.errors';
 import { ProviderDispatchCertainty } from '../../broker/interfaces/provider-dispatch-certainty';
 import type { MarketSafetyGateService } from './market-safety-gate.service';
 import { ProviderOperationClass } from '../interfaces/execution-authority';
