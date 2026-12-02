@@ -553,14 +553,12 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       }
       const byPosition = new Map<number, number>();
       const duplicates = new Set<number>();
+      const seenPnlIds = new Set<number>();
       for (const entry of pnls.entries) {
-        if (
-          !Number.isSafeInteger(entry.positionId) ||
-          !Number.isSafeInteger(entry.netUnrealizedPnL)
-        ) {
-          continue;
-        }
-        if (byPosition.has(entry.positionId)) duplicates.add(entry.positionId);
+        if (!entry || !Number.isSafeInteger(entry.positionId) || entry.positionId <= 0) continue;
+        if (seenPnlIds.has(entry.positionId)) duplicates.add(entry.positionId);
+        seenPnlIds.add(entry.positionId);
+        if (!Number.isSafeInteger(entry.netUnrealizedPnL)) continue;
         byPosition.set(entry.positionId, entry.netUnrealizedPnL);
       }
       const validDigits =
@@ -581,7 +579,10 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
             ? spotMidPrice(quote.bid, quote.ask)
             : null;
         const unrealisedPnl =
-          validDigits && pnl !== undefined && !duplicates.has(position.positionId)
+          pnls.accountEvidenceVerified &&
+          validDigits &&
+          pnl !== undefined &&
+          !duplicates.has(position.positionId)
             ? moneyToDecimalString(pnl, pnls.moneyDigits)
             : null;
         return {
@@ -2587,14 +2588,12 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     const duplicatePnl = new Set<number>();
     const validDigits =
       Number.isInteger(pnls.moneyDigits) && pnls.moneyDigits >= 0 && pnls.moneyDigits <= 8;
+    const seenPnlIds = new Set<number>();
     for (const entry of pnls.entries) {
-      if (
-        !Number.isSafeInteger(entry.positionId) ||
-        !Number.isSafeInteger(entry.netUnrealizedPnL)
-      ) {
-        continue;
-      }
-      if (pnlByPosition.has(entry.positionId)) duplicatePnl.add(entry.positionId);
+      if (!entry || !Number.isSafeInteger(entry.positionId) || entry.positionId <= 0) continue;
+      if (seenPnlIds.has(entry.positionId)) duplicatePnl.add(entry.positionId);
+      seenPnlIds.add(entry.positionId);
+      if (!Number.isSafeInteger(entry.netUnrealizedPnL)) continue;
       pnlByPosition.set(entry.positionId, entry.netUnrealizedPnL);
     }
     // One batched SymbolById for every distinct symbol, one spot quote each.
@@ -2643,7 +2642,10 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         takeProfit:
           position.takeProfit !== undefined ? wirePriceToDecimalString(position.takeProfit) : '0',
         unrealisedPnl: moneyToDecimalString(
-          validDigits && netPnl !== undefined && !duplicatePnl.has(position.positionId)
+          pnls.accountEvidenceVerified &&
+            validDigits &&
+            netPnl !== undefined &&
+            !duplicatePnl.has(position.positionId)
             ? netPnl
             : 0,
           validDigits ? pnls.moneyDigits : 2,
