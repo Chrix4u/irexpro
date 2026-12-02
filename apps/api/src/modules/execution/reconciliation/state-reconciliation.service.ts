@@ -1053,6 +1053,22 @@ export class StateReconciliationService {
               const providerEntry = await adapter.getOrderById(trade.externalOrderId);
               verifiedPositionRef = proveCtraderEntryOrderPositionRef(trade, providerEntry);
             }
+            if (
+              !trade.externalPositionId &&
+              !verifiedPositionRef &&
+              trade.externalOrderId &&
+              trade.fillPrice &&
+              adapter.getDemoOpeningPositionRef
+            ) {
+              verifiedPositionRef = await adapter.getDemoOpeningPositionRef({
+                reference: trade.externalOrderId,
+                instrument: trade.instrument,
+                direction: trade.direction,
+                lotSize: trade.lotSize,
+                fillPrice: trade.fillPrice,
+                openedAt: trade.openedAt,
+              });
+            }
             if (!trade.externalPositionId && !verifiedPositionRef) {
               recordCloseRecovery('aged', 'PROVIDER_POSITION_ID_UNPROVEN');
               continue;
@@ -1072,9 +1088,13 @@ export class StateReconciliationService {
             // Bounded to this specific position's original entry: querying
             // from only the close order timestamp could hide partial deals.
             recoveryStage = 'RECOVERY_PROVIDER_HISTORY_ERROR';
-            const providerDeals = await adapter.getClosedTrades(
+            if (!adapter.getCompleteClosedTrades) {
+              recordCloseRecovery('aged', 'COMPLETE_HISTORY_CAPABILITY_UNAVAILABLE');
+              continue;
+            }
+            const providerDeals = await adapter.getCompleteClosedTrades(
               new Date(Math.max(0, trade.openedAt.getTime() - 60_000)),
-              agedAsOf,
+              new Date(Math.min(agedAsOf.getTime(), trade.closedAt.getTime() + 60_000)),
             );
             // Aged trades with NULL close economics need the settlement
             // backfilled FIRST (NULL-only CAS, unique-deal proof) so the

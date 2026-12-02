@@ -119,6 +119,20 @@ export interface IBrokerAdapter {
    */
   getCompleteClosedTrades?(from: Date, to: Date): Promise<BrokerClosedTrade[]>;
 
+  /**
+   * DEMO-only native opening-deal proof for a legacy reference that may be
+   * either an order ID or a position ID. Never infer the position solely
+   * from correlated price or timestamps.
+   */
+  getDemoOpeningPositionRef?(input: {
+    reference: string;
+    instrument: string;
+    direction: 'BUY' | 'SELL';
+    lotSize: string;
+    fillPrice: string;
+    openedAt: Date;
+  }): Promise<string | null>;
+
   // ─── Provider order state (Sprint 50 PR-4 — reconciliation read surface) ──
 
   /**

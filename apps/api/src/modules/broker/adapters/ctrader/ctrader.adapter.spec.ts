@@ -2707,6 +2707,74 @@ describe('CTraderAdapter', () => {
       },
     );
 
+    describe('legacy opening position identity proof', () => {
+      const timestamp = 1757000100000;
+      const entry = {
+        ...closingDeal(7654321, timestamp),
+        closePositionDetail: undefined,
+        executionPrice: 1.0865,
+        tradeSide: 1,
+      };
+      const request = {
+        reference: '7654321',
+        instrument: 'EURUSD',
+        direction: 'BUY' as const,
+        lotSize: '0.1',
+        fillPrice: '1.0865',
+        openedAt: new Date(timestamp),
+      };
+      function page(deals: Record<string, unknown>[], hasMore = false, foreign = false) {
+        server.on(CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ, (payload, envelope) =>
+          echo(
+            CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES,
+            {
+              ctidTraderAccountId: foreign
+                ? Number(payload.ctidTraderAccountId) + 1
+                : payload.ctidTraderAccountId,
+              deal: deals,
+              hasMore,
+            },
+            envelope,
+          ),
+        );
+      }
+      it.each(['7654321', '7654323'])(
+        'proves the exact native position from legacy reference %s',
+        async (reference) => {
+          page([entry]);
+          await connectDemo();
+          await expect(adapter.getDemoOpeningPositionRef({ ...request, reference })).resolves.toBe(
+            '7654321',
+          );
+        },
+      );
+      it.each([
+        { executionPrice: 1.0866 },
+        { filledVolume: 500_000 },
+        { tradeSide: 2 },
+        { dealStatus: 3 },
+      ])('rejects mismatched or partial opening evidence %o', async (override) => {
+        page([{ ...entry, ...override }]);
+        await connectDemo();
+        await expect(adapter.getDemoOpeningPositionRef(request)).resolves.toBeNull();
+      });
+      it('refuses an order/position namespace collision', async () => {
+        page([entry, { ...entry, dealId: 999, orderId: 7654321, positionId: 987 }]);
+        await connectDemo();
+        await expect(adapter.getDemoOpeningPositionRef(request)).resolves.toBeNull();
+      });
+      it.each([
+        [true, false],
+        [false, true],
+      ])('refuses incomplete or foreign account history', async (hasMore, foreign) => {
+        page([entry], hasMore, foreign);
+        await connectDemo();
+        await expect(adapter.getDemoOpeningPositionRef(request)).rejects.toMatchObject({
+          code: BrokerErrorCode.BROKER_SERVER_ERROR,
+        });
+      });
+    });
+
     it('stops at the first page when hasMore is false', async () => {
       await connectDemo();
       const trades = await adapter.getClosedTrades(new Date(), new Date());
