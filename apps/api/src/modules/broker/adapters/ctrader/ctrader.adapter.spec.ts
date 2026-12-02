@@ -1311,6 +1311,41 @@ describe('CTraderAdapter', () => {
       },
     );
 
+    it.each(['foreign-account', 'malformed-duplicate'] as const)(
+      'does not treat %s P&L as a verified mark or display value',
+      async (kind) => {
+        scriptReconcile([SAMPLE_POSITION], []);
+        server.on(CTRADER_PAYLOAD_TYPE.GET_POSITION_UNREALIZED_PNL_REQ, (payload, envelope) =>
+          echo(
+            CTRADER_PAYLOAD_TYPE.GET_POSITION_UNREALIZED_PNL_RES,
+            {
+              ctidTraderAccountId:
+                kind === 'foreign-account'
+                  ? Number(payload.ctidTraderAccountId) + 1
+                  : payload.ctidTraderAccountId,
+              positionUnrealizedPnL: [
+                { positionId: 7654321, grossUnrealizedPnL: 100, netUnrealizedPnL: 100 },
+                ...(kind === 'malformed-duplicate'
+                  ? [{ positionId: 7654321, netUnrealizedPnL: 'invalid' }]
+                  : []),
+              ],
+              moneyDigits: 2,
+            },
+            envelope,
+          ),
+        );
+        await connectDemo();
+        const [position] = await adapter.getOpenPositions();
+        expect(position).toMatchObject({
+          unrealisedPnl: '0.00',
+          markSource: null,
+          markIsStale: true,
+        });
+        const [display] = await adapter.getOpenPositionDisplay();
+        expect(display.unrealisedPnl).toBeNull();
+      },
+    );
+
     it('finds an open position by the exact iRexPro client reference carried in label/comment', async () => {
       const reference = 'harness-exact-correlation-123';
       scriptReconcile(
