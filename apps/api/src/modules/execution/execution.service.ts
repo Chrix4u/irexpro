@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, DataSource, QueryDeepPartialEntity, Repository } from 'typeorm';
@@ -50,6 +51,7 @@ import { ExecutionIntent } from './orchestration/execution-intent.interface';
 import { TradeIntentNotUsableError, TradeIntentService } from './services/trade-intent.service';
 import { MarketSafetyError } from './orchestration/market-safety-gate.service';
 import { EmergencyFlattenProducer } from './jobs/emergency-flatten.producer';
+import { finalizeFreshUnsentEntry } from './reconciliation/proven-unsent-entry';
 
 /** Invalidation reason stamped on RiskGrants when the session authority
  *  generation advances (mode change / end / suspension — issue #298). */
@@ -789,6 +791,57 @@ export class ExecutionService {
           },
         });
         Object.assign(trade, outcome.trade ?? {});
+
+        // Resolve a fresh definitive local refusal immediately, using the
+        // same locked entry proof and atomic allocation release as the
+        // scheduled recovery. Ambiguous sends and closes never enter here.
+        if (
+          dispatch.outcome === 'UNKNOWN' &&
+          certainty === ProviderDispatchCertainty.DEFINITELY_NOT_SENT &&
+          outcome.outcome === 'APPLIED' &&
+          trade.status === TradeStatus.RECONCILIATION_PENDING
+        ) {
+          const finalizedOrderId = await finalizeFreshUnsentEntry(
+            this.tradeRepo.manager,
+            trade.id,
+            userId,
+            connection.id,
+            dispatch,
+          ).catch((err: unknown) => {
+            this.logger.warn(
+              'Immediate proven-unsent convergence deferred to scheduled reconciliation: ' +
+                (err instanceof Error ? err.name : 'unknown error'),
+            );
+            return null;
+          });
+          if (finalizedOrderId) {
+            trade.status = TradeStatus.REJECTED;
+            await this.auditService.log({
+              actorUserId: userId,
+              action: AuditAction.TRADE_REJECTED,
+              resourceType: 'Trade',
+              resourceId: trade.id,
+              metadata: {
+                reason,
+                orderId: finalizedOrderId,
+                signalId,
+                dispatchCertainty: certainty,
+                convergence: 'PROVEN_UNSENT_ENTRY',
+              },
+              severity: AuditSeverity.WARNING,
+            });
+            this.eventBus.publish(DomainEventType.TRADE_REJECTED, userId, {
+              tradeId: trade.id,
+              userId,
+              instrument: order.instrument,
+              direction: order.direction,
+              volume: order.lotSize,
+              status: 'REJECTED',
+              reason,
+            });
+            break;
+          }
+        }
 
         await this.auditService.log({
           actorUserId: userId,
@@ -1700,6 +1753,9 @@ export class ExecutionService {
       }
       return created;
     } catch (err) {
+      if ((err as { code?: string } | null)?.code === 'PMA01') {
+        throw new ServiceUnavailableException('Trading is temporarily closed for maintenance.');
+      }
       if (this.isUniqueConstraintViolation(err)) {
         // A concurrent start won the partial-unique race — re-read the winner
         // (bounded retry: the winner's commit can trail the violation by a

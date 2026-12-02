@@ -59,6 +59,7 @@ import {
 } from '../execution/interfaces/execution-authority';
 import { RiskGrantService } from './risk-grant.service';
 import { RiskOrderGeometryService } from './risk-order-geometry.service';
+import { normalizeCtraderLiveProtectionGrid } from './ctrader-live-protection-grid';
 import { DomainEventBus } from '../events/event-bus.service';
 import { DomainEventType } from '../events/enums/domain-event-type.enum';
 import { ModuleRef } from '@nestjs/core';
@@ -1445,6 +1446,35 @@ export class RiskService {
               : 'DEMO_MARKET_GEOMETRY:REBASED',
           );
         }
+      }
+    }
+
+    // Correct non-executable fractional model prices BEFORE risk approval.
+    // Never change the already-grid-aligned model geometry or widen the SL.
+    // The subsequent mandatory minimum-distance, monetary-risk and leverage
+    // checks evaluate the corrected prices; no grant is issued for invalid
+    // or collapsed protection. The original strategy intent stays intact.
+    if (
+      marketEntry &&
+      entry &&
+      liveNewExposure &&
+      connection.brokerId === 'pepperstone-ctrader' &&
+      connection.providerBrokerIdentity === 'pepperstone' &&
+      geometry.instrumentSpec &&
+      trade.stopLoss &&
+      trade.takeProfit
+    ) {
+      const normalized = normalizeCtraderLiveProtectionGrid({
+        direction: trade.direction,
+        entry,
+        stopLoss: trade.stopLoss,
+        takeProfit: trade.takeProfit,
+        digits: geometry.instrumentSpec.digits,
+      });
+      if (normalized?.changed) {
+        trade.stopLoss = normalized.stopLoss;
+        trade.takeProfit = normalized.takeProfit;
+        appliedRules.push('LIVE_MARKET_GEOMETRY:PROTECTION_GRID_NORMALIZED');
       }
     }
 

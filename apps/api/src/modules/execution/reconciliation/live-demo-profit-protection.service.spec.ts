@@ -82,6 +82,9 @@ describe('LiveDemoProfitProtectionService', () => {
             stopLoss: String(rows[0]?.stop_loss ?? '1.11250'),
             takeProfit: '1.11380',
             unrealisedPnl: currentPnl,
+            markSource: 'PROVIDER',
+            markIsStale: false,
+            markObservedAt: new Date(Date.now() - 500),
             openedAt: new Date('2026-10-28T08:55:00.000Z'),
             commission: '0',
             swap: '0',
@@ -2047,16 +2050,160 @@ describe('LiveDemoProfitProtectionService', () => {
     );
   });
 
-  it('never applies automatic profit protection to a real-money LIVE connection', async () => {
-    const h = harness([candidate()], '7.00', 'LIVE');
+  describe('separate exact-account LIVE profit protection', () => {
+    const now = new Date('2026-10-28T09:05:00.000Z');
+    const keys = [
+      'IREXPRO_OWNER_LIVE_PROFIT_PROTECTION',
+      'IREXPRO_OWNER_LIVE_PROFIT_PROTECTION_APPROVED_FROM',
+      'IREXPRO_OWNER_LIVE_PROFIT_PROTECTION_CONNECTION_ID',
+      'VPS_FOREX_SCANNER_USER_ID',
+    ] as const;
+    let saved: Record<string, string | undefined>;
+    beforeEach(() => {
+      saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+      jest.spyOn(Date, 'now').mockReturnValue(now.getTime());
+      process.env.IREXPRO_OWNER_LIVE_PROFIT_PROTECTION = 'enabled';
+      process.env.IREXPRO_OWNER_LIVE_PROFIT_PROTECTION_APPROVED_FROM = '2026-10-28T08:00:00Z';
+      process.env.IREXPRO_OWNER_LIVE_PROFIT_PROTECTION_CONNECTION_ID = 'conn-1';
+      process.env.VPS_FOREX_SCANNER_USER_ID = 'user-1';
+    });
+    afterEach(() => {
+      jest.restoreAllMocks();
+      for (const k of keys) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    });
 
-    await h.service.runOnce(new Date('2026-10-28T09:05:00.000Z'));
+    function liveHarness(
+      rowChange: Record<string, unknown> = {},
+      connectionChange: Record<string, unknown> = {},
+      positionChange: Record<string, unknown> = {},
+    ) {
+      const row = candidate({
+        account_currency: 'USD',
+        lot_size: '0.01',
+        live_initial_risk_pnl: '1',
+        fill_price: '1.11300',
+        trade_intent_id: 'intent-1',
+        max_favorable_pnl: '1.1',
+        path_peak_observed_at: new Date('2026-10-28T09:03:00Z'),
+        ...rowChange,
+      });
+      const h = harness([row], '0.20', 'LIVE');
+      const connection = {
+        id: 'conn-1',
+        userId: 'user-1',
+        brokerId: 'pepperstone-ctrader',
+        providerBrokerIdentity: 'pepperstone',
+        accountType: 'LIVE',
+        accountCurrency: 'USD',
+        status: 'CONNECTED',
+        authorizationStatus: 'ACTIVE',
+        credentialStatus: 'VERIFIED',
+        credentialGeneration: 3,
+        deletedAt: null,
+        ...connectionChange,
+      };
+      const position = {
+        externalOrderId: 'position-7001',
+        instrument: 'EURUSD',
+        direction: 'BUY',
+        lotSize: '0.01',
+        openPrice: '1.11300',
+        currentPrice: '1.11340',
+        stopLoss: '1.11250',
+        takeProfit: '1.11380',
+        unrealisedPnl: '0.20',
+        markObservedAt: new Date(now.getTime() - 500),
+        markSource: 'PROVIDER',
+        markIsStale: false,
+        ...positionChange,
+      };
+      h.brokerService.getOpenPositionsForConnection.mockResolvedValue({
+        connection,
+        positions: [position],
+      });
+      h.brokerService.findConnectionById = jest.fn().mockResolvedValue(connection);
+      return { ...h, connection, position };
+    }
 
-    expect(h.executionService.closeTrade).not.toHaveBeenCalled();
-    expect(h.query).toHaveBeenCalledWith(
-      expect.stringContaining('UPDATE trading.trades'),
-      expect.anything(),
+    it.each(['EARLY_TRANSITION', 'TREND_CONTINUATION', 'CONFIRMED_REVERSAL'])(
+      'routes an independently approved %s existing position through the durable close boundary',
+      async (strategy_route) => {
+        const h = liveHarness({ strategy_route });
+        await h.service.runOnce(now);
+        expect(h.executionService.closeTrade).toHaveBeenCalledTimes(1);
+        expect(h.executionService.closeTrade).toHaveBeenCalledWith(
+          'trade-1',
+          'user-1',
+          TradeCloseReason.PROFIT_PROTECTION,
+        );
+      },
     );
+
+    it('accepts the canonical FX slash alias without broadening symbol identity', async () => {
+      const h = liveHarness({}, {}, { instrument: 'EUR/USD' });
+      await h.service.runOnce(now);
+      expect(h.executionService.closeTrade).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not act on a broker mark that predates the trade opening', async () => {
+      const h = liveHarness({ opened_at: new Date(now.getTime() - 100) });
+      await h.service.runOnce(now);
+      expect(h.executionService.closeTrade).not.toHaveBeenCalled();
+    });
+
+    it('default off remains observation-only', async () => {
+      delete process.env.IREXPRO_OWNER_LIVE_PROFIT_PROTECTION;
+      const h = liveHarness();
+      await h.service.runOnce(now);
+      expect(h.executionService.closeTrade).not.toHaveBeenCalled();
+      expect(h.query).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE trading.trades'),
+        expect.anything(),
+      );
+    });
+
+    it.each([
+      [{}, { userId: 'foreign-owner' }, {}],
+      [{}, { accountType: 'LIVE', authorizationStatus: 'CONNECTED' }, {}],
+      [{}, { credentialStatus: 'ROTATED' }, {}],
+      [{}, { id: 'foreign-connection' }, {}],
+      [{}, {}, { markObservedAt: null }],
+      [{}, {}, { markIsStale: true }],
+      [{}, {}, { markSource: 'REST_M5' }],
+      [{}, {}, { lotSize: '0.02' }],
+      [{}, {}, { stopLoss: '1.11200' }],
+      [{}, {}, { direction: 'SELL' }],
+      [{ live_initial_risk_pnl: null }, {}, {}],
+      [{ opened_at: new Date('2026-10-28T07:00:00Z') }, {}, {}],
+      [{ external_position_id: null }, {}, {}],
+    ])('refuses unapproved or unproven LIVE scope: %o %o %o', async (row, connection, position) => {
+      const h = liveHarness(row, connection, position);
+      await h.service.runOnce(now);
+      expect(h.executionService.closeTrade).not.toHaveBeenCalled();
+    });
+
+    it('refuses when the account credential generation changes before the close', async () => {
+      const h = liveHarness();
+      h.brokerService.findConnectionById.mockResolvedValue({
+        ...h.connection,
+        credentialGeneration: 4,
+      });
+      await h.service.runOnce(now);
+      expect(h.executionService.closeTrade).not.toHaveBeenCalled();
+    });
+
+    it('refuses ambiguous provider position identity', async () => {
+      const h = liveHarness();
+      h.brokerService.getOpenPositionsForConnection.mockResolvedValue({
+        connection: h.connection,
+        positions: [h.position, h.position],
+      });
+      await h.service.runOnce(now);
+      expect(h.executionService.closeTrade).not.toHaveBeenCalled();
+    });
   });
   it('reviews owner DEMO position once per minute without delaying an already-due profit close', async () => {
     const fields = [

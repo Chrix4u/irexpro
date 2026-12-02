@@ -92,7 +92,9 @@ export type FinalDispatchBlockedReason =
   // re-verified at the final broker dispatch boundary; a forged, expired,
   // revoked or mismatched CROSS_STRATEGY_ARBITRATION claim is a typed
   // zero-provider-call rejection.
-  | 'STRATEGY_EXECUTION_CONTRACT_INVALID';
+  | 'STRATEGY_EXECUTION_CONTRACT_INVALID'
+  // Main #920: maintenance admission control at the final dispatch boundary.
+  | 'MAINTENANCE_ADMISSION_CLOSED';
 
 /** 409-style reasons (conflict family — the caller may reload + re-request). */
 const CONFLICT_REASONS: readonly FinalDispatchBlockedReason[] = [
@@ -594,6 +596,11 @@ export class FinalDispatchBoundary {
       });
     } catch (err) {
       const message = (err as Error).message ?? '';
+      if ((err as { code?: string } | null)?.code === 'PMA01') {
+        throw await this.blocked(boundaryInput, operationClass, 'MAINTENANCE_ADMISSION_CLOSED', {
+          message: 'Trading maintenance admission is closed — no new exposure was committed.',
+        });
+      }
       throw await this.blocked(
         boundaryInput,
         operationClass,

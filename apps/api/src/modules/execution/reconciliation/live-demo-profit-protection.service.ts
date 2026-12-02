@@ -11,6 +11,11 @@ import { CTRADER_FAMILY_BROKER_IDS } from '../../broker/registry/broker-catalog'
 import { ExecutionService } from '../execution.service';
 import { TradeCloseReason } from '../entities/trade.entity';
 import { evaluatePaperProfitLock } from '../../broker/adapters/paper-broker.adapter';
+import {
+  evaluateLiveProfitProtection,
+  isFreshLiveProtectionMark,
+} from './live-profit-protection-policy';
+import type { BrokerConnection } from '../../broker/entities/broker-connection.entity';
 import { evaluateProtectedRunnerShadow } from './protected-runner-shadow';
 import { evaluateVerifiedProtectedRunnerStopShadow } from './verified-profit-runner-stop-shadow';
 import { evaluateProfitLockPatienceShadow } from './profit-lock-patience-shadow';
@@ -474,6 +479,9 @@ interface OpenAiTradeRow {
   path_observation_count: string | number | null;
   path_peak_observed_at: Date | string | null;
   initial_risk_pnl: string | number | null;
+  live_initial_risk_pnl?: string | number | null;
+  fill_price?: string | number | null;
+  trade_intent_id?: string | null;
   stop_loss: string | number | null;
   take_profit: string | number | null;
   path_last_observed_at: Date | string | null;
@@ -491,6 +499,13 @@ function finite(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+// Accept only standard FX presentation aliases, not arbitrary symbol suffixes.
+function sameLiveFxInstrument(a: string, b: string): boolean {
+  const canonical = (name: string) =>
+    /^[A-Za-z]{3}\/?[A-Za-z]{3}$/.test(name) ? name.replace('/', '').toUpperCase() : name;
+  return canonical(a) === canonical(b);
 }
 
 function money(value: number): string {
@@ -531,7 +546,13 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
     this.timer = setInterval(() => void this.runOnce(), LIVE_DEMO_PROFIT_PROTECTION_INTERVAL_MS);
     this.timer.unref?.();
     this.logger.log(
-      `cTrader DEMO profit protection enabled cadence=${LIVE_DEMO_PROFIT_PROTECTION_INTERVAL_MS / 1000}s authority=PROFIT_PROTECTION LIVE=false`,
+      `cTrader DEMO profit protection enabled cadence=${LIVE_DEMO_PROFIT_PROTECTION_INTERVAL_MS / 1000}s authority=PROFIT_PROTECTION liveProtectionRequested=${process.env.IREXPRO_OWNER_LIVE_PROFIT_PROTECTION === 'enabled'}`,
+    );
+    this.logger.log(
+      'Owner exact-account LIVE profit protection ' +
+        (process.env.IREXPRO_OWNER_LIVE_PROFIT_PROTECTION === 'enabled'
+          ? 'REQUESTED_REQUIRES_SCOPE_AND_FRESH_EVIDENCE'
+          : 'DISABLED_OBSERVATION_ONLY'),
     );
     this.logger.log(
       `Pepperstone owner USD DEMO progressive TP-relative peak retention ` +
@@ -630,13 +651,15 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
             const providerPositionId = trade.external_position_id ?? trade.external_order_id;
             if (!providerPositionId) continue;
             const position = positions.get(providerPositionId);
-            if (!position) continue;
+            if (!position || position.markIsStale === true) continue;
             // LIVE observations require a fresh, matching provider position.
             // This cannot confer exit authority or change provider orders.
             if (
               accountMode === 'LIVE' &&
-              (position.markIsStale === true ||
-                position.instrument.toUpperCase() !== trade.instrument.toUpperCase() ||
+              (!isFreshLiveProtectionMark(position, Date.now()) ||
+                snapshot.positions.filter((p) => p.externalOrderId === providerPositionId)
+                  .length !== 1 ||
+                !sameLiveFxInstrument(position.instrument, trade.instrument) ||
                 position.direction !== trade.direction)
             )
               continue;
@@ -653,11 +676,12 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
             const profitGiveback = Math.max(0, maxFavorablePnl - currentPnl);
             const observationCount = Math.max(0, Number(trade.path_observation_count) || 0) + 1;
             const isNewPeak = currentPnl > previousPeak;
+            const markTime = accountMode === 'LIVE' ? position.markObservedAt! : observedAt;
             const peakObservedAt = isNewPeak
-              ? observedAt
+              ? markTime
               : trade.path_peak_observed_at
                 ? new Date(trade.path_peak_observed_at)
-                : observedAt;
+                : markTime;
 
             await this.persistTelemetry({
               tradeId: trade.trade_id,
@@ -666,10 +690,22 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
               profitGiveback,
               observationCount,
               peakObservedAt,
-              observedAt,
+              observedAt: markTime,
             });
 
             // Observation is shared; existing DEMO-only execution pilots stay fenced.
+            if (accountMode === 'LIVE') {
+              await this.protectApprovedLivePosition(
+                trade,
+                position,
+                snapshot.connection,
+                snapshot.positions,
+                maxFavorablePnl,
+                currentPnl,
+                peakObservedAt,
+              );
+              continue;
+            }
             if (accountMode !== 'DEMO') continue;
 
             // Owner Pepperstone USD DEMO: analyze ongoing profitable positions
@@ -1627,6 +1663,116 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
     } finally {
       this.running = false;
     }
+  }
+
+  /**
+   * A separate owner/account opt-in for future trades only. Existing DEMO
+   * pilot authority must never leak through this branch. Exact scope and
+   * native evidence are checked again immediately before the existing
+   * idempotent, risk-reducing close boundary.
+   */
+  private async protectApprovedLivePosition(
+    trade: OpenAiTradeRow,
+    position: BrokerPosition,
+    connection: BrokerConnection,
+    positions: BrokerPosition[],
+    peak: number,
+    current: number,
+    peakObservedAt: Date,
+  ): Promise<void> {
+    const approvedFrom = Date.parse(
+      process.env.IREXPRO_OWNER_LIVE_PROFIT_PROTECTION_APPROVED_FROM ?? '',
+    );
+    const opened = trade.opened_at == null ? NaN : new Date(trade.opened_at).getTime();
+    const owner = process.env.VPS_FOREX_SCANNER_USER_ID;
+    const approvedConnection = process.env.IREXPRO_OWNER_LIVE_PROFIT_PROTECTION_CONNECTION_ID;
+    const scoped = (candidate: BrokerConnection) =>
+      process.env.IREXPRO_OWNER_LIVE_PROFIT_PROTECTION === 'enabled' &&
+      !!owner &&
+      !!approvedConnection &&
+      candidate.id === approvedConnection &&
+      candidate.id === trade.broker_connection_id &&
+      candidate.userId === owner &&
+      trade.user_id === owner &&
+      candidate.brokerId === 'pepperstone-ctrader' &&
+      candidate.providerBrokerIdentity === 'pepperstone' &&
+      candidate.accountType === 'LIVE' &&
+      candidate.accountCurrency === 'USD' &&
+      trade.account_currency === 'USD' &&
+      candidate.status === 'CONNECTED' &&
+      candidate.authorizationStatus === 'ACTIVE' &&
+      candidate.credentialStatus === 'VERIFIED' &&
+      candidate.deletedAt === null &&
+      Number.isInteger(candidate.credentialGeneration) &&
+      candidate.credentialGeneration >= 0;
+    if (
+      !scoped(connection) ||
+      !Number.isFinite(approvedFrom) ||
+      !Number.isFinite(opened) ||
+      opened < approvedFrom ||
+      approvedFrom > Date.now() ||
+      !trade.trade_intent_id ||
+      !trade.external_position_id ||
+      position.externalOrderId !== trade.external_position_id ||
+      positions.filter((p) => p.externalOrderId === trade.external_position_id).length !== 1 ||
+      !sameLiveFxInstrument(position.instrument, trade.instrument) ||
+      position.direction !== trade.direction ||
+      !isFreshLiveProtectionMark(position, Date.now()) ||
+      position.markObservedAt!.getTime() < opened ||
+      !Number.isFinite(peakObservedAt.getTime()) ||
+      peakObservedAt.getTime() < opened ||
+      peakObservedAt.getTime() > Date.now()
+    )
+      return;
+    const lots = finite(trade.lot_size);
+    const risk = finite(trade.live_initial_risk_pnl);
+    const fill = finite(trade.fill_price);
+    const stop = finite(trade.stop_loss);
+    const tp = finite(trade.take_profit);
+    if (
+      lots === null ||
+      risk === null ||
+      fill === null ||
+      stop === null ||
+      tp === null ||
+      [lots, risk, fill, stop, tp].some((x) => x <= 0) ||
+      finite(position.lotSize) !== lots ||
+      finite(position.openPrice) !== fill ||
+      finite(position.stopLoss) !== stop ||
+      finite(position.takeProfit) !== tp ||
+      (trade.direction === 'BUY' ? !(stop < fill && fill < tp) : !(tp < fill && fill < stop))
+    )
+      return;
+    const verdict = evaluateLiveProfitProtection({
+      peak,
+      current,
+      initialRisk: risk,
+      lots,
+      strategyRoute: trade.strategy_route,
+      isM1Strategy: trade.is_m1_strategy,
+    });
+    if (!verdict.shouldClose) return;
+    // Refresh the exact connection's authorization/credential generation.
+    // closeTrade revalidates its own dispatch authority and performs a
+    // position-reducing operation, not an entry or stop amendment.
+    const latest = await this.brokerService.findConnectionById(
+      trade.broker_connection_id,
+      trade.user_id,
+    );
+    if (
+      !scoped(latest) ||
+      latest.credentialGeneration !== connection.credentialGeneration ||
+      !isFreshLiveProtectionMark(position, Date.now())
+    )
+      return;
+    this.logger.warn(
+      `Owner LIVE PROFIT_PROTECTION trade=${trade.trade_id} peak=${money(peak)} current=${money(current)} floor=${verdict.floor} reserve=${verdict.costReserve}`,
+    );
+    await this.executionService.closeTrade(
+      trade.trade_id,
+      trade.user_id,
+      TradeCloseReason.PROFIT_PROTECTION,
+    );
   }
 
   private isOwnerDemoProtectedRunnerScope(
@@ -3057,6 +3203,8 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
         t.instrument,
         t.direction,
         t.lot_size,
+        t.fill_price,
+        t.trade_intent_id,
         t.account_currency,
         t.max_favorable_pnl,
         t.max_adverse_pnl,
@@ -3079,6 +3227,7 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
           NULLIF(ca.sizing_inputs->>'finalRiskAtStop', '')::numeric,
           NULLIF(ca.sizing_inputs->>'riskAmount', '')::numeric
         ) AS initial_risk_pnl,
+        NULLIF(ca.sizing_inputs->>'finalRiskAtStop', '')::numeric AS live_initial_risk_pnl,
         t.stop_loss,
         t.take_profit,
         t.path_last_observed_at,
@@ -3089,10 +3238,12 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
         ) AS is_m1_strategy
       FROM trading.trades t
       LEFT JOIN trading.trade_intents ti ON ti.id = t.trade_intent_id
+        AND ti.user_id = t.user_id AND ti.broker_connection_id = t.broker_connection_id
       LEFT JOIN LATERAL (
         SELECT sizing_inputs
         FROM trading.capital_allocations ca0
         WHERE ca0.trade_intent_id = t.trade_intent_id
+          AND ca0.user_id = t.user_id AND ca0.broker_connection_id = t.broker_connection_id
           AND ca0.created_at <= t.opened_at
         ORDER BY ca0.created_at DESC
         LIMIT 1

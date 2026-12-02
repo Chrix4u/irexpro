@@ -368,6 +368,28 @@ describe('ExecutionOrchestrator provider-write certainty (Sprint 56 correction r
     expect(orderService.markReconciliationPending).not.toHaveBeenCalled();
   });
 
+  it('does not retry a permanent pre-send validation failure', async () => {
+    adapter.placeOrder.mockRejectedValue(
+      new BrokerAdapterError(
+        BrokerErrorCode.INVALID_REQUEST,
+        'protection geometry cannot be represented',
+        undefined,
+        false,
+        ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+      ),
+    );
+    const pending = orchestrator.dispatchOrder(intent, connection);
+    await jest.advanceTimersByTimeAsync(ALL_RETRY_AND_TIMEOUT_DELAYS_MS);
+    const result = await pending;
+    expect(adapter.placeOrder).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      outcome: 'UNKNOWN',
+      certainty: ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+    });
+    expect(orderService.markReconciliationPending).toHaveBeenCalledTimes(1);
+    expect(orderService.applyFill).not.toHaveBeenCalled();
+  });
+
   // ─── C. Ambiguous WebSocket write → no retry despite retryable=true ─────
 
   it('C. ambiguous WebSocket write (MAY_HAVE_REACHED_PROVIDER + retryable) → NO retry, reconciliation pending', async () => {

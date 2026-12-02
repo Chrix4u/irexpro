@@ -327,6 +327,47 @@ export class ProtectiveOrderReconciliationService {
       }
     }
 
+    // LIVE reconciliation must never relax an existing stronger broker SL.
+    // This is a non-action safety guard, not a DEMO runner or amendment
+    // permission. A TP discrepancy remains a critical unresolved repair.
+    if (
+      connection.accountType === 'LIVE' &&
+      connection.brokerId === 'pepperstone-ctrader' &&
+      providerSl?.isPositive()
+    ) {
+      const exactPosition =
+        connection.userId === trade.userId &&
+        connection.id === trade.brokerConnectionId &&
+        connection.providerBrokerIdentity === 'pepperstone' &&
+        connection.accountCurrency === trade.accountCurrency &&
+        !!trade.externalPositionId &&
+        position.externalOrderId === trade.externalPositionId &&
+        position.direction === trade.direction &&
+        position.instrument === trade.instrument &&
+        ExactDecimal.tryParse(position.lotSize)?.isPositive() === true &&
+        ExactDecimal.tryParse(trade.lotSize)?.eq(ExactDecimal.parse(position.lotSize)) === true;
+      const stronger =
+        trade.direction === 'BUY'
+          ? providerSl.gt(internalSl)
+          : trade.direction === 'SELL' && providerSl.lt(internalSl);
+      if (!exactPosition || (stronger && !tpOk)) {
+        const detail = !exactPosition
+          ? 'LIVE protective repair requires exact position identity; no amendment sent'
+          : 'stronger LIVE broker SL preserved; TP drift requires independent reconciliation';
+        await this.auditTradeFailure(trade, 'REPAIR_FAILED', detail);
+        return { tradeId: trade.id, externalOrderId, outcome: 'REPAIR_FAILED', detail };
+      }
+      if (stronger) {
+        return {
+          tradeId: trade.id,
+          externalOrderId,
+          outcome: 'PROFIT_STOP_PRESERVED_REQUIRES_SYNC',
+          detail:
+            'stronger LIVE broker SL preserved; no relaxing amendment; authority sync required',
+        };
+      }
+    }
+
     // MISSING or DEVIATED at the provider → ONE repair attempt this cycle:
     // restore the INTERNAL authoritative protective levels (risk-reducing).
     const detail = !providerSl?.isPositive()
