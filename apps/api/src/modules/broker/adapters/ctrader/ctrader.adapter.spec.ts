@@ -1282,6 +1282,35 @@ describe('CTraderAdapter', () => {
       });
     });
 
+    it.each([
+      { entries: [] },
+      {
+        entries: [
+          { positionId: 7654321, grossUnrealizedPnL: 100, netUnrealizedPnL: 100 },
+          { positionId: 7654321, grossUnrealizedPnL: 200, netUnrealizedPnL: 200 },
+        ],
+      },
+    ])(
+      'does not provide executable mark evidence for missing or duplicate broker P&L: %j',
+      async ({ entries }) => {
+        scriptReconcile([SAMPLE_POSITION], []);
+        server.on(CTRADER_PAYLOAD_TYPE.GET_POSITION_UNREALIZED_PNL_REQ, (payload, envelope) =>
+          echo(
+            CTRADER_PAYLOAD_TYPE.GET_POSITION_UNREALIZED_PNL_RES,
+            {
+              ctidTraderAccountId: payload.ctidTraderAccountId,
+              positionUnrealizedPnL: entries,
+              moneyDigits: 2,
+            },
+            envelope,
+          ),
+        );
+        await connectDemo();
+        const [mapped] = await adapter.getOpenPositions();
+        expect(mapped).toMatchObject({ markSource: null, markObservedAt: null, markIsStale: true });
+      },
+    );
+
     it('finds an open position by the exact iRexPro client reference carried in label/comment', async () => {
       const reference = 'harness-exact-correlation-123';
       scriptReconcile(

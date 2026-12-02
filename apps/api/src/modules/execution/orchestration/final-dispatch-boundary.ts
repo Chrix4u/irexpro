@@ -86,7 +86,8 @@ export type FinalDispatchBlockedReason =
   | 'SHARED_PROVIDER_VERIFICATION_REVISION_MISMATCH'
   | 'EXECUTION_CONTROL_REVISION_MISMATCH'
   | 'KILL_SWITCH_PROFILE_REVISION_MISMATCH'
-  | 'ORDER_COMMITMENT_TRANSITION_LOST';
+  | 'ORDER_COMMITMENT_TRANSITION_LOST'
+  | 'MAINTENANCE_ADMISSION_CLOSED';
 
 /** 409-style reasons (conflict family — the caller may reload + re-request). */
 const CONFLICT_REASONS: readonly FinalDispatchBlockedReason[] = [
@@ -588,6 +589,11 @@ export class FinalDispatchBoundary {
       });
     } catch (err) {
       const message = (err as Error).message ?? '';
+      if ((err as { code?: string } | null)?.code === 'PMA01') {
+        throw await this.blocked(boundaryInput, operationClass, 'MAINTENANCE_ADMISSION_CLOSED', {
+          message: 'Trading maintenance admission is closed — no new exposure was committed.',
+        });
+      }
       throw await this.blocked(
         boundaryInput,
         operationClass,

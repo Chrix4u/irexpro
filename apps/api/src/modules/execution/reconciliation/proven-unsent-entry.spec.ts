@@ -1,9 +1,15 @@
 import { EntityManager } from 'typeorm';
 import { Trade, TradeStatus } from '../entities/trade.entity';
 import { Order } from '../orders/order.entity';
+import { OrderFillEvidence } from '../orders/order-fill-evidence.entity';
+import { ProviderDispatchCertainty } from '../../broker/interfaces/provider-dispatch-certainty';
 import { OrderStatus } from '../orders/order.enums';
 import { CapitalAllocation } from '../entities/capital-allocation.entity';
-import { proveUnsentEntry, reconcileProvenUnsentEntry } from './proven-unsent-entry';
+import {
+  finalizeFreshUnsentEntry,
+  proveUnsentEntry,
+  reconcileProvenUnsentEntry,
+} from './proven-unsent-entry';
 
 const trade = (overrides = {}) =>
   ({
@@ -65,6 +71,8 @@ describe('proven unsent entry reconciliation', () => {
     { filledQuantity: '0.01' },
     { avgFillPrice: '1.09' },
     { providerOrderId: 'p' },
+    { providerPositionId: 'position' },
+    { providerDealId: 'deal' },
     { clientOrderId: 'close-trade' },
     { brokerConnectionId: 'other' },
     { direction: 'BUY' },
@@ -78,6 +86,7 @@ describe('proven unsent entry reconciliation', () => {
     const updateTrade = jest.fn().mockResolvedValue({ affected: 1 });
     const updateOrder = jest.fn().mockResolvedValue({ affected: 1 });
     const updateAllocation = jest.fn().mockResolvedValue({ affected: 1 });
+    const fillCount = jest.fn().mockResolvedValue(0);
     const tx = {
       getRepository: jest.fn((entity: unknown) => {
         if (entity === Trade)
@@ -92,13 +101,14 @@ describe('proven unsent entry reconciliation', () => {
             update: updateOrder,
           };
         if (entity === CapitalAllocation) return { update: updateAllocation };
+        if (entity === OrderFillEvidence) return { count: fillCount };
         throw Error('unexpected entity');
       }),
     };
     const manager = {
       transaction: (fn: (m: unknown) => unknown) => fn(tx),
     } as unknown as EntityManager;
-    return { manager, updateTrade, updateOrder, updateAllocation };
+    return { manager, updateTrade, updateOrder, updateAllocation, fillCount };
   }
   it('converges the order, trade and allocation in one transaction', async () => {
     const h = harness();
@@ -125,6 +135,45 @@ describe('proven unsent entry reconciliation', () => {
         'connection',
         new Set(['sig-signal']),
       ),
+    ).toBeNull();
+    expect(h.updateOrder).not.toHaveBeenCalled();
+    expect(h.updateTrade).not.toHaveBeenCalled();
+    expect(h.updateAllocation).not.toHaveBeenCalled();
+  });
+  const receipt = () => ({
+    outcome: 'UNKNOWN' as const,
+    order: order(),
+    orderId: 'order',
+    reason: 'Dispatch error (DEFINITELY_NOT_SENT): precision',
+    certainty: ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+  });
+  it('immediately converges the exact fresh definitive dispatch receipt', async () => {
+    const h = harness();
+    expect(
+      await finalizeFreshUnsentEntry(h.manager, 'trade', 'user', 'connection', receipt()),
+    ).toBe('order');
+    expect(h.updateAllocation).toHaveBeenCalledTimes(1);
+  });
+  it('refuses an ambiguous or mismatched receipt', async () => {
+    const h = harness();
+    for (const bad of [
+      { ...receipt(), certainty: ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER },
+      { ...receipt(), orderId: 'different-order' },
+      { ...receipt(), order: order({ id: 'other', brokerConnectionId: 'foreign' }) },
+      { ...receipt(), reason: 'unclassified' },
+      { ...receipt(), order: order({ status: OrderStatus.FILLED }) },
+    ]) {
+      expect(
+        await finalizeFreshUnsentEntry(h.manager, 'trade', 'user', 'connection', bad),
+      ).toBeNull();
+    }
+    expect(h.updateAllocation).not.toHaveBeenCalled();
+  });
+  it('preserves a reservation if the immutable ledger contradicts non-dispatch', async () => {
+    const h = harness();
+    h.fillCount.mockResolvedValue(1);
+    expect(
+      await finalizeFreshUnsentEntry(h.manager, 'trade', 'user', 'connection', receipt()),
     ).toBeNull();
     expect(h.updateOrder).not.toHaveBeenCalled();
     expect(h.updateTrade).not.toHaveBeenCalled();

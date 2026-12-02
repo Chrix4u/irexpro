@@ -32,6 +32,7 @@ import { RiskGrantService } from '../risk/risk-grant.service';
 import { OrderKind, OrderTimeInForce } from './orders/order.enums';
 import { CreateOrderFillEvidenceLedger1795564800000 } from '../../database/migrations/1795564800000-CreateOrderFillEvidenceLedger';
 import { HardenOrderFillEvidenceLedger1795628400000 } from '../../database/migrations/1795628400000-HardenOrderFillEvidenceLedger';
+import { AddMaintenanceAdmissionBarrier1796241600000 } from '../../database/migrations/1796241600000-AddMaintenanceAdmissionBarrier';
 
 /**
  * Sprint 50 PR-3 — real-PostgreSQL concurrency proof for the execution
@@ -657,6 +658,55 @@ describe('ExecutionService — real PostgreSQL advisory-lock concurrency', () =>
       tradeCas,
       tradeIntentService,
     );
+  });
+
+  it('maintenance fence blocks the real execution commitment with zero broker calls and leaves its grant active', async () => {
+    if (process.env.DB_NAME !== 'irexpro_risk_concurrency' || process.env.NODE_ENV !== 'test') {
+      throw new Error('Maintenance integration requires the disposable CI database');
+    }
+    const migration = new AddMaintenanceAdmissionBarrier1796241600000();
+    const runner = dataSource.createQueryRunner();
+    const token = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    await runner.connect();
+    try {
+      await runner.startTransaction();
+      await migration.up(runner);
+      await runner.commitTransaction();
+      const granted = await grantedDecision('12345678-1234-4234-8234-123456789abc');
+      if (granted.decision !== 'APPROVED') throw new Error('Fixture grant must be approved');
+      await dataSource.query('SELECT trading.acquire_maintenance_admission(1,$1,$2)', [
+        token,
+        'ci-fixture',
+      ]);
+      const trade = await service.executeTrade(userId, granted);
+      expect(trade.status).toBe('REJECTED');
+      expect(placeOrder).not.toHaveBeenCalled();
+      const order = await dataSource.getRepository(Order).findOneByOrFail({ tradeId: trade.id });
+      expect(order.status).toBe('REJECTED');
+      expect(order.rejectReason).toContain('MAINTENANCE_ADMISSION_CLOSED');
+      const persistedGrant = await riskGrantRepo.findOneByOrFail({ id: granted.grantId });
+      expect(persistedGrant.status).toBe('ACTIVE');
+      expect(persistedGrant.consumedAt).toBeNull();
+    } finally {
+      if (runner.isTransactionActive) await runner.rollbackTransaction();
+      try {
+        await runner.startTransaction();
+        const rows = await runner.query(
+          'SELECT revision, operator_token IS NOT NULL AS held FROM trading.maintenance_admission WHERE id=1',
+        );
+        if (rows[0]?.held) {
+          await runner.query('SELECT trading.release_maintenance_admission($1,$2)', [
+            rows[0].revision,
+            token,
+          ]);
+        }
+        await migration.down(runner);
+        await runner.commitTransaction();
+      } finally {
+        if (runner.isTransactionActive) await runner.rollbackTransaction();
+        await runner.release();
+      }
+    }
   });
 
   it('different qualified signals may reserve concurrently with no daily-count throttle', async () => {

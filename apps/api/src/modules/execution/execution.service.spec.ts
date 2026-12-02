@@ -4,6 +4,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { AuditAction } from '../../common/enums/audit-action.enum';
 import { ExecutionService } from './execution.service';
+import * as unsentEntry from './reconciliation/proven-unsent-entry';
 import { EmergencyFlattenProducer } from './jobs/emergency-flatten.producer';
 import { ExecutionOrchestrator } from './orchestration/execution-orchestrator.service';
 import { FinalDispatchBoundary } from './orchestration/final-dispatch-boundary';
@@ -808,6 +809,42 @@ describe('ExecutionService', () => {
         'trade-1',
         expect.objectContaining({ status: TradeStatus.RECONCILIATION_PENDING }),
       );
+    });
+
+    it('immediately converges the fresh proven-unsent entry after the durable CAS', async () => {
+      const finalize = jest
+        .spyOn(unsentEntry, 'finalizeFreshUnsentEntry')
+        .mockResolvedValue('order-1');
+      const receipt = {
+        outcome: 'UNKNOWN',
+        order: mockOrder,
+        orderId: 'order-1',
+        reason: 'Dispatch error (DEFINITELY_NOT_SENT): invalid geometry',
+        certainty: ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+      };
+      orchestrator.dispatchOrder.mockResolvedValueOnce(receipt);
+      const result = await service.executeTrade('user-1', approvedDecision);
+      expect(finalize).toHaveBeenCalledWith(undefined, 'trade-1', 'user-1', 'conn-1', receipt);
+      expect(result.status).toBe(TradeStatus.REJECTED);
+      expect(auditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: AuditAction.TRADE_REJECTED,
+          metadata: expect.objectContaining({ convergence: 'PROVEN_UNSENT_ENTRY' }),
+        }),
+      );
+    });
+
+    it('keeps the scheduled reconciliation fallback when immediate proof is unavailable', async () => {
+      jest.spyOn(unsentEntry, 'finalizeFreshUnsentEntry').mockResolvedValue(null);
+      orchestrator.dispatchOrder.mockResolvedValueOnce({
+        outcome: 'UNKNOWN',
+        order: mockOrder,
+        orderId: 'order-1',
+        reason: 'Dispatch error (DEFINITELY_NOT_SENT): invalid geometry',
+        certainty: ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+      });
+      const result = await service.executeTrade('user-1', approvedDecision);
+      expect(result.status).toBe(TradeStatus.RECONCILIATION_PENDING);
     });
 
     it('sets trade to RECONCILIATION_PENDING when the orchestrator itself throws', async () => {

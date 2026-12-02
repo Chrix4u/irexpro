@@ -1,6 +1,9 @@
 import { EntityManager } from 'typeorm';
 import { Trade, TradeStatus } from '../entities/trade.entity';
 import { Order } from '../orders/order.entity';
+import { OrderFillEvidence } from '../orders/order-fill-evidence.entity';
+import type { ProviderDispatchOutcome } from '../orchestration/execution-intent.interface';
+import { ProviderDispatchCertainty } from '../../broker/interfaces/provider-dispatch-certainty';
 import { OrderKind, OrderStatus } from '../orders/order.enums';
 import { OrderStateMachine } from '../orders/order-state-machine';
 import { CapitalAllocation, CapitalAllocationStatus } from '../entities/capital-allocation.entity';
@@ -36,6 +39,8 @@ export function proveUnsentEntry(trade: Trade, orders: Order[]): boolean {
     o.instrument === trade.instrument &&
     o.direction === trade.direction &&
     o.providerOrderId === null &&
+    o.providerPositionId == null &&
+    o.providerDealId == null &&
     o.avgFillPrice === null &&
     requested !== null &&
     lots !== null &&
@@ -61,6 +66,56 @@ export async function reconcileProvenUnsentEntry(
   brokerConnectionId: string,
   providerClientOrderIds: ReadonlySet<string>,
 ): Promise<string | null> {
+  return convergeUnsentEntry(
+    manager,
+    tradeId,
+    userId,
+    brokerConnectionId,
+    (order) => !providerClientOrderIds.has(order.clientOrderId),
+  );
+}
+
+/**
+ * Only the just-completed local dispatch caller has this receipt. This is
+ * not a substitute for provider reconciliation of historical or ambiguous
+ * orders. The original reservation prevented duplicate dispatch, and all
+ * preceding attempts were proven unsent by the retry boundary.
+ */
+export async function finalizeFreshUnsentEntry(
+  manager: EntityManager,
+  tradeId: string,
+  userId: string,
+  brokerConnectionId: string,
+  dispatch: Extract<ProviderDispatchOutcome, { outcome: 'UNKNOWN' }>,
+): Promise<string | null> {
+  if (
+    dispatch.certainty !== ProviderDispatchCertainty.DEFINITELY_NOT_SENT ||
+    !dispatch.reason.startsWith('Dispatch error (DEFINITELY_NOT_SENT):') ||
+    dispatch.order.id !== dispatch.orderId ||
+    dispatch.order.tradeId !== tradeId ||
+    dispatch.order.userId !== userId ||
+    dispatch.order.brokerConnectionId !== brokerConnectionId ||
+    dispatch.order.status !== OrderStatus.RECONCILIATION_PENDING
+  )
+    return null;
+
+  return convergeUnsentEntry(
+    manager,
+    tradeId,
+    userId,
+    brokerConnectionId,
+    (order) =>
+      order.id === dispatch.orderId && order.clientOrderId === dispatch.order.clientOrderId,
+  );
+}
+
+async function convergeUnsentEntry(
+  manager: EntityManager,
+  tradeId: string,
+  userId: string,
+  brokerConnectionId: string,
+  matchesEvidence: (order: Order) => boolean,
+): Promise<string | null> {
   return manager.transaction(async (tx) => {
     const trade = await tx.getRepository(Trade).findOne({
       where: { id: tradeId, userId, brokerConnectionId },
@@ -75,7 +130,12 @@ export async function reconcileProvenUnsentEntry(
       .getMany();
     if (!proveUnsentEntry(trade, orders)) return null;
     const order = orders[0];
-    if (providerClientOrderIds.has(order.clientOrderId)) return null;
+    if (!matchesEvidence(order)) return null;
+    // The locked order must have no immutable fill ledger evidence either.
+    // OrderService.applyFill also locks this same order before booking fills.
+    if ((await tx.getRepository(OrderFillEvidence).count({ where: { orderId: order.id } })) !== 0) {
+      return null;
+    }
     OrderStateMachine.assertTransition(order.status, OrderStatus.REJECTED);
     const orderResult = await tx.getRepository(Order).update(
       { id: order.id, status: OrderStatus.RECONCILIATION_PENDING },

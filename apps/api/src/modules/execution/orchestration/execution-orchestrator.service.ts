@@ -915,10 +915,14 @@ export class ExecutionOrchestrator {
       } catch (err) {
         lastError = err as Error;
 
-        // CERTAINTY GATE: only failures the adapter PROVED never reached the
+        // CERTAINTY AND RETRYABILITY GATE: only transient failures the adapter PROVED never reached the
         // provider may be retried. Unclassified errors are conservatively
         // uncertain — surfaced, never resent.
-        if (!this.isDefinitelyNotSent(err) || attempt === MAX_RETRY_ATTEMPTS - 1) {
+        if (
+          !this.isDefinitelyNotSent(err) ||
+          !(err instanceof BrokerAdapterError && err.isRetryable) ||
+          attempt === MAX_RETRY_ATTEMPTS - 1
+        ) {
           throw err;
         }
 
