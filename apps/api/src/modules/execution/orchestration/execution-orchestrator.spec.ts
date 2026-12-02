@@ -152,7 +152,6 @@ describe('ExecutionOrchestrator', () => {
       checkExecutionPermission: jest.fn().mockResolvedValue({ allowed: true, blockedBy: null }),
     };
     adapter = {
-      supportsWireGuard: true,
       // Round 6 §7: full-capability declaration (per-test overrides can
       // narrow it to exercise the fail-closed contract).
       getOrderCapabilities: jest.fn().mockReturnValue({
@@ -188,6 +187,7 @@ describe('ExecutionOrchestrator', () => {
         status: 'FILLED',
       }),
     };
+    Object.defineProperty(adapter, 'supportsWireGuard', { value: true, configurable: true });
     auditService = { log: jest.fn().mockResolvedValue(undefined) };
     eventBus = { publish: jest.fn() };
     encryptionService = {
@@ -702,6 +702,26 @@ describe('ExecutionOrchestrator', () => {
       // The verified contract's freshness is re-checked after the awaited
       // market-safety and commitment operations (third review finding 3).
       expect(contractMock.assertFinalFreshness).toHaveBeenCalled();
+    });
+
+    it('refuses claimed authority when the adapter cannot enforce the wire fence', async () => {
+      Object.defineProperty(adapter, 'supportsWireGuard', { value: false, configurable: true });
+      contractMock.verifyAtFinalDispatch.mockResolvedValue({
+        applies: true,
+        ok: true,
+        contract: {
+          decisionId: 'csa-1',
+          nativeAccountId: 'acc-1',
+          decisionTime: new Date().toISOString(),
+          authorityPath: 'CROSS_STRATEGY_ARBITRATION',
+        },
+      });
+      const result = await orchestrator.dispatchOrder(claimingIntent, connection);
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        outcome: 'UNKNOWN',
+        certainty: ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+      });
     });
 
     it('blocks a verified authorization that expires during broker connection', async () => {
