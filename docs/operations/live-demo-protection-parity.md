@@ -40,9 +40,13 @@ checks still apply. The original decision remains recorded. This does
 not authorize wider stops, extra exposure, a forced lot minimum, or
 weaker broker qualification. Any missing proof remains fail-closed.
 
-A distinct lifecycle defect remains: deterministic local non-dispatch
-may retain its capital allocation until the reconciliation sweep. Do
-not release that allocation merely from an empty broker snapshot or
-remove the one-position protection. Prove terminal order/trade/intent
-and capital reservation convergence on the exact account, with genuine
-uncertainty retained, and test concurrent dispatch and restart races.
+A fresh definitive local non-dispatch now attempts immediate terminal
+convergence through the same locked proof-bound transaction used by
+the scheduled reconciliation sweep. The synchronous receipt must match
+the exact owner, connection, trade, order and client identity. The locked
+trade and order must carry no exposure identifiers, quantities or immutable
+fill-ledger evidence. Ambiguous writes, exits, mismatches and failed proof
+retain the existing reconciliation fallback. The consumed intent and grant
+are not revived. Synthetic tests cover positive, contradictory and fallback
+cases. Exact-head CI and independent concurrency/restart qualification are
+still required.
