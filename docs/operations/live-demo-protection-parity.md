@@ -29,3 +29,20 @@ Default off. Only after independently reviewed exact-main CI, authenticated rele
 | LIVE risk policy proposal/approval | Existing independent approval path remains unchanged. |
 
 This is a targeted audit of mode predicates in trading, AI scheduling, execution, risk, broker and selected UI modules, not a blanket claim of equivalent profitable behavior. Full parity of separately qualified strategies, commissions/settlements, native stop amendment and real broker-close qualification remains outstanding.
+
+## Gateway follow-up
+
+The exact broker point grid must be respected before a risk grant is issued.
+A fractional model price is normalized directionally only when the live
+broker identity and symbol precision are proven. The stop moves toward
+entry, the target moves away by less than one native point; all risk
+checks still apply. The original decision remains recorded. This does
+not authorize wider stops, extra exposure, a forced lot minimum, or
+weaker broker qualification. Any missing proof remains fail-closed.
+
+A distinct lifecycle defect remains: deterministic local non-dispatch
+may retain its capital allocation until the reconciliation sweep. Do
+not release that allocation merely from an empty broker snapshot or
+remove the one-position protection. Prove terminal order/trade/intent
+and capital reservation convergence on the exact account, with genuine
+uncertainty retained, and test concurrent dispatch and restart races.
