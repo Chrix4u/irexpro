@@ -102,21 +102,6 @@ export interface ComparatorOptions {
    * to query the provider). Default: 5 minutes.
    */
   unresolvedGraceMs: number;
-  /**
-   * Internal trade ids whose native identity and terminal outcome are
-   * already PROVEN by the broker-statement settlement ledger
-   * (broker_reconciliation.broker_reconciled_trades — independently matched
-   * against broker settlements). V1 stabilization: rows in this set never
-   * re-raise UNRESOLVED_EXECUTION_RESULT — the state-machine lag is a
-   * settlement-verified condition, not an unresolved execution. No other
-   * signal is suppressed.
-   */
-  settlementProvenTradeIds?: ReadonlySet<string>;
-  /** Same, keyed by internal order id (also suppresses the order-level
-   *  MISSING_PROVIDER_ORDER warning — the provider holds neither a working
-   *  order nor an open position for that id precisely because the position
-   *  terminally settled). */
-  settlementProvenOrderIds?: ReadonlySet<string>;
 }
 
 export const DEFAULT_COMPARATOR_OPTIONS: ComparatorOptions = {
@@ -220,9 +205,8 @@ export function compareOrders(
   internalOrders: InternalOrderSnapshot[],
   providerOrders: BrokerOrderState[],
   providerPositions: BrokerPosition[],
-  options: Partial<ComparatorOptions> = {},
+  _options: Partial<ComparatorOptions> = {},
 ): DiscrepancyCandidate[] {
-  const opts: ComparatorOptions = { ...DEFAULT_COMPARATOR_OPTIONS, ...options };
   const out: DiscrepancyCandidate[] = [];
 
   const providerOrderIds = new Set(providerOrders.map((o) => o.providerOrderId));
@@ -279,10 +263,6 @@ export function compareOrders(
       // position for it. The stable identifier exists — the run's resolution
       // phase will query the provider by id (Directive §26) before this is
       // treated as a hard mismatch, so this surfaces as WARNING.
-      // V1 stabilization: an order whose trade is settlement-proven (the
-      // broker-statement ledger already terminal-matched the native identity)
-      // is not missing — it settled. Suppress the stale warning only.
-      if (opts.settlementProvenOrderIds?.has(order.orderId)) continue;
       out.push({
         type: ReconciliationDiscrepancyType.MISSING_PROVIDER_ORDER,
         severity: ReconciliationDiscrepancySeverity.WARNING,
@@ -605,9 +585,6 @@ export function detectUnresolvedExecutions(
     if (order.status !== 'RECONCILIATION_PENDING') continue;
     const since = order.submittedAt?.getTime() ?? 0;
     if (since > cutoff) continue; // still within grace — resolution loop active
-    // V1 stabilization: a settlement-proven order's outcome is terminal-
-    // verified against broker settlements — never a stale unresolved warning.
-    if (options.settlementProvenOrderIds?.has(order.orderId)) continue;
 
     out.push({
       type: ReconciliationDiscrepancyType.UNRESOLVED_EXECUTION_RESULT,
@@ -629,9 +606,6 @@ export function detectUnresolvedExecutions(
     if (trade.status !== 'RECONCILIATION_PENDING') continue;
     const since = trade.openedAt?.getTime() ?? 0;
     if (since > cutoff) continue;
-    // V1 stabilization: a settlement-proven trade's outcome is terminal-
-    // verified against broker settlements — never a stale unresolved warning.
-    if (options.settlementProvenTradeIds?.has(trade.tradeId)) continue;
 
     out.push({
       type: ReconciliationDiscrepancyType.UNRESOLVED_EXECUTION_RESULT,

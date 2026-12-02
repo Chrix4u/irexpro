@@ -1390,7 +1390,7 @@ describe('StateReconciliationService', () => {
     });
   });
 
-  describe('settlement-proven LIVE identity (V1 stabilization — stale order/position warnings)', () => {
+  describe('LIVE position identity (V1 stabilization — exact bridge)', () => {
     const liveConn = (): BrokerConnection =>
       ({
         ...connection(),
@@ -1437,11 +1437,8 @@ describe('StateReconciliationService', () => {
 
     it('proves a LIVE RECONCILIATION_PENDING position id through the durable FILLED-order bridge and recovers it under its true identity', async () => {
       const trade = livePendingTrade({ externalPositionId: null });
-      // Phase 4 internal orders, then the bridge lookups (Phase 4b + 7a).
-      orderRepo.find
-        .mockResolvedValueOnce([]) // Phase 4: no reconcilable order rows
-        .mockResolvedValueOnce([linkedFilledOrder(trade)]) // Phase 4b bridge
-        .mockResolvedValueOnce([linkedFilledOrder(trade)]); // 7a bridge
+      // Phase 4 internal orders, then the exact bridge lookup.
+      orderRepo.find.mockResolvedValueOnce([]).mockResolvedValueOnce([linkedFilledOrder(trade)]);
       tradeRepo.find.mockResolvedValue([trade]);
       tradeRepo.manager.query.mockResolvedValue([]);
       const providerPosition = {
@@ -1468,57 +1465,24 @@ describe('StateReconciliationService', () => {
       );
     });
 
-    it('suppresses the stale UNRESOLVED_EXECUTION_RESULT warning and resolves the OPEN rows for a settlement-matched LIVE trade', async () => {
+    it('never hides a pending LIVE warning using an unrelated settlement ledger row', async () => {
       const trade = livePendingTrade();
-      const order = {
-        ...pendingOrder(),
-        tradeId: trade.id,
-        providerOrderId: '123456',
-        status: OrderStatus.RECONCILIATION_PENDING,
-      } as Order;
       tradeRepo.find.mockResolvedValue([trade]);
-      orderRepo.find.mockResolvedValue([order]);
+      orderRepo.find.mockResolvedValue([]);
       tradeRepo.manager.query.mockResolvedValue([
         { broker_trade_id: '654321', instrument: 'EURUSD', direction: 'BUY', volume: '1.0000' },
       ]);
       await service.runForConnection(liveConn());
-      const persistedCandidates = persistence.persistDiscrepancies.mock.calls[0][2] as Array<{
-        type: string;
-      }>;
-      expect(
-        persistedCandidates.filter(
-          (c) => c.type === ReconciliationDiscrepancyType.UNRESOLVED_EXECUTION_RESULT,
-        ),
-      ).toEqual([]);
-      expect(
-        persistedCandidates.filter(
-          (c) => c.type === ReconciliationDiscrepancyType.MISSING_PROVIDER_ORDER,
-        ),
-      ).toEqual([]);
-      const refs = persistence.resolveDiscrepanciesByRef.mock.calls[0][1] as Array<{
-        type: string;
-        internalRefId: string | null;
-        providerRef: string | null;
-      }>;
-      expect(refs).toEqual(
+      expect(tradeRepo.manager.query).not.toHaveBeenCalled();
+      expect(persistence.persistDiscrepancies.mock.calls[0][2]).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             type: ReconciliationDiscrepancyType.UNRESOLVED_EXECUTION_RESULT,
             internalRefId: trade.id,
-            providerRef: '123456',
-          }),
-          expect.objectContaining({
-            type: ReconciliationDiscrepancyType.UNRESOLVED_EXECUTION_RESULT,
-            internalRefId: order.id,
-            providerRef: '123456',
-          }),
-          expect.objectContaining({
-            type: ReconciliationDiscrepancyType.MISSING_PROVIDER_ORDER,
-            internalRefId: order.id,
-            providerRef: '123456',
           }),
         ]),
       );
+      expect(resolution.closeTradeFromProvider).not.toHaveBeenCalled();
     });
 
     it('keeps the warning when the settlement evidence does not exactly match (volume mismatch)', async () => {

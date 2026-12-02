@@ -87,7 +87,7 @@ describe('verifyLiveProtectionBarriers (V1 stabilization — broker-native vs lo
     expect(verifyLiveProtectionBarriers(base)).toEqual({ ok: true, reason: null });
   });
 
-  it('accepts a SYMMETRIC slippage shift — the broker anchored the relative distances at the actual fill', () => {
+  it('refuses an unproven SYMMETRIC slippage shift — the broker anchored the relative distances at the actual fill', () => {
     // Entry slippage of 3 points: both native barriers move by the same offset.
     const out = verifyLiveProtectionBarriers({
       ...base,
@@ -95,7 +95,7 @@ describe('verifyLiveProtectionBarriers (V1 stabilization — broker-native vs lo
       nativeTakeProfit: 1.1138 - 3 * point,
       positionOpenPrice: 1.113,
     });
-    expect(out).toEqual({ ok: true, reason: null });
+    expect(out).toEqual({ ok: false, reason: 'BARRIER_SHIFT_UNPROVEN' });
   });
 
   it('accepts wire-double formatting artifacts below one point (no exact float equality)', () => {
@@ -108,14 +108,14 @@ describe('verifyLiveProtectionBarriers (V1 stabilization — broker-native vs lo
     expect(out).toEqual({ ok: true, reason: null });
   });
 
-  it('accepts symbol-digit rounding of absolute barriers (offsets agree atomically)', () => {
+  it('refuses a material symmetric shift without a dispatch receipt', () => {
     const out = verifyLiveProtectionBarriers({
       ...base,
       nativeStopLoss: 1.11251, // +1 point on a 5-digit symbol
       nativeTakeProfit: 1.11381,
     });
     // Offsets +1pt/+1pt agree → atomic placement; geometry still protective.
-    expect(out).toEqual({ ok: true, reason: null });
+    expect(out).toEqual({ ok: false, reason: 'BARRIER_SHIFT_UNPROVEN' });
   });
 
   it('refuses a SINGLE-SIDED barrier shift (stop moved, target intact)', () => {
@@ -123,7 +123,7 @@ describe('verifyLiveProtectionBarriers (V1 stabilization — broker-native vs lo
       ...base,
       nativeStopLoss: 1.112, // 5 points away, target unchanged
     });
-    expect(out).toEqual({ ok: false, reason: 'BARRIER_SHIFT_SINGLE_SIDED' });
+    expect(out).toEqual({ ok: false, reason: 'BARRIER_SHIFT_UNPROVEN' });
   });
 
   it('refuses a missing native barrier (removed at the broker)', () => {
@@ -151,8 +151,8 @@ describe('verifyLiveProtectionBarriers (V1 stabilization — broker-native vs lo
       // only the barriers moved away from the model placement.
       positionOpenPrice: 1.113,
     });
-    expect(out).toEqual({ ok: false, reason: 'BARRIER_SHIFT_OUT_OF_BOUND' });
-    // The same wide geometry with a sub-1% symmetric shift stays protected.
+    expect(out).toEqual({ ok: false, reason: 'BARRIER_SHIFT_UNPROVEN' });
+    // The same wide geometry with a sub-1% symmetric shift also remains unproven.
     const small = 1.1 * 0.005;
     expect(
       verifyLiveProtectionBarriers({
@@ -163,7 +163,7 @@ describe('verifyLiveProtectionBarriers (V1 stabilization — broker-native vs lo
         nativeTakeProfit: 1.2 - small,
         positionOpenPrice: 1.113,
       }),
-    ).toEqual({ ok: true, reason: null });
+    ).toEqual({ ok: false, reason: 'BARRIER_SHIFT_UNPROVEN' });
   });
 
   it('refuses wrong-side geometry against the position open price', () => {
@@ -204,15 +204,15 @@ describe('verifyLiveProtectionBarriers (V1 stabilization — broker-native vs lo
         nativeStopLoss: 1.1138 - 2 * point,
         nativeTakeProfit: 1.1125 - 2 * point,
       }),
-    ).toEqual({ ok: true, reason: null });
+    ).toEqual({ ok: false, reason: 'BARRIER_SHIFT_UNPROVEN' });
     expect(verifyLiveProtectionBarriers({ ...sellBase, nativeTakeProfit: 1.114 })).toEqual({
       ok: false,
       reason: 'BARRIER_GEOMETRY_UNPROVEN',
     });
   });
 
-  it('exposes the point-scale tolerance used by the DEMO net-lock evaluator', () => {
-    expect(liveBarrierPointTolerance(1.1125)).toBeCloseTo(1e-5, 12);
-    expect(liveBarrierPointTolerance(155.5)).toBeCloseTo(155.5e-7, 12);
+  it('uses storage-scale tolerance only', () => {
+    expect(liveBarrierPointTolerance(1.1125)).toBeCloseTo(5e-9, 12);
+    expect(liveBarrierPointTolerance(155.5)).toBeCloseTo(5e-9, 12);
   });
 });

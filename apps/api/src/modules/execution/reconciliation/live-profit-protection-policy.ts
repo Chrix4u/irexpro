@@ -64,39 +64,18 @@ export function isFreshLiveProtectionMark(
 }
 
 /**
- * Barrier-verification tolerances (broker points — cTrader prices carry a
- * fixed 1e-5 scale; symbol-digit rounding of absolute barriers moves a price
- * by at most half a point; wire-double formatting artifacts stay below one
- * point). Mirrors the DEMO net-profit-lock evaluator's tolerance so LIVE and
- * DEMO verify broker barriers on the same point scale.
+ * Storage-scale tolerance only (numeric(18,8) vs wire double).
+ * A symmetric shift is NOT proof of the original submitted relative
+ * protection. A durable dispatch receipt is required before accepting it.
  */
-export function liveBarrierPointTolerance(price: number): number {
-  return Math.max(1e-5, Math.abs(price) * 1e-7);
+export function liveBarrierPointTolerance(_price: number): number {
+  return 5e-9;
 }
 
-/**
- * Verify that the broker-native position barriers still are the barriers the
- * system placed — WITHOUT exact float equality against the locally stored
- * model values.
- *
- * Why exact equality is wrong for LIVE (V1 stabilization finding): a LIVE
- * cTrader MARKET entry converts the model's ABSOLUTE stop/target into broker
- * RELATIVE point distances measured from the dispatch-time quote, and the
- * broker anchors those distances at the ACTUAL fill price. Any entry
- * slippage therefore shifts BOTH native barriers by the same signed offset
- * (fill − quote), and symbol-digit rounding of absolute barriers shifts each
- * by at most half a point. Exact `native === model` equality silently
- * disarmed LIVE profit protection for every slipped entry — the exact
- * "unnecessary condition" investigated in the V1 stabilization directive.
- *
- * What is still refused (tamper-evidence preserved):
- *  - a missing native barrier (removed at the broker, or not yet installed);
- *  - a SINGLE-SIDED barrier shift (the two offsets diverge — someone moved
- *    the stop but not the target, or vice versa);
- *  - a symmetric shift larger than the entry-deviation bound the
- *    market-safety gate itself enforces at dispatch (1% of price);
- *  - wrong-side geometry vs the position's own open price, a lot mismatch,
- *    or a fill/open price identity break.
+/** Verify exact native position identity and storage-scale barrier equality.
+ * A separate durable receipt must prove fill-relative distances before
+ * allowing materially shifted barriers. Never use quote deviation as a
+ * substitute for actual fill slippage evidence.
  */
 export function verifyLiveProtectionBarriers(input: {
   direction: 'BUY' | 'SELL';
@@ -157,19 +136,11 @@ export function verifyLiveProtectionBarriers(input: {
       : !(nativeTakeProfit < positionOpenPrice && positionOpenPrice < nativeStopLoss)
   )
     return { ok: false, reason: 'BARRIER_GEOMETRY_UNPROVEN' };
-  const pointTol = liveBarrierPointTolerance(modelStopLoss);
-  const stopOffset = nativeStopLoss - modelStopLoss;
-  const targetOffset = nativeTakeProfit - modelTakeProfit;
-  // Atomic-placement consistency: both barriers were placed by one order, so
-  // their offsets from the model values must agree (relative placement shifts
-  // both by exactly the slippage; digit rounding shifts each ≤ half a point).
-  if (Math.abs(stopOffset - targetOffset) > 2 * pointTol)
-    return { ok: false, reason: 'BARRIER_SHIFT_SINGLE_SIDED' };
-  // Slippage bound: the offset equals the entry slippage (fill − dispatch
-  // quote). The market-safety gate already bounds entry deviation at 1% of
-  // price; accept exactly that bound, never more.
-  const slippageBound = Math.max(pointTol, Math.abs(modelStopLoss) * 0.01);
-  if (Math.abs(stopOffset) > slippageBound || Math.abs(targetOffset) > slippageBound)
-    return { ok: false, reason: 'BARRIER_SHIFT_OUT_OF_BOUND' };
+  if (
+    Math.abs(nativeStopLoss - modelStopLoss) > liveBarrierPointTolerance(modelStopLoss) ||
+    Math.abs(nativeTakeProfit - modelTakeProfit) > liveBarrierPointTolerance(modelTakeProfit)
+  ) {
+    return { ok: false, reason: 'BARRIER_SHIFT_UNPROVEN' };
+  }
   return { ok: true, reason: null };
 }

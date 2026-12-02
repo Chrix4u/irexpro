@@ -1,3 +1,9 @@
+# Independent review correction — 2026-12-02
+
+This historical z.ai readiness checklist below is retained for provenance, not an activation authorization. Its symmetric 1% barrier acceptance and settlement-ledger suppression proposals are superseded by independent review: the fee/settlement ledger is empty, arbitrary equal offsets are not proof of submitted relative barriers, and nonterminal warnings must not be hidden. The exact native read-only audit matched seven historical LIVE trades; a separately reviewed exact-plan warning-only operator repair resolved eight warning rows, verified by database readback. See the execution backlog for current blockers. No LIVE state-machine settlement or financial records were changed by that repair. Exact dispatch receipts and strict future LIVE terminal-close convergence remain mandatory before release.
+
+---
+
 # Pepperstone LIVE V1 stabilization — account-specific activation readiness checklist
 
 Scope: the exact approved owner Pepperstone LIVE scope on main `94558e36`

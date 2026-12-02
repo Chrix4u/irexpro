@@ -1731,13 +1731,9 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
     const stop = finite(trade.stop_loss);
     const tp = finite(trade.take_profit);
     if (lots === null || risk === null || fill === null || stop === null || tp === null) return;
-    // Broker-native barriers are verified against the durable model geometry
-    // with point-scale tolerances (V1 stabilization): exact float equality
-    // against the locally stored SL/TP silently disarmed protection for every
-    // LIVE entry with fill slippage — the broker anchors the RELATIVE stop/
-    // target distances at the actual fill, not the dispatch quote. A missing,
-    // single-sided or out-of-bound barrier shift still refuses (tamper
-    // evidence); see verifyLiveProtectionBarriers.
+    // Only storage-scale formatting differences are proven here. Material
+    // fill-relative shifts need an exact durable dispatch receipt; do not
+    // mistake symmetric offsets for evidence of the original submitted risk.
     const barriers = verifyLiveProtectionBarriers({
       direction: trade.direction === 'BUY' ? 'BUY' : 'SELL',
       tradeLotSize: lots,
