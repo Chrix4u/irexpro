@@ -234,14 +234,19 @@ describe('ReconciliationResolutionService', () => {
     };
     it('records native terminal economics only under exact ownership and trade-version CAS', async () => {
       const { trade, proof } = make();
-      expect(await service.closeTradeFromVerifiedLiveProof(trade, proof)).toBe(true);
+      expect(await service.closeTradeFromVerifiedLiveProof(trade, proof, '100')).toBe(true);
+      const predicate = tradeRepo.update.mock.calls[0][0].id;
+      expect(predicate.getSql('id')).toContain('xmin::text = :strictRowVersion');
+      expect(predicate.objectLiteralParameters).toEqual({
+        strictTradeId: trade.id,
+        strictRowVersion: '100',
+      });
       expect(tradeRepo.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          id: trade.id,
+          id: expect.objectContaining({ _type: 'raw' }),
           userId: trade.userId,
           brokerConnectionId: trade.brokerConnectionId,
           externalPositionId: '77',
-          updatedAt: trade.updatedAt,
           status: TradeStatus.OPEN,
         }),
         expect.objectContaining({
@@ -263,6 +268,7 @@ describe('ReconciliationResolutionService', () => {
       'duplicate-deal',
       'partial-volume',
       'already-settled',
+      'missing-version',
     ] as const)(
       'rejects mismatched proof without changing financial state (%s)',
       async (scenario) => {
@@ -279,7 +285,13 @@ describe('ReconciliationResolutionService', () => {
         if (scenario === 'duplicate-deal') proof.providerDealId = '201';
         if (scenario === 'partial-volume') proof.lotSize = '0.5';
         if (scenario === 'already-settled') trade.realisedPnl = '20';
-        expect(await service.closeTradeFromVerifiedLiveProof(trade, proof)).toBe(false);
+        expect(
+          await service.closeTradeFromVerifiedLiveProof(
+            trade,
+            proof,
+            scenario === 'missing-version' ? '' : '100',
+          ),
+        ).toBe(false);
         expect(tradeRepo.update).not.toHaveBeenCalled();
       },
     );

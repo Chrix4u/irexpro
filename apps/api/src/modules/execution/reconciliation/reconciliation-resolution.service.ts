@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { IsNull, Raw, Repository } from 'typeorm';
 import { Trade, TradeCloseReason, TradeStatus } from '../entities/trade.entity';
 import { Order } from '../orders/order.entity';
 import { OrderKind, OrderStatus } from '../orders/order.enums';
@@ -265,6 +265,7 @@ export class ReconciliationResolutionService {
   async closeTradeFromVerifiedLiveProof(
     trade: Trade,
     proof: VerifiedLiveTerminalClose,
+    rowVersion: string,
   ): Promise<boolean> {
     const native = proof.nativeProof;
     const exact = (a: string | null, b: string | null): boolean => {
@@ -277,6 +278,8 @@ export class ReconciliationResolutionService {
     const observed = native?.verifiedAt instanceof Date ? native.verifiedAt.getTime() : NaN;
     const age = Date.now() - observed;
     if (
+      typeof rowVersion !== 'string' ||
+      !/^[1-9][0-9]{0,9}$/.test(rowVersion) ||
       !native ||
       !Number.isFinite(age) ||
       age < 0 ||
@@ -323,20 +326,20 @@ export class ReconciliationResolutionService {
       !Number.isFinite(trade.updatedAt.getTime())
     )
       return false;
-    return this.closeTradeWithProviderEvidence(trade, proof, true);
+    return this.closeTradeWithProviderEvidence(trade, proof, rowVersion);
   }
 
   async closeTradeFromProvider(
     trade: Trade,
     closedTrade: BrokerClosedTrade | null,
   ): Promise<boolean> {
-    return this.closeTradeWithProviderEvidence(trade, closedTrade, false);
+    return this.closeTradeWithProviderEvidence(trade, closedTrade, null);
   }
 
   private async closeTradeWithProviderEvidence(
     trade: Trade,
     closedTrade: BrokerClosedTrade | null,
-    strictLiveTerminal: boolean,
+    strictLiveTerminal: string | null,
   ): Promise<boolean> {
     TradeStateMachine.assertTransition(trade.status, TradeStatus.CLOSED);
 
@@ -398,17 +401,20 @@ export class ReconciliationResolutionService {
 
     const where = strictLiveTerminal
       ? {
-          id: trade.id,
+          // PostgreSQL retains microseconds which Date truncates. The row
+          // version was read in the SAME SELECT as the complete trade.
+          id: Raw((alias) => `${alias} = :strictTradeId AND xmin::text = :strictRowVersion`, {
+            strictTradeId: trade.id,
+            strictRowVersion: strictLiveTerminal,
+          }),
           status: trade.status,
           userId: trade.userId,
           brokerConnectionId: trade.brokerConnectionId,
           externalPositionId: trade.externalPositionId!,
           externalOrderId: trade.externalOrderId!,
-          updatedAt: trade.updatedAt,
           lotSize: trade.lotSize,
           fillPrice: trade.fillPrice!,
           accountCurrency: trade.accountCurrency!,
-          openedAt: trade.openedAt!,
           closedAt: IsNull(),
           exitPrice: IsNull(),
           realisedPnl: IsNull(),

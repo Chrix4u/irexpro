@@ -760,24 +760,50 @@ export class StateReconciliationService {
                 internalOrders.some((o) => o.tradeId === trade.id)
               )
                 continue;
-              const owners = await this.tradeRepo.find({
-                where: {
-                  brokerConnectionId: connection.id,
-                  externalPositionId: providerPositionRef,
-                },
-                take: 2,
-              });
-              if (owners.length !== 1 || owners[0].id !== trade.id) continue;
+              // Capture the complete durable entity and its exact MVCC
+              // version in one statement BEFORE the native history read.
+              // Do not round-trip PostgreSQL microseconds through JS Date.
+              const owners = await this.tradeRepo
+                .createQueryBuilder('t')
+                .addSelect('t.xmin::text', 'strict_row_version')
+                .where(
+                  't.broker_connection_id = :connectionId AND t.external_position_id = :positionId',
+                  { connectionId: connection.id, positionId: providerPositionRef },
+                )
+                .take(2)
+                .getRawAndEntities();
+              const currentTrade = owners.entities[0];
+              const version = owners.raw[0]?.strict_row_version;
+              if (
+                owners.entities.length !== 1 ||
+                owners.raw.length !== 1 ||
+                !currentTrade ||
+                currentTrade.id !== trade.id ||
+                currentTrade.userId !== trade.userId ||
+                currentTrade.brokerConnectionId !== connection.id ||
+                currentTrade.tradeIntentId !== trade.tradeIntentId ||
+                currentTrade.externalOrderId !== trade.externalOrderId ||
+                currentTrade.externalPositionId !== providerPositionRef ||
+                currentTrade.accountCurrency !== connection.accountCurrency ||
+                currentTrade.instrument !== trade.instrument ||
+                currentTrade.direction !== trade.direction ||
+                currentTrade.status !== trade.status ||
+                !currentTrade.openedAt ||
+                !currentTrade.fillPrice ||
+                typeof version !== 'string' ||
+                !/^[1-9][0-9]{0,9}$/.test(version)
+              )
+                continue;
               const proof = await adapter.getVerifiedLiveTerminalClose({
                 accountId: connection.accountId,
                 currency: connection.accountCurrency,
                 positionId: providerPositionRef,
-                openingReference: trade.externalOrderId,
-                instrument: trade.instrument,
-                direction: trade.direction,
-                lotSize: trade.lotSize,
-                fillPrice: trade.fillPrice,
-                openedAt: trade.openedAt,
+                openingReference: currentTrade.externalOrderId,
+                instrument: currentTrade.instrument,
+                direction: currentTrade.direction,
+                lotSize: currentTrade.lotSize,
+                fillPrice: currentTrade.fillPrice,
+                openedAt: currentTrade.openedAt,
               });
               if (
                 !proof ||
@@ -812,7 +838,11 @@ export class StateReconciliationService {
                 take: 1,
               });
               if (outstanding.length) continue;
-              closed = await this.resolution.closeTradeFromVerifiedLiveProof(trade, proof);
+              closed = await this.resolution.closeTradeFromVerifiedLiveProof(
+                currentTrade,
+                proof,
+                version,
+              );
               verifiedLiveObservedAt = proof.nativeProof.verifiedAt;
             } else {
               closed = await this.resolution.closeTradeFromProvider(trade, match ?? null);

@@ -1471,7 +1471,14 @@ describe('StateReconciliationService', () => {
       );
     });
 
-    it.each(['verified', 'missing', 'rotated', 'outstanding', 'duplicate'] as const)(
+    it.each([
+      'verified',
+      'missing',
+      'rotated',
+      'outstanding',
+      'duplicate',
+      'missing-version',
+    ] as const)(
       'requires exact LIVE terminal proof and scope before releasing allocation (%s)',
       async (scenario) => {
         const conn = {
@@ -1483,10 +1490,18 @@ describe('StateReconciliationService', () => {
         };
         const trade = livePendingTrade({ accountCurrency: 'USD' });
         tradeRepo.find.mockResolvedValue([trade]);
-        if (scenario === 'duplicate')
-          tradeRepo.find
-            .mockResolvedValueOnce([trade])
-            .mockResolvedValueOnce([trade, { ...trade, id: 'other' }]);
+        tradeRepo.createQueryBuilder.mockReturnValue({
+          addSelect: jest.fn().mockReturnThis(),
+          where: jest.fn().mockReturnThis(),
+          take: jest.fn().mockReturnThis(),
+          getRawAndEntities: jest.fn().mockResolvedValue({
+            entities: scenario === 'duplicate' ? [trade, { ...trade, id: 'other' }] : [trade],
+            raw:
+              scenario === 'duplicate'
+                ? [{ strict_row_version: '100' }, { strict_row_version: '101' }]
+                : [{ strict_row_version: scenario === 'missing-version' ? null : '100' }],
+          }),
+        });
         orderRepo.find.mockResolvedValue([]);
         if (scenario === 'outstanding')
           orderRepo.find.mockResolvedValueOnce([]).mockResolvedValueOnce([pendingOrder()]);
@@ -1508,7 +1523,11 @@ describe('StateReconciliationService', () => {
         await service.runForConnection(conn);
         expect(resolution.closeTradeFromProvider).not.toHaveBeenCalled();
         if (scenario === 'verified') {
-          expect(resolution.closeTradeFromVerifiedLiveProof).toHaveBeenCalledWith(trade, proof);
+          expect(resolution.closeTradeFromVerifiedLiveProof).toHaveBeenCalledWith(
+            trade,
+            proof,
+            '100',
+          );
           expect(allocationService.releaseAllocationForIntent).toHaveBeenCalledWith(
             trade.tradeIntentId,
             'PROVIDER_POSITION_CLOSED',
