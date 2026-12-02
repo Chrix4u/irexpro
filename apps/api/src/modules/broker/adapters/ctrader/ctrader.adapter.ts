@@ -2157,9 +2157,7 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     return positions.filter((p) => p.positionStatus === CtraderPositionStatus.POSITION_STATUS_OPEN);
   }
 
-  private async fetchUnrealizedPnl(
-    session: AdapterSession,
-  ): Promise<{
+  private async fetchUnrealizedPnl(session: AdapterSession): Promise<{
     entries: CtraderPositionUnrealizedPnl[];
     moneyDigits: number;
     accountEvidenceVerified: boolean;
