@@ -124,6 +124,7 @@ import {
   CTRADER_PAYLOAD_TYPE,
   CTRADER_TRENDBAR_PERIODS,
   CtraderDeal,
+  CtraderDealStatus,
   CtraderDiscoveredAccount,
   CtraderEnvironment,
   CtraderExecutionEventPayload,
@@ -552,14 +553,12 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       }
       const byPosition = new Map<number, number>();
       const duplicates = new Set<number>();
+      const seenPnlIds = new Set<number>();
       for (const entry of pnls.entries) {
-        if (
-          !Number.isSafeInteger(entry.positionId) ||
-          !Number.isSafeInteger(entry.netUnrealizedPnL)
-        ) {
-          continue;
-        }
-        if (byPosition.has(entry.positionId)) duplicates.add(entry.positionId);
+        if (!entry || !Number.isSafeInteger(entry.positionId) || entry.positionId <= 0) continue;
+        if (seenPnlIds.has(entry.positionId)) duplicates.add(entry.positionId);
+        seenPnlIds.add(entry.positionId);
+        if (!Number.isSafeInteger(entry.netUnrealizedPnL)) continue;
         byPosition.set(entry.positionId, entry.netUnrealizedPnL);
       }
       const validDigits =
@@ -580,7 +579,10 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
             ? spotMidPrice(quote.bid, quote.ask)
             : null;
         const unrealisedPnl =
-          validDigits && pnl !== undefined && !duplicates.has(position.positionId)
+          pnls.accountEvidenceVerified &&
+          validDigits &&
+          pnl !== undefined &&
+          !duplicates.has(position.positionId)
             ? moneyToDecimalString(pnl, pnls.moneyDigits)
             : null;
         return {
@@ -1591,7 +1593,7 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
   }
 
   /** Strict single-page DEMO history for accounting proofs, never lossy pagination. */
-  async getCompleteClosedTrades(from: Date, to: Date): Promise<BrokerClosedTrade[]> {
+  private async readCompleteDemoDealPage(from: Date, to: Date): Promise<CtraderDeal[]> {
     const session = this.requireCurrentSession();
     const start = from.getTime();
     const end = to.getTime();
@@ -1617,11 +1619,13 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         toTimestamp: end,
         maxRows: DEAL_LIST_MAX_ROWS,
       });
-      const payload = expectCtraderPayload<{ deal?: CtraderDeal[]; hasMore?: boolean }>(
-        response,
-        CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES,
-      );
+      const payload = expectCtraderPayload<{
+        ctidTraderAccountId?: number;
+        deal?: CtraderDeal[];
+        hasMore?: boolean;
+      }>(response, CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES);
       if (
+        payload.ctidTraderAccountId !== parseCtraderId(session.accountId, 'ctidTraderAccountId') ||
         payload.hasMore !== false ||
         !Array.isArray(payload.deal) ||
         payload.deal.length >= DEAL_LIST_MAX_ROWS ||
@@ -1643,9 +1647,111 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
           'Complete unique cTrader history page not proven.',
         );
       }
+      return payload.deal;
+    } catch (error) {
+      throw this.mapError(error);
+    }
+  }
+
+  /**
+   * Recover a legacy order-or-position reference from a complete native
+   * opening-deal page. The ID relation must be unique BEFORE any economic
+   * filtering. Partial, duplicate, foreign and mismatched fills fail closed.
+   */
+  async getDemoOpeningPositionRef(input: {
+    reference: string;
+    instrument: string;
+    direction: 'BUY' | 'SELL';
+    lotSize: string;
+    fillPrice: string;
+    openedAt: Date;
+  }): Promise<string | null> {
+    if (
+      !/^[1-9]\d*$/.test(input.reference) ||
+      !input.instrument ||
+      !['BUY', 'SELL'].includes(input.direction) ||
+      !ExactDecimal.tryParse(input.lotSize)?.isPositive() ||
+      !ExactDecimal.tryParse(input.fillPrice)?.isPositive() ||
+      !Number.isFinite(input.openedAt.getTime())
+    )
+      return null;
+    const opened = input.openedAt.getTime();
+    const page = await this.readCompleteDemoDealPage(
+      new Date(opened - 60_000),
+      new Date(opened + 60_000),
+    );
+    const matching = page.filter(
+      (d) =>
+        d.closePositionDetail == null &&
+        (String(d.orderId) === input.reference || String(d.positionId) === input.reference),
+    );
+    if (matching.length !== 1) return null;
+    const entry = matching[0];
+    if (
+      entry.dealStatus !== CtraderDealStatus.FILLED ||
+      !Number.isSafeInteger(entry.orderId) ||
+      entry.orderId <= 0 ||
+      !Number.isSafeInteger(entry.filledVolume) ||
+      entry.filledVolume <= 0 ||
+      entry.volume !== entry.filledVolume ||
+      !Number.isFinite(entry.executionPrice) ||
+      Number(entry.executionPrice) <= 0 ||
+      entry.tradeSide !== (input.direction === 'BUY' ? CtraderTradeSide.BUY : CtraderTradeSide.SELL)
+    )
+      return null;
+    // Reject multi-entry/partial-open positions even if one native ID matched.
+    if (
+      page.filter((d) => d.positionId === entry.positionId && d.closePositionDetail == null)
+        .length !== 1
+    )
+      return null;
+    const session = this.requireCurrentSession();
+    const symbol = await this.resolveSymbolDetails(session, entry.symbolId);
+    if (!symbol?.lotSize || symbol.lotSize <= 0) return null;
+    const normalized = (name: string) => name.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (
+      normalized(this.symbolName(session, entry.symbolId)) !== normalized(input.instrument) ||
+      !ExactDecimal.parse(volumeCentsToLotString(entry.filledVolume, symbol.lotSize)).eq(
+        ExactDecimal.parse(input.lotSize),
+      ) ||
+      !ExactDecimal.parse(wirePriceToDecimalString(entry.executionPrice)).eq(
+        ExactDecimal.parse(input.fillPrice),
+      )
+    )
+      return null;
+    return String(entry.positionId);
+  }
+
+  async getCompleteClosedTrades(from: Date, to: Date): Promise<BrokerClosedTrade[]> {
+    const session = this.requireCurrentSession();
+    try {
+      const deals = await this.readCompleteDemoDealPage(from, to);
       const closed: BrokerClosedTrade[] = [];
-      for (const deal of payload.deal) {
+      for (const deal of deals) {
         if (deal.closePositionDetail == null) continue;
+        const close = deal.closePositionDetail;
+        if (
+          deal.dealStatus !== CtraderDealStatus.FILLED ||
+          !Number.isSafeInteger(deal.orderId) ||
+          deal.orderId <= 0 ||
+          ![CtraderTradeSide.BUY, CtraderTradeSide.SELL].some((side) => side === deal.tradeSide) ||
+          !Number.isFinite(deal.executionPrice) ||
+          Number(deal.executionPrice) <= 0 ||
+          !Number.isFinite(close.entryPrice) ||
+          close.entryPrice <= 0 ||
+          !Number.isSafeInteger(close.closedVolume) ||
+          Number(close.closedVolume) <= 0 ||
+          ![close.grossProfit, close.commission, close.swap].every(Number.isSafeInteger) ||
+          !Number.isInteger(close.moneyDigits) ||
+          Number(close.moneyDigits) < 0 ||
+          Number(close.moneyDigits) > 8
+        ) {
+          throw new BrokerAdapterError(
+            BrokerErrorCode.BROKER_SERVER_ERROR,
+            'Complete native closing deal economics not proven.',
+          );
+        }
+
         const symbol = await this.resolveSymbolDetails(session, deal.symbolId);
         if (!symbol?.lotSize || symbol.lotSize <= 0) {
           throw new BrokerAdapterError(
@@ -2482,14 +2588,12 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     const duplicatePnl = new Set<number>();
     const validDigits =
       Number.isInteger(pnls.moneyDigits) && pnls.moneyDigits >= 0 && pnls.moneyDigits <= 8;
+    const seenPnlIds = new Set<number>();
     for (const entry of pnls.entries) {
-      if (
-        !Number.isSafeInteger(entry.positionId) ||
-        !Number.isSafeInteger(entry.netUnrealizedPnL)
-      ) {
-        continue;
-      }
-      if (pnlByPosition.has(entry.positionId)) duplicatePnl.add(entry.positionId);
+      if (!entry || !Number.isSafeInteger(entry.positionId) || entry.positionId <= 0) continue;
+      if (seenPnlIds.has(entry.positionId)) duplicatePnl.add(entry.positionId);
+      seenPnlIds.add(entry.positionId);
+      if (!Number.isSafeInteger(entry.netUnrealizedPnL)) continue;
       pnlByPosition.set(entry.positionId, entry.netUnrealizedPnL);
     }
     // One batched SymbolById for every distinct symbol, one spot quote each.
@@ -2538,7 +2642,10 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         takeProfit:
           position.takeProfit !== undefined ? wirePriceToDecimalString(position.takeProfit) : '0',
         unrealisedPnl: moneyToDecimalString(
-          validDigits && netPnl !== undefined && !duplicatePnl.has(position.positionId)
+          pnls.accountEvidenceVerified &&
+            validDigits &&
+            netPnl !== undefined &&
+            !duplicatePnl.has(position.positionId)
             ? netPnl
             : 0,
           validDigits ? pnls.moneyDigits : 2,

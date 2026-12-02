@@ -501,6 +501,13 @@ function finite(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+// Accept only standard FX presentation aliases, not arbitrary symbol suffixes.
+function sameLiveFxInstrument(a: string, b: string): boolean {
+  const canonical = (name: string) =>
+    /^[A-Za-z]{3}\/?[A-Za-z]{3}$/.test(name) ? name.replace('/', '').toUpperCase() : name;
+  return canonical(a) === canonical(b);
+}
+
 function money(value: number): string {
   return value.toFixed(8);
 }
@@ -539,7 +546,7 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
     this.timer = setInterval(() => void this.runOnce(), LIVE_DEMO_PROFIT_PROTECTION_INTERVAL_MS);
     this.timer.unref?.();
     this.logger.log(
-      `cTrader DEMO profit protection enabled cadence=${LIVE_DEMO_PROFIT_PROTECTION_INTERVAL_MS / 1000}s authority=PROFIT_PROTECTION LIVE=false`,
+      `cTrader DEMO profit protection enabled cadence=${LIVE_DEMO_PROFIT_PROTECTION_INTERVAL_MS / 1000}s authority=PROFIT_PROTECTION liveProtectionRequested=${process.env.IREXPRO_OWNER_LIVE_PROFIT_PROTECTION === 'enabled'}`,
     );
     this.logger.log(
       'Owner exact-account LIVE profit protection ' +
@@ -652,7 +659,7 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
               (!isFreshLiveProtectionMark(position, Date.now()) ||
                 snapshot.positions.filter((p) => p.externalOrderId === providerPositionId)
                   .length !== 1 ||
-                position.instrument.toUpperCase() !== trade.instrument.toUpperCase() ||
+                !sameLiveFxInstrument(position.instrument, trade.instrument) ||
                 position.direction !== trade.direction)
             )
               continue;
@@ -1708,9 +1715,10 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
       !trade.external_position_id ||
       position.externalOrderId !== trade.external_position_id ||
       positions.filter((p) => p.externalOrderId === trade.external_position_id).length !== 1 ||
-      position.instrument.toUpperCase() !== trade.instrument.toUpperCase() ||
+      !sameLiveFxInstrument(position.instrument, trade.instrument) ||
       position.direction !== trade.direction ||
       !isFreshLiveProtectionMark(position, Date.now()) ||
+      position.markObservedAt!.getTime() < opened ||
       !Number.isFinite(peakObservedAt.getTime()) ||
       peakObservedAt.getTime() < opened ||
       peakObservedAt.getTime() > Date.now()
