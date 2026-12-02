@@ -233,6 +233,7 @@ describe('StateReconciliationService', () => {
     getPositionById: jest.Mock;
     getClosedTrades: jest.Mock;
     getCompleteClosedTrades: jest.Mock;
+    getDemoOpeningPositionRef: jest.Mock;
     getOrderById: jest.Mock;
     modifyOrder: jest.Mock;
   };
@@ -256,6 +257,7 @@ describe('StateReconciliationService', () => {
       getPositionById: jest.fn().mockResolvedValue(null),
       getClosedTrades: jest.fn().mockResolvedValue([]),
       getCompleteClosedTrades: jest.fn().mockResolvedValue([]),
+      getDemoOpeningPositionRef: jest.fn().mockResolvedValue(null),
       getOrderById: jest.fn().mockResolvedValue(null),
       modifyOrder: jest.fn().mockResolvedValue({ success: true, status: 'FILLED' }),
     };
@@ -662,9 +664,10 @@ describe('StateReconciliationService', () => {
     },
   );
 
-  it.each([false, true])(
-    'aged cTrader DEMO close-order recovery converges a two-week-old stranded order (distinct native ID=%s)',
-    async (distinct) => {
+  it.each(['provider-order', 'stored', 'native-opening'] as const)(
+    'aged cTrader DEMO close-order recovery converges a two-week-old stranded order (identity source=%s)',
+    async (source) => {
+      const distinct = source === 'stored';
       const previous = process.env.VPS_FOREX_SCANNER_USER_ID;
       delete process.env.VPS_FOREX_SCANNER_USER_ID; // aged sweep must not need it
       try {
@@ -685,6 +688,8 @@ describe('StateReconciliationService', () => {
           lotSize: '2.8000',
           exitPrice: '1.43767000',
           realisedPnl: '60.38000000',
+          commission: '-8.40',
+          swap: '0',
         };
         const orphan = {
           ...pendingOrder(),
@@ -733,25 +738,39 @@ describe('StateReconciliationService', () => {
         orderRepo.find.mockResolvedValueOnce([orphan]).mockResolvedValue(distinct ? [linked] : []);
         tradeRepo.find.mockResolvedValue([]);
         tradeRepo.findOne.mockResolvedValue(terminal);
-        adapter.getOrderById.mockResolvedValue({
-          providerOrderId: terminal.externalOrderId,
-          providerPositionId: '9522910',
-          status: 'FILLED',
-          instrument: terminal.instrument,
-          direction: terminal.direction,
-          filledQuantity: terminal.lotSize,
-          avgFillPrice: terminal.fillPrice,
-        });
-        adapter.getClosedTrades.mockResolvedValue([deal]);
+        adapter.getOrderById.mockResolvedValue(
+          source === 'native-opening'
+            ? null
+            : {
+                providerOrderId: terminal.externalOrderId,
+                providerPositionId: '9522910',
+                status: 'FILLED',
+                instrument: terminal.instrument,
+                direction: terminal.direction,
+                filledQuantity: terminal.lotSize,
+                avgFillPrice: terminal.fillPrice,
+              },
+        );
+        if (source === 'native-opening')
+          adapter.getDemoOpeningPositionRef.mockResolvedValue(deal.externalOrderId);
+        adapter.getCompleteClosedTrades.mockResolvedValue([deal]);
         orderService.applyFill.mockResolvedValue({ ...orphan, status: OrderStatus.FILLED });
         await service.runForConnection({
           ...connection(),
           brokerId: 'ctrader',
         } as BrokerConnection);
-        expect(adapter.getClosedTrades).toHaveBeenCalledWith(
+        expect(adapter.getCompleteClosedTrades).toHaveBeenCalledWith(
           new Date(opened.getTime() - 60_000),
           expect.any(Date),
         );
+        if (source === 'native-opening')
+          expect(adapter.getDemoOpeningPositionRef).toHaveBeenCalledWith(
+            expect.objectContaining({
+              reference: terminal.externalOrderId,
+              lotSize: terminal.lotSize,
+              fillPrice: terminal.fillPrice,
+            }),
+          );
         if (distinct) expect(adapter.getOrderById).not.toHaveBeenCalled();
         else expect(adapter.getOrderById).toHaveBeenCalledWith(terminal.externalOrderId);
         expect(orderService.applyFill).toHaveBeenCalledTimes(1);
@@ -770,6 +789,14 @@ describe('StateReconciliationService', () => {
           {},
         );
         expect(terminal.externalPositionId).toBeNull();
+        orderService.applyFill.mockClear();
+        adapter.getCompleteClosedTrades.mockResolvedValue([{ ...deal, commission: '-8.41' }]);
+        orderRepo.find.mockResolvedValueOnce([orphan]).mockResolvedValue(distinct ? [linked] : []);
+        await service.runForConnection({
+          ...connection(),
+          brokerId: 'ctrader',
+        } as BrokerConnection);
+        expect(orderService.applyFill).not.toHaveBeenCalled();
         expect(adapter.modifyOrder).not.toHaveBeenCalled();
       } finally {
         if (previous === undefined) delete process.env.VPS_FOREX_SCANNER_USER_ID;
@@ -832,13 +859,13 @@ describe('StateReconciliationService', () => {
       orderRepo.find.mockResolvedValue([orphan]);
       tradeRepo.find.mockResolvedValue([]);
       tradeRepo.findOne.mockResolvedValue(terminal);
-      adapter.getClosedTrades.mockResolvedValue([deal]);
+      adapter.getCompleteClosedTrades.mockResolvedValue([deal]);
       await service.runForConnection({
         ...connection(),
         brokerId: 'ctrader',
       } as BrokerConnection);
       expect(adapter.getOrderById).toHaveBeenCalledWith(terminal.externalOrderId);
-      expect(adapter.getClosedTrades).not.toHaveBeenCalled();
+      expect(adapter.getCompleteClosedTrades).not.toHaveBeenCalled();
       expect(orderService.applyFill).not.toHaveBeenCalled();
 
       // A proven position still cannot authorize a mismatched closing deal.
@@ -855,7 +882,7 @@ describe('StateReconciliationService', () => {
         ...connection(),
         brokerId: 'ctrader',
       } as BrokerConnection);
-      expect(adapter.getClosedTrades).toHaveBeenCalled();
+      expect(adapter.getCompleteClosedTrades).toHaveBeenCalled();
       expect(orderService.applyFill).not.toHaveBeenCalled();
     } finally {
       if (previous === undefined) delete process.env.VPS_FOREX_SCANNER_USER_ID;
