@@ -154,6 +154,93 @@ describe('OrderService', () => {
     service = moduleRef.get(OrderService);
   });
 
+  describe('LIVE protection receipt persistence (observation only)', () => {
+    const requestAt = '2026-12-02T21:00:00.000Z';
+    const receipt = {
+      accountId: '1234',
+      symbolId: '101',
+      symbolDigits: 5,
+      instrument: 'EURUSD',
+      direction: 'BUY' as const,
+      lotSize: '0.5',
+      quote: '1.10000',
+      quoteObservedAt: requestAt,
+      requestObservedAt: requestAt,
+      modelStopLoss: '1.09900',
+      modelTakeProfit: '1.10200',
+      relativeStopPoints: '100',
+      relativeTargetPoints: '200',
+      nativeOrderId: '301',
+      nativePositionId: '401',
+      nativeDealId: '201',
+      fillPrice: '1.1002',
+      filledAt: requestAt,
+      nativeStopLoss: '1.0992',
+      nativeTakeProfit: '1.1022',
+    };
+    const filled = () =>
+      entity({
+        status: OrderStatus.FILLED,
+        tradeId: 'trade-1',
+        providerOrderId: '301',
+        providerPositionId: '401',
+        filledQuantity: '0.5000',
+        avgFillPrice: '1.10020000',
+      });
+    it('writes only an ownership-bound, allocation-bound immutable receipt', async () => {
+      (dataSource.query as jest.Mock).mockResolvedValue([{ order_id: 'order-1' }]);
+      expect(await service.recordLiveRelativeProtectionReceipt(filled(), 3, receipt)).toBe(true);
+      expect(dataSource.query).toHaveBeenCalledTimes(1);
+      const [sql, params] = (dataSource.query as jest.Mock).mock.calls[0];
+      expect(sql).toContain('INSERT INTO trading.live_relative_protection_receipts');
+      expect(sql).toContain('b.credential_generation=$4');
+      expect(sql).toContain("b.account_type='LIVE'");
+      expect(sql).toContain('ca.allocated_lots=$12::numeric');
+      expect(sql).toContain('ON CONFLICT DO NOTHING');
+      expect(params.slice(0, 7)).toEqual([
+        'order-1',
+        baseInput.userId,
+        baseInput.brokerConnectionId,
+        3,
+        '301',
+        '401',
+        '201',
+      ]);
+      expect(orderRepo.update).not.toHaveBeenCalled();
+    });
+    it.each([
+      { status: OrderStatus.PARTIALLY_FILLED },
+      { providerPositionId: '402' },
+      { providerOrderId: '302' },
+      { filledQuantity: '0.25' },
+      { avgFillPrice: '1.1003' },
+      { tradeId: null },
+    ])('refuses contradictory order evidence before database I/O (%o)', async (patch) => {
+      expect(
+        await service.recordLiveRelativeProtectionReceipt(
+          entity({ ...filled(), ...patch }),
+          3,
+          receipt,
+        ),
+      ).toBe(false);
+      expect(dataSource.query).not.toHaveBeenCalled();
+    });
+    it('does not write unproven geometry or credential generation', async () => {
+      expect(
+        await service.recordLiveRelativeProtectionReceipt(filled(), 3, {
+          ...receipt,
+          nativeStopLoss: '1.0993',
+        }),
+      ).toBe(false);
+      expect(await service.recordLiveRelativeProtectionReceipt(filled(), -1, receipt)).toBe(false);
+      expect(dataSource.query).not.toHaveBeenCalled();
+    });
+    it('returns unavailable on a scope conflict, without overwriting evidence', async () => {
+      expect(await service.recordLiveRelativeProtectionReceipt(filled(), 3, receipt)).toBe(false);
+      expect(orderRepo.update).not.toHaveBeenCalled();
+    });
+  });
+
   // ─── submitOrder validation (fail-closed) ────────────────────────────────
 
   describe('submitOrder — input validation', () => {

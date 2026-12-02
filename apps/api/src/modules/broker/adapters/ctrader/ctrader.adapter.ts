@@ -109,6 +109,10 @@ import {
 } from '../../interfaces/provider-dispatch-certainty';
 import { redactString } from '../../../../common/utils/redact-sensitive.util';
 import { proveSingleLiveTerminalDeal } from './ctrader-live-terminal-proof';
+import {
+  captureRelativeProtectionReceipt,
+  RelativeRequestEvidence,
+} from './ctrader-live-protection-receipt';
 import { CTraderClientService } from './ctrader-client.service';
 import {
   decodeCtraderHistoricalTickSide,
@@ -1083,6 +1087,7 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       let marketRelativeStopLoss: number | null = null;
       let marketRelativeTakeProfit: number | null = null;
       let liveFullProtectionAtomic = false;
+      let relativeRequestEvidence: RelativeRequestEvidence | null = null;
       if (order.relativeStopLoss !== undefined) {
         const raw = order.relativeStopLoss;
         if (
@@ -1168,6 +1173,26 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         marketRelativeStopLoss = Number(stopPoints);
         marketRelativeTakeProfit = Number(targetPoints);
         liveFullProtectionAtomic = true;
+        if (Number.isSafeInteger(spot.timestamp) && Number.isInteger(symbol.digits)) {
+          relativeRequestEvidence = {
+            accountId: session.accountId,
+            symbolId: String(symbolId),
+            symbolDigits: symbol.digits!,
+            instrument: order.instrument,
+            direction: order.direction,
+            lotSize: order.lotSize,
+            quote: reference.toString(),
+            quoteObservedAt: new Date(spot.timestamp!).toISOString(),
+            requestObservedAt: new Date().toISOString(),
+            modelStopLoss: order.stopLoss,
+            modelTakeProfit: order.takeProfit,
+            relativeStopPoints: stopPoints,
+            relativeTargetPoints: targetPoints,
+            volumeCents,
+            symbolLotSizeCents: symbol.lotSize,
+            clientOrderId,
+          };
+        }
       }
       const payload: Record<string, unknown> = {
         ctidTraderAccountId: ctid,
@@ -1210,6 +1235,8 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         this.applyProtectionPrices(payload, order.stopLoss, order.takeProfit, symbol.digits ?? 5);
       }
 
+      if (relativeRequestEvidence)
+        relativeRequestEvidence.requestObservedAt = new Date().toISOString();
       const response = await this.client.request(
         session.env,
         CTRADER_PAYLOAD_TYPE.NEW_ORDER_REQ,
@@ -1232,6 +1259,23 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       }
 
       let result = this.mapExecutionEventToOrderResult(response, symbol.lotSize);
+      if (relativeRequestEvidence) {
+        // Capture the actual request immediately before handing it to the
+        // client, and require the original correlated full execution echo.
+        // Failure to observe evidence never changes an already executed fill.
+        try {
+          const receipt = captureRelativeProtectionReceipt(
+            relativeRequestEvidence,
+            expectCtraderPayload<CtraderExecutionEventPayload>(
+              response,
+              CTRADER_PAYLOAD_TYPE.EXECUTION_EVENT,
+            ),
+          );
+          if (receipt) result.liveRelativeProtectionReceipt = receipt;
+        } catch {
+          // No receipt; the existing conservative protection gate remains.
+        }
+      }
       // cTrader can acknowledge a MARKET order as ORDER_ACCEPTED before the
       // fill event is visible to the request/response path. Do a short,
       // read-only reconciliation by our exact idempotency label/comment so a

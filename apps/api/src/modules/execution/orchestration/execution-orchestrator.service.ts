@@ -597,6 +597,27 @@ export class ExecutionOrchestrator {
             },
             { expectedFilledQuantity: filledQuantityPremise },
           );
+          // Observational receipt only, scoped to a committed full LIVE entry.
+          // If evidence cannot be persisted, keep the ordinary fill and leave
+          // relative-barrier proof unavailable. Never log the private receipt.
+          if (
+            connection.accountType === 'LIVE' &&
+            intent.providerAction === 'PLACE' &&
+            commitment?.grantId &&
+            result.liveRelativeProtectionReceipt
+          ) {
+            try {
+              await this.orderService.recordLiveRelativeProtectionReceipt(
+                filled,
+                connection.credentialGeneration,
+                result.liveRelativeProtectionReceipt,
+              );
+            } catch {
+              this.logger.warn(
+                'LIVE protection receipt unavailable; existing conservative protection verification retained',
+              );
+            }
+          }
           await this.emitOrderEvent(DomainEventType.ORDER_FILLED, intent, filled, {
             status: filled.status,
             filledQuantity: filled.filledQuantity,

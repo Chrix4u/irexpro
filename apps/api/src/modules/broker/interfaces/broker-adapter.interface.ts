@@ -328,6 +328,31 @@ export interface BrokerOrderModification {
   newTrailingStop?: string;
 }
 
+/** Internal observation only. Native IDs are private; do not expose the
+ * receipt in API responses, general audit metadata or provider requests. */
+export interface LiveRelativeProtectionReceipt {
+  accountId: string;
+  symbolId: string;
+  symbolDigits: number;
+  instrument: string;
+  direction: 'BUY' | 'SELL';
+  lotSize: string;
+  quote: string;
+  quoteObservedAt: string;
+  requestObservedAt: string;
+  modelStopLoss: string;
+  modelTakeProfit: string;
+  relativeStopPoints: string;
+  relativeTargetPoints: string;
+  nativeOrderId: string;
+  nativePositionId: string;
+  nativeDealId: string;
+  fillPrice: string;
+  filledAt: string;
+  nativeStopLoss: string;
+  nativeTakeProfit: string;
+}
+
 export interface BrokerOrderResult {
   success: boolean;
   externalOrderId?: string;
@@ -352,6 +377,7 @@ export interface BrokerOrderResult {
   status: 'FILLED' | 'PENDING' | 'REJECTED' | 'FAILED';
   brokerMessage?: string;
   rawResponse?: unknown;
+  liveRelativeProtectionReceipt?: LiveRelativeProtectionReceipt;
 }
 
 export interface BrokerCloseAllResult {
