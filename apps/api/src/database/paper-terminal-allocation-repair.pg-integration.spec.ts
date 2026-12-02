@@ -1,8 +1,10 @@
 import { randomUUID } from 'crypto';
 import { Client, QueryResult } from 'pg';
 import { resolve } from 'path';
+import { createRequire } from 'module';
 
-const repairTool = require(
+const loadRepairTool = createRequire(__filename);
+const repairTool = loadRepairTool(
   resolve(__dirname, '../../../../scripts/deployment/paper-terminal-allocation-repair.cjs'),
 ) as {
   plan(client: QueryClient): Promise<{ count: number; planSha256: string; orphanCount: number }>;
