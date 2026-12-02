@@ -1,5 +1,5 @@
 /**
- * Cross-Strategy Decision Engine (2026-12-02 directive, section 4).
+ * Cross-Strategy Decision Engine (2026-12-02 directive, section 6).
  *
  * A central arbitration authority that receives ALL six strategy assessments
  * (plus optional advisory expert evidence) and resolves directional
@@ -14,7 +14,8 @@
  *      the reversal candidate.
  *   R4 Temporary pullback without reversal confirmation -> NEVER authorize a
  *      reversal.
- *   R5 All strategies uncertain -> ABSTAIN.
+ *   R5 All strategies uncertain -> ABSTAIN, or WAIT FOR CONFIRMATION when a
+ *      live hypothesis is still pending (never a forced trade).
  *   R6 Missing, stale or contradictory evidence -> FAIL CLOSED.
  *   R7 Same-direction agreement -> strengthen the candidate only where
  *      independently validated (distinct evidence families), never above the
@@ -22,16 +23,34 @@
  *   R8 The rejection of one direction is NEVER automatic approval of the
  *      opposite direction.
  *
+ * Section 6 additions:
+ *   - The decision vocabulary is BUY / SELL / ABSTAIN / WAIT_FOR_CONFIRMATION.
+ *   - Every decision retains the evaluated strategies as COMPETING
+ *     HYPOTHESES with an explicit rejection reason per strategy.
+ *   - Market regime and liquidity are hard gates: an untradeable spread or a
+ *     regime that cannot support the selected family blocks authorization.
+ *   - Application inactivity is NEVER a reason to trade: the engine has no
+ *     inactivity input at all, and the decision records `noForcedTrade: true`.
+ *
  * The arbiter is a pure function: it cannot submit, size or modify orders.
  * Downstream broker, account, portfolio, margin, stop-loss and risk controls
  * are untouched and remain authoritative after the arbiter approves.
  */
 
-import type { CrossStrategyAssessments, StrategyAssessment } from './strategy-evaluators';
+import type {
+  CrossStrategyAssessments,
+  StrategyAssessment,
+  StrategyId,
+} from './strategy-evaluators';
 import type { CrossStrategySnapshot } from './cross-strategy-snapshot';
 import { primaryStructure } from './cross-strategy-snapshot';
+import {
+  assessMarketRegime,
+  regimeDirectionalPermission,
+  type RegimeAssessment,
+} from './market-regime';
 
-export const CROSS_STRATEGY_ARBITER_VERSION = 'cross-strategy-arbiter-v1';
+export const CROSS_STRATEGY_ARBITER_VERSION = 'cross-strategy-arbiter-v2';
 
 export type ArbitrationOutcome =
   | 'AUTHORIZE_CONTINUATION'
@@ -40,7 +59,12 @@ export type ArbitrationOutcome =
   | 'ABSTAIN_ALL_UNCERTAIN'
   | 'ABSTAIN_PULLBACK_NOT_REVERSAL'
   | 'ABSTAIN_COST_FLOOR_NOT_MET'
-  | 'ABSTAIN_FAIL_CLOSED';
+  | 'ABSTAIN_REGIME_NOT_TRADEABLE'
+  | 'ABSTAIN_REGIME_NOT_SUPPORTIVE'
+  | 'ABSTAIN_FAIL_CLOSED'
+  | 'WAIT_PENDING_CONFIRMATION';
+
+export type ArbitrationDecision = 'BUY' | 'SELL' | 'ABSTAIN' | 'WAIT_FOR_CONFIRMATION';
 
 export interface ArbitrationRuleTrace {
   rule:
@@ -52,26 +76,60 @@ export interface ArbitrationRuleTrace {
     | 'R6_MISSING_STALE_OR_CONTRADICTORY'
     | 'R7_SAME_DIRECTION_AGREEMENT'
     | 'R8_OPPOSITE_REJECTION_NOT_APPROVAL'
-    | 'COST_FLOOR';
+    | 'COST_FLOOR'
+    | 'REGIME_GATE'
+    | 'WAIT_FOR_CONFIRMATION'
+    | 'NO_FORCED_TRADE';
   detail: string;
   outcome: 'APPLY' | 'SKIP' | 'OBSERVE';
 }
 
+/**
+ * One evaluated strategy retained as a competing hypothesis. Every strategy
+ * the arbiter considered appears here with an explicit rejection reason, so a
+ * rejection can never be silent.
+ */
+export interface CompetingHypothesis {
+  strategyId: StrategyId;
+  family: StrategyAssessment['family'];
+  side: StrategyAssessment['side'];
+  direction: 'LONG' | 'SHORT';
+  recommendation: StrategyAssessment['recommendation'];
+  entryStatus: StrategyAssessment['entryConfirmation']['status'];
+  score: number;
+  /** Empty only when the hypothesis is the selected one. */
+  rejectionReason: string;
+}
+
 export interface CrossStrategyArbitrationDecision {
   arbiterVersion: typeof CROSS_STRATEGY_ARBITER_VERSION;
-  decision: 'BUY' | 'SELL' | 'ABSTAIN';
+  decision: ArbitrationDecision;
   outcome: ArbitrationOutcome;
   selectedFamily: 'TREND_CONTINUATION' | 'CONFIRMED_REVERSAL' | null;
   /** Confidence in [0,1]; boosted ONLY by independently validated agreement. */
   confidence: number;
   afterCostExpectedR: number | null;
   failClosedReasons: string[];
+  /** Reasons the decision is WAIT instead of ABSTAIN (live pending evidence). */
+  waitReasons: string[];
   ruleTrace: ArbitrationRuleTrace[];
+  /** Every evaluated strategy, with its explicit rejection reason. */
+  competingHypotheses: CompetingHypothesis[];
   invalidationConditions: string[];
   snapshotFingerprint: string;
   decisionId: string;
   instrument: string;
   decisionTime: string;
+  /** Regime and liquidity summary the arbiter gated on (null without candles). */
+  marketRegime: {
+    regime: RegimeAssessment['regime'];
+    tradeable: boolean;
+    liquidityClass: RegimeAssessment['liquidity']['classification'];
+    session: string | null;
+    reasons: string[];
+  } | null;
+  /** Inactivity is never an input: no trade is forced by an idle application. */
+  noForcedTrade: true;
   /** True only when the arbiter authorizes this instrument decision. */
   authorized: boolean;
 }
@@ -86,6 +144,8 @@ export interface ArbitrationPolicy {
   maxAgreementConfidenceBoost: number;
   /** Distinct evidence families required for an R7 boost. */
   minIndependentFamiliesForBoost: number;
+  /** Minimum score for a PENDING hypothesis to justify WAIT instead of ABSTAIN. */
+  minPendingScoreToWait: number;
 }
 
 export const ARBITRATION_POLICY_V1: Readonly<ArbitrationPolicy> = Object.freeze({
@@ -96,6 +156,7 @@ export const ARBITRATION_POLICY_V1: Readonly<ArbitrationPolicy> = Object.freeze(
   minAfterCostExpectedR: 0.08,
   maxAgreementConfidenceBoost: 0.08,
   minIndependentFamiliesForBoost: 2,
+  minPendingScoreToWait: 0.45,
 });
 
 export interface ExpertAdvisoryInput {
@@ -115,21 +176,28 @@ function abstainDecision(
   outcome: ArbitrationOutcome,
   failClosedReasons: string[],
   ruleTrace: ArbitrationRuleTrace[],
+  competingHypotheses: CompetingHypothesis[],
+  waitReasons: string[] = [],
+  marketRegime: CrossStrategyArbitrationDecision['marketRegime'] = null,
 ): CrossStrategyArbitrationDecision {
   return {
     arbiterVersion: CROSS_STRATEGY_ARBITER_VERSION,
-    decision: 'ABSTAIN',
+    decision: waitReasons.length > 0 ? 'WAIT_FOR_CONFIRMATION' : 'ABSTAIN',
     outcome,
     selectedFamily: null,
     confidence: 0,
     afterCostExpectedR: null,
     failClosedReasons,
+    waitReasons,
     ruleTrace,
+    competingHypotheses,
     invalidationConditions: [],
     snapshotFingerprint: snapshot.fingerprint,
     decisionId: decisionIdOf(snapshot),
     instrument: snapshot.instrument,
     decisionTime: snapshot.decisionTime.toISOString(),
+    marketRegime,
+    noForcedTrade: true,
     authorized: false,
   };
 }
@@ -148,6 +216,58 @@ function familiesOf(assessment: StrategyAssessment): Set<string> {
   return new Set(assessment.supportingEvidence.map((item) => item.family));
 }
 
+function rejectionReasonOf(assessment: StrategyAssessment, regimeBlock: string | null): string {
+  if (regimeBlock) return regimeBlock;
+  if (assessment.recommendation !== 'ABSTAIN') {
+    return assessment.entryConfirmation.status === 'CONFIRMED'
+      ? 'SELECTED_OR_OUTRANKED_BY_RULE'
+      : `PENDING_${assessment.entryConfirmation.evidence.join(',') || 'EVIDENCE'}`;
+  }
+  const evidence = assessment.entryConfirmation.evidence.filter(Boolean);
+  return evidence.length > 0 ? evidence.join(',') : 'NO_SUPPORTING_EVIDENCE';
+}
+
+function buildHypotheses(
+  assessments: CrossStrategyAssessments,
+  selectedId: StrategyId | null,
+  regimeBlocks: Partial<Record<StrategyId, string>>,
+): CompetingHypothesis[] {
+  const all: StrategyAssessment[] = [
+    assessments.bullishTrendContinuation,
+    assessments.bearishTrendContinuation,
+    assessments.bullishConfirmedReversal,
+    assessments.bearishConfirmedReversal,
+    assessments.bullishEarlyTransition,
+    assessments.bearishEarlyTransition,
+  ];
+  return all.map((assessment) => ({
+    strategyId: assessment.strategyId,
+    family: assessment.family,
+    side: assessment.side,
+    direction: assessment.direction,
+    recommendation: assessment.recommendation,
+    entryStatus: assessment.entryConfirmation.status,
+    score: assessment.score,
+    rejectionReason:
+      assessment.strategyId === selectedId
+        ? ''
+        : rejectionReasonOf(assessment, regimeBlocks[assessment.strategyId] ?? null),
+  }));
+}
+
+function regimeSummary(
+  regime: RegimeAssessment | null,
+): CrossStrategyArbitrationDecision['marketRegime'] {
+  if (!regime) return null;
+  return {
+    regime: regime.regime,
+    tradeable: regime.tradeable,
+    liquidityClass: regime.liquidity.classification,
+    session: regime.session,
+    reasons: regime.reasons,
+  };
+}
+
 /**
  * Central arbitration. All inputs must come from the SAME immutable snapshot
  * (asserted by fingerprint equality — mismatch is a fail-closed condition).
@@ -157,11 +277,21 @@ export function arbitrateCrossStrategy(input: {
   assessments: CrossStrategyAssessments;
   policy?: ArbitrationPolicy;
   expertAdvisory?: ExpertAdvisoryInput | null;
+  /** Optional pre-computed regime; recomputed from the snapshot when omitted. */
+  regime?: RegimeAssessment | null;
 }): CrossStrategyArbitrationDecision {
   const { snapshot, assessments } = input;
   const policy = input.policy ?? ARBITRATION_POLICY_V1;
   const trace: ArbitrationRuleTrace[] = [];
   const failClosed: string[] = [];
+
+  const regime =
+    input.regime === undefined
+      ? snapshot.m1.candles.length > 0
+        ? assessMarketRegime(snapshot)
+        : null
+      : input.regime;
+  const regimeView = regimeSummary(regime);
 
   // --- R6: missing, stale or contradictory evidence -> fail closed. --------
   if (assessments.snapshotFingerprint !== snapshot.fingerprint) {
@@ -200,8 +330,24 @@ export function arbitrateCrossStrategy(input: {
     outcome: failClosed.length ? 'APPLY' : 'OBSERVE',
   });
   if (failClosed.length > 0) {
-    return abstainDecision(snapshot, 'ABSTAIN_FAIL_CLOSED', failClosed, trace);
+    return abstainDecision(
+      snapshot,
+      'ABSTAIN_FAIL_CLOSED',
+      failClosed,
+      trace,
+      buildHypotheses(assessments, null, {}),
+      [],
+      regimeView,
+    );
   }
+
+  // --- NO_FORCED_TRADE: inactivity is not an input and never a reason. -----
+  trace.push({
+    rule: 'NO_FORCED_TRADE',
+    detail:
+      'Application inactivity is not an input to this decision; no trade is forced by an idle period.',
+    outcome: 'OBSERVE',
+  });
 
   const longContinuation = assessments.bullishTrendContinuation;
   const shortContinuation = assessments.bearishTrendContinuation;
@@ -219,6 +365,32 @@ export function arbitrateCrossStrategy(input: {
   const strongShortReversal =
     shortReversal.score >= policy.strongReversalScore || bearishReversalConfirmed;
 
+  // --- REGIME_GATE: a hard liquidity/regime gate before any authorization. -
+  const regimeBlocks: Partial<Record<StrategyId, string>> = {};
+  if (regime && !regime.tradeable) {
+    for (const assessment of allAssessments) {
+      regimeBlocks[assessment.strategyId] = 'REGIME_NOT_TRADEABLE';
+    }
+  } else if (regime) {
+    for (const assessment of allAssessments) {
+      const permission = regimeDirectionalPermission(regime, assessment.family);
+      if (!permission.allowed) {
+        regimeBlocks[assessment.strategyId] = permission.reasons.join(',');
+      }
+    }
+  }
+  const regimeBlockedCount = Object.keys(regimeBlocks).length;
+  trace.push({
+    rule: 'REGIME_GATE',
+    detail: regime
+      ? `regime=${regime.regime} liquidity=${regime.liquidity.classification} tradeable=${regime.tradeable} blocked=${regimeBlockedCount}`
+      : 'No candle evidence for a regime assessment.',
+    outcome: regimeBlockedCount > 0 ? 'APPLY' : 'OBSERVE',
+  });
+
+  const hypotheses = (selected: StrategyId | null) =>
+    buildHypotheses(assessments, selected, regimeBlocks);
+
   // --- R2: strong continuation vs strong opposing reversal -> abstain. -----
   const longConflict = strongLongContinuation && strongShortReversal;
   const shortConflict = strongShortContinuation && strongLongReversal;
@@ -228,7 +400,15 @@ export function arbitrateCrossStrategy(input: {
     outcome: longConflict || shortConflict ? 'APPLY' : 'OBSERVE',
   });
   if (longConflict || shortConflict) {
-    return abstainDecision(snapshot, 'ABSTAIN_CONFLICT_UNRESOLVED', [], trace);
+    return abstainDecision(
+      snapshot,
+      'ABSTAIN_CONFLICT_UNRESOLVED',
+      [],
+      trace,
+      hypotheses(null),
+      [],
+      regimeView,
+    );
   }
 
   // --- R3: exhausted continuation + independently confirmed reversal. ------
@@ -259,6 +439,21 @@ export function arbitrateCrossStrategy(input: {
     outcome: r3ReversalReady?.precondition ? 'APPLY' : 'OBSERVE',
   });
   if (r3ReversalReady && r3ReversalReady.precondition) {
+    const selectedId = r3ReversalReady.assessment.strategyId;
+    const block = regimeBlocks[selectedId];
+    if (block) {
+      return abstainDecision(
+        snapshot,
+        regime && !regime.tradeable
+          ? 'ABSTAIN_REGIME_NOT_TRADEABLE'
+          : 'ABSTAIN_REGIME_NOT_SUPPORTIVE',
+        [block],
+        trace,
+        hypotheses(null),
+        [],
+        regimeView,
+      );
+    }
     return finalizeAuthorization(
       snapshot,
       trace,
@@ -268,6 +463,8 @@ export function arbitrateCrossStrategy(input: {
       r3ReversalReady.assessment,
       assessments,
       input.expertAdvisory ?? null,
+      regimeView,
+      hypotheses,
     );
   }
 
@@ -293,6 +490,21 @@ export function arbitrateCrossStrategy(input: {
     outcome: longR1 || shortR1 ? 'APPLY' : 'OBSERVE',
   });
   if (longR1 && !shortR1) {
+    const selectedId = longContinuation.strategyId;
+    const block = regimeBlocks[selectedId];
+    if (block) {
+      return abstainDecision(
+        snapshot,
+        regime && !regime.tradeable
+          ? 'ABSTAIN_REGIME_NOT_TRADEABLE'
+          : 'ABSTAIN_REGIME_NOT_SUPPORTIVE',
+        [block],
+        trace,
+        hypotheses(null),
+        [],
+        regimeView,
+      );
+    }
     return finalizeAuthorization(
       snapshot,
       trace,
@@ -302,9 +514,26 @@ export function arbitrateCrossStrategy(input: {
       longContinuation,
       assessments,
       input.expertAdvisory ?? null,
+      regimeView,
+      hypotheses,
     );
   }
   if (shortR1 && !longR1) {
+    const selectedId = shortContinuation.strategyId;
+    const block = regimeBlocks[selectedId];
+    if (block) {
+      return abstainDecision(
+        snapshot,
+        regime && !regime.tradeable
+          ? 'ABSTAIN_REGIME_NOT_TRADEABLE'
+          : 'ABSTAIN_REGIME_NOT_SUPPORTIVE',
+        [block],
+        trace,
+        hypotheses(null),
+        [],
+        regimeView,
+      );
+    }
     return finalizeAuthorization(
       snapshot,
       trace,
@@ -314,38 +543,70 @@ export function arbitrateCrossStrategy(input: {
       shortContinuation,
       assessments,
       input.expertAdvisory ?? null,
+      regimeView,
+      hypotheses,
     );
   }
   if (longR1 && shortR1) {
     // Both directions qualify R1 -> contradictory momentum evidence.
-    return abstainDecision(snapshot, 'ABSTAIN_FAIL_CLOSED', ['R1_BOTH_DIRECTIONS'], trace);
+    return abstainDecision(
+      snapshot,
+      'ABSTAIN_FAIL_CLOSED',
+      ['R1_BOTH_DIRECTIONS'],
+      trace,
+      hypotheses(null),
+      [],
+      regimeView,
+    );
   }
 
-  // --- R5: all strategies uncertain -> abstain. -----------------------------
+  // --- R5: all strategies uncertain -> abstain or wait for confirmation. ---
   const anyPositive = allAssessments.some((a) => a.recommendation !== 'ABSTAIN');
-  const anyPending =
-    longTransition.entryConfirmation.status === 'PENDING' ||
-    shortTransition.entryConfirmation.status === 'PENDING' ||
-    longReversal.entryConfirmation.status === 'PENDING' ||
-    shortReversal.entryConfirmation.status === 'PENDING';
+  const pendingHypotheses = allAssessments.filter(
+    (a) =>
+      a.entryConfirmation.status === 'PENDING' &&
+      a.score >= policy.minPendingScoreToWait &&
+      !regimeBlocks[a.strategyId],
+  );
+  const waitReasons = pendingHypotheses.map(
+    (a) => `${a.strategyId}:PENDING(${a.entryConfirmation.evidence.join(',') || 'EVIDENCE'})`,
+  );
   trace.push({
     rule: 'R5_ALL_UNCERTAIN',
-    detail: `anyPositive=${anyPositive} anyPending=${anyPending}`,
+    detail: `anyPositive=${anyPositive} pendingLive=${pendingHypotheses.length}`,
     outcome: !anyPositive ? 'APPLY' : 'OBSERVE',
+  });
+  trace.push({
+    rule: 'WAIT_FOR_CONFIRMATION',
+    detail:
+      waitReasons.length > 0
+        ? `Live hypotheses awaiting confirmation: ${waitReasons.join(' | ')}`
+        : 'No live hypothesis justifies waiting.',
+    outcome: waitReasons.length > 0 ? 'APPLY' : 'OBSERVE',
   });
   if (!anyPositive) {
     return abstainDecision(
       snapshot,
-      'ABSTAIN_ALL_UNCERTAIN',
-      anyPending ? ['PENDING_EVIDENCE_NOT_DECISIVE'] : [],
+      waitReasons.length > 0 ? 'WAIT_PENDING_CONFIRMATION' : 'ABSTAIN_ALL_UNCERTAIN',
+      [],
       trace,
+      hypotheses(null),
+      waitReasons,
+      regimeView,
     );
   }
 
-  // Positive recommendations exist but no rule authorized them (e.g. a
-  // confirmed continuation whose opposing reversal is neither strong nor
-  // weak, or a confirmed reversal without opposing exhaustion). Uncertain.
-  return abstainDecision(snapshot, 'ABSTAIN_ALL_UNCERTAIN', ['NO_RULE_MATCHED'], trace);
+  // Positive recommendations exist but no rule authorized them. A pending live
+  // hypothesis still justifies WAIT; otherwise the decision is an abstain.
+  return abstainDecision(
+    snapshot,
+    waitReasons.length > 0 ? 'WAIT_PENDING_CONFIRMATION' : 'ABSTAIN_ALL_UNCERTAIN',
+    ['NO_RULE_MATCHED'],
+    trace,
+    hypotheses(null),
+    waitReasons,
+    regimeView,
+  );
 }
 
 function finalizeAuthorization(
@@ -357,6 +618,8 @@ function finalizeAuthorization(
   selected: StrategyAssessment,
   assessments: CrossStrategyAssessments,
   expert: ExpertAdvisoryInput | null,
+  regimeView: CrossStrategyArbitrationDecision['marketRegime'],
+  hypotheses: (selected: StrategyId | null) => CompetingHypothesis[],
 ): CrossStrategyArbitrationDecision {
   // --- COST_FLOOR: after-cost expected return must clear the floor. ---------
   const afterCostR = selected.expectedReturns.afterCostExpectedR;
@@ -366,7 +629,17 @@ function finalizeAuthorization(
     outcome: afterCostR != null && afterCostR > policy.minAfterCostExpectedR ? 'APPLY' : 'SKIP',
   });
   if (afterCostR == null || afterCostR <= policy.minAfterCostExpectedR) {
-    return abstainDecision(snapshot, 'ABSTAIN_COST_FLOOR_NOT_MET', [], trace);
+    return {
+      ...abstainDecision(
+        snapshot,
+        'ABSTAIN_COST_FLOOR_NOT_MET',
+        [],
+        trace,
+        hypotheses(null),
+        [],
+        regimeView,
+      ),
+    };
   }
 
   let confidence = Math.max(selected.score, 0.5);
@@ -436,12 +709,16 @@ function finalizeAuthorization(
     confidence,
     afterCostExpectedR: afterCostR,
     failClosedReasons: [],
+    waitReasons: [],
     ruleTrace: trace,
+    competingHypotheses: hypotheses(selected.strategyId),
     invalidationConditions: selected.invalidationConditions,
     snapshotFingerprint: snapshot.fingerprint,
     decisionId: decisionIdOf(snapshot),
     instrument: snapshot.instrument,
     decisionTime: snapshot.decisionTime.toISOString(),
+    marketRegime: regimeView,
+    noForcedTrade: true,
     authorized: true,
   };
 }

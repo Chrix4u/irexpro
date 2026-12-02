@@ -25,6 +25,17 @@ import type { CrossStrategySnapshot } from './cross-strategy-snapshot';
 import { primaryStructure } from './cross-strategy-snapshot';
 import { estimateCosts, type CostModelResult } from './cross-strategy-cost-model';
 import type { StructureAnalysis, StructureClassification } from './market-structure';
+import {
+  analyzeContinuation,
+  CONTINUATION_POLICY_V1,
+  type ContinuationAnalysis,
+} from './continuation-intelligence';
+import { assessMarketRegime, type RegimeAssessment } from './market-regime';
+import {
+  classifyTransition,
+  TRANSITION_POLICY_V1,
+  type TransitionClassification,
+} from './transition-classifier';
 
 export const STRATEGY_EVALUATOR_VERSION = 'strategy-evaluators-v1';
 
@@ -86,6 +97,13 @@ export interface StrategyAssessment {
   windowsAnalyzed: { window: number; bars: number; available: boolean }[];
   snapshotFingerprint: string;
   evaluatorVersion: typeof STRATEGY_EVALUATOR_VERSION;
+  /** Regime and liquidity context the evaluator read (never null once the
+   *  snapshot carries candles; null only for a candle-less snapshot). */
+  marketRegime?: RegimeAssessment | null;
+  /** Continuation feature bundle (trend-continuation evaluators only). */
+  continuation?: ContinuationAnalysis | null;
+  /** Transition classification (early-transition evaluators only). */
+  transition?: TransitionClassification | null;
 }
 
 export interface EvaluatorPolicy {
@@ -240,6 +258,7 @@ function baseAssessment(
     windowsAnalyzed: windowsAnalyzed(snapshot),
     snapshotFingerprint: snapshot.fingerprint,
     evaluatorVersion: STRATEGY_EVALUATOR_VERSION,
+    marketRegime: snapshot.m1.candles.length > 0 ? assessMarketRegime(snapshot) : null,
   };
 }
 
@@ -287,6 +306,19 @@ export function evaluateTrendContinuation(
     sign > 0 ? features.failedBreakoutUp : features.failedBreakoutDown;
   const trendAligned = structure.trendState === (sign > 0 ? 'UPTREND' : 'DOWNTREND');
   const exhaustion = structure.exhaustion.score;
+
+  // Continuation intelligence (multi-timeframe, pullback health, momentum
+  // persistence/acceleration, breakout quality, volatility regime). It never
+  // authorizes anything on its own: it can CONFIRM the shape, or DOWNGRADE a
+  // confirmation to PENDING when the continuation is exhausted or the pullback
+  // is already too deep.
+  const continuation = analyzeContinuation(
+    snapshot,
+    side,
+    assessment.marketRegime ?? assessMarketRegime(snapshot),
+    CONTINUATION_POLICY_V1,
+  );
+  assessment.continuation = continuation;
 
   // Trend strength: structural trend + EMA geometry + HTF agreement + M5 body.
   assessment.trendStrength = clamp01(
@@ -368,6 +400,59 @@ export function evaluateTrendContinuation(
     });
   }
 
+  // Continuation-intelligence evidence (independent of the impulse gates).
+  const cf = continuation.features;
+  if (cf.availableFeatures.includes('mtfAlignment')) {
+    const item: EvidenceItem = {
+      code: cf.mtfAlignment >= 0.12 ? 'MTF_ALIGNMENT_SUPPORTIVE' : 'MTF_ALIGNMENT_NOT_SUPPORTIVE',
+      detail: `Weighted M5/M15/H1/H4 alignment ${cf.mtfAlignment.toFixed(2)} for ${assessment.direction}.`,
+      family: 'HTF',
+    };
+    if (cf.mtfAlignment >= 0.12) supporting.push(item);
+    else if (cf.mtfAlignment <= -0.12) contradicting.push(item);
+  }
+  if (cf.availableFeatures.includes('momentumPersistence')) {
+    const item: EvidenceItem = {
+      code:
+        cf.momentumPersistence >= 0.5
+          ? 'MOMENTUM_PERSISTENCE_SUPPORTIVE'
+          : 'MOMENTUM_PERSISTENCE_WEAK',
+      detail: `${(cf.momentumPersistence * 100).toFixed(0)}% of the last ${CONTINUATION_POLICY_V1.persistenceBars} bars closed with the trend; acceleration ${cf.momentumAcceleration.toFixed(2)} ATR.`,
+      family: 'MOMENTUM',
+    };
+    if (cf.momentumPersistence >= 0.5) supporting.push(item);
+    else contradicting.push(item);
+  }
+  if (cf.availableFeatures.includes('breakoutQuality')) {
+    if (cf.failedBreakout) {
+      contradicting.push({
+        code: 'BREAKOUT_FAILED',
+        detail: 'The latest with-trend breakout closed back inside the range.',
+        family: 'STRUCTURE',
+      });
+    } else if (cf.breakoutQuality > 0.2) {
+      supporting.push({
+        code: 'BREAKOUT_FOLLOW_THROUGH',
+        detail: `Breakout follow-through quality ${cf.breakoutQuality.toFixed(2)}.`,
+        family: 'STRUCTURE',
+      });
+    }
+  }
+  if (cf.retracementRatio != null) {
+    const healthy = cf.retracementRatio <= CONTINUATION_POLICY_V1.maxHealthyRetracement;
+    const item: EvidenceItem = {
+      code: healthy ? 'PULLBACK_HEALTHY' : 'PULLBACK_TOO_DEEP',
+      detail: `Pullback retracement ${(cf.retracementRatio * 100).toFixed(0)}% of the impulse (${cf.pullbackDepthAtr.toFixed(2)} ATR over ${cf.pullbackDurationBars} bars).`,
+      family: 'STRUCTURE',
+    };
+    if (healthy) supporting.push(item);
+    else contradicting.push(item);
+  }
+
+  const continuationDowngraded =
+    continuation.verdict === 'PULLBACK_IN_PROGRESS' ||
+    continuation.verdict === 'EXHAUSTION_WARNING';
+
   const structuralContinuation =
     structure.classification === 'TREND_CONTINUATION' &&
     structure.classificationDirection === assessment.direction;
@@ -377,20 +462,33 @@ export function evaluateTrendContinuation(
     emaSeparation > 0 &&
     !failedBreakoutWithDirection;
 
-  if (structuralContinuation && featureShape && exhaustion < policy.maxExhaustionForContinuation) {
+  if (
+    structuralContinuation &&
+    featureShape &&
+    exhaustion < policy.maxExhaustionForContinuation &&
+    !continuationDowngraded
+  ) {
     assessment.entryConfirmation = {
       status: 'CONFIRMED',
       evidence: [
         'STRUCTURE_TREND_CONTINUATION_ALIGNED',
         'FEATURE_CONTINUATION_SHAPE',
         'EXHAUSTION_BELOW_FLOOR',
+        ...(continuation.verdict === 'CONTINUATION_SUPPORTED'
+          ? ['CONTINUATION_INTELLIGENCE_SUPPORTED']
+          : []),
       ],
     };
     assessment.recommendation = directionWords(context.side);
   } else if (structuralContinuation && featureShape) {
     assessment.entryConfirmation = {
       status: 'PENDING',
-      evidence: ['CONTINUATION_SHAPE_BUT_EXHAUSTED', `EXHAUSTION_${exhaustion.toFixed(2)}`],
+      evidence: [
+        continuationDowngraded
+          ? `CONTINUATION_INTELLIGENCE_${continuation.verdict}`
+          : 'CONTINUATION_SHAPE_BUT_EXHAUSTED',
+        `EXHAUSTION_${exhaustion.toFixed(2)}`,
+      ],
     };
   } else {
     assessment.entryConfirmation = {
@@ -401,11 +499,19 @@ export function evaluateTrendContinuation(
     };
   }
 
+  const continuationSupport =
+    continuation.verdict === 'CONTINUATION_SUPPORTED'
+      ? 1
+      : continuation.verdict === 'PULLBACK_IN_PROGRESS' ||
+          continuation.verdict === 'EXHAUSTION_WARNING'
+        ? 0.2
+        : 0.5;
   assessment.score = clamp01(
     0.45 * assessment.trendStrength +
       0.25 * (structuralContinuation ? 1 : 0) +
       0.15 * (featureShape ? 1 : 0) +
-      0.15 * (1 - exhaustion),
+      0.1 * (1 - exhaustion) +
+      0.05 * continuationSupport,
   );
   if (assessment.recommendation === 'ABSTAIN') assessment.score = Math.min(assessment.score, 0.58);
 
@@ -605,6 +711,23 @@ export function evaluateEarlyTransition(
   const failedBreakoutWithDirection =
     sign > 0 ? features.failedBreakoutUp : features.failedBreakoutDown;
 
+  // Transition discrimination (section 5): name the class of counter-move so
+  // the evaluator can wait for confirmation instead of entering on a lone
+  // impulse inside an intact trend.
+  const transition = classifyTransition(
+    snapshot,
+    side,
+    assessment.marketRegime ?? assessMarketRegime(snapshot),
+    analyzeContinuation(
+      snapshot,
+      side,
+      assessment.marketRegime ?? assessMarketRegime(snapshot),
+      CONTINUATION_POLICY_V1,
+    ).features,
+    TRANSITION_POLICY_V1,
+  );
+  assessment.transition = transition;
+
   const supporting: EvidenceItem[] = [];
   const contradicting: EvidenceItem[] = [];
 
@@ -678,12 +801,72 @@ export function evaluateEarlyTransition(
     structure.classification === 'REVERSAL_CONFIRMED' &&
     structure.classificationDirection === assessment.direction;
 
-  if (confirmedEarlyStructure && localImpulseAgainstHtf) {
+  if (transition.classification === 'EMERGING_REVERSAL') {
+    supporting.push({
+      code: 'TRANSITION_EMERGING_REVERSAL',
+      detail: transition.reasons.join(', '),
+      family: 'STRUCTURE',
+    });
+  } else if (transition.classification === 'TEMPORARY_RETRACE') {
+    contradicting.push({
+      code: 'TRANSITION_TEMPORARY_RETRACE',
+      detail: transition.reasons.join(', '),
+      family: 'STRUCTURE',
+    });
+  } else if (transition.classification === 'CONSOLIDATION') {
+    contradicting.push({
+      code: 'TRANSITION_CONSOLIDATION',
+      detail: transition.reasons.join(', '),
+      family: 'STRUCTURE',
+    });
+  } else if (transition.classification === 'VOLATILITY_EXPANSION') {
+    contradicting.push({
+      code: 'TRANSITION_VOLATILITY_EXPANSION',
+      detail: transition.reasons.join(', '),
+      family: 'MOMENTUM',
+    });
+  } else if (transition.classification === 'CONTINUATION_AFTER_PULLBACK') {
+    contradicting.push({
+      code: 'TRANSITION_IS_CONTINUATION_NOT_REVERSAL',
+      detail: transition.reasons.join(', '),
+      family: 'STRUCTURE',
+    });
+  }
+
+  if (
+    transition.action === 'ABSTAIN' &&
+    (transition.classification === 'CONSOLIDATION' ||
+      transition.classification === 'VOLATILITY_EXPANSION' ||
+      transition.classification === 'UNCERTAIN')
+  ) {
+    assessment.entryConfirmation = {
+      status: 'REJECTED',
+      evidence: [`TRANSITION_${transition.classification}`],
+    };
+  } else if (
+    confirmedEarlyStructure &&
+    localImpulseAgainstHtf &&
+    transition.classification === 'EMERGING_REVERSAL'
+  ) {
     assessment.entryConfirmation = {
       status: 'CONFIRMED',
-      evidence: ['CHOCH_WITH_CONFIRMED_CLASSIFICATION', 'LOCAL_IMPULSE_AGAINST_HTF'],
+      evidence: [
+        'CHOCH_WITH_CONFIRMED_CLASSIFICATION',
+        'LOCAL_IMPULSE_AGAINST_HTF',
+        'TRANSITION_EMERGING_REVERSAL',
+      ],
     };
     assessment.recommendation = directionWords(context.side);
+  } else if (
+    transition.classification === 'TEMPORARY_RETRACE' ||
+    transition.classification === 'CONTINUATION_AFTER_PULLBACK'
+  ) {
+    // The counter-move is not a reversal: wait for confirmation instead of
+    // entering early on a lone impulse.
+    assessment.entryConfirmation = {
+      status: 'PENDING',
+      evidence: [`TRANSITION_${transition.classification}`, 'WAIT_FOR_CONFIRMATION'],
+    };
   } else if (localImpulseAgainstHtf || (earlyStructure && divergenceAligned)) {
     assessment.entryConfirmation = {
       status: 'PENDING',

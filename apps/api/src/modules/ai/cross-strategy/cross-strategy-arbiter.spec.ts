@@ -613,3 +613,156 @@ describe('single final authority', () => {
     );
   });
 });
+
+describe('v2 decision vocabulary and evidence retention (section 6)', () => {
+  it('returns WAIT_FOR_CONFIRMATION when a live hypothesis is pending and nothing is authorized', () => {
+    const snapshot = liveSnapshot();
+    const fp = snapshot.fingerprint;
+    const decision = arbitrateCrossStrategy({
+      snapshot,
+      assessments: assessments({
+        snapshotFingerprint: fp,
+        bullishEarlyTransition: assessment(
+          'BULLISH_EARLY_TRANSITION',
+          'BULLISH',
+          'EARLY_TRANSITION',
+          {
+            snapshotFingerprint: fp,
+            score: 0.55,
+            entryConfirmation: { status: 'PENDING', evidence: ['LOCAL_IMPULSE_ONLY'] },
+          },
+        ),
+      }),
+    });
+    expect(decision.decision).toBe('WAIT_FOR_CONFIRMATION');
+    expect(decision.outcome).toBe('WAIT_PENDING_CONFIRMATION');
+    expect(decision.authorized).toBe(false);
+    expect(decision.waitReasons.join(' ')).toContain('BULLISH_EARLY_TRANSITION');
+    expect(trace(decision, 'WAIT_FOR_CONFIRMATION')!.outcome).toBe('APPLY');
+  });
+
+  it('keeps ABSTAIN when nothing is pending (waiting is never fabricated)', () => {
+    const snapshot = liveSnapshot();
+    const decision = arbitrateCrossStrategy({
+      snapshot,
+      assessments: assessments({ snapshotFingerprint: snapshot.fingerprint }),
+    });
+    expect(decision.decision).toBe('ABSTAIN');
+    expect(decision.outcome).toBe('ABSTAIN_ALL_UNCERTAIN');
+    expect(decision.waitReasons).toEqual([]);
+  });
+
+  it('retains every evaluated strategy as a competing hypothesis with a rejection reason', () => {
+    const snapshot = liveSnapshot();
+    const fp = snapshot.fingerprint;
+    const decision = arbitrateCrossStrategy({
+      snapshot,
+      assessments: assessments({
+        snapshotFingerprint: fp,
+        bullishTrendContinuation: assessment(
+          'BULLISH_TREND_CONTINUATION',
+          'BULLISH',
+          'TREND_CONTINUATION',
+          {
+            snapshotFingerprint: fp,
+            score: 0.85,
+            recommendation: 'BUY',
+            entryConfirmation: { status: 'CONFIRMED', evidence: ['STRUCTURE_OK'] },
+            supportingEvidence: [
+              { code: 'A', detail: 'structure', family: 'STRUCTURE' },
+              { code: 'B', detail: 'momentum', family: 'MOMENTUM' },
+            ],
+          },
+        ),
+      }),
+    });
+    expect(decision.decision).toBe('BUY');
+    expect(decision.competingHypotheses).toHaveLength(6);
+    const ids = decision.competingHypotheses.map((h) => h.strategyId);
+    expect(new Set(ids).size).toBe(6);
+    const rejected = decision.competingHypotheses.filter((h) => h.rejectionReason !== '');
+    expect(rejected).toHaveLength(5);
+    for (const hypothesis of rejected) {
+      expect(hypothesis.rejectionReason.length).toBeGreaterThan(0);
+    }
+    const selected = decision.competingHypotheses.find(
+      (h) => h.strategyId === 'BULLISH_TREND_CONTINUATION',
+    )!;
+    expect(selected.rejectionReason).toBe('');
+  });
+
+  it('records the regime and liquidity context it gated on', () => {
+    const snapshot = liveSnapshot();
+    const decision = arbitrateCrossStrategy({
+      snapshot,
+      assessments: assessments({ snapshotFingerprint: snapshot.fingerprint }),
+    });
+    expect(decision.marketRegime).not.toBeNull();
+    expect(decision.marketRegime!.regime).toBeDefined();
+    expect(typeof decision.marketRegime!.tradeable).toBe('boolean');
+    expect(trace(decision, 'REGIME_GATE')).toBeDefined();
+  });
+
+  it('never forces a trade: inactivity is not an input and the decision says so', () => {
+    const snapshot = liveSnapshot();
+    const decision = arbitrateCrossStrategy({
+      snapshot,
+      assessments: assessments({ snapshotFingerprint: snapshot.fingerprint }),
+    });
+    expect(decision.noForcedTrade).toBe(true);
+    expect(trace(decision, 'NO_FORCED_TRADE')!.outcome).toBe('OBSERVE');
+    expect(trace(decision, 'NO_FORCED_TRADE')!.detail).toContain('inactivity');
+  });
+
+  it('blocks authorization when the regime is not tradeable', () => {
+    const snapshot = liveSnapshot();
+    const fp = snapshot.fingerprint;
+    const decision = arbitrateCrossStrategy({
+      snapshot,
+      assessments: assessments({
+        snapshotFingerprint: fp,
+        bullishTrendContinuation: assessment(
+          'BULLISH_TREND_CONTINUATION',
+          'BULLISH',
+          'TREND_CONTINUATION',
+          {
+            snapshotFingerprint: fp,
+            score: 0.85,
+            recommendation: 'BUY',
+            entryConfirmation: { status: 'CONFIRMED', evidence: [] },
+          },
+        ),
+      }),
+      regime: {
+        artifact: 'market-regime-v1',
+        regime: 'ILLIQUID',
+        trendQuality: 0.8,
+        volatilityPercentile: 0.5,
+        volatilityExpansion: 1,
+        compressionRatio: 4,
+        rangeWidthAtr: 6,
+        directionalEfficiency: 0.5,
+        liquidity: {
+          spreadAtrRatio: 0.9,
+          spreadPips: 2.1,
+          sampleCount: 5,
+          quoteFresh: true,
+          quoteAgeMs: 1000,
+          classification: 'EXTREME',
+          tradeable: false,
+          reasons: ['SPREAD_CLASSIFICATION_EXTREME'],
+        },
+        session: 'LONDON',
+        reasons: ['illiquid'],
+        tradeable: false,
+      },
+    });
+    expect(decision.decision).toBe('ABSTAIN');
+    expect(decision.outcome).toBe('ABSTAIN_REGIME_NOT_TRADEABLE');
+    expect(decision.authorized).toBe(false);
+    expect(trace(decision, 'REGIME_GATE')!.outcome).toBe('APPLY');
+    expect(
+      decision.competingHypotheses.every((h) => h.rejectionReason.includes('REGIME_NOT_TRADEABLE')),
+    ).toBe(true);
+  });
+});

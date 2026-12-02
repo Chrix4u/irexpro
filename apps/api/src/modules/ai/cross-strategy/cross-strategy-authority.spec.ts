@@ -24,19 +24,23 @@ const now = new Date('2026-12-02T09:30:30.000Z');
 
 function authorizedDecision(): CrossStrategyArbitrationDecision {
   return {
-    arbiterVersion: 'cross-strategy-arbiter-v1',
+    arbiterVersion: 'cross-strategy-arbiter-v2',
     decision: 'BUY',
     outcome: 'AUTHORIZE_CONTINUATION',
     selectedFamily: 'TREND_CONTINUATION',
     confidence: 0.8,
     afterCostExpectedR: 0.4,
     failClosedReasons: [],
+    waitReasons: [],
     ruleTrace: [],
+    competingHypotheses: [],
     invalidationConditions: [],
     snapshotFingerprint: 'css-3f9a1c2b8d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2',
     decisionId: 'csa-1234abcd',
     instrument: 'EURUSD',
     decisionTime,
+    marketRegime: null,
+    noForcedTrade: true,
     authorized: true,
   };
 }

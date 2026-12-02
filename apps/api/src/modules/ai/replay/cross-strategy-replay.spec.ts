@@ -417,7 +417,8 @@ describe('executable-price audit and frozen parameters (finding 6, 2026-12-01)',
     const report = replayVariant(baseInput({ variants: [] }), 'D_CROSS_STRATEGY_ARBITRATION');
     expect(report.frozenParameters).toMatchObject({
       replayVersion: 'cross-strategy-replay-v1',
-      arbiterVersion: 'cross-strategy-arbiter-v1',
+      arbiterVersion: 'cross-strategy-arbiter-v2',
+      legacyCommittedReportEngine: 'cross-strategy-arbiter-v1',
       evaluationHorizonBars: 240,
       commissionPerLotRoundTurnUsd: 6,
     });

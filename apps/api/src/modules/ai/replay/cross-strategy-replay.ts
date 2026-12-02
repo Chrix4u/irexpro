@@ -32,7 +32,11 @@
 import { buildCrossStrategySnapshot } from '../cross-strategy/cross-strategy-snapshot';
 import type { CrossStrategySnapshot } from '../cross-strategy/cross-strategy-snapshot';
 import { evaluateAllStrategies, EVALUATOR_POLICY_V1 } from '../cross-strategy/strategy-evaluators';
-import { arbitrateCrossStrategy } from '../cross-strategy/cross-strategy-arbiter';
+import {
+  arbitrateCrossStrategy,
+  CROSS_STRATEGY_ARBITER_VERSION,
+} from '../cross-strategy/cross-strategy-arbiter';
+import { assessMarketRegime, REGIME_POLICY_V1 } from '../cross-strategy/market-regime';
 import { classifyM1TacticalRoute } from '../m1-tactical-route';
 import { buildM1TacticalCandidates, M1_TACTICAL_POLICY_V2 } from '../m1-tactical-candidate';
 import {
@@ -56,7 +60,11 @@ export const CROSS_STRATEGY_REPLAY_VERSION = 'cross-strategy-replay-v1';
  */
 export const REPLAY_FROZEN_PARAMETERS = Object.freeze({
   replayVersion: CROSS_STRATEGY_REPLAY_VERSION,
-  arbiterVersion: 'cross-strategy-arbiter-v1',
+  arbiterVersion: CROSS_STRATEGY_ARBITER_VERSION,
+  /** The committed authentic November report was produced by the earlier
+   *  arbiter; re-running the legacy variants now uses the current engine and
+   *  produces a NEW report. The historical artifact is never rewritten. */
+  legacyCommittedReportEngine: 'cross-strategy-arbiter-v1',
   snapshotArtifact: 'cross-strategy-snapshot-v2',
   evaluatorPolicy: 'EVALUATOR_POLICY_V1',
   arbitrationPolicy: 'ARBITRATION_POLICY_V1',
@@ -386,8 +394,7 @@ export interface ReplayInput {
   authorityAttribution?: Record<string, string>;
   /** Qualified trained-model advisory (for F); null keeps F not-run. */
   modelAdvisoryScorer?:
-    | ((point: ReplayDecisionPoint) => { direction: 'BUY' | 'SELL'; score: number } | null)
-    | null;
+    ((point: ReplayDecisionPoint) => { direction: 'BUY' | 'SELL'; score: number } | null) | null;
 }
 
 export function replayVariant(input: ReplayInput, variant: ReplayVariant): ReplayVariantReport {
@@ -541,8 +548,19 @@ export function replayVariant(input: ReplayInput, variant: ReplayVariant): Repla
       }
     } else {
       const assessments = evaluateAllStrategies(snapshot, EVALUATOR_POLICY_V1);
-      const decision = arbitrateCrossStrategy({ snapshot, assessments });
-      if (decision.authorized && decision.decision !== 'ABSTAIN') {
+      // Research replay: the BID-basis mode has no spread observation and
+      // reports that bias explicitly, so the liquidity gate runs in research
+      // mode instead of failing closed on a missing spread. LIVE never does
+      // this (REGIME_POLICY_V1.allowMissingSpreadEvidence is unset).
+      const decision = arbitrateCrossStrategy({
+        snapshot,
+        assessments,
+        regime: assessMarketRegime(snapshot, {
+          ...REGIME_POLICY_V1,
+          allowMissingSpreadEvidence: true,
+        }),
+      });
+      if (decision.authorized && (decision.decision === 'BUY' || decision.decision === 'SELL')) {
         direction = decision.decision;
         family = decision.selectedFamily;
         if (variant === 'E_ARBITRATION_STRUCTURAL') {
