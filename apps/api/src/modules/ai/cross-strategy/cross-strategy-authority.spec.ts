@@ -47,6 +47,7 @@ const verifiedDemoScope: VerifiedBrokerScope = {
   connectionStatus: 'CONNECTED',
   credentialGeneration: 3,
   marketDataAuthority: 'BROKER_NATIVE',
+  nativeAccountId: 'demo-native-account-1',
   reason: null,
 };
 
@@ -146,6 +147,7 @@ describe('bindCrossStrategyAuthorization — exact approved DEMO scope enforceme
         ownerVerified: false,
         connectionStatus: null,
         credentialGeneration: null,
+        nativeAccountId: null,
         marketDataAuthority: 'BROKER_NATIVE',
         reason: 'CONNECTION_NOT_FOUND_FOR_USER',
       },

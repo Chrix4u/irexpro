@@ -4,7 +4,10 @@ import type { Trade } from '../entities/trade.entity';
 import { OrderStatus, OrderKind } from '../orders/order.enums';
 import { TradeStatus } from '../entities/trade.entity';
 import { compareDecimal } from './reconciliation-comparator';
-import { proveUniqueCtraderDemoSettlement } from './closed-demo-settlement-proof';
+import {
+  proveUniqueCtraderDemoSettlement,
+  isPlausibleNativeRef,
+} from './closed-demo-settlement-proof';
 import { CTRADER_FAMILY_BROKER_IDS } from '../../broker/registry/broker-catalog';
 
 /**
@@ -157,7 +160,7 @@ function proveDemoClosedOrderFillCore(
   )
     return no('CLOSE_DISPATCH_TIME_UNPROVEN');
   const ref = trade.externalPositionId || trade.externalOrderId;
-  if (!ref || !/^\d+$/.test(ref)) return no('PROVIDER_POSITION_ID_UNPROVEN');
+  if (!isPlausibleNativeRef(ref)) return no('PROVIDER_POSITION_ID_UNPROVEN');
   const decimal = /^\d+(?:\.\d+)?$/;
   const qty = order.requestedQuantity,
     fill = order.filledQuantity,
@@ -332,7 +335,7 @@ export function provePepperstoneDemoAcknowledgedEntry(input: {
     order.instrument !== trade.instrument ||
     order.direction !== trade.direction ||
     !trade.externalPositionId ||
-    !/^\d+$/.test(trade.externalPositionId)
+    !isPlausibleNativeRef(trade.externalPositionId)
   ) {
     return no('ENTRY_SCOPE_UNVERIFIED');
   }

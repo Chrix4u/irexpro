@@ -39,6 +39,7 @@ import { FinalDispatchBoundary, FinalDispatchBlockedException } from './final-di
 import {
   StrategyExecutionContractService,
   type StrategyExecutionContractVerification,
+  type VerifiedStrategyExecutionContract,
 } from './strategy-execution-contract.service';
 // Round 7 (P1 metrics — audit R7-audit-C A6): dependency-free in-process
 // counters (lazy ModuleRef seam — see the metrics getter below).
@@ -349,34 +350,59 @@ export class ExecutionOrchestrator {
   }
 
   /**
-   * The STRATEGY EXECUTION CONTRACT GATE (second independent review of
-   * PR #917, 2026-12-02) — the downstream persisted-intent binding
-   * verification at the ACTUAL final broker dispatch boundary. Fail-closed
-   * on every unprovable fact: a typed terminal rejection with ZERO provider
-   * calls and NOTHING consumed. Only NEW-EXPOSURE PLACE intents that CLAIM
-   * the CROSS_STRATEGY_ARBITRATION authority are verified; legacy paths and
-   * protective exits are untouched.
+   * The STRATEGY EXECUTION CONTRACT GATE (second + third independent
+   * reviews of PR #917, 2026-12-02) — the downstream persisted-intent
+   * binding verification at the ACTUAL final broker dispatch boundary.
+   * Fail-closed on every unprovable fact: a typed terminal rejection with
+   * ZERO provider calls and NOTHING consumed.
+   *
+   * THIRD-REVIEW CORRECTION — applicability is derived from the EXACT
+   * DURABLE INTENT whenever the verifier is wired: the gate runs for every
+   * NEW-EXPOSURE PLACE intent that carries scheduler identity (signal id
+   * and/or trade-intent id) and the verifier resolves the durable intent
+   * row for the exact owner+connection and proves — from durable state —
+   * that the dispatch is either legacy (no claim anywhere AND no authorized
+   * decision) or a fully verified cross-strategy contract. A dispatch that
+   * CLAIMS the authority anywhere (in-memory hint, durable metadata or
+   * authorized decision) can never be downgraded to legacy: a missing
+   * durable row, a stripped claim, a conflicting identifier or a
+   * revoked/expired/mismatched authorization is a typed rejection. When the
+   * verifier is NOT wired into the orchestration graph, only UNCLAIMED
+   * dispatches keep their exact legacy behavior (no derivation mechanism
+   * exists to prove anything stronger); a CLAIMING dispatch fails closed.
+   * Legacy PAPER/LIVE paths and protective exits keep their exact existing
+   * behavior (risk-reducing dispatches never enter this gate).
    */
   private async assertStrategyExecutionContract(
     intent: ExecutionIntent,
     connection: BrokerConnection,
     orderId: string,
-  ): Promise<void> {
-    // The claim on the intent is a ROUTING hint from durable state, never
-    // authority: only a claiming intent passes through the gate, so legacy
-    // paths (PAPER/LIVE, protective exits, non-scheduler signals) keep
-    // their exact existing behavior.
-    if (!intent.strategyExecutionContractClaim) return;
+    grantId: string | null,
+  ): Promise<VerifiedStrategyExecutionContract | null> {
+    // Without scheduler identity there is no durable strategy linkage a
+    // contract could bind (manual orders) — the verifier itself derives
+    // applicability from durable state for every identity-carrying intent.
+    if (!intent.signalId && !intent.tradeIntentId) return null;
+    const claimHint = !!intent.strategyExecutionContractClaim;
     let verification: StrategyExecutionContractVerification;
     if (!this.strategyExecutionContractService) {
-      // The verifier itself is unavailable: a claiming intent can never be
-      // verified → fail closed (legacy intents never reach this branch).
+      if (!claimHint) {
+        // The verifier is not wired into this orchestration graph and
+        // nothing claims the cross-strategy authority: there is no durable
+        // derivation mechanism to run, so legacy dispatches keep their
+        // exact existing boundary behavior (the original route is
+        // preserved — the gate never becomes a legacy-pipeline dependency).
+        return null;
+      }
+      // The verifier itself is unavailable: a dispatch CLAIMING the
+      // cross-strategy authority can never be verified at this boundary
+      // → fail closed (manual no-identity orders never reach this branch).
       verification = {
         applies: true,
         ok: false,
         reason: 'CONTRACT_SERVICE_UNAVAILABLE',
         detail:
-          'the strategy execution contract verifier is unavailable — an intent claiming the cross-strategy authority cannot be verified at the dispatch boundary (fail closed)',
+          'the strategy execution contract verifier is unavailable — a dispatch claiming the cross-strategy authority cannot be verified at the dispatch boundary (fail closed)',
       };
     } else {
       verification = await this.strategyExecutionContractService.verifyAtFinalDispatch({
@@ -386,6 +412,8 @@ export class ExecutionOrchestrator {
         tradeIntentId: intent.tradeIntentId ?? null,
         instrument: intent.instrument,
         direction: intent.direction,
+        grantId,
+        claimHint,
       });
     }
     if (verification.applies && !verification.ok) {
@@ -395,40 +423,12 @@ export class ExecutionOrchestrator {
           `(${intent.instrument} ${intent.direction}, signal=${intent.signalId ?? 'n/a'}): ` +
           `${verification.reason}`,
       );
-      await this.orderService
-        .rejectOrder(orderId, reason)
-        .catch((rejectErr) =>
-          this.logger.error(
-            `Order ${orderId} could not be marked REJECTED after the strategy ` +
-              `execution contract block (${(rejectErr as Error).message}) — reconciliation will converge it`,
-          ),
-        );
-      await this.emitOrderEvent(DomainEventType.ORDER_REJECTED, intent, { id: orderId } as Order, {
-        status: OrderStatus.REJECTED,
-        reason: `${reason} [${verification.reason}]`,
-      });
-      await this.auditService.log({
-        actorUserId: intent.userId,
-        action: AuditAction.ORDER_REJECTED,
-        resourceType: 'Order',
-        resourceId: orderId,
-        metadata: {
-          clientOrderId: intent.clientOrderId,
-          reason,
-          blockedReason: verification.reason,
-          gate: 'STRATEGY_EXECUTION_CONTRACT',
-          orderStatus: OrderStatus.REJECTED,
-          dispatchCertainty: ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
-          signalId: intent.signalId ?? null,
-          tradeIntentId: intent.tradeIntentId ?? null,
-          instrument: intent.instrument,
-          direction: intent.direction,
-        },
-        severity: AuditSeverity.WARNING,
-      });
-      this.metrics?.increment(METRIC_NAMES.DISPATCH_BLOCKS, {
-        gate: 'STRATEGY_EXECUTION_CONTRACT',
-      });
+      await this.applyStrategyContractOrderRejection(
+        intent,
+        orderId,
+        reason,
+        verification.reason,
+      );
       // The typed FinalDispatchBlockedException proves ZERO provider calls —
       // executeTrade applies the DEFINITELY_NOT_SENT trade outcome (CAS
       // PENDING → REJECTED) and terminally rejects the intent, exactly like
@@ -439,6 +439,101 @@ export class ExecutionOrchestrator {
         { gate: 'STRATEGY_EXECUTION_CONTRACT', blockedReason: verification.reason },
       );
     }
+    // Legacy (proven from durable state) or verified contract — the
+    // verified contract is carried to the final freshness fences below.
+    return verification.applies && verification.ok ? verification.contract : null;
+  }
+
+  /** Order convergence shared by every strategy-contract boundary block. */
+  private async applyStrategyContractOrderRejection(
+    intent: ExecutionIntent,
+    orderId: string,
+    reason: string,
+    blockedReason: string,
+  ): Promise<void> {
+    await this.orderService
+      .rejectOrder(orderId, reason)
+      .catch((rejectErr) =>
+        this.logger.error(
+          `Order ${orderId} could not be marked REJECTED after the strategy ` +
+            `execution contract block (${(rejectErr as Error).message}) — reconciliation will converge it`,
+        ),
+      );
+    await this.emitOrderEvent(DomainEventType.ORDER_REJECTED, intent, { id: orderId } as Order, {
+      status: OrderStatus.REJECTED,
+      reason: `${reason} [${blockedReason}]`,
+    });
+    await this.auditService.log({
+      actorUserId: intent.userId,
+      action: AuditAction.ORDER_REJECTED,
+      resourceType: 'Order',
+      resourceId: orderId,
+      metadata: {
+        clientOrderId: intent.clientOrderId,
+        reason,
+        blockedReason,
+        gate: 'STRATEGY_EXECUTION_CONTRACT',
+        orderStatus: OrderStatus.REJECTED,
+        dispatchCertainty: ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+        signalId: intent.signalId ?? null,
+        tradeIntentId: intent.tradeIntentId ?? null,
+        instrument: intent.instrument,
+        direction: intent.direction,
+      },
+      severity: AuditSeverity.WARNING,
+    });
+    this.metrics?.increment(METRIC_NAMES.DISPATCH_BLOCKS, {
+      gate: 'STRATEGY_EXECUTION_CONTRACT',
+    });
+  }
+
+  /**
+   * THIRD REVIEW FINDING 3 — final-dispatch freshness enforcement: the
+   * one-slot authorization freshness is RE-CHECKED against the real clock
+   * after every awaited operation between the contract verification and the
+   * provider state-changing call (the market-safety gate's quote fetch and
+   * the provider-dispatch commitment are both awaited I/O). A typed
+   * FinalDispatchBlockedException proves zero provider calls — the expiry
+   * can never be outrun by queueing, market-check latency or commitment
+   * latency. The caller decides how a blocked fence propagates (the
+   * pre-commitment stages reject the order; the provider-retry stage
+   * rethrows the ORIGINAL provider error so no new provider call is made).
+   */
+  private checkContractFreshness(
+    contract: VerifiedStrategyExecutionContract | null,
+  ): { ok: true } | { ok: false; reason: 'AUTHORIZATION_EXPIRED'; detail: string } {
+    if (!contract || !this.strategyExecutionContractService) return { ok: true };
+    return this.strategyExecutionContractService.assertFinalFreshness(contract);
+  }
+
+  /**
+   * The pre-commitment freshness fences (POST_MARKET_SAFETY and
+   * POST_COMMITMENT): reject the order and throw the typed zero-provider-
+   * call block.
+   */
+  private async assertContractFreshnessAtCommitment(
+    intent: ExecutionIntent,
+    contract: VerifiedStrategyExecutionContract | null,
+    orderId: string,
+    stage: 'POST_MARKET_SAFETY' | 'POST_COMMITMENT',
+  ): Promise<void> {
+    const freshness = this.checkContractFreshness(contract);
+    if (freshness.ok) return;
+    this.logger.warn(
+      `Strategy execution contract blocked order ${orderId} at ${stage}: ` +
+        `${freshness.reason}`,
+    );
+    await this.applyStrategyContractOrderRejection(
+      intent,
+      orderId,
+      `STRATEGY_EXECUTION_CONTRACT_${freshness.reason}: ${freshness.detail}`,
+      freshness.reason,
+    );
+    throw new FinalDispatchBlockedException(
+      'STRATEGY_EXECUTION_CONTRACT_INVALID',
+      `the strategy-to-order execution contract expired before the provider dispatch [${freshness.reason}] — ${freshness.detail}`,
+      { gate: 'STRATEGY_EXECUTION_CONTRACT', blockedReason: freshness.reason, stage },
+    );
   }
 
   /** The dispatch critical section (§14: ALWAYS under the account lease). */
@@ -500,6 +595,9 @@ export class ExecutionOrchestrator {
     }
 
     let order = submission.order;
+    // The verified strategy execution contract (null for durable-proven
+    // legacy dispatches) — carried to the final freshness fences below.
+    let verifiedContract: VerifiedStrategyExecutionContract | null = null;
 
     // ── SUBMITTED: we are about to contact the provider ───────────────────
     order = await this.orderService.markSubmitted(order.id);
@@ -606,7 +704,16 @@ export class ExecutionOrchestrator {
       operationClass === ProviderOperationClass.NEW_EXPOSURE &&
       intent.providerAction === 'PLACE'
     ) {
-      await this.assertStrategyExecutionContract(intent, connection, order.id);
+      // Third review (PR #917): the gate runs for every identity-carrying
+      // NEW-EXPOSURE dispatch and returns the VERIFIED contract (or null
+      // for durable-proven legacy) — the grant id is part of the contract
+      // (grant payload verification happens inside the verifier).
+      verifiedContract = await this.assertStrategyExecutionContract(
+        intent,
+        connection,
+        order.id,
+        commitment?.grantId ?? null,
+      );
     }
 
     // ── ROUND 6 live-execution completion (§5/§18): the FINAL MARKET-SAFETY
@@ -623,6 +730,16 @@ export class ExecutionOrchestrator {
       intent.providerAction === 'PLACE'
     ) {
       await this.marketSafetyGate.assertMarketSafeForDispatch(intent, connection, order.id);
+      // THIRD REVIEW FINDING 3 — re-check the one-slot freshness AFTER the
+      // awaited market-safety operations (quote fetches are awaited I/O): an
+      // authorization that expires during the market check never reaches the
+      // commitment or the provider.
+      await this.assertContractFreshnessAtCommitment(
+        intent,
+        verifiedContract,
+        order.id,
+        'POST_MARKET_SAFETY',
+      );
     }
 
     // ── ROUND 6 (#365): the PROVIDER-DISPATCH COMMITMENT ─────────────────
@@ -692,6 +809,18 @@ export class ExecutionOrchestrator {
       }
     }
 
+    // THIRD REVIEW FINDING 3 — final freshness fence at the ACTUAL dispatch
+    // boundary: the commitment above is awaited I/O (a DB transaction); the
+    // one-slot authorization freshness is re-checked against the real clock
+    // immediately before the provider state-changing call. Nothing further
+    // is awaited between this fence and the provider call.
+    await this.assertContractFreshnessAtCommitment(
+      intent,
+      verifiedContract,
+      order.id,
+      'POST_COMMITMENT',
+    );
+
     // ── Provider dispatch (retry/timeout-wrapped) ─────────────────────────
     // Premise for the dispatch-response fill below: the internal filled
     // quantity as observed immediately BEFORE the provider call. The
@@ -703,7 +832,10 @@ export class ExecutionOrchestrator {
     // double-booking. No identifier is fabricated to dedup on.
     const filledQuantityPremise = order.filledQuantity ?? '0';
     try {
-      const result = await this.dispatchToProvider(intent, connection);
+      const result = await this.dispatchToProvider(intent, connection, {
+        contract: verifiedContract,
+        orderId: order.id,
+      });
       const action = mapProviderOrderResponse(result);
 
       switch (action.action) {
@@ -907,10 +1039,18 @@ export class ExecutionOrchestrator {
    * Connect the provider adapter and perform the intent's provider action
    * with retry + timeout. Credentials are decrypted in-memory, used for the
    * connect handshake, and zeroed immediately afterwards.
+   *
+   * Third review (PR #917): when a verified strategy execution contract
+   * rides this dispatch, EVERY provider retry is fenced on the contract's
+   * one-slot freshness — no provider call is ever made past expiry.
    */
   private async dispatchToProvider(
     intent: ExecutionIntent,
     connection: BrokerConnection,
+    execution?: {
+      contract: VerifiedStrategyExecutionContract | null;
+      orderId: string;
+    },
   ): Promise<BrokerOrderResult> {
     const credentials =
       connection.brokerId === 'direct-mt5'
@@ -1004,7 +1144,14 @@ export class ExecutionOrchestrator {
       return adapter.placeOrder(request);
     };
 
-    return this.withRetry(execute);
+    // THIRD REVIEW FINDING 3 — every provider retry is fenced on the
+    // verified strategy execution contract's one-slot freshness: no
+    // provider call is ever made past expiry.
+    const contractFence = execution?.contract ?? null;
+    return this.withRetry(
+      execute,
+      contractFence ? () => this.checkContractFreshness(contractFence) : undefined,
+    );
   }
 
   /**
@@ -1034,7 +1181,11 @@ export class ExecutionOrchestrator {
    * `call` is a FACTORY — each attempt invokes it afresh (never re-await a
    * settled promise).
    */
-  private async withRetry(call: () => Promise<BrokerOrderResult>): Promise<BrokerOrderResult> {
+  private async withRetry(
+    call: () => Promise<BrokerOrderResult>,
+    /** Optional pre-retry freshness fence (strategy execution contract). */
+    retryFreshnessFence?: () => { ok: true } | { ok: false; reason: string; detail: string },
+  ): Promise<BrokerOrderResult> {
     let lastError: Error | null = null;
 
     for (let attempt = 0; attempt < MAX_RETRY_ATTEMPTS; attempt++) {
@@ -1067,6 +1218,18 @@ export class ExecutionOrchestrator {
             `${delay}ms`,
         );
         await new Promise((r) => setTimeout(r, delay));
+        // THIRD REVIEW FINDING 3 — no retries past expiry: the retry delay
+        // is awaited time; a strategy execution contract that expired during
+        // it never places another provider call — the ORIGINAL provider
+        // error propagates instead (its own certainty classification stands,
+        // never resent, never fabricated).
+        if (retryFreshnessFence && !retryFreshnessFence().ok) {
+          this.logger.warn(
+            'Broker order retry suppressed — the strategy execution contract ' +
+              'expired during the retry delay (no provider call past expiry)',
+          );
+          throw err;
+        }
       }
     }
 

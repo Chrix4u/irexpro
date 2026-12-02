@@ -905,16 +905,22 @@ export class M1TacticalEvidenceService {
     ownerVerified: boolean;
     connectionStatus: string | null;
     credentialGeneration: number | null;
+    nativeAccountId: string | null;
   }> {
     const rows = (await this.dataSource.query(
       `
-        SELECT account_type, status, credential_generation
+        SELECT account_type, status, credential_generation, account_id
         FROM broker.broker_connections
         WHERE id = $1::uuid AND user_id = $2 AND deleted_at IS NULL
         LIMIT 1
       `,
       [parseOptionalUuid(brokerConnectionId, 'brokerConnectionId'), userId],
-    )) as Array<{ account_type: string; status: string; credential_generation: number | null }>;
+    )) as Array<{
+      account_type: string;
+      status: string;
+      credential_generation: number | null;
+      account_id: string | null;
+    }>;
     const row = rows[0];
     if (!row) {
       return {
@@ -922,6 +928,7 @@ export class M1TacticalEvidenceService {
         ownerVerified: false,
         connectionStatus: null,
         credentialGeneration: null,
+        nativeAccountId: null,
       };
     }
     const accountType =
@@ -934,6 +941,7 @@ export class M1TacticalEvidenceService {
         row.credential_generation != null && Number.isFinite(Number(row.credential_generation))
           ? Number(row.credential_generation)
           : null,
+      nativeAccountId: row.account_id ?? null,
     };
   }
 

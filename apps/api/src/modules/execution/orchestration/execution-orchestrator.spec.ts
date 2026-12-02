@@ -2,6 +2,12 @@ import { ForbiddenException, Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { ExecutionOrchestrator } from './execution-orchestrator.service';
 import { FinalDispatchBoundary, FinalDispatchBlockedException } from './final-dispatch-boundary';
+import type { StrategyExecutionContractService } from './strategy-execution-contract.service';
+import {
+  BrokerAdapterError,
+  BrokerErrorCode,
+} from '../../broker/interfaces/broker-adapter.errors';
+import { ProviderDispatchCertainty } from '../../broker/interfaces/provider-dispatch-certainty';
 import type { MarketSafetyGateService } from './market-safety-gate.service';
 import { ProviderOperationClass } from '../interfaces/execution-authority';
 import { AccountDispatchLeaseService } from './account-dispatch-lease.service';
@@ -217,6 +223,14 @@ describe('ExecutionOrchestrator', () => {
       // Round 7 (P1 metrics): the lazy MetricsService ModuleRef seam — the
       // stub's get() returns undefined, so every metrics call site no-ops.
       { get: jest.fn() } as unknown as ModuleRef,
+      // Second + third independent reviews (PR #917): the strategy
+      // execution contract service — by default every identity-carrying
+      // dispatch is PROVEN legacy (applies:false); the contract-gate suites
+      // below override this seam per test.
+      {
+        verifyAtFinalDispatch: jest.fn().mockResolvedValue({ applies: false, ok: true }),
+        assertFinalFreshness: jest.fn().mockReturnValue({ ok: true }),
+      } as unknown as StrategyExecutionContractService,
     );
   });
 
@@ -585,16 +599,24 @@ describe('ExecutionOrchestrator', () => {
     });
   });
 
-  // ─── Second independent review (PR #917, 2026-12-02): the strategy
-  // ─── execution contract gate at the ACTUAL final dispatch boundary. ──────
+  // ─── Second + third independent reviews (PR #917, 2026-12-02): the
+  // ─── strategy execution contract gate at the ACTUAL final dispatch
+  // ─── boundary — applicability derived from DURABLE state, freshness
+  // ─── re-checked after the awaited market-safety/commitment operations. ──
 
-  describe('dispatchOrder() — strategy execution contract gate (PR #917 second review)', () => {
-    let contractMock: { verifyAtFinalDispatch: jest.Mock };
+  describe('dispatchOrder() — strategy execution contract gate (PR #917 reviews)', () => {
+    let contractMock: {
+      verifyAtFinalDispatch: jest.Mock;
+      assertFinalFreshness: jest.Mock;
+    };
     /** The same intent WITH the cross-strategy execution contract claim. */
     let claimingIntent: ExecutionIntent;
 
     beforeEach(() => {
-      contractMock = { verifyAtFinalDispatch: jest.fn() };
+      contractMock = {
+        verifyAtFinalDispatch: jest.fn().mockResolvedValue({ applies: false, ok: true }),
+        assertFinalFreshness: jest.fn().mockReturnValue({ ok: true }),
+      };
       (orchestrator as unknown as Record<string, unknown>).strategyExecutionContractService =
         contractMock;
       claimingIntent = {
@@ -607,18 +629,46 @@ describe('ExecutionOrchestrator', () => {
       };
     });
 
-    it('a NON-claiming NEW-EXPOSURE intent (legacy path) NEVER touches the gate', async () => {
-      await orchestrator.dispatchOrder(intent, connection);
+    it('a MANUAL order (no scheduler identity) NEVER touches the gate', async () => {
+      const manualIntent: ExecutionIntent = {
+        ...intent,
+        signalId: null,
+        tradeIntentId: null,
+        clientOrderId: 'manual-order-1',
+      };
+      await orchestrator.dispatchOrder(manualIntent, connection);
       expect(contractMock.verifyAtFinalDispatch).not.toHaveBeenCalled();
       expect(adapter.placeOrder).toHaveBeenCalledTimes(1);
     });
 
-    it('a NEW-EXPOSURE intent claiming the contract is verified against the persisted binding BEFORE the market-safety gate and the commitment', async () => {
+    it('a legacy scheduler dispatch (durable-proven non-claiming) is verified against DURABLE state and proceeds (third review: applicability from durable intent, not the caller hint)', async () => {
+      contractMock.verifyAtFinalDispatch.mockResolvedValue({ applies: false, ok: true });
+      const outcome = await orchestrator.dispatchOrder(intent, connection);
+      // The gate RUNS for every identity-carrying NEW-EXPOSURE dispatch —
+      // the in-memory claim hint no longer routes around it.
+      expect(contractMock.verifyAtFinalDispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId,
+          brokerConnectionId: connection.id,
+          signalId: 'signal-1',
+          tradeIntentId: intent.tradeIntentId ?? null,
+          instrument: 'EURUSD',
+          direction: 'BUY',
+        }),
+      );
+      expect(outcome.outcome).toBe('FILLED');
+      expect(adapter.placeOrder).toHaveBeenCalledTimes(1);
+    });
+
+    it('a NEW-EXPOSURE identity-carrying intent is verified BEFORE the market-safety gate and the commitment, with the grant payload', async () => {
       contractMock.verifyAtFinalDispatch.mockResolvedValue({
         applies: false,
         ok: true,
       });
-      await orchestrator.dispatchOrder(claimingIntent, connection);
+      await orchestrator.dispatchOrder(claimingIntent, connection, {
+        grantId: 'grant-1',
+        origin: 'PIPELINE',
+      });
       expect(contractMock.verifyAtFinalDispatch).toHaveBeenCalledWith(
         expect.objectContaining({
           userId,
@@ -627,19 +677,27 @@ describe('ExecutionOrchestrator', () => {
           tradeIntentId: 'intent-1',
           instrument: 'EURUSD',
           direction: 'BUY',
+          grantId: 'grant-1',
         }),
       );
     });
 
-    it('a VERIFIED claim proceeds to the provider dispatch (positive path)', async () => {
+    it('a VERIFIED contract proceeds to the provider dispatch (positive path)', async () => {
       contractMock.verifyAtFinalDispatch.mockResolvedValue({
         applies: true,
         ok: true,
-        contract: { decisionId: 'csa-1', authorityPath: 'CROSS_STRATEGY_ARBITRATION' },
+        contract: {
+          decisionId: 'csa-1',
+          decisionTime: new Date().toISOString(),
+          authorityPath: 'CROSS_STRATEGY_ARBITRATION',
+        },
       });
       const outcome = await orchestrator.dispatchOrder(claimingIntent, connection);
       expect(outcome.outcome).toBe('FILLED');
       expect(adapter.placeOrder).toHaveBeenCalledTimes(1);
+      // The verified contract's freshness is re-checked after the awaited
+      // market-safety and commitment operations (third review finding 3).
+      expect(contractMock.assertFinalFreshness).toHaveBeenCalled();
     });
 
     it('a FORGED / EXPIRED / REVOKED / MISMATCHED claim: terminal REJECT, ZERO provider calls, typed FinalDispatchBlockedException', async () => {
@@ -677,7 +735,40 @@ describe('ExecutionOrchestrator', () => {
       );
     });
 
-    it('an unresolvable verifier fails CLOSED for claiming intents (never silently verified)', async () => {
+    it('THIRD REVIEW: a contract that EXPIRES during the awaited market-safety operations is blocked with ZERO provider calls and NOTHING consumed', async () => {
+      contractMock.verifyAtFinalDispatch.mockResolvedValue({
+        applies: true,
+        ok: true,
+        contract: {
+          decisionId: 'csa-1',
+          decisionTime: new Date().toISOString(),
+          authorityPath: 'CROSS_STRATEGY_ARBITRATION',
+        },
+      });
+      // The final freshness fence (re-checked AFTER the market-safety gate)
+      // reports expiry — the authorization aged out during the market check.
+      contractMock.assertFinalFreshness.mockReturnValue({
+        ok: false,
+        reason: 'AUTHORIZATION_EXPIRED',
+        detail: 'the cross-strategy authorization is 91s old at the final dispatch commitment',
+      });
+
+      await expect(
+        orchestrator.dispatchOrder(claimingIntent, connection, {
+          grantId: 'grant-1',
+          origin: 'PIPELINE',
+        }),
+      ).rejects.toMatchObject({ code: 'STRATEGY_EXECUTION_CONTRACT_INVALID' });
+
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
+      expect(boundaryMock.commitProviderDispatch).not.toHaveBeenCalled();
+      expect(orderService.rejectOrder).toHaveBeenCalledWith(
+        'order-1',
+        expect.stringContaining('AUTHORIZATION_EXPIRED'),
+      );
+    });
+
+    it('an unresolvable verifier fails CLOSED for identity-carrying dispatches (never silently verified)', async () => {
       (orchestrator as unknown as Record<string, unknown>).strategyExecutionContractService =
         undefined;
       await expect(orchestrator.dispatchOrder(claimingIntent, connection)).rejects.toMatchObject({
@@ -686,10 +777,16 @@ describe('ExecutionOrchestrator', () => {
       expect(adapter.placeOrder).not.toHaveBeenCalled();
     });
 
-    it('an unresolvable verifier NEVER blocks a non-claiming legacy intent', async () => {
+    it('an unresolvable verifier NEVER blocks a MANUAL order without scheduler identity', async () => {
       (orchestrator as unknown as Record<string, unknown>).strategyExecutionContractService =
         undefined;
-      const outcome = await orchestrator.dispatchOrder(intent, connection);
+      const manualIntent: ExecutionIntent = {
+        ...intent,
+        signalId: null,
+        tradeIntentId: null,
+        clientOrderId: 'manual-order-2',
+      };
+      const outcome = await orchestrator.dispatchOrder(manualIntent, connection);
       expect(outcome.outcome).toBe('FILLED');
       expect(adapter.placeOrder).toHaveBeenCalledTimes(1);
     });
@@ -706,6 +803,67 @@ describe('ExecutionOrchestrator', () => {
       expect(contractMock.verifyAtFinalDispatch).not.toHaveBeenCalled();
       expect(adapter.closeOrder).toHaveBeenCalledTimes(1);
       expect(adapter.placeOrder).not.toHaveBeenCalled();
+    });
+
+    it('THIRD REVIEW: NO provider retry past expiry — the original DEFINITELY_NOT_SENT error propagates and placeOrder is called exactly once', async () => {
+      contractMock.verifyAtFinalDispatch.mockResolvedValue({
+        applies: true,
+        ok: true,
+        contract: {
+          decisionId: 'csa-1',
+          // The authorization is already at the edge of the one-slot window
+          // when verified; the 1s retry delay pushes it past expiry.
+          decisionTime: new Date(Date.now() - 89_500).toISOString(),
+          authorityPath: 'CROSS_STRATEGY_ARBITRATION',
+        },
+      });
+      // Deterministic fence scheduling: the pre-attempt fences (post
+      // market-safety + post-commitment) pass; the fence consulted after
+      // the 1s retry delay reports expiry — no provider retry past expiry.
+      let fenceCalls = 0;
+      contractMock.assertFinalFreshness.mockImplementation(() => {
+        fenceCalls += 1;
+        return fenceCalls <= 2
+          ? { ok: true }
+          : {
+              ok: false,
+              reason: 'AUTHORIZATION_EXPIRED',
+              detail: 'the authorization expired during the retry delay',
+            };
+      });
+      // First attempt: a retryable, provably-unsent provider failure.
+      adapter.placeOrder
+        .mockImplementationOnce(() =>
+          Promise.reject(
+            new BrokerAdapterError(
+              BrokerErrorCode.PROVIDER_UNAVAILABLE,
+              'socket down before write',
+              undefined,
+              true,
+              ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+            ),
+          ),
+        )
+        .mockImplementationOnce(() =>
+          Promise.resolve({
+            success: true,
+            externalOrderId: 'should-never-happen',
+            filledPrice: '1.08500',
+            filledQuantity: '0.05',
+            status: 'FILLED',
+          }),
+        );
+
+      const outcome = await orchestrator.dispatchOrder(claimingIntent, connection);
+
+      // The retry was SUPPRESSED — the original error's outcome stands and
+      // the provider saw exactly ONE call.
+      expect(adapter.placeOrder).toHaveBeenCalledTimes(1);
+      expect(outcome.outcome).toBe('UNKNOWN');
+      if (outcome.outcome === 'UNKNOWN') {
+        expect(outcome.certainty).toBe(ProviderDispatchCertainty.DEFINITELY_NOT_SENT);
+        expect(outcome.reason).toContain('socket down before write');
+      }
     });
   });
 

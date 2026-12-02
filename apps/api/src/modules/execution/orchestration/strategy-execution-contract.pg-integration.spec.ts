@@ -1,6 +1,6 @@
 /**
  * STRATEGY EXECUTION CONTRACT — real PostgreSQL integration proof (second
- * independent review of PR #917, 2026-12-02).
+ * + third independent reviews of PR #917, 2026-12-02).
  *
  * The single authoritative strategy-to-order execution contract is enforced
  * at the ACTUAL final broker dispatch boundary (inside
@@ -12,24 +12,48 @@
  * (a DEMO adapter whose placeOrder is observable).
  *
  *   POSITIVE: a truthful authorized DEMO decision record (complete binding,
- *   fresh, CONNECTED, unchanged credential generation) + a claiming durable
- *   intent → executeTrade dispatches → the adapter placeOrder is CALLED and
- *   the trade FILLS.
+ *   exact durable identities — decision id, snapshot fingerprint, strategy
+ *   code, grant payload, native account identity — fresh, CONNECTED, usable
+ *   credentials, enabled config, approved scope, unchanged credential
+ *   generation) + a claiming durable intent → executeTrade dispatches → the
+ *   adapter placeOrder is CALLED and the trade FILLS.
  *
  *   NEGATIVE (all zero provider calls, typed rejections):
  *     - FORGED: claim without a persisted decision record;
  *     - SHADOW: a shadow decision record never grants authority;
+ *     - STRIPPED (third review): an authorized decision whose intent claim
+ *       was stripped never downgrades to legacy;
+ *     - MALFORMED claim (third review);
+ *     - CONFLICTING identifiers / missing durable intent (third review);
+ *     - DECISION IDENTITY mismatch — binding vs durable arbitration verdict
+ *       (third review);
+ *     - CLAIM↔BINDING drift (third review);
+ *     - ORDER GEOMETRY mismatch — durable decision row columns (third
+ *       review);
+ *     - STRATEGY CODE unproven — M1-tactical fallback never claims the
+ *       authority (third review);
+ *     - GRANT payload mismatch / missing grant (third review);
+ *     - CONFIG REVOCATION at dispatch time (third review);
+ *     - SCOPE outside the configured approved owner+connection (third
+ *       review);
  *     - STALE: the authorization is older than one M1 decision slot
  *       (restart/retry/queued intent);
+ *     - EXPIRY DURING THE MARKET CHECK (third review): a fresh-enough
+ *       authorization that ages out during the awaited market-safety I/O
+ *       never reaches the provider;
  *     - REVOKED: the connection was disconnected (or flipped LIVE) after
  *       the authorization;
+ *     - CREDENTIAL not usable / automation authorization revoked (third
+ *       review);
+ *     - NATIVE ACCOUNT identity repointed/unproven (third review);
  *     - MISMATCHED: the persisted binding direction does not match the
  *       intent;
  *     - ROTATED: the credential generation changed between the authorized
  *       decision and the dispatch.
  *
- *   LEGACY: a non-claiming intent on the same stack dispatches exactly as
- *   before (the gate never touches legacy paths).
+ *   LEGACY: a non-claiming intent with a SHADOW decision (the durable
+ *   definition of legacy) dispatches exactly as before — the gate never
+ *   touches legacy paths.
  */
 import { ModuleRef } from '@nestjs/core';
 import { DataSource, Repository } from 'typeorm';
@@ -62,6 +86,7 @@ import type { RiskDecision } from '../../risk/interfaces/risk.interface';
 
 import { RiskGrantService } from '../../risk/risk-grant.service';
 import { CROSS_STRATEGY_AUTHORITY_PATH } from '../../ai/cross-strategy/cross-strategy-authority';
+import type { ContractConfigReader } from './strategy-execution-contract.service';
 import { CreateOrderFillEvidenceLedger1795564800000 } from '../../../database/migrations/1795564800000-CreateOrderFillEvidenceLedger';
 import { HardenOrderFillEvidenceLedger1795628400000 } from '../../../database/migrations/1795628400000-HardenOrderFillEvidenceLedger';
 
@@ -82,9 +107,24 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
   const connectionId = '22222222-2222-2222-2222-222222222222';
   const sessionId = '33333333-3333-4333-8333-333333333333';
   const intentId = '44444444-4444-4444-8444-444444444444';
+  const nativeAccountId = 'demo-native-account-1';
+
+  /** Mutable dispatch-boundary configuration (revocation tests flip it). */
+  let configValues: Record<string, string>;
+  const configReader: ContractConfigReader = {
+    get: <T,>(key: string, defaultValue?: T) =>
+      (key in configValues ? configValues[key] : (defaultValue as T)) as T,
+  };
+
+  /** The market-safety gate seam (per-test override for latency tests). */
+  let marketSafetyGate: { assertMarketSafeForDispatch: jest.Mock };
+
+  const fixedDecisionTime = '2026-12-02T09:30:00.000Z';
+  const fixedAuthorizedAt = '2026-12-02T09:30:05.000Z';
 
   const decisionGovernanceBase = () => ({
     crossStrategy: {
+      snapshotFingerprint: 'css-abc123',
       mode: 'authorized',
       executionAuthorityPath: CROSS_STRATEGY_AUTHORITY_PATH,
       originalExecutionAuthorityPath: 'PRIMARY_PLAN_B',
@@ -106,12 +146,13 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
         admissionFamily: 'TREND_CONTINUATION',
         instrument: 'EURUSD',
         snapshotFingerprint: 'css-abc123',
-        decisionTime: new Date().toISOString(),
-        authorizedAt: new Date().toISOString(),
+        decisionTime: fixedDecisionTime,
+        authorizedAt: fixedAuthorizedAt,
         brokerConnectionId: connectionId,
         userId,
         credentialGeneration: 3,
         sessionAuthorityGeneration: 1,
+        nativeAccountId,
         originalExecutionAuthorityPath: 'PRIMARY_PLAN_B',
         scope: {
           accountType: 'DEMO',
@@ -125,7 +166,14 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
         legacyConcessionsActive: false,
       },
       authorityBindingRefusalReason: null,
-      arbitration: { selectedFamily: 'TREND_CONTINUATION', decision: 'BUY' },
+      arbitration: {
+        decisionId: 'csa-1234abcd',
+        selectedFamily: 'TREND_CONTINUATION',
+        decision: 'BUY',
+        instrument: 'EURUSD',
+        decisionTime: fixedDecisionTime,
+        snapshotFingerprint: 'css-abc123',
+      },
     },
     reversalQuarantine: { blocked: false, reason: 'NOT_APPLICABLE_CONTINUATION' },
   });
@@ -134,17 +182,19 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
     signalId: string;
     governance: Record<string, unknown>;
     evaluatedAt?: Date;
+    direction?: 'BUY' | 'SELL';
   }): Promise<void> {
     await dataSource.query(
       `INSERT INTO trading.m1_tactical_decisions (
          user_id, broker_connection_id, instrument, direction, route, bar_time,
          policy_version, execution_authority, candidate, governance, blockers,
          evaluated_at, signal_id, trade_intent_id)
-       VALUES ($1, $2, 'EURUSD', 'BUY', 'M1_TREND_CONTINUATION', NOW(),
-               'm1-tactical-v2', 'BROKER_NATIVE', '{}'::jsonb, $3::jsonb, '[]'::jsonb, $4, $5, $6)`,
+       VALUES ($1, $2, 'EURUSD', $3, 'M1_TREND_CONTINUATION', NOW(),
+               'm1-tactical-v2', 'BROKER_NATIVE', '{}'::jsonb, $4::jsonb, '[]'::jsonb, $5, $6, $7)`,
       [
         userId,
         connectionId,
+        input.direction ?? 'BUY',
         JSON.stringify(input.governance),
         (input.evaluatedAt ?? new Date(Date.now() - 5_000)).toISOString(),
         input.signalId,
@@ -156,6 +206,7 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
   async function seedClaimingIntent(
     signalId: string,
     metadata: Record<string, unknown>,
+    overrides: { strategyCode?: string; intentId?: string } = {},
   ): Promise<void> {
     await dataSource.query(
       `INSERT INTO trading.trade_intents (
@@ -164,16 +215,17 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
          entry_type, requested_lot_size, stop_loss, take_profit, expires_at, metadata,
          authority_generation, status)
        VALUES ($1, $2, $3, $4, NOW(), $5, $6,
-               'external-irexpro-m1-tactical', 'test-v1', 'M1', 'EURUSD', 'BUY',
-               'MARKET', 0.05, 1.075, 1.095, NOW() + INTERVAL '5 minutes', $7::jsonb, 1, 'CREATED')
+               $7, 'test-v1', 'M1', 'EURUSD', 'BUY',
+               'MARKET', 0.05, 1.075, 1.095, NOW() + INTERVAL '5 minutes', $8::jsonb, 1, 'CREATED')
        ON CONFLICT (user_id, intent_key) DO NOTHING`,
       [
-        intentId,
+        overrides.intentId ?? intentId,
         userId,
         `${userId}:${signalId}`,
         signalId,
         connectionId,
         sessionId,
+        overrides.strategyCode ?? 'external-irexpro-multimodel-ensemble',
         JSON.stringify(metadata),
       ],
     );
@@ -269,12 +321,13 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
         family: 'TREND_CONTINUATION',
         admissionFamily: 'TREND_CONTINUATION',
         snapshotFingerprint: 'css-abc123',
-        decisionTime: new Date().toISOString(),
-        authorizedAt: new Date().toISOString(),
+        decisionTime: fixedDecisionTime,
+        authorizedAt: fixedAuthorizedAt,
         brokerConnectionId: connectionId,
         userId,
         credentialGeneration: 3,
         sessionAuthorityGeneration: 1,
+        nativeAccountId,
         originalExecutionAuthorityPath: 'PRIMARY_PLAN_B',
         legacyConcessionsActive: false,
         bypassesBrokerRisk: false,
@@ -317,6 +370,10 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
       account_type varchar(10) NOT NULL DEFAULT 'DEMO',
       status varchar(30) NOT NULL DEFAULT 'CONNECTED',
       credential_generation integer NOT NULL DEFAULT 3,
+      account_id varchar(100) NULL,
+      credential_status varchar(20) NOT NULL DEFAULT 'VERIFIED',
+      authorization_status varchar(30) NOT NULL DEFAULT 'ACTIVE',
+      authorization_revoked_at timestamptz NULL,
       deleted_at timestamptz NULL)`);
     await dataSource.query(`CREATE TABLE trading.trading_sessions (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -513,11 +570,14 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
       `CREATE UNIQUE INDEX uq_orders_idempotency_key ON trading.orders (idempotency_key)`,
     );
     // The DEMO broker connection the authorization binds to (CONNECTED,
-    // DEMO, credential generation 3).
+    // DEMO, credential generation 3, native account identity, usable
+    // credential, ACTIVE automation authorization).
     await dataSource.query(
-      `INSERT INTO broker.broker_connections (id, user_id, account_type, status, credential_generation)
-       VALUES ($1, $2, 'DEMO', 'CONNECTED', 3)`,
-      [connectionId, userId],
+      `INSERT INTO broker.broker_connections (
+         id, user_id, account_type, status, credential_generation, account_id,
+         credential_status, authorization_status)
+       VALUES ($1, $2, 'DEMO', 'CONNECTED', 3, $3, 'VERIFIED', 'ACTIVE')`,
+      [connectionId, userId, nativeAccountId],
     );
     // The real per-fill accounting ledger migrations (applyFill books one
     // row per fill — applied as real migrations so the fixture cannot drift).
@@ -527,7 +587,7 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
     await new HardenOrderFillEvidenceLedger1795628400000().up({
       query: (sql: string) => dataSource.query(sql),
     } as never);
-    contractService = new StrategyExecutionContractService(dataSource);
+    contractService = new StrategyExecutionContractService(dataSource, configReader);
   });
 
   afterAll(async () => {
@@ -562,12 +622,26 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
     // Restore the connected DEMO scope before every case (negative cases
     // mutate it).
     await dataSource.query(
-      `INSERT INTO broker.broker_connections (id, user_id, account_type, status, credential_generation)
-       VALUES ($1, $2, 'DEMO', 'CONNECTED', 3)
+      `INSERT INTO broker.broker_connections (
+         id, user_id, account_type, status, credential_generation, account_id,
+         credential_status, authorization_status, authorization_revoked_at)
+       VALUES ($1, $2, 'DEMO', 'CONNECTED', 3, $3, 'VERIFIED', 'ACTIVE', NULL)
        ON CONFLICT (id) DO UPDATE SET account_type = 'DEMO', status = 'CONNECTED',
-         credential_generation = 3, deleted_at = NULL`,
-      [connectionId, userId],
+         credential_generation = 3, account_id = $3, credential_status = 'VERIFIED',
+         authorization_status = 'ACTIVE', authorization_revoked_at = NULL,
+         deleted_at = NULL`,
+      [connectionId, userId, nativeAccountId],
     );
+    // Restore the approved dispatch-boundary configuration before every
+    // case (the revocation tests flip it).
+    configValues = {
+      IREXPRO_CROSS_STRATEGY_ARBITRATION: 'enabled',
+      IREXPRO_CROSS_STRATEGY_DEMO_USER_ID: userId,
+      IREXPRO_CROSS_STRATEGY_DEMO_BROKER_CONNECTION_ID: connectionId,
+    };
+    marketSafetyGate = {
+      assertMarketSafeForDispatch: jest.fn().mockResolvedValue(undefined),
+    };
 
     tradeRepo = dataSource.getRepository(Trade);
     sessionRepo = dataSource.getRepository(TradingSession);
@@ -688,11 +762,12 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
       auditService,
       eventBus,
       {} as never,
-      { assertMarketSafeForDispatch: jest.fn().mockResolvedValue(undefined) } as never,
+      marketSafetyGate as never,
       // Real per-account dispatch lease.
       new AccountDispatchLeaseService(),
       { get: jest.fn() } as unknown as ModuleRef,
-      // The REAL strategy execution contract service — the gate under test.
+      // The REAL strategy execution contract service — the gate under test
+      // (config re-read through the mutable dispatch-boundary reader).
       contractService,
     );
     const riskGrantService = new RiskGrantService(riskGrantRepo, confirmationRepo, auditService, {
@@ -759,10 +834,18 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
     expect(order[0]?.status).toBe('FILLED');
   });
 
-  it('LEGACY: a non-claiming intent on the same stack dispatches exactly as before (the gate never touches legacy paths)', async () => {
+  it('LEGACY: a non-claiming intent with a SHADOW decision (the durable definition of legacy) dispatches exactly as before', async () => {
     const signalId = 'aaaaaa01-0000-4000-8000-000000000002';
-    await seedClaimingIntent(signalId, { confidenceScore: 0.7 });
-    await seedDecision({ signalId, governance: decisionGovernanceBase() });
+    await seedClaimingIntent(signalId, { confidenceScore: 0.7 }, {
+      strategyCode: 'external-irexpro-m1-tactical',
+    });
+    // Legacy = the arbitration stayed SHADOW (no authorized binding) — the
+    // durable state PROVES the dispatch never claims the new authority.
+    const governance = decisionGovernanceBase() as any;
+    governance.crossStrategy.mode = 'shadow';
+    governance.crossStrategy.authorityBinding = null;
+    governance.crossStrategy.authorityBindingRefusalReason = 'ARBITRATION_DISABLED_SHADOW_ONLY';
+    await seedDecision({ signalId, governance });
     const trade = await driveTrade(signalId);
     expect(placeOrder).toHaveBeenCalledTimes(1);
     const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
@@ -848,7 +931,14 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
     expect(placeOrder).not.toHaveBeenCalled();
     expect(trade.status).toBe('REJECTED');
     const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
-    expect(persisted?.brokerRejectionReason ?? '').toContain('[CLAIM_FORGED_BINDING_MISMATCH]');
+    // Third review: the durable claim (a field-for-field copy of the
+    // binding recorded at signal intake) is checked BEFORE the
+    // binding↔intent match — mutating the persisted binding drifts it away
+    // from the claim, so the earlier, stricter CLAIM_BINDING_MISMATCH
+    // reason fires. Either way the binding does not match the intent.
+    expect(persisted?.brokerRejectionReason ?? '').toMatch(
+      /\[CLAIM_BINDING_MISMATCH\]|\[CLAIM_FORGED_BINDING_MISMATCH\]/,
+    );
   });
 
   it('ROTATED: a credential rotation between the authorized decision and the dispatch fences the rebind', async () => {
@@ -863,5 +953,287 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
     expect(trade.status).toBe('REJECTED');
     const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
     expect(persisted?.brokerRejectionReason ?? '').toContain('[CREDENTIAL_GENERATION_CHANGED]');
+  });
+
+  // ── THIRD REVIEW: exact durable identity + applicability. ─────────────
+
+  it('STRIPPED (third review): an authorized decision whose intent claim was stripped never downgrades to legacy', async () => {
+    const signalId = 'aaaaaa01-0000-4000-8000-000000000009';
+    // The intent metadata carries NO claim, but the durable decision GRANTS
+    // the authority — tampering fails closed (never legacy).
+    await seedClaimingIntent(signalId, { confidenceScore: 0.7 });
+    await seedDecision({ signalId, governance: decisionGovernanceBase() });
+    const trade = await driveTrade(signalId);
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(trade.status).toBe('REJECTED');
+    const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
+    expect(persisted?.brokerRejectionReason ?? '').toContain(
+      '[CLAIM_STRIPPED_FROM_DURABLE_INTENT]',
+    );
+  });
+
+  it('MALFORMED claim (third review): a claim with missing required fields is rejected', async () => {
+    const signalId = 'aaaaaa01-0000-4000-8000-000000000010';
+    await seedClaimingIntent(signalId, {
+      cross_strategy_execution_contract: {
+        authorityPath: CROSS_STRATEGY_AUTHORITY_PATH,
+        decisionId: 'csa-1234abcd',
+      },
+    });
+    await seedDecision({ signalId, governance: decisionGovernanceBase() });
+    const trade = await driveTrade(signalId);
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(trade.status).toBe('REJECTED');
+    const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
+    expect(persisted?.brokerRejectionReason ?? '').toContain('[CLAIM_MALFORMED]');
+  });
+
+  it('CONFLICTING identifiers (third review): an intent id and signal id that resolve different rows never dispatch (direct verifier proof)', async () => {
+    const signalA = 'aaaaaa01-0000-4000-8000-000000000011';
+    const signalB = 'aaaaaa01-0000-4000-8000-000000000012';
+    const otherIntentId = '66666666-6666-4666-8666-666666666666';
+    await seedClaimingIntent(signalA, contractClaimMetadata());
+    await seedClaimingIntent(signalB, contractClaimMetadata(), { intentId: otherIntentId });
+    // A dispatch carrying signalA + the OTHER intent's id: no single durable
+    // row matches both identifiers → fail closed.
+    const result = await contractService.verifyAtFinalDispatch({
+      userId,
+      brokerConnectionId: connectionId,
+      signalId: signalA,
+      tradeIntentId: otherIntentId,
+      instrument: 'EURUSD',
+      direction: 'BUY',
+      grantId: '77777777-7777-4777-8777-777777777777',
+      claimHint: true,
+    });
+    expect(result).toMatchObject({
+      applies: true,
+      ok: false,
+      reason: 'INTENT_IDENTITY_UNRESOLVED',
+    });
+  });
+
+  it('MISSING durable intent (third review): a CLAIMED dispatch carrying scheduler identity with no durable row never downgrades to legacy (direct verifier proof)', async () => {
+    const result = await contractService.verifyAtFinalDispatch({
+      userId,
+      brokerConnectionId: connectionId,
+      signalId: 'a-signal-no-row-carries',
+      tradeIntentId: '88888888-8888-4888-8888-888888888888',
+      instrument: 'EURUSD',
+      direction: 'BUY',
+      grantId: '99999999-9999-4999-8999-999999999999',
+      claimHint: true,
+    });
+    expect(result).toMatchObject({
+      applies: true,
+      ok: false,
+      reason: 'INTENT_IDENTITY_UNRESOLVED',
+    });
+  });
+
+  it('UNCLAIMED dispatch with no durable row is out of scope (direct verifier proof — legacy behavior preserved)', async () => {
+    const result = await contractService.verifyAtFinalDispatch({
+      userId,
+      brokerConnectionId: connectionId,
+      signalId: 'a-signal-no-row-carries',
+      tradeIntentId: null,
+      instrument: 'EURUSD',
+      direction: 'BUY',
+      grantId: null,
+      claimHint: false,
+    });
+    expect(result).toEqual({ applies: false, ok: true });
+  });
+
+  it('DECISION IDENTITY (third review): a binding that disagrees with the durable arbitration verdict never dispatches', async () => {
+    const signalId = 'aaaaaa01-0000-4000-8000-000000000013';
+    await seedClaimingIntent(signalId, contractClaimMetadata());
+    const governance = decisionGovernanceBase() as any;
+    governance.crossStrategy.arbitration = {
+      decisionId: 'csa-a-different-decision',
+      selectedFamily: 'TREND_CONTINUATION',
+      decision: 'BUY',
+      instrument: 'EURUSD',
+      decisionTime: fixedDecisionTime,
+      snapshotFingerprint: 'css-abc123',
+    };
+    await seedDecision({ signalId, governance });
+    const trade = await driveTrade(signalId);
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(trade.status).toBe('REJECTED');
+    const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
+    expect(persisted?.brokerRejectionReason ?? '').toContain('[DECISION_IDENTITY_MISMATCH]');
+  });
+
+  it('CLAIM/BINDING DRIFT (third review): a tampered claim field never dispatches', async () => {
+    const signalId = 'aaaaaa01-0000-4000-8000-000000000014';
+    await seedClaimingIntent(
+      signalId,
+      contractClaimMetadata({ snapshotFingerprint: 'css-tampered' }),
+    );
+    await seedDecision({ signalId, governance: decisionGovernanceBase() });
+    const trade = await driveTrade(signalId);
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(trade.status).toBe('REJECTED');
+    const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
+    expect(persisted?.brokerRejectionReason ?? '').toContain('[CLAIM_BINDING_MISMATCH]');
+  });
+
+  it('ORDER GEOMETRY (third review): a durable decision row with a different direction never dispatches', async () => {
+    const signalId = 'aaaaaa01-0000-4000-8000-000000000015';
+    await seedClaimingIntent(signalId, contractClaimMetadata());
+    await seedDecision({
+      signalId,
+      governance: decisionGovernanceBase(),
+      direction: 'SELL',
+    });
+    const trade = await driveTrade(signalId);
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(trade.status).toBe('REJECTED');
+    const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
+    expect(persisted?.brokerRejectionReason ?? '').toContain('[ORDER_GEOMETRY_MISMATCH]');
+  });
+
+  it('STRATEGY CODE (third review): an M1-tactical fallback intent never claims the cross-strategy authority', async () => {
+    const signalId = 'aaaaaa01-0000-4000-8000-000000000016';
+    await seedClaimingIntent(
+      signalId,
+      contractClaimMetadata(),
+      { strategyCode: 'external-irexpro-m1-tactical' },
+    );
+    await seedDecision({ signalId, governance: decisionGovernanceBase() });
+    const trade = await driveTrade(signalId);
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(trade.status).toBe('REJECTED');
+    const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
+    expect(persisted?.brokerRejectionReason ?? '').toContain('[STRATEGY_CODE_UNPROVEN]');
+  });
+
+  it('GRANT PAYLOAD (third review): a grant with a different order geometry never dispatches (direct verifier proof)', async () => {
+    const signalId = 'aaaaaa01-0000-4000-8000-000000000017';
+    await seedClaimingIntent(signalId, contractClaimMetadata());
+    await seedDecision({ signalId, governance: decisionGovernanceBase() });
+    const grantId = await seedGrant(signalId);
+    // Tamper the persisted grant payload to another instrument.
+    await dataSource.query(
+      `UPDATE trading.risk_grants SET order_payload = jsonb_build_object(
+         'instrument', 'GBPUSD', 'direction', 'BUY', 'quantity', '0.05')
+       WHERE id = $1`,
+      [grantId],
+    );
+    const result = await contractService.verifyAtFinalDispatch({
+      userId,
+      brokerConnectionId: connectionId,
+      signalId,
+      tradeIntentId: intentId,
+      instrument: 'EURUSD',
+      direction: 'BUY',
+      grantId,
+      claimHint: true,
+    });
+    expect(result).toMatchObject({
+      applies: true,
+      ok: false,
+      reason: 'GRANT_PAYLOAD_MISMATCH',
+    });
+  });
+
+  it('CONFIG REVOCATION (third review): flipping the feature flag off at dispatch time makes ZERO provider calls', async () => {
+    const signalId = 'aaaaaa01-0000-4000-8000-000000000018';
+    await grantedClaimingTrade(signalId, contractClaimMetadata());
+    // The flag is revoked between submit and dispatch.
+    configValues['IREXPRO_CROSS_STRATEGY_ARBITRATION'] = 'disabled';
+    const trade = await driveTrade(signalId);
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(trade.status).toBe('REJECTED');
+    const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
+    expect(persisted?.brokerRejectionReason ?? '').toContain('[CONFIG_REVOKED]');
+  });
+
+  it('APPROVED SCOPE (third review): a dispatch outside the configured approved owner+connection never dispatches', async () => {
+    const signalId = 'aaaaaa01-0000-4000-8000-000000000019';
+    await grantedClaimingTrade(signalId, contractClaimMetadata());
+    configValues['IREXPRO_CROSS_STRATEGY_DEMO_BROKER_CONNECTION_ID'] =
+      '99999999-9999-9999-9999-999999999999';
+    const trade = await driveTrade(signalId);
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(trade.status).toBe('REJECTED');
+    const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
+    expect(persisted?.brokerRejectionReason ?? '').toContain(
+      '[SCOPE_NOT_APPROVED_OWNER_CONNECTION]',
+    );
+  });
+
+  it('EXPIRY DURING THE MARKET CHECK (third review): an authorization that ages out during the awaited market-safety I/O never reaches the provider', async () => {
+    const signalId = 'aaaaaa01-0000-4000-8000-000000000020';
+    await seedClaimingIntent(signalId, contractClaimMetadata());
+    // Fresh enough to pass the initial verification (88.5s old) — the
+    // market-safety gate then awaits 2s (a slow quote fetch), pushing the
+    // authorization past the 90s one-slot window at the POST_MARKET_SAFETY
+    // fence: ZERO provider calls, NOTHING consumed.
+    await seedDecision({
+      signalId,
+      governance: decisionGovernanceBase(),
+      evaluatedAt: new Date(Date.now() - 88_500),
+    });
+    marketSafetyGate.assertMarketSafeForDispatch.mockImplementation(
+      () => new Promise((resolve) => setTimeout(resolve, 2_000)),
+    );
+    const trade = await driveTrade(signalId);
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(trade.status).toBe('REJECTED');
+    const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
+    expect(persisted?.brokerRejectionReason ?? '').toContain('[AUTHORIZATION_EXPIRED]');
+    const order = await dataSource.query(
+      `SELECT status, reject_reason FROM trading.orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [userId],
+    );
+    expect(order[0]?.status).toBe('REJECTED');
+    expect(String(order[0]?.reject_reason)).toContain('AUTHORIZATION_EXPIRED');
+  });
+
+  it('CREDENTIAL NOT USABLE (third review): a REVOKED credential lifecycle state at dispatch time makes ZERO provider calls', async () => {
+    const signalId = 'aaaaaa01-0000-4000-8000-000000000021';
+    await grantedClaimingTrade(signalId, contractClaimMetadata());
+    await dataSource.query(
+      `UPDATE broker.broker_connections SET credential_status = 'REVOKED' WHERE id = $1`,
+      [connectionId],
+    );
+    const trade = await driveTrade(signalId);
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(trade.status).toBe('REJECTED');
+    const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
+    expect(persisted?.brokerRejectionReason ?? '').toContain('[CREDENTIAL_NOT_USABLE]');
+  });
+
+  it('AUTOMATION AUTHORIZATION REVOKED (third review): a REVOKED authorization state at dispatch time makes ZERO provider calls', async () => {
+    const signalId = 'aaaaaa01-0000-4000-8000-000000000022';
+    await grantedClaimingTrade(signalId, contractClaimMetadata());
+    await dataSource.query(
+      `UPDATE broker.broker_connections SET authorization_status = 'REVOKED',
+         authorization_revoked_at = NOW() WHERE id = $1`,
+      [connectionId],
+    );
+    const trade = await driveTrade(signalId);
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(trade.status).toBe('REJECTED');
+    const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
+    expect(persisted?.brokerRejectionReason ?? '').toContain('[AUTHORIZATION_REVOKED]');
+  });
+
+  it('NATIVE ACCOUNT REPOINTED (third review): a connection whose native account identity changed never dispatches', async () => {
+    const signalId = 'aaaaaa01-0000-4000-8000-000000000023';
+    await grantedClaimingTrade(signalId, contractClaimMetadata());
+    await dataSource.query(
+      `UPDATE broker.broker_connections SET account_id = 'demo-native-account-OTHER' WHERE id = $1`,
+      [connectionId],
+    );
+    const trade = await driveTrade(signalId);
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(trade.status).toBe('REJECTED');
+    const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
+    expect(persisted?.brokerRejectionReason ?? '').toContain(
+      '[NATIVE_ACCOUNT_IDENTITY_MISMATCH]',
+    );
   });
 });

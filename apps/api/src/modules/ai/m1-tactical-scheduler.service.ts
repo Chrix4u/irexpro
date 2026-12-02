@@ -843,6 +843,7 @@ async function resolveVerifiedBrokerScope(
       ownerVerified: scope.ownerVerified,
       connectionStatus: scope.connectionStatus,
       credentialGeneration: scope.credentialGeneration,
+      nativeAccountId: scope.nativeAccountId,
       marketDataAuthority,
       reason: scope.ownerVerified ? null : 'CONNECTION_NOT_FOUND_FOR_USER',
     };
@@ -852,6 +853,7 @@ async function resolveVerifiedBrokerScope(
       ownerVerified: false,
       connectionStatus: null,
       credentialGeneration: null,
+      nativeAccountId: null,
       marketDataAuthority,
       reason: `SCOPE_RESOLUTION_FAILED:${(error as Error).message}`,
     };
@@ -4978,6 +4980,7 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
                   credentialGeneration: crossStrategyAuthorizedAtSubmit.credentialGeneration,
                   sessionAuthorityGeneration:
                     crossStrategyAuthorizedAtSubmit.sessionAuthorityGeneration,
+                  nativeAccountId: crossStrategyAuthorizedAtSubmit.nativeAccountId,
                   originalExecutionAuthorityPath:
                     crossStrategyAuthorizedAtSubmit.originalExecutionAuthorityPath,
                   legacyConcessionsActive: false,

@@ -178,6 +178,9 @@ describe('M1TacticalEvidenceService strategy intelligence — real PostgreSQL pr
         account_type varchar(10) NOT NULL DEFAULT 'DEMO',
         status varchar(30) NOT NULL DEFAULT 'DISCONNECTED',
         credential_generation integer NOT NULL DEFAULT 3,
+        -- Third review (PR #917): the exact native account identity read at
+        -- scope-resolution time (mirrors the real connection schema).
+        account_id varchar(100) NULL,
         deleted_at timestamptz NULL
       )
     `);
@@ -246,15 +249,24 @@ describe('M1TacticalEvidenceService strategy intelligence — real PostgreSQL pr
   }
 
   async function seedConnections(): Promise<void> {
-    const insert = (id: string, userId: string, accountType: string, deleted = false) =>
+    const insert = (
+      id: string,
+      userId: string,
+      accountType: string,
+      deleted = false,
+      accountId: string | null = null,
+    ) =>
       dataSource.query(
-        `INSERT INTO broker.broker_connections (id, user_id, account_type, status, deleted_at)
-         VALUES ($1, $2, $3, 'CONNECTED', $4)`,
-        [id, userId, accountType, deleted ? new Date().toISOString() : null],
+        `INSERT INTO broker.broker_connections (id, user_id, account_type, status, account_id, deleted_at)
+         VALUES ($1, $2, $3, 'CONNECTED', $4, $5)`,
+        [id, userId, accountType, accountId, deleted ? new Date().toISOString() : null],
       );
-    await insert(demoConnectionId, ownerUserId, 'DEMO');
+    // The DEMO connections carry their exact native account identity (the
+    // scope resolution surfaces it for the dispatch-boundary binding —
+    // third review, PR #917).
+    await insert(demoConnectionId, ownerUserId, 'DEMO', false, 'demo-native-account-1');
     await insert(otherDemoConnectionId, ownerUserId, 'DEMO');
-    await insert(liveConnectionId, ownerUserId, 'LIVE');
+    await insert(liveConnectionId, ownerUserId, 'LIVE', false, 'live-native-account-1');
     await insert(foreignConnectionId, foreignUserId, 'DEMO');
   }
 
@@ -659,6 +671,9 @@ describe('M1TacticalEvidenceService strategy intelligence — real PostgreSQL pr
         ownerVerified: true,
         connectionStatus: 'CONNECTED',
         credentialGeneration: 3,
+        // The exact native account identity (third review, PR #917): the
+        // dispatch-boundary binding re-verifies it EXACTLY.
+        nativeAccountId: 'demo-native-account-1',
       });
     });
 

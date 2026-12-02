@@ -59,6 +59,14 @@ export interface VerifiedBrokerScope {
   credentialGeneration: number | null;
   /** Market-data authority at decision time (paper simulation never binds). */
   marketDataAuthority: 'BROKER_NATIVE' | 'OTHER';
+  /**
+   * The connection's CURRENT broker-native account identity
+   * (broker_connections.account_id) at scope resolution time — recorded in
+   * the binding and re-verified EXACTLY at the final dispatch boundary
+   * (third independent review, 2026-12-02): a repointed native account
+   * fences the dispatch. Null = unproven (fails closed at dispatch).
+   */
+  nativeAccountId: string | null;
   /** Machine-readable reason the scope failed (null when verified). */
   reason: string | null;
 }
@@ -100,6 +108,12 @@ export interface CrossStrategyAuthorityBinding {
   credentialGeneration: number;
   /** Trading-session authority generation at bind time (null when unbound). */
   sessionAuthorityGeneration: number | null;
+  /**
+   * The broker-native account identity observed at bind time — re-verified
+   * EXACTLY at the final dispatch boundary (a repointed native account
+   * fences the dispatch; null never binds past the boundary).
+   */
+  nativeAccountId: string | null;
   /**
    * The ORIGINAL legacy execution authority path retained for quarantine
    * precedence — never overwritten by the resolved cross-strategy path.
@@ -303,6 +317,7 @@ export function bindCrossStrategyAuthorization(input: {
       userId: input.userId,
       credentialGeneration: scope.credentialGeneration,
       sessionAuthorityGeneration: input.sessionAuthorityGeneration,
+      nativeAccountId: scope.nativeAccountId,
       originalExecutionAuthorityPath: input.originalExecutionAuthorityPath,
       scope: {
         accountType: 'DEMO',
