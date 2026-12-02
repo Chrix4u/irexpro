@@ -60,6 +60,42 @@ const norm = (x) =>
     ? String(x).replace("/", "").toUpperCase()
     : String(x);
 const date = (x) => (x == null ? null : new Date(x));
+// Health/balance refreshes change xmin even when the authenticated account
+// and encrypted credential generation are unchanged. Bind the exact security
+// and authorization fields; the full account xmin is diagnostic only.
+// The digest and all account references stay in the private plan.
+const accountIdentityFields = [
+  "id",
+  "user_id",
+  "broker_id",
+  "account_id",
+  "account_currency",
+  "account_type",
+  "provider_broker_identity",
+  "credential_generation",
+  "credential_status",
+  "authorization_status",
+  "status",
+  "deleted_at",
+  "encrypted_credentials",
+  "credential_iv",
+  "credential_tag",
+  "encryption_key_id",
+];
+const accountIdentityDigest = (a) => {
+  if (
+    !a ||
+    accountIdentityFields.some(
+      (k) => !Object.prototype.hasOwnProperty.call(a, k),
+    )
+  )
+    throw Error("ACCOUNT_IDENTITY_FIELDS_MISSING");
+  return crypto
+    .createHash("sha256")
+    .update(JSON.stringify(accountIdentityFields.map((k) => a[k])))
+    .digest("hex");
+};
+
 const code = (err) =>
   String(err.code || err.name || "UNKNOWN")
     .replace(/[^A-Za-z0-9_]/g, "")
@@ -92,7 +128,7 @@ const code = (err) =>
       throw Error("NONQUIESCENT_DATABASE");
     accounts = (
       await db.query(
-        "SELECT id,user_id,broker_id,account_id,account_currency,credential_generation,xmin::text AS row_version,encrypted_credentials,credential_iv,credential_tag,encryption_key_id FROM broker.broker_connections WHERE user_id=$1 AND account_type='DEMO' AND broker_id IN ('ctrader','pepperstone-ctrader') AND status='CONNECTED' AND deleted_at IS NULL",
+        "SELECT id,user_id,broker_id,account_id,account_currency,account_type,provider_broker_identity,credential_generation,credential_status,authorization_status,status,deleted_at,xmin::text AS row_version,encrypted_credentials,credential_iv,credential_tag,encryption_key_id FROM broker.broker_connections WHERE user_id=$1 AND account_type='DEMO' AND broker_id IN ('ctrader','pepperstone-ctrader') AND status='CONNECTED' AND deleted_at IS NULL",
         owner,
       )
     ).rows;
@@ -126,7 +162,7 @@ const code = (err) =>
     },
   });
   const receipt = {
-    schema: 2,
+    schema: 3,
     observedAt: new Date().toISOString(),
     readOnly: true,
     cohort: targets.length,
@@ -164,6 +200,7 @@ const code = (err) =>
                 currency: a.account_currency,
                 credentialGeneration: a.credential_generation,
                 accountVersion: a.row_version,
+                accountIdentitySha256: accountIdentityDigest(a),
                 orderVersion: x.o.row_version,
                 tradeVersion: x.t.row_version,
               },
@@ -593,6 +630,67 @@ const code = (err) =>
     }
     receipt.accounts.push(summary);
     console.log("COHORT_ACCOUNT_RESULT", JSON.stringify(summary));
+  }
+  // Revalidate the exact private cohort after all provider reads, without
+  // modifying or locking any production financial record.
+  const recheck = new Client({
+    host: e.DB_HOST,
+    port: +e.DB_PORT,
+    database: e.DB_NAME,
+    user: e.DB_USER,
+    password: e.DB_PASSWORD,
+    connectionTimeoutMillis: 4000,
+    statement_timeout: 12000,
+  });
+  try {
+    await recheck.connect();
+    await recheck.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const currentAccounts = (
+      await recheck.query(
+        "SELECT id,user_id,broker_id,account_id,account_currency,account_type,provider_broker_identity,credential_generation,credential_status,authorization_status,status,deleted_at,encrypted_credentials,credential_iv,credential_tag,encryption_key_id FROM broker.broker_connections WHERE user_id=$1 AND account_type='DEMO' AND broker_id IN ('ctrader','pepperstone-ctrader') AND status='CONNECTED' AND deleted_at IS NULL",
+        [e.VPS_FOREX_SCANNER_USER_ID],
+      )
+    ).rows;
+    const proofRows = receipt.rows.filter(
+      (r) => r.reason === "EXACT_PROOF_CANDIDATE",
+    );
+    const versions = (
+      await recheck.query(
+        `SELECT o.id::text AS order_id,o.xmin::text AS order_version,t.xmin::text AS trade_version
+       FROM trading.orders o JOIN trading.trades t ON t.id=o.trade_id AND t.user_id=o.user_id AND t.broker_connection_id=o.broker_connection_id
+       WHERE o.id=ANY($1::uuid[]) AND o.status='RECONCILIATION_PENDING' AND t.status='CLOSED'`,
+        [proofRows.map((r) => r.orderId)],
+      )
+    ).rows;
+    const byId = new Map(versions.map((v) => [v.order_id, v]));
+    const identities = new Map(
+      currentAccounts.map((a) => [a.id, accountIdentityDigest(a)]),
+    );
+    const stale = proofRows.filter((r) => {
+      const v = byId.get(r.orderId);
+      return (
+        !v ||
+        v.order_version !== r.scope.orderVersion ||
+        v.trade_version !== r.scope.tradeVersion ||
+        identities.get(r.connectionId) !== r.scope.accountIdentitySha256
+      );
+    });
+    if (stale.length) throw Error("COHORT_OR_AUTHENTICATED_IDENTITY_CHANGED");
+    const drain = (
+      await recheck.query(`SELECT
+      (SELECT count(*)::int FROM trading.trading_sessions WHERE status<>'ENDED') sessions,
+      (SELECT count(*)::int FROM trading.trades WHERE status IN ('PENDING','OPEN','RECONCILIATION_PENDING')) trades,
+      (SELECT count(*)::int FROM trading.orders WHERE status NOT IN ('FILLED','REJECTED','CANCELLED','EXPIRED','RECONCILIATION_PENDING')) inflight,
+      (SELECT count(*)::int FROM trading.risk_grants WHERE status='ACTIVE' AND expires_at>now()) grants,
+      (SELECT count(*)::int FROM trading.execution_confirmations WHERE status='PENDING' AND expires_at>now()) confirmations`)
+    ).rows[0];
+    if (Object.values(drain).some((v) => v !== 0))
+      throw Error("NONQUIESCENT_DATABASE_AFTER_HISTORY");
+    await recheck.query("ROLLBACK");
+    receipt.currentIdentityAndVersionsVerifiedAt = new Date().toISOString();
+    receipt.currentIdentityAndVersionsVerifiedCount = proofRows.length;
+  } finally {
+    await recheck.end();
   }
   const candidates = receipt.rows
     .filter((r) => r.reason === "EXACT_PROOF_CANDIDATE")
