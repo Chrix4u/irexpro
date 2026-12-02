@@ -163,9 +163,22 @@ export function captureRelativeProtectionReceipt(
     )
   )
     return null;
-  const { volumeCents, symbolLotSizeCents, clientOrderId, ...observation } = req;
+  // Explicit allowlist: retain only the observation fields in the durable
+  // receipt, not the internal transport correlation or volume helpers.
   const result: LiveRelativeProtectionReceipt = {
-    ...observation,
+    accountId: req.accountId,
+    symbolId: req.symbolId,
+    symbolDigits: req.symbolDigits,
+    instrument: req.instrument,
+    direction: req.direction,
+    lotSize: req.lotSize,
+    quote: req.quote,
+    quoteObservedAt: req.quoteObservedAt,
+    requestObservedAt: req.requestObservedAt,
+    modelStopLoss: req.modelStopLoss,
+    modelTakeProfit: req.modelTakeProfit,
+    relativeStopPoints: req.relativeStopPoints,
+    relativeTargetPoints: req.relativeTargetPoints,
     nativeOrderId: String(d.orderId),
     nativePositionId: String(d.positionId),
     nativeDealId: String(d.dealId),
