@@ -1107,6 +1107,15 @@ export class ExecutionOrchestrator {
     }
 
     const contractFence = execution?.contract ?? null;
+    if (contractFence && adapter.supportsWireGuard !== true) {
+      throw new BrokerAdapterError(
+        BrokerErrorCode.INVALID_REQUEST,
+        'Claimed strategy requires an adapter with a synchronous wire authorization fence.',
+        undefined,
+        false,
+        ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+      );
+    }
     if (
       contractFence &&
       (!connectResult.success ||
@@ -1124,9 +1133,7 @@ export class ExecutionOrchestrator {
       );
     }
 
-    const execute = async (): Promise<BrokerOrderResult> => {
-      // connect() above is awaited I/O. Fence the actual FIRST provider
-      // call as well as every retry, not only the preceding commitment.
+    const assertWireFreshness = (): void => {
       const freshness = this.checkContractFreshness(contractFence);
       if (!freshness.ok) {
         throw new BrokerAdapterError(
@@ -1137,6 +1144,11 @@ export class ExecutionOrchestrator {
           ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
         );
       }
+    };
+    const execute = async (): Promise<BrokerOrderResult> => {
+      // The first attempt and retries are fenced after authentication;
+      // cTrader additionally invokes the same fence at its wire boundary.
+      if (contractFence) assertWireFreshness();
       if (intent.providerAction === 'CLOSE_POSITION') {
         if (!intent.providerReferenceId) {
           throw new Error('CLOSE_POSITION intent requires providerReferenceId');
@@ -1168,6 +1180,7 @@ export class ExecutionOrchestrator {
         takeProfit: intent.takeProfit,
         comment: intent.comment,
         connectionReference,
+        ...(contractFence ? { beforeWireSend: assertWireFreshness } : {}),
         orderKind: intent.orderKind,
         timeInForce: intent.timeInForce,
         limitPrice: intent.requestedPrice ?? undefined,

@@ -668,6 +668,7 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
       status: 'FILLED',
     });
     const adapter = {
+      supportsWireGuard: true,
       brokerId: 'synthetic-demo-broker',
       brokerName: 'Synthetic DEMO Broker',
       supportsDemo: true,

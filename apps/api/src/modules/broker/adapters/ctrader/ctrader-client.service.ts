@@ -400,9 +400,10 @@ export class CTraderClientService implements OnModuleDestroy {
     env: CtraderEnvironment,
     payloadType: number,
     payload: Record<string, unknown>,
+    beforeWireSend?: () => void,
   ): Promise<CtraderMessageEnvelope> {
     const conn = await this.ensureEnvConnection(env);
-    return this.rawRequest(conn, payloadType, payload);
+    return this.rawRequest(conn, payloadType, payload, { beforeWireSend });
   }
 
   /**
@@ -727,7 +728,7 @@ export class CTraderClientService implements OnModuleDestroy {
     conn: EnvironmentConnection,
     payloadType: number,
     payload: Record<string, unknown>,
-    options: { skipAuthCheck?: boolean } = {},
+    options: { skipAuthCheck?: boolean; beforeWireSend?: () => void } = {},
   ): Promise<CtraderMessageEnvelope> {
     // A request racing a connection loss must surface CONNECTION_LOST (the
     // truthful condition), never a misleading auth error.
@@ -816,7 +817,11 @@ export class CTraderClientService implements OnModuleDestroy {
             : undefined,
       });
       try {
-        conn.transport.send({ clientMsgId, payloadType, payload });
+        if (options.beforeWireSend) {
+          conn.transport.send({ clientMsgId, payloadType, payload }, options.beforeWireSend);
+        } else {
+          conn.transport.send({ clientMsgId, payloadType, payload });
+        }
       } catch (error) {
         // Deterministic outbound failure (Task 48-a): clean up the pending
         // entry + timer FIRST (no leaks, no orphan timeout), then reject with

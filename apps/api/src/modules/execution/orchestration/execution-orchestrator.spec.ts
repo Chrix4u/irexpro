@@ -152,6 +152,7 @@ describe('ExecutionOrchestrator', () => {
       checkExecutionPermission: jest.fn().mockResolvedValue({ allowed: true, blockedBy: null }),
     };
     adapter = {
+      supportsWireGuard: true,
       // Round 6 §7: full-capability declaration (per-test overrides can
       // narrow it to exercise the fail-closed contract).
       getOrderCapabilities: jest.fn().mockReturnValue({
