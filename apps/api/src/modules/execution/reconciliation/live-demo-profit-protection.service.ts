@@ -3,7 +3,11 @@ import { AuditAction } from '../../../common/enums/audit-action.enum';
 import { AuditService } from '../../audit/audit.service';
 import { DataSource } from 'typeorm';
 import { BrokerService } from '../../broker/broker.service';
-import type { BrokerPosition } from '../../broker/interfaces/broker-adapter.interface';
+import type {
+  BrokerPosition,
+  LiveRelativeProtectionReceipt,
+} from '../../broker/interfaces/broker-adapter.interface';
+import { verifyRelativeProtectionAgainstAllocation } from '../../broker/adapters/ctrader/ctrader-live-protection-receipt';
 import { DemoProtectedProfitRunnerOrchestrator } from './demo-protected-profit-runner-orchestrator.service';
 import { evaluateVerifiedProfitRunnerHold } from './verified-profit-stop-runner-policy';
 import { type DemoProfitStopIntentState } from './demo-profit-stop-amendment-state';
@@ -14,6 +18,7 @@ import { evaluatePaperProfitLock } from '../../broker/adapters/paper-broker.adap
 import {
   evaluateLiveProfitProtection,
   isFreshLiveProtectionMark,
+  verifyLiveProtectionBarriers,
 } from './live-profit-protection-policy';
 import type { BrokerConnection } from '../../broker/entities/broker-connection.entity';
 import { evaluateProtectedRunnerShadow } from './protected-runner-shadow';
@@ -1671,6 +1676,109 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
    * native evidence are checked again immediately before the existing
    * idempotent, risk-reducing close boundary.
    */
+  /** A shifted broker-native barrier is not proof by itself. Accept it
+   * only with an immutable request/full-fill receipt, exact current
+   * ownership and unchanged original risk allocation. No broker mutation. */
+  private async hasVerifiedRelativeProtection(
+    trade: OpenAiTradeRow,
+    position: BrokerPosition,
+    connection: BrokerConnection,
+  ): Promise<boolean> {
+    if (
+      !connection.accountId ||
+      !trade.external_position_id ||
+      !trade.external_order_id ||
+      !trade.trade_intent_id ||
+      trade.opened_at == null ||
+      ![
+        trade.lot_size,
+        trade.fill_price,
+        trade.stop_loss,
+        trade.take_profit,
+        trade.live_initial_risk_pnl,
+      ].every((v) => typeof v === 'string')
+    )
+      return false;
+    try {
+      const rows = (await this.dataSource.query(
+        `SELECT r.receipt,r.risk_snapshot
+         FROM trading.live_relative_protection_receipts r
+         JOIN trading.orders o ON o.id=r.order_id AND o.trade_id=r.trade_id
+           AND o.user_id=r.user_id AND o.broker_connection_id=r.broker_connection_id
+         JOIN trading.trades t ON t.id=r.trade_id AND t.user_id=r.user_id AND t.broker_connection_id=r.broker_connection_id
+         JOIN trading.capital_allocations ca ON ca.id=r.allocation_id AND ca.trade_intent_id=t.trade_intent_id
+           AND ca.user_id=r.user_id AND ca.broker_connection_id=r.broker_connection_id
+         JOIN broker.broker_connections b ON b.id=r.broker_connection_id AND b.user_id=r.user_id
+         WHERE r.trade_id=$1 AND r.user_id=$2 AND r.broker_connection_id=$3 AND r.credential_generation=$4
+           AND r.native_position_id=$5::text AND b.account_id=$6::text AND b.credential_generation=$4
+           AND b.account_type='LIVE' AND b.broker_id='pepperstone-ctrader' AND b.provider_broker_identity='pepperstone'
+           AND b.account_currency='USD' AND b.status='CONNECTED' AND b.deleted_at IS NULL
+           AND b.credential_status='VERIFIED' AND b.authorization_status='ACTIVE'
+           AND t.status='OPEN' AND t.trade_intent_id=$7 AND t.external_position_id=$5::text
+           AND t.external_order_id IN (r.native_order_id,r.native_position_id)
+           AND t.account_currency='USD' AND t.instrument=$8::text AND t.direction::text=$9::text
+           AND t.lot_size=$10::numeric AND t.fill_price=$11::numeric AND t.stop_loss=$12::numeric AND t.take_profit=$13::numeric
+           AND o.status='FILLED' AND o.order_kind='MARKET' AND o.provider_order_id=r.native_order_id
+           AND o.provider_position_id=r.native_position_id AND o.instrument=t.instrument AND o.direction::text=t.direction::text
+           AND o.filled_quantity=t.lot_size AND o.requested_quantity=t.lot_size AND o.avg_fill_price=t.fill_price
+           AND r.receipt->>'nativeOrderId'=r.native_order_id AND r.receipt->>'nativePositionId'=r.native_position_id
+           AND r.receipt->>'nativeDealId'=r.native_deal_id
+           AND ca.status='ACTIVE' AND ca.account_currency='USD' AND ca.allocated_lots=t.lot_size
+           AND ca.instrument=t.instrument AND ca.direction::text=t.direction::text AND ca.created_at <= o.submitted_at
+           AND r.risk_snapshot=jsonb_build_object('accountCurrency',ca.account_currency,'allocatedLots',ca.allocated_lots::text,
+             'stopLossDistance',ca.sizing_inputs->>'stopLossDistance',
+             'finalRiskAtStop',ca.sizing_inputs->>'finalRiskAtStop',
+             'riskReferenceEntryPrice',ca.sizing_inputs->>'riskReferenceEntryPrice',
+             'contractSize',ca.sizing_inputs->>'contractSize',
+             'riskCurrencyConversionRate',ca.sizing_inputs->>'riskCurrencyConversionRate')
+         LIMIT 2`,
+        [
+          trade.trade_id,
+          trade.user_id,
+          trade.broker_connection_id,
+          connection.credentialGeneration,
+          trade.external_position_id,
+          connection.accountId,
+          trade.trade_intent_id,
+          trade.instrument,
+          trade.direction,
+          trade.lot_size,
+          trade.fill_price,
+          trade.stop_loss,
+          trade.take_profit,
+        ],
+      )) as Array<{
+        receipt: LiveRelativeProtectionReceipt;
+        risk_snapshot: Record<string, unknown>;
+      }>;
+      if (rows.length !== 1) return false;
+      return verifyRelativeProtectionAgainstAllocation(
+        rows[0].receipt,
+        {
+          accountId: connection.accountId,
+          instrument: trade.instrument,
+          direction: trade.direction,
+          positionId: trade.external_position_id,
+          openingReference: trade.external_order_id,
+          lotSize: String(trade.lot_size),
+          fillPrice: String(trade.fill_price),
+          modelStopLoss: String(trade.stop_loss),
+          modelTakeProfit: String(trade.take_profit),
+          nativeStopLoss: position.stopLoss,
+          nativeTakeProfit: position.takeProfit,
+          nativeFillPrice: position.openPrice,
+          nativeLotSize: position.lotSize,
+          openedAt: new Date(trade.opened_at),
+          initialRisk: String(trade.live_initial_risk_pnl),
+        },
+        rows[0].risk_snapshot,
+      );
+    } catch {
+      // An unavailable table/receipt must never produce new authority.
+      return false;
+    }
+  }
+
   private async protectApprovedLivePosition(
     trade: OpenAiTradeRow,
     position: BrokerPosition,
@@ -1729,18 +1837,25 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
     const fill = finite(trade.fill_price);
     const stop = finite(trade.stop_loss);
     const tp = finite(trade.take_profit);
+    if (lots === null || risk === null || fill === null || stop === null || tp === null) return;
+    // Legacy exact model/native equality still works. Material fill-relative
+    // shifts require an immutable receipt and non-widened sizing proof.
+    const barriers = verifyLiveProtectionBarriers({
+      direction: trade.direction === 'BUY' ? 'BUY' : 'SELL',
+      tradeLotSize: lots,
+      positionLotSize: finite(position.lotSize),
+      modelEntryFill: fill,
+      positionOpenPrice: finite(position.openPrice),
+      modelStopLoss: stop,
+      modelTakeProfit: tp,
+      nativeStopLoss: finite(position.stopLoss),
+      nativeTakeProfit: finite(position.takeProfit),
+    });
+    if (risk <= 0) return;
     if (
-      lots === null ||
-      risk === null ||
-      fill === null ||
-      stop === null ||
-      tp === null ||
-      [lots, risk, fill, stop, tp].some((x) => x <= 0) ||
-      finite(position.lotSize) !== lots ||
-      finite(position.openPrice) !== fill ||
-      finite(position.stopLoss) !== stop ||
-      finite(position.takeProfit) !== tp ||
-      (trade.direction === 'BUY' ? !(stop < fill && fill < tp) : !(tp < fill && fill < stop))
+      !barriers.ok &&
+      (barriers.reason !== 'BARRIER_SHIFT_UNPROVEN' ||
+        !(await this.hasVerifiedRelativeProtection(trade, position, connection)))
     )
       return;
     const verdict = evaluateLiveProfitProtection({
@@ -1762,6 +1877,7 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
     if (
       !scoped(latest) ||
       latest.credentialGeneration !== connection.credentialGeneration ||
+      latest.accountId !== connection.accountId ||
       !isFreshLiveProtectionMark(position, Date.now())
     )
       return;

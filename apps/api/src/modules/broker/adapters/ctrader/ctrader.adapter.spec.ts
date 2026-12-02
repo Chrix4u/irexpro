@@ -2771,6 +2771,90 @@ describe('CTraderAdapter', () => {
       },
     );
 
+    describe('read-only exact LIVE terminal proof', () => {
+      const position = 7654321;
+      function fingerprint(openedAt: Date) {
+        return {
+          accountId: ACCOUNT_ID,
+          currency: 'USD',
+          positionId: String(position),
+          openingReference: '7654330',
+          instrument: 'EURUSD',
+          direction: 'BUY' as const,
+          lotSize: '0.1',
+          fillPrice: '1.0865',
+          openedAt,
+        };
+      }
+      it.each(['complete', 'truncated', 'foreign', 'pending'] as const)(
+        'checks native LIVE history and snapshot (%s)',
+        async (scenario) => {
+          adapter.setMode(BrokerMode.LIVE);
+          await connectDemo();
+          const openedAt = new Date(Date.now() - 120_000);
+          const entry = {
+            ...closingDeal(position, openedAt.getTime()),
+            dealId: 7654331,
+            orderId: 7654330,
+            executionPrice: 1.0865,
+            tradeSide: 1,
+            closePositionDetail: undefined,
+          };
+          const close = closingDeal(position, openedAt.getTime() + 30_000);
+          server.on(CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ, (payload, envelope) =>
+            echo(
+              CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES,
+              {
+                ctidTraderAccountId:
+                  scenario === 'foreign'
+                    ? Number(payload.ctidTraderAccountId) + 1
+                    : payload.ctidTraderAccountId,
+                deal: [entry, close],
+                hasMore: scenario === 'truncated',
+              },
+              envelope,
+            ),
+          );
+          server.on(CTRADER_PAYLOAD_TYPE.RECONCILE_REQ, (payload, envelope) =>
+            echo(
+              CTRADER_PAYLOAD_TYPE.RECONCILE_RES,
+              {
+                ctidTraderAccountId: payload.ctidTraderAccountId,
+                position: [],
+                order: scenario === 'pending' ? [{ orderId: 999 }] : [],
+              },
+              envelope,
+            ),
+          );
+          const read = adapter.getVerifiedLiveTerminalClose(fingerprint(openedAt));
+          if (scenario === 'complete')
+            await expect(read).resolves.toMatchObject({
+              externalOrderId: String(position),
+              providerDealId: String(position + 1),
+              providerNativeOrderId: String(position + 2),
+              openedAt,
+              closedAt: new Date(openedAt.getTime() + 30_000),
+              lotSize: '0.1',
+              realisedPnl: '123.45',
+              commission: '2.50',
+              swap: '-1.00',
+            });
+          else if (scenario === 'pending') await expect(read).resolves.toBeNull();
+          else
+            await expect(read).rejects.toMatchObject({ code: BrokerErrorCode.BROKER_SERVER_ERROR });
+          expect(findRequest(server, CTRADER_PAYLOAD_TYPE.NEW_ORDER_REQ)).toBeUndefined();
+          expect(findRequest(server, CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ)).toBeUndefined();
+        },
+      );
+      it('never uses this LIVE proof path on DEMO or foreign account', async () => {
+        await connectDemo();
+        await expect(
+          adapter.getVerifiedLiveTerminalClose(fingerprint(new Date(Date.now() - 120_000))),
+        ).resolves.toBeNull();
+        expect(findRequest(server, CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ)).toBeUndefined();
+      });
+    });
+
     describe('legacy opening position identity proof', () => {
       const timestamp = 1757000100000;
       const entry = {

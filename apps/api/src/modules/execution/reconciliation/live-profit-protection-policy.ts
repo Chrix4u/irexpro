@@ -62,3 +62,85 @@ export function isFreshLiveProtectionMark(
     age <= 10_000
   );
 }
+
+/**
+ * Storage-scale tolerance only (numeric(18,8) vs wire double).
+ * A symmetric shift is NOT proof of the original submitted relative
+ * protection. A durable dispatch receipt is required before accepting it.
+ */
+export function liveBarrierPointTolerance(_price: number): number {
+  return 5e-9;
+}
+
+/** Verify exact native position identity and storage-scale barrier equality.
+ * A separate durable receipt must prove fill-relative distances before
+ * allowing materially shifted barriers. Never use quote deviation as a
+ * substitute for actual fill slippage evidence.
+ */
+export function verifyLiveProtectionBarriers(input: {
+  direction: 'BUY' | 'SELL';
+  tradeLotSize: number;
+  positionLotSize: number | null;
+  modelEntryFill: number;
+  positionOpenPrice: number | null;
+  modelStopLoss: number;
+  modelTakeProfit: number;
+  nativeStopLoss: number | null;
+  nativeTakeProfit: number | null;
+}): { ok: boolean; reason: string | null } {
+  const {
+    direction,
+    tradeLotSize,
+    positionLotSize,
+    modelEntryFill,
+    positionOpenPrice,
+    modelStopLoss,
+    modelTakeProfit,
+    nativeStopLoss,
+    nativeTakeProfit,
+  } = input;
+  if (
+    !Number.isFinite(tradeLotSize) ||
+    tradeLotSize <= 0 ||
+    positionLotSize === null ||
+    !Number.isFinite(positionLotSize) ||
+    !Number.isFinite(modelEntryFill) ||
+    modelEntryFill <= 0 ||
+    positionOpenPrice === null ||
+    !Number.isFinite(positionOpenPrice) ||
+    !Number.isFinite(modelStopLoss) ||
+    modelStopLoss <= 0 ||
+    !Number.isFinite(modelTakeProfit) ||
+    modelTakeProfit <= 0 ||
+    nativeStopLoss === null ||
+    !Number.isFinite(nativeStopLoss) ||
+    nativeStopLoss <= 0 ||
+    nativeTakeProfit === null ||
+    !Number.isFinite(nativeTakeProfit) ||
+    nativeTakeProfit <= 0
+  )
+    return { ok: false, reason: 'BARRIER_VALUE_UNPROVEN' };
+  // Lot identity: both sides are exact decimal strings; the epsilon only
+  // absorbs float parsing. A genuinely different position differs by ≥ lot step.
+  if (Math.abs(positionLotSize - tradeLotSize) > 1e-9)
+    return { ok: false, reason: 'LOT_IDENTITY_MISMATCH' };
+  // Fill identity: trade.fill_price is stored at numeric(18,8); the position
+  // echo is a wire double of the same fill. Compare at the storage scale.
+  if (Math.abs(positionOpenPrice - modelEntryFill) > 5e-9)
+    return { ok: false, reason: 'FILL_IDENTITY_MISMATCH' };
+  // Protective geometry against the position's own open price (like-for-like
+  // broker values; the model geometry can legitimately differ under slippage).
+  if (
+    direction === 'BUY'
+      ? !(nativeStopLoss < positionOpenPrice && positionOpenPrice < nativeTakeProfit)
+      : !(nativeTakeProfit < positionOpenPrice && positionOpenPrice < nativeStopLoss)
+  )
+    return { ok: false, reason: 'BARRIER_GEOMETRY_UNPROVEN' };
+  if (
+    Math.abs(nativeStopLoss - modelStopLoss) > liveBarrierPointTolerance(modelStopLoss) ||
+    Math.abs(nativeTakeProfit - modelTakeProfit) > liveBarrierPointTolerance(modelTakeProfit)
+  ) {
+    return { ok: false, reason: 'BARRIER_SHIFT_UNPROVEN' };
+  }
+  return { ok: true, reason: null };
+}

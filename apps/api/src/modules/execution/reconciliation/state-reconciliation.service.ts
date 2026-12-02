@@ -624,6 +624,7 @@ export class StateReconciliationService {
         internalRefId: string | null;
         providerRef: string | null;
         resolution: string;
+        terminalTradeWarning?: { userId: string; observedBefore: Date };
       }> = [...preDiffResolutionRefs];
       let errors = 0;
       let autoResolvedCount = 0;
@@ -673,17 +674,23 @@ export class StateReconciliationService {
           // the order id as a position id leaves real exposure invisible.
           let providerPositionRef = trade.externalPositionId ?? null;
           // A known distinct native position ID must win over the legacy
-          // order-ID fallback. In DEMO, the filled entry order is already
-          // durable evidence; do not mark a position closed merely because
-          // a native ORDER ID is absent from the provider position list.
-          const storedDemoPositionRef =
+          // order-ID fallback. The FILLED-entry-order position bridge is
+          // durable, exact and account-type-AGNOSTIC evidence — V1
+          // stabilization: LIVE trade rows that carry only their native ENTRY
+          // ORDER id (the historical conflation) previously fell through to
+          // the legacy fallback below, which probed the POSITION endpoint
+          // with an ORDER id — the exact native order-ID vs position-ID
+          // namespace mismatch behind the stale LIVE reconciliation
+          // warnings. RECONCILIATION_PENDING rows get the same bridge so an
+          // async-filled LIVE position is recovered under its true identity.
+          const storedPositionRef =
             !providerPositionRef &&
-            trade.status === TradeStatus.OPEN &&
-            CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId) &&
-            String(connection.accountType).toUpperCase() === 'DEMO'
+            (trade.status === TradeStatus.OPEN ||
+              trade.status === TradeStatus.RECONCILIATION_PENDING) &&
+            CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId)
               ? await this.findVerifiedStoredPositionRef(trade)
               : null;
-          if (storedDemoPositionRef) providerPositionRef = storedDemoPositionRef;
+          if (storedPositionRef) providerPositionRef = storedPositionRef;
           if (
             !providerPositionRef &&
             trade.status === TradeStatus.PENDING &&
@@ -698,6 +705,13 @@ export class StateReconciliationService {
               providerPositionRef = providerOrder.providerPositionId;
             }
           }
+          // LIVE cTrader identity is explicitly position-keyed; never probe
+          // a legacy entry-order id as a position. Missing proof is actionable.
+          const liveCtrader =
+            String(connection.accountType).toUpperCase() === 'LIVE' &&
+            CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId);
+          if (liveCtrader && (!providerPositionRef || !/^[1-9]\d*$/.test(providerPositionRef)))
+            continue;
           // Legacy providers historically stored the provider position id in
           // externalOrderId. Keep that compatibility path for non-async/open
           // rows and for adapters where order and position identifiers match.
@@ -719,11 +733,120 @@ export class StateReconciliationService {
             const match = closedTrades.find(
               (ct) =>
                 ct.externalOrderId === providerPositionRef ||
-                (!storedDemoPositionRef &&
+                (!storedPositionRef &&
                   trade.externalOrderId !== null &&
                   ct.externalOrderId === trade.externalOrderId),
             );
-            const closed = await this.resolution.closeTradeFromProvider(trade, match ?? null);
+            // LIVE requires an authenticated complete native opening and
+            // full closing deal chain. Best-effort history is not authority.
+            let closed: boolean;
+            let verifiedLiveObservedAt: Date | null = null;
+            if (liveCtrader) {
+              if (
+                !adapter.getVerifiedLiveTerminalClose ||
+                !Number.isInteger(connection.credentialGeneration) ||
+                connection.credentialGeneration < 0 ||
+                !connection.accountId ||
+                providerAccount.accountId !== connection.accountId ||
+                !connection.accountCurrency ||
+                providerAccount.currency !== connection.accountCurrency ||
+                trade.accountCurrency !== connection.accountCurrency ||
+                trade.userId !== connection.userId ||
+                trade.brokerConnectionId !== connection.id ||
+                trade.externalPositionId !== providerPositionRef ||
+                !trade.externalOrderId ||
+                !trade.openedAt ||
+                !trade.fillPrice ||
+                internalOrders.some((o) => o.tradeId === trade.id)
+              )
+                continue;
+              // Capture the complete durable entity and its exact MVCC
+              // version in one statement BEFORE the native history read.
+              // Do not round-trip PostgreSQL microseconds through JS Date.
+              const owners = await this.tradeRepo
+                .createQueryBuilder('t')
+                .addSelect('t.xmin::text', 'strict_row_version')
+                .where(
+                  't.broker_connection_id = :connectionId AND t.external_position_id = :positionId',
+                  { connectionId: connection.id, positionId: providerPositionRef },
+                )
+                .take(2)
+                .getRawAndEntities();
+              const currentTrade = owners.entities[0];
+              const version = owners.raw[0]?.strict_row_version;
+              if (
+                owners.entities.length !== 1 ||
+                owners.raw.length !== 1 ||
+                !currentTrade ||
+                currentTrade.id !== trade.id ||
+                currentTrade.userId !== trade.userId ||
+                currentTrade.brokerConnectionId !== connection.id ||
+                currentTrade.tradeIntentId !== trade.tradeIntentId ||
+                currentTrade.externalOrderId !== trade.externalOrderId ||
+                currentTrade.externalPositionId !== providerPositionRef ||
+                currentTrade.accountCurrency !== connection.accountCurrency ||
+                currentTrade.instrument !== trade.instrument ||
+                currentTrade.direction !== trade.direction ||
+                currentTrade.status !== trade.status ||
+                !currentTrade.openedAt ||
+                !currentTrade.fillPrice ||
+                typeof version !== 'string' ||
+                !/^[1-9][0-9]{0,9}$/.test(version)
+              )
+                continue;
+              const proof = await adapter.getVerifiedLiveTerminalClose({
+                accountId: connection.accountId,
+                currency: connection.accountCurrency,
+                positionId: providerPositionRef,
+                openingReference: currentTrade.externalOrderId,
+                instrument: currentTrade.instrument,
+                direction: currentTrade.direction,
+                lotSize: currentTrade.lotSize,
+                fillPrice: currentTrade.fillPrice,
+                openedAt: currentTrade.openedAt,
+              });
+              if (
+                !proof ||
+                proof.nativeProof.accountId !== connection.accountId ||
+                proof.nativeProof.currency !== connection.accountCurrency
+              )
+                continue;
+              const latest = await this.brokerService.findConnectionById(
+                connection.id,
+                connection.userId,
+              );
+              if (
+                latest.id !== connection.id ||
+                latest.userId !== connection.userId ||
+                latest.accountId !== connection.accountId ||
+                latest.accountType !== connection.accountType ||
+                latest.accountCurrency !== connection.accountCurrency ||
+                latest.brokerId !== connection.brokerId ||
+                latest.credentialGeneration !== connection.credentialGeneration ||
+                latest.deletedAt !== null ||
+                latest.status !== 'CONNECTED' ||
+                latest.credentialStatus !== 'VERIFIED'
+              )
+                continue;
+              const outstanding = await this.orderRepo.find({
+                where: {
+                  tradeId: trade.id,
+                  brokerConnectionId: connection.id,
+                  userId: connection.userId,
+                  status: In([...RECONCILABLE_ORDER_STATUSES] as OrderStatus[]),
+                },
+                take: 1,
+              });
+              if (outstanding.length) continue;
+              closed = await this.resolution.closeTradeFromVerifiedLiveProof(
+                currentTrade,
+                proof,
+                version,
+              );
+              verifiedLiveObservedAt = proof.nativeProof.verifiedAt;
+            } else {
+              closed = await this.resolution.closeTradeFromProvider(trade, match ?? null);
+            }
             if (closed) {
               if (trade.tradeIntentId) {
                 await this.allocationService.releaseAllocationForIntent(
@@ -731,12 +854,36 @@ export class StateReconciliationService {
                   'PROVIDER_POSITION_CLOSED',
                 );
               }
-              resolutionRefs.push({
-                type: ReconciliationDiscrepancyType.POSITION_CLOSED_EXTERNALLY,
-                internalRefId: trade.id,
-                providerRef: providerPositionRef,
-                resolution: 'Provider reports the position closed — trade converged to CLOSED',
-              });
+              if (verifiedLiveObservedAt && trade.externalOrderId) {
+                // The comparator historically keys both trade warnings by
+                // the legacy ORDER ref, not the native POSITION ref. Resolve
+                // only this exact terminal trade's warnings, never its orders.
+                for (const ref of new Set([trade.externalOrderId, providerPositionRef])) {
+                  for (const type of [
+                    ReconciliationDiscrepancyType.POSITION_CLOSED_EXTERNALLY,
+                    ReconciliationDiscrepancyType.UNRESOLVED_EXECUTION_RESULT,
+                  ]) {
+                    resolutionRefs.push({
+                      type,
+                      internalRefId: trade.id,
+                      providerRef: ref,
+                      resolution:
+                        'Complete native opening and terminal closing deals verified — trade converged to CLOSED',
+                      terminalTradeWarning: {
+                        userId: trade.userId,
+                        observedBefore: verifiedLiveObservedAt,
+                      },
+                    });
+                  }
+                }
+              } else if (!liveCtrader) {
+                resolutionRefs.push({
+                  type: ReconciliationDiscrepancyType.POSITION_CLOSED_EXTERNALLY,
+                  internalRefId: trade.id,
+                  providerRef: providerPositionRef,
+                  resolution: 'Provider reports the position closed — trade converged to CLOSED',
+                });
+              }
             }
           } else if (
             position !== null &&
@@ -1889,13 +2036,14 @@ export class StateReconciliationService {
       linked.providerOrderId !== trade.externalOrderId ||
       linked.orderKind !== OrderKind.MARKET ||
       linked.status !== OrderStatus.FILLED ||
-      !/^\d+$/.test(linked.providerOrderId ?? '') ||
-      !/^\d+$/.test(linked.providerPositionId ?? '') ||
+      !/^[1-9]\d*$/.test(linked.providerOrderId ?? '') ||
+      !/^[1-9]\d*$/.test(linked.providerPositionId ?? '') ||
       linked.providerPositionId === '0' ||
       linked.instrument !== trade.instrument ||
       linked.direction !== trade.direction ||
       ![linked.filledQuantity, linked.avgFillPrice, trade.lotSize, trade.fillPrice].every(
-        (value) => typeof value === 'string' && decimal.test(value),
+        (value) =>
+          typeof value === 'string' && decimal.test(value) && compareDecimal(value, '0') > 0,
       ) ||
       compareDecimal(linked.filledQuantity, trade.lotSize) !== 0 ||
       compareDecimal(linked.avgFillPrice!, trade.fillPrice!) !== 0
