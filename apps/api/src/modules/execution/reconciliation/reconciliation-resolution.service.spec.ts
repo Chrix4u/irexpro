@@ -9,7 +9,10 @@ import { TradeStateMachine } from '../orders/trade-state-machine';
 import { AuditService } from '../../audit/audit.service';
 import { DomainEventBus } from '../../events/event-bus.service';
 import { DomainEventType } from '../../events/enums/domain-event-type.enum';
-import { BrokerOrderState } from '../../broker/interfaces/broker-adapter.interface';
+import {
+  BrokerOrderState,
+  VerifiedLiveTerminalClose,
+} from '../../broker/interfaces/broker-adapter.interface';
 import {
   ReconciliationResolutionService,
   reconcileDurableProfitPathAtClose,
@@ -191,6 +194,96 @@ describe('ReconciliationResolutionService', () => {
   });
 
   // ─── closeTradeFromProvider ────────────────────────────────────────────────
+
+  describe('closeTradeFromVerifiedLiveProof', () => {
+    const make = () => {
+      const now = Date.now();
+      const trade = baseTrade({
+        externalOrderId: '101',
+        externalPositionId: '77',
+        accountCurrency: 'USD',
+        openedAt: new Date(now - 120_000),
+        updatedAt: new Date(now - 10_000),
+      });
+      const proof: VerifiedLiveTerminalClose = {
+        externalOrderId: '77',
+        providerNativeOrderId: '102',
+        providerDealId: '202',
+        instrument: 'EUR/USD',
+        direction: 'SELL',
+        lotSize: '1',
+        openPrice: '1.1',
+        closePrice: '1.12',
+        stopLoss: '0',
+        takeProfit: '0',
+        realisedPnl: '20.00',
+        commission: '-1.00',
+        swap: '0.00',
+        closeReason: 'UNKNOWN',
+        openedAt: trade.openedAt!,
+        closedAt: new Date(now - 30_000),
+        nativeProof: {
+          accountId: '1234',
+          currency: 'USD',
+          openingOrderId: '101',
+          openingDealId: '201',
+          verifiedAt: new Date(now),
+        },
+      };
+      return { trade, proof };
+    };
+    it('records native terminal economics only under exact ownership and trade-version CAS', async () => {
+      const { trade, proof } = make();
+      expect(await service.closeTradeFromVerifiedLiveProof(trade, proof)).toBe(true);
+      expect(tradeRepo.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: trade.id,
+          userId: trade.userId,
+          brokerConnectionId: trade.brokerConnectionId,
+          externalPositionId: '77',
+          updatedAt: trade.updatedAt,
+          status: TradeStatus.OPEN,
+        }),
+        expect.objectContaining({
+          status: TradeStatus.CLOSED,
+          realisedPnl: '20.00',
+          commission: '-1.00',
+          swap: '0.00',
+          closedAt: proof.closedAt,
+        }),
+      );
+    });
+    it.each([
+      'expired',
+      'currency',
+      'position',
+      'side',
+      'zero-volume',
+      'wrong-price',
+      'duplicate-deal',
+      'partial-volume',
+      'already-settled',
+    ] as const)(
+      'rejects mismatched proof without changing financial state (%s)',
+      async (scenario) => {
+        const { trade, proof } = make();
+        if (scenario === 'expired') proof.nativeProof.verifiedAt = new Date(Date.now() - 10_001);
+        if (scenario === 'currency') proof.nativeProof.currency = 'EUR';
+        if (scenario === 'position') proof.externalOrderId = '78';
+        if (scenario === 'side') proof.direction = 'BUY';
+        if (scenario === 'zero-volume') {
+          trade.lotSize = '0';
+          proof.lotSize = '0';
+        }
+        if (scenario === 'wrong-price') proof.openPrice = '1.2';
+        if (scenario === 'duplicate-deal') proof.providerDealId = '201';
+        if (scenario === 'partial-volume') proof.lotSize = '0.5';
+        if (scenario === 'already-settled') trade.realisedPnl = '20';
+        expect(await service.closeTradeFromVerifiedLiveProof(trade, proof)).toBe(false);
+        expect(tradeRepo.update).not.toHaveBeenCalled();
+      },
+    );
+  });
 
   describe('closeTradeFromProvider', () => {
     it('closes an OPEN trade with provider exit economics (guarded update)', async () => {

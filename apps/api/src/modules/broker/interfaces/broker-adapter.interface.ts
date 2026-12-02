@@ -119,6 +119,12 @@ export interface IBrokerAdapter {
    */
   getCompleteClosedTrades?(from: Date, to: Date): Promise<BrokerClosedTrade[]>;
 
+  /** Read-only exact native opening + full terminal closing deal proof.
+   * Missing or incomplete evidence is never a reason to book a close. */
+  getVerifiedLiveTerminalClose?(
+    input: LiveTerminalCloseFingerprint,
+  ): Promise<VerifiedLiveTerminalClose | null>;
+
   /**
    * DEMO-only native opening-deal proof for a legacy reference that may be
    * either an order ID or a position ID. Never infer the position solely
@@ -452,6 +458,18 @@ export type BrokerPositionDisplay = Pick<
   unrealisedPnl: string | null;
 };
 
+export interface LiveTerminalCloseFingerprint {
+  accountId: string;
+  currency: string;
+  positionId: string;
+  openingReference: string;
+  instrument: string;
+  direction: 'BUY' | 'SELL';
+  lotSize: string;
+  fillPrice: string;
+  openedAt: Date;
+}
+
 export interface BrokerClosedTrade {
   externalOrderId: string;
   instrument: string;
@@ -480,6 +498,18 @@ export interface BrokerClosedTrade {
    * (the POSITION id) — never substitute either for the other.
    */
   providerNativeOrderId?: string;
+}
+
+/** Ephemeral proof from fresh complete native history and raw reconciliation.
+ * Do not synthesize from normalized best-effort history. */
+export interface VerifiedLiveTerminalClose extends BrokerClosedTrade {
+  nativeProof: {
+    accountId: string;
+    currency: string;
+    openingOrderId: string;
+    openingDealId: string;
+    verifiedAt: Date;
+  };
 }
 
 // ─── Market data types ────────────────────────────────────────────────────────

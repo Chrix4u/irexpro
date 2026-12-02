@@ -205,6 +205,7 @@ describe('StateReconciliationService', () => {
   let brokerService: {
     applyProviderAccountSnapshot: jest.Mock;
     findConnectionsByIds: jest.Mock;
+    findConnectionById: jest.Mock;
     assertConnectionEnvironment: jest.Mock;
   };
   let adapterRegistry: { getAdapterForConnection: jest.Mock };
@@ -220,6 +221,7 @@ describe('StateReconciliationService', () => {
   };
   let resolution: {
     closeTradeFromProvider: jest.Mock;
+    closeTradeFromVerifiedLiveProof: jest.Mock;
     recoverTradeToOpen: jest.Mock;
     resolveOrderFromProviderState: jest.Mock;
     backfillClosedDemoSettlement: jest.Mock;
@@ -238,6 +240,7 @@ describe('StateReconciliationService', () => {
     getPositionById: jest.Mock;
     getClosedTrades: jest.Mock;
     getCompleteClosedTrades: jest.Mock;
+    getVerifiedLiveTerminalClose: jest.Mock;
     getDemoOpeningPositionRef: jest.Mock;
     getOrderById: jest.Mock;
     modifyOrder: jest.Mock;
@@ -262,6 +265,7 @@ describe('StateReconciliationService', () => {
       getPositionById: jest.fn().mockResolvedValue(null),
       getClosedTrades: jest.fn().mockResolvedValue([]),
       getCompleteClosedTrades: jest.fn().mockResolvedValue([]),
+      getVerifiedLiveTerminalClose: jest.fn().mockResolvedValue(null),
       getDemoOpeningPositionRef: jest.fn().mockResolvedValue(null),
       getOrderById: jest.fn().mockResolvedValue(null),
       modifyOrder: jest.fn().mockResolvedValue({ success: true, status: 'FILLED' }),
@@ -298,6 +302,7 @@ describe('StateReconciliationService', () => {
       applyProviderAccountSnapshot: jest.fn().mockResolvedValue(undefined),
       assertConnectionEnvironment: jest.fn().mockResolvedValue(undefined),
       findConnectionsByIds: jest.fn().mockResolvedValue([]),
+      findConnectionById: jest.fn(),
     };
     adapterRegistry = { getAdapterForConnection: jest.fn().mockReturnValue(adapter) };
     encryptionService = { decrypt: jest.fn() };
@@ -314,6 +319,7 @@ describe('StateReconciliationService', () => {
     };
     resolution = {
       closeTradeFromProvider: jest.fn().mockResolvedValue(true),
+      closeTradeFromVerifiedLiveProof: jest.fn().mockResolvedValue(false),
       recoverTradeToOpen: jest.fn().mockResolvedValue(true),
       resolveOrderFromProviderState: jest.fn().mockResolvedValue(false),
       backfillClosedDemoSettlement: jest.fn().mockResolvedValue(true),
@@ -1464,6 +1470,73 @@ describe('StateReconciliationService', () => {
         expect.objectContaining({ externalOrderId: '654321' }),
       );
     });
+
+    it.each(['verified', 'missing', 'rotated', 'outstanding', 'duplicate'] as const)(
+      'requires exact LIVE terminal proof and scope before releasing allocation (%s)',
+      async (scenario) => {
+        const conn = {
+          ...liveConn(),
+          accountId: '1234',
+          accountCurrency: 'USD',
+          credentialGeneration: 3,
+          deletedAt: null,
+        };
+        const trade = livePendingTrade({ accountCurrency: 'USD' });
+        tradeRepo.find.mockResolvedValue([trade]);
+        if (scenario === 'duplicate')
+          tradeRepo.find
+            .mockResolvedValueOnce([trade])
+            .mockResolvedValueOnce([trade, { ...trade, id: 'other' }]);
+        orderRepo.find.mockResolvedValue([]);
+        if (scenario === 'outstanding')
+          orderRepo.find.mockResolvedValueOnce([]).mockResolvedValueOnce([pendingOrder()]);
+        adapter.getAccountInfo.mockResolvedValue({
+          ...(await adapter.getAccountInfo()),
+          accountId: '1234',
+          currency: 'USD',
+        });
+        brokerService.findConnectionById.mockResolvedValue(
+          scenario === 'rotated' ? { ...conn, credentialGeneration: 4 } : conn,
+        );
+        const proof = {
+          nativeProof: { accountId: '1234', currency: 'USD', verifiedAt: new Date() },
+        };
+        adapter.getVerifiedLiveTerminalClose.mockResolvedValue(
+          scenario === 'missing' ? null : proof,
+        );
+        resolution.closeTradeFromVerifiedLiveProof.mockResolvedValue(true);
+        await service.runForConnection(conn);
+        expect(resolution.closeTradeFromProvider).not.toHaveBeenCalled();
+        if (scenario === 'verified') {
+          expect(resolution.closeTradeFromVerifiedLiveProof).toHaveBeenCalledWith(trade, proof);
+          expect(allocationService.releaseAllocationForIntent).toHaveBeenCalledWith(
+            trade.tradeIntentId,
+            'PROVIDER_POSITION_CLOSED',
+          );
+          expect(persistence.resolveDiscrepanciesByRef.mock.calls[0][1]).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                type: ReconciliationDiscrepancyType.POSITION_CLOSED_EXTERNALLY,
+                internalRefId: trade.id,
+                providerRef: '123456',
+                terminalTradeWarning: {
+                  userId: trade.userId,
+                  observedBefore: proof.nativeProof.verifiedAt,
+                },
+              }),
+              expect.objectContaining({
+                type: ReconciliationDiscrepancyType.UNRESOLVED_EXECUTION_RESULT,
+                internalRefId: trade.id,
+                providerRef: '123456',
+              }),
+            ]),
+          );
+        } else {
+          expect(resolution.closeTradeFromVerifiedLiveProof).not.toHaveBeenCalled();
+          expect(allocationService.releaseAllocationForIntent).not.toHaveBeenCalled();
+        }
+      },
+    );
 
     it('never hides a pending LIVE warning using an unrelated settlement ledger row', async () => {
       const trade = livePendingTrade();

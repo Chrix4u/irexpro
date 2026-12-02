@@ -624,6 +624,7 @@ export class StateReconciliationService {
         internalRefId: string | null;
         providerRef: string | null;
         resolution: string;
+        terminalTradeWarning?: { userId: string; observedBefore: Date };
       }> = [...preDiffResolutionRefs];
       let errors = 0;
       let autoResolvedCount = 0;
@@ -736,11 +737,86 @@ export class StateReconciliationService {
                   trade.externalOrderId !== null &&
                   ct.externalOrderId === trade.externalOrderId),
             );
-            // A best-effort history miss/ambiguous legacy id cannot prove a
-            // LIVE close. Require independently reviewed native terminal proof
-            // before changing exposure or releasing its allocation.
-            if (liveCtrader) continue;
-            const closed = await this.resolution.closeTradeFromProvider(trade, match ?? null);
+            // LIVE requires an authenticated complete native opening and
+            // full closing deal chain. Best-effort history is not authority.
+            let closed: boolean;
+            let verifiedLiveObservedAt: Date | null = null;
+            if (liveCtrader) {
+              if (
+                !adapter.getVerifiedLiveTerminalClose ||
+                !Number.isInteger(connection.credentialGeneration) ||
+                connection.credentialGeneration < 0 ||
+                !connection.accountId ||
+                providerAccount.accountId !== connection.accountId ||
+                !connection.accountCurrency ||
+                providerAccount.currency !== connection.accountCurrency ||
+                trade.accountCurrency !== connection.accountCurrency ||
+                trade.userId !== connection.userId ||
+                trade.brokerConnectionId !== connection.id ||
+                trade.externalPositionId !== providerPositionRef ||
+                !trade.externalOrderId ||
+                !trade.openedAt ||
+                !trade.fillPrice ||
+                internalOrders.some((o) => o.tradeId === trade.id)
+              )
+                continue;
+              const owners = await this.tradeRepo.find({
+                where: {
+                  brokerConnectionId: connection.id,
+                  externalPositionId: providerPositionRef,
+                },
+                take: 2,
+              });
+              if (owners.length !== 1 || owners[0].id !== trade.id) continue;
+              const proof = await adapter.getVerifiedLiveTerminalClose({
+                accountId: connection.accountId,
+                currency: connection.accountCurrency,
+                positionId: providerPositionRef,
+                openingReference: trade.externalOrderId,
+                instrument: trade.instrument,
+                direction: trade.direction,
+                lotSize: trade.lotSize,
+                fillPrice: trade.fillPrice,
+                openedAt: trade.openedAt,
+              });
+              if (
+                !proof ||
+                proof.nativeProof.accountId !== connection.accountId ||
+                proof.nativeProof.currency !== connection.accountCurrency
+              )
+                continue;
+              const latest = await this.brokerService.findConnectionById(
+                connection.id,
+                connection.userId,
+              );
+              if (
+                latest.id !== connection.id ||
+                latest.userId !== connection.userId ||
+                latest.accountId !== connection.accountId ||
+                latest.accountType !== connection.accountType ||
+                latest.accountCurrency !== connection.accountCurrency ||
+                latest.brokerId !== connection.brokerId ||
+                latest.credentialGeneration !== connection.credentialGeneration ||
+                latest.deletedAt !== null ||
+                latest.status !== 'CONNECTED' ||
+                latest.credentialStatus !== 'VERIFIED'
+              )
+                continue;
+              const outstanding = await this.orderRepo.find({
+                where: {
+                  tradeId: trade.id,
+                  brokerConnectionId: connection.id,
+                  userId: connection.userId,
+                  status: In([...RECONCILABLE_ORDER_STATUSES] as OrderStatus[]),
+                },
+                take: 1,
+              });
+              if (outstanding.length) continue;
+              closed = await this.resolution.closeTradeFromVerifiedLiveProof(trade, proof);
+              verifiedLiveObservedAt = proof.nativeProof.verifiedAt;
+            } else {
+              closed = await this.resolution.closeTradeFromProvider(trade, match ?? null);
+            }
             if (closed) {
               if (trade.tradeIntentId) {
                 await this.allocationService.releaseAllocationForIntent(
@@ -748,12 +824,36 @@ export class StateReconciliationService {
                   'PROVIDER_POSITION_CLOSED',
                 );
               }
-              resolutionRefs.push({
-                type: ReconciliationDiscrepancyType.POSITION_CLOSED_EXTERNALLY,
-                internalRefId: trade.id,
-                providerRef: providerPositionRef,
-                resolution: 'Provider reports the position closed — trade converged to CLOSED',
-              });
+              if (verifiedLiveObservedAt && trade.externalOrderId) {
+                // The comparator historically keys both trade warnings by
+                // the legacy ORDER ref, not the native POSITION ref. Resolve
+                // only this exact terminal trade's warnings, never its orders.
+                for (const ref of new Set([trade.externalOrderId, providerPositionRef])) {
+                  for (const type of [
+                    ReconciliationDiscrepancyType.POSITION_CLOSED_EXTERNALLY,
+                    ReconciliationDiscrepancyType.UNRESOLVED_EXECUTION_RESULT,
+                  ]) {
+                    resolutionRefs.push({
+                      type,
+                      internalRefId: trade.id,
+                      providerRef: ref,
+                      resolution:
+                        'Complete native opening and terminal closing deals verified — trade converged to CLOSED',
+                      terminalTradeWarning: {
+                        userId: trade.userId,
+                        observedBefore: verifiedLiveObservedAt,
+                      },
+                    });
+                  }
+                }
+              } else if (!liveCtrader) {
+                resolutionRefs.push({
+                  type: ReconciliationDiscrepancyType.POSITION_CLOSED_EXTERNALLY,
+                  internalRefId: trade.id,
+                  providerRef: providerPositionRef,
+                  resolution: 'Provider reports the position closed — trade converged to CLOSED',
+                });
+              }
             }
           } else if (
             position !== null &&
