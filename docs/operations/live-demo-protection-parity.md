@@ -50,3 +50,33 @@ retain the existing reconciliation fallback. The consumed intent and grant
 are not revived. Synthetic tests cover positive, contradictory and fallback
 cases. Exact-head CI and independent concurrency/restart qualification are
 still required.
+
+## Phase-one maintenance admission fence (issue #918)
+
+The additive database migration is a first, separately reviewable admission
+barrier. PostgreSQL BEFORE triggers on session activation and the existing
+new-exposure DISPATCH_COMMITTED transition take a shared row lock on one
+durable singleton. An explicit revision-bound operator acquisition takes an
+exclusive update lock; no competing admission can pass a committed fence.
+Grant consumption is rolled back with a denied order commitment. Existing
+close, fill, reconciliation and session-ending transitions remain allowed.
+A prior compatible runtime retains the database triggers on rollback.
+
+Acquisition and release are privileged database operations, not public API
+endpoints. Use a securely generated UUID token and exact expected revision;
+never log the token. A crash does not expire the lock. The operator must
+independently verify all ingress, worker paths, actual broker open positions
+and pending orders, outstanding orders of any age, and supervisor/process
+quiescence before declaring drain. A DB fence is not proof that pre-commit
+or already-committed provider work has finished. Do not remove this migration
+to roll back application code, and never release it simply because a health
+check passes. The migration starts open for backward compatibility; bootstrap
+requires the separately verified external maintenance procedure first.
+
+The real-PostgreSQL suite exercises both lock orderings, denial rollback,
+operator identity, persistence, missing-state fail-closed behavior and
+non-admission transitions. It is a synthetic fixture, not actual broker
+qualification or an authorized host cutover. Direct privileged DB mutations,
+an external provider writer outside the commitment path, or an unreviewed
+legacy worker are outside this trigger's proof; inventory and fence them
+before any cutover.

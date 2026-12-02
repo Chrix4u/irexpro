@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, DataSource, QueryDeepPartialEntity, Repository } from 'typeorm';
@@ -1741,6 +1742,9 @@ export class ExecutionService {
       }
       return created;
     } catch (err) {
+      if ((err as { code?: string } | null)?.code === 'PMA01') {
+        throw new ServiceUnavailableException('Trading is temporarily closed for maintenance.');
+      }
       if (this.isUniqueConstraintViolation(err)) {
         // A concurrent start won the partial-unique race — re-read the winner
         // (bounded retry: the winner's commit can trail the violation by a
