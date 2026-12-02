@@ -382,8 +382,8 @@ export class ExecutionOrchestrator {
     // Without scheduler identity there is no durable strategy linkage a
     // contract could bind (manual orders) — the verifier itself derives
     // applicability from durable state for every identity-carrying intent.
-    if (!intent.signalId && !intent.tradeIntentId) return null;
     const claimHint = !!intent.strategyExecutionContractClaim;
+    if (!intent.signalId && !intent.tradeIntentId && !claimHint) return null;
     let verification: StrategyExecutionContractVerification;
     if (!this.strategyExecutionContractService) {
       if (!claimHint) {
@@ -415,6 +415,16 @@ export class ExecutionOrchestrator {
         grantId,
         claimHint,
       });
+    }
+    // Defense in depth: a claiming caller is never proven legacy by a
+    // missing verifier result, even if a future verifier implementation drifts.
+    if (claimHint && !verification.applies) {
+      verification = {
+        applies: true,
+        ok: false,
+        reason: 'CLAIM_HINT_UNPROVEN_BY_DURABLE_INTENT',
+        detail: 'A claimed cross-strategy authority cannot fall back to legacy execution.',
+      };
     }
     if (verification.applies && !verification.ok) {
       const reason = `STRATEGY_EXECUTION_CONTRACT_${verification.reason}: ${verification.detail}`;
@@ -1096,7 +1106,37 @@ export class ExecutionOrchestrator {
       );
     }
 
+    const contractFence = execution?.contract ?? null;
+    if (
+      contractFence &&
+      (!connectResult.success ||
+        connectResult.accountType !== BrokerMode.DEMO ||
+        !contractFence.nativeAccountId ||
+        connectResult.accountId !== contractFence.nativeAccountId ||
+        connectionReference !== contractFence.nativeAccountId)
+    ) {
+      throw new BrokerAdapterError(
+        BrokerErrorCode.ENVIRONMENT_MISMATCH,
+        'Authenticated native account does not match the approved strategy contract.',
+        undefined,
+        false,
+        ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+      );
+    }
+
     const execute = async (): Promise<BrokerOrderResult> => {
+      // connect() above is awaited I/O. Fence the actual FIRST provider
+      // call as well as every retry, not only the preceding commitment.
+      const freshness = this.checkContractFreshness(contractFence);
+      if (!freshness.ok) {
+        throw new BrokerAdapterError(
+          BrokerErrorCode.INVALID_REQUEST,
+          'STRATEGY_EXECUTION_CONTRACT_' + freshness.reason + ': ' + freshness.detail,
+          undefined,
+          false,
+          ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+        );
+      }
       if (intent.providerAction === 'CLOSE_POSITION') {
         if (!intent.providerReferenceId) {
           throw new Error('CLOSE_POSITION intent requires providerReferenceId');
@@ -1141,7 +1181,6 @@ export class ExecutionOrchestrator {
     // THIRD REVIEW FINDING 3 — every provider retry is fenced on the
     // verified strategy execution contract's one-slot freshness: no
     // provider call is ever made past expiry.
-    const contractFence = execution?.contract ?? null;
     return this.withRetry(
       execute,
       contractFence ? () => this.checkContractFreshness(contractFence) : undefined,

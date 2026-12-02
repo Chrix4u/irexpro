@@ -127,8 +127,14 @@ export class StrategyExecutionContractService {
   }): Promise<StrategyExecutionContractVerification> {
     const now = input.now ?? new Date();
     if (!input.signalId && !input.tradeIntentId) {
-      // No scheduler identity at all (manual orders): nothing durable to
-      // derive applicability from — legacy behavior.
+      if (input.claimHint) {
+        return {
+          applies: true,
+          ok: false,
+          reason: 'INTENT_IDENTITY_UNRESOLVED',
+          detail: 'A claimed strategy authority must carry its durable intent and signal identity.',
+        };
+      }
       return { applies: false, ok: true };
     }
 
@@ -278,6 +284,15 @@ export class StrategyExecutionContractService {
         ok: false,
         reason: 'CLAIM_MALFORMED',
         detail: `the durable contract claim is malformed — field "${malformedClaimField}" is absent or of the wrong type`,
+      };
+    }
+
+    if (!input.signalId || !input.tradeIntentId) {
+      return {
+        applies: true,
+        ok: false,
+        reason: 'INTENT_IDENTITY_UNRESOLVED',
+        detail: 'The cross-strategy authority requires BOTH exact intent and signal identifiers.',
       };
     }
 
@@ -513,12 +528,16 @@ export class StrategyExecutionContractService {
     // ── 13. Freshness against the REAL clock (restart/retry/queued safe). ─
     const decisionMs = decision!.evaluatedAt.getTime();
     const ageMs = now.getTime() - decisionMs;
-    if (ageMs < 0 || ageMs > MAX_CROSS_STRATEGY_AUTHORIZATION_AGE_MS) {
+    if (
+      !Number.isFinite(decisionMs) ||
+      ageMs < 0 ||
+      ageMs > MAX_CROSS_STRATEGY_AUTHORIZATION_AGE_MS
+    ) {
       return {
         applies: true,
         ok: false,
         reason: 'AUTHORIZATION_EXPIRED',
-        detail: `the cross-strategy authorization is ${Math.round(ageMs / 1000)}s old (decision ${decision!.evaluatedAt.toISOString()}) — beyond the ${MAX_CROSS_STRATEGY_AUTHORIZATION_AGE_MS / 1000}s one-slot freshness; a queued, retried or restarted intent never dispatches under the new authority`,
+        detail: `the cross-strategy authorization is ${Math.round(ageMs / 1000)}s old (decision ${Number.isFinite(decisionMs) ? decision!.evaluatedAt.toISOString() : 'INVALID'}) — beyond the ${MAX_CROSS_STRATEGY_AUTHORIZATION_AGE_MS / 1000}s one-slot freshness; a queued, retried or restarted intent never dispatches under the new authority`,
       };
     }
 

@@ -324,8 +324,23 @@ describe('StrategyExecutionContractService.verifyAtFinalDispatch', () => {
       ...baseInput,
       signalId: null,
       tradeIntentId: null,
+      claimHint: false,
     });
     expect(result).toEqual({ applies: false, ok: true });
+  });
+
+  it('rejects a claiming dispatch with both scheduler identifiers stripped', async () => {
+    const service = makeService({});
+    const result = await service.verifyAtFinalDispatch({
+      ...baseInput,
+      signalId: null,
+      tradeIntentId: null,
+    });
+    expect(result).toMatchObject({
+      applies: true,
+      ok: false,
+      reason: 'INTENT_IDENTITY_UNRESOLVED',
+    });
   });
 
   // ── THIRD REVIEW FINDING 1: applicability from durable state. ───────────

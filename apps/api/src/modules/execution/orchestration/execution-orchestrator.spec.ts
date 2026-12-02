@@ -170,7 +170,9 @@ describe('ExecutionOrchestrator', () => {
       }),
       connect: jest
         .fn()
-        .mockImplementation(() => Promise.resolve({ success: true, accountType: adapterMode })),
+        .mockImplementation(() =>
+          Promise.resolve({ success: true, accountType: adapterMode, accountId: 'acc-1' }),
+        ),
       placeOrder: jest.fn().mockResolvedValue({
         success: true,
         externalOrderId: 'pos-1',
@@ -662,10 +664,13 @@ describe('ExecutionOrchestrator', () => {
         applies: false,
         ok: true,
       });
-      await orchestrator.dispatchOrder(claimingIntent, connection, {
-        grantId: 'grant-1',
-        origin: 'PIPELINE',
-      });
+      await expect(
+        orchestrator.dispatchOrder(claimingIntent, connection, {
+          grantId: 'grant-1',
+          origin: 'PIPELINE',
+        }),
+      ).rejects.toMatchObject({ code: 'STRATEGY_EXECUTION_CONTRACT_INVALID' });
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
       expect(contractMock.verifyAtFinalDispatch).toHaveBeenCalledWith(
         expect.objectContaining({
           userId,
@@ -685,6 +690,7 @@ describe('ExecutionOrchestrator', () => {
         ok: true,
         contract: {
           decisionId: 'csa-1',
+          nativeAccountId: 'acc-1',
           decisionTime: new Date().toISOString(),
           authorityPath: 'CROSS_STRATEGY_ARBITRATION',
         },
@@ -696,6 +702,60 @@ describe('ExecutionOrchestrator', () => {
       // market-safety and commitment operations (third review finding 3).
       expect(contractMock.assertFinalFreshness).toHaveBeenCalled();
     });
+
+    it('blocks a verified authorization that expires during broker connection', async () => {
+      contractMock.verifyAtFinalDispatch.mockResolvedValue({
+        applies: true,
+        ok: true,
+        contract: {
+          decisionId: 'csa-1',
+          nativeAccountId: 'acc-1',
+          decisionTime: new Date().toISOString(),
+          authorityPath: 'CROSS_STRATEGY_ARBITRATION',
+        },
+      });
+      adapter.connect.mockImplementationOnce(async () => {
+        contractMock.assertFinalFreshness.mockReturnValue({
+          ok: false,
+          reason: 'AUTHORIZATION_EXPIRED',
+          detail: 'expired during connect',
+        });
+        return { success: true, accountType: BrokerMode.DEMO, accountId: 'acc-1' };
+      });
+      const result = await orchestrator.dispatchOrder(claimingIntent, connection);
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        outcome: 'UNKNOWN',
+        certainty: ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+      });
+    });
+
+    it.each([false, true])(
+      'refuses unverified or foreign native account after connect (%s)',
+      async (success) => {
+        contractMock.verifyAtFinalDispatch.mockResolvedValue({
+          applies: true,
+          ok: true,
+          contract: {
+            decisionId: 'csa-1',
+            nativeAccountId: 'acc-1',
+            decisionTime: new Date().toISOString(),
+            authorityPath: 'CROSS_STRATEGY_ARBITRATION',
+          },
+        });
+        adapter.connect.mockResolvedValueOnce({
+          success,
+          accountType: BrokerMode.DEMO,
+          accountId: 'foreign',
+        });
+        const result = await orchestrator.dispatchOrder(claimingIntent, connection);
+        expect(adapter.placeOrder).not.toHaveBeenCalled();
+        expect(result).toMatchObject({
+          outcome: 'UNKNOWN',
+          certainty: ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+        });
+      },
+    );
 
     it('a FORGED / EXPIRED / REVOKED / MISMATCHED claim: terminal REJECT, ZERO provider calls, typed FinalDispatchBlockedException', async () => {
       contractMock.verifyAtFinalDispatch.mockResolvedValue({
@@ -738,6 +798,7 @@ describe('ExecutionOrchestrator', () => {
         ok: true,
         contract: {
           decisionId: 'csa-1',
+          nativeAccountId: 'acc-1',
           decisionTime: new Date().toISOString(),
           authorityPath: 'CROSS_STRATEGY_ARBITRATION',
         },
@@ -808,6 +869,7 @@ describe('ExecutionOrchestrator', () => {
         ok: true,
         contract: {
           decisionId: 'csa-1',
+          nativeAccountId: 'acc-1',
           // The authorization is already at the edge of the one-slot window
           // when verified; the 1s retry delay pushes it past expiry.
           decisionTime: new Date(Date.now() - 89_500).toISOString(),
@@ -820,7 +882,7 @@ describe('ExecutionOrchestrator', () => {
       let fenceCalls = 0;
       contractMock.assertFinalFreshness.mockImplementation(() => {
         fenceCalls += 1;
-        return fenceCalls <= 2
+        return fenceCalls <= 3
           ? { ok: true }
           : {
               ok: false,

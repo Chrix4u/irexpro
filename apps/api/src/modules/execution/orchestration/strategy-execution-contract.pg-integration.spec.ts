@@ -683,7 +683,11 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
         marketSlTpAttachedAtPlacement: true,
       }),
       setMode: jest.fn(),
-      connect: jest.fn().mockResolvedValue({ success: true, accountType: BrokerMode.DEMO }),
+      connect: jest.fn().mockResolvedValue({
+        success: true,
+        accountType: BrokerMode.DEMO,
+        accountId: nativeAccountId,
+      }),
       disconnect: jest.fn(),
       testConnection: jest.fn(),
       isConnected: jest.fn().mockReturnValue(true),
@@ -729,7 +733,9 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
       getAdapterForConnection: jest.fn().mockReturnValue(adapter),
     } as unknown as BrokerAdapterRegistry;
     const encryptionService = {
-      decrypt: jest.fn().mockReturnValue({ apiKey: 'k', apiSecret: 's', accountId: 'a' }),
+      decrypt: jest
+        .fn()
+        .mockReturnValue({ apiKey: 'k', apiSecret: 's', accountId: nativeAccountId }),
     } as unknown as CredentialEncryptionService;
     const executionControlService = {
       checkExecutionPermission: jest.fn().mockResolvedValue({ allowed: true, blockedBy: null }),
