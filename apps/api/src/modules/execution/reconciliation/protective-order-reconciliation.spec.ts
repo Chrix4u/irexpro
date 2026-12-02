@@ -164,6 +164,45 @@ describe('ProtectiveOrderReconciliationService — the §8 protective-order loop
     });
   });
 
+  it.each(['BUY', 'SELL'])(
+    'never relaxes a stronger Pepperstone LIVE %s broker stop',
+    async (direction) => {
+      const buy = direction === 'BUY';
+      const trade = openTrade('live', {
+        direction: direction as Trade['direction'],
+        accountCurrency: 'USD',
+        lotSize: '0.10',
+        externalPositionId: 'position-live',
+        stopLoss: buy ? '1.07500' : '1.09500',
+        takeProfit: buy ? '1.09500' : '1.07500',
+      });
+      tradeRepo.rows = [trade];
+      const p = position('position-live', {
+        direction: direction as BrokerPosition['direction'],
+        stopLoss: buy ? '1.08600' : '1.08400',
+        takeProfit: trade.takeProfit!,
+      });
+      const live = connection({
+        brokerId: 'pepperstone-ctrader',
+        accountType: 'LIVE' as BrokerConnection['accountType'],
+        providerBrokerIdentity: 'pepperstone',
+        accountCurrency: 'USD',
+      });
+      adapter.getOpenPositions.mockResolvedValue([p]);
+      expect(await service.reconcileProtectiveOrders(live)).toMatchObject({
+        preservedTighterProfitStopCount: 1,
+        repairedCount: 0,
+      });
+      expect(adapter.modifyOrder).not.toHaveBeenCalled();
+      adapter.getOpenPositions.mockResolvedValue([{ ...p, takeProfit: '0' }]);
+      expect(await service.reconcileProtectiveOrders(live)).toMatchObject({
+        status: 'FAILED',
+        repairFailedCount: 1,
+      });
+      expect(adapter.modifyOrder).not.toHaveBeenCalled();
+    },
+  );
+
   it('does not loosen an independently observed stronger owner DEMO BUY profit stop', async () => {
     const beforeFlag = process.env.IREXPRO_PEPPERSTONE_DEMO_PRESERVE_TIGHTER_BROKER_STOP;
     const beforeOwner = process.env.VPS_FOREX_SCANNER_USER_ID;

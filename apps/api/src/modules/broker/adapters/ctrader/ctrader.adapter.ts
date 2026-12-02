@@ -2159,19 +2159,27 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
 
   private async fetchUnrealizedPnl(
     session: AdapterSession,
-  ): Promise<{ entries: CtraderPositionUnrealizedPnl[]; moneyDigits: number }> {
+  ): Promise<{
+    entries: CtraderPositionUnrealizedPnl[];
+    moneyDigits: number;
+    accountEvidenceVerified: boolean;
+  }> {
     const response = await this.client.request(
       session.env,
       CTRADER_PAYLOAD_TYPE.GET_POSITION_UNREALIZED_PNL_REQ,
       { ctidTraderAccountId: parseCtraderId(session.accountId, 'ctidTraderAccountId') },
     );
     const payload = expectCtraderPayload<{
+      ctidTraderAccountId?: number;
       positionUnrealizedPnL?: CtraderPositionUnrealizedPnl[];
       moneyDigits?: number;
     }>(response, CTRADER_PAYLOAD_TYPE.GET_POSITION_UNREALIZED_PNL_RES);
     return {
       entries: Array.isArray(payload.positionUnrealizedPnL) ? payload.positionUnrealizedPnL : [],
       moneyDigits: payload.moneyDigits ?? 2,
+      accountEvidenceVerified:
+        payload.ctidTraderAccountId === parseCtraderId(session.accountId, 'ctidTraderAccountId') &&
+        Number.isInteger(payload.moneyDigits),
     };
   }
 
@@ -2471,8 +2479,19 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     // positions never fall back to bare symbolId strings.
     await this.fetchSymbolsList(session);
     const pnls = await this.fetchUnrealizedPnl(session);
+    const pnlReceivedAt = Date.now();
     const pnlByPosition = new Map<number, number>();
+    const duplicatePnl = new Set<number>();
+    const validDigits =
+      Number.isInteger(pnls.moneyDigits) && pnls.moneyDigits >= 0 && pnls.moneyDigits <= 8;
     for (const entry of pnls.entries) {
+      if (
+        !Number.isSafeInteger(entry.positionId) ||
+        !Number.isSafeInteger(entry.netUnrealizedPnL)
+      ) {
+        continue;
+      }
+      if (pnlByPosition.has(entry.positionId)) duplicatePnl.add(entry.positionId);
       pnlByPosition.set(entry.positionId, entry.netUnrealizedPnL);
     }
     // One batched SymbolById for every distinct symbol, one spot quote each.
@@ -2480,18 +2499,35 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     const symbols = await this.fetchSymbolDetails(session, symbolIds);
     const symbolById = new Map(symbols.map((symbol) => [symbol.symbolId, symbol]));
     const quoteBySymbol = new Map<number, string>();
+    const quoteTimestampBySymbol = new Map<number, number>();
     for (const symbolId of symbolIds) {
       const spot = await this.fetchSpotQuote(session, symbolId);
       quoteBySymbol.set(symbolId, spotMidPrice(spot.bid ?? 0, spot.ask ?? 0));
+      quoteTimestampBySymbol.set(symbolId, Number(spot.timestamp));
     }
-    return positions.map((position) => {
+    return positions.map<BrokerPosition>((position) => {
       const symbol = symbolById.get(position.tradeData.symbolId);
       const lotSizeCents = symbol?.lotSize;
       const lotSize =
         lotSizeCents !== undefined
           ? volumeCentsToLotString(position.tradeData.volume, lotSizeCents)
           : String(position.tradeData.volume);
-      const netPnl = pnlByPosition.get(position.positionId) ?? 0;
+      const netPnl = pnlByPosition.get(position.positionId);
+      const quoteTimestamp = quoteTimestampBySymbol.get(position.tradeData.symbolId);
+      const validMark =
+        pnls.accountEvidenceVerified &&
+        validDigits &&
+        netPnl !== undefined &&
+        !duplicatePnl.has(position.positionId) &&
+        lotSizeCents !== undefined &&
+        quoteTimestamp !== undefined &&
+        Number.isFinite(quoteTimestamp) &&
+        quoteTimestamp > 0 &&
+        quoteTimestamp <= Date.now() &&
+        Number(quoteBySymbol.get(position.tradeData.symbolId)) > 0;
+      // Keep the legacy string-valued position contract for reconciliation.
+      // The compatibility zero is explicitly NOT an executable native mark.
+      const markObservedAt = validMark ? new Date(Math.min(pnlReceivedAt, quoteTimestamp!)) : null;
       return {
         externalOrderId: String(position.positionId),
         instrument: this.symbolName(session, position.tradeData.symbolId),
@@ -2503,7 +2539,15 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
           position.stopLoss !== undefined ? wirePriceToDecimalString(position.stopLoss) : '0',
         takeProfit:
           position.takeProfit !== undefined ? wirePriceToDecimalString(position.takeProfit) : '0',
-        unrealisedPnl: moneyToDecimalString(netPnl, pnls.moneyDigits),
+        unrealisedPnl: moneyToDecimalString(
+          validDigits && netPnl !== undefined && !duplicatePnl.has(position.positionId)
+            ? netPnl
+            : 0,
+          validDigits ? pnls.moneyDigits : 2,
+        ),
+        markObservedAt,
+        markSource: validMark ? 'PROVIDER' : null,
+        markIsStale: !validMark || Date.now() - markObservedAt!.getTime() > 10_000,
         openedAt: position.tradeData.openTimestamp
           ? new Date(position.tradeData.openTimestamp)
           : new Date(),
