@@ -63,6 +63,24 @@ export interface ExecutionIntent {
   strategyTimeframe?: string;
 
   /**
+   * Second independent review (PR #917, 2026-12-02): the durable trade
+   * intent row this dispatch derives from. The strategy execution contract
+   * gate at the final broker dispatch boundary re-reads the persisted
+   * intent (metadata claim + exact facts) from CURRENT durable state —
+   * restart/retry/queued dispatches re-verify the same durable evidence.
+   */
+  tradeIntentId?: string | null;
+
+  /**
+   * The cross-strategy execution contract CLAIM from the durable intent's
+   * metadata (recorded at signal intake). Presence ROUTES the dispatch
+   * through the strategy execution contract gate; it is NOT authority —
+   * the gate re-verifies the claim against the persisted decision record
+   * and CURRENT durable state (forged flags fail closed there).
+   */
+  strategyExecutionContractClaim?: Record<string, unknown> | null;
+
+  /**
    * Provider primitive to use for this intent:
    * - PLACE — open a new position (adapter.placeOrder)
    * - CLOSE_POSITION — close an existing position (adapter.closeOrder)

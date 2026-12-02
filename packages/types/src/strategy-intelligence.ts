@@ -6,25 +6,32 @@
  * place, size or modify orders.
  */
 
-export type StrategyIntelligenceRecommendation = 'BUY' | 'SELL' | 'ABSTAIN' | 'WAIT';
-export type StrategyIntelligenceEntryConfirmation = 'CONFIRMED' | 'PENDING' | 'REJECTED';
+export type StrategyIntelligenceRecommendation =
+  | "BUY"
+  | "SELL"
+  | "ABSTAIN"
+  | "WAIT";
+export type StrategyIntelligenceEntryConfirmation =
+  | "CONFIRMED"
+  | "PENDING"
+  | "REJECTED";
 export type StrategyIntelligenceFamily =
-  | 'TREND_CONTINUATION'
-  | 'CONFIRMED_REVERSAL'
-  | 'EARLY_TRANSITION';
+  | "TREND_CONTINUATION"
+  | "CONFIRMED_REVERSAL"
+  | "EARLY_TRANSITION";
 export type StrategyIntelligenceProvenance =
-  | 'BROKER_NATIVE'
-  | 'VERIFIED_THIRD_PARTY'
-  | 'SYNTHETIC'
-  | 'PAPER_PROVIDER_SIMULATION';
+  | "BROKER_NATIVE"
+  | "VERIFIED_THIRD_PARTY"
+  | "SYNTHETIC"
+  | "PAPER_PROVIDER_SIMULATION";
 export type StrategyIntelligenceArbitrationOutcome =
-  | 'AUTHORIZE_CONTINUATION'
-  | 'AUTHORIZE_REVERSAL'
-  | 'ABSTAIN_CONFLICT_UNRESOLVED'
-  | 'ABSTAIN_ALL_UNCERTAIN'
-  | 'ABSTAIN_PULLBACK_NOT_REVERSAL'
-  | 'ABSTAIN_COST_FLOOR_NOT_MET'
-  | 'ABSTAIN_FAIL_CLOSED';
+  | "AUTHORIZE_CONTINUATION"
+  | "AUTHORIZE_REVERSAL"
+  | "ABSTAIN_CONFLICT_UNRESOLVED"
+  | "ABSTAIN_ALL_UNCERTAIN"
+  | "ABSTAIN_PULLBACK_NOT_REVERSAL"
+  | "ABSTAIN_COST_FLOOR_NOT_MET"
+  | "ABSTAIN_FAIL_CLOSED";
 
 export interface StrategyIntelligenceAssessmentView {
   strategyId: string;
@@ -36,7 +43,7 @@ export interface StrategyIntelligenceAssessmentView {
   trendExhaustion: number;
   marketStructure: {
     classification: string;
-    direction: 'LONG' | 'SHORT' | 'NEUTRAL';
+    direction: "LONG" | "SHORT" | "NEUTRAL";
     trendState: string;
     reasons: string[];
     window: number | null;
@@ -50,11 +57,11 @@ export interface StrategyIntelligenceAssessmentView {
 export interface StrategyIntelligenceArbitrationRuleTraceView {
   rule: string;
   detail: string;
-  outcome: 'APPLY' | 'SKIP' | 'OBSERVE';
+  outcome: "APPLY" | "SKIP" | "OBSERVE";
 }
 
 export interface StrategyIntelligenceArbitrationView {
-  decision: 'BUY' | 'SELL' | 'ABSTAIN';
+  decision: "BUY" | "SELL" | "ABSTAIN";
   outcome: StrategyIntelligenceArbitrationOutcome;
   selectedFamily: StrategyIntelligenceFamily | null;
   confidence: number;
@@ -71,7 +78,7 @@ export interface StrategyIntelligenceArbitrationView {
    * direction, snapshot fingerprint and persisted authority) actually held.
    * A shadow decision is never presented as execution authority.
    */
-  mode: 'shadow' | 'authorized';
+  mode: "shadow" | "authorized";
 }
 
 export interface StrategyIntelligenceQuarantineView {
@@ -91,7 +98,7 @@ export interface StrategyIntelligenceWindowView {
 
 export interface StrategyIntelligenceDecisionView {
   instrument: string;
-  direction: 'BUY' | 'SELL';
+  direction: "BUY" | "SELL";
   route: string;
   barTime: string;
   evaluatedAt: string;
@@ -117,7 +124,7 @@ export interface StrategyIntelligenceDecisionView {
 export interface StrategyIntelligenceView {
   decisions: StrategyIntelligenceDecisionView[];
   readOnly: true;
-  executionAuthority: 'NONE';
+  executionAuthority: "NONE";
 }
 
 /**
@@ -127,13 +134,20 @@ export interface StrategyIntelligenceView {
  * commissions and swaps are reported separately; netPnl = realised −
  * |commission| + swap. Only completely settled CLOSED trades contribute
  * money amounts; incomplete settlements are counted as unsettledTrades and
- * never zero-filled.
+ * never zero-filled. A CLOSED trade WITHOUT a close time is an explicit
+ * missing-close-time exception cohort: counted as unsettled AND reported
+ * separately in closedMissingCloseTime (never silently excluded).
+ * Attribution is the authoritative immutable intent attribution (the trade's
+ * own durable intent record); the cross-strategy arbitration family appears
+ * only when the trade demonstrably executed under the new
+ * CROSS_STRATEGY_ARBITRATION authority.
  */
 export interface StrategyIntelligenceEconomicsView {
   strategy: string;
   currency: string;
   closedTrades: number;
   unsettledTrades: number;
+  closedMissingCloseTime: number;
   grossGains: number;
   grossLosses: number;
   commissions: number;
@@ -145,5 +159,5 @@ export interface StrategyIntelligenceSnapshot {
   decisions: StrategyIntelligenceDecisionView[];
   strategyEconomics: StrategyIntelligenceEconomicsView[];
   readOnly: true;
-  executionAuthority: 'NONE';
+  executionAuthority: "NONE";
 }

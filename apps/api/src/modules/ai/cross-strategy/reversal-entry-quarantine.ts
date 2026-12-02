@@ -15,10 +15,14 @@
  * semantics, in evaluation order:
  *
  *   1. QUARANTINED AUTHORITY PATHS ARE CHECKED FIRST and are ALWAYS blocked.
- *      A cross-strategy authorization can never revive a banned legacy
- *      authority: the only escape for a reversal-family entry riding a
- *      quarantined path is that the candidate is instead executed under the
- *      new `CROSS_STRATEGY_ARBITRATION` authority path with a complete
+ *      The check runs against BOTH the ORIGINAL legacy authority path (the
+ *      route that actually drives the signal — retained by the canonical
+ *      admission/dispatch plan, never overwritten) AND the resolved path.
+ *      A cross-strategy authorization can never revive or relabel a banned
+ *      legacy route: the caller cannot hide the original route, and the only
+ *      escape for a reversal-family entry is that the ORIGINAL route is not
+ *      quarantined and the candidate executes under the new
+ *      `CROSS_STRATEGY_ARBITRATION` authority path with a complete
  *      decision-time binding (see cross-strategy-authority.ts).
  *   2. Continuation-family entries are NOT blocked (different thesis, and
  *      the November continuation cohorts were the least-negative sleeves).
@@ -29,9 +33,11 @@
  *      HIGH_CONVICTION_RESCUE). Unknown or unlisted authority paths never
  *      pass just because they are not on the quarantine list.
  *   5. The new cross-strategy authority passes only when the execution
- *      authority path is exactly CROSS_STRATEGY_ARBITRATION and the bound
- *      authorization is present (instrument/direction/family/account/
- *      snapshot-fingerprint/decision-time binding validated upstream).
+ *      authority path is exactly CROSS_STRATEGY_ARBITRATION with the bound
+ *      authorization present AND the ORIGINAL legacy route is neither a
+ *      quarantined path nor carrying active legacy concessions
+ *      (instrument/direction/family/account/snapshot-fingerprint/
+ *      decision-time binding validated upstream).
  *
  * The ORIGINAL pilot algorithms stay available for research evidence (their
  * assessments continue to be recorded); only their EXECUTION authority is
@@ -96,7 +102,10 @@ export interface ReversalEntryQuarantineDecision {
   reason: ReversalEntryQuarantineReason;
   strategyRoute: string | null;
   m1Route: string;
+  /** The RESOLVED execution authority path (cross-strategy when bound). */
   executionAuthorityPath: string | null;
+  /** The ORIGINAL legacy authority path retained for precedence checks. */
+  originalExecutionAuthorityPath: string | null;
   quarantinedPath: string | null;
   crossStrategyDecisionId: string | null;
   /** Research evidence of the original evaluators is preserved either way. */
@@ -111,7 +120,9 @@ export interface ReversalEntryQuarantineInput {
   strategyRoute: string | null;
   /** M1 tactical route at decision time (the strict confirmation standard). */
   m1Route: string;
-  /** Resolved execution authority path (scheduler metadata expression). */
+  /** The ORIGINAL legacy execution authority path actually driving the signal. */
+  originalExecutionAuthorityPath: string | null;
+  /** Resolved execution authority path (CROSS_STRATEGY_ARBITRATION when bound). */
   executionAuthorityPath: string | null;
   /** PRIMARY reversal-timing bridge used (reversal label with M1 continuation timing). */
   reversalTimingBridge: boolean;
@@ -121,7 +132,7 @@ export interface ReversalEntryQuarantineInput {
    * Cross-strategy authority binding. This is the ONLY way the new
    * arbitration authority may pass the quarantine, and it is only valid for
    * the dedicated CROSS_STRATEGY_ARBITRATION authority path — never for a
-   * quarantined legacy path.
+   * quarantined legacy path and never as a relabel of one.
    */
   crossStrategyAuthorization: CrossStrategyAuthorityBinding | null;
 }
@@ -143,6 +154,7 @@ export function evaluateReversalEntryQuarantine(
     | 'strategyRoute'
     | 'm1Route'
     | 'executionAuthorityPath'
+    | 'originalExecutionAuthorityPath'
     | 'crossStrategyDecisionId'
     | 'researchEvidencePreserved'
     | 'bypassesBrokerRisk'
@@ -153,6 +165,7 @@ export function evaluateReversalEntryQuarantine(
     strategyRoute: input.strategyRoute,
     m1Route: input.m1Route,
     executionAuthorityPath: input.executionAuthorityPath,
+    originalExecutionAuthorityPath: input.originalExecutionAuthorityPath,
     crossStrategyDecisionId: input.crossStrategyAuthorization?.decisionId ?? null,
     researchEvidencePreserved: true as const,
     bypassesBrokerRisk: false as const,
@@ -161,7 +174,15 @@ export function evaluateReversalEntryQuarantine(
   };
 
   const path = input.executionAuthorityPath;
-  const quarantinedPath = path != null && QUARANTINED_SET.has(path) ? path : null;
+  // The ORIGINAL legacy route cannot be hidden by a cross-strategy relabel:
+  // quarantine precedence evaluates it independently of the resolved path.
+  const originalPath = input.originalExecutionAuthorityPath;
+  const quarantinedPath =
+    originalPath != null && QUARANTINED_SET.has(originalPath)
+      ? originalPath
+      : path != null && QUARANTINED_SET.has(path)
+        ? path
+        : null;
   const reversalFamily =
     isReversalFamilyStrategyRoute(input.strategyRoute) ||
     quarantinedPath != null ||
@@ -179,9 +200,11 @@ export function evaluateReversalEntryQuarantine(
     };
   }
 
-  // --- Rule 1 (finding 4): quarantined authority paths are ALWAYS blocked,
-  // evaluated BEFORE any cross-strategy authorization. A direction-only
-  // authorization must never revive a banned legacy authority path.
+  // --- Rule 1 (finding 4; second review): quarantined authority paths are
+  // ALWAYS blocked, evaluated BEFORE any cross-strategy authorization and
+  // against BOTH the original and the resolved path. A direction-only
+  // authorization must never revive or relabel a banned legacy authority
+  // path, and the caller cannot hide the banned route.
   if (quarantinedPath != null) {
     return {
       ...base,
@@ -192,12 +215,17 @@ export function evaluateReversalEntryQuarantine(
   }
 
   // --- The new cross-strategy authority path with a COMPLETE binding is the
-  // intended rehabilitation route (never reachable with a quarantined path,
-  // which was already blocked above).
+  // intended rehabilitation route (never reachable with a quarantined
+  // ORIGINAL or resolved path, which was already blocked above, and never
+  // reachable while legacy concessions drive the signal — the binder
+  // refuses those before a binding can exist). Defense in depth: an active
+  // reversal timing bridge still fails closed here.
   if (
     path === CROSS_STRATEGY_AUTHORITY_PATH &&
+    originalPath !== CROSS_STRATEGY_AUTHORITY_PATH &&
     input.crossStrategyAuthorization != null &&
-    input.crossStrategyAuthorization.authorityPath === CROSS_STRATEGY_AUTHORITY_PATH
+    input.crossStrategyAuthorization.authorityPath === CROSS_STRATEGY_AUTHORITY_PATH &&
+    !input.reversalTimingBridge
   ) {
     return {
       ...base,

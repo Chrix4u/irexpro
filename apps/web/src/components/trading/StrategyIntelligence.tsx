@@ -33,7 +33,7 @@ type Decision = {
   evaluatedAt: string;
   executionAuthority: string;
   blockers: string[];
-                crossStrategy: {
+  crossStrategy: {
     snapshotFingerprint: string;
     provenance: string;
     primaryWindow: number | null;
@@ -89,6 +89,8 @@ type Economics = {
   currency: string;
   closedTrades: number;
   unsettledTrades: number;
+  /** CLOSED trades without a close time: explicit missing-close-time exception cohort. */
+  closedMissingCloseTime: number;
   grossGains: number;
   grossLosses: number;
   commissions: number;
@@ -132,8 +134,14 @@ function money(value: number): string {
  * after-cost economics. Calibrated probabilities are displayed ONLY when a
  * calibrated cohort exists — never fabricated.
  */
-export function StrategyIntelligence({ brokerConnectionId }: { brokerConnectionId: string }) {
-  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "missing" | "error">("idle");
+export function StrategyIntelligence({
+  brokerConnectionId,
+}: {
+  brokerConnectionId: string;
+}) {
+  const [status, setStatus] = useState<
+    "idle" | "loading" | "ready" | "missing" | "error"
+  >("idle");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [expanded, setExpanded] = useState(false);
   const generation = useRef(0);
@@ -147,7 +155,13 @@ export function StrategyIntelligence({ brokerConnectionId }: { brokerConnectionI
   }, [brokerConnectionId]);
 
   useEffect(() => {
-    if (!expanded || status === "loading" || status === "ready" || status === "error" || status === "missing") {
+    if (
+      !expanded ||
+      status === "loading" ||
+      status === "ready" ||
+      status === "error" ||
+      status === "missing"
+    ) {
       return;
     }
     const current = ++generation.current;
@@ -159,7 +173,11 @@ export function StrategyIntelligence({ brokerConnectionId }: { brokerConnectionI
       .request<Snapshot>(`/ai/strategy-intelligence${query}`)
       .then((data) => {
         if (current !== generation.current) return;
-        if (!data || !Array.isArray(data.decisions) || data.decisions.length === 0) {
+        if (
+          !data ||
+          !Array.isArray(data.decisions) ||
+          data.decisions.length === 0
+        ) {
           setStatus("missing");
           return;
         }
@@ -176,26 +194,35 @@ export function StrategyIntelligence({ brokerConnectionId }: { brokerConnectionI
     <details
       className="ai-dashboard-details ai-strategy-intelligence"
       aria-label="Strategy Intelligence"
-      onToggle={(event) => setExpanded((event.target as HTMLDetailsElement).open)}
+      onToggle={(event) =>
+        setExpanded((event.target as HTMLDetailsElement).open)
+      }
     >
       <summary>Strategy Intelligence</summary>
       <div className="ai-dashboard-details__body" aria-live="polite">
-        {status === "idle" ? <p>Expand to load the latest cross-strategy assessments.</p> : null}
-        {status === "loading" ? <p role="status">Loading strategy intelligence…</p> : null}
+        {status === "idle" ? (
+          <p>Expand to load the latest cross-strategy assessments.</p>
+        ) : null}
+        {status === "loading" ? (
+          <p role="status">Loading strategy intelligence…</p>
+        ) : null}
         {status === "missing" ? (
-          <p>No cross-strategy decisions recorded yet for this broker connection.</p>
+          <p>
+            No cross-strategy decisions recorded yet for this broker connection.
+          </p>
         ) : null}
         {status === "error" ? (
           <p role="alert">
-            Strategy intelligence is unavailable right now. Open the panel again to retry.
+            Strategy intelligence is unavailable right now. Open the panel again
+            to retry.
           </p>
         ) : null}
         {status === "ready" && snapshot ? (
           <div>
             <small>
-              Read-only research projection. Evaluators and the arbitration engine have no
-              execution authority; calibrated probabilities are shown only where a calibrated
-              cohort exists.
+              Read-only research projection. Evaluators and the arbitration
+              engine have no execution authority; calibrated probabilities are
+              shown only where a calibrated cohort exists.
             </small>
             {snapshot.decisions.map((decision) => (
               <section
@@ -209,7 +236,8 @@ export function StrategyIntelligence({ brokerConnectionId }: { brokerConnectionI
                 }}
               >
                 <h4>
-                  {decision.instrument} · {decision.evaluatedAt} · M1 route {decision.route}
+                  {decision.instrument} · {decision.evaluatedAt} · M1 route{" "}
+                  {decision.route}
                 </h4>
                 {!decision.crossStrategy ? (
                   <p>Cross-strategy context unavailable for this decision.</p>
@@ -222,15 +250,19 @@ export function StrategyIntelligence({ brokerConnectionId }: { brokerConnectionI
                       {decision.crossStrategy.mode === "authorized"
                         ? "authorized (bound execution authority)"
                         : "shadow (no execution authority)"}{" "}
-                      · confidence {decision.crossStrategy.arbitration.confidence.toFixed(2)}
-                      {decision.crossStrategy.arbitration.afterCostExpectedR != null
+                      · confidence{" "}
+                      {decision.crossStrategy.arbitration.confidence.toFixed(2)}
+                      {decision.crossStrategy.arbitration.afterCostExpectedR !=
+                      null
                         ? ` · after-cost expected R ${decision.crossStrategy.arbitration.afterCostExpectedR.toFixed(2)}`
                         : ""}
                     </div>
                     <div>
-                      <strong>Data:</strong> {decision.crossStrategy.provenance} · primary window{" "}
+                      <strong>Data:</strong> {decision.crossStrategy.provenance}{" "}
+                      · primary window{" "}
                       {decision.crossStrategy.primaryWindow ?? "—"} of M1{" "}
-                      {decision.crossStrategy.dataCompleteness.m1Available} bars ·{" "}
+                      {decision.crossStrategy.dataCompleteness.m1Available} bars
+                      ·{" "}
                       {decision.crossStrategy.dataCompleteness.windows
                         .filter((w) => w.available)
                         .map((w) => `${w.window} (${w.bars} bars)`)
@@ -252,10 +284,14 @@ export function StrategyIntelligence({ brokerConnectionId }: { brokerConnectionI
                     ) : null}
                     {decision.blockers.length > 0 ? (
                       <div>
-                        <strong>Rejected because:</strong> {decision.blockers.join(", ")}
+                        <strong>Rejected because:</strong>{" "}
+                        {decision.blockers.join(", ")}
                       </div>
                     ) : null}
-                    <table className="ai-data-table" style={{ marginTop: "0.5rem", width: "100%" }}>
+                    <table
+                      className="ai-data-table"
+                      style={{ marginTop: "0.5rem", width: "100%" }}
+                    >
                       <thead>
                         <tr>
                           <th>Strategy</th>
@@ -270,32 +306,42 @@ export function StrategyIntelligence({ brokerConnectionId }: { brokerConnectionI
                         </tr>
                       </thead>
                       <tbody>
-                        {decision.crossStrategy.assessments.map((assessment) => (
-                          <tr key={assessment.strategyId}>
-                            <td>{familyLabels[assessment.strategyId] ?? assessment.strategyId}</td>
-                            <td>{recommendationLabels[assessment.recommendation] ?? "WAIT"}</td>
-                            <td>{assessment.score.toFixed(2)}</td>
-                            <td>{assessment.entryConfirmation}</td>
-                            <td>{assessment.trendStrength.toFixed(2)}</td>
-                            <td>{assessment.trendExhaustion.toFixed(2)}</td>
-                            <td>
-                              {assessment.marketStructure.classification}
-                              {assessment.marketStructure.direction !== "NEUTRAL"
-                                ? ` ${assessment.marketStructure.direction}`
-                                : ""}
-                            </td>
-                            <td>
-                              {assessment.afterCostExpectedR != null
-                                ? assessment.afterCostExpectedR.toFixed(2)
-                                : "—"}
-                            </td>
-                            <td>
-                              {assessment.calibratedProbability != null
-                                ? assessment.calibratedProbability.toFixed(2)
-                                : "uncalibrated"}
-                            </td>
-                          </tr>
-                        ))}
+                        {decision.crossStrategy.assessments.map(
+                          (assessment) => (
+                            <tr key={assessment.strategyId}>
+                              <td>
+                                {familyLabels[assessment.strategyId] ??
+                                  assessment.strategyId}
+                              </td>
+                              <td>
+                                {recommendationLabels[
+                                  assessment.recommendation
+                                ] ?? "WAIT"}
+                              </td>
+                              <td>{assessment.score.toFixed(2)}</td>
+                              <td>{assessment.entryConfirmation}</td>
+                              <td>{assessment.trendStrength.toFixed(2)}</td>
+                              <td>{assessment.trendExhaustion.toFixed(2)}</td>
+                              <td>
+                                {assessment.marketStructure.classification}
+                                {assessment.marketStructure.direction !==
+                                "NEUTRAL"
+                                  ? ` ${assessment.marketStructure.direction}`
+                                  : ""}
+                              </td>
+                              <td>
+                                {assessment.afterCostExpectedR != null
+                                  ? assessment.afterCostExpectedR.toFixed(2)
+                                  : "—"}
+                              </td>
+                              <td>
+                                {assessment.calibratedProbability != null
+                                  ? assessment.calibratedProbability.toFixed(2)
+                                  : "uncalibrated"}
+                              </td>
+                            </tr>
+                          ),
+                        )}
                       </tbody>
                     </table>
                     {decision.crossStrategy.assessments.some(
@@ -306,36 +352,52 @@ export function StrategyIntelligence({ brokerConnectionId }: { brokerConnectionI
                       <details style={{ marginTop: "0.4rem" }}>
                         <summary>Supporting and conflicting evidence</summary>
                         <ul>
-                          {decision.crossStrategy.assessments.map((assessment) => (
-                            <li key={assessment.strategyId}>
-                              <strong>{familyLabels[assessment.strategyId] ?? assessment.strategyId}:</strong>{" "}
-                              supporting: {assessment.supportingEvidence?.join(", ") || "—"} ·
-                              conflicting: {assessment.contradictingEvidence?.join(", ") || "—"}
-                            </li>
-                          ))}
+                          {decision.crossStrategy.assessments.map(
+                            (assessment) => (
+                              <li key={assessment.strategyId}>
+                                <strong>
+                                  {familyLabels[assessment.strategyId] ??
+                                    assessment.strategyId}
+                                  :
+                                </strong>{" "}
+                                supporting:{" "}
+                                {assessment.supportingEvidence?.join(", ") ||
+                                  "—"}{" "}
+                                · conflicting:{" "}
+                                {assessment.contradictingEvidence?.join(", ") ||
+                                  "—"}
+                              </li>
+                            ),
+                          )}
                         </ul>
                       </details>
                     ) : null}
                     <details style={{ marginTop: "0.4rem" }}>
                       <summary>Arbitration rule trace</summary>
                       <ul>
-                        {decision.crossStrategy.arbitration.ruleTrace.map((trace, index) => (
-                          <li key={`${trace.rule}-${index}`}>
-                            {trace.rule} → {trace.outcome}: {trace.detail}
-                          </li>
-                        ))}
+                        {decision.crossStrategy.arbitration.ruleTrace.map(
+                          (trace, index) => (
+                            <li key={`${trace.rule}-${index}`}>
+                              {trace.rule} → {trace.outcome}: {trace.detail}
+                            </li>
+                          ),
+                        )}
                       </ul>
                     </details>
                   </>
                 )}
               </section>
             ))}
-            <section aria-label="Strategy economics" style={{ marginTop: "0.75rem" }}>
+            <section
+              aria-label="Strategy economics"
+              style={{ marginTop: "0.75rem" }}
+            >
               <h4>Strategy economics (last 30 days, after costs)</h4>
               <small>
-                Grouped by executed strategy attribution and actual account currency; only
-                completely settled closed trades contribute money amounts. Gross amounts are
-                before commissions and swaps; net = gross &minus; commissions + swaps.
+                Grouped by executed strategy attribution and actual account
+                currency; only completely settled closed trades contribute money
+                amounts. Gross amounts are before commissions and swaps; net =
+                gross &minus; commissions + swaps.
               </small>
               {snapshot.strategyEconomics.length === 0 ? (
                 <p>No linked settled trades in the last 30 days.</p>
@@ -347,6 +409,7 @@ export function StrategyIntelligence({ brokerConnectionId }: { brokerConnectionI
                       <th>Currency</th>
                       <th>Closed</th>
                       <th>Unsettled</th>
+                      <th>Missing close time</th>
                       <th>Gross gains</th>
                       <th>Gross losses</th>
                       <th>Commissions</th>
@@ -361,6 +424,7 @@ export function StrategyIntelligence({ brokerConnectionId }: { brokerConnectionI
                         <td>{row.currency}</td>
                         <td>{row.closedTrades}</td>
                         <td>{row.unsettledTrades}</td>
+                        <td>{row.closedMissingCloseTime}</td>
                         <td>{money(row.grossGains)}</td>
                         <td>{money(row.grossLosses)}</td>
                         <td>{money(row.commissions)}</td>

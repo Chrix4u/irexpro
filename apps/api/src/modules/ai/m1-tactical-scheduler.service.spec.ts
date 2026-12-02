@@ -94,6 +94,7 @@ export function harness(
       accountType: 'DEMO' | 'LIVE' | 'UNKNOWN';
       ownerVerified: boolean;
       connectionStatus: string | null;
+      credentialGeneration?: number | null;
     };
   } = {},
 ) {
@@ -163,6 +164,7 @@ export function harness(
         accountType: 'DEMO',
         ownerVerified: true,
         connectionStatus: 'CONNECTED',
+        credentialGeneration: 3,
       },
     ),
   } as unknown as M1TacticalEvidenceService;
@@ -885,6 +887,15 @@ export function phase2Harness(
     enableOwnerLossAdvisory?: boolean;
     enableOwnerPredispatchConfluenceShadow?: boolean;
     enableCrossStrategyArbitration?: boolean;
+    /** Config-pinned approved cross-strategy DEMO owner+connection scope. */
+    crossStrategyApprovedScope?: { userId: string; brokerConnectionId: string };
+    /** Fresh submit-time scope (rebind/revocation revalidation; default echoes the scan scope). */
+    submitConnectionScope?: {
+      accountType: 'DEMO' | 'LIVE' | 'UNKNOWN';
+      ownerVerified: boolean;
+      connectionStatus: string | null;
+      credentialGeneration?: number | null;
+    };
     rollout?: any;
     evidenceByRoute?: Record<string, any[]>;
     shadowPairSideOutcomes?: Array<{ observedAt: Date; netR: number }>;
@@ -987,6 +998,9 @@ export function phase2Harness(
         IREXPRO_OWNER_DEMO_PREDISPATCH_FEE_CONFLUENCE_SHADOW:
           options.enableOwnerPredispatchConfluenceShadow ? 'enabled' : '',
         IREXPRO_CROSS_STRATEGY_ARBITRATION: options.enableCrossStrategyArbitration ? 'enabled' : '',
+        IREXPRO_CROSS_STRATEGY_DEMO_USER_ID: options.crossStrategyApprovedScope?.userId ?? '',
+        IREXPRO_CROSS_STRATEGY_DEMO_BROKER_CONNECTION_ID:
+          options.crossStrategyApprovedScope?.brokerConnectionId ?? '',
         VPS_FOREX_SCANNER_USER_ID:
           options.counterPilotOwnerId ??
           (options.enableContinuousAdvisory || options.enableOwnerLossAdvisory ? 'user-1' : ''),
@@ -1134,11 +1148,13 @@ export function phase2Harness(
     loadOpenPaperRiskPositions,
     loadLatestM5EarlyTransitionEvidence,
     loadExtensionExhaustionShadowReliability,
-    loadBrokerConnectionExecutionScope: jest.fn().mockResolvedValue({
+    loadBrokerConnectionExecutionScope: jest.fn().mockImplementation(async () => ({
       accountType: 'DEMO',
       ownerVerified: true,
       connectionStatus: 'CONNECTED',
-    }),
+      credentialGeneration: 3,
+      ...(options.submitConnectionScope ?? {}),
+    })),
     loadFastStopRegimeBrake,
     loadPortfolioNetLossStreakBrake,
     loadMultimodelLossStreakBrake,

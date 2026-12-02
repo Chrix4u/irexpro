@@ -43,8 +43,19 @@ import { M1TacticalEvidenceService, parseOptionalUuid } from './m1-tactical-evid
  *
  *  Finding 4 support (scope resolution):
  *  13. loadBrokerConnectionExecutionScope resolves the exact DEMO/LIVE
- *      account type for the owning user; foreign and missing connections
- *      are unverified.
+ *      account type, CURRENT connection status and credential rotation
+ *      generation for the owning user; foreign and missing connections are
+ *      unverified.
+ *
+ *  Second independent review (2026-12-02):
+ *  14. loadCrossStrategyDecisionForDispatchVerification resolves the
+ *      persisted decision linked via trade_intent_id (preferred) or
+ *      signal_id, owner+connection scoped.
+ *  15. Attribution prioritizes the AUTHORITATIVE IMMUTABLE INTENT metadata
+ *      (ti.strategy_code) over earliest-decision governance.
+ *  16. A CLOSED trade WITHOUT closed_at is an explicit missing-close-time
+ *      exception cohort: counted as unsettled AND reported separately in
+ *      closedMissingCloseTime — never silently excluded, never zero-filled.
  */
 
 describe('M1TacticalEvidenceService strategy intelligence — real PostgreSQL proof', () => {
@@ -66,12 +77,27 @@ describe('M1TacticalEvidenceService strategy intelligence — real PostgreSQL pr
     };
   }
 
-  async function seedIntent(intentId: string, strategyCode: string | null): Promise<void> {
+  async function seedIntent(
+    intentId: string,
+    strategyCode: string | null,
+    extras: { instrument?: string; direction?: string; metadata?: Record<string, unknown> } = {},
+  ): Promise<void> {
     await dataSource.query(
       `INSERT INTO trading.trade_intents (id, user_id, intent_key, signal_id, signal_generated_at,
-         broker_connection_id, requested_lot_size, expires_at, strategy_code, authority_generation)
-       VALUES ($1, $2, $3, $4, NOW(), $5, 0.01, NOW() + INTERVAL '5 minutes', $6, 1)`,
-      [intentId, ownerUserId, `key-${intentId}`, `sig-${intentId}`, demoConnectionId, strategyCode],
+         broker_connection_id, requested_lot_size, expires_at, strategy_code, authority_generation,
+         instrument, direction, metadata)
+       VALUES ($1, $2, $3, $4, NOW(), $5, 0.01, NOW() + INTERVAL '5 minutes', $6, 1, $7, $8, $9::jsonb)`,
+      [
+        intentId,
+        ownerUserId,
+        `key-${intentId}`,
+        `sig-${intentId}`,
+        demoConnectionId,
+        strategyCode,
+        extras.instrument ?? 'EURUSD',
+        extras.direction ?? 'BUY',
+        JSON.stringify(extras.metadata ?? null),
+      ],
     );
   }
 
@@ -81,13 +107,14 @@ describe('M1TacticalEvidenceService strategy intelligence — real PostgreSQL pr
     governance: Record<string, unknown>;
     route?: string;
     evaluatedAt?: Date;
+    signalId?: string | null;
   }): Promise<void> {
     await dataSource.query(
       `INSERT INTO trading.m1_tactical_decisions (
          id, user_id, broker_connection_id, instrument, direction, route, bar_time,
-         policy_version, execution_authority, candidate, governance, blockers, evaluated_at, trade_intent_id)
+         policy_version, execution_authority, candidate, governance, blockers, evaluated_at, trade_intent_id, signal_id)
        VALUES ($1, $2, $3, 'EURUSD', 'BUY', $4, NOW(), 'test-v1', 'NONE', '{}'::jsonb,
-               $5::jsonb, '[]'::jsonb, $6, $7)`,
+               $5::jsonb, '[]'::jsonb, $6, $7, $8)`,
       [
         input.decisionId,
         ownerUserId,
@@ -96,6 +123,7 @@ describe('M1TacticalEvidenceService strategy intelligence — real PostgreSQL pr
         JSON.stringify(input.governance),
         (input.evaluatedAt ?? new Date(Date.now() - 3 * 60_000)).toISOString(),
         input.intentId,
+        input.signalId ?? null,
       ],
     );
   }
@@ -149,6 +177,7 @@ describe('M1TacticalEvidenceService strategy intelligence — real PostgreSQL pr
         user_id uuid NOT NULL,
         account_type varchar(10) NOT NULL DEFAULT 'DEMO',
         status varchar(30) NOT NULL DEFAULT 'DISCONNECTED',
+        credential_generation integer NOT NULL DEFAULT 3,
         deleted_at timestamptz NULL
       )
     `);
@@ -163,7 +192,10 @@ describe('M1TacticalEvidenceService strategy intelligence — real PostgreSQL pr
         requested_lot_size numeric(10,4) NOT NULL,
         expires_at timestamptz NOT NULL,
         strategy_code varchar(100) NULL,
-        authority_generation integer NOT NULL DEFAULT 1
+        authority_generation integer NOT NULL DEFAULT 1,
+        instrument varchar(30) NULL,
+        direction varchar(4) NULL,
+        metadata jsonb NULL
       )
     `);
     await dataSource.query(`
@@ -181,7 +213,9 @@ describe('M1TacticalEvidenceService strategy intelligence — real PostgreSQL pr
         candidate jsonb NOT NULL DEFAULT '{}'::jsonb,
         governance jsonb NOT NULL DEFAULT '{}'::jsonb,
         blockers jsonb NOT NULL DEFAULT '[]'::jsonb,
+        signal_id varchar(100) NULL,
         trade_intent_id uuid NULL,
+        outcome_state varchar(40) NULL,
         created_at timestamptz NOT NULL DEFAULT now(),
         updated_at timestamptz NOT NULL DEFAULT now()
       )
@@ -624,6 +658,7 @@ describe('M1TacticalEvidenceService strategy intelligence — real PostgreSQL pr
         accountType: 'DEMO',
         ownerVerified: true,
         connectionStatus: 'CONNECTED',
+        credentialGeneration: 3,
       });
     });
 
@@ -651,6 +686,166 @@ describe('M1TacticalEvidenceService strategy intelligence — real PostgreSQL pr
       await expect(
         service.loadBrokerConnectionExecutionScope(ownerUserId, 'not-a-uuid'),
       ).rejects.toThrow('INVALID_UUID:brokerConnectionId');
+    });
+  });
+
+  describe('second review — persisted decision lookup for dispatch verification', () => {
+    const intentId = 'bbbbbbb1-0000-0000-0000-0000000000a1';
+    const signalId = 'sig-bbbbbbb1-0000-0000-0000-0000000000a1';
+
+    beforeAll(async () => {
+      await resetSchema();
+      await seedConnections();
+      await seedIntent(intentId, 'TREND_CONTINUATION', {
+        instrument: 'EURUSD',
+        direction: 'BUY',
+      });
+      await seedDecision({
+        decisionId: 'ccccccc1-0000-0000-0000-0000000000a1',
+        intentId,
+        signalId,
+        governance: {
+          crossStrategy: {
+            mode: 'authorized',
+            arbitration: { selectedFamily: 'TREND_CONTINUATION' },
+          },
+        },
+      });
+    });
+
+    it('resolves the persisted decision linked via trade_intent_id (preferred) and via signal_id', async () => {
+      const byIntent = await service.loadCrossStrategyDecisionForDispatchVerification({
+        userId: ownerUserId,
+        brokerConnectionId: demoConnectionId,
+        signalId: 'unrelated-signal',
+        tradeIntentId: intentId,
+      });
+      expect(byIntent).not.toBeNull();
+      expect(byIntent!.governance?.['crossStrategy']).toMatchObject({ mode: 'authorized' });
+
+      const bySignal = await service.loadCrossStrategyDecisionForDispatchVerification({
+        userId: ownerUserId,
+        brokerConnectionId: demoConnectionId,
+        signalId,
+        tradeIntentId: null,
+      });
+      expect(bySignal).not.toBeNull();
+      expect(bySignal!.decisionId).toBe(byIntent!.decisionId);
+    });
+
+    it('is owner+connection scoped (a foreign owner or another connection finds nothing)', async () => {
+      const foreign = await service.loadCrossStrategyDecisionForDispatchVerification({
+        userId: foreignUserId,
+        brokerConnectionId: demoConnectionId,
+        signalId,
+        tradeIntentId: intentId,
+      });
+      expect(foreign).toBeNull();
+      const otherConnection = await service.loadCrossStrategyDecisionForDispatchVerification({
+        userId: ownerUserId,
+        brokerConnectionId: otherDemoConnectionId,
+        signalId,
+        tradeIntentId: intentId,
+      });
+      expect(otherConnection).toBeNull();
+    });
+  });
+
+  describe('second review — economics attribution and missing-close-time cohort', () => {
+    const now = Date.now();
+    const recent = new Date(now - 2 * 24 * 60 * 60_000);
+    const intentF = 'bbbbbbb1-0000-0000-0000-0000000000f1';
+    const intentG = 'bbbbbbb1-0000-0000-0000-0000000000e1';
+
+    beforeAll(async () => {
+      await resetSchema();
+      await seedConnections();
+
+      // Intent F: the immutable intent metadata says CONFIRMED_REVERSAL, but
+      // the earliest decision governance says TREND_CONTINUATION — the
+      // AUTHORITATIVE INTENT metadata must win.
+      await seedIntent(intentF, 'CONFIRMED_REVERSAL', {
+        instrument: 'EURUSD',
+        direction: 'BUY',
+      });
+      await seedDecision({
+        decisionId: 'ccccccc1-0000-0000-0000-0000000000f1',
+        intentId: intentF,
+        governance: {
+          crossStrategy: { mode: 'shadow', arbitration: { selectedFamily: 'TREND_CONTINUATION' } },
+          multimodelEnsemble: { strategyRoute: 'TREND_CONTINUATION' },
+        },
+      });
+      await seedTradeRow({
+        tradeId: 'ddddddd1-0000-0000-0000-0000000000f1',
+        userId: ownerUserId,
+        connectionId: demoConnectionId,
+        status: 'CLOSED',
+        currency: 'USD',
+        realisedPnl: '80.00',
+        commission: '-6.00',
+        swap: '0.00',
+        openedAt: recent,
+        closedAt: recent,
+        intentId: intentF,
+      });
+
+      // Intent G: CLOSED WITHOUT closed_at — the explicit missing-close-time
+      // exception cohort (unsettled, separate counter, no zero-filling).
+      await seedIntent(intentG, 'CONFIRMED_REVERSAL', {
+        instrument: 'EURUSD',
+        direction: 'BUY',
+      });
+      await seedDecision({
+        decisionId: 'ccccccc1-0000-0000-0000-0000000000e1',
+        intentId: intentG,
+        governance: {
+          crossStrategy: { mode: 'shadow', arbitration: { selectedFamily: 'TREND_CONTINUATION' } },
+        },
+      });
+      await seedTradeRow({
+        tradeId: 'ddddddd1-0000-0000-0000-0000000000e1',
+        userId: ownerUserId,
+        connectionId: demoConnectionId,
+        status: 'CLOSED',
+        currency: 'USD',
+        realisedPnl: '500.00',
+        commission: '-6.00',
+        swap: '0.00',
+        openedAt: recent,
+        closedAt: null,
+        intentId: intentG,
+      });
+    });
+
+    it('attributes by the AUTHORITATIVE IMMUTABLE INTENT metadata (strategy_code) over decision governance', async () => {
+      const rows = await service.loadStrategyEconomics({ userId: ownerUserId });
+      const reversal = rows.find(
+        (row) => row.strategy === 'CONFIRMED_REVERSAL' && row.currency === 'USD',
+      );
+      expect(reversal).toBeDefined();
+      // BOTH trades (F settled + G missing-close-time unsettled) belong to
+      // the CONFIRMED_REVERSAL intent attribution, not the shadow
+      // TREND_CONTINUATION governance route.
+      expect(reversal!.closedTrades).toBe(1);
+      expect(reversal!.unsettledTrades).toBe(1);
+      expect(reversal!.grossGains).toBeCloseTo(80, 6);
+      // No TREND_CONTINUATION row exists (the governance route never
+      // relabeled the intent).
+      expect(rows.find((row) => row.strategy === 'TREND_CONTINUATION')).toBeUndefined();
+    });
+
+    it('counts a CLOSED trade WITHOUT closed_at as the explicit missing-close-time cohort (unsettled, never zero-filled)', async () => {
+      const rows = await service.loadStrategyEconomics({ userId: ownerUserId });
+      const reversal = rows.find(
+        (row) => row.strategy === 'CONFIRMED_REVERSAL' && row.currency === 'USD',
+      )!;
+      expect(reversal.closedMissingCloseTime).toBe(1);
+      expect(reversal.unsettledTrades).toBe(1);
+      expect(reversal.closedTrades).toBe(1);
+      // The un-close-timed +500 NEVER leaks into the money aggregates.
+      expect(reversal.grossGains).toBeCloseTo(80, 6);
+      expect(reversal.netPnl).toBeCloseTo(74, 6); // 80 - 6 + 0
     });
   });
 });

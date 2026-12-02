@@ -9,6 +9,7 @@ import { ExecutionService } from './execution.service';
 import { ExecutionSessionResolutionService } from './execution-session.resolution';
 import { ExecutionOrchestrator } from './orchestration/execution-orchestrator.service';
 import { FinalDispatchBoundary } from './orchestration/final-dispatch-boundary';
+import { StrategyExecutionContractService } from './orchestration/strategy-execution-contract.service';
 import { AiSignalIdentityGateService } from './orchestration/signal-identity.gate';
 import { TradeLifecycleCasService } from './orders/trade-lifecycle-cas.service';
 import { Trade } from './entities/trade.entity';
@@ -156,6 +157,12 @@ import { DemoProtectedProfitRunnerOrchestrator } from './reconciliation/demo-pro
     // connection/mode/confirmation/control re-verification + atomic
     // consumption immediately before any provider state-changing call.
     FinalDispatchBoundary,
+    // Second independent review (PR #917, 2026-12-02): the strategy-to-order
+    // execution contract verification — the persisted cross-strategy intent
+    // binding is re-verified at the ACTUAL final broker dispatch boundary
+    // (forged/expired/revoked/mismatched evidence fails closed with zero
+    // provider calls).
+    StrategyExecutionContractService,
     // Round 5 (task 50-c): the pipeline-entry signal-identity gate (#302).
     AiSignalIdentityGateService,
     // Round 5 (task 50-c): CAS discipline for every provider-bound Trade

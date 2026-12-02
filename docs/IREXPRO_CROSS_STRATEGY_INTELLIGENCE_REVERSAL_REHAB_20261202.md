@@ -55,16 +55,71 @@ DEFAULT, no disable flag. Quarantined authority paths (explicit registry):
 
 Reversal-family entries (CONFIRMED_REVERSAL / EARLY_TRANSITION strategy
 routes) execute only via (a) explicit cross-strategy arbitration
-authorization (`IREXPRO_CROSS_STRATEGY_ARBITRATION=enabled`, default off) or
+authorization (`IREXPRO_CROSS_STRATEGY_ARBITRATION=enabled`, default off —
+and only inside the EXACT approved DEMO owner+connection scope, see §2a) or
 (b) the strict path: PRIMARY_PLAN_B / HIGH_CONVICTION_RESCUE authority WITH
 decision-time M1 route `M1_CONFIRMED_REVERSAL` and no relaxed bridge
 (reversal-timing bridge, early-transition bridge). Unknown or missing
 evidence fails closed. Enforced at `canExecute` AND re-checked inside
 `submitPaperDecision` from the canonical submit-time flags (defense in
-depth). Continuation-family paths (PRIMARY_PLAN_B continuation,
-BOOTSTRAP/QUALIFIED_CONTINUATION, extension-exhaustion scout — which requires
-continuation timing) are not in scope. Original pilot evaluators still run
-and record research evidence; exit/protection services are untouched.
+depth); quarantine precedence evaluates BOTH the ORIGINAL legacy route
+(retained by the canonical admission/dispatch plan — the caller cannot hide
+a banned route) AND the resolved route. Continuation-family paths
+(PRIMARY_PLAN_B continuation, BOOTSTRAP/QUALIFIED_CONTINUATION,
+extension-exhaustion scout — which requires continuation timing) are not in
+scope. Original pilot evaluators still run and record research evidence;
+exit/protection services are untouched.
+
+## 2a. The strategy-to-order execution contract (second independent review)
+
+`apps/api/src/modules/ai/cross-strategy/cross-strategy-authority.ts` (v2) +
+`apps/api/src/modules/execution/orchestration/strategy-execution-contract.service.ts`.
+
+The single authoritative strategy-to-order execution contract:
+
+- **Exact approved DEMO scope** — the authority binds only when BOTH
+  `IREXPRO_CROSS_STRATEGY_DEMO_USER_ID` and
+  `IREXPRO_CROSS_STRATEGY_DEMO_BROKER_CONNECTION_ID` are set and match the
+  candidate's user + broker connection, whose row is owner-verified, DEMO,
+  CURRENTLY CONNECTED, broker-native and carries a credential rotation
+  generation. The feature flag never gates candidates outside this scope —
+  PAPER research, LIVE and unapproved DEMO connections keep their legacy
+  path behavior (the arbitration stays shadow evidence for them).
+- **Exact family/geometry match** — the arbitration's selectedFamily must
+  EQUAL the family of the actual admission geometry (Plan-B strategy route,
+  then M1 route). A continuation recommendation can never relabel a legacy
+  reversal; an early-transition admission never matches the
+  confirmed-reversal family.
+- **No legacy concessions** — an alternate trial, reversal-timing bridge,
+  professional fallback tier, M5 early-transition handoff or
+  extension-exhaustion scout driving the signal refuses the binding: those
+  signals stay on their own (possibly quarantined) legacy paths, and the
+  ORIGINAL route is retained in every record — never renamed.
+- **Real-clock freshness** — the 90s one-slot expiry is measured against the
+  actual current time at submit (injected-clock seam) and again at the final
+  broker dispatch boundary; a stale, queued, retried or restarted intent
+  never dispatches under the new authority.
+- **Rebind/revocation fencing** — the submit path re-reads a FRESH
+  connection scope; a disconnect, account flip or credential rotation
+  between decision and submit (or between submit and dispatch) fails closed
+  with typed reasons (scope revoked / credential generation changed /
+  rebind mismatch).
+- **Enforcement at the ACTUAL final broker dispatch boundary** —
+  `ExecutionOrchestrator.assertStrategyExecutionContract` runs inside the
+  per-account dispatch critical section, immediately before the
+  market-safety gate and the provider-dispatch commitment, for NEW-EXPOSURE
+  PLACE intents that claim the contract (the claim rides the signal
+  metadata → durable trade-intent metadata; a claim is a routing hint,
+  never authority). The gate re-verifies the claim against the persisted
+  decision record (the anti-forgery anchor: mode=authorized + complete
+  binding + non-quarantined original route + no concessions), the exact
+  binding↔intent match, the one-slot freshness and the CURRENT connection
+  scope. Forged, shadow, stale, revoked, mismatched or rotated evidence is
+  a typed `STRATEGY_EXECUTION_CONTRACT_INVALID`
+  FinalDispatchBlockedException with ZERO provider calls and NOTHING
+  consumed; protective exits (CLOSE_POSITION) never pass through the gate.
+  Legacy (non-claiming) intents keep their exact existing boundary
+  behavior.
 
 ## 3. Architecture
 

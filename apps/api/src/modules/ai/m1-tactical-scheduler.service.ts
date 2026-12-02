@@ -18,7 +18,9 @@ import { evaluateReversalEntryQuarantine } from './cross-strategy/reversal-entry
 import {
   bindCrossStrategyAuthorization,
   CROSS_STRATEGY_AUTHORITY_PATH,
-  type CrossStrategyAuthorityBinding,
+  type ApprovedCrossStrategyScope,
+  type CrossStrategyAuthorityRefusalReason,
+  deriveCrossStrategyAdmissionFamily,
   type VerifiedBrokerScope,
 } from './cross-strategy/cross-strategy-authority';
 export {
@@ -803,25 +805,30 @@ export interface M1TacticalScanTiming {
 
 /** Cross-strategy intelligence context: ONE immutable snapshot, six evaluator
  *  assessments and ONE arbitration decision shared by both direction
- *  candidates of the same instrument minute (directive 2026-12-02). */
+ *  candidates of the same instrument minute (directive 2026-12-02).
+ *
+ *  Second independent review (2026-12-02): the context deliberately does NOT
+ *  pre-bind execution authority — the admission geometry (family, legacy
+ *  concessions, original legacy route) is only known per-candidate at
+ *  persist time, so the full decision-time binding is derived in
+ *  persistCandidate and re-derived (fresh scope + real clock) in
+ *  submitPaperDecision. */
 interface CrossStrategyExecutionContext {
   snapshot: CrossStrategySnapshot;
   assessments: CrossStrategyAssessments;
   decision: CrossStrategyArbitrationDecision;
   /** Decision-time verified broker scope (finding 4). */
   scope: VerifiedBrokerScope;
-  /** Binding result for the scan's candidate directions (finding 4). */
-  bindings: Record<
-    'BUY' | 'SELL',
-    { binding: CrossStrategyAuthorityBinding | null; reason: string | null }
-  >;
+  /** Config-approved exact DEMO owner+connection scope match (second review). */
+  approvedScope: ApprovedCrossStrategyScope | null;
 }
 
 /**
  * Resolve the verified broker scope for the scan (finding 4): the exact
- * connection row owned by this user, its account type, and whether the
- * market data at decision time is broker-native. Any resolution failure is
- * fail-closed (scope unverified -> the arbitration authority never binds).
+ * connection row owned by this user, its account type, CURRENT connection
+ * status and credential rotation generation, and whether the market data at
+ * decision time is broker-native. Any resolution failure is fail-closed
+ * (scope unverified -> the arbitration authority never binds).
  */
 async function resolveVerifiedBrokerScope(
   evidence: M1TacticalEvidenceService,
@@ -834,6 +841,8 @@ async function resolveVerifiedBrokerScope(
     return {
       accountType: scope.accountType,
       ownerVerified: scope.ownerVerified,
+      connectionStatus: scope.connectionStatus,
+      credentialGeneration: scope.credentialGeneration,
       marketDataAuthority,
       reason: scope.ownerVerified ? null : 'CONNECTION_NOT_FOUND_FOR_USER',
     };
@@ -841,6 +850,8 @@ async function resolveVerifiedBrokerScope(
     return {
       accountType: 'UNKNOWN',
       ownerVerified: false,
+      connectionStatus: null,
+      credentialGeneration: null,
       marketDataAuthority,
       reason: `SCOPE_RESOLUTION_FAILED:${(error as Error).message}`,
     };
@@ -1289,39 +1300,26 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
         brokerConnectionId,
         market.marketDataAuthority === 'BROKER_NATIVE' ? 'BROKER_NATIVE' : 'OTHER',
       );
-      // Pre-compute bindings for both candidate directions so the persist and
-      // submit paths consume the SAME bound value (defense in depth). The
-      // arbitration authority exists ONLY when the feature flag is enabled
-      // (default off => shadow-only); with the flag off no binding is ever
-      // produced, so the new authority path can never silently activate.
+      // The EXACT approved cross-strategy DEMO owner+connection scope
+      // (second independent review): both config values must be set and must
+      // match this scan's user + broker connection. Outside the approved
+      // scope the arbitration stays shadow-only evidence — the legacy
+      // PAPER/LIVE path behavior is preserved and never gated by the flag.
+      // The FULL decision-time binding (admission family, legacy
+      // concessions, original legacy route) is derived per-candidate in
+      // persistCandidate and re-derived (fresh scope + real clock) in
+      // submitPaperDecision; with the flag off no binding is ever produced,
+      // so the new authority path can never silently activate.
       const arbitrationFeatureEnabled =
         this.config.get<string>('IREXPRO_CROSS_STRATEGY_ARBITRATION', '') === 'enabled';
-      const candidateDirections: Array<'BUY' | 'SELL'> = ['BUY', 'SELL'];
-      const bindings = Object.fromEntries(
-        candidateDirections.map((direction) => {
-          if (!arbitrationFeatureEnabled) {
-            return [
-              direction,
-              { binding: null, reason: 'ARBITRATION_DISABLED_SHADOW_ONLY' as const },
-            ];
-          }
-          const result = bindCrossStrategyAuthorization({
-            decision: crossStrategyDecision,
-            candidate: { instrument: market.instrument, direction },
-            scope: verifiedScope,
-            userId,
-            brokerConnectionId,
-            now: decisionTime,
-          });
-          return [direction, { binding: result.binding, reason: result.reason }];
-        }),
-      ) as CrossStrategyExecutionContext['bindings'];
       crossStrategyContext = {
         snapshot: crossStrategySnapshot,
         assessments: crossStrategyAssessments,
         decision: crossStrategyDecision,
         scope: verifiedScope,
-        bindings,
+        approvedScope: arbitrationFeatureEnabled
+          ? this.resolveApprovedCrossStrategyScope(userId, brokerConnectionId)
+          : null,
       };
     } catch (error) {
       this.logger.warn(
@@ -3036,26 +3034,21 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
     };
     // ---------------------------------------------------------------------
     // Cross-strategy intelligence + fail-closed reversal-entry quarantine
-    // (directive 2026-12-02). The quarantine is ON BY DEFAULT and cannot be
-    // disabled by configuration; the ONLY paths past it for a reversal-family
-    // entry are (a) the new CROSS_STRATEGY_ARBITRATION authority with a
-    // complete decision-time binding (feature flag, default off => shadow
-    // only) or (b) the strict PRIMARY_PLAN_B / HIGH_CONVICTION_RESCUE route
-    // with an M1 M1_CONFIRMED_REVERSAL timing label and no relaxed
-    // confirmation bridge. Quarantined legacy authority paths are checked
-    // FIRST and can never be revived by an arbitration authorization
-    // (independent review finding 4, 2026-12-01).
+    // (directive 2026-12-02; reworked per the SECOND independent review,
+    // 2026-12-02). The quarantine is ON BY DEFAULT and cannot be disabled by
+    // configuration; the ONLY paths past it for a reversal-family entry are
+    // (a) the new CROSS_STRATEGY_ARBITRATION authority with a complete
+    // decision-time binding (feature flag, default off => shadow only) or
+    // (b) the strict PRIMARY_PLAN_B / HIGH_CONVICTION_RESCUE route with an
+    // M1 M1_CONFIRMED_REVERSAL timing label and no relaxed confirmation
+    // bridge. Quarantined legacy authority paths are checked FIRST against
+    // BOTH the ORIGINAL and the resolved route and can never be revived or
+    // RELABELED by an arbitration authorization — the caller cannot hide the
+    // banned route, and legacy alternate concessions can never inherit the
+    // new authority.
     // ---------------------------------------------------------------------
     const crossStrategyArbitrationEnabled =
       this.config.get<string>('IREXPRO_CROSS_STRATEGY_ARBITRATION', '') === 'enabled';
-    // Finding 4: authorization is the decision-time BOUND authority —
-    // instrument, direction, family, exact verified DEMO account, snapshot
-    // fingerprint and decision-time freshness all validated. A direction-only
-    // match can never authorize anything.
-    const crossStrategyAuthorizedForCandidate =
-      crossStrategyContext?.bindings[candidate.direction]?.binding ?? null;
-    const crossStrategyBindingRefusalReason =
-      crossStrategyContext?.bindings[candidate.direction]?.reason ?? 'ARBITRATION_UNAVAILABLE';
     // Mirror of the submit-time authority-path resolution using the
     // persistCandidate-side flags; submitPaperDecision re-checks with the
     // canonical flags as defense in depth.
@@ -3067,36 +3060,104 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       !demoAlternativeTrial.eligible &&
       !persistUseM5Handoff &&
       !persistUseFallback;
+    // The ORIGINAL legacy execution authority path that actually drives the
+    // signal — RETAINED (never replaced) so the quarantine can reject a
+    // banned route even when a cross-strategy authorization exists.
+    const originalExecutionAuthorityPathAtPersist = demoAlternativeTrial.eligible
+      ? demoAlternativeTrial.artifact === COUNTER_PILOT_ARTIFACT
+        ? 'DEMO_EXPERT_COUNTER_ENTRY_PILOT'
+        : demoAlternativeTrial.artifact === ADVISORY_ALTERNATE_ARTIFACT
+          ? demoAlternativeTrial.continuousEvidence
+            ? 'DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE'
+            : 'DEMO_ADVISORY_REVERSAL_EARLY_ENTRY_PILOT'
+          : 'DEMO_ALTERNATIVE_TIMING_TRIAL'
+      : persistUseFallback
+        ? (professionalM1Fallback?.tier ?? null)
+        : persistUseM5Handoff
+          ? 'M5_EARLY_TRANSITION_HANDOFF'
+          : persistUseScout
+            ? 'EXTENSION_EXHAUSTION_DEMO_SCOUT'
+            : (multimodelDemo?.authority.authorityPath ?? null);
+    // The canonical admission geometry for the cross-strategy binding:
+    // the family of the signal actually being admitted, the legacy
+    // concession flags that would otherwise drive it, and the ORIGINAL
+    // legacy route (all retained — the binding never relabels any of them).
+    const persistStrategyRoute = persistUseM5Handoff
+      ? 'EARLY_TRANSITION'
+      : (multimodelDemo?.ensemble.strategyRoute ?? null);
+    const persistReversalTimingBridge =
+      multimodelDemo?.authority.reversalTimingBridge === true && !demoAlternativeTrial.eligible;
+    const crossStrategyAdmissionFamily = deriveCrossStrategyAdmissionFamily({
+      strategyRoute: persistStrategyRoute,
+      m1Route: routeDecision.route,
+    });
+    const crossStrategyLegacyConcessions = {
+      alternateTrialEligible: demoAlternativeTrial.eligible === true,
+      professionalM1Fallback: persistUseFallback,
+      m5EarlyTransitionHandoff: persistUseM5Handoff,
+      extensionExhaustionScout: persistUseScout,
+      reversalTimingBridge: persistReversalTimingBridge,
+    };
+    // Finding 4 + second review: authorization is the decision-time BOUND
+    // authority — instrument, direction, EXACT approved DEMO owner+
+    // connection scope (CONNECTED, credential generation), family match with
+    // the actual admission geometry, snapshot fingerprint, decision-time
+    // freshness AND no active legacy concessions all validated. A
+    // direction-only match can never authorize or relabel anything.
+    const approvedScopeAtPersist = crossStrategyArbitrationEnabled
+      ? this.resolveApprovedCrossStrategyScope(userId, brokerConnectionId)
+      : null;
+    const crossStrategyBindingAtPersist =
+      crossStrategyContext && approvedScopeAtPersist !== null
+        ? bindCrossStrategyAuthorization({
+            decision: crossStrategyContext.decision,
+            candidate: { instrument: candidate.instrument, direction: candidate.direction },
+            scope: crossStrategyContext.scope,
+            approvedScope: approvedScopeAtPersist,
+            originalExecutionAuthorityPath: originalExecutionAuthorityPathAtPersist,
+            admissionFamily: crossStrategyAdmissionFamily,
+            legacyConcessions: crossStrategyLegacyConcessions,
+            sessionAuthorityGeneration: null,
+            userId,
+            brokerConnectionId,
+            now: decisionTime,
+          })
+        : null;
+    const crossStrategyAuthorizedForCandidate = crossStrategyBindingAtPersist?.binding ?? null;
+    const crossStrategyBindingRefusalReason: CrossStrategyAuthorityRefusalReason | string =
+      crossStrategyBindingAtPersist?.reason ??
+      (crossStrategyContext
+        ? approvedScopeAtPersist === null
+          ? crossStrategyArbitrationEnabled
+            ? 'SCOPE_NOT_APPROVED_OWNER_CONNECTION'
+            : 'ARBITRATION_DISABLED_SHADOW_ONLY'
+          : 'ARBITRATION_UNAVAILABLE'
+        : 'ARBITRATION_UNAVAILABLE');
+    // The RESOLVED execution authority path: the cross-strategy authority
+    // only when a complete binding exists (which requires NO legacy
+    // concessions and a non-quarantined original route), otherwise the
+    // ORIGINAL legacy path — never a relabel of it.
     const executionAuthorityPathAtPersist = crossStrategyAuthorizedForCandidate
       ? CROSS_STRATEGY_AUTHORITY_PATH
-      : demoAlternativeTrial.eligible
-        ? demoAlternativeTrial.artifact === COUNTER_PILOT_ARTIFACT
-          ? 'DEMO_EXPERT_COUNTER_ENTRY_PILOT'
-          : demoAlternativeTrial.artifact === ADVISORY_ALTERNATE_ARTIFACT
-            ? demoAlternativeTrial.continuousEvidence
-              ? 'DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE'
-              : 'DEMO_ADVISORY_REVERSAL_EARLY_ENTRY_PILOT'
-            : 'DEMO_ALTERNATIVE_TIMING_TRIAL'
-        : persistUseFallback
-          ? (professionalM1Fallback?.tier ?? null)
-          : persistUseM5Handoff
-            ? 'M5_EARLY_TRANSITION_HANDOFF'
-            : persistUseScout
-              ? 'EXTENSION_EXHAUSTION_DEMO_SCOUT'
-              : (multimodelDemo?.authority.authorityPath ?? null);
+      : originalExecutionAuthorityPathAtPersist;
     const reversalEntryQuarantine = evaluateReversalEntryQuarantine({
-      strategyRoute: persistUseM5Handoff
-        ? 'EARLY_TRANSITION'
-        : (multimodelDemo?.ensemble.strategyRoute ?? null),
+      strategyRoute: persistStrategyRoute,
       m1Route: routeDecision.route,
+      originalExecutionAuthorityPath: originalExecutionAuthorityPathAtPersist,
       executionAuthorityPath: executionAuthorityPathAtPersist,
-      reversalTimingBridge:
-        multimodelDemo?.authority.reversalTimingBridge === true && !demoAlternativeTrial.eligible,
+      reversalTimingBridge: persistReversalTimingBridge,
       earlyTransitionFallbackTier: professionalM1Fallback?.tier ?? null,
       crossStrategyAuthorization: crossStrategyAuthorizedForCandidate,
     });
+    // The arbitration gate applies ONLY inside the EXACT approved DEMO
+    // owner+connection scope (second review): outside it (PAPER research,
+    // LIVE, unapproved DEMO connections) the legacy path behavior is
+    // preserved — the arbitration stays shadow evidence and never gates or
+    // relabels those candidates.
+    const crossStrategyAuthorityInScope =
+      crossStrategyArbitrationEnabled && approvedScopeAtPersist !== null;
     const crossStrategyGatePassed =
-      !crossStrategyArbitrationEnabled || crossStrategyAuthorizedForCandidate !== null;
+      !crossStrategyAuthorityInScope || crossStrategyAuthorizedForCandidate !== null;
     const canExecute =
       preliminaryCanExecute &&
       !oppositePositionStateUnavailable &&
@@ -3141,7 +3202,7 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
           ...(reversalEntryQuarantine.blocked
             ? [`M1_REVERSAL_EVIDENCE_QUARANTINED_${reversalEntryQuarantine.reason}`]
             : []),
-          ...(crossStrategyArbitrationEnabled && !crossStrategyAuthorizedForCandidate
+          ...(crossStrategyAuthorityInScope && !crossStrategyAuthorizedForCandidate
             ? [
                 !crossStrategyContext?.decision
                   ? 'CROSS_STRATEGY_ARBITRATION_UNAVAILABLE'
@@ -3651,11 +3712,16 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
         // Cross-strategy intelligence (directive 2026-12-02): the shared
         // immutable snapshot, six evaluator summaries, ONE arbitration
         // decision and the fail-closed reversal-entry quarantine record.
-        // Finding 4 (2026-12-01): the record is explicitly labeled shadow vs
-        // authorized; a shadow decision is never presented as execution
-        // authority, and an authorized record always carries the full
-        // decision-time binding (exact verified DEMO account, instrument,
-        // direction, family, snapshot fingerprint, decision time).
+        // Finding 4 (2026-12-01) + second review (2026-12-02): the record is
+        // explicitly labeled shadow vs authorized from the BOUND authority
+        // (never from the raw arbitration verdict); a shadow decision is
+        // never presented as execution authority; an authorized record
+        // always carries the full decision-time binding (exact approved DEMO
+        // owner+connection scope, instrument, direction, EXACT admission
+        // family, snapshot fingerprint, decision time, credential
+        // generation) and RETAINS the original legacy route — this persisted
+        // record is the durable anti-forgery anchor re-verified at the
+        // actual final broker dispatch boundary.
         crossStrategy: crossStrategyContext
           ? {
               snapshotFingerprint: crossStrategyContext.snapshot.fingerprint,
@@ -3680,6 +3746,10 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
                 ? ('authorized' as const)
                 : ('shadow' as const),
               executionAuthorityPath: executionAuthorityPathAtPersist,
+              originalExecutionAuthorityPath: originalExecutionAuthorityPathAtPersist,
+              strategyRoute: persistStrategyRoute,
+              admissionFamily: crossStrategyAdmissionFamily,
+              legacyConcessions: crossStrategyLegacyConcessions,
               authorityBinding: crossStrategyAuthorizedForCandidate,
               authorityBindingRefusalReason: crossStrategyAuthorizedForCandidate
                 ? null
@@ -3877,6 +3947,7 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
           },
           crossStrategyContext ?? null,
           reversalEntryQuarantine,
+          crossStrategyBindingAtPersist ?? null,
         );
       } finally {
         timings.orderDispatchMs = Math.max(0, Date.now() - dispatchStartedAt);
@@ -4076,6 +4147,7 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
     reversalEntryQuarantineAtPersist: ReturnType<
       typeof evaluateReversalEntryQuarantine
     > | null = null,
+    crossStrategyBindingAtPersist: ReturnType<typeof bindCrossStrategyAuthorization> | null = null,
   ): Promise<void> {
     const session = this.executionService
       ? await this.executionService.getActiveSession(userId)
@@ -4115,11 +4187,16 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       extensionExhaustionDemoScout?.eligible === true;
     // ---------------------------------------------------------------------
     // Cross-strategy quarantine + arbitration re-check (defense in depth,
-    // directive 2026-12-02). Recomputed from the CANONICAL submit-time
-    // authority flags; any disagreement with the persistCandidate-side
-    // decision still fails closed. No configuration can disable this.
+    // directive 2026-12-02; reworked per the SECOND independent review,
+    // 2026-12-02). Recomputed from the CANONICAL submit-time authority flags
+    // with a FRESH connection scope read and the REAL clock; any
+    // disagreement with the persistCandidate-side decision still fails
+    // closed. No configuration can disable this.
     // ---------------------------------------------------------------------
-    const executionAuthorityPathAtSubmit: string | null = demoAlternativeTrial?.eligible
+    // The ORIGINAL legacy route retained (never replaced by the resolved
+    // cross-strategy path) so the quarantine can reject a banned route even
+    // when a binding exists.
+    const originalExecutionAuthorityPathAtSubmit: string | null = demoAlternativeTrial?.eligible
       ? demoAlternativeTrial.artifact === COUNTER_PILOT_ARTIFACT
         ? 'DEMO_EXPERT_COUNTER_ENTRY_PILOT'
         : demoAlternativeTrial.artifact === ADVISORY_ALTERNATE_ARTIFACT
@@ -4136,35 +4213,77 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
             : (multimodelDemo?.authority.authorityPath ?? null);
     const crossStrategyArbitrationEnabledAtSubmit =
       this.config.get<string>('IREXPRO_CROSS_STRATEGY_ARBITRATION', '') === 'enabled';
-    // Finding 4 (2026-12-01): the submit path re-derives the BOUND authority
-    // from the shared context (verified exact DEMO scope, instrument,
-    // direction, family, snapshot fingerprint, decision-time freshness). The
-    // precomputed binding is never trusted blindly; a direction-only match
-    // authorizes nothing. PAPER/LIVE/unverified scopes can never bind.
+    // Second review: FRESH connection/session/approval evidence at submit —
+    // the submit path never trusts the cached decision-time scope. A
+    // rebind (credential rotation), revocation (disconnect) or account
+    // change between decision and submit refuses the binding.
+    const approvedScopeAtSubmit = crossStrategyArbitrationEnabledAtSubmit
+      ? this.resolveApprovedCrossStrategyScope(userId, brokerConnectionId)
+      : null;
+    const crossStrategyAuthorityInScopeAtSubmit =
+      crossStrategyArbitrationEnabledAtSubmit && approvedScopeAtSubmit !== null;
+    const freshScopeAtSubmit = crossStrategyAuthorityInScopeAtSubmit
+      ? await resolveVerifiedBrokerScope(
+          this.evidence,
+          userId,
+          brokerConnectionId,
+          brokerMarketContext?.marketDataAuthority === 'BROKER_NATIVE' ? 'BROKER_NATIVE' : 'OTHER',
+        )
+      : null;
+    const submitStrategyRoute = useM5EarlyTransitionHandoff
+      ? 'EARLY_TRANSITION'
+      : (multimodelDemo?.ensemble.strategyRoute ?? null);
+    const submitReversalTimingBridge =
+      multimodelDemo?.authority.reversalTimingBridge === true &&
+      demoAlternativeTrial?.eligible !== true;
+    const crossStrategyAdmissionFamilyAtSubmit = deriveCrossStrategyAdmissionFamily({
+      strategyRoute: submitStrategyRoute,
+      m1Route: routeDecision.route,
+    });
+    const crossStrategyLegacyConcessionsAtSubmit = {
+      alternateTrialEligible: demoAlternativeTrial?.eligible === true,
+      professionalM1Fallback: useProfessionalM1Fallback,
+      m5EarlyTransitionHandoff: useM5EarlyTransitionHandoff,
+      extensionExhaustionScout: useExtensionExhaustionDemoScout,
+      reversalTimingBridge: submitReversalTimingBridge,
+    };
+    // Finding 4 + second review: the submit path re-derives the BOUND
+    // authority from the shared arbitration decision against the FRESH scope
+    // and the REAL clock (the 90s one-slot expiry is enforced against the
+    // actual current time, not the slot time). The persist-side binding is
+    // never trusted blindly; a direction-only match authorizes nothing;
+    // PAPER/LIVE/unverified/disconnected scopes and active legacy
+    // concessions can never bind.
     const crossStrategyBindingAtSubmit =
-      crossStrategyContext && crossStrategyArbitrationEnabledAtSubmit
+      crossStrategyContext && crossStrategyAuthorityInScopeAtSubmit && freshScopeAtSubmit
         ? bindCrossStrategyAuthorization({
             decision: crossStrategyContext.decision,
             candidate: { instrument: candidate.instrument, direction: candidate.direction },
-            scope: crossStrategyContext.scope,
+            scope: freshScopeAtSubmit,
+            approvedScope: approvedScopeAtSubmit,
+            originalExecutionAuthorityPath: originalExecutionAuthorityPathAtSubmit,
+            admissionFamily: crossStrategyAdmissionFamilyAtSubmit,
+            legacyConcessions: crossStrategyLegacyConcessionsAtSubmit,
+            sessionAuthorityGeneration:
+              typeof (session as { authorityGeneration?: number } | null | undefined)
+                ?.authorityGeneration === 'number'
+                ? (session as unknown as { authorityGeneration: number }).authorityGeneration
+                : null,
             userId,
             brokerConnectionId,
-            now: decisionTime,
+            now: this.crossStrategySubmitClock(),
           })
         : null;
     const crossStrategyAuthorizedAtSubmit = crossStrategyBindingAtSubmit?.binding ?? null;
     const executionAuthorityPathAtSubmitResolved = crossStrategyAuthorizedAtSubmit
       ? CROSS_STRATEGY_AUTHORITY_PATH
-      : executionAuthorityPathAtSubmit;
+      : originalExecutionAuthorityPathAtSubmit;
     const reversalEntryQuarantineAtSubmit = evaluateReversalEntryQuarantine({
-      strategyRoute: useM5EarlyTransitionHandoff
-        ? 'EARLY_TRANSITION'
-        : (multimodelDemo?.ensemble.strategyRoute ?? null),
+      strategyRoute: submitStrategyRoute,
       m1Route: routeDecision.route,
+      originalExecutionAuthorityPath: originalExecutionAuthorityPathAtSubmit,
       executionAuthorityPath: executionAuthorityPathAtSubmitResolved,
-      reversalTimingBridge:
-        multimodelDemo?.authority.reversalTimingBridge === true &&
-        demoAlternativeTrial?.eligible !== true,
+      reversalTimingBridge: submitReversalTimingBridge,
       earlyTransitionFallbackTier: professionalM1Fallback?.tier ?? null,
       crossStrategyAuthorization: crossStrategyAuthorizedAtSubmit,
     });
@@ -4186,7 +4305,10 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       );
       return;
     }
-    if (crossStrategyArbitrationEnabledAtSubmit && crossStrategyAuthorizedAtSubmit === null) {
+    // The fail-closed arbitration gate applies ONLY inside the exact
+    // approved DEMO owner+connection scope; outside it the legacy path
+    // behavior is preserved (shadow evidence, no gating, no relabeling).
+    if (crossStrategyAuthorityInScopeAtSubmit && crossStrategyAuthorizedAtSubmit === null) {
       await this.evidence.markOutcomeState(
         decisionId,
         'RISK_REJECTED',
@@ -4200,6 +4322,42 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
               }`,
       );
       return;
+    }
+
+    // Second review: REBIND continuity — with the submit-time binding in
+    // hand, it must be the SAME authorization that was bound at decision
+    // time (persist). A submit-only binding (scope/approval appeared between
+    // persist and submit) or a changed continuity fact (credential rotation
+    // between the two bindings) is a REBIND and fails closed.
+    if (crossStrategyAuthorityInScopeAtSubmit) {
+      const persistBinding = crossStrategyBindingAtPersist?.binding ?? null;
+      const continuityMismatch =
+        (persistBinding !== null) !== (crossStrategyAuthorizedAtSubmit !== null) ||
+        (persistBinding !== null &&
+          crossStrategyAuthorizedAtSubmit !== null &&
+          (persistBinding.decisionId !== crossStrategyAuthorizedAtSubmit.decisionId ||
+            persistBinding.snapshotFingerprint !==
+              crossStrategyAuthorizedAtSubmit.snapshotFingerprint ||
+            persistBinding.instrument !== crossStrategyAuthorizedAtSubmit.instrument ||
+            persistBinding.decision !== crossStrategyAuthorizedAtSubmit.decision ||
+            persistBinding.selectedFamily !== crossStrategyAuthorizedAtSubmit.selectedFamily ||
+            persistBinding.admissionFamily !== crossStrategyAuthorizedAtSubmit.admissionFamily ||
+            persistBinding.credentialGeneration !==
+              crossStrategyAuthorizedAtSubmit.credentialGeneration ||
+            persistBinding.brokerConnectionId !==
+              crossStrategyAuthorizedAtSubmit.brokerConnectionId ||
+            persistBinding.userId !== crossStrategyAuthorizedAtSubmit.userId ||
+            persistBinding.originalExecutionAuthorityPath !==
+              crossStrategyAuthorizedAtSubmit.originalExecutionAuthorityPath));
+      if (continuityMismatch) {
+        await this.evidence.markOutcomeState(
+          decisionId,
+          'RISK_REJECTED',
+          new Date(),
+          'CROSS_STRATEGY_AUTHORITY_REBIND_MISMATCH',
+        );
+        return;
+      }
     }
     const requiredExecutionMode = professionalDemoPhase
       ? ExecutionMode.FULL_AUTO
@@ -4784,13 +4942,50 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
             multimodel_trained_expert_long_votes: multimodelDemo?.trainedExpert.longVotes ?? null,
             multimodel_trained_expert_short_votes: multimodelDemo?.trainedExpert.shortVotes ?? null,
             multimodel_execution_authority: professionalDemoPhase
-              ? useProfessionalM1Fallback
-                ? 'M1_PROFESSIONAL_FALLBACK'
-                : 'DEMO_FULL_AUTO_PROMOTED'
+              ? crossStrategyAuthorizedAtSubmit
+                ? 'CROSS_STRATEGY_ARBITRATED'
+                : useProfessionalM1Fallback
+                  ? 'M1_PROFESSIONAL_FALLBACK'
+                  : 'DEMO_FULL_AUTO_PROMOTED'
               : null,
             // Canonical submit-time authority path (also consumed by the
-            // reversal-entry quarantine re-check above).
-            multimodel_execution_authority_path: executionAuthorityPathAtSubmit,
+            // reversal-entry quarantine re-check above). Truthful per the
+            // second independent review: this is the RESOLVED path
+            // (CROSS_STRATEGY_ARBITRATION only when a complete submit-time
+            // binding exists), and the ORIGINAL legacy route is retained
+            // separately — never a relabel.
+            multimodel_execution_authority_path: executionAuthorityPathAtSubmitResolved,
+            multimodel_original_execution_authority_path: originalExecutionAuthorityPathAtSubmit,
+            // The durable strategy-to-order execution contract claim. Present
+            // ONLY when the submit-time binding exists; re-verified against
+            // the persisted decision record + CURRENT durable state at the
+            // actual final broker dispatch boundary. Null for shadow
+            // decisions — a shadow arbitration never claims authority.
+            cross_strategy_execution_contract: crossStrategyAuthorizedAtSubmit
+              ? {
+                  artifact: 'cross-strategy-execution-contract-v1',
+                  authorityPath: CROSS_STRATEGY_AUTHORITY_PATH,
+                  decisionId: crossStrategyAuthorizedAtSubmit.decisionId,
+                  instrument: crossStrategyAuthorizedAtSubmit.instrument,
+                  direction: crossStrategyAuthorizedAtSubmit.decision,
+                  family: crossStrategyAuthorizedAtSubmit.selectedFamily,
+                  admissionFamily: crossStrategyAuthorizedAtSubmit.admissionFamily,
+                  snapshotFingerprint: crossStrategyAuthorizedAtSubmit.snapshotFingerprint,
+                  decisionTime: crossStrategyAuthorizedAtSubmit.decisionTime,
+                  authorizedAt: crossStrategyAuthorizedAtSubmit.authorizedAt,
+                  brokerConnectionId: crossStrategyAuthorizedAtSubmit.brokerConnectionId,
+                  userId: crossStrategyAuthorizedAtSubmit.userId,
+                  credentialGeneration: crossStrategyAuthorizedAtSubmit.credentialGeneration,
+                  sessionAuthorityGeneration:
+                    crossStrategyAuthorizedAtSubmit.sessionAuthorityGeneration,
+                  originalExecutionAuthorityPath:
+                    crossStrategyAuthorizedAtSubmit.originalExecutionAuthorityPath,
+                  legacyConcessionsActive: false,
+                  bypassesBrokerRisk: false,
+                  bypassesRiskAuthorization: false,
+                  modifiesOpenPositions: false,
+                }
+              : null,
             reversal_entry_quarantine: reversalQuarantineRecordAtSubmit
               ? {
                   artifact: reversalQuarantineRecordAtSubmit.artifact,
@@ -4799,6 +4994,8 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
                   strategy_route: reversalQuarantineRecordAtSubmit.strategyRoute,
                   m1_route: reversalQuarantineRecordAtSubmit.m1Route,
                   execution_authority_path: reversalQuarantineRecordAtSubmit.executionAuthorityPath,
+                  original_execution_authority_path:
+                    reversalQuarantineRecordAtSubmit.originalExecutionAuthorityPath,
                   quarantined_path: reversalQuarantineRecordAtSubmit.quarantinedPath,
                   cross_strategy_decision_id:
                     reversalQuarantineRecordAtSubmit.crossStrategyDecisionId,
@@ -4816,9 +5013,23 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
                   decision_id: crossStrategyContext.decision.decisionId,
                   snapshot_fingerprint: crossStrategyContext.decision.snapshotFingerprint,
                   rule_trace: crossStrategyContext.decision.ruleTrace,
-                  execution_authority: crossStrategyContext.decision.authorized
+                  // Truthful labels (second review): execution authority comes
+                  // from the SUBMIT-TIME BINDING, never from the raw
+                  // arbitration verdict — a shadow-mode decision is labeled
+                  // NONE/shadow even when the arbiter's internal verdict is
+                  // authorized.
+                  mode: crossStrategyAuthorizedAtSubmit
+                    ? ('authorized' as const)
+                    : ('shadow' as const),
+                  execution_authority: crossStrategyAuthorizedAtSubmit
                     ? 'CROSS_STRATEGY_ARBITRATED'
                     : 'NONE',
+                  authority_binding_refusal_reason: crossStrategyAuthorizedAtSubmit
+                    ? null
+                    : (crossStrategyBindingAtSubmit?.reason ??
+                      (crossStrategyAuthorityInScopeAtSubmit
+                        ? 'ARBITRATION_UNAVAILABLE'
+                        : 'ARBITRATION_OUT_OF_APPROVED_SCOPE')),
                 }
               : null,
             m5_early_transition_handoff: useM5EarlyTransitionHandoff,
@@ -5054,13 +5265,15 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
               this.rolloutPolicy.routeNetExpectedRFloors[
                 routeDecision.route as Exclude<M1TacticalRoute, 'ABSTAIN'>
               ],
-            m1_execution_authority: professionalDemoPhase
-              ? useProfessionalM1Fallback
-                ? 'DEMO_FULL_AUTO_M1_FALLBACK'
-                : useExtensionExhaustionDemoScout
-                  ? 'DEMO_EXTENSION_EXHAUSTION_SCOUT'
-                  : 'DEMO_FULL_AUTO_PROMOTED'
-              : 'PAPER_ONLY_RESEARCH',
+            m1_execution_authority: crossStrategyAuthorizedAtSubmit
+              ? 'CROSS_STRATEGY_ARBITRATED'
+              : professionalDemoPhase
+                ? useProfessionalM1Fallback
+                  ? 'DEMO_FULL_AUTO_M1_FALLBACK'
+                  : useExtensionExhaustionDemoScout
+                    ? 'DEMO_EXTENSION_EXHAUSTION_SCOUT'
+                    : 'DEMO_FULL_AUTO_PROMOTED'
+                : 'PAPER_ONLY_RESEARCH',
           },
         }),
       );
@@ -5306,5 +5519,38 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       return this.config.get<string>('vpsForexScanner.m1MarketDataConnectionId', '').trim();
     }
     return this.config.get<string>('vpsForexScanner.brokerConnectionId', '').trim();
+  }
+
+  /**
+   * The EXACT approved cross-strategy DEMO owner+connection scope (second
+   * independent review, 2026-12-02): BOTH config values must be set and must
+   * match the candidate's user + broker connection. Any other candidate
+   * (PAPER research, LIVE, unapproved DEMO connections) is outside the
+   * authority's scope and keeps its legacy path behavior — the global feature
+   * flag never gates it.
+   */
+  private resolveApprovedCrossStrategyScope(
+    userId: string,
+    brokerConnectionId: string,
+  ): ApprovedCrossStrategyScope | null {
+    const approvedUserId = this.config
+      .get<string>('IREXPRO_CROSS_STRATEGY_DEMO_USER_ID', '')
+      .trim();
+    const approvedConnectionId = this.config
+      .get<string>('IREXPRO_CROSS_STRATEGY_DEMO_BROKER_CONNECTION_ID', '')
+      .trim();
+    if (!approvedUserId || !approvedConnectionId) return null;
+    if (approvedUserId !== userId || approvedConnectionId !== brokerConnectionId) return null;
+    return { userId, brokerConnectionId };
+  }
+
+  /**
+   * The REAL clock for submit-time authorization expiry (second independent
+   * review): the 90s one-slot freshness is measured against the actual
+   * current time at submit, not the slot decision time. Protected seam so
+   * integration tests can inject a controlled clock.
+   */
+  protected crossStrategySubmitClock(): Date {
+    return new Date();
   }
 }

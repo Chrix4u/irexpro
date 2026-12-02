@@ -585,6 +585,130 @@ describe('ExecutionOrchestrator', () => {
     });
   });
 
+  // ─── Second independent review (PR #917, 2026-12-02): the strategy
+  // ─── execution contract gate at the ACTUAL final dispatch boundary. ──────
+
+  describe('dispatchOrder() — strategy execution contract gate (PR #917 second review)', () => {
+    let contractMock: { verifyAtFinalDispatch: jest.Mock };
+    /** The same intent WITH the cross-strategy execution contract claim. */
+    let claimingIntent: ExecutionIntent;
+
+    beforeEach(() => {
+      contractMock = { verifyAtFinalDispatch: jest.fn() };
+      (orchestrator as unknown as Record<string, unknown>).strategyExecutionContractService =
+        contractMock;
+      claimingIntent = {
+        ...intent,
+        tradeIntentId: 'intent-1',
+        strategyExecutionContractClaim: {
+          artifact: 'cross-strategy-execution-contract-v1',
+          authorityPath: 'CROSS_STRATEGY_ARBITRATION',
+        },
+      };
+    });
+
+    it('a NON-claiming NEW-EXPOSURE intent (legacy path) NEVER touches the gate', async () => {
+      await orchestrator.dispatchOrder(intent, connection);
+      expect(contractMock.verifyAtFinalDispatch).not.toHaveBeenCalled();
+      expect(adapter.placeOrder).toHaveBeenCalledTimes(1);
+    });
+
+    it('a NEW-EXPOSURE intent claiming the contract is verified against the persisted binding BEFORE the market-safety gate and the commitment', async () => {
+      contractMock.verifyAtFinalDispatch.mockResolvedValue({
+        applies: false,
+        ok: true,
+      });
+      await orchestrator.dispatchOrder(claimingIntent, connection);
+      expect(contractMock.verifyAtFinalDispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId,
+          brokerConnectionId: connection.id,
+          signalId: 'signal-1',
+          tradeIntentId: 'intent-1',
+          instrument: 'EURUSD',
+          direction: 'BUY',
+        }),
+      );
+    });
+
+    it('a VERIFIED claim proceeds to the provider dispatch (positive path)', async () => {
+      contractMock.verifyAtFinalDispatch.mockResolvedValue({
+        applies: true,
+        ok: true,
+        contract: { decisionId: 'csa-1', authorityPath: 'CROSS_STRATEGY_ARBITRATION' },
+      });
+      const outcome = await orchestrator.dispatchOrder(claimingIntent, connection);
+      expect(outcome.outcome).toBe('FILLED');
+      expect(adapter.placeOrder).toHaveBeenCalledTimes(1);
+    });
+
+    it('a FORGED / EXPIRED / REVOKED / MISMATCHED claim: terminal REJECT, ZERO provider calls, typed FinalDispatchBlockedException', async () => {
+      contractMock.verifyAtFinalDispatch.mockResolvedValue({
+        applies: true,
+        ok: false,
+        reason: 'CLAIM_FORGED_NO_PERSISTED_DECISION',
+        detail: 'no persisted decision record exists for this signal',
+      });
+
+      await expect(
+        orchestrator.dispatchOrder(claimingIntent, connection, {
+          grantId: 'grant-1',
+          origin: 'PIPELINE',
+        }),
+      ).rejects.toMatchObject({ code: 'STRATEGY_EXECUTION_CONTRACT_INVALID' });
+
+      expect(orderService.rejectOrder).toHaveBeenCalledWith(
+        'order-1',
+        expect.stringContaining('STRATEGY_EXECUTION_CONTRACT_CLAIM_FORGED_NO_PERSISTED_DECISION'),
+      );
+      // ZERO provider calls and NOTHING consumed (the gate runs BEFORE the
+      // commitment — the grant is never consumed for an unverified claim).
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
+      expect(boundaryMock.commitProviderDispatch).not.toHaveBeenCalled();
+      expect(auditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: AuditAction.ORDER_REJECTED,
+          metadata: expect.objectContaining({
+            blockedReason: 'CLAIM_FORGED_NO_PERSISTED_DECISION',
+            dispatchCertainty: 'DEFINITELY_NOT_SENT',
+            gate: 'STRATEGY_EXECUTION_CONTRACT',
+          }),
+        }),
+      );
+    });
+
+    it('an unresolvable verifier fails CLOSED for claiming intents (never silently verified)', async () => {
+      (orchestrator as unknown as Record<string, unknown>).strategyExecutionContractService =
+        undefined;
+      await expect(orchestrator.dispatchOrder(claimingIntent, connection)).rejects.toMatchObject({
+        code: 'STRATEGY_EXECUTION_CONTRACT_INVALID',
+      });
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
+    });
+
+    it('an unresolvable verifier NEVER blocks a non-claiming legacy intent', async () => {
+      (orchestrator as unknown as Record<string, unknown>).strategyExecutionContractService =
+        undefined;
+      const outcome = await orchestrator.dispatchOrder(intent, connection);
+      expect(outcome.outcome).toBe('FILLED');
+      expect(adapter.placeOrder).toHaveBeenCalledTimes(1);
+    });
+
+    it('CLOSE_POSITION dispatches (protective exits) NEVER pass through the contract gate — even with a claim on the intent', async () => {
+      const closeIntent: ExecutionIntent = {
+        ...claimingIntent,
+        clientOrderId: 'close-trade-1',
+        direction: 'SELL',
+        providerAction: 'CLOSE_POSITION',
+        providerReferenceId: 'ext-pos-9',
+      };
+      await orchestrator.dispatchOrder(closeIntent, connection);
+      expect(contractMock.verifyAtFinalDispatch).not.toHaveBeenCalled();
+      expect(adapter.closeOrder).toHaveBeenCalledTimes(1);
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
+    });
+  });
+
   // ─── Round 7.1 (P0-1): pre-dispatch environment fence ─────────────────────
 
   // ─── Round 7.1 (P0-4): fail-closed action router ──────────────────────────

@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { BrokerConnection } from '../../broker/entities/broker-connection.entity';
 import { BrokerService } from '../../broker/broker.service';
@@ -32,6 +32,14 @@ import {
   OrderCapabilityError,
 } from '../../broker/interfaces/order-capability';
 import { FinalDispatchBoundary, FinalDispatchBlockedException } from './final-dispatch-boundary';
+// Second independent review (PR #917, 2026-12-02): the strategy-to-order
+// execution contract gate — the persisted cross-strategy intent binding is
+// re-verified at the ACTUAL final broker dispatch boundary, immediately
+// before the provider-dispatch commitment (zero provider calls on failure).
+import {
+  StrategyExecutionContractService,
+  type StrategyExecutionContractVerification,
+} from './strategy-execution-contract.service';
 // Round 7 (P1 metrics — audit R7-audit-C A6): dependency-free in-process
 // counters (lazy ModuleRef seam — see the metrics getter below).
 import { MetricsService } from '../../metrics/metrics.service';
@@ -114,6 +122,16 @@ export class ExecutionOrchestrator {
     /** Round 7 (P1 metrics): lazy MetricsService seam (never a constructor
      * injection — see the metrics getter for the DI decision). */
     private readonly moduleRef: ModuleRef,
+    // Second independent review (PR #917, 2026-12-02): the strategy-to-order
+    // execution contract verification at the ACTUAL final broker dispatch
+    // boundary — the persisted cross-strategy intent binding is re-verified
+    // here (restart/retry/queued-safe; forged/expired/revoked evidence fails
+    // closed with ZERO provider calls). Optional so the pre-existing direct
+    // constructions stay untouched; a runtime that cannot resolve it fails
+    // CLOSED for intents claiming the cross-strategy authority (legacy
+    // paths — protective exits included — are unaffected).
+    @Optional()
+    private readonly strategyExecutionContractService?: StrategyExecutionContractService,
   ) {}
 
   /**
@@ -330,6 +348,99 @@ export class ExecutionOrchestrator {
     );
   }
 
+  /**
+   * The STRATEGY EXECUTION CONTRACT GATE (second independent review of
+   * PR #917, 2026-12-02) — the downstream persisted-intent binding
+   * verification at the ACTUAL final broker dispatch boundary. Fail-closed
+   * on every unprovable fact: a typed terminal rejection with ZERO provider
+   * calls and NOTHING consumed. Only NEW-EXPOSURE PLACE intents that CLAIM
+   * the CROSS_STRATEGY_ARBITRATION authority are verified; legacy paths and
+   * protective exits are untouched.
+   */
+  private async assertStrategyExecutionContract(
+    intent: ExecutionIntent,
+    connection: BrokerConnection,
+    orderId: string,
+  ): Promise<void> {
+    // The claim on the intent is a ROUTING hint from durable state, never
+    // authority: only a claiming intent passes through the gate, so legacy
+    // paths (PAPER/LIVE, protective exits, non-scheduler signals) keep
+    // their exact existing behavior.
+    if (!intent.strategyExecutionContractClaim) return;
+    let verification: StrategyExecutionContractVerification;
+    if (!this.strategyExecutionContractService) {
+      // The verifier itself is unavailable: a claiming intent can never be
+      // verified → fail closed (legacy intents never reach this branch).
+      verification = {
+        applies: true,
+        ok: false,
+        reason: 'CONTRACT_SERVICE_UNAVAILABLE',
+        detail:
+          'the strategy execution contract verifier is unavailable — an intent claiming the cross-strategy authority cannot be verified at the dispatch boundary (fail closed)',
+      };
+    } else {
+      verification = await this.strategyExecutionContractService.verifyAtFinalDispatch({
+        userId: intent.userId,
+        brokerConnectionId: connection.id,
+        signalId: intent.signalId ?? null,
+        tradeIntentId: intent.tradeIntentId ?? null,
+        instrument: intent.instrument,
+        direction: intent.direction,
+      });
+    }
+    if (verification.applies && !verification.ok) {
+      const reason = `STRATEGY_EXECUTION_CONTRACT_${verification.reason}: ${verification.detail}`;
+      this.logger.warn(
+        `Strategy execution contract blocked order ${orderId} ` +
+          `(${intent.instrument} ${intent.direction}, signal=${intent.signalId ?? 'n/a'}): ` +
+          `${verification.reason}`,
+      );
+      await this.orderService
+        .rejectOrder(orderId, reason)
+        .catch((rejectErr) =>
+          this.logger.error(
+            `Order ${orderId} could not be marked REJECTED after the strategy ` +
+              `execution contract block (${(rejectErr as Error).message}) — reconciliation will converge it`,
+          ),
+        );
+      await this.emitOrderEvent(DomainEventType.ORDER_REJECTED, intent, { id: orderId } as Order, {
+        status: OrderStatus.REJECTED,
+        reason: `${reason} [${verification.reason}]`,
+      });
+      await this.auditService.log({
+        actorUserId: intent.userId,
+        action: AuditAction.ORDER_REJECTED,
+        resourceType: 'Order',
+        resourceId: orderId,
+        metadata: {
+          clientOrderId: intent.clientOrderId,
+          reason,
+          blockedReason: verification.reason,
+          gate: 'STRATEGY_EXECUTION_CONTRACT',
+          orderStatus: OrderStatus.REJECTED,
+          dispatchCertainty: ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+          signalId: intent.signalId ?? null,
+          tradeIntentId: intent.tradeIntentId ?? null,
+          instrument: intent.instrument,
+          direction: intent.direction,
+        },
+        severity: AuditSeverity.WARNING,
+      });
+      this.metrics?.increment(METRIC_NAMES.DISPATCH_BLOCKS, {
+        gate: 'STRATEGY_EXECUTION_CONTRACT',
+      });
+      // The typed FinalDispatchBlockedException proves ZERO provider calls —
+      // executeTrade applies the DEFINITELY_NOT_SENT trade outcome (CAS
+      // PENDING → REJECTED) and terminally rejects the intent, exactly like
+      // the other pre-commitment boundary blocks.
+      throw new FinalDispatchBlockedException(
+        'STRATEGY_EXECUTION_CONTRACT_INVALID',
+        `the strategy-to-order execution contract is not verifiable [${verification.reason}] — ${verification.detail}`,
+        { gate: 'STRATEGY_EXECUTION_CONTRACT', blockedReason: verification.reason },
+      );
+    }
+  }
+
   /** The dispatch critical section (§14: ALWAYS under the account lease). */
   private async dispatchOrderUnderLease(
     intent: ExecutionIntent,
@@ -473,6 +584,29 @@ export class ExecutionOrchestrator {
         }
         throw err;
       }
+    }
+
+    // ── SECOND INDEPENDENT REVIEW (PR #917, 2026-12-02): the STRATEGY
+    // EXECUTION CONTRACT GATE — enforced at the ACTUAL final broker dispatch
+    // boundary, inside the per-account dispatch critical section, immediately
+    // before the market-safety gate and the provider-dispatch commitment.
+    // Scope: NEW-EXPOSURE PLACE intents ONLY (risk-reducing dispatches —
+    // protective exits, CLOSE/CANCEL/RECONCILE — are preserved untouched).
+    // When the durable trade intent claims the CROSS_STRATEGY_ARBITRATION
+    // authority, the claim is re-verified from CURRENT DURABLE STATE: the
+    // persisted decision record (anti-forgery anchor), the exact
+    // binding↔intent match, the one-slot freshness against the REAL clock
+    // (a queued/retried/restarted intent never dispatches stale), and the
+    // CURRENT broker connection scope (DEMO, CONNECTED, unchanged credential
+    // generation). A forged, expired, revoked or mismatched claim is a typed
+    // terminal REJECTION with ZERO provider calls and NOTHING consumed.
+    // Intents that do not claim the new authority (legacy PAPER/LIVE paths)
+    // pass through — their existing gates are unchanged.
+    if (
+      operationClass === ProviderOperationClass.NEW_EXPOSURE &&
+      intent.providerAction === 'PLACE'
+    ) {
+      await this.assertStrategyExecutionContract(intent, connection, order.id);
     }
 
     // ── ROUND 6 live-execution completion (§5/§18): the FINAL MARKET-SAFETY

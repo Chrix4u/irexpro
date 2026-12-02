@@ -47,7 +47,9 @@ const snapshot = (overrides: Record<string, unknown> = {}) => ({
       barTime: "2026-12-02T09:29:00Z",
       evaluatedAt: "2026-12-02T09:30:00Z",
       executionAuthority: "NONE",
-      blockers: ["CROSS_STRATEGY_AUTHORITY_BINDING_ARBITRATION_DISABLED_SHADOW_ONLY"],
+      blockers: [
+        "CROSS_STRATEGY_AUTHORITY_BINDING_ARBITRATION_DISABLED_SHADOW_ONLY",
+      ],
       crossStrategy: {
         snapshotFingerprint:
           "css-3f9a1c2b8d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
@@ -82,7 +84,11 @@ const snapshot = (overrides: Record<string, unknown> = {}) => ({
           afterCostExpectedR: 1.42,
           decisionId: "csa-1234abcd",
           ruleTrace: [
-            { rule: "R1_CONTINUATION_VS_WEAK_REVERSAL", detail: "longR1=true", outcome: "APPLY" },
+            {
+              rule: "R1_CONTINUATION_VS_WEAK_REVERSAL",
+              detail: "longR1=true",
+              outcome: "APPLY",
+            },
           ],
           authorized: false,
           mode: "shadow",
@@ -112,6 +118,7 @@ const snapshot = (overrides: Record<string, unknown> = {}) => ({
       currency: "USD",
       closedTrades: 12,
       unsettledTrades: 1,
+      closedMissingCloseTime: 0,
       grossGains: 210.5,
       grossLosses: -180.25,
       commissions: 72.0,
@@ -144,7 +151,9 @@ describe("StrategyIntelligence", () => {
     requestMock.mockResolvedValue(snapshot());
     render(<StrategyIntelligence brokerConnectionId="conn-1" />);
     fireEvent.click(screen.getByText("Strategy Intelligence"));
-    expect(await screen.findByText("Bullish Trend Continuation")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Bullish Trend Continuation"),
+    ).toBeInTheDocument();
     expect(screen.getByText("Bearish Trend Continuation")).toBeInTheDocument();
     expect(screen.getByText("Bullish Confirmed Reversal")).toBeInTheDocument();
     expect(screen.getByText("Bearish Confirmed Reversal")).toBeInTheDocument();
@@ -153,7 +162,9 @@ describe("StrategyIntelligence", () => {
     expect(screen.getAllByText("BUY").length).toBeGreaterThan(0);
     expect(screen.getAllByText("WAIT").length).toBeGreaterThan(0);
     expect(screen.getByText(/AUTHORIZE_CONTINUATION/)).toBeInTheDocument();
-    expect(screen.getAllByText(/shadow \(no execution authority\)/).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(/shadow \(no execution authority\)/).length,
+    ).toBeGreaterThan(0);
     expect(screen.getByText("-43.25")).toBeInTheDocument();
     expect(screen.getByText(/after-cost expected R 1.42/)).toBeInTheDocument();
   });
@@ -162,13 +173,18 @@ describe("StrategyIntelligence", () => {
     requestMock.mockResolvedValue(snapshot());
     render(<StrategyIntelligence brokerConnectionId="conn-1" />);
     fireEvent.click(screen.getByText("Strategy Intelligence"));
-    expect(await screen.findByText("Bullish Trend Continuation")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Bullish Trend Continuation"),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByText("Supporting and conflicting evidence"));
     expect(
-      screen.getAllByText(/STRUCTURE_TREND_UPTREND, EMA_GEOMETRY_ALIGNED/).length,
+      screen.getAllByText(/STRUCTURE_TREND_UPTREND, EMA_GEOMETRY_ALIGNED/)
+        .length,
     ).toBeGreaterThan(0);
     fireEvent.click(screen.getByText("Arbitration rule trace"));
-    expect(screen.getByText(/R1_CONTINUATION_VS_WEAK_REVERSAL/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/R1_CONTINUATION_VS_WEAK_REVERSAL/),
+    ).toBeInTheDocument();
   });
 
   it("displays uncalibrated instead of a fabricated probability", async () => {
@@ -184,7 +200,9 @@ describe("StrategyIntelligence", () => {
     render(<StrategyIntelligence brokerConnectionId="conn-1" />);
     fireEvent.click(screen.getByText("Strategy Intelligence"));
     expect(
-      await screen.findByText(/CROSS_STRATEGY_AUTHORITY_BINDING_ARBITRATION_DISABLED_SHADOW_ONLY/),
+      await screen.findByText(
+        /CROSS_STRATEGY_AUTHORITY_BINDING_ARBITRATION_DISABLED_SHADOW_ONLY/,
+      ),
     ).toBeInTheDocument();
     expect(screen.getByText(/NOT_APPLICABLE_CONTINUATION/)).toBeInTheDocument();
     expect(screen.getByText(/not blocked/)).toBeInTheDocument();
@@ -199,6 +217,7 @@ describe("StrategyIntelligence", () => {
             currency: "USD",
             closedTrades: 12,
             unsettledTrades: 1,
+            closedMissingCloseTime: 0,
             grossGains: 210.5,
             grossLosses: -180.25,
             commissions: 72.0,
@@ -210,6 +229,7 @@ describe("StrategyIntelligence", () => {
             currency: "EUR",
             closedTrades: 2,
             unsettledTrades: 0,
+            closedMissingCloseTime: 0,
             grossGains: 25.0,
             grossLosses: 0,
             commissions: 12.0,
@@ -221,7 +241,9 @@ describe("StrategyIntelligence", () => {
     );
     render(<StrategyIntelligence brokerConnectionId="conn-1" />);
     fireEvent.click(screen.getByText("Strategy Intelligence"));
-    expect(await screen.findByText("Bullish Trend Continuation")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Bullish Trend Continuation"),
+    ).toBeInTheDocument();
     expect(screen.getAllByText("USD").length).toBeGreaterThan(0);
     expect(screen.getAllByText("EUR").length).toBeGreaterThan(0);
     expect(screen.getByText("-1.50")).toBeInTheDocument();
@@ -232,7 +254,9 @@ describe("StrategyIntelligence", () => {
     render(<StrategyIntelligence brokerConnectionId="conn-1" />);
     fireEvent.click(screen.getByText("Strategy Intelligence"));
     expect(await screen.findByText(/primary window 480/)).toBeInTheDocument();
-    expect(screen.getByText(/60 \(60 bars\), 480 \(480 bars\)/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/60 \(60 bars\), 480 \(480 bars\)/),
+    ).toBeInTheDocument();
     expect(screen.getByText(/BROKER_NATIVE/)).toBeInTheDocument();
   });
 
@@ -254,7 +278,9 @@ describe("StrategyIntelligence", () => {
     requestMock.mockRejectedValue(new Error("network down"));
     render(<StrategyIntelligence brokerConnectionId="conn-1" />);
     fireEvent.click(screen.getByText("Strategy Intelligence"));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/unavailable right now/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /unavailable right now/,
+    );
   });
 
   it("discards a stale response after the broker connection changes", async () => {
@@ -266,7 +292,9 @@ describe("StrategyIntelligence", () => {
         }),
     );
     requestMock.mockResolvedValueOnce(snapshot());
-    const { rerender } = render(<StrategyIntelligence brokerConnectionId="conn-1" />);
+    const { rerender } = render(
+      <StrategyIntelligence brokerConnectionId="conn-1" />,
+    );
     fireEvent.click(screen.getByText("Strategy Intelligence"));
     await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(1));
     rerender(<StrategyIntelligence brokerConnectionId="conn-2" />);
@@ -279,7 +307,9 @@ describe("StrategyIntelligence", () => {
     // rendered content comes from the conn-2 response.
     resolveFirst(snapshot());
     await waitFor(() =>
-      expect(screen.getAllByText(/Bullish Trend Continuation/).length).toBeGreaterThan(0),
+      expect(
+        screen.getAllByText(/Bullish Trend Continuation/).length,
+      ).toBeGreaterThan(0),
     );
     expect(requestMock).toHaveBeenLastCalledWith(
       "/ai/strategy-intelligence?brokerConnectionId=conn-2",

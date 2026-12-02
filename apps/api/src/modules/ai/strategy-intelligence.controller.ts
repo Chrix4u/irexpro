@@ -16,6 +16,7 @@ interface StrategyIntelligenceSnapshotResponse {
     currency: string;
     closedTrades: number;
     unsettledTrades: number;
+    closedMissingCloseTime: number;
     grossGains: number;
     grossLosses: number;
     commissions: number;
