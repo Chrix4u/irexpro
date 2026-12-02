@@ -56,8 +56,9 @@ export class AddMaintenanceAdmissionBarrier1796241600000 implements MigrationInt
       CREATE FUNCTION trading.release_maintenance_admission(
         expected_revision bigint, owner_token uuid
       ) RETURNS bigint LANGUAGE plpgsql AS $$
-      DECLARE next_revision bigint;
-      DECLARE previous_label text;
+      DECLARE
+        next_revision bigint;
+        previous_label text;
       BEGIN
         SELECT operator_label INTO previous_label
           FROM trading.maintenance_admission
@@ -83,8 +84,9 @@ export class AddMaintenanceAdmissionBarrier1796241600000 implements MigrationInt
     await q.query(`
       CREATE FUNCTION trading.enforce_maintenance_admission()
       RETURNS trigger LANGUAGE plpgsql AS $$
-      DECLARE held_token uuid;
-      DECLARE target_status text;
+      DECLARE
+        held_token uuid;
+        target_status text;
       BEGIN
         -- Only activation and the existing NEW-exposure commitment edge.
         -- Close/CANCEL, fill booking, reconciliation and session ending are
@@ -125,6 +127,7 @@ export class AddMaintenanceAdmissionBarrier1796241600000 implements MigrationInt
   async down(q: QueryRunner): Promise<void> {
     // Runtime rollback should retain this additive migration and its fence.
     // Never remove the barrier while a maintenance owner holds it.
+    await q.query('LOCK TABLE trading.maintenance_admission IN ACCESS EXCLUSIVE MODE');
     await q.query(`
       DO $$
       BEGIN

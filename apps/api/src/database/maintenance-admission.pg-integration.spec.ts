@@ -179,9 +179,13 @@ describe('maintenance admission — real PostgreSQL interleavings', () => {
 
   it('fails closed for missing singleton evidence and refuses down while held', async () => {
     await acquire(a);
-    await expect(migration.down({ query } as unknown as QueryRunner)).rejects.toThrow(
-      'Maintenance barrier cannot be removed',
-    );
+    await a.startTransaction();
+    await expect(
+      migration.down({
+        query: (sql: string) => a.query(sql.replace(/trading\./g, schema + '.')),
+      } as unknown as QueryRunner),
+    ).rejects.toThrow('Maintenance barrier cannot be removed');
+    await a.rollbackTransaction();
     await release(a);
     await query('DELETE FROM trading.maintenance_admission WHERE id=1');
     await expect(
