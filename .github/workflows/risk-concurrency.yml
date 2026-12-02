@@ -92,5 +92,13 @@ jobs:
           COOKIE_SECRET: test_cookie_secret_min_16
         run: pnpm exec jest --config ./test/jest-pg.json --runInBand
 
+      - name: Rehearse relative protection receipt SQL on disposable database
+        shell: bash
+        env:
+          PGPASSWORD: ci_disposable_password
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/deployment/rehearse-live-protection-receipt-sql.py | psql -X -h localhost -p 5432 -U postgres -d irexpro_risk_concurrency -v ON_ERROR_STOP=1
+
       - name: Verify patch whitespace
         run: git diff --check origin/main...HEAD
