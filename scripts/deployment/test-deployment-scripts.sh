@@ -293,6 +293,7 @@ run_rollback() {
 bash -n "$SCRIPT_DIR/deploy-staging.sh"
 bash -n "$SCRIPT_DIR/rollback-staging.sh"
 node "$SCRIPT_DIR/staging-quiescence.cjs" --self-test
+node "$SCRIPT_DIR/maintenance-drain-audit.cjs" --self-test
 # Candidate release code is piped to node stdin, not invoked by filename.
 # This must execute the guard entry point in that exact runtime form.
 stdin_guard_output="$(node - --self-test < "$SCRIPT_DIR/staging-quiescence.cjs")"

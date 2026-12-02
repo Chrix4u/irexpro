@@ -80,3 +80,11 @@ qualification or an authorized host cutover. Direct privileged DB mutations,
 an external provider writer outside the commitment path, or an unreviewed
 legacy worker are outside this trigger's proof; inventory and fence them
 before any cutover.
+
+
+The additional read-only `scripts/deployment/maintenance-drain-audit.cjs`
+requires the expected held fence revision, counts *all* nonterminal orders
+without a one-hour age exception, and checks non-ended sessions plus
+unexpired grants/confirmations. Its success is only a database preflight,
+not native broker or worker-drain certification. No allocation or order
+is automatically released by this tool.
