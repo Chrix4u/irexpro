@@ -86,7 +86,7 @@ import type { RiskDecision } from '../../risk/interfaces/risk.interface';
 
 import { RiskGrantService } from '../../risk/risk-grant.service';
 import { CROSS_STRATEGY_AUTHORITY_PATH } from '../../ai/cross-strategy/cross-strategy-authority';
-import type { ContractConfigReader } from './strategy-execution-contract.service';
+import { ConfigService } from '@nestjs/config';
 import { CreateOrderFillEvidenceLedger1795564800000 } from '../../../database/migrations/1795564800000-CreateOrderFillEvidenceLedger';
 import { HardenOrderFillEvidenceLedger1795628400000 } from '../../../database/migrations/1795628400000-HardenOrderFillEvidenceLedger';
 
@@ -96,6 +96,8 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
   let dataSource: DataSource;
   let service: ExecutionService;
   let placeOrder: jest.Mock;
+  /** FOURTH REVIEW (finding 2): the synthetic adapter's authenticated connect. */
+  let adapterConnect: jest.Mock;
   let riskGrantRepo: Repository<RiskGrant>;
   let sessionRepo: Repository<TradingSession>;
   let confirmationRepo: Repository<ExecutionConfirmation>;
@@ -109,12 +111,12 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
   const intentId = '44444444-4444-4444-8444-444444444444';
   const nativeAccountId = 'demo-native-account-1';
 
-  /** Mutable dispatch-boundary configuration (revocation tests flip it). */
-  let configValues: Record<string, string>;
-  const configReader: ContractConfigReader = {
-    get: <T>(key: string, defaultValue?: T) =>
-      (key in configValues ? configValues[key] : (defaultValue as T)) as T,
-  };
+  /**
+   * Mutable dispatch-boundary configuration (revocation tests flip it via
+   * the REAL ConfigService.set — fourth review finding 1: the class-token
+   * dependency, never a structural double).
+   */
+  let configService: ConfigService;
 
   /** The market-safety gate seam (per-test override for latency tests). */
   let marketSafetyGate: { assertMarketSafeForDispatch: jest.Mock };
@@ -587,7 +589,15 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
     await new HardenOrderFillEvidenceLedger1795628400000().up({
       query: (sql: string) => dataSource.query(sql),
     } as never);
-    contractService = new StrategyExecutionContractService(dataSource, configReader);
+    // The dispatch-boundary configuration instance is created ONCE here so
+    // the contract service holds the SAME mutable instance the beforeEach
+    // resets and the revocation tests flip (real ConfigService.set).
+    configService = new ConfigService({
+      IREXPRO_CROSS_STRATEGY_ARBITRATION: 'enabled',
+      IREXPRO_CROSS_STRATEGY_DEMO_USER_ID: userId,
+      IREXPRO_CROSS_STRATEGY_DEMO_BROKER_CONNECTION_ID: connectionId,
+    });
+    contractService = new StrategyExecutionContractService(dataSource, configService);
   });
 
   afterAll(async () => {
@@ -633,12 +643,11 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
       [connectionId, userId, nativeAccountId],
     );
     // Restore the approved dispatch-boundary configuration before every
-    // case (the revocation tests flip it).
-    configValues = {
-      IREXPRO_CROSS_STRATEGY_ARBITRATION: 'enabled',
-      IREXPRO_CROSS_STRATEGY_DEMO_USER_ID: userId,
-      IREXPRO_CROSS_STRATEGY_DEMO_BROKER_CONNECTION_ID: connectionId,
-    };
+    // case (the revocation tests flip it via ConfigService.set on the SAME
+    // instance the contract service reads).
+    configService.set('IREXPRO_CROSS_STRATEGY_ARBITRATION', 'enabled');
+    configService.set('IREXPRO_CROSS_STRATEGY_DEMO_USER_ID', userId);
+    configService.set('IREXPRO_CROSS_STRATEGY_DEMO_BROKER_CONNECTION_ID', connectionId);
     marketSafetyGate = {
       assertMarketSafeForDispatch: jest.fn().mockResolvedValue(undefined),
     };
@@ -684,6 +693,10 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
         marketSlTpAttachedAtPlacement: true,
       }),
       setMode: jest.fn(),
+      // FOURTH REVIEW (finding 2): the authenticated connect echoes the
+      // native account id the credential proves at the broker — the same
+      // identity the verified contract binds (and the decrypted credential
+      // reference carries it too).
       connect: jest.fn().mockResolvedValue({
         success: true,
         accountType: BrokerMode.DEMO,
@@ -729,6 +742,7 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
       findConnectionsByIds: jest.fn().mockResolvedValue([connection]),
       isConnectionExecutable: jest.fn().mockReturnValue(true),
     } as unknown as BrokerService;
+    adapterConnect = adapter.connect as jest.Mock;
     const adapterRegistry = {
       getAdapter: jest.fn().mockReturnValue(adapter),
       getAdapterForConnection: jest.fn().mockReturnValue(adapter),
@@ -1151,7 +1165,7 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
     const signalId = 'aaaaaa01-0000-4000-8000-000000000018';
     await grantedClaimingTrade(signalId, contractClaimMetadata());
     // The flag is revoked between submit and dispatch.
-    configValues['IREXPRO_CROSS_STRATEGY_ARBITRATION'] = 'disabled';
+    configService.set('IREXPRO_CROSS_STRATEGY_ARBITRATION', 'disabled');
     const trade = await driveTrade(signalId);
     expect(placeOrder).not.toHaveBeenCalled();
     expect(trade.status).toBe('REJECTED');
@@ -1162,8 +1176,10 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
   it('APPROVED SCOPE (third review): a dispatch outside the configured approved owner+connection never dispatches', async () => {
     const signalId = 'aaaaaa01-0000-4000-8000-000000000019';
     await grantedClaimingTrade(signalId, contractClaimMetadata());
-    configValues['IREXPRO_CROSS_STRATEGY_DEMO_BROKER_CONNECTION_ID'] =
-      '99999999-9999-9999-9999-999999999999';
+    configService.set(
+      'IREXPRO_CROSS_STRATEGY_DEMO_BROKER_CONNECTION_ID',
+      '99999999-9999-9999-9999-999999999999',
+    );
     const trade = await driveTrade(signalId);
     expect(placeOrder).not.toHaveBeenCalled();
     expect(trade.status).toBe('REJECTED');
@@ -1242,5 +1258,46 @@ describe('Strategy execution contract — real PostgreSQL final-dispatch proof',
     expect(trade.status).toBe('REJECTED');
     const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
     expect(persisted?.brokerRejectionReason ?? '').toContain('[NATIVE_ACCOUNT_IDENTITY_MISMATCH]');
+  });
+
+  it('FOURTH REVIEW (finding 2): a credential AUTHENTICATING a different native account at dispatch never places (post-connect fence, honest committed-but-unsent accounting)', async () => {
+    const signalId = 'aaaaaa01-0000-4000-8000-000000000024';
+    await grantedClaimingTrade(signalId, contractClaimMetadata());
+    // The durable row still carries the bound account id (every stored-row
+    // check passes); only the AUTHENTICATED connect reveals the credential
+    // now proves a DIFFERENT native account.
+    adapterConnect.mockResolvedValueOnce({
+      success: true,
+      accountType: BrokerMode.DEMO,
+      accountId: 'native-account-CREDENTIAL-ROTATED-ELSEWHERE',
+    });
+    const trade = await driveTrade(signalId);
+    // ZERO provider writes, and the committed-but-unsent order/trade is
+    // HONESTLY recorded: RECONCILIATION_PENDING with the proven
+    // DEFINITELY_NOT_SENT certainty (this spec's fixture DataSource has no
+    // CapitalAllocation/OrderFillEvidence entities, so the immediate
+    // proven-unsent convergence defers to the scheduled sweep — the same
+    // honest committed-but-unsent accounting as a crash after commitment).
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(trade.status).toBe('RECONCILIATION_PENDING');
+    const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
+    expect(persisted?.dispatchCertainty).toBe('DEFINITELY_NOT_SENT');
+    expect(persisted?.brokerRejectionReason ?? '').toContain('authenticated native broker account');
+  });
+
+  it('FOURTH REVIEW (finding 2): a FAILED authenticated connect never places a contract-claiming order (post-connect fence)', async () => {
+    const signalId = 'aaaaaa01-0000-4000-8000-000000000025';
+    await grantedClaimingTrade(signalId, contractClaimMetadata());
+    adapterConnect.mockResolvedValueOnce({
+      success: false,
+      accountType: BrokerMode.DEMO,
+      error: 'handshake refused',
+    });
+    const trade = await driveTrade(signalId);
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(trade.status).toBe('RECONCILIATION_PENDING');
+    const persisted = await tradeRepo.findOne({ where: { id: trade.id } });
+    expect(persisted?.dispatchCertainty).toBe('DEFINITELY_NOT_SENT');
+    expect(persisted?.brokerRejectionReason ?? '').toContain('connect failed');
   });
 });

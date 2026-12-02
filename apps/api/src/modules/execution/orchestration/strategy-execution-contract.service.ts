@@ -1,4 +1,5 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import {
   CROSS_STRATEGY_AUTHORITY_PATH,
@@ -11,15 +12,8 @@ import {
 } from '../../ai/cross-strategy/reversal-entry-quarantine';
 
 /**
- * Minimal structural config seam — satisfied by NestJS ConfigService and by
- * test doubles alike (the verifier re-reads CURRENT config at the dispatch
- * boundary; it never trusts decision-time configuration).
+ * Config keys re-validated at the final dispatch boundary (revocation).
  */
-export interface ContractConfigReader {
-  get<T = unknown>(propertyPath: string, defaultValue?: T): T;
-}
-
-/** Config keys re-validated at the final dispatch boundary (revocation). */
 export const CROSS_STRATEGY_ARBITRATION_FLAG = 'IREXPRO_CROSS_STRATEGY_ARBITRATION';
 export const CROSS_STRATEGY_APPROVED_USER_KEY = 'IREXPRO_CROSS_STRATEGY_DEMO_USER_ID';
 export const CROSS_STRATEGY_APPROVED_CONNECTION_KEY =
@@ -30,8 +24,16 @@ export const CROSS_STRATEGY_AUTHORIZED_STRATEGY_CODE = 'external-irexpro-multimo
 
 /** Credential lifecycle states that are currently usable (fail closed). */
 const USABLE_CREDENTIAL_STATUSES = new Set(['CREATED', 'VERIFIED', 'ROTATED']);
-/** Authorization states that revoke execution authority (fail closed). */
-const REVOKING_AUTHORIZATION_STATUSES = new Set(['REVOKED', 'SUSPENDED']);
+/**
+ * FOURTH REVIEW (finding 3) — the automation authorization state is checked
+ * by EXACT ALLOWLIST, not by a denylist of revoked states: ACTIVE is the
+ * single state in which the BrokerAuthorizationStateMachine permits
+ * automation execution (its own security invariant). Every other state —
+ * including ERROR, DISCONNECTED, NOT_CONNECTED, AUTHORIZATION_REQUIRED,
+ * CONNECTING, VERIFYING, AUTHORIZED, READY and any unknown value — fails
+ * closed.
+ */
+const EXECUTABLE_AUTHORIZATION_STATUS = 'ACTIVE';
 
 /**
  * STRATEGY EXECUTION CONTRACT — the single authoritative strategy-to-order
@@ -98,7 +100,16 @@ export class StrategyExecutionContractService {
 
   constructor(
     private readonly dataSource: DataSource,
-    @Optional() private readonly config?: ContractConfigReader,
+    /**
+     * FOURTH REVIEW (finding 1) — ConfigService is injected by its CLASS
+     * token (Nest resolves it from the registered ConfigModule), never
+     * through an interface-typed @Optional() parameter: an interface token
+     * is erased at runtime, so Nest could never provide it and the
+     * dispatch-boundary config re-validation would silently run without a
+     * reader. The dependency is mandatory — a missing config reader is a
+     * fail-closed CONFIG_REVOKED, proven by the provider-resolution test.
+     */
+    private readonly config: ConfigService,
   ) {}
 
   /**
@@ -127,14 +138,23 @@ export class StrategyExecutionContractService {
   }): Promise<StrategyExecutionContractVerification> {
     const now = input.now ?? new Date();
     if (!input.signalId && !input.tradeIntentId) {
+      // FOURTH REVIEW (finding 3): the claimHint must be checked BEFORE this
+      // early return. A dispatch that CLAIMS the cross-strategy authority
+      // but carries NO scheduler identifiers has no exact durable identity
+      // to verify the claim against — it can never be downgraded to legacy
+      // (fail closed). Ordinary unclaimed legacy/manual dispatches (no
+      // claim, no identifiers) keep their existing boundary behavior.
       if (input.claimHint) {
         return {
           applies: true,
           ok: false,
           reason: 'INTENT_IDENTITY_UNRESOLVED',
-          detail: 'A claimed strategy authority must carry its durable intent and signal identity.',
+          detail:
+            'A claimed strategy authority must carry its durable intent and signal identity — a claiming dispatch without exact durable identifiers is never downgraded to legacy (fail closed)',
         };
       }
+      // No scheduler identity at all (manual orders): nothing durable to
+      // derive applicability from — legacy behavior.
       return { applies: false, ok: true };
     }
 
@@ -143,8 +163,11 @@ export class StrategyExecutionContractService {
     //       cross-connection rows). ────────────────────────────────────────
     let intentRow: TradeIntentContractRow | null = null;
     let intentReadFailed = false;
+    let intentAmbiguous = false;
     try {
-      intentRow = await this.loadTradeIntent(input);
+      const loaded = await this.loadTradeIntent(input);
+      intentRow = loaded.row;
+      intentAmbiguous = loaded.ambiguous;
     } catch (error) {
       intentReadFailed = true;
       this.logger.warn(
@@ -162,6 +185,19 @@ export class StrategyExecutionContractService {
         reason: 'INTENT_READ_FAILED',
         detail:
           'the durable trade intent could not be read at the dispatch boundary — the strategy-to-order contract is unverifiable (fail closed)',
+      };
+    }
+    if (intentAmbiguous) {
+      // FOURTH REVIEW (finding 3): LIMIT 1 is not a uniqueness proof — the
+      // schema allows several intent rows to match the supplied identifiers
+      // (e.g. re-submissions under one signal). An ambiguous durable
+      // linkage can never be verified — fail closed.
+      return {
+        applies: true,
+        ok: false,
+        reason: 'INTENT_IDENTITY_AMBIGUOUS',
+        detail:
+          'multiple durable trade intent rows match the supplied owner+connection+intent+signal identifiers — an ambiguous durable linkage is never verified (fail closed)',
       };
     }
     if (!intentRow) {
@@ -202,13 +238,16 @@ export class StrategyExecutionContractService {
     //       owner + connection + intent id + signal id on the SAME row. ────
     let decision: PersistedDecisionRow | null = null;
     let decisionReadFailed = false;
+    let decisionAmbiguous = false;
     try {
-      decision = await this.loadPersistedDecision({
+      const loaded = await this.loadPersistedDecision({
         userId: input.userId,
         brokerConnectionId: input.brokerConnectionId,
         signalId: intentRow.signalId,
         tradeIntentId: intentRow.id,
       });
+      decision = loaded.row;
+      decisionAmbiguous = loaded.ambiguous;
     } catch (error) {
       decisionReadFailed = true;
       this.logger.warn(
@@ -223,6 +262,18 @@ export class StrategyExecutionContractService {
         reason: 'DECISION_READ_FAILED',
         detail:
           'the persisted decision record could not be read at the dispatch boundary — the anti-forgery anchor is unverifiable (fail closed)',
+      };
+    }
+    if (decisionAmbiguous) {
+      // FOURTH REVIEW (finding 3): the schema allows multiple decision rows
+      // linked to the same intent+signal — LIMIT 1 picked the newest, which
+      // is a choice, not a proof. An ambiguous anchor is never verified.
+      return {
+        applies: true,
+        ok: false,
+        reason: 'DECISION_IDENTITY_AMBIGUOUS',
+        detail:
+          'multiple persisted decision records match this intent+signal linkage — an ambiguous anti-forgery anchor is never verified (fail closed)',
       };
     }
 
@@ -623,15 +674,20 @@ export class StrategyExecutionContractService {
         detail: `the broker credential lifecycle state is ${scope.credentialStatus ?? 'null'} — the current credential is not usable (revoked / expired / invalid)`,
       };
     }
-    if (
-      REVOKING_AUTHORIZATION_STATUSES.has(scope.authorizationStatus ?? '') ||
-      scope.authorizationRevokedAt !== null
-    ) {
+    if (scope.authorizationStatus !== EXECUTABLE_AUTHORIZATION_STATUS) {
       return {
         applies: true,
         ok: false,
         reason: 'AUTHORIZATION_REVOKED',
-        detail: `the broker automation authorization state is ${scope.authorizationStatus ?? 'null'}${scope.authorizationRevokedAt ? ` (revoked at ${scope.authorizationRevokedAt.toISOString()})` : ''} — the authorization was revoked`,
+        detail: `the broker automation authorization state is ${scope.authorizationStatus ?? 'null'} — only the exact ACTIVE state permits automation execution (every other state, including revoked, suspended, error and disconnected, fails closed)${scope.authorizationRevokedAt ? ` (revoked at ${scope.authorizationRevokedAt.toISOString()})` : ''}`,
+      };
+    }
+    if (scope.authorizationRevokedAt !== null) {
+      return {
+        applies: true,
+        ok: false,
+        reason: 'AUTHORIZATION_REVOKED',
+        detail: `the broker automation authorization carries a revocation timestamp (${scope.authorizationRevokedAt.toISOString()}) despite reporting ${scope.authorizationStatus} — the authorization was revoked`,
       };
     }
     const bindingCredentialGeneration = Number(binding.credentialGeneration);
@@ -730,14 +786,16 @@ export class StrategyExecutionContractService {
    * The EXACT durable trade intent: owner + connection constrained, and BOTH
    * supplied identifiers must match the SAME row (third review finding 2 —
    * no id-OR-signal fallback, no foreign-connection rows, no conflicting
-   * identifiers).
+   * identifiers). FOURTH REVIEW (finding 3): ALL matching rows are read and
+   * the caller requires EXACTLY ONE — LIMIT 1 is not a uniqueness proof and
+   * the schema allows several rows to share the linkage.
    */
   private async loadTradeIntent(input: {
     userId: string;
     brokerConnectionId: string;
     signalId: string | null;
     tradeIntentId: string | null;
-  }): Promise<TradeIntentContractRow | null> {
+  }): Promise<{ row: TradeIntentContractRow | null; ambiguous: boolean }> {
     const intentUuid = parseOptionalUuid(input.tradeIntentId);
     const rows = (await this.dataSource.query(
       `
@@ -749,7 +807,7 @@ export class StrategyExecutionContractService {
           AND ($3::uuid IS NULL OR id = $3::uuid)
           AND ($4::text IS NULL OR signal_id = $4)
         ORDER BY created_at DESC
-        LIMIT 1
+        LIMIT 3
       `,
       [
         input.userId,
@@ -758,17 +816,21 @@ export class StrategyExecutionContractService {
         input.signalId ?? null,
       ],
     )) as Array<Record<string, unknown>>;
+    if (rows.length > 1) return { row: null, ambiguous: true };
     const row = rows[0];
-    if (!row) return null;
+    if (!row) return { row: null, ambiguous: false };
     return {
-      id: String(row.id),
-      userId: String(row.user_id),
-      signalId: String(row.signal_id ?? ''),
-      brokerConnectionId: String(row.broker_connection_id),
-      instrument: String(row.instrument ?? ''),
-      direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
-      strategyCode: nullableString(row.strategy_code),
-      metadata: jsonObject(row.metadata),
+      row: {
+        id: String(row.id),
+        userId: String(row.user_id),
+        signalId: String(row.signal_id ?? ''),
+        brokerConnectionId: String(row.broker_connection_id),
+        instrument: String(row.instrument ?? ''),
+        direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
+        strategyCode: nullableString(row.strategy_code),
+        metadata: jsonObject(row.metadata),
+      },
+      ambiguous: false,
     };
   }
 
@@ -776,14 +838,17 @@ export class StrategyExecutionContractService {
    * The EXACT persisted decision: owner + connection + trade-intent id AND
    * signal id must all match the SAME row (third review finding 2 — the
    * previous id-OR-signal fallback could anchor a claim to a decision that
-   * was never linked to this intent's signal).
+   * was never linked to this intent's signal). FOURTH REVIEW (finding 3):
+   * ALL matching rows are read and the caller requires EXACTLY ONE — the
+   * schema allows multiple linked decision rows and LIMIT 1 is a choice,
+   * not a uniqueness proof.
    */
   private async loadPersistedDecision(input: {
     userId: string;
     brokerConnectionId: string;
     signalId: string;
     tradeIntentId: string;
-  }): Promise<PersistedDecisionRow | null> {
+  }): Promise<{ row: PersistedDecisionRow | null; ambiguous: boolean }> {
     const rows = (await this.dataSource.query(
       `
         SELECT d.id, d.instrument, d.direction, d.route, d.evaluated_at, d.governance,
@@ -796,7 +861,7 @@ export class StrategyExecutionContractService {
           AND d.signal_id = $3
           AND d.trade_intent_id = $4::uuid
         ORDER BY d.evaluated_at DESC
-        LIMIT 1
+        LIMIT 3
       `,
       [
         input.userId,
@@ -805,17 +870,21 @@ export class StrategyExecutionContractService {
         parseOptionalUuid(input.tradeIntentId),
       ],
     )) as Array<Record<string, unknown>>;
+    if (rows.length > 1) return { row: null, ambiguous: true };
     const row = rows[0];
-    if (!row) return null;
+    if (!row) return { row: null, ambiguous: false };
     return {
-      decisionId: String(row.id),
-      instrument: String(row.instrument ?? ''),
-      direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
-      route: String(row.route ?? ''),
-      evaluatedAt: new Date(String(row.evaluated_at)),
-      governance: jsonObject(row.governance),
-      executionAuthority: nullableString(row.execution_authority),
-      outcomeState: nullableString(row.outcome_state),
+      row: {
+        decisionId: String(row.id),
+        instrument: String(row.instrument ?? ''),
+        direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
+        route: String(row.route ?? ''),
+        evaluatedAt: new Date(String(row.evaluated_at)),
+        governance: jsonObject(row.governance),
+        executionAuthority: nullableString(row.execution_authority),
+        outcomeState: nullableString(row.outcome_state),
+      },
+      ambiguous: false,
     };
   }
 
@@ -935,7 +1004,9 @@ export type StrategyExecutionContractRejectionReason =
   | 'INTENT_READ_FAILED'
   | 'INTENT_IDENTITY_UNRESOLVED'
   | 'INTENT_IDENTITY_CONFLICT'
+  | 'INTENT_IDENTITY_AMBIGUOUS'
   | 'DECISION_READ_FAILED'
+  | 'DECISION_IDENTITY_AMBIGUOUS'
   | 'CLAIM_HINT_UNPROVEN_BY_DURABLE_INTENT'
   | 'CLAIM_FORGED_NO_PERSISTED_DECISION'
   | 'CLAIM_FORGED_DECISION_NOT_AUTHORIZED'

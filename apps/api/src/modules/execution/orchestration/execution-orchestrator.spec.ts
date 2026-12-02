@@ -691,16 +691,20 @@ describe('ExecutionOrchestrator', () => {
         ok: true,
         contract: {
           decisionId: 'csa-1',
-          nativeAccountId: 'acc-1',
           decisionTime: new Date().toISOString(),
           authorityPath: 'CROSS_STRATEGY_ARBITRATION',
+          nativeAccountId: 'acc-1',
         },
       });
+      // FOURTH REVIEW (finding 2): the authenticated connect (the shared
+      // mock, echoing accountId 'acc-1' with the DEMO environment) must
+      // match the contract's EXACT verified native account id — and so must
+      // the decrypted credential reference.
       const outcome = await orchestrator.dispatchOrder(claimingIntent, connection);
       expect(outcome.outcome).toBe('FILLED');
       expect(adapter.placeOrder).toHaveBeenCalledTimes(1);
       // The verified contract's freshness is re-checked after the awaited
-      // market-safety and commitment operations (third review finding 3).
+      // market-safety and commitment operations (third review finding 3)…
       expect(contractMock.assertFinalFreshness).toHaveBeenCalled();
     });
 
@@ -890,20 +894,24 @@ describe('ExecutionOrchestrator', () => {
         ok: true,
         contract: {
           decisionId: 'csa-1',
-          nativeAccountId: 'acc-1',
           // The authorization is already at the edge of the one-slot window
           // when verified; the 1s retry delay pushes it past expiry.
           decisionTime: new Date(Date.now() - 89_500).toISOString(),
           authorityPath: 'CROSS_STRATEGY_ARBITRATION',
+          nativeAccountId: 'acc-1',
         },
       });
+      // The shared connect mock echoes the verified native account id
+      // ('acc-1') with the DEMO environment.
       // Deterministic fence scheduling: the pre-attempt fences (post
-      // market-safety + post-commitment) pass; the fence consulted after
-      // the 1s retry delay reports expiry — no provider retry past expiry.
+      // market-safety, post-commitment, the post-connect fence and the
+      // loop-top fence before the first attempt) pass; the fence consulted
+      // after the 1s retry delay reports expiry — no provider retry past
+      // expiry.
       let fenceCalls = 0;
       contractMock.assertFinalFreshness.mockImplementation(() => {
         fenceCalls += 1;
-        return fenceCalls <= 3
+        return fenceCalls <= 4
           ? { ok: true }
           : {
               ok: false,
@@ -943,6 +951,113 @@ describe('ExecutionOrchestrator', () => {
       if (outcome.outcome === 'UNKNOWN') {
         expect(outcome.certainty).toBe(ProviderDispatchCertainty.DEFINITELY_NOT_SENT);
         expect(outcome.reason).toContain('socket down before write');
+      }
+    });
+
+    // ─── FOURTH REVIEW (finding 2): POST_CONNECT fences ─────────────────────
+    // The authenticated adapter.connect is AWAITED I/O running AFTER the
+    // POST_COMMITMENT fence and BEFORE the first provider call: a failed
+    // connect, a credential authenticating a DIFFERENT native account, or an
+    // authorization expiring DURING the connect never reaches placeOrder.
+    // All fences are honestly classified DEFINITELY_NOT_SENT (nothing
+    // reached the provider; the committed-but-unsent order converges through
+    // the existing proven-unsent machinery).
+
+    const verifiedContractWithNativeAccount = () => ({
+      applies: true as const,
+      ok: true as const,
+      contract: {
+        decisionId: 'csa-1',
+        decisionTime: new Date().toISOString(),
+        authorityPath: 'CROSS_STRATEGY_ARBITRATION',
+        // Matches BOTH the shared connect mock's authenticated accountId and
+        // the decrypted credential reference ('acc-1') — exactly the verified
+        // native account the fences compare against.
+        nativeAccountId: 'acc-1',
+      },
+    });
+
+    it('FOURTH REVIEW: a FAILED authenticated connect never places a contract-claiming order (zero provider calls, DEFINITELY_NOT_SENT)', async () => {
+      contractMock.verifyAtFinalDispatch.mockResolvedValue(verifiedContractWithNativeAccount());
+      adapter.connect.mockImplementationOnce(() =>
+        Promise.resolve({ success: false, accountType: adapterMode, error: 'handshake refused' }),
+      );
+      const outcome = await orchestrator.dispatchOrder(claimingIntent, connection);
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
+      expect(outcome.outcome).toBe('UNKNOWN');
+      if (outcome.outcome === 'UNKNOWN') {
+        expect(outcome.certainty).toBe(ProviderDispatchCertainty.DEFINITELY_NOT_SENT);
+        expect(outcome.reason).toContain('connect failed');
+      }
+    });
+
+    it('FOURTH REVIEW: a credential authenticating a DIFFERENT native account never places (account identity fence, zero provider calls)', async () => {
+      contractMock.verifyAtFinalDispatch.mockResolvedValue(verifiedContractWithNativeAccount());
+      // The environment label matches; only the AUTHENTICATED account
+      // identity differs — the stored-row/environment checks alone would
+      // have passed this.
+      adapter.connect.mockImplementationOnce(() =>
+        Promise.resolve({ success: true, accountType: adapterMode, accountId: 'native-OTHER' }),
+      );
+      const outcome = await orchestrator.dispatchOrder(claimingIntent, connection);
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
+      expect(outcome.outcome).toBe('UNKNOWN');
+      if (outcome.outcome === 'UNKNOWN') {
+        expect(outcome.certainty).toBe(ProviderDispatchCertainty.DEFINITELY_NOT_SENT);
+        expect(outcome.reason).toContain('native account');
+      }
+    });
+
+    it('FOURTH REVIEW: an authorization expiring DURING the authenticated connect never places (zero provider calls)', async () => {
+      contractMock.verifyAtFinalDispatch.mockResolvedValue(verifiedContractWithNativeAccount());
+      // The shared connect mock is used; the authorization expires while it
+      // is in flight (fake-clock semantics: the fence consulted AFTER the
+      // connect reports expiry).
+      // Fences 1-2 (post market-safety, post-commitment) pass; the
+      // POST_CONNECT fence (call 3) reports the expiry that happened during
+      // the connect.
+      let fenceCalls = 0;
+      contractMock.assertFinalFreshness.mockImplementation(() => {
+        fenceCalls += 1;
+        return fenceCalls <= 2
+          ? { ok: true as const }
+          : {
+              ok: false as const,
+              reason: 'AUTHORIZATION_EXPIRED',
+              detail: 'the authorization expired during the authenticated connect',
+            };
+      });
+      const outcome = await orchestrator.dispatchOrder(claimingIntent, connection);
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
+      expect(outcome.outcome).toBe('UNKNOWN');
+      if (outcome.outcome === 'UNKNOWN') {
+        expect(outcome.certainty).toBe(ProviderDispatchCertainty.DEFINITELY_NOT_SENT);
+        expect(outcome.reason).toContain('expired during the authenticated broker connect');
+      }
+    });
+
+    it('FOURTH REVIEW: the freshness fence also guards the FIRST provider call — an already-expired contract places nothing', async () => {
+      contractMock.verifyAtFinalDispatch.mockResolvedValue(verifiedContractWithNativeAccount());
+      // The shared connect mock is used (authenticated 'acc-1', DEMO).
+      // Fences 1-2 pass; the POST_CONNECT fence (call 3) passes; the
+      // loop-top fence before the FIRST attempt (call 4) reports expiry.
+      let fenceCalls = 0;
+      contractMock.assertFinalFreshness.mockImplementation(() => {
+        fenceCalls += 1;
+        return fenceCalls <= 3
+          ? { ok: true as const }
+          : {
+              ok: false as const,
+              reason: 'AUTHORIZATION_EXPIRED',
+              detail: 'expired before the first provider call',
+            };
+      });
+      const outcome = await orchestrator.dispatchOrder(claimingIntent, connection);
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
+      expect(outcome.outcome).toBe('UNKNOWN');
+      if (outcome.outcome === 'UNKNOWN') {
+        expect(outcome.certainty).toBe(ProviderDispatchCertainty.DEFINITELY_NOT_SENT);
+        expect(outcome.reason).toContain('first provider call');
       }
     });
   });

@@ -434,3 +434,64 @@ All four remaining merge blockers of the second review (comment 7329246456) are 
 - [ ] Validate exact current authorization/credential revision at final send and retry, independently confirm actual grant/order geometry binding, and test negative and protective-close paths on PostgreSQL and transport fixtures. No synthetic result constitutes broker qualification.
 - [ ] Register a reviewed iRexPro Central CI profile with isolated Node/pnpm and PostgreSQL testing, resource limits, reproducible dependencies and signed artifact provenance. Current central executor has Python-only profiles and no registered iRexPro project; existing GitHub Actions checks are not available for the newly pushed private-repo heads.
 - [ ] Complete exact-head release gates and guarded startup/rollback rehearsal. Consolidated V1 main is staged but not activated; do not restart while trading sessions or exposure are active. Historical native and PAPER repair remains subject to exact settlement proof and maintenance verification. No new LIVE execution authority.
+
+### Fourth review corrections — PR #917 (2026-12-02, reconciled with b42d6099/af8bb0cc/4cc0cb28)
+
+All three remaining integration gaps of the fourth review (comment 7347135816,
+review of exact head 5174b461) are resolved, reconciled WITH the verification
+bot's overlapping post-authentication/wire-fence commits so nothing from either
+side was lost:
+
+- **DI (finding 1):** `StrategyExecutionContractService` injects the REAL
+  `ConfigService` by its CLASS token as a MANDATORY constructor dependency —
+  the previous `@Optional() config?: ContractConfigReader` interface token was
+  erased at runtime, so Nest could never provide it and the dispatch-boundary
+  config re-validation could only ever run against a manually-constructed
+  double. Proven by a REAL Nest TestingModule provider-resolution test (the
+  module resolves and verifies end to end; a module WITHOUT a ConfigService
+  provider fails to instantiate — never silently optional) plus config
+  revocation proofs on the real ConfigService; the PG integration spec flips
+  real values via `ConfigService.set` on the same instance the service reads.
+- **Post-connect + wire fences (finding 2, union of both corrections):** the
+  authenticated `adapter.connect` is awaited I/O running AFTER the
+  POST_COMMITMENT fence, and the retry fence previously ran only before
+  RETRIES — the FIRST `placeOrder` could fire past expiry, past a failed
+  connect, or against a credential authenticating a DIFFERENT native account.
+  The reconciled boundary now enforces, for every contract-claiming dispatch:
+  (0) the adapter must support the synchronous wire fence (`supportsWireGuard`,
+  from af8bb0cc — deferred/unguarded transports refuse claimed orders);
+  (1) the authenticated connect SUCCEEDED (typed AUTHENTICATION_FAILED
+  refusal); (2) the AUTHENTICATED native account id equals the contract's
+  verified native account, the authenticated session is the DEMO environment,
+  and the DECRYPTED credential's own account reference carries the same
+  identity (typed ENVIRONMENT_MISMATCH refusal — not merely the stored row or
+  environment label); (3) one-slot freshness re-checked immediately after the
+  connect (expiry-during-connect never places); (4) the withRetry loop-top
+  fence guards EVERY provider call including the FIRST (a suppressed retry
+  propagates the ORIGINAL provider error); (5) the cTrader transport
+  ADDITIONALLY invokes `assertWireFreshness` at its wire boundary
+  (`beforeWireSend`, from af8bb0cc). All fences throw with
+  DEFINITELY_NOT_SENT — zero provider writes, honest committed-but-unsent
+  accounting. Unit matrix (failed connect / foreign account / expiry during
+  connect / expired before first call / wire-guard refusal) + real-PG
+  end-to-end proofs (zero provider calls, persisted DEFINITELY_NOT_SENT
+  certainty and reason).
+- **Exact identifiers + linkage uniqueness + authorization allowlist (finding
+  3):** a dispatch that CLAIMS the authority but carries NEITHER a signal id
+  nor a trade-intent id fails closed (INTENT_IDENTITY_UNRESOLVED — the early
+  return checks the claim hint first, matching b42d6099's both-identifiers
+  requirement); ordinary unclaimed legacy/manual dispatches keep their
+  existing behavior. `loadTradeIntent` and `loadPersistedDecision` read ALL
+  matching rows and the caller requires EXACTLY ONE
+  (INTENT_IDENTITY_AMBIGUOUS / DECISION_IDENTITY_AMBIGUOUS) — LIMIT 1 was a
+  choice, not a uniqueness proof, and the schema allows multiple linked
+  decision rows. The automation authorization state is checked by EXACT
+  ALLOWLIST (only ACTIVE permits execution — every other state including
+  ERROR, DISCONNECTED, AUTHORIZATION_REQUIRED and unknown values fails
+  closed), replacing the REVOKED/SUSPENDED-only denylist; an ACTIVE state
+  carrying a revocation timestamp still fails.
+- Reconciliation note: the stale native order-ID vs position-ID warnings are
+  being resolved on the SEPARATE V1 stabilization PR (#926, off main 94558e36)
+  per the operator's priority split — the V2 branch's regression spec
+  documents the two durable identity populations without resolving production
+  warnings itself.

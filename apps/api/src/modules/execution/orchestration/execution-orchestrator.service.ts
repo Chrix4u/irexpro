@@ -1116,21 +1116,59 @@ export class ExecutionOrchestrator {
         ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
       );
     }
-    if (
-      contractFence &&
-      (!connectResult.success ||
+
+    // FOURTH REVIEW (finding 2) — the connect above is AWAITED I/O that runs
+    // AFTER the POST_COMMITMENT freshness fence, and the retry fence below
+    // previously ran only BEFORE RETRIES — so the FIRST placeOrder could be
+    // invoked past expiry, past a failed connect, or against a credential
+    // that authenticated a DIFFERENT native account than the one the
+    // contract verified. For a contract-claiming dispatch, re-verify NOW,
+    // immediately after the authenticated connect and BEFORE any provider
+    // state-changing call:
+    //   1. the connect must have SUCCEEDED;
+    //   2. the AUTHENTICATED native account id (connectResult.accountId —
+    //      what the credential actually proved at the broker) must equal the
+    //      contract's verified native account, the authenticated session
+    //      must be the DEMO environment, and the DECRYPTED CREDENTIAL's own
+    //      account reference must carry the same identity — never merely the
+    //      stored row or the environment label;
+    //   3. the one-slot authorization freshness is re-checked against the
+    //      real clock (an authorization that expires DURING the connect
+    //      never places).
+    // Every fence throws with DEFINITELY_NOT_SENT: nothing reached the
+    // provider, and the already-committed order converges through the
+    // existing proven-unsent machinery (honest committed-but-unsent
+    // accounting — rejected, allocation released, never resent).
+    if (contractFence) {
+      if (!connectResult.success) {
+        throw new BrokerAdapterError(
+          BrokerErrorCode.AUTHENTICATION_FAILED,
+          `Strategy execution contract: the authenticated broker connect failed at ` +
+            `the dispatch boundary (${connectResult.error ?? 'no error reported'}) — ` +
+            `refusing to place the contract-claiming order (DEFINITELY_NOT_SENT)`,
+          undefined,
+          false,
+          ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+        );
+      }
+      if (
         connectResult.accountType !== BrokerMode.DEMO ||
         !contractFence.nativeAccountId ||
         connectResult.accountId !== contractFence.nativeAccountId ||
-        connectionReference !== contractFence.nativeAccountId)
-    ) {
-      throw new BrokerAdapterError(
-        BrokerErrorCode.ENVIRONMENT_MISMATCH,
-        'Authenticated native account does not match the approved strategy contract.',
-        undefined,
-        false,
-        ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
-      );
+        connectionReference !== contractFence.nativeAccountId
+      ) {
+        throw new BrokerAdapterError(
+          BrokerErrorCode.ENVIRONMENT_MISMATCH,
+          `Strategy execution contract: the credential authenticated native broker ` +
+            `account ${connectResult.accountId ?? 'null'} in a ${connectResult.accountType} ` +
+            `session, but the verified contract authorizes the DEMO native account ` +
+            `${contractFence.nativeAccountId ?? 'null'} — a rotated, repointed or foreign ` +
+            `credential never places a contract-claiming order (DEFINITELY_NOT_SENT)`,
+          undefined,
+          false,
+          ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+        );
+      }
     }
 
     const assertWireFreshness = (): void => {
@@ -1145,10 +1183,35 @@ export class ExecutionOrchestrator {
         );
       }
     };
+    // POST_CONNECT freshness fence (fourth review finding 2): the connect is
+    // awaited I/O — an authorization that expired DURING it never places.
+    if (contractFence) {
+      const postConnectFreshness = this.checkContractFreshness(contractFence);
+      if (!postConnectFreshness.ok) {
+        this.logger.warn(
+          `Strategy execution contract blocked order ${execution?.orderId ?? 'unknown'} at POST_CONNECT: ` +
+            `${postConnectFreshness.reason} (the authorization expired during the ` +
+            'authenticated connect — no provider call is made)',
+        );
+        throw new BrokerAdapterError(
+          BrokerErrorCode.INVALID_REQUEST,
+          `Strategy execution contract expired during the authenticated broker connect ` +
+            `[${postConnectFreshness.reason}] — ${postConnectFreshness.detail} ` +
+            '(DEFINITELY_NOT_SENT)',
+          undefined,
+          false,
+          ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+        );
+      }
+    }
+
     const execute = async (): Promise<BrokerOrderResult> => {
-      // The first attempt and retries are fenced after authentication;
-      // cTrader additionally invokes the same fence at its wire boundary.
-      if (contractFence) assertWireFreshness();
+      // FOURTH REVIEW (finding 2) reconciliation: the first attempt and every
+      // retry are fenced by withRetry's loop-top fence (BEFORE call() — so a
+      // suppressed retry propagates the ORIGINAL provider error); the cTrader
+      // transport ADDITIONALLY invokes assertWireFreshness at its wire
+      // boundary (beforeWireSend) for synchronous enforcement at the
+      // outermost send site.
       if (intent.providerAction === 'CLOSE_POSITION') {
         if (!intent.providerReferenceId) {
           throw new Error('CLOSE_POSITION intent requires providerReferenceId');
@@ -1235,6 +1298,29 @@ export class ExecutionOrchestrator {
     let lastError: Error | null = null;
 
     for (let attempt = 0; attempt < MAX_RETRY_ATTEMPTS; attempt++) {
+      // FOURTH REVIEW (finding 2): the freshness fence runs BEFORE EVERY
+      // provider call — including the FIRST — not only before retries. A
+      // contract that expired between the POST_CONNECT fence and this call
+      // (or during a retry delay) never places.
+      if (retryFreshnessFence && !retryFreshnessFence().ok) {
+        if (attempt === 0) {
+          throw new BrokerAdapterError(
+            BrokerErrorCode.INVALID_REQUEST,
+            'Strategy execution contract expired before the first provider call ' +
+              '(no provider call is ever made past expiry) — DEFINITELY_NOT_SENT',
+            undefined,
+            false,
+            ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+          );
+        }
+        this.logger.warn(
+          'Broker order retry suppressed — the strategy execution contract ' +
+            'expired during the retry delay (no provider call past expiry)',
+        );
+        // The ORIGINAL provider error propagates (its own certainty
+        // classification stands — never resent, never fabricated).
+        throw lastError ?? new Error('retry suppressed past contract expiry');
+      }
       try {
         const result = await Promise.race([
           call(),
@@ -1264,18 +1350,11 @@ export class ExecutionOrchestrator {
             `${delay}ms`,
         );
         await new Promise((r) => setTimeout(r, delay));
-        // THIRD REVIEW FINDING 3 — no retries past expiry: the retry delay
-        // is awaited time; a strategy execution contract that expired during
-        // it never places another provider call — the ORIGINAL provider
-        // error propagates instead (its own certainty classification stands,
-        // never resent, never fabricated).
-        if (retryFreshnessFence && !retryFreshnessFence().ok) {
-          this.logger.warn(
-            'Broker order retry suppressed — the strategy execution contract ' +
-              'expired during the retry delay (no provider call past expiry)',
-          );
-          throw err;
-        }
+        // THIRD REVIEW FINDING 3 / FOURTH REVIEW (finding 2) — no retries
+        // past expiry: the retry delay is awaited time. The loop-top fence
+        // re-checks freshness before the next provider call; if it blocks,
+        // this ORIGINAL provider error propagates (its own certainty
+        // classification stands — never resent, never fabricated).
       }
     }
 

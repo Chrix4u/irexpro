@@ -28,11 +28,12 @@
  *   - non-claiming intents PROVEN legacy from durable state are out of
  *     scope — unchanged behavior.
  */
-import type { DataSource } from 'typeorm';
+import { DataSource } from 'typeorm';
+import { Test } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
 import {
   extractContractClaim,
   StrategyExecutionContractService,
-  type ContractConfigReader,
 } from './strategy-execution-contract.service';
 import { CROSS_STRATEGY_AUTHORITY_PATH } from '../../ai/cross-strategy/cross-strategy-authority';
 
@@ -141,18 +142,20 @@ function authorizedGovernance(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/** The dispatch-boundary configuration (approved scope, flag enabled). */
-function approvedConfig(overrides: Record<string, string> = {}): ContractConfigReader {
+/**
+ * FOURTH REVIEW (finding 1) — the config dependency is the REAL NestJS
+ * ConfigService (class token), never a hand-rolled structural double: the
+ * provider-resolution test below proves Nest resolves it; revocation tests
+ * flip real config values.
+ */
+function approvedConfig(overrides: Record<string, string> = {}): ConfigService {
   const values: Record<string, string> = {
     IREXPRO_CROSS_STRATEGY_ARBITRATION: 'enabled',
     IREXPRO_CROSS_STRATEGY_DEMO_USER_ID: userId,
     IREXPRO_CROSS_STRATEGY_DEMO_BROKER_CONNECTION_ID: connectionId,
     ...overrides,
   };
-  return {
-    get: <T>(key: string, defaultValue?: T) =>
-      (key in values ? values[key] : (defaultValue as T)) as T,
-  } as ContractConfigReader;
+  return new ConfigService(values);
 }
 
 /** A DataSource double routing by table name in the SQL. */
@@ -270,7 +273,7 @@ const baseInput = {
 
 function makeService(
   tables: Parameters<typeof dataSourceWith>[0],
-  config: ContractConfigReader = approvedConfig(),
+  config: ConfigService = approvedConfig(),
 ) {
   return new StrategyExecutionContractService(dataSourceWith(tables), config);
 }
@@ -318,7 +321,7 @@ describe('StrategyExecutionContractService.verifyAtFinalDispatch', () => {
     });
   });
 
-  it('intents with NO scheduler identity at all (manual orders) are out of scope', async () => {
+  it('intents with NO scheduler identity at all (manual orders) are out of scope — but ONLY when unclaimed (fourth review finding 3)', async () => {
     const service = makeService({});
     const result = await service.verifyAtFinalDispatch({
       ...baseInput,
@@ -327,6 +330,19 @@ describe('StrategyExecutionContractService.verifyAtFinalDispatch', () => {
       claimHint: false,
     });
     expect(result).toEqual({ applies: false, ok: true });
+    // The previously-pinned defect: the same dispatch WITH a claim hint used
+    // to slip through the early return — now it fails closed.
+    const claimed = await service.verifyAtFinalDispatch({
+      ...baseInput,
+      signalId: null,
+      tradeIntentId: null,
+      claimHint: true,
+    });
+    expect(claimed).toMatchObject({
+      applies: true,
+      ok: false,
+      reason: 'INTENT_IDENTITY_UNRESOLVED',
+    });
   });
 
   it('rejects a claiming dispatch with both scheduler identifiers stripped', async () => {
@@ -701,8 +717,18 @@ describe('StrategyExecutionContractService.verifyAtFinalDispatch', () => {
     expect(result).toMatchObject({ applies: true, ok: false, reason: 'CONFIG_REVOKED' });
   });
 
-  it('a MISSING config reader fails closed (current enablement unprovable)', async () => {
-    const service = new StrategyExecutionContractService(dataSourceWith(truthfulStack()));
+  it('a MISSING config reader is impossible by construction — the dependency is mandatory (fourth review finding 1)', async () => {
+    // FOURTH REVIEW (finding 1): the config reader can no longer be absent:
+    // ConfigService is injected by its class token as a MANDATORY
+    // constructor dependency (TypeScript enforces the argument at compile
+    // time; the Nest TestingModule without a ConfigService provider fails to
+    // instantiate — proven in the provider-resolution describe below). A
+    // config revocation therefore always surfaces as a REAL disabled flag,
+    // never as a silently-missing reader.
+    const service = makeService(
+      truthfulStack(),
+      approvedConfig({ IREXPRO_CROSS_STRATEGY_ARBITRATION: '' }),
+    );
     const result = await service.verifyAtFinalDispatch(baseInput);
     expect(result).toMatchObject({ applies: true, ok: false, reason: 'CONFIG_REVOKED' });
   });
@@ -802,6 +828,47 @@ describe('StrategyExecutionContractService.verifyAtFinalDispatch', () => {
       truthfulStack({
         connections: connectionRow({
           authorization_status: 'REVOKED',
+          authorization_revoked_at: new Date(),
+        }),
+      }),
+    );
+    const result = await service.verifyAtFinalDispatch(baseInput);
+    expect(result).toMatchObject({ applies: true, ok: false, reason: 'AUTHORIZATION_REVOKED' });
+  });
+
+  // ── FOURTH REVIEW (finding 3): exact ALLOWLIST of the automation
+  // authorization state — every non-ACTIVE state fails closed, not only the
+  // previously-denied REVOKED/SUSPENDED pair. ────────────────────────────────
+
+  it.each([
+    'SUSPENDED',
+    'ERROR',
+    'DISCONNECTED',
+    'NOT_CONNECTED',
+    'CONNECTING',
+    'VERIFYING',
+    'AUTHORIZED',
+    'READY',
+    'SOMETHING_NEW',
+    null,
+  ])(
+    'a NON-ACTIVE automation authorization state (%s) fails closed — exact allowlist',
+    async (authorization_status) => {
+      const service = makeService(
+        truthfulStack({
+          connections: connectionRow({ authorization_status }),
+        }),
+      );
+      const result = await service.verifyAtFinalDispatch(baseInput);
+      expect(result).toMatchObject({ applies: true, ok: false, reason: 'AUTHORIZATION_REVOKED' });
+    },
+  );
+
+  it('an ACTIVE state WITH a revocation timestamp still fails closed', async () => {
+    const service = makeService(
+      truthfulStack({
+        connections: connectionRow({
+          authorization_status: 'ACTIVE',
           authorization_revoked_at: new Date(),
         }),
       }),
@@ -917,5 +984,106 @@ describe('extractContractClaim', () => {
     const claim = extractContractClaim(contractClaim());
     expect(claim).not.toBeNull();
     expect(claim!['authorityPath']).toBe(CROSS_STRATEGY_AUTHORITY_PATH);
+  });
+});
+
+// ─── FOURTH REVIEW (finding 1): Nest provider resolution + revocation ───────
+
+describe('StrategyExecutionContractService — Nest provider resolution (fourth review finding 1)', () => {
+  it('resolves through a REAL Nest TestingModule with the ConfigService class token (not manual new)', async () => {
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        StrategyExecutionContractService,
+        { provide: ConfigService, useValue: approvedConfig() },
+        { provide: DataSource, useValue: dataSourceWith(truthfulStack()) },
+      ],
+    }).compile();
+    const service = moduleRef.get(StrategyExecutionContractService);
+    expect(service).toBeInstanceOf(StrategyExecutionContractService);
+    // The resolved instance actually verifies a truthful stack end-to-end —
+    // the injected ConfigService is read at the dispatch boundary.
+    const result = await service.verifyAtFinalDispatch(baseInput);
+    expect(result).toMatchObject({ applies: true, ok: true });
+  });
+
+  it('the ConfigService dependency is MANDATORY — a module without it fails to instantiate (never silently optional)', async () => {
+    await expect(
+      Test.createTestingModule({
+        providers: [
+          StrategyExecutionContractService,
+          { provide: DataSource, useValue: dataSourceWith(truthfulStack()) },
+        ],
+      }).compile(),
+    ).rejects.toThrow();
+  });
+
+  it('proves CONFIG REVOCATION with the real ConfigService: a disabled flag fails closed at dispatch', async () => {
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        StrategyExecutionContractService,
+        {
+          provide: ConfigService,
+          useValue: approvedConfig({ IREXPRO_CROSS_STRATEGY_ARBITRATION: 'disabled' }),
+        },
+        { provide: DataSource, useValue: dataSourceWith(truthfulStack()) },
+      ],
+    }).compile();
+    const service = moduleRef.get(StrategyExecutionContractService);
+    const result = await service.verifyAtFinalDispatch(baseInput);
+    expect(result).toMatchObject({ applies: true, ok: false, reason: 'CONFIG_REVOKED' });
+  });
+});
+
+// ─── FOURTH REVIEW (finding 3): claimHint before the early return, and
+// uniqueness of the durable linkage (no LIMIT-1 choice presented as proof). ──
+
+describe('StrategyExecutionContractService — exact identifiers and durable-linkage uniqueness (fourth review finding 3)', () => {
+  it('a CLAIMING dispatch WITHOUT exact identifiers fails closed — never downgraded to legacy by the early return', async () => {
+    const service = makeService(truthfulStack());
+    const result = await service.verifyAtFinalDispatch({
+      ...baseInput,
+      signalId: null,
+      tradeIntentId: null,
+      claimHint: true,
+    });
+    expect(result).toMatchObject({
+      applies: true,
+      ok: false,
+      reason: 'INTENT_IDENTITY_UNRESOLVED',
+    });
+  });
+
+  it('an UNCLAIMED manual dispatch without identifiers stays out of scope (legacy behavior retained)', async () => {
+    const service = makeService(truthfulStack());
+    const result = await service.verifyAtFinalDispatch({
+      ...baseInput,
+      signalId: null,
+      tradeIntentId: null,
+      claimHint: false,
+    });
+    expect(result).toEqual({ applies: false, ok: true });
+  });
+
+  it('an AMBIGUOUS durable intent linkage (multiple matching rows) fails closed — LIMIT 1 is not a uniqueness proof', async () => {
+    const stack = truthfulStack();
+    const intents = stack.intents ?? [];
+    const service = makeService({ ...stack, intents: [...intents, { ...intents[0] }] });
+    const result = await service.verifyAtFinalDispatch({
+      ...baseInput,
+      tradeIntentId: null,
+    });
+    expect(result).toMatchObject({ applies: true, ok: false, reason: 'INTENT_IDENTITY_AMBIGUOUS' });
+  });
+
+  it('an AMBIGUOUS persisted-decision linkage (multiple linked decision rows) fails closed', async () => {
+    const stack = truthfulStack();
+    const decisions = stack.decisions ?? [];
+    const service = makeService({ ...stack, decisions: [...decisions, { ...decisions[0] }] });
+    const result = await service.verifyAtFinalDispatch(baseInput);
+    expect(result).toMatchObject({
+      applies: true,
+      ok: false,
+      reason: 'DECISION_IDENTITY_AMBIGUOUS',
+    });
   });
 });
