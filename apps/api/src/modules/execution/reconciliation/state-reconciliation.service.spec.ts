@@ -688,6 +688,8 @@ describe('StateReconciliationService', () => {
           lotSize: '2.8000',
           exitPrice: '1.43767000',
           realisedPnl: '60.38000000',
+          commission: '-8.40',
+          swap: '0',
         };
         const orphan = {
           ...pendingOrder(),
@@ -787,6 +789,14 @@ describe('StateReconciliationService', () => {
           {},
         );
         expect(terminal.externalPositionId).toBeNull();
+        orderService.applyFill.mockClear();
+        adapter.getCompleteClosedTrades.mockResolvedValue([{ ...deal, commission: '-8.41' }]);
+        orderRepo.find.mockResolvedValueOnce([orphan]).mockResolvedValue(distinct ? [linked] : []);
+        await service.runForConnection({
+          ...connection(),
+          brokerId: 'ctrader',
+        } as BrokerConnection);
+        expect(orderService.applyFill).not.toHaveBeenCalled();
         expect(adapter.modifyOrder).not.toHaveBeenCalled();
       } finally {
         if (previous === undefined) delete process.env.VPS_FOREX_SCANNER_USER_ID;

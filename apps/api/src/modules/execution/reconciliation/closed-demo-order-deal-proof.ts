@@ -90,6 +90,14 @@ type ClosedDemoOrderFillProofInput = {
   observedAt: Date;
 };
 
+// A provider's canonical six-letter FX pair may contain a slash; do not
+// strip arbitrary suffixes, punctuation, digits, or product distinctions.
+function sameNativeInstrument(a: string, b: string): boolean {
+  const canonical = (v: string) =>
+    /^[A-Za-z]{3}\/?[A-Za-z]{3}$/.test(v) ? v.replace('/', '').toUpperCase() : v;
+  return canonical(a) === canonical(b);
+}
+
 function proveDemoClosedOrderFillCore(
   input: ClosedDemoOrderFillProofInput,
   scope: ProofScope,
@@ -175,7 +183,7 @@ function proveDemoClosedOrderFillCore(
   if (matches.length > 1) return no('PROVIDER_DEAL_MULTIPLE');
   const deal = matches[0];
   if (
-    deal.instrument !== order.instrument ||
+    !sameNativeInstrument(deal.instrument, order.instrument) ||
     deal.direction !== order.direction ||
     typeof deal.closePrice !== 'string' ||
     !decimal.test(deal.closePrice) ||

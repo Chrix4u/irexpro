@@ -1728,6 +1728,29 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       const closed: BrokerClosedTrade[] = [];
       for (const deal of deals) {
         if (deal.closePositionDetail == null) continue;
+        const close = deal.closePositionDetail;
+        if (
+          deal.dealStatus !== CtraderDealStatus.FILLED ||
+          !Number.isSafeInteger(deal.orderId) ||
+          deal.orderId <= 0 ||
+          ![CtraderTradeSide.BUY, CtraderTradeSide.SELL].some((side) => side === deal.tradeSide) ||
+          !Number.isFinite(deal.executionPrice) ||
+          Number(deal.executionPrice) <= 0 ||
+          !Number.isFinite(close.entryPrice) ||
+          close.entryPrice <= 0 ||
+          !Number.isSafeInteger(close.closedVolume) ||
+          Number(close.closedVolume) <= 0 ||
+          ![close.grossProfit, close.commission, close.swap].every(Number.isSafeInteger) ||
+          !Number.isInteger(close.moneyDigits) ||
+          Number(close.moneyDigits) < 0 ||
+          Number(close.moneyDigits) > 8
+        ) {
+          throw new BrokerAdapterError(
+            BrokerErrorCode.BROKER_SERVER_ERROR,
+            'Complete native closing deal economics not proven.',
+          );
+        }
+
         const symbol = await this.resolveSymbolDetails(session, deal.symbolId);
         if (!symbol?.lotSize || symbol.lotSize <= 0) {
           throw new BrokerAdapterError(

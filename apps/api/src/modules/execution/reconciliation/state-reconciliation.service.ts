@@ -1133,6 +1133,23 @@ export class StateReconciliationService {
               this.logger.debug('DEMO closed-order proof deferred: ' + proof.reason);
               continue;
             }
+            // This strict aged-recovery path must agree with the durable
+            // complete cost record too, and may not invent native deal IDs.
+            const exactDeal = providerDeals.find((d) => d.providerDealId === proof.dealId);
+            const money = /^-?\d+(?:\.\d+)?$/;
+            if (
+              !proof.dealId ||
+              !proof.orderId ||
+              !exactDeal ||
+              ![trade.commission, trade.swap, exactDeal.commission, exactDeal.swap].every(
+                (v) => typeof v === 'string' && money.test(v),
+              ) ||
+              compareDecimal(trade.commission!, exactDeal.commission) !== 0 ||
+              compareDecimal(trade.swap!, exactDeal.swap) !== 0
+            ) {
+              recordCloseRecovery('aged', 'NATIVE_COST_OR_IDENTIFIER_UNPROVEN');
+              continue;
+            }
             // The OrderService itself enforces fill <= requested and an
             // optimistic status CAS, and refuses to book a fill whose native
             // deal id is already attributed to another order row. If a
