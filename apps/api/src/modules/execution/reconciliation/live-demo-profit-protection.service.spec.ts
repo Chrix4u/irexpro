@@ -2142,6 +2142,18 @@ describe('LiveDemoProfitProtectionService', () => {
       },
     );
 
+    it('accepts the canonical FX slash alias without broadening symbol identity', async () => {
+      const h = liveHarness({}, {}, { instrument: 'EUR/USD' });
+      await h.service.runOnce(now);
+      expect(h.executionService.closeTrade).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not act on a broker mark that predates the trade opening', async () => {
+      const h = liveHarness({ opened_at: new Date(now.getTime() - 100) });
+      await h.service.runOnce(now);
+      expect(h.executionService.closeTrade).not.toHaveBeenCalled();
+    });
+
     it('default off remains observation-only', async () => {
       delete process.env.IREXPRO_OWNER_LIVE_PROFIT_PROTECTION;
       const h = liveHarness();
