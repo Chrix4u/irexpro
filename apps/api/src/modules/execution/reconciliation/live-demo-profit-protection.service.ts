@@ -14,6 +14,7 @@ import { evaluatePaperProfitLock } from '../../broker/adapters/paper-broker.adap
 import {
   evaluateLiveProfitProtection,
   isFreshLiveProtectionMark,
+  verifyLiveProtectionBarriers,
 } from './live-profit-protection-policy';
 import type { BrokerConnection } from '../../broker/entities/broker-connection.entity';
 import { evaluateProtectedRunnerShadow } from './protected-runner-shadow';
@@ -1729,20 +1730,26 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
     const fill = finite(trade.fill_price);
     const stop = finite(trade.stop_loss);
     const tp = finite(trade.take_profit);
-    if (
-      lots === null ||
-      risk === null ||
-      fill === null ||
-      stop === null ||
-      tp === null ||
-      [lots, risk, fill, stop, tp].some((x) => x <= 0) ||
-      finite(position.lotSize) !== lots ||
-      finite(position.openPrice) !== fill ||
-      finite(position.stopLoss) !== stop ||
-      finite(position.takeProfit) !== tp ||
-      (trade.direction === 'BUY' ? !(stop < fill && fill < tp) : !(tp < fill && fill < stop))
-    )
-      return;
+    if (lots === null || risk === null || fill === null || stop === null || tp === null) return;
+    // Broker-native barriers are verified against the durable model geometry
+    // with point-scale tolerances (V1 stabilization): exact float equality
+    // against the locally stored SL/TP silently disarmed protection for every
+    // LIVE entry with fill slippage — the broker anchors the RELATIVE stop/
+    // target distances at the actual fill, not the dispatch quote. A missing,
+    // single-sided or out-of-bound barrier shift still refuses (tamper
+    // evidence); see verifyLiveProtectionBarriers.
+    const barriers = verifyLiveProtectionBarriers({
+      direction: trade.direction === 'BUY' ? 'BUY' : 'SELL',
+      tradeLotSize: lots,
+      positionLotSize: finite(position.lotSize),
+      modelEntryFill: fill,
+      positionOpenPrice: finite(position.openPrice),
+      modelStopLoss: stop,
+      modelTakeProfit: tp,
+      nativeStopLoss: finite(position.stopLoss),
+      nativeTakeProfit: finite(position.takeProfit),
+    });
+    if (risk <= 0 || !barriers.ok) return;
     const verdict = evaluateLiveProfitProtection({
       peak,
       current,

@@ -2148,6 +2148,28 @@ describe('LiveDemoProfitProtectionService', () => {
       expect(h.executionService.closeTrade).toHaveBeenCalledTimes(1);
     });
 
+    it('protects a LIVE position whose native barriers shifted symmetrically with the entry slippage', async () => {
+      // V1 stabilization: the broker anchors the RELATIVE SL/TP distances at
+      // the ACTUAL fill, so adverse entry slippage moves BOTH native barriers
+      // by the same offset (−3 points here). Exact `native === model` equality
+      // used to disarm protection for every slipped LIVE entry.
+      const h = liveHarness({}, {}, { stopLoss: '1.11247', takeProfit: '1.11377' });
+      await h.service.runOnce(now);
+      expect(h.executionService.closeTrade).toHaveBeenCalledTimes(1);
+    });
+
+    it('protects a LIVE position when the broker echo carries wire-double formatting artifacts', async () => {
+      // String(wireDouble) can emit a 16-digit representation that never
+      // compares exactly equal to the stored numeric(18,8) value.
+      const h = liveHarness(
+        {},
+        {},
+        { stopLoss: '1.1125000000000002', takeProfit: '1.1137999999999998' },
+      );
+      await h.service.runOnce(now);
+      expect(h.executionService.closeTrade).toHaveBeenCalledTimes(1);
+    });
+
     it('does not act on a broker mark that predates the trade opening', async () => {
       const h = liveHarness({ opened_at: new Date(now.getTime() - 100) });
       await h.service.runOnce(now);

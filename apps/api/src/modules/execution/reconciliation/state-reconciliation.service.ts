@@ -554,6 +554,27 @@ export class StateReconciliationService {
         providerPositions,
       );
 
+      // ── Phase 4b: settlement-proven LIVE identity (stale-warning fix) ──
+      // LIVE cTrader-family rows can carry the native ENTRY ORDER id where
+      // the position-keyed provider populations expect the POSITION id (the
+      // two durable identity populations). Where the broker-statement
+      // settlement ledger has ALREADY terminal-matched the native identity
+      // (broker_reconciliation.broker_reconciled_trades, populated by the
+      // separately-run statement reconciliation), the UNRESOLVED_EXECUTION_
+      // RESULT / MISSING_PROVIDER_ORDER warnings are STALE: the execution
+      // outcome is settlement-verified even though the state-machine row
+      // still awaits operator-reviewed convergence (LIVE rows are
+      // deliberately NOT auto-converged by the DEMO sweeps). Compute the
+      // proven set here, suppress the stale candidates in the diff, and
+      // resolve the existing OPEN rows in Phase 7. Read-only against the
+      // settlement ledger — no fills are fabricated, no settlement is
+      // modified, no LIVE state converges from this evidence alone.
+      const settlementProven = await this.loadSettlementProvenLiveIdentities(
+        connection,
+        internalTrades,
+        internalOrders,
+      );
+
       const internalState = {
         orders: internalOrders.map((o) => this.toOrderSnapshot(o)),
         trades: internalTrades.map((t) => this.toTradeSnapshot(t)),
@@ -584,7 +605,10 @@ export class StateReconciliationService {
       }
 
       // ── Phase 5: pure diff ──────────────────────────────────────────────
-      const candidates = compareStates(internalState, providerState, new Date());
+      const candidates = compareStates(internalState, providerState, new Date(), {
+        settlementProvenTradeIds: settlementProven.tradeIds,
+        settlementProvenOrderIds: settlementProven.orderIds,
+      });
 
       // ── Phase 6: persist + surface NEW discrepancies ───────────────────
       const persisted = await this.persistence.persistDiscrepancies(
@@ -627,6 +651,21 @@ export class StateReconciliationService {
       }> = [...preDiffResolutionRefs];
       let errors = 0;
       let autoResolvedCount = 0;
+
+      // 7-0. Settlement-proven LIVE identity: close the STALE warning rows
+      // (and keep them closed — the diff no longer re-raises them) for rows
+      // whose native identity and terminal outcome are already verified in
+      // the broker-statement settlement ledger. This resolves WARNINGS only:
+      // no trade/order state transition, no fill, no settlement write.
+      for (const ref of settlementProven.resolutionRefs) {
+        resolutionRefs.push(ref);
+      }
+      if (settlementProven.resolutionRefs.length > 0) {
+        this.logger.log(
+          `Settlement-proven LIVE identity: resolving ${settlementProven.resolutionRefs.length} ` +
+            `stale reconciliation warning ref(s) for connection ${connection.id}`,
+        );
+      }
 
       // Resolve explicit local non-dispatch evidence without creating a fill,
       // closing a real position, retrying an order or reviving a risk grant.
@@ -673,17 +712,23 @@ export class StateReconciliationService {
           // the order id as a position id leaves real exposure invisible.
           let providerPositionRef = trade.externalPositionId ?? null;
           // A known distinct native position ID must win over the legacy
-          // order-ID fallback. In DEMO, the filled entry order is already
-          // durable evidence; do not mark a position closed merely because
-          // a native ORDER ID is absent from the provider position list.
-          const storedDemoPositionRef =
+          // order-ID fallback. The FILLED-entry-order position bridge is
+          // durable, exact and account-type-AGNOSTIC evidence — V1
+          // stabilization: LIVE trade rows that carry only their native ENTRY
+          // ORDER id (the historical conflation) previously fell through to
+          // the legacy fallback below, which probed the POSITION endpoint
+          // with an ORDER id — the exact native order-ID vs position-ID
+          // namespace mismatch behind the stale LIVE reconciliation
+          // warnings. RECONCILIATION_PENDING rows get the same bridge so an
+          // async-filled LIVE position is recovered under its true identity.
+          const storedPositionRef =
             !providerPositionRef &&
-            trade.status === TradeStatus.OPEN &&
-            CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId) &&
-            String(connection.accountType).toUpperCase() === 'DEMO'
+            (trade.status === TradeStatus.OPEN ||
+              trade.status === TradeStatus.RECONCILIATION_PENDING) &&
+            CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId)
               ? await this.findVerifiedStoredPositionRef(trade)
               : null;
-          if (storedDemoPositionRef) providerPositionRef = storedDemoPositionRef;
+          if (storedPositionRef) providerPositionRef = storedPositionRef;
           if (
             !providerPositionRef &&
             trade.status === TradeStatus.PENDING &&
@@ -719,7 +764,7 @@ export class StateReconciliationService {
             const match = closedTrades.find(
               (ct) =>
                 ct.externalOrderId === providerPositionRef ||
-                (!storedDemoPositionRef &&
+                (!storedPositionRef &&
                   trade.externalOrderId !== null &&
                   ct.externalOrderId === trade.externalOrderId),
             );
@@ -1902,6 +1947,149 @@ export class StateReconciliationService {
     )
       return null;
     return linked.providerPositionId;
+  }
+
+  /**
+   * Settlement-proven LIVE native identity (V1 stabilization — stale
+   * reconciliation-warning fix).
+   *
+   * The broker-statement settlement ledger
+   * (broker_reconciliation.broker_reconciled_trades) is populated by the
+   * separately-run statement reconciliation and has already terminal-matched
+   * the affected LIVE trades against broker settlements (independently
+   * operator-verified). This builds the set of internal rows whose native
+   * identity is PROVEN by that ledger, so the comparator stops re-raising
+   * stale UNRESOLVED_EXECUTION_RESULT / MISSING_PROVIDER_ORDER warnings and
+   * Phase 7 resolves the already-persisted OPEN rows.
+   *
+   * Identity proof (fail-closed; ALL must hold):
+   *  - LIVE cTrader-family connection (DEMO rows converge through the
+   *    dedicated DEMO sweeps instead);
+   *  - the settlement row's broker_trade_id equals the trade's durable native
+   *    POSITION id — either the trade's own external_position_id, or the
+   *    position id PROVEN from the unique ownership-bound FILLED entry order
+   *    row (findVerifiedStoredPositionRef: exact instrument/direction/
+   *    quantity/price geometry). A native ORDER id is NEVER treated as a
+   *    position id here — that namespace conflation is the defect this fixes;
+   *  - the settlement row's instrument (canonical FX alias), direction and
+   *    full volume match the trade exactly.
+   *
+   * Read-only against the settlement ledger, and resolves WARNINGS only: no
+   * trade/order state transition, no fill, no settlement write, no new LIVE
+   * recovery authority (trade-row convergence for LIVE remains with the
+   * operator, exactly as the DEMO sweeps' exclusion documents).
+   */
+  private async loadSettlementProvenLiveIdentities(
+    connection: BrokerConnection,
+    internalTrades: Trade[],
+    internalOrders: Order[],
+  ): Promise<{
+    tradeIds: ReadonlySet<string>;
+    orderIds: ReadonlySet<string>;
+    resolutionRefs: Array<{
+      type: string;
+      internalRefId: string | null;
+      providerRef: string | null;
+      resolution: string;
+    }>;
+  }> {
+    const empty: {
+      tradeIds: ReadonlySet<string>;
+      orderIds: ReadonlySet<string>;
+      resolutionRefs: Array<{
+        type: string;
+        internalRefId: string | null;
+        providerRef: string | null;
+        resolution: string;
+      }>;
+    } = { tradeIds: new Set<string>(), orderIds: new Set<string>(), resolutionRefs: [] };
+    if (
+      String(connection.accountType).toUpperCase() !== 'LIVE' ||
+      !CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId) ||
+      internalTrades.length === 0
+    ) {
+      return empty;
+    }
+    let settlements: Array<{
+      broker_trade_id: string;
+      instrument: string;
+      direction: string;
+      volume: string;
+    }> = [];
+    try {
+      settlements = await this.tradeRepo.manager.query(
+        `SELECT broker_trade_id, instrument, direction, volume
+           FROM broker_reconciliation.broker_reconciled_trades
+          WHERE user_id = $1 AND broker_connection_id = $2`,
+        [connection.userId, connection.id],
+      );
+    } catch (err) {
+      // Fail closed: without readable settlement evidence nothing is proven.
+      this.logger.warn(
+        'Settlement-proven LIVE identity lookup unavailable: ' + sanitizeReconciliationReason(err),
+      );
+      return empty;
+    }
+    if (settlements.length === 0) return empty;
+
+    const canonicalFx = (name: string): string =>
+      /^[A-Za-z]{3}\/?[A-Za-z]{3}$/.test(name) ? name.replace('/', '').toUpperCase() : name;
+
+    const tradeIds = new Set<string>();
+    const orderIds = new Set<string>();
+    const resolutionRefs: Array<{
+      type: string;
+      internalRefId: string | null;
+      providerRef: string | null;
+      resolution: string;
+    }> = [];
+
+    for (const trade of internalTrades) {
+      let positionRef: string | null = trade.externalPositionId ?? null;
+      if (!positionRef) {
+        positionRef = await this.findVerifiedStoredPositionRef(trade);
+      }
+      if (!positionRef) continue;
+      const lotSize = trade.lotSize ?? '';
+      const row = settlements.find(
+        (s) =>
+          String(s.broker_trade_id) === positionRef &&
+          canonicalFx(String(s.instrument)) === canonicalFx(String(trade.instrument)) &&
+          String(s.direction).toUpperCase() === String(trade.direction).toUpperCase() &&
+          /^[0-9]+(?:\.[0-9]+)?$/.test(String(s.volume)) &&
+          /^[0-9]+(?:\.[0-9]+)?$/.test(String(lotSize)) &&
+          compareDecimal(String(s.volume), String(lotSize)) === 0,
+      );
+      if (!row) continue;
+      tradeIds.add(trade.id);
+      const resolution =
+        'Native identity settlement-proven (broker trade/position ref ' +
+        `${positionRef}); terminal outcome already independently matched ` +
+        'against broker settlements — stale execution-result warning resolved';
+      resolutionRefs.push({
+        type: ReconciliationDiscrepancyType.UNRESOLVED_EXECUTION_RESULT,
+        internalRefId: trade.id,
+        providerRef: trade.externalOrderId,
+        resolution,
+      });
+      for (const order of internalOrders) {
+        if (order.tradeId !== trade.id) continue;
+        orderIds.add(order.id);
+        resolutionRefs.push({
+          type: ReconciliationDiscrepancyType.UNRESOLVED_EXECUTION_RESULT,
+          internalRefId: order.id,
+          providerRef: order.providerOrderId,
+          resolution,
+        });
+        resolutionRefs.push({
+          type: ReconciliationDiscrepancyType.MISSING_PROVIDER_ORDER,
+          internalRefId: order.id,
+          providerRef: order.providerOrderId,
+          resolution,
+        });
+      }
+    }
+    return { tradeIds, orderIds, resolutionRefs };
   }
 
   /** Best-effort provider closed-trade economics for external closes. */

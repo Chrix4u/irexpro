@@ -379,6 +379,56 @@ describe('detectUnresolvedExecutions', () => {
     expect(out[0].internalRefId).toBe('trade-1');
     expect(out[0].details).toMatchObject({ hasProviderId: false });
   });
+
+  it('never flags settlement-proven orders/trades (V1 stabilization — stale LIVE warnings)', () => {
+    const order = baseInternalOrder({
+      status: 'RECONCILIATION_PENDING',
+      submittedAt: new Date(now.getTime() - grace - 1000),
+    });
+    const trade = baseInternalTrade({
+      status: 'RECONCILIATION_PENDING',
+      openedAt: new Date(now.getTime() - grace - 1),
+    });
+    const options = {
+      ...DEFAULT_COMPARATOR_OPTIONS,
+      settlementProvenOrderIds: new Set(['order-1']),
+      settlementProvenTradeIds: new Set(['trade-1']),
+    };
+    expect(detectUnresolvedExecutions([order], [trade], now, options)).toEqual([]);
+    // Without the proof sets the same rows still warn (fail-visible default).
+    expect(
+      detectUnresolvedExecutions([order], [trade], now, DEFAULT_COMPARATOR_OPTIONS),
+    ).toHaveLength(2);
+  });
+});
+
+describe('compareOrders — settlement-proven suppression (V1 stabilization)', () => {
+  it('suppresses ONLY the MISSING_PROVIDER_ORDER warning for settlement-proven orders', () => {
+    const order = baseInternalOrder({ status: 'SUBMITTED' });
+    const options = {
+      ...DEFAULT_COMPARATOR_OPTIONS,
+      settlementProvenOrderIds: new Set(['order-1']),
+    };
+    expect(compareOrders([order], [], [], options)).toEqual([]);
+    // Unproven orders with identical provider state still warn.
+    expect(compareOrders([order], [], [], DEFAULT_COMPARATOR_OPTIONS)).toHaveLength(1);
+  });
+
+  it('never suppresses DUPLICATE_PROVIDER_ID through the settlement proof', () => {
+    const a = baseInternalOrder({ status: 'SUBMITTED' });
+    const b = baseInternalOrder({ orderId: 'order-2', status: 'SUBMITTED' });
+    const options = {
+      ...DEFAULT_COMPARATOR_OPTIONS,
+      settlementProvenOrderIds: new Set(['order-1', 'order-2']),
+    };
+    const out = compareOrders([a, b], [], [], options);
+    expect(
+      out.find((c) => c.type === ReconciliationDiscrepancyType.DUPLICATE_PROVIDER_ID),
+    ).toBeDefined();
+    expect(
+      out.find((c) => c.type === ReconciliationDiscrepancyType.MISSING_PROVIDER_ORDER),
+    ).toBeUndefined();
+  });
 });
 
 // ─── compareStates (integration of detectors + dedup) ────────────────────────
