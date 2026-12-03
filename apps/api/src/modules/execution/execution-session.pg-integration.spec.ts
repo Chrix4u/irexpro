@@ -1,4 +1,7 @@
 import { DataSource, Repository } from 'typeorm';
+import { ModuleRef } from '@nestjs/core';
+import { RiskGrantService, RiskGrantIssuanceInput } from '../risk/risk-grant.service';
+import { ScopeConcurrentSessionGrants1796270001000 } from '../../database/migrations/1796270001000-ScopeConcurrentSessionGrants';
 import { ExecutionService } from './execution.service';
 import type { EmergencyFlattenProducer } from './jobs/emergency-flatten.producer';
 import { TradingSession, TradingSessionStatus } from './entities/trading-session.entity';
@@ -174,6 +177,21 @@ describe('ExecutionService — session authority on real PostgreSQL (#295/#298)'
       created_at timestamptz NOT NULL DEFAULT NOW(),
       updated_at timestamptz NOT NULL DEFAULT NOW()
     )`);
+
+    // Exercise the actual upgrade from the predecessor's user/signal indexes.
+    await dataSource.query(`
+      CREATE UNIQUE INDEX uq_risk_grants_one_active_per_user_signal
+      ON trading.risk_grants (user_id, signal_id) WHERE status = 'ACTIVE'`);
+    await dataSource.query(`
+      CREATE UNIQUE INDEX uq_execution_confirmations_one_pending_per_user_signal
+      ON trading.execution_confirmations (user_id, signal_id) WHERE status = 'PENDING'`);
+    const grantMigration = dataSource.createQueryRunner();
+    try {
+      await grantMigration.connect();
+      await new ScopeConcurrentSessionGrants1796270001000().up(grantMigration);
+    } finally {
+      await grantMigration.release();
+    }
 
     sessionRepo = dataSource.getRepository(TradingSession);
     riskGrantRepo = dataSource.getRepository(RiskGrant);
@@ -366,6 +384,67 @@ describe('ExecutionService — session authority on real PostgreSQL (#295/#298)'
     expect(
       rows.map((r: { broker_connection_id: string }) => r.broker_connection_id).sort(),
     ).toEqual([CONN_A, CONN_B].sort());
+  });
+
+  it('keeps same-signal grants and confirmation rebinds isolated across concurrent accounts', async () => {
+    const [demo, live] = await Promise.all([
+      service.startSession(USER, CONN_A, '10000.00', null, ExecutionMode.SEMI_AUTO),
+      service.startSession(USER, CONN_B, '10000.00', null, ExecutionMode.SEMI_AUTO),
+    ]);
+    const resolver = new ExecutionSessionResolutionService(sessionRepo);
+    const grants = new RiskGrantService(
+      riskGrantRepo,
+      confirmationRepo,
+      auditService as unknown as AuditService,
+      { get: jest.fn().mockReturnValue(null) } as unknown as ModuleRef,
+    );
+    const input = (session: TradingSession): RiskGrantIssuanceInput => ({
+      userId: USER,
+      signalId: 'same-market-opportunity',
+      signalPayloadDigest: DIGEST('a'),
+      sessionId: session.id,
+      sessionGeneration: session.authorityGeneration,
+      executionMode: ExecutionMode.SEMI_AUTO,
+      brokerConnectionId: session.brokerConnectionId,
+      providerBrokerIdentity: null,
+      providerVerificationFingerprint: null,
+      riskProfileId: null,
+      riskProfileVersion: null,
+      riskProfileHash: null,
+      accountSnapshotId: null,
+      accountSnapshotGeneration: null,
+      accountSnapshotObservedAt: null,
+      authorityGeneration: 1,
+      killSwitchGeneration: null,
+      executionControlRevision: null,
+      tradingPolicyRevision: null,
+      providerVerificationRevision: null,
+      credentialGeneration: null,
+      orderPayloadDigest: DIGEST('b'),
+      orderPayload: { instrument: 'EURUSD', direction: 'BUY', quantity: '0.1', orderType: 'MARKET' },
+      quoteRef: null,
+      issuedAt: new Date(),
+    });
+    const [a, b] = await Promise.all([grants.issueGrant(input(demo)), grants.issueGrant(input(live))]);
+    expect(a.grant.id).not.toBe(b.grant.id);
+    expect(await riskGrantRepo.count({ where: { status: RiskGrantStatus.ACTIVE } })).toBe(2);
+    expect(await confirmationRepo.count({ where: { status: ExecutionConfirmationStatus.PENDING } })).toBe(2);
+    await expect(resolver.resolveActiveSessionAuthority(USER)).rejects.toThrow();
+    await expect(
+      resolver.resolveActiveSessionAuthority(USER, {
+        sessionId: live.id,
+        brokerConnectionId: CONN_B,
+      }),
+    ).resolves.toMatchObject({ sessionId: live.id, brokerConnectionId: CONN_B });
+    const confirmation = await confirmationRepo.findOneByOrFail({ riskGrantId: a.grant.id });
+    await expect(
+      grants.issueGrant({ ...input(live), rebindConfirmationId: confirmation.id }),
+    ).rejects.toThrow('no longer PENDING');
+    expect((await confirmationRepo.findOneByOrFail({ id: confirmation.id })).riskGrantId).toBe(a.grant.id);
+    await service.endSession(USER, TradingSessionStatus.ENDED, { expectedSessionId: demo.id });
+    expect((await riskGrantRepo.findOneByOrFail({ id: a.grant.id })).status).toBe(RiskGrantStatus.INVALIDATED);
+    expect((await riskGrantRepo.findOneByOrFail({ id: b.grant.id })).status).toBe(RiskGrantStatus.ACTIVE);
+    expect((await confirmationRepo.findOneByOrFail({ riskGrantId: b.grant.id })).status).toBe(ExecutionConfirmationStatus.PENDING);
   });
 
   it('one logical account reached through TWO connection rows admits only ONE open session', async () => {

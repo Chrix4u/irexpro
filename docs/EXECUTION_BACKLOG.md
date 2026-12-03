@@ -538,3 +538,9 @@ Not claimed here: same-account concurrent sessions are intentionally refused;
 per-account scheduler instances remain a deployment configuration concern (the
 scheduler follows the session bound to its configured account and never adopts
 a second account's session).
+
+### V1 integrated concurrent-account and historical-settlement qualification — 2026-12-03
+
+- Follow-up #933 on #931: exact scoped risk authority, account/session grant slots and confirmation binding, multi-account M1 scan routing; legacy nullable confirmation reference corrected after hosted TypeScript failure.
+- Combine CI-clean #932 historical settlement receipt immutability and disposable PostgreSQL fixture at dae4965f7abab952e4f0d634313f09c46404a03a with this candidate. Added real PostgreSQL grant/account isolation checks and scan routing regression; combined CI still required.
+- Do not infer production execution readiness from these fixtures: verify all signal/idempotency routing, account-specific risk policy, strategy eligibility, actual native reconciliation and operational drain before deployment. No accounting mutation, fence release, broker order or V2 promotion.
