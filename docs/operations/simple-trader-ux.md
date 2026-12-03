@@ -23,3 +23,15 @@ Next slices: simplify account setup/control layout further, mobile bottom
 navigation, true server-authoritative per-session result and close chart, separate
 profit-protection evidence, persistence of presentation preference, visual UAT.
 No production release while the maintenance cutover is being reviewed.
+
+## Second slice
+- Presentation preference is saved in browser-local storage only, with safe
+  fallback to Professional Mode for absent/invalid/unavailable storage.
+- Mobile sticky navigation jumps to existing overview, controls, positions and
+  history; it issues no trading requests and is absent during automation
+  confirmation. Validate on real phone viewport and keyboard navigation.
+- Verified 24h closed-trade outcome distribution is shown only with a complete
+  broker-scoped report and internally consistent non-negative integer counts.
+  It is not an equity curve or a profitability forecast.
+- Still pending: server-authoritative session P&L/time-series, visual UAT and
+  coordinated release. The current session animation is decorative only.

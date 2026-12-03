@@ -42,6 +42,13 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
   const summary = report?.summary;
   const completePnl = summary && summary.unresolvedPnlCount === 0 && summary.accountCurrency
     ? summary.netRealisedPnl : null;
+  const outcomeCounts = summary && completePnl != null
+    && [summary.wins, summary.losses, summary.totalTrades].every(
+      (value) => Number.isSafeInteger(value) && value >= 0,
+    ) && summary.totalTrades > 0 && summary.wins + summary.losses <= summary.totalTrades
+    ? { wins: summary.wins, losses: summary.losses,
+        other: summary.totalTrades - summary.wins - summary.losses }
+    : null;
   const pnlTone = completePnl == null ? "neutral" : Number(completePnl) < 0 ? "negative" : Number(completePnl) > 0 ? "positive" : "neutral";
   const scopedSession = id && session?.brokerConnectionId === id ? session : null;
   const status = !sessionKnown ? "Status unverified"
@@ -105,6 +112,22 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
         <div><span>Positions</span><strong>{position.countLabel}</strong></div>
         <div><span>Open P&amp;L</span><strong>{openDisplay}</strong></div>
       </div>
+      {outcomeCounts && summary && (
+        <div className="simple-trader__outcomes">
+          <strong>Closed trade outcomes · 24h</strong>
+          <div className="simple-trader__outcome-bar" aria-hidden="true">
+            <span data-outcome="win" style={{ flexGrow: outcomeCounts.wins }} />
+            <span data-outcome="loss" style={{ flexGrow: outcomeCounts.losses }} />
+            <span data-outcome="other" style={{ flexGrow: outcomeCounts.other }} />
+          </div>
+          <div className="simple-trader__outcome-labels">
+            <span>{outcomeCounts.wins} wins</span>
+            <span>{outcomeCounts.losses} losses</span>
+            <span>{outcomeCounts.other} other</span>
+          </div>
+          <small>Trade counts, not a profit or equity chart.</small>
+        </div>
+      )}
       <div className="simple-trader__footer">
         <span>Realized and open P&amp;L are separate.</span>
         <Link href={props.historyHref} prefetch={false}>View trade history</Link>

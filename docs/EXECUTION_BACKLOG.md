@@ -626,3 +626,11 @@ activated automatically.
 - [x] Implement first opt-in Simple Mode overview from AI Pulse visual reference; shared existing trading controls and warnings; tests for scoped and unavailable values.
 - [ ] Verify web CI, visual mobile/desktop UAT and accessibility; integrate after V1 maintenance release independently reviewed.
 - [ ] Implement mobile navigation, simplified account setup, server-authoritative session performance chart, profit-protection summary and per-user mode preference. No trading authority changes.
+
+### Simple Mode follow-up — presentation branch
+- [x] Browser-local display preference and safe fallback.
+- [x] Mobile navigation to existing trading sections; no execution changes.
+- [x] Broker-scoped complete-report outcome distribution; regression cases.
+- [ ] Verify CI and mobile/desktop visual and interaction UAT.
+- [ ] Build exact server-authoritative per-session P&L/close series; never fabricate history.
+- [ ] Coordinate review and release after maintenance clearance.

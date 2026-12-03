@@ -3,7 +3,7 @@ import { SimpleTraderOverview, type SimpleTraderOverviewProps } from "./SimpleTr
 
 const broker = { id:"demo-a", brokerId:"pepperstone-ctrader", brokerName:"Pepperstone", displayName:"Demo", accountType:"DEMO" } as SimpleTraderOverviewProps["broker"];
 const allocation = { brokerConnectionId:"demo-a", brokerEquity:"10000.00", accountCurrency:"USD" } as SimpleTraderOverviewProps["allocation"];
-const report = { brokerConnectionId:"demo-a", windowEnd:"2026-12-03T20:00:00Z", summary:{ netRealisedPnl:"-12.40", accountCurrency:"USD", totalTrades:7, unresolvedPnlCount:0, winRate:4/7 } } as SimpleTraderOverviewProps["report"];
+const report = { brokerConnectionId:"demo-a", windowEnd:"2026-12-03T20:00:00Z", summary:{ netRealisedPnl:"-12.40", accountCurrency:"USD", totalTrades:7, wins:4, losses:3, unresolvedPnlCount:0, winRate:4/7 } } as SimpleTraderOverviewProps["report"];
 const base: SimpleTraderOverviewProps = {
   broker, allocation, report, sessionKnown:true, session:null, controlsVerified:true, protectionMessage:null, runtimeWarning:null,
   brokerAuthorizationRequired:false, positions:[], positionFeedStatus:"CURRENT", paperExecutionScope:null,
@@ -16,6 +16,8 @@ describe("Simple Mode broker-scoped presentation",()=>{
     expect(screen.getByTestId("simple-realised-pnl").textContent).toBe("-12.40 USD");
     expect(screen.getByText("10000.00 USD")).toBeTruthy();
     expect(screen.getByText("57.1%")).toBeTruthy();
+    expect(screen.getByText("4 wins")).toBeTruthy();
+    expect(screen.getByText("3 losses")).toBeTruthy();
     expect(screen.getByText("Session stopped")).toBeTruthy();
   });
   it("never substitutes another account's report or equity",()=>{
@@ -28,6 +30,7 @@ describe("Simple Mode broker-scoped presentation",()=>{
     render(<SimpleTraderOverview {...base} report={{...report!,summary:{...report!.summary,unresolvedPnlCount:1}}}/>);
     expect(screen.getByTestId("simple-realised-pnl").textContent).toBe("Unavailable");
     expect(screen.getByText("Broker settlement pending")).toBeTruthy();
+    expect(screen.queryByText("Closed trade outcomes · 24h")).toBeNull();
   });
   it("does not present unknown session state or stale positions as stopped or zero",()=>{
     render(<SimpleTraderOverview {...base} sessionKnown={false} positionFeedStatus="STALE"/>);
@@ -35,6 +38,10 @@ describe("Simple Mode broker-scoped presentation",()=>{
     expect(screen.getByText("Unverified")).toBeTruthy();
     expect(screen.queryByText("Session stopped")).toBeNull();
     expect(screen.queryByText("0 USD")).toBeNull();
+  });
+  it("does not chart inconsistent broker outcome counts",()=>{
+    render(<SimpleTraderOverview {...base} report={{...report!,summary:{...report!.summary,wins:8}}}/>);
+    expect(screen.queryByText("Closed trade outcomes · 24h")).toBeNull();
   });
   it("keeps blocked active sessions visually non-active",()=>{
     const session={brokerConnectionId:"demo-a",status:"ACTIVE"} as SimpleTraderOverviewProps["session"];

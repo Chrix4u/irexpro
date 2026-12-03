@@ -1897,6 +1897,22 @@ export default function AiTradingPage() {
   const notify = useNotification();
   // Presentation preference only: neither mode grants execution authority.
   const [traderView, setTraderView] = useState<"simple" | "professional">("professional");
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("irexpro.trader-view.v1");
+      if (saved === "simple" || saved === "professional") setTraderView(saved);
+    } catch {
+      // Storage can be disabled; presentation must still work.
+    }
+  }, []);
+  function chooseTraderView(view: "simple" | "professional") {
+    setTraderView(view);
+    try {
+      window.localStorage.setItem("irexpro.trader-view.v1", view);
+    } catch {
+      // Never block the trader when browser storage is unavailable.
+    }
+  }
 
   const [terminal, setTerminal] = useState<TraderTerminalStatus | null>(null);
   const [execution, setExecution] = useState<TraderExecutionSnapshot | null>(
@@ -3572,8 +3588,8 @@ export default function AiTradingPage() {
         </section>
 
         <div className="simple-trader-mode" role="group" aria-label="Trader view">
-          <button type="button" aria-pressed={traderView === "simple"} onClick={() => setTraderView("simple")}>Simple Mode</button>
-          <button type="button" aria-pressed={traderView === "professional"} onClick={() => setTraderView("professional")}>Professional Mode</button>
+          <button type="button" aria-pressed={traderView === "simple"} onClick={() => chooseTraderView("simple")}>Simple Mode</button>
+          <button type="button" aria-pressed={traderView === "professional"} onClick={() => chooseTraderView("professional")}>Professional Mode</button>
         </div>
         <section className="ai-live-notices" aria-label="Trading notices" tabIndex={0}>
         {automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active) && (
@@ -3686,6 +3702,7 @@ export default function AiTradingPage() {
             </section>
 
             <section
+              id="simple-account-controls"
               className="ai-control-deck"
               aria-label="AI trading controls"
             >
@@ -6029,6 +6046,7 @@ export default function AiTradingPage() {
             )}
 
             <section
+              id="simple-open-positions"
               className="ai-section ai-section--positions"
               aria-labelledby="open-positions-title"
             >
@@ -6188,6 +6206,7 @@ export default function AiTradingPage() {
               aria-label="Closed trades and recent AI activity"
             >
               <section
+                id="simple-closed-trades"
                 className="ai-section ai-history-card ai-section--closed-trades"
                 aria-labelledby="closed-trades-title"
               >
@@ -6415,6 +6434,15 @@ export default function AiTradingPage() {
             }
           }
         `}</style>
+
+        {traderView === "simple" && terminal && !pendingAutomationAction && (
+          <nav className="simple-trader-nav" aria-label="Simple trader navigation">
+            <a href="#simple-trader-title">Overview</a>
+            <a href="#simple-account-controls">Controls</a>
+            <a href="#simple-open-positions">Positions</a>
+            <a href="#simple-closed-trades">History</a>
+          </nav>
+        )}
 
         {pendingAutomationAction && (
           <div

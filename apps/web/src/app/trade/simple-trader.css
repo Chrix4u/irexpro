@@ -41,3 +41,21 @@
 @media(min-width:860px) { .simple-trader { grid-template-columns:minmax(0,1fr) minmax(250px,1fr); align-items:center; } .simple-trader__header,.simple-trader__footer { grid-column:1/-1; } .simple-trader__equity { grid-column:1; grid-row:2; } .simple-trader__dial { grid-column:2; grid-row:2/5; } .simple-trader__status,.simple-trader__metrics { grid-column:1; } .ai-trader--simple .ai-control-deck { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } }
 @media(max-width:420px) { .simple-trader-mode { width:100%; } .simple-trader-mode button { flex:1; padding:8px; font-size:13px; } .simple-trader { border-radius:18px; padding:14px; } .simple-trader__dial-content strong { font-size:clamp(17px,6vw,27px); } }
 @media(prefers-reduced-motion:reduce) { .simple-trader__arc { animation:none!important; } }
+
+/* Verified closed-trade distribution; no generated price or equity series. */
+.simple-trader__outcomes { grid-column:1/-1; display:grid; gap:8px; padding:12px; border:1px solid #34465e; border-radius:13px; background:#111d2d; }
+.simple-trader__outcomes>strong { font-size:13px; }
+.simple-trader__outcomes small,.simple-trader__outcome-labels { color:var(--simple-muted); font-size:12px; }
+.simple-trader__outcome-bar { display:flex; height:9px; overflow:hidden; border-radius:999px; background:#32445a; }
+.simple-trader__outcome-bar span { flex-basis:0; min-width:0; }
+.simple-trader__outcome-bar [data-outcome="win"] { background:var(--simple-gain); }
+.simple-trader__outcome-bar [data-outcome="loss"] { background:var(--simple-loss); }
+.simple-trader__outcome-bar [data-outcome="other"] { background:#99acc3; }
+.simple-trader__outcome-labels { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; }
+.simple-trader-nav { display:none; }
+.ai-trader--simple #simple-trader-title,.ai-trader--simple #simple-account-controls,.ai-trader--simple #simple-open-positions,.ai-trader--simple #simple-closed-trades { scroll-margin-top:90px; }
+@media(max-width:859px) {
+  .simple-trader-nav { position:sticky; bottom:0; z-index:3; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; padding:6px 4px max(6px,env(safe-area-inset-bottom)); border:1px solid #34465e; border-radius:14px 14px 0 0; background:#111d2d; box-shadow:0 -4px 16px #0003; }
+  .simple-trader-nav a { display:grid; place-items:center; min-height:44px; color:#e7f0ff; font-size:12px; text-align:center; text-decoration:none; border-radius:8px; }
+  .simple-trader-nav a:focus-visible { outline:2px solid #60b8ff; outline-offset:-2px; }
+}
