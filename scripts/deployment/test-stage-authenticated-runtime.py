@@ -85,6 +85,18 @@ class AuthenticatedInstallTests(unittest.TestCase):
                     item.size = 2
                     item.mode = 0o600
                     archive.addfile(item, io.BytesIO(b"ok"))
+                if name == "api.tar.gz":
+                    # The packaged api component must carry the authenticated
+                    # maintenance bundle (hosted layout integration contract).
+                    for filename in s.stager.API_MAINTENANCE:
+                        item = tarfile.TarInfo(filename)
+                        item.size = 2
+                        item.mode = 0o600
+                        archive.addfile(item, io.BytesIO(b"ok"))
+                    item = tarfile.TarInfo("package.json")
+                    item.size = 2
+                    item.mode = 0o600
+                    archive.addfile(item, io.BytesIO(b"ok"))
         for kind, names in binder.COMPONENTS.items():
             directory = self.source / kind
             (directory / "SHA256SUMS").write_text("".join(
