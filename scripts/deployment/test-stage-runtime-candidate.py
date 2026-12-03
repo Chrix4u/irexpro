@@ -89,6 +89,16 @@ class CandidateLayoutTests(unittest.TestCase):
                     item = tarfile.TarInfo(path)
                     item.size = 2
                     archive.addfile(item, io.BytesIO(b"ok"))
+                # The api component must carry the authenticated maintenance
+                # bundle (hosted layout integration contract).
+                if name == "api.tar.gz":
+                    for path in installer.API_MAINTENANCE:
+                        item = tarfile.TarInfo(path)
+                        item.size = 2
+                        archive.addfile(item, io.BytesIO(b"ok"))
+                    item = tarfile.TarInfo("package.json")
+                    item.size = 2
+                    archive.addfile(item, io.BytesIO(b"ok"))
         for kind, root in roots.items():
             (root / "SHA256SUMS").write_text("".join(
                 f"{installer.binder.digest(root / name)}  {name}\n"
@@ -100,6 +110,46 @@ class CandidateLayoutTests(unittest.TestCase):
         self.assertEqual(set(plan["services"]), set(installer.LAYOUT))
         self.assertEqual((release / "SOURCE_SHA").read_text().strip(), sha)
         self.assertEqual(plan["status"], "CANDIDATE_ONLY_NOT_DEPLOYABLE")
+        for relative in installer.API_MAINTENANCE:
+            self.assertTrue((release / "api" / relative).is_file(), relative)
+
+    def test_api_component_without_maintenance_bundle_refused(self):
+        sha = "b" * 40
+        node, ai = self.root / "node2", self.root / "ai2"
+        roots = {"node": node, "ai": ai}
+        for kind, root in roots.items():
+            root.mkdir()
+            for name in installer.binder.COMPONENTS[kind]:
+                if name.endswith(".tar.gz"):
+                    continue
+                value = "fixture"
+                if name == "SOURCE_SHA":
+                    value = sha
+                elif name == "STATUS":
+                    value = installer.binder.STATUSES[kind]
+                elif name == "TARGET_ABI_SMOKE":
+                    value = ("AlmaLinux 9 isolated Node runtime smoke PASS" if kind == "node"
+                             else "Native imports PASS\nRelocated preinstalled dependency inventory PASS\nOffline AI health PASS")
+                (root / name).write_text(value)
+        for kind, name, entrypoint, required in installer.LAYOUT.values():
+            with tarfile.open(roots[kind] / name, "w:gz") as archive:
+                for path in (entrypoint, required):
+                    item = tarfile.TarInfo(path)
+                    item.size = 2
+                    archive.addfile(item, io.BytesIO(b"ok"))
+                if name == "api.tar.gz":
+                    # Deliberately omit every maintenance bundle file.
+                    item = tarfile.TarInfo("package.json")
+                    item.size = 2
+                    archive.addfile(item, io.BytesIO(b"ok"))
+        for kind, root in roots.items():
+            (root / "SHA256SUMS").write_text("".join(
+                f"{installer.binder.digest(root / name)}  {name}\n"
+                for name in sorted(installer.binder.COMPONENTS[kind])))
+        manifest = self.root / "manifest2.json"
+        manifest.write_text(json.dumps(installer.binder.bind(sha, node, ai)))
+        with self.assertRaisesRegex(ValueError, "maintenance bundle"):
+            installer.stage(sha, node, ai, manifest, self.root / "release2")
 
 
 if __name__ == "__main__":

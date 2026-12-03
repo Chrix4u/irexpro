@@ -112,6 +112,23 @@ const MIGRATION_NAMES = [
   "1796270003000-CreateAccountPerformanceReportingPeriods",
   "1796270004000-AddProviderClosedUnattributedOrderDisposition",
 ];
+
+// Maintenance scripts copied into every synthetic release so the window
+// exercises the SAME authenticated api/maintenance bundle contract as the
+// real hosted layout.
+const MAINTENANCE_BUNDLE = [
+  "production-maintenance-orchestrator.cjs",
+  "maintenance-verify.cjs",
+  "maintenance-drain-audit.cjs",
+  "maintenance-runtime-paths.cjs",
+  "migration-ledger-contract.cjs",
+  "native-demo-repair-transaction.cjs",
+  "historical-demo-closure-observations.cjs",
+  "plan-native-demo-order-repair.cjs",
+  "plan-historical-settlement-repair.cjs",
+  "measure-service-probes.cjs",
+  "verify-hosted-maintenance-layout.py",
+];
 const MIGRATIONS = MIGRATION_NAMES.map((name) => {
   const module = require(
     path.join(apiRoot, "dist/database/migrations", name + ".js"),
@@ -148,6 +165,27 @@ async function seedDatabase(client, reseed) {
     );
   await client.query("CREATE SCHEMA trading");
   await client.query("CREATE SCHEMA broker");
+  // Synthetic full-state migration ledger (fixture-owned, disposable): the
+  // migrate-apply phase proves prefix compatibility and applies zero
+  // pending migrations here; the real production-like 86-record upgrade is
+  // proven separately by the packaged-layout rehearsal.
+  const compiled = fs
+    .readdirSync(path.join(apiRoot, "dist/database/migrations"))
+    .filter((name) => /^\d{13}-[A-Za-z0-9_-]+\.js$/.test(name))
+    .sort();
+  if (!compiled.length) throw new Error("COMPILED_MIGRATIONS_ABSENT");
+  await client.query(
+    "CREATE TABLE IF NOT EXISTS migrations (id serial PRIMARY KEY, timestamp bigint NOT NULL, name text NOT NULL)",
+  );
+  const current = await client.query("SELECT count(*)::int AS n FROM migrations");
+  if (current.rows[0].n !== compiled.length) {
+    await client.query("TRUNCATE migrations");
+    for (const fileName of compiled)
+      await client.query(
+        "INSERT INTO migrations (timestamp, name) VALUES ($1, $2)",
+        [fileName.slice(0, 13), fileName.slice(14, -3)],
+      );
+  }
   await client.query(`CREATE TABLE broker.broker_connections (
     id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_id text,account_id text,account_currency text,
     account_type text,provider_broker_identity text,credential_generation integer,credential_status text,
@@ -567,13 +605,13 @@ function dumpEvidence(dump) {
   }
 }
 
-function backupManifest(workdir, dir, completedAt) {
+function backupManifest(workdir, dir, completedAt, database = FIXTURE_DB) {
   ensureDir(dir, 0o700);
   const dump = dumpFile(workdir, 4096);
   const evidence = dumpEvidence(dump);
   const manifest = {
     schema: 1,
-    database: FIXTURE_DB,
+    database,
     dumpPath: dump,
     dumpSha256: evidence.sha256,
     dumpSizeBytes: evidence.sizeBytes,
@@ -647,27 +685,99 @@ function writeReleases(workdir, shas) {
     const evidence = path.join(releases, sha, "release-evidence");
     ensureDir(evidence, 0o700);
     const installation = path.join(evidence, "INSTALLATION.json");
-    if (fs.existsSync(installation)) continue;
+    if (!fs.existsSync(installation))
+      writePrivate(
+        installation,
+        JSON.stringify(
+          {
+            sourceSha: sha,
+            runId: HOSTED_RUN_ID,
+            status: "AUTHENTICATED_STAGED_NOT_ACTIVATED",
+            artifacts: {},
+            targetAbi: { node: "22.23.5", python: "3.11.13" },
+            requires: [
+              "operator and independent release approval",
+              "private configuration and model compatibility",
+              "maintenance coordination and quiescence",
+              "approved rollback and service cutover",
+            ],
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+    // Hosted packaged layout: api/dist markers, launch plan and the
+    // authenticated maintenance bundle (same file set the real candidate
+    // ships, digest-inventoried).
+    const release = path.join(releases, sha);
+    ensureDir(path.join(release, "api", "maintenance"), 0o700);
+    for (const dir of [
+      "api/node_modules",
+      "api/dist/database/migrations",
+      "web/apps/web",
+      "admin/apps/admin",
+      "ai/app",
+    ])
+      ensureDir(path.join(release, dir), 0o700);
+    for (const probe of [
+      "api/package.json",
+      "api/dist/main.js",
+      "api/dist/database/data-source.js",
+      "web/apps/web/server.js",
+      "admin/apps/admin/server.js",
+      "ai/app/main.py",
+    ]) {
+      const target = path.join(release, probe);
+      if (!fs.existsSync(target)) writePrivate(target, "fixture\n");
+    }
+    const inventory = MAINTENANCE_BUNDLE.map((name) => ({
+      name,
+      sha256: crypto
+        .createHash("sha256")
+        .update(fs.readFileSync(path.join(__dirname, name)))
+        .digest("hex"),
+    }));
+    for (const entry of inventory) {
+      const target = path.join(release, "api", "maintenance", entry.name);
+      if (!fs.existsSync(target))
+        fs.copyFileSync(path.join(__dirname, entry.name), target);
+      fs.chmodSync(target, 0o600);
+    }
     writePrivate(
-      installation,
+      path.join(release, "api", "maintenance", "MAINTENANCE_RUNTIME.json"),
       JSON.stringify(
         {
           sourceSha: sha,
-          runId: HOSTED_RUN_ID,
-          status: "AUTHENTICATED_STAGED_NOT_ACTIVATED",
-          artifacts: {},
-          targetAbi: { node: "22.23.5", python: "3.11.13" },
-          requires: [
-            "operator and independent release approval",
-            "private configuration and model compatibility",
-            "maintenance coordination and quiescence",
-            "approved rollback and service cutover",
-          ],
+          status: "MAINTENANCE_CODE_ONLY_NOT_ENABLED",
+          entrypoints: MAINTENANCE_BUNDLE,
+          files: inventory,
         },
         null,
         2,
       ) + "\n",
     );
+    if (!fs.existsSync(path.join(release, "launch-plan.json")))
+      writePrivate(
+        path.join(release, "launch-plan.json"),
+        JSON.stringify(
+          {
+            sourceSha: sha,
+            status: "CANDIDATE_ONLY_NOT_DEPLOYABLE",
+            services: {
+              api: { cwd: "api", argv: ["node", "dist/main.js"] },
+              web: { cwd: "web/apps/web", argv: ["node", "server.js"] },
+              admin: { cwd: "admin/apps/admin", argv: ["node", "server.js"] },
+              ai: {
+                cwd: "ai",
+                argv: ["python3.11", "-S", "-m", "uvicorn", "app.main:app"],
+                pythonDependencies: "ai/deps",
+              },
+            },
+          },
+          null,
+          2,
+        ) + "\n",
+      );
   }
   return releases;
 }
@@ -694,6 +804,7 @@ function writeContexts(workdir, planDir, releases) {
       expectedExceptions: 10,
       expectedSettlements: 3,
     },
+    migration: { expectedPending: [] },
     runtime: { releasesRoot: releases, predecessorSha: PREDECESSOR_SHA },
     health: { probeFile: path.join(workdir, "health-probes.json") },
     distRoot: path.join(apiRoot, "dist"),
@@ -766,6 +877,7 @@ function writeProductionContext(workdir, planDir, releases, sha, hostedRunId) {
       expectedExceptions: 10,
       expectedSettlements: 3,
     },
+    migration: { expectedPending: [] },
     runtime: {
       releasesRoot: releases,
       predecessorSha: PREDECESSOR_SHA,
@@ -790,6 +902,16 @@ function writeProductionContext(workdir, planDir, releases, sha, hostedRunId) {
  */
 function writeActivationEvidence(workdir, sha, hostedRunId) {
   const releases = path.join(workdir, "releases");
+  // Working directories EXACTLY as the release launch plan defines them
+  // (api, web/apps/web, admin/apps/admin, ai) plus a live process id: the
+  // production fence release resolves the exact runtime identity, never a
+  // heuristic path segment.
+  const serviceCwd = {
+    api: path.join(releases, sha, "api"),
+    web: path.join(releases, sha, "web", "apps", "web"),
+    admin: path.join(releases, sha, "admin", "apps", "admin"),
+    ai: path.join(releases, sha, "ai"),
+  };
   const record = {
     sourceSha: sha,
     runId: hostedRunId,
@@ -797,7 +919,12 @@ function writeActivationEvidence(workdir, sha, hostedRunId) {
     services: Object.fromEntries(
       PRODUCTION_SHAPE_SERVICES.map((name) => [
         name,
-        { status: "online", cwd: path.join(releases, sha, name) },
+        {
+          status: "online",
+          cwd: serviceCwd[name],
+          pid: process.pid,
+          execPath: path.join(serviceCwd[name], name === "api" ? "dist/main.js" : "server.js"),
+        },
       ]),
     ),
   };
@@ -900,6 +1027,16 @@ module.exports = {
   APPROVED_SHA,
   PREDECESSOR_SHA,
   FIXTURE_DB,
+  HOSTED_RUN_ID,
+  MAINTENANCE_BUNDLE,
   nativePlan,
   settlementPlan,
+  seedDatabase,
+  seedCohort,
+  backupManifest,
+  writeEnvironmentFiles,
+  writePlans,
+  writePrivate,
+  ensureDir,
+  connect,
 };

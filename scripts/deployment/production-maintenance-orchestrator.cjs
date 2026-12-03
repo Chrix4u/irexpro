@@ -1748,8 +1748,11 @@ async function main() {
   const roots = resolveRoots(ctx);
   if (ctx.mode === "rehearsal") {
     const cfg = dbConfig(roots.apiRoot);
+    // Disposable named rehearsal fixtures only: the base cohort fixture and
+    // suffixed variants (for example the packaged-layout upgrade window on
+    // irexpro_maintenance_rehearsal_upgrade). Never a production name.
     if (
-      cfg.database !== "irexpro_maintenance_rehearsal" ||
+      !/^irexpro_maintenance_rehearsal(_[a-z0-9_]+)?$/.test(cfg.database) ||
       !["localhost", "127.0.0.1", "::1"].includes(cfg.host)
     ) {
       process.stdout.write(
