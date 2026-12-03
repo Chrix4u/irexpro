@@ -784,6 +784,13 @@ async function runMigrateApply(ctx, roots) {
   if (pending.length > 0) {
     const typeorm = typeormModule(roots.apiRoot);
     const cfg = dbConfig(roots.apiRoot);
+    // planUpgrade returns contract-normalized {timestamp, name} rows; the
+    // executable files are resolved back from the identity-bound inventory.
+    const pendingFiles = pending.map((migration) => {
+      const entry = inventory.find((item) => item.name === migration.name);
+      if (!entry) throw new Error("PENDING_MIGRATION_FILE_UNRESOLVED:" + migration.name);
+      return entry.file;
+    });
     const ds = new typeorm.DataSource({
       type: "postgres",
       host: cfg.host,
@@ -793,7 +800,7 @@ async function runMigrateApply(ctx, roots) {
       password: cfg.password,
       ssl: cfg.ssl,
       entities: [],
-      migrations: pending.map((migration) => migration.file),
+      migrations: pendingFiles,
       synchronize: false,
       logging: false,
     });
