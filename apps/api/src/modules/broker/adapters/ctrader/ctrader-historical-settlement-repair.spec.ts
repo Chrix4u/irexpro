@@ -91,12 +91,12 @@ function fixture() {
             order: [
               { ...opening, utcLastUpdateTimestamp: now - 900000 },
               {
-            ...opening,
-            orderId: 40,
-            orderType: 4,
-            closingOrder: true,
-            executionPrice: 1.2,
-            tradeData: { symbolId: 30, tradeSide: 2 },
+                ...opening,
+                orderId: 40,
+                orderType: 4,
+                closingOrder: true,
+                executionPrice: 1.2,
+                tradeData: { symbolId: 30, tradeSide: 2 },
                 utcLastUpdateTimestamp: now - 1000,
               },
             ],
