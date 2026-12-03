@@ -891,6 +891,68 @@ describe('RiskService', () => {
       );
     });
 
+    it('a breach suspends the BREACHED account session only — never the other account (concurrent DEMO/LIVE)', async () => {
+      dailyRiskPeriod.getTodayRealisedLossExact.mockResolvedValue({
+        total: '-500.00',
+        complete: true,
+      });
+      const liveSession = defaultSession({
+        id: 'session-live',
+        brokerConnectionId: 'conn-live',
+      });
+      const demoSession = defaultSession({
+        id: 'session-demo',
+        brokerConnectionId: 'conn-demo',
+      });
+      const findOneCalls: Array<{ where?: { id?: string } }> = [];
+      sessionRepo.findOne.mockImplementation(async (criteria?: unknown) => {
+        const call = (criteria ?? {}) as { where?: { id?: string } };
+        findOneCalls.push(call);
+        // An UNSCOPED lookup (the pre-fix defect) resolves to the OTHER
+        // account's session — the most recently started one. Only an exact
+        // session-id lookup may resolve the LIVE session.
+        if (call.where?.id === 'session-live') return liveSession;
+        if (call.where?.id === 'session-demo') return demoSession;
+        return demoSession;
+      });
+      // The scoped resolver returns the breached trade's own authority.
+      sessionResolution.resolveActiveSessionAuthority.mockResolvedValue({
+        sessionId: 'session-live',
+        sessionGeneration: 1,
+        executionMode: ExecutionMode.PAPER_ONLY,
+        brokerConnectionId: 'conn-live',
+      });
+      const qbWhere = sessionRepo.createQueryBuilder().where as jest.Mock;
+
+      const result = await service.validateProposedTrade(
+        'user-1',
+        validTrade({ sessionId: 'session-live', brokerConnectionId: 'conn-live' }),
+      );
+
+      expect(result.decision).toBe('SUSPENDED');
+      // The degradation lookup is scoped to the breached trade's session id —
+      // a user-wide lookup could return the OTHER account's session.
+      expect(findOneCalls.some((call) => call.where?.id === 'session-live')).toBe(true);
+      // The guarded CAS targeted the breached session, never the other one.
+      const casWhere = qbWhere.mock.calls
+        .map((call) => String(call[0]))
+        .find((clause) => clause.includes('status = :active'));
+      expect(casWhere).toContain('id = :id');
+      const casParams = qbWhere.mock.calls
+        .map((call) => call[1] as Record<string, unknown> | undefined)
+        .find((params) => params && 'id' in params);
+      expect(casParams?.id).toBe('session-live');
+      // Grant invalidation is scoped to the breached session.
+      expect(riskGrantService.invalidateGrantsForSession).toHaveBeenCalledWith(
+        'session-live',
+        expect.stringContaining('SESSION_SUSPENDED_RISK_LIMIT'),
+      );
+      expect(riskGrantService.invalidateGrantsForSession).not.toHaveBeenCalledWith(
+        'session-demo',
+        expect.any(String),
+      );
+    });
+
     it('the degradation is idempotent — no ACTIVE session means nothing to degrade', async () => {
       dailyRiskPeriod.getTodayRealisedLossExact.mockResolvedValue({
         total: '-500.00',
