@@ -237,6 +237,12 @@ function validateContext(ctx) {
   )
     problems.push("OPERATOR_LABEL_INVALID");
   if (!isHex40(ctx.approvedSha)) problems.push("APPROVED_SHA_INVALID");
+  if (
+    ctx.existingFenceTokenFile !== undefined &&
+    (typeof ctx.existingFenceTokenFile !== "string" ||
+      !path.isAbsolute(ctx.existingFenceTokenFile))
+  )
+    problems.push("EXISTING_FENCE_TOKEN_FILE_INVALID");
   if (ctx.mode === "production" && !Number.isSafeInteger(ctx.hostedRunId))
     problems.push("HOSTED_RUN_ID_INVALID");
   if (typeof ctx.auditDir !== "string" || !path.isAbsolute(ctx.auditDir))
@@ -526,6 +532,24 @@ function runBackup(ctx) {
   });
 }
 
+async function verifyExistingFence(ctx, client, record) {
+  const result = await client.query(
+    "SELECT revision::text FROM trading.maintenance_admission WHERE id=1 AND revision=$1 AND operator_token=$2 AND operator_label=$3 FOR SHARE",
+    [record.revision, record.token, ctx.operatorLabel],
+  );
+  return result.rows.length === 1;
+}
+
+function loadExistingFence(ctx) {
+  const record = readPrivateJson(ctx.existingFenceTokenFile, "EXISTING_FENCE");
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(record?.token ?? "") ||
+    !/^[1-9][0-9]*$/.test(String(record?.revision ?? ""))
+  )
+    throw new Error("EXISTING_FENCE_RECORD_INVALID");
+  return { revision: String(record.revision), token: record.token };
+}
+
 function runDrain(ctx, roots) {
   const verify = require("./maintenance-verify.cjs");
   const processes = readPrivateJson(
@@ -540,7 +564,7 @@ function runDrain(ctx, roots) {
     expectedServices: ctx.drain.expectedServices,
   });
   const evidence = maintenanceDrainEvidence(roots.apiRoot);
-  return evidence.then((db) => {
+  return evidence.then(async (db) => {
     const blockers = [
       ...(worker.blockers ?? []),
       ...(ingressVerdict.blockers ?? []),
@@ -554,8 +578,15 @@ function runDrain(ctx, roots) {
       "unexpired_confirmations",
     ])
       if (counts[field] !== 0) blockers.push("DB_DRAIN_NONZERO:" + field);
-    if (!db.fence || db.fence.held !== false)
-      blockers.push("FENCE_MUST_BE_UNHELD_BEFORE_ACQUIRE");
+    if (db.fence?.held === true && ctx.existingFenceTokenFile) {
+      const record = loadExistingFence(ctx);
+      const owned = await withClient(roots.apiRoot, (client) =>
+        verifyExistingFence(ctx, client, record),
+      );
+      if (!owned) blockers.push("EXISTING_FENCE_OWNERSHIP_UNPROVEN");
+    } else if (db.fence?.held !== false || ctx.existingFenceTokenFile) {
+      blockers.push("FENCE_STATE_MISMATCH");
+    }
     return blockers.length
       ? {
           status: "HOLD",
@@ -571,7 +602,8 @@ function runDrain(ctx, roots) {
 }
 
 async function runFenceAcquire(ctx, roots) {
-  const token = crypto.randomUUID();
+  const existing = ctx.existingFenceTokenFile ? loadExistingFence(ctx) : null;
+  const token = existing?.token ?? crypto.randomUUID();
   const result = await withClient(roots.apiRoot, async (client) => {
     await client.query("BEGIN");
     try {
@@ -580,6 +612,12 @@ async function runFenceAcquire(ctx, roots) {
       );
       if (current.rows.length !== 1)
         throw new Error("MAINTENANCE_ADMISSION_MISSING");
+      if (existing) {
+        if (!current.rows[0].held || !(await verifyExistingFence(ctx, client, existing)))
+          throw new Error("EXISTING_FENCE_OWNERSHIP_UNPROVEN");
+        await client.query("COMMIT");
+        return { revision: existing.revision, adopted: true };
+      }
       if (current.rows[0].held)
         throw new Error("MAINTENANCE_FENCE_ALREADY_HELD");
       const acquired = await client.query(
@@ -611,6 +649,7 @@ async function runFenceAcquire(ctx, roots) {
     status: "PASS",
     revision: result.revision,
     operatorLabel: ctx.operatorLabel,
+    adopted: result.adopted === true,
     tokenDigest: crypto
       .createHash("sha256")
       .update(result.revision + ":" + token)
@@ -632,6 +671,8 @@ async function runAdjudicatePreview(ctx, roots, phase) {
   validatePlan(native.plan, approval);
   const exceptions = native.plan.rows.length - native.candidates.length;
   const blockers = [];
+  if (ctx.mode === "production" && native.candidates.length > 0)
+    blockers.push("LOCAL_REQUEST_ATTRIBUTION_NOT_ESTABLISHED_BY_SCHEMA_5");
   if (native.candidates.length !== ctx.adjudication.expectedCandidates)
     blockers.push("NATIVE_CANDIDATES_COUNT_MISMATCH");
   if (exceptions !== ctx.adjudication.expectedExceptions)
@@ -676,6 +717,10 @@ async function runAdjudicatePreview(ctx, roots, phase) {
 }
 
 async function runAdjudicateApply(ctx, roots) {
+  // Schema 5 proves native market closure, not which local request caused it.
+  // Rehearsal proofs may never be promoted to production attribution.
+  if (ctx.mode === "production")
+    return { status: "HOLD", blockers: ["INDEPENDENT_LOCAL_REQUEST_ATTRIBUTION_REQUIRED"] };
   const load = loadDist(roots.distRoot);
   const { executeRepair } = require("./native-demo-repair-transaction.cjs");
   const typeorm = typeormModule(roots.apiRoot);
@@ -719,14 +764,19 @@ async function runAdjudicateApply(ctx, roots) {
       blockers: ["SETTLEMENT_PLAN_CHANGED_SINCE_PREVIEW"],
     };
   const ds = typeormDataSourceConfig(roots.apiRoot, typeorm, [load.Order]);
+  let runner;
   try {
     await ds.initialize();
+    runner = ds.createQueryRunner();
+    await runner.connect();
+    await runner.startTransaction("READ COMMITTED");
     const repair = await executeRepair(
       ds,
       load.Order,
       load.OrderService,
       native.plan,
       approval,
+      runner,
     );
     let settlements = 0;
     if (settlementApproval) {
@@ -734,9 +784,11 @@ async function runAdjudicateApply(ctx, roots) {
         ds,
         settlement.plan,
         settlementApproval,
+        runner,
       );
       settlements = applied.corrected;
     }
+    await runner.commitTransaction();
     return {
       status: "PASS",
       booked: repair.booked,
@@ -745,8 +797,12 @@ async function runAdjudicateApply(ctx, roots) {
       transactional: true,
       planDigest: native.plan.planSha256,
     };
+  } catch (error) {
+    if (runner?.isTransactionActive) await runner.rollbackTransaction();
+    throw error;
   } finally {
-    await ds.destroy().catch(() => {});
+    if (runner) await runner.release();
+    if (ds.isInitialized) await ds.destroy();
   }
 }
 
@@ -848,74 +904,76 @@ async function runHealthVerify(ctx, roots) {
 }
 
 async function runFenceRelease(ctx, roots) {
+  if (ctx.mode === "production")
+    return {
+      status: "HOLD",
+      blockers: ["PRODUCTION_ADJUDICATION_AND_CURRENT_RUNTIME_PROOF_REQUIRED"],
+    };
   const verify = require("./maintenance-verify.cjs");
   const tokenRecord = readFenceToken(ctx.auditDir);
-  await withClient(roots.apiRoot, async (client) => {
+  const probes = readPrivateJson(ctx.health.probeFile, "PROBE");
+  return withClient(roots.apiRoot, async (client) => {
     await client.query("BEGIN");
     try {
-      await client.query(
-        "SELECT trading.release_maintenance_admission($1,$2)",
+      await client.query("SET LOCAL lock_timeout='2s'");
+      const fence = await client.query(
+        "SELECT revision::text FROM trading.maintenance_admission WHERE id=1 AND revision=$1 AND operator_token=$2 FOR UPDATE",
         [tokenRecord.revision, tokenRecord.token],
       );
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => {});
-      throw error;
-    }
-  });
-  const evidence = await withClient(roots.apiRoot, async (client) => {
-    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    try {
-      const fence = await client.query(
-        "SELECT operator_token IS NOT NULL AS held FROM trading.maintenance_admission WHERE id=1",
+      if (fence.rows.length !== 1) throw new Error("MAINTENANCE_OWNERSHIP_UNPROVEN");
+      await client.query(
+        "LOCK TABLE broker.broker_connections, trading.trading_sessions, trading.trades, trading.orders, trading.risk_grants, trading.execution_confirmations, trading.order_fill_evidence, trading.historical_demo_settlement_receipts IN SHARE ROW EXCLUSIVE MODE",
       );
-      const counts = await client.query(`
+      const counts = (await client.query(`
         SELECT
           (SELECT count(*)::int FROM trading.trading_sessions WHERE status <> 'ENDED') non_ended_sessions,
           (SELECT count(*)::int FROM trading.trades WHERE status IN ('PENDING','OPEN','RECONCILIATION_PENDING')) open_or_pending_trades,
           (SELECT count(*)::int FROM trading.orders WHERE status NOT IN ('FILLED','REJECTED','CANCELLED','EXPIRED','RECONCILIATION_PENDING')) inflight_orders,
           (SELECT count(*)::int FROM trading.risk_grants WHERE status='ACTIVE' AND expires_at>now()) unexpired_grants,
           (SELECT count(*)::int FROM trading.execution_confirmations WHERE status='PENDING' AND expires_at>now()) unexpired_confirmations
-      `);
-      const accounts = await client.query(verify.readinessEvidenceSql());
+      `)).rows[0];
+      const evidence = (await client.query(verify.accountingEvidenceSql())).rows[0];
+      const accounting = verify.verifyAccountingIntegrity(evidence);
+      const readiness = verify.verifyDeploymentReadiness(
+        {
+          probes,
+          fence: { held: true },
+          accounts: (await client.query(verify.readinessEvidenceSql())).rows,
+        },
+        { requireFenceReleased: false },
+      );
+      const blockers = [...(accounting.blockers ?? []), ...(readiness.blockers ?? [])];
+      for (const [key, value] of Object.entries(counts))
+        if (value !== 0) blockers.push("PRE_RELEASE_DRAIN:" + key);
+      if (evidence.unresolvedOrders !== ctx.adjudication.expectedExceptions)
+        blockers.push("PRE_RELEASE_EXCEPTION_RESIDUE_CHANGED");
+      if (evidence.tradesClosedWithNullEconomics !== 0)
+        blockers.push("PRE_RELEASE_NULL_ECONOMICS");
+      if (blockers.length) {
+        await client.query("ROLLBACK");
+        return { status: "HOLD", blockers: [...new Set(blockers)] };
+      }
+      await client.query(
+        "SELECT trading.release_maintenance_admission($1,$2)",
+        [tokenRecord.revision, tokenRecord.token],
+      );
+      const post = await client.query(
+        "SELECT operator_token IS NULL AS released FROM trading.maintenance_admission WHERE id=1",
+      );
+      if (post.rows[0]?.released !== true) throw new Error("FENCE_RELEASE_READBACK_FAILED");
+      await client.query("COMMIT");
       return {
-        fence: fence.rows[0] ?? null,
-        counts: counts.rows[0],
-        accounts: accounts.rows,
-      };
-    } finally {
-      await client.query("ROLLBACK").catch(() => {});
-    }
-  });
-  const blockers = [];
-  if (evidence.fence?.held !== false) blockers.push("FENCE_STILL_HELD");
-  for (const field of [
-    "non_ended_sessions",
-    "open_or_pending_trades",
-    "inflight_orders",
-    "unexpired_grants",
-    "unexpired_confirmations",
-  ])
-    if (evidence.counts[field] !== 0)
-      blockers.push("POST_RELEASE_DRAIN:" + field);
-  const readiness = verify.verifyDeploymentReadiness(
-    {
-      probes: readPrivateJson(ctx.health.probeFile, "PROBE"),
-      fence: evidence.fence,
-      accounts: evidence.accounts,
-    },
-    { requireFenceReleased: true },
-  );
-  blockers.push(...(readiness.blockers ?? []));
-  return blockers.length
-    ? { status: "HOLD", blockers: [...new Set(blockers)] }
-    : {
         status: "PASS",
         releasedRevision: tokenRecord.revision,
         tradingAdmission: "RE-ENABLED",
         accounts: readiness.accounts,
-        note: "Sessions are started manually by the operator; nothing trades automatically.",
+        note: "Disposable rehearsal only; no trading session starts.",
       };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    }
+  });
 }
 
 function runRollbackVerify(ctx, roots) {
@@ -1165,6 +1223,16 @@ async function main() {
     return;
   }
   const { receipts } = loadReceipts(ctx.auditDir);
+  const chainProblems = verifyAuditChain(receipts);
+  if (receipts.some((r) => r.receipt.contextDigest !== ctx.__contextDigest))
+    chainProblems.push("AUDIT_CONTEXT_CHANGED");
+  if (chainProblems.length) {
+    process.stdout.write(JSON.stringify({
+      phase, status: "HOLD", blockers: chainProblems,
+    }) + "\n");
+    process.exitCode = HOLD_EXIT;
+    return;
+  }
   const gate = canRunPhase(receipts, phase);
   if (!gate.ok) {
     const verdict = { phase, status: "HOLD", blockers: [gate.reason] };
@@ -1174,6 +1242,19 @@ async function main() {
     return;
   }
   const roots = resolveRoots(ctx);
+  if (ctx.mode === "rehearsal") {
+    const cfg = dbConfig(roots.apiRoot);
+    if (
+      cfg.database !== "irexpro_maintenance_rehearsal" ||
+      !["localhost", "127.0.0.1", "::1"].includes(cfg.host)
+    ) {
+      process.stdout.write(JSON.stringify({
+        phase, status: "HOLD", blockers: ["REHEARSAL_DATABASE_NOT_DISPOSABLE"],
+      }) + "\n");
+      process.exitCode = HOLD_EXIT;
+      return;
+    }
+  }
   const runners = {
     preverify: () => Promise.resolve(runPreverify(ctx, roots)),
     backup: () => Promise.resolve(runBackup(ctx)),
