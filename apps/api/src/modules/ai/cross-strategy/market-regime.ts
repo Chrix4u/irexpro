@@ -28,7 +28,12 @@ import type { StructureCandleInput } from './market-structure';
 export const MARKET_REGIME_ARTIFACT = 'market-regime-v1';
 
 export type MarketRegime =
-  'TRENDING' | 'RANGING' | 'COMPRESSION' | 'VOLATILE_EXPANSION' | 'ILLIQUID' | 'UNAVAILABLE';
+  | 'TRENDING'
+  | 'RANGING'
+  | 'COMPRESSION'
+  | 'VOLATILE_EXPANSION'
+  | 'ILLIQUID'
+  | 'UNAVAILABLE';
 
 export type LiquidityClass = 'TIGHT' | 'NORMAL' | 'WIDE' | 'EXTREME' | 'UNKNOWN';
 

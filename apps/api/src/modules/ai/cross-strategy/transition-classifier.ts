@@ -171,7 +171,6 @@ export function classifyTransition(
   measurement.retracementRatio = continuation?.retracementRatio ?? null;
 
   const rejected: Array<{ hypothesis: TransitionClass; reason: string }> = [];
-  const reasons: string[] = [];
 
   // --- VOLATILITY_EXPANSION: expansion without directional efficiency. -----
   if (

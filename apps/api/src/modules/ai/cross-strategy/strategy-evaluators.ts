@@ -29,6 +29,7 @@ import {
   analyzeContinuation,
   CONTINUATION_POLICY_V1,
   type ContinuationAnalysis,
+  type ContinuationPolicy,
 } from './continuation-intelligence';
 import { assessMarketRegime, type RegimeAssessment } from './market-regime';
 import {
@@ -275,6 +276,7 @@ export function evaluateTrendContinuation(
   snapshot: CrossStrategySnapshot,
   policy: EvaluatorPolicy = EVALUATOR_POLICY_V1,
   side: EvaluatorSide,
+  continuationPolicy: ContinuationPolicy = CONTINUATION_POLICY_V1,
 ): StrategyAssessment {
   const context = buildContext(snapshot, policy, side);
   const assessment = baseAssessment(
@@ -316,7 +318,7 @@ export function evaluateTrendContinuation(
     snapshot,
     side,
     assessment.marketRegime ?? assessMarketRegime(snapshot),
-    CONTINUATION_POLICY_V1,
+    continuationPolicy,
   );
   assessment.continuation = continuation;
 
@@ -439,7 +441,7 @@ export function evaluateTrendContinuation(
     }
   }
   if (cf.retracementRatio != null) {
-    const healthy = cf.retracementRatio <= CONTINUATION_POLICY_V1.maxHealthyRetracement;
+    const healthy = cf.retracementRatio <= continuationPolicy.maxHealthyRetracement;
     const item: EvidenceItem = {
       code: healthy ? 'PULLBACK_HEALTHY' : 'PULLBACK_TOO_DEEP',
       detail: `Pullback retracement ${(cf.retracementRatio * 100).toFixed(0)}% of the impulse (${cf.pullbackDepthAtr.toFixed(2)} ATR over ${cf.pullbackDurationBars} bars).`,
@@ -686,6 +688,7 @@ export function evaluateEarlyTransition(
   snapshot: CrossStrategySnapshot,
   policy: EvaluatorPolicy = EVALUATOR_POLICY_V1,
   side: EvaluatorSide,
+  continuationPolicy: ContinuationPolicy = CONTINUATION_POLICY_V1,
 ): StrategyAssessment {
   const context = buildContext(snapshot, policy, side);
   const assessment = baseAssessment(
@@ -722,7 +725,7 @@ export function evaluateEarlyTransition(
       snapshot,
       side,
       assessment.marketRegime ?? assessMarketRegime(snapshot),
-      CONTINUATION_POLICY_V1,
+      continuationPolicy,
     ).features,
     TRANSITION_POLICY_V1,
   );
@@ -912,14 +915,35 @@ export interface CrossStrategyAssessments {
 export function evaluateAllStrategies(
   snapshot: CrossStrategySnapshot,
   policy: EvaluatorPolicy = EVALUATOR_POLICY_V1,
+  continuationPolicy: ContinuationPolicy = CONTINUATION_POLICY_V1,
 ): CrossStrategyAssessments {
   return {
-    bullishTrendContinuation: evaluateTrendContinuation(snapshot, policy, 'BULLISH'),
-    bearishTrendContinuation: evaluateTrendContinuation(snapshot, policy, 'BEARISH'),
+    bullishTrendContinuation: evaluateTrendContinuation(
+      snapshot,
+      policy,
+      'BULLISH',
+      continuationPolicy,
+    ),
+    bearishTrendContinuation: evaluateTrendContinuation(
+      snapshot,
+      policy,
+      'BEARISH',
+      continuationPolicy,
+    ),
     bullishConfirmedReversal: evaluateConfirmedReversal(snapshot, policy, 'BULLISH'),
     bearishConfirmedReversal: evaluateConfirmedReversal(snapshot, policy, 'BEARISH'),
-    bullishEarlyTransition: evaluateEarlyTransition(snapshot, policy, 'BULLISH'),
-    bearishEarlyTransition: evaluateEarlyTransition(snapshot, policy, 'BEARISH'),
+    bullishEarlyTransition: evaluateEarlyTransition(
+      snapshot,
+      policy,
+      'BULLISH',
+      continuationPolicy,
+    ),
+    bearishEarlyTransition: evaluateEarlyTransition(
+      snapshot,
+      policy,
+      'BEARISH',
+      continuationPolicy,
+    ),
     snapshotFingerprint: snapshot.fingerprint,
   };
 }

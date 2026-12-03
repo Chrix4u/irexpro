@@ -353,8 +353,6 @@ export function arbitrateCrossStrategy(input: {
   const shortContinuation = assessments.bearishTrendContinuation;
   const longReversal = assessments.bullishConfirmedReversal;
   const shortReversal = assessments.bearishConfirmedReversal;
-  const longTransition = assessments.bullishEarlyTransition;
-  const shortTransition = assessments.bearishEarlyTransition;
 
   const strongLongContinuation =
     longContinuation.score >= policy.strongContinuationScore || bullishContinuationConfirmed;

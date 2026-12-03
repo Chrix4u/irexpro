@@ -4,11 +4,7 @@
  * expansion and a continuation-after-pullback, and must never turn a lone
  * impulse into an entry.
  */
-import {
-  classifyTransition,
-  TRANSITION_POLICY_V1,
-  type TransitionClass,
-} from './transition-classifier';
+import { classifyTransition, TRANSITION_POLICY_V1 } from './transition-classifier';
 import { assessMarketRegime } from './market-regime';
 import { analyzeContinuation, CONTINUATION_POLICY_V1 } from './continuation-intelligence';
 import { buildCrossStrategySnapshot } from './cross-strategy-snapshot';

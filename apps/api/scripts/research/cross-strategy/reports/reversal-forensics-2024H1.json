@@ -1,0 +1,355 @@
+{
+  "artifact": "reversal-forensics-v1",
+  "generatedAt": "2026-12-03T00:09:07.267Z",
+  "parameters": {
+    "decisionStepMinutes": 15,
+    "horizonBars": 240,
+    "commissionPerLotRoundTurnUsd": 6,
+    "slippagePips": 0.3,
+    "lots": 1,
+    "instruments": [
+      "EURUSD",
+      "GBPUSD",
+      "USDJPY",
+      "AUDUSD"
+    ],
+    "window": {
+      "from": "2024-01-01T00:00:00.000Z",
+      "to": "2024-07-01T00:00:00.000Z"
+    }
+  },
+  "summary": {
+    "signals": 6045,
+    "signalsInStrongTrend": 1463,
+    "signalsWithUnexhaustedOldTrend": 4484,
+    "signalsWithHtfOpposed": 1281,
+    "signalsPremature": 1033,
+    "signalsLate": 2435,
+    "signalsWithCostDominantLoss": 922,
+    "signalsOutperformedByContinuation": 0,
+    "winRate": 0.286,
+    "averageRealizedR": -0.1562,
+    "averageAdverseBeforeFavourableR": 0.3338,
+    "meanConfidence": 0.4395,
+    "calibrationGap": 0.1535,
+    "byRegime": [
+      {
+        "regime": "COMPRESSION",
+        "signals": 11,
+        "winRate": 0.3636,
+        "averageR": -0.0167
+      },
+      {
+        "regime": "ILLIQUID",
+        "signals": 4008,
+        "winRate": 0.2984,
+        "averageR": -0.155
+      },
+      {
+        "regime": "RANGING",
+        "signals": 897,
+        "winRate": 0.243,
+        "averageR": -0.1895
+      },
+      {
+        "regime": "TRENDING",
+        "signals": 383,
+        "winRate": 0.329,
+        "averageR": -0.0187
+      },
+      {
+        "regime": "VOLATILE_EXPANSION",
+        "signals": 746,
+        "winRate": 0.248,
+        "averageR": -0.1947
+      }
+    ],
+    "bySession": [
+      {
+        "session": "ASIA",
+        "signals": 2161,
+        "winRate": 0.286,
+        "averageR": -0.1458
+      },
+      {
+        "session": "LONDON",
+        "signals": 1645,
+        "winRate": 0.29,
+        "averageR": -0.1411
+      },
+      {
+        "session": "NEW_YORK",
+        "signals": 2042,
+        "winRate": 0.2791,
+        "averageR": -0.1842
+      },
+      {
+        "session": "ROLLOVER",
+        "signals": 197,
+        "winRate": 0.3249,
+        "averageR": -0.1054
+      }
+    ],
+    "byDirection": [
+      {
+        "direction": "BUY",
+        "signals": 3021,
+        "winRate": 0.291,
+        "averageR": -0.1368
+      },
+      {
+        "direction": "SELL",
+        "signals": 3024,
+        "winRate": 0.2811,
+        "averageR": -0.1755
+      }
+    ],
+    "medianCostShareOfLoss": 0.1935,
+    "bySource": [
+      {
+        "source": "V1_M1_CONFIRMED_REVERSAL",
+        "signals": 1,
+        "winRate": 1,
+        "averageRealizedR": 1.6,
+        "averageCostShareOfLoss": null,
+        "signalsInStrongTrend": 0,
+        "signalsWithUnexhaustedOldTrend": 1,
+        "signalsWithHtfOpposed": 1,
+        "signalsPremature": 0,
+        "signalsLate": 0,
+        "signalsOutperformedByContinuation": 0
+      },
+      {
+        "source": "V1_M1_EARLY_TRANSITION",
+        "signals": 6044,
+        "winRate": 0.2859,
+        "averageRealizedR": -0.1564,
+        "averageCostShareOfLoss": 0.3573,
+        "signalsInStrongTrend": 1463,
+        "signalsWithUnexhaustedOldTrend": 4483,
+        "signalsWithHtfOpposed": 1280,
+        "signalsPremature": 1033,
+        "signalsLate": 2435,
+        "signalsOutperformedByContinuation": 0
+      },
+      {
+        "source": "V2_EVALUATOR",
+        "signals": 0,
+        "winRate": null,
+        "averageRealizedR": null,
+        "averageCostShareOfLoss": null,
+        "signalsInStrongTrend": 0,
+        "signalsWithUnexhaustedOldTrend": 0,
+        "signalsWithHtfOpposed": 0,
+        "signalsPremature": 0,
+        "signalsLate": 0,
+        "signalsOutperformedByContinuation": 0
+      }
+    ]
+  },
+  "findings": [
+    "Confirmed-reversal signals inside a strong old trend: 1463 (24.2%).",
+    "Signals with an UNEXHAUSTED old trend: 4484 (74.2%).",
+    "Signals whose higher-timeframe evidence opposed them: 1281 (21.2%).",
+    "Signals that suffered more than 0.5R adverse excursion before any favourable close (premature): 1033 (17.1%).",
+    "Signals fired after more than 3 ATR had already moved (late): 2435 (40.3%).",
+    "Losing signals where costs exceeded half the loss: 922 of 4315.",
+    "Signals where the opposing trend-continuation evaluator recommended the opposite direction: 0 (0.0%).",
+    "Mean confidence 0.4395 versus realised win rate 0.286 (calibration gap 0.1535)."
+  ],
+  "caveats": [
+    "SIMULATED_NOT_BROKER_PERFORMANCE: every signal outcome is a candle-level simulation.",
+    "The forensic grid is a decision grid, not the private owner cohort; it measures the evaluator, not any individual account.",
+    "Swap/financing and tick-level queue position are not modeled.",
+    "A signal count of zero means the evaluator did not fire on this grid, not that reversal trading is safe."
+  ],
+  "corpusCoverage": [
+    {
+      "instrument": "EURUSD",
+      "month": "202401",
+      "role": "STUDY_WINDOW",
+      "bars": 31703,
+      "medianSpreadPrice": 0.00003,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202402",
+      "role": "STUDY_WINDOW",
+      "bars": 30142,
+      "medianSpreadPrice": 0.00003,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202403",
+      "role": "STUDY_WINDOW",
+      "bars": 30026,
+      "medianSpreadPrice": 0.00002,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202404",
+      "role": "STUDY_WINDOW",
+      "bars": 31509,
+      "medianSpreadPrice": 0.00002,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202405",
+      "role": "STUDY_WINDOW",
+      "bars": 32420,
+      "medianSpreadPrice": 0.00002,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202406",
+      "role": "STUDY_WINDOW",
+      "bars": 28954,
+      "medianSpreadPrice": 0.00002,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202401",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202402",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202403",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202404",
+      "role": "STUDY_WINDOW",
+      "bars": 31540,
+      "medianSpreadPrice": 0.00007,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202405",
+      "role": "STUDY_WINDOW",
+      "bars": 32327,
+      "medianSpreadPrice": 0.00007,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202406",
+      "role": "STUDY_WINDOW",
+      "bars": 28954,
+      "medianSpreadPrice": 0.00007,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202401",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202402",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202403",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202404",
+      "role": "STUDY_WINDOW",
+      "bars": 31604,
+      "medianSpreadPrice": 0.005,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202405",
+      "role": "STUDY_WINDOW",
+      "bars": 32549,
+      "medianSpreadPrice": 0.005,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202406",
+      "role": "STUDY_WINDOW",
+      "bars": 29093,
+      "medianSpreadPrice": 0.005,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202401",
+      "role": "STUDY_WINDOW",
+      "bars": 31910,
+      "medianSpreadPrice": 0.0001,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202402",
+      "role": "STUDY_WINDOW",
+      "bars": 30054,
+      "medianSpreadPrice": 0.0001,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202403",
+      "role": "STUDY_WINDOW",
+      "bars": 29875,
+      "medianSpreadPrice": 0.0001,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202404",
+      "role": "STUDY_WINDOW",
+      "bars": 31477,
+      "medianSpreadPrice": 0.00009,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202405",
+      "role": "STUDY_WINDOW",
+      "bars": 32356,
+      "medianSpreadPrice": 0.00009,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202406",
+      "role": "STUDY_WINDOW",
+      "bars": 28887,
+      "medianSpreadPrice": 0.00009,
+      "status": "LOADED"
+    }
+  ],
+  "elapsedMs": 242132
+}

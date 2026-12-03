@@ -6,15 +6,11 @@
 import {
   assessMarketRegime,
   regimeDirectionalPermission,
+  REGIME_POLICY_V1,
   type RegimePolicy,
 } from './market-regime';
 import { buildCrossStrategySnapshot } from './cross-strategy-snapshot';
-import {
-  downtrendSeries,
-  rangeSeries,
-  seriesFromCloses,
-  uptrendSeries,
-} from './cross-strategy-fixtures.shared.spec';
+import { seriesFromCloses, uptrendSeries } from './cross-strategy-fixtures.shared.spec';
 
 const START = new Date('2026-11-20T10:00:00Z');
 
@@ -168,7 +164,7 @@ describe('assessMarketRegime', () => {
 
   it('honours an explicit custom policy', () => {
     const policy: RegimePolicy = {
-      ...require('./market-regime').REGIME_POLICY_V1,
+      ...REGIME_POLICY_V1,
       directionalEfficiencyFloor: 0.99,
       trendingRangeWidthAtrFloor: 100,
     };

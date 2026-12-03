@@ -495,3 +495,34 @@ side was lost:
   per the operator's priority split — the V2 branch's regression spec
   documents the two durable identity populations without resolving production
   warnings itself.
+
+## P1 — V2 Challenger strategy intelligence (2026-12-02, PR #917)
+
+Evidence: docs/IREXPRO_V2_CHALLENGER_INTELLIGENCE_20261202.md. V1 stabilization,
+reconciliation and deployment are owned separately on PR #926 and are untouched
+by this workstream. No LIVE or DEMO authority was added, extended or activated.
+
+- [x] V2I-01 Market regime and liquidity context: pure classification over the shared immutable snapshot (TRENDING / RANGING / COMPRESSION / VOLATILE_EXPANSION / ILLIQUID / UNAVAILABLE), spread-vs-ATR and quote-freshness hard gates, regime-aware directional permission per family.
+- [x] V2I-02 Continuation intelligence: weighted MTF alignment, pullback depth/duration/retracement, momentum persistence and acceleration, breakout follow-through vs failure, volatility regime; verdict can downgrade a confirmation to PENDING; heuristic probability explicitly advisory and UNCALIBRATED.
+- [x] V2I-03 Early-transition discrimination: CONTINUATION_AFTER_PULLBACK / TEMPORARY_RETRACE / EMERGING_REVERSAL / CONSOLIDATION / VOLATILITY_EXPANSION / UNCERTAIN, with earlier-entry benefit vs false-positive risk and rejected competing hypotheses.
+- [x] V2I-04 Arbitration v2: BUY / SELL / ABSTAIN / WAIT_FOR_CONFIRMATION; every evaluated strategy retained as a competing hypothesis with an explicit rejection reason; regime/liquidity hard gate; noForcedTrade (inactivity is not an input).
+- [x] V2I-05 Reversal forensics on genuine M1 history: 6,045 signals (2024 H1, 4 instruments); 74.2% fired with an unexhausted old trend, 24.2% inside a strong trend, 21.2% against the HTF, 40.3% late, 17.1% premature, 66.3% in an illiquid regime, 28.6% win rate, −0.156R average, calibration gap 0.1535. Rebuilt V2 confirmation fired zero times (dormant, reported as a limitation).
+- [x] V2I-06 V1 vs V2 matched comparative replay: identical snapshots, observed spread + commission + slippage, monthly walk-forward folds 2024-01..09 and untouched holdout 2024-10..12. V1 11,224 trades / PF 0.4984 / −0.132R; V2 302 trades / PF 0.5495 / −0.077R. Both lose; V2 cuts capital at risk per decision by ~97%.
+- [x] V2I-07 Qualification gates evaluated honestly: V2 fails balanced accuracy (0.4961), Sharpe (−4.94), profit factor (0.5495), max drawdown, positive folds (2/9) and positive instruments (0/4); the confidence gate passes only as coverage, and actual calibration fails.
+- [x] V2I-08 Feature ablation: full-policy AUC 0.4817 (below chance); every continuation feature has no measurable incremental value and mtfAlignment is negative (−0.0119). Reported as an unsuccessful experiment.
+- [x] V2I-09 Independent challenger runtime contract: independent engine/model/strategy version ids, matched snapshot fingerprint, CHALLENGER-only attribution, independent paper ledger with no V1 allocation reference, LIVE refused at the boundary, duplicate-decision ownership refused, no promotion path.
+- [ ] V2I-10 Wire the challenger comparison projection into the read-only Strategy Intelligence dashboard (data model and projection are ready; UI surface pending).
+- [ ] V2I-11 Calibrate a continuation/reversal probability on a qualified streaming-tick dataset (XSI-09) with purged walk-forward training; only then may a probability influence authorization.
+- [ ] V2I-12 Re-run the forensic and comparative harnesses on a second untouched year before any qualification claim is reconsidered.
+
+### V2 challenger checkpoint — 2026-12-02
+
+- Branch `feat/cross-strategy-intelligence-20261202` at the V2 intelligence
+  commit; PR #917 open, not merged; no LIVE or DEMO authority activated.
+- Suites: cross-strategy 11 suites / 162 tests, replay 3 suites / 12 tests, API
+  typecheck clean; research scripts run read-only over the genuine M1 corpus.
+- Honest status: the challenger is NOT qualified. It reduces capital at risk and
+  removes the illiquid-trade cohort, but it has no positive expectancy after
+  realistic costs on 2024 data, and its heuristic probability is not predictive.
+- Genuine blockers: streaming tick data (XSI-09), private owner cohort
+  (XSI-10), swap/financing modelling, and a second untouched evaluation year.

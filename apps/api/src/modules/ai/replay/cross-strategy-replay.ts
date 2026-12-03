@@ -394,7 +394,8 @@ export interface ReplayInput {
   authorityAttribution?: Record<string, string>;
   /** Qualified trained-model advisory (for F); null keeps F not-run. */
   modelAdvisoryScorer?:
-    ((point: ReplayDecisionPoint) => { direction: 'BUY' | 'SELL'; score: number } | null) | null;
+    | ((point: ReplayDecisionPoint) => { direction: 'BUY' | 'SELL'; score: number } | null)
+    | null;
 }
 
 export function replayVariant(input: ReplayInput, variant: ReplayVariant): ReplayVariantReport {
