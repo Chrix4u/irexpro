@@ -83,9 +83,9 @@ describe('mapProviderOrderResponse', () => {
       const action = mapProviderOrderResponse({ ...identified, filledAt });
       expect(action).toMatchObject({ nativeExecutedAt: filledAt });
       for (const invalid of [new Date(NaN), new Date(0), undefined]) {
-        expect(
-          mapProviderOrderResponse({ ...identified, filledAt: invalid }),
-        ).not.toHaveProperty('nativeExecutedAt');
+        expect(mapProviderOrderResponse({ ...identified, filledAt: invalid })).not.toHaveProperty(
+          'nativeExecutedAt',
+        );
       }
       expect(
         mapProviderOrderResponse({ ...identified, brokerNativeDealId: undefined, filledAt }),
