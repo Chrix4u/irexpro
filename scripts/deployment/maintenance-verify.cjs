@@ -23,10 +23,49 @@ const crypto = require("node:crypto");
 const DOMAINS = ["backup", "drain", "fence", "accounting", "readiness"];
 const HOLD_EXIT = 12;
 
-function sha256File(file) {
+function hashOpenFile(fd) {
+  // Hash the already-open descriptor: content and identity cannot diverge.
   const h = crypto.createHash("sha256");
-  h.update(fs.readFileSync(file));
-  return h.digest("hex");
+  const buffer = Buffer.alloc(65536);
+  for (;;) {
+    const n = fs.readSync(fd, buffer, 0, buffer.length, null);
+    if (n === 0) return h.digest("hex");
+    h.update(buffer.subarray(0, n));
+  }
+}
+
+function inspectPrivateFile(file, what) {
+  // One open() binds the privacy check and the content to the same inode;
+  // a path cannot be swapped between the check and the read.
+  const fd = fs.openSync(file, "r");
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) throw new Error(what + "_FILE_NOT_FOUND");
+    if (stat.mode & 0o077) throw new Error(what + "_FILE_NOT_PRIVATE");
+    return { fd, stat };
+  } catch (error) {
+    fs.closeSync(fd);
+    throw error;
+  }
+}
+
+function readPrivateFile(file, what, limitBytes = 16 * 1024 * 1024) {
+  const { fd } = inspectPrivateFile(file, what);
+  try {
+    const chunks = [];
+    let length = 0;
+    const buffer = Buffer.alloc(65536);
+    for (;;) {
+      const n = fs.readSync(fd, buffer, 0, buffer.length, null);
+      if (n === 0) break;
+      chunks.push(Buffer.from(buffer.subarray(0, n)));
+      length += n;
+      if (length > limitBytes) throw new Error(what + "_FILE_TOO_LARGE");
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 const isHex64 = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
@@ -128,23 +167,35 @@ function readBackupManifests(dir) {
     .readdirSync(resolved)
     .filter((name) => name.endsWith(".json"))
     .sort()
-    .map((name) => {
-      const file = path.join(resolved, name);
-      const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
-      return { fileName: name, manifest };
-    });
+    .map((name) => ({
+      fileName: name,
+      manifest: JSON.parse(
+        readPrivateFile(path.join(resolved, name), "BACKUP_MANIFEST").toString(
+          "utf8",
+        ),
+      ),
+    }));
 }
 
 function recordBackupManifest(options) {
   const dump = path.resolve(options.dumpFile);
-  const stat = fs.statSync(dump);
-  if (!stat.isFile() || stat.size <= 0) throw new Error("DUMP_FILE_INVALID");
+  const fd = fs.openSync(dump, "r");
+  let dumpSha256;
+  let dumpSizeBytes;
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size <= 0) throw new Error("DUMP_FILE_INVALID");
+    dumpSizeBytes = stat.size;
+    dumpSha256 = hashOpenFile(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
   const manifest = {
     schema: 1,
     database: options.database,
     dumpPath: dump,
-    dumpSha256: sha256File(dump),
-    dumpSizeBytes: stat.size,
+    dumpSha256,
+    dumpSizeBytes,
     completedAt: new Date(options.completedAt ?? Date.now()).toISOString(),
     migrationCount: options.migrationCount,
     migrationDigest: options.migrationDigest,
@@ -567,11 +618,7 @@ function usage() {
 }
 
 function readJsonFile(file, what) {
-  const resolved = path.resolve(file);
-  const stat = fs.statSync(resolved);
-  if (!stat.isFile()) throw new Error(what + "_FILE_NOT_FOUND");
-  if (stat.mode & 0o077) throw new Error(what + "_FILE_NOT_PRIVATE");
-  return JSON.parse(fs.readFileSync(resolved, "utf8"));
+  return JSON.parse(readPrivateFile(path.resolve(file), what).toString("utf8"));
 }
 
 async function main() {

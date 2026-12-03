@@ -341,11 +341,27 @@ async function withClient(apiRoot, fn) {
 // ---------------------------------------------------------------------------
 
 function readPrivateJson(file, what) {
-  const resolved = path.resolve(file);
-  const stat = fs.statSync(resolved);
-  if (!stat.isFile()) throw new Error(what + "_FILE_NOT_FOUND");
-  if (stat.mode & 0o077) throw new Error(what + "_FILE_NOT_PRIVATE");
-  return JSON.parse(fs.readFileSync(resolved, "utf8"));
+  // One open() binds the privacy check and the content to the same inode;
+  // a path cannot be swapped between the check and the read.
+  const fd = fs.openSync(path.resolve(file), "r");
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) throw new Error(what + "_FILE_NOT_FOUND");
+    if (stat.mode & 0o077) throw new Error(what + "_FILE_NOT_PRIVATE");
+    const chunks = [];
+    let length = 0;
+    const buffer = Buffer.alloc(65536);
+    for (;;) {
+      const n = fs.readSync(fd, buffer, 0, buffer.length, null);
+      if (n === 0) break;
+      chunks.push(Buffer.from(buffer.subarray(0, n)));
+      length += n;
+      if (length > 32 * 1024 * 1024) throw new Error(what + "_FILE_TOO_LARGE");
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 async function maintenanceDrainEvidence(apiRoot) {
@@ -916,12 +932,20 @@ function runRollbackVerify(ctx, roots) {
   if (backup.status !== "PASS") blockers.push("BACKUP_NOT_RESTORABLE_FRESH");
   else {
     const dumpPath = backup.latest?.dumpPath ?? null;
-    if (!dumpPath || !fs.existsSync(dumpPath))
+    if (typeof dumpPath !== "string" || !path.isAbsolute(dumpPath))
       blockers.push("BACKUP_DUMP_FILE_MISSING");
     else {
-      const stat = fs.statSync(dumpPath);
-      if (stat.size !== backup.latest.dumpSizeBytes)
-        blockers.push("BACKUP_DUMP_SIZE_MISMATCH");
+      let fd;
+      try {
+        fd = fs.openSync(dumpPath, "r");
+        const stat = fs.fstatSync(fd);
+        if (!stat.isFile() || stat.size !== backup.latest.dumpSizeBytes)
+          blockers.push("BACKUP_DUMP_SIZE_MISMATCH");
+      } catch {
+        blockers.push("BACKUP_DUMP_FILE_MISSING");
+      } finally {
+        if (fd !== undefined) fs.closeSync(fd);
+      }
     }
   }
   const predecessor = path.join(

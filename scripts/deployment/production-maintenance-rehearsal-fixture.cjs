@@ -508,23 +508,51 @@ function writePlans(workdir, state) {
 
 function dumpFile(workdir, sizeBytes) {
   const file = path.join(workdir, "backup.dump");
-  if (!fs.existsSync(file)) {
+  let fd;
+  try {
+    fd = fs.openSync(file, "wx", 0o600);
+  } catch (error) {
+    if (error.code === "EEXIST") return file;
+    throw error;
+  }
+  try {
     const buffer = Buffer.alloc(sizeBytes);
     crypto.randomFillSync(buffer);
-    fs.writeFileSync(file, buffer, { mode: 0o600 });
+    fs.writeSync(fd, buffer);
+  } finally {
+    fs.closeSync(fd);
   }
   return file;
+}
+
+function dumpEvidence(dump) {
+  // One descriptor binds identity, size and digest of the same bytes.
+  const fd = fs.openSync(dump, "r");
+  try {
+    const stat = fs.fstatSync(fd);
+    const h = crypto.createHash("sha256");
+    const buffer = Buffer.alloc(65536);
+    for (;;) {
+      const n = fs.readSync(fd, buffer, 0, buffer.length, null);
+      if (n === 0) break;
+      h.update(buffer.subarray(0, n));
+    }
+    return { sha256: h.digest("hex"), sizeBytes: stat.size };
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function backupManifest(workdir, dir, completedAt) {
   ensureDir(dir, 0o700);
   const dump = dumpFile(workdir, 4096);
+  const evidence = dumpEvidence(dump);
   const manifest = {
     schema: 1,
     database: FIXTURE_DB,
     dumpPath: dump,
-    dumpSha256: hash(fs.readFileSync(dump)),
-    dumpSizeBytes: fs.statSync(dump).size,
+    dumpSha256: evidence.sha256,
+    dumpSizeBytes: evidence.sizeBytes,
     completedAt: new Date(completedAt).toISOString(),
     migrationCount: 86,
     migrationDigest: "d".repeat(64),
