@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ClosedTradeOutcomeFilter,
   ClosedTradeReportQuery,
@@ -259,6 +259,9 @@ export default function ClosedTradeHistoryPage() {
   const scopedPeriod = reportPeriod?.scope === periodScope ? reportPeriod : null;
   const periodReady = !periodScope || scopedPeriod !== null;
   const activePeriodFrom = allHistory ? null : scopedPeriod?.value?.startsAt ?? null;
+  const currentPeriodScope = useRef(periodScope);
+  currentPeriodScope.current = periodScope;
+  const reportRequestSequence = useRef(0);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -304,17 +307,23 @@ export default function ClosedTradeHistoryPage() {
   const refresh = useCallback(
     async (initial = false) => {
       if (!user || !queryReady || !periodReady) return;
+      const sequence = ++reportRequestSequence.current;
       if (initial) setLoading(true);
       else setRefreshing(true);
       setError(null);
       try {
-        setReport(await loadClosedTradeReport(query));
+        const next = await loadClosedTradeReport(query);
+        if (sequence === reportRequestSequence.current) setReport(next);
       } catch (requestError) {
-        setError(mapApiError(requestError).message);
-        setReport(null);
+        if (sequence === reportRequestSequence.current) {
+          setError(mapApiError(requestError).message);
+          setReport(null);
+        }
       } finally {
-        if (initial) setLoading(false);
-        else setRefreshing(false);
+        if (sequence === reportRequestSequence.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [query, queryReady, periodReady, user],
@@ -323,6 +332,7 @@ export default function ClosedTradeHistoryPage() {
   useEffect(() => {
     if (!user || !queryReady || !periodReady) return;
     void refresh(true);
+    return () => { reportRequestSequence.current += 1; };
   }, [refresh, queryReady, periodReady, user]);
 
   function applyFilters() {
@@ -337,6 +347,8 @@ export default function ClosedTradeHistoryPage() {
     setError(null);
     try {
       const value = await startPerformanceReportingPeriod(brokerConnectionId, crypto.randomUUID());
+      if (currentPeriodScope.current !== periodScope) return;
+      reportRequestSequence.current += 1;
       setReportPeriod({ scope: periodScope, value, error: null });
       setAllHistory(false);
       setDraft(EMPTY_FILTERS);
@@ -345,7 +357,7 @@ export default function ClosedTradeHistoryPage() {
       setReport(null);
       setLoading(true);
     } catch (requestError) {
-      setError(mapApiError(requestError).message);
+      if (currentPeriodScope.current === periodScope) setError(mapApiError(requestError).message);
     } finally {
       setStartingPeriod(false);
     }
@@ -487,7 +499,8 @@ export default function ClosedTradeHistoryPage() {
             {scopedPeriod?.value?.startsAt && (
               <button type="button" className="history-inline-action" onClick={() => {
                 setAllHistory((current) => !current);
-                setPage(1);
+                setReport(null);
+                clearFilters();
               }}>
                 {allHistory ? 'Show current reporting period' : 'View full history'}
               </button>
