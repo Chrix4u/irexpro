@@ -2888,44 +2888,90 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         ) {
           throw new Error('Native MARKET close acknowledgement identity unavailable');
         }
-        const details = await this.client.request(
-          session.env,
-          CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_REQ,
-          {
-            ctidTraderAccountId: parseCtraderId(session.accountId, 'ctidTraderAccountId'),
-            orderId: acknowledgedOrderId,
-          },
-        );
-        const payload = expectCtraderPayload<{
-          ctidTraderAccountId: number;
-          order?: CtraderOrder;
-          deal?: CtraderDeal[];
-        }>(details, CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_RES);
-        const nativeOrder = payload.order;
-        const nativeDeal =
-          Array.isArray(payload.deal) && payload.deal.length === 1 ? payload.deal[0] : undefined;
-        if (
-          payload.ctidTraderAccountId !== event.ctidTraderAccountId ||
-          !nativeOrder ||
-          nativeOrder.orderId !== acknowledgedOrderId ||
-          nativeOrder.positionId !== position.positionId ||
-          nativeOrder.orderType !== CtraderOrderType.MARKET ||
-          nativeOrder.orderStatus !== CtraderOrderStatus.ORDER_STATUS_FILLED ||
-          nativeOrder.closingOrder !== true ||
-          nativeOrder.executedVolume !== volumeCents ||
-          !nativeDeal ||
-          nativeDeal.orderId !== acknowledgedOrderId ||
-          nativeDeal.closePositionDetail?.closedVolume !== volumeCents ||
-          nativeOrder.executionPrice !== nativeDeal.executionPrice
-        ) {
-          throw new Error('Native terminal close proof unavailable');
+        // A single immediate read races the provider's own fill processing:
+        // the acknowledgement is accepted before the deal exists. Poll the
+        // read-only ORDER_DETAILS endpoint inside a bounded window. The close
+        // itself is NEVER re-sent, and a foreign order is never retried.
+        const deadline = Date.now() + 5_000;
+        // Once the provider reports the order FILLED, the deal is already
+        // materialised; allow only a short grace window for the deal payload
+        // to become visible, then fail closed instead of spinning.
+        let filledSeenAt: number | null = null;
+        let resolved = false;
+        while (!resolved) {
+          const details = await this.client.request(
+            session.env,
+            CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_REQ,
+            {
+              ctidTraderAccountId: parseCtraderId(session.accountId, 'ctidTraderAccountId'),
+              orderId: acknowledgedOrderId,
+            },
+          );
+          const payload = expectCtraderPayload<{
+            ctidTraderAccountId: number;
+            order?: CtraderOrder;
+            deal?: CtraderDeal[];
+          }>(details, CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_RES);
+          const nativeOrder = payload.order;
+          const nativeDeal =
+            Array.isArray(payload.deal) && payload.deal.length === 1 ? payload.deal[0] : undefined;
+          // Identity is exact on EVERY read. A foreign account, order or
+          // position is a hard mismatch, never a retryable race.
+          if (
+            payload.ctidTraderAccountId !== event.ctidTraderAccountId ||
+            !nativeOrder ||
+            nativeOrder.orderId !== acknowledgedOrderId ||
+            nativeOrder.positionId !== position.positionId ||
+            nativeOrder.orderType !== CtraderOrderType.MARKET
+          ) {
+            throw new Error('Native close identity mismatch');
+          }
+          if (
+            nativeOrder.orderStatus === CtraderOrderStatus.ORDER_STATUS_REJECTED ||
+            nativeOrder.orderStatus === CtraderOrderStatus.ORDER_STATUS_CANCELLED ||
+            nativeOrder.orderStatus === CtraderOrderStatus.ORDER_STATUS_EXPIRED
+          ) {
+            throw new Error('Native close order terminated without a fill');
+          }
+          if (nativeOrder.orderStatus === CtraderOrderStatus.ORDER_STATUS_FILLED) {
+            if (filledSeenAt == null) filledSeenAt = Date.now();
+            if (
+              Date.now() - filledSeenAt >= 1_000 &&
+              !(
+                nativeOrder.closingOrder === true &&
+                nativeOrder.executedVolume === volumeCents &&
+                nativeDeal &&
+                nativeDeal.orderId === acknowledgedOrderId &&
+                nativeDeal.closePositionDetail?.closedVolume === volumeCents &&
+                nativeOrder.executionPrice === nativeDeal.executionPrice
+              )
+            ) {
+              throw new Error('Native terminal close proof unavailable');
+            }
+          }
+          if (
+            nativeOrder.orderStatus === CtraderOrderStatus.ORDER_STATUS_FILLED &&
+            nativeOrder.closingOrder === true &&
+            nativeOrder.executedVolume === volumeCents &&
+            nativeDeal &&
+            nativeDeal.orderId === acknowledgedOrderId &&
+            nativeDeal.closePositionDetail?.closedVolume === volumeCents &&
+            nativeOrder.executionPrice === nativeDeal.executionPrice
+          ) {
+            event = {
+              ctidTraderAccountId: payload.ctidTraderAccountId,
+              executionType: CtraderExecutionType.ORDER_FILLED,
+              order: nativeOrder,
+              deal: nativeDeal,
+            };
+            resolved = true;
+            break;
+          }
+          if (Date.now() >= deadline) {
+            throw new Error('Native terminal close proof unavailable');
+          }
+          await new Promise<void>((resolve) => setTimeout(resolve, 150));
         }
-        event = {
-          ctidTraderAccountId: payload.ctidTraderAccountId,
-          executionType: CtraderExecutionType.ORDER_FILLED,
-          order: nativeOrder,
-          deal: nativeDeal,
-        };
       } catch {
         throw new BrokerAdapterError(
           BrokerErrorCode.BROKER_SERVER_ERROR,
