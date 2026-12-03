@@ -8,6 +8,10 @@ on:
       - "scripts/deployment/production-maintenance-rehearsal-fixture.cjs"
       - "scripts/deployment/plan-historical-settlement-repair.cjs"
       - "scripts/deployment/native-demo-repair-transaction.cjs"
+      - "scripts/deployment/historical-demo-closure-observations.cjs"
+      - "scripts/deployment/test-historical-demo-closure-observations.cjs"
+      - "scripts/deployment/test-account-performance-reporting-periods.cjs"
+      - "apps/api/src/modules/trading/account-performance-reporting-period*.ts"
       - "scripts/deployment/test-production-maintenance-rehearsal.cjs"
       - "apps/api/src/database/migrations/**"
       - "apps/api/src/modules/execution/orders/**"
@@ -21,6 +25,10 @@ on:
       - "scripts/deployment/production-maintenance-rehearsal-fixture.cjs"
       - "scripts/deployment/plan-historical-settlement-repair.cjs"
       - "scripts/deployment/native-demo-repair-transaction.cjs"
+      - "scripts/deployment/historical-demo-closure-observations.cjs"
+      - "scripts/deployment/test-historical-demo-closure-observations.cjs"
+      - "scripts/deployment/test-account-performance-reporting-periods.cjs"
+      - "apps/api/src/modules/trading/account-performance-reporting-period*.ts"
       - "scripts/deployment/test-production-maintenance-rehearsal.cjs"
       - "apps/api/src/database/migrations/**"
       - "apps/api/src/modules/execution/orders/**"
@@ -223,6 +231,18 @@ jobs:
 
       - name: Refresh plans (fresh authenticated snapshots for the window)
         run: node scripts/deployment/production-maintenance-rehearsal-fixture.cjs --workdir "$WORK" --refresh-plans
+
+      - name: Account reporting periods preserve accounting and isolate ownership
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/test-account-performance-reporting-periods.cjs | tee "$WORK/phase-reporting-periods.json"
+          node scripts/deployment/production-maintenance-rehearsal-fixture.cjs --workdir "$WORK" --refresh-plans
+
+      - name: Historical closure evidence preserves original order and trade records
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/test-historical-demo-closure-observations.cjs | tee "$WORK/phase-closure-observations.json"
+          node scripts/deployment/production-maintenance-rehearsal-fixture.cjs --workdir "$WORK" --refresh-plans
 
       - name: Phase adjudicate-preview (read-only, 248/10 + 3)
         run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase adjudicate-preview | tee "$WORK/phase-preview.json"

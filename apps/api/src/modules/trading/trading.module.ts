@@ -3,6 +3,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { TradingService } from './trading.service';
 import { TradingController } from './trading.controller';
 import { TradingReportsController } from './trading-reports.controller';
+import { AccountPerformanceReportingPeriodController } from './account-performance-reporting-period.controller';
+import { AccountPerformanceReportingPeriodService } from './account-performance-reporting-period.service';
 import { ProfitProtectionExitQualityService } from './profit-protection-exit-quality.service';
 import { BrokerModule } from '../broker/broker.module';
 import { RiskModule } from '../risk/risk.module';
@@ -46,8 +48,16 @@ import { AiEngineClientModule } from '../ai-engine-client/ai-engine-client.modul
     AuditModule,
     AiEngineClientModule,
   ],
-  controllers: [TradingController, TradingReportsController],
-  providers: [TradingService, ProfitProtectionExitQualityService],
+  controllers: [
+    TradingController,
+    TradingReportsController,
+    AccountPerformanceReportingPeriodController,
+  ],
+  providers: [
+    TradingService,
+    ProfitProtectionExitQualityService,
+    AccountPerformanceReportingPeriodService,
+  ],
   exports: [TradingService],
 })
 export class TradingModule {}

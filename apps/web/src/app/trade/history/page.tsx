@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ClosedTradeOutcomeFilter,
   ClosedTradeReportQuery,
@@ -21,6 +21,12 @@ import {
 import { useAuth } from '@/context/auth-context';
 import { mapApiError } from '@/lib/error-mapping';
 import { loadClosedTradeReport } from '@/lib/trader-execution';
+import {
+  loadPerformanceReportingPeriod,
+  startPerformanceReportingPeriod,
+  reportingPeriodFrom,
+  type PerformanceReportingPeriod,
+} from '@/lib/performance-reporting-period';
 import { closedTradeCurrencyCoverage, hasPendingClosedTradeSettlement } from '@/lib/closed-trade-settlement';
 import './history.css';
 
@@ -242,6 +248,20 @@ export default function ClosedTradeHistoryPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reportPeriod, setReportPeriod] = useState<{
+    scope: string;
+    value: PerformanceReportingPeriod | null;
+    error: string | null;
+  } | null>(null);
+  const [allHistory, setAllHistory] = useState(false);
+  const [startingPeriod, setStartingPeriod] = useState(false);
+  const periodScope = user && brokerConnectionId ? user.id + ':' + brokerConnectionId : '';
+  const scopedPeriod = reportPeriod?.scope === periodScope ? reportPeriod : null;
+  const periodReady = !periodScope || scopedPeriod !== null;
+  const activePeriodFrom = allHistory ? null : scopedPeriod?.value?.startsAt ?? null;
+  const currentPeriodScope = useRef(periodScope);
+  currentPeriodScope.current = periodScope;
+  const reportRequestSequence = useRef(0);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -249,48 +269,98 @@ export default function ClosedTradeHistoryPage() {
     setQueryReady(true);
   }, []);
 
+  useEffect(() => {
+    if (!periodScope || !queryReady) return;
+    let cancelled = false;
+    setAllHistory(false);
+    void loadPerformanceReportingPeriod(brokerConnectionId)
+      .then((value) => {
+        if (!cancelled) setReportPeriod({ scope: periodScope, value, error: null });
+      })
+      .catch((requestError: unknown) => {
+        if (!cancelled) {
+          setReportPeriod({
+            scope: periodScope,
+            value: null,
+            error: mapApiError(requestError).message,
+          });
+        }
+      });
+    return () => { cancelled = true; };
+  }, [brokerConnectionId, periodScope, queryReady]);
+
   const query = useMemo<ClosedTradeReportQuery>(
     () => ({
       page,
       pageSize,
       brokerConnectionId: brokerConnectionId || undefined,
-      from: localDayBoundaryIso(applied.fromDate, false),
+      from: reportingPeriodFrom(localDayBoundaryIso(applied.fromDate, false), activePeriodFrom),
       to: localDayBoundaryIso(applied.toDate, true),
       instrument: applied.instrument.trim() || undefined,
       direction: applied.direction || undefined,
       outcome: applied.outcome,
       closeReason: applied.closeReason || undefined,
     }),
-    [applied, brokerConnectionId, page, pageSize],
+    [applied, brokerConnectionId, page, pageSize, activePeriodFrom],
   );
 
   const refresh = useCallback(
     async (initial = false) => {
-      if (!user || !queryReady) return;
+      if (!user || !queryReady || !periodReady) return;
+      const sequence = ++reportRequestSequence.current;
       if (initial) setLoading(true);
       else setRefreshing(true);
       setError(null);
       try {
-        setReport(await loadClosedTradeReport(query));
+        const next = await loadClosedTradeReport(query);
+        if (sequence === reportRequestSequence.current) setReport(next);
       } catch (requestError) {
-        setError(mapApiError(requestError).message);
-        setReport(null);
+        if (sequence === reportRequestSequence.current) {
+          setError(mapApiError(requestError).message);
+          setReport(null);
+        }
       } finally {
-        if (initial) setLoading(false);
-        else setRefreshing(false);
+        if (sequence === reportRequestSequence.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
-    [query, queryReady, user],
+    [query, queryReady, periodReady, user],
   );
 
   useEffect(() => {
-    if (!user || !queryReady) return;
+    if (!user || !queryReady || !periodReady) return;
     void refresh(true);
-  }, [refresh, queryReady, user]);
+    return () => { reportRequestSequence.current += 1; };
+  }, [refresh, queryReady, periodReady, user]);
 
   function applyFilters() {
     setPage(1);
     setApplied({ ...draft, instrument: draft.instrument.trim().toUpperCase() });
+  }
+
+  async function startNewReportPeriod() {
+    if (!periodScope || startingPeriod) return;
+    if (!window.confirm('Start a new reporting period for this broker account? All previous trades remain available. Balances, trading permissions, billing and risk limits are not reset.')) return;
+    setStartingPeriod(true);
+    setError(null);
+    try {
+      const value = await startPerformanceReportingPeriod(brokerConnectionId, crypto.randomUUID());
+      if (currentPeriodScope.current !== periodScope) return;
+      reportRequestSequence.current += 1;
+      setReportPeriod({ scope: periodScope, value, error: null });
+      setAllHistory(false);
+      setDraft(EMPTY_FILTERS);
+      setApplied(EMPTY_FILTERS);
+      setPage(1);
+      setReport(null);
+      setLoading(true);
+    } catch (requestError) {
+      if (currentPeriodScope.current === periodScope) setError(mapApiError(requestError).message);
+    } finally {
+      setStartingPeriod(false);
+    }
   }
 
   function clearFilters() {
@@ -407,6 +477,8 @@ export default function ClosedTradeHistoryPage() {
               className="history-inline-action"
               onClick={() => {
                 setBrokerConnectionId('');
+                setAllHistory(true);
+                setReport(null);
                 setPage(1);
               }}
             >
@@ -415,6 +487,27 @@ export default function ClosedTradeHistoryPage() {
           </Alert>
         )}
 
+        {brokerConnectionId && (
+          <Alert variant="info">
+            {!periodReady ? 'Loading account reporting period…' : activePeriodFrom
+              ? `Reporting since ${formatTimestamp(activePeriodFrom)}. Earlier trades are preserved.`
+              : 'Showing historical reporting data. No records have been deleted.'}
+            {scopedPeriod?.error && ` Reporting period unavailable: ${scopedPeriod.error}.`}{' '}
+            <button type="button" className="history-inline-action" disabled={!periodReady || startingPeriod} onClick={() => void startNewReportPeriod()}>
+              {startingPeriod ? 'Starting…' : 'Start new reporting period'}
+            </button>{' '}
+            {scopedPeriod?.value?.startsAt && (
+              <button type="button" className="history-inline-action" onClick={() => {
+                setAllHistory((current) => !current);
+                setReport(null);
+                clearFilters();
+              }}>
+                {allHistory ? 'Show current reporting period' : 'View full history'}
+              </button>
+            )}
+            <small> Reporting only: broker balances, trading risk limits and billing are unchanged.</small>
+          </Alert>
+        )}
         {error && <Alert variant="error">{error}</Alert>}
 
         <section
@@ -435,7 +528,7 @@ export default function ClosedTradeHistoryPage() {
               <button type="button" onClick={() => applyRecentDays(30)}>
                 30 days
               </button>
-              <button type="button" onClick={clearFilters}>
+              <button type="button" onClick={() => { setAllHistory(true); clearFilters(); }}>
                 All time
               </button>
             </div>
