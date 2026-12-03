@@ -1,0 +1,121 @@
+name: Durable Runtime Candidate Archive
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact reviewed main commit to archive
+        required: true
+        type: string
+      hosted_run_id:
+        description: Successful exact-main Hosted Runtime Build Candidate push run
+        required: true
+        type: string
+      gate_run_id:
+        description: Successful exact-main Main Staging Release Gate push run
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: durable-runtime-candidate-archive-${{ inputs.source_sha }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'Chrix4u/irexpro' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      HOSTED_RUN: ${{ inputs.hosted_run_id }}
+      GATE_RUN: ${{ inputs.gate_run_id }}
+    steps:
+      - name: Checkout trusted archive verifier
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify source-built archive, attestations and disposable restoration
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/deployment/test-archive-verified-runtime.py
+          python3 scripts/deployment/archive-verified-runtime.py \
+            --sha "$SOURCE_SHA" --hosted-run "$HOSTED_RUN" --gate-run "$GATE_RUN" \
+            --bundle "$RUNNER_TEMP/verified-runtime-archive"
+      - name: Transfer only verified source-built archive assets
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: verified-durable-runtime-archive
+          path: ${{ runner.temp }}/verified-runtime-archive/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: verify
+    if: github.repository == 'Chrix4u/irexpro' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      HOSTED_RUN: ${{ inputs.hosted_run_id }}
+      GATE_RUN: ${{ inputs.gate_run_id }}
+    steps:
+      # No checkout or execution of archive contents in the write-token job.
+      - name: Receive verified assets from this workflow run
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: verified-durable-runtime-archive
+          path: ${{ runner.temp }}/archive
+      - name: Publish immutable candidate archive and verify downloaded bytes
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$HOSTED_RUN" =~ ^[1-9][0-9]*$ && "$GATE_RUN" =~ ^[1-9][0-9]*$ ]]
+          tag="runtime-archive-$SOURCE_SHA"
+          cd "$RUNNER_TEMP/archive"
+          test "$(find . -mindepth 1 -maxdepth 1 -type f | wc -l)" = 5
+          test "$(find . -mindepth 1 -maxdepth 1 | wc -l)" = 5
+          jq -e --arg sha "$SOURCE_SHA" --argjson hosted "$HOSTED_RUN" --argjson gate "$GATE_RUN" '
+            .sourceSha == $sha and .hostedRunId == $hosted and .gateRunId == $gate and
+            .status == "VERIFIED_HOSTED_CANDIDATE_ARCHIVE_NOT_PRODUCTION_APPROVAL"
+          ' ARCHIVE.json >/dev/null
+          sha256sum -c SHA256SUMS
+          # Never replace an existing release or asset. A failed new draft
+          # remains private pending repair rather than silently overwriting.
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
+            echo "Existing archive: verify exact assets without modifying them."
+          else
+            gh release create "$tag" ARCHIVE.json SHA256SUMS ai.zip manifest.zip node.zip \
+              -R "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --draft --prerelease --latest=false \
+              --title "Signed runtime candidate archive $SOURCE_SHA" \
+              --notes "Source-built hosted runtime archive. Not a deployment approval, operational rollback certification, or trading authorization."
+          fi
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" --json tagName,targetCommitish,isDraft,isPrerelease,assets > "$RUNNER_TEMP/release.json"
+          jq -e --arg tag "$tag" --arg sha "$SOURCE_SHA" '
+            .tagName == $tag and .targetCommitish == $sha and .isPrerelease == true and
+            ([.assets[].name]|sort) == ["ARCHIVE.json","SHA256SUMS","ai.zip","manifest.zip","node.zip"]
+          ' "$RUNNER_TEMP/release.json" >/dev/null
+          mkdir "$RUNNER_TEMP/downloaded"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/downloaded"
+          for asset in ARCHIVE.json SHA256SUMS ai.zip manifest.zip node.zip; do
+            cmp "$asset" "$RUNNER_TEMP/downloaded/$asset"
+          done
+          if jq -e '.isDraft' "$RUNNER_TEMP/release.json" >/dev/null; then
+            gh release edit "$tag" -R "$GITHUB_REPOSITORY" --draft=false --prerelease=true --latest=false
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha | grep -Fx "$SOURCE_SHA"
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,url --jq .

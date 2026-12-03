@@ -630,3 +630,5 @@ activated automatically.
 - [ ] Confirm installed active/previous runtime, authenticated restore, shared deployment lock coverage and post-health hook before enabling automatic old-release retirement.
 - [ ] Preserve local-only source and private migration/recovery evidence; remove no unverified release/worktree/backup. Keep private host audit results off GitHub.
 - [ ] Resume existing V1 accounting/production readiness backlog without changing trading admission during storage maintenance.
+
+- [x] Implement source-only durable runtime archive workflow: exact main push runs, signed provenance, disposable extraction, no VPS data, draft publication and byte-for-byte release asset download verification. [ ] Certify, publish and verify actual durable archives before release deletion.

@@ -77,10 +77,23 @@ instead of sweeping all /tmp. Integrate the verified utility into the
 existing project maintenance workflow after host-side review; keep existing
 PM2 log rotation and preserve all accounting/audit logs.
 
+## Durable runtime archives
+
+The new **Durable Runtime Candidate Archive** workflow accepts the exact main
+SHA and the successful hosted build and main-gate push run IDs. It verifies
+GitHub artifact digests, signed manifest and schema evidence, re-extracts the
+candidate on a disposable hosted runner, and publishes a versioned prerelease
+only after downloading its assets and comparing every byte. Existing assets
+are never overwritten. The verifier can revalidate downloaded archives without
+relying on the original Actions artifact retention. No host configuration,
+private models or production records enter this workflow. Archive publication
+is not deployment approval. After an approved deployment, archive its exact
+revision and verify the predecessor archive before reviewing retirement.
+
 ## Outstanding release engineering
 
-- Durable, reviewed GitHub Release publication of signed Node/AI/manifest
-  runtime bundles (not merely three-day workflow artifact retention).
+- Merge and execute the durable archive workflow for retained revisions with
+  available signed artifacts; prove recovery before any release removal.
 - Exact installed-release recovery verification including private model and
   configuration parity, retained predecessor and actual rollback rehearsal.
 - Shared cutover/cleanup lock enforcement for all deployment paths, then
