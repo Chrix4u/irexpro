@@ -70,6 +70,28 @@ describe('mapProviderOrderResponse', () => {
       ).toMatchObject({ action: 'RECONCILIATION_PENDING' });
     });
 
+    it('retains a valid native deal timestamp but never promotes legacy observation times', () => {
+      const filledAt = new Date('2026-11-25T12:00:00.123Z');
+      const identified = {
+        ...base,
+        externalOrderId: '77',
+        brokerNativeOrderId: '951',
+        brokerNativeDealId: '952',
+        filledPrice: '1.08500',
+        filledQuantity: '0.05',
+      };
+      const action = mapProviderOrderResponse({ ...identified, filledAt });
+      expect(action).toMatchObject({ nativeExecutedAt: filledAt });
+      for (const invalid of [new Date(NaN), new Date(0), undefined]) {
+        expect(
+          mapProviderOrderResponse({ ...identified, filledAt: invalid }),
+        ).not.toHaveProperty('nativeExecutedAt');
+      }
+      expect(
+        mapProviderOrderResponse({ ...identified, brokerNativeDealId: undefined, filledAt }),
+      ).not.toHaveProperty('nativeExecutedAt');
+    });
+
     it('passes through synchronous close economics when the provider reports them', () => {
       const action = mapProviderOrderResponse({
         ...base,

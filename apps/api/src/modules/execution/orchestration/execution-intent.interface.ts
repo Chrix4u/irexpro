@@ -104,6 +104,8 @@ export type ProviderDispatchOutcome =
       providerOrderId: string;
       filledQuantity: string;
       avgFillPrice: string;
+      /** Exact native deal time, when independently identified by the adapter. */
+      nativeExecutedAt?: Date;
       realisedPnl?: string;
       commission?: string;
       swap?: string;

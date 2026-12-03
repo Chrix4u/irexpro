@@ -30,6 +30,8 @@ export type ProviderResponseAction =
       /** Native POSITION id a filled MARKET order executed against (cTrader externalOrderId when a native order id exists). */
       providerPositionId?: string;
       providerDealId?: string;
+      /** Execution time of the identified native deal, not a local acknowledgement time. */
+      nativeExecutedAt?: Date;
       fillQuantity?: string;
       fillPrice: string;
       realisedPnl?: string;
@@ -95,6 +97,12 @@ export function mapProviderOrderResponse(result: BrokerOrderResult): ProviderRes
       providerOrderId: result.brokerNativeOrderId ?? result.externalOrderId,
       ...(result.brokerNativeOrderId ? { providerPositionId: result.externalOrderId } : {}),
       ...(result.brokerNativeDealId ? { providerDealId: result.brokerNativeDealId } : {}),
+      ...(result.brokerNativeDealId &&
+      result.filledAt instanceof Date &&
+      Number.isFinite(result.filledAt.getTime()) &&
+      result.filledAt.getTime() > 0
+        ? { nativeExecutedAt: new Date(result.filledAt.getTime()) }
+        : {}),
       fillQuantity: result.filledQuantity,
       fillPrice: result.filledPrice,
       ...(result.realisedPnl !== undefined ? { realisedPnl: result.realisedPnl } : {}),

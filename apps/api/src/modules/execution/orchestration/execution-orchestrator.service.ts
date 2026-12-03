@@ -654,6 +654,9 @@ export class ExecutionOrchestrator {
               clientOrderId: intent.clientOrderId,
               providerOrderId: filled.providerOrderId ?? null,
               ...(action.providerDealId != null ? { providerDealId: action.providerDealId } : {}),
+              ...(action.nativeExecutedAt
+                ? { providerExecutedAt: action.nativeExecutedAt.toISOString() }
+                : {}),
               filledQuantity: filled.filledQuantity,
               avgFillPrice: filled.avgFillPrice,
               orderStatus: filled.status,
@@ -669,6 +672,7 @@ export class ExecutionOrchestrator {
             providerOrderId: filled.providerOrderId ?? action.providerOrderId ?? '',
             filledQuantity: filled.filledQuantity,
             avgFillPrice: filled.avgFillPrice ?? action.fillPrice,
+            ...(action.nativeExecutedAt ? { nativeExecutedAt: action.nativeExecutedAt } : {}),
             realisedPnl: action.realisedPnl,
             commission: action.commission,
             swap: action.swap,

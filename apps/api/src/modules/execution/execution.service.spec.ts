@@ -1174,6 +1174,83 @@ describe('ExecutionService', () => {
       );
     });
 
+    it('uses verified native execution time and preserves observation provenance', async () => {
+      const now = Date.now();
+      const providerAt = new Date(now - 5000);
+      tradeRepo.findOne.mockResolvedValue({ ...openTrade(), openedAt: new Date(now - 60000) });
+      orchestrator.dispatchOrder.mockResolvedValueOnce({
+        outcome: 'FILLED',
+        order: mockOrder,
+        orderId: mockOrder.id,
+        providerOrderId: 'close-ext-1',
+        filledQuantity: '0.05',
+        avgFillPrice: '1.09000',
+        nativeExecutedAt: providerAt,
+      });
+      await service.closeTrade('trade-1', 'user-1', TradeCloseReason.MANUAL_CLOSE);
+      expect(tradeCas.applyCasTransition).toHaveBeenCalledWith(
+        expect.objectContaining({
+          patch: expect.objectContaining({ closedAt: providerAt }),
+        }),
+      );
+      expect(auditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: AuditAction.TRADE_CLOSED,
+          metadata: expect.objectContaining({
+            providerClosedAt: providerAt.toISOString(),
+            localCloseObservedAt: expect.any(String),
+            closeTimeSource: 'PROVIDER_DEAL',
+            nativeTimeRejected: false,
+          }),
+        }),
+      );
+    });
+
+    it.each(['missing', 'invalid', 'pre-open', 'future'])(
+      'uses explicit local observation for %s native chronology',
+      async (kind) => {
+        const now = Date.now();
+        const nativeExecutedAt =
+          kind === 'missing'
+            ? undefined
+            : kind === 'invalid'
+              ? new Date(NaN)
+              : kind === 'pre-open'
+                ? new Date(now - 120000)
+                : new Date(now + 120000);
+        tradeRepo.findOne.mockResolvedValue({ ...openTrade(), openedAt: new Date(now - 60000) });
+        orchestrator.dispatchOrder.mockResolvedValueOnce({
+          outcome: 'FILLED',
+          order: mockOrder,
+          orderId: mockOrder.id,
+          providerOrderId: 'close-ext-1',
+          filledQuantity: '0.05',
+          avgFillPrice: '1.09000',
+          nativeExecutedAt,
+        });
+        await service.closeTrade('trade-1', 'user-1', TradeCloseReason.MANUAL_CLOSE);
+        expect(tradeCas.applyCasTransition).toHaveBeenCalledWith(
+          expect.objectContaining({
+            patch: expect.objectContaining({
+              status: TradeStatus.CLOSED,
+              closedAt: expect.any(Date),
+            }),
+          }),
+        );
+        expect(auditService.log).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: AuditAction.TRADE_CLOSED,
+            metadata: expect.objectContaining({
+              providerClosedAt: null,
+              localCloseObservedAt: expect.any(String),
+              closeTimeSource: 'LOCAL_CLOSE_OBSERVATION',
+              nativeTimeRejected: kind !== 'missing',
+            }),
+          }),
+        );
+      },
+    );
+
     it('prefers the durable provider position id when cTrader order and position ids differ', async () => {
       tradeRepo.findOne.mockResolvedValue({
         ...openTrade(),

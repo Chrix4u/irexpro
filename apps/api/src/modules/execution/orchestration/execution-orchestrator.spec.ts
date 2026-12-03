@@ -934,6 +934,7 @@ describe('ExecutionOrchestrator', () => {
         externalOrderId: '77',
         brokerNativeOrderId: '951',
         brokerNativeDealId: '952',
+        filledAt: new Date('2026-11-25T12:00:00.123Z'),
         filledPrice: '1.09000',
         filledQuantity: '0.05',
         status: 'FILLED',
@@ -951,7 +952,19 @@ describe('ExecutionOrchestrator', () => {
         { ...closeIntent, providerReferenceId: '77' },
         connection,
       );
-      expect(outcome.outcome).toBe('FILLED');
+      expect(outcome).toMatchObject({
+        outcome: 'FILLED',
+        nativeExecutedAt: new Date('2026-11-25T12:00:00.123Z'),
+      });
+      expect(auditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: AuditAction.ORDER_FILLED,
+          metadata: expect.objectContaining({
+            providerDealId: '952',
+            providerExecutedAt: '2026-11-25T12:00:00.123Z',
+          }),
+        }),
+      );
       expect(orderService.applyFill).toHaveBeenCalledWith(
         'order-1',
         {
