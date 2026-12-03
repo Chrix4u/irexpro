@@ -152,3 +152,6 @@ authenticated maintenance bundle, and the full phase machine executed from
   by the audit-chain ordering.
 - Trading activation remains exclusively a manual owner action after the
   fence is released. Nothing here places real-money orders.
+
+## Follow-up: exact rebuilt legacy rehearsal
+The main hosted candidate run 47211292153 rejected the independently rebuilt older source fixture: unlike production, it never ran the historical operator migration. The dedicated disposable legacy rehearsal now permits only the exact named no-op placeholder to be absent from an otherwise exact prefix. It executes that migration through TypeORM, verifies the exact final inventory and checks the rebuilt legacy rollback against the upgraded ledger. Strict production planUpgrade and assertLedger remain unchanged. The corrective PR explicitly runs the exact pinned legacy-source rehearsal before merge. No production history is synthesized or edited.

@@ -672,3 +672,8 @@ activated automatically.
 - [x] Documentation: docs/runbooks/hosted-deployment-integration-20261204.md
   (corrections, evidence and honest limits) and the corrected executable
   operator template.
+
+### Hosted legacy migration certification correction — 2026-12-03
+- [x] Diagnose main hosted runtime run 47211292153: rebuilt legacy fixture lacks the exact no-op compatibility migration that production already records.
+- [x] Add dedicated disposable legacy upgrade and rollback verifier allowing only the reviewed placeholder omission; production prefix checks unchanged. Run the full exact-predecessor hosted rehearsal on the corrective PR, not only after merge.
+- [ ] Verify corrective PR hosted rehearsal and exact-main signed runtime; then protected maintenance authorization and operator deployment.
