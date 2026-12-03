@@ -79,6 +79,11 @@ function code(error) {
 }
 
 (async () => {
+  // Declared BEFORE the try block: the finally handler scrubs broker
+  // credentials and disconnects adapters even when the read-only cohort
+  // query refuses early (an out-of-scope reference previously masked the
+  // honest refusal with a ReferenceError).
+  const connections = new Map();
   const db = new Client({
     host: e.DB_HOST,
     port: +e.DB_PORT,
@@ -120,7 +125,6 @@ function code(error) {
     if (targets.length === 0 || targets.length > 20)
       throw Error("SETTLEMENT_COHORT_OUT_OF_RANGE");
     const rows = [];
-    const connections = new Map();
     for (const target of targets) {
       if (!connections.has(target.connection_id)) {
         connections.set(target.connection_id, {
@@ -285,7 +289,7 @@ function code(error) {
       }),
     );
   } finally {
-    for (const state of connections?.values?.() ?? []) {
+    for (const state of connections.values()) {
       if (state?.creds)
         for (const k of Object.keys(state.creds)) state.creds[k] = null;
       try {
