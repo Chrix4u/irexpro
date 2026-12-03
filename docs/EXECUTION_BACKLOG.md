@@ -573,4 +573,3 @@ by this workstream. No LIVE or DEMO authority was added, extended or activated.
   realistic costs on 2024 data, and its heuristic probability is not predictive.
 - Genuine blockers: streaming tick data (XSI-09), private owner cohort
   (XSI-10), swap/financing modelling, and a second untouched evaluation year.
-
