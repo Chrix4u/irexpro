@@ -109,13 +109,12 @@ function main() {
   // The holdout must be a STRICTLY LATER period than every fold. If the caller
   // asks for an empty holdout, use the single month after the last fold rather
   // than silently expanding the range.
+  // Compare NORMALIZED month keys: a dashed caller value ("2024-12") must not
+  // be string-compared against an undashed key ("202412").
+  const normalizeMonth = (value) => String(value).replace('-', '');
   const requestedHoldoutEnd =
-    args.holdoutEnd > holdoutStart ? args.holdoutEnd : holdoutStart;
+    normalizeMonth(args.holdoutEnd) > holdoutStart ? normalizeMonth(args.holdoutEnd) : holdoutStart;
   const holdoutMonths = monthRange(holdoutStart, requestedHoldoutEnd);
-  if (holdoutMonths.length !== 1 && args.holdoutEnd <= holdoutStart) {
-    holdoutMonths.length = 0;
-    holdoutMonths.push(holdoutStart);
-  }
   const folds = foldMonths.map((ym) => ({ label: ym, ...monthBounds(ym) }));
   const holdout = {
     label: `${holdoutMonths[0]}..${holdoutMonths[holdoutMonths.length - 1]}`,

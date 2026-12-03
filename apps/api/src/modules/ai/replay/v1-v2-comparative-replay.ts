@@ -154,6 +154,13 @@ export interface EngineMetrics {
   winRate: number | null;
   /** Weighted share of trades where the realised direction matched the move. */
   balancedAccuracy: number | null;
+  /** Per-strategy (family/route) breakdown. */
+  byFamily: Array<{
+    family: string;
+    trades: number;
+    netPnlUsd: number;
+    profitFactor: number | null;
+  }>;
   byInstrument: Array<{
     instrument: string;
     trades: number;
@@ -199,6 +206,20 @@ export interface ComparativeReplayReport {
   provenance: ComparativeReplayInput['provenance'];
   metrics: Record<EngineId, Record<ReplayPhase, EngineMetrics>>;
   decisionCounts: Record<EngineId, Record<string, number>>;
+  /**
+   * The ACTUAL DEMO cohort (verified Pepperstone statement deals, Nov 2026)
+   * for context. It is NOT matched to the simulated grid: different period,
+   * different decision process, includes swap. Never subtract it from a
+   * simulated figure.
+   */
+  observedDemoCohortReference: {
+    source: string;
+    deals: number;
+    netPnlUsd: number;
+    profitFactorNet: number;
+    profitFactorGross: number;
+    comparability: 'NOT_MATCHED';
+  };
   /** Why decision points were skipped (diagnostics; never silent). */
   skipCounts: Record<string, number>;
   caveats: string[];
@@ -401,6 +422,12 @@ function aggregateMetrics(
     })(),
     winRate: trades.length > 0 ? round(wins.length / trades.length, 4) : null,
     balancedAccuracy,
+    byFamily: groupMetrics(trades, (t) => t.family).map((row) => ({
+      family: row.key,
+      trades: row.trades,
+      netPnlUsd: row.netPnlUsd,
+      profitFactor: row.profitFactor,
+    })),
     byInstrument: groupMetrics(trades, (t) => t.instrument).map((row) => ({
       instrument: row.key,
       trades: row.trades,
@@ -940,6 +967,15 @@ export function runComparativeReplay(
     provenance: input.provenance,
     metrics,
     decisionCounts,
+    observedDemoCohortReference: {
+      source:
+        'apps/api/scripts/fixtures/pepperstone-demo-deal-fingerprints.csv (verified statement deals, 2026-11-10..23)',
+      deals: 424,
+      netPnlUsd: -7045.21,
+      profitFactorNet: 0.6348,
+      profitFactorGross: 0.9577,
+      comparability: 'NOT_MATCHED',
+    },
     skipCounts,
     caveats: [
       'SIMULATED_NOT_BROKER_PERFORMANCE: every V1/V2 outcome here is a candle-level simulation; no order was placed, filled or settled.',

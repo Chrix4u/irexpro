@@ -1,6 +1,6 @@
 {
   "artifact": "v1-v2-comparative-replay-v1",
-  "generatedAt": "2026-12-02T23:54:08.167Z",
+  "generatedAt": "2026-12-03T00:41:57.252Z",
   "engineVersions": {
     "arbiter": "cross-strategy-arbiter-v2",
     "snapshot": "cross-strategy-snapshot-v2",
@@ -43,36 +43,56 @@
         "simulatedTrades": 11224,
         "abstentions": 19351,
         "waits": 0,
-        "wins": 2996,
-        "losses": 8228,
-        "grossPnlUsd": -67223.04,
-        "netPnlUsd": -189370.38,
+        "wins": 2997,
+        "losses": 8227,
+        "grossPnlUsd": -67172.32,
+        "netPnlUsd": -189319.66,
         "commissionUsd": 67344,
         "slippageUsd": 54804.16,
-        "spreadCostUsd": 57645.35,
-        "profitFactor": 0.4984,
-        "sharpePerTrade": -0.3169,
-        "sharpeAnnualized": -38.7629,
-        "maxDrawdownUsd": 189444.38,
-        "expectancyUsd": -16.8719,
-        "expectancyR": -0.1323,
-        "avgMfeR": 0.8858,
-        "avgMaeR": 0.945,
-        "avgGivebackR": 1.0181,
-        "winRate": 0.2669,
+        "spreadCostUsd": 57051.48,
+        "profitFactor": 0.4985,
+        "sharpePerTrade": -0.3168,
+        "sharpeAnnualized": -38.7506,
+        "maxDrawdownUsd": 189393.66,
+        "expectancyUsd": -16.8674,
+        "expectancyR": -0.1322,
+        "avgMfeR": 0.8862,
+        "avgMaeR": 0.9445,
+        "avgGivebackR": 1.0185,
+        "winRate": 0.267,
         "balancedAccuracy": 0.4799,
+        "byFamily": [
+          {
+            "family": "M1_CONFIRMED_REVERSAL",
+            "trades": 3,
+            "netPnlUsd": -186,
+            "profitFactor": 0
+          },
+          {
+            "family": "M1_EARLY_TRANSITION",
+            "trades": 5142,
+            "netPnlUsd": -93888.03,
+            "profitFactor": 0.4726
+          },
+          {
+            "family": "M1_TREND_CONTINUATION",
+            "trades": 6079,
+            "netPnlUsd": -95245.63,
+            "profitFactor": 0.5222
+          }
+        ],
         "byInstrument": [
           {
             "instrument": "AUDUSD",
             "trades": 3506,
-            "netPnlUsd": -74573.51,
-            "profitFactor": 0.4836
+            "netPnlUsd": -74543.99,
+            "profitFactor": 0.4837
           },
           {
             "instrument": "EURUSD",
             "trades": 3463,
-            "netPnlUsd": -64485.02,
-            "profitFactor": 0.5197
+            "netPnlUsd": -64463.82,
+            "profitFactor": 0.5198
           },
           {
             "instrument": "GBPUSD",
@@ -90,114 +110,114 @@
         "byRegime": [
           {
             "regime": "COMPRESSION",
-            "trades": 21,
-            "netPnlUsd": -550.83,
-            "profitFactor": 0.1345
+            "trades": 22,
+            "netPnlUsd": -482.68,
+            "profitFactor": 0.2415
           },
           {
             "regime": "ILLIQUID",
-            "trades": 7214,
-            "netPnlUsd": -131500.43,
-            "profitFactor": 0.4968
+            "trades": 7160,
+            "netPnlUsd": -130547.68,
+            "profitFactor": 0.4969
           },
           {
             "regime": "RANGING",
-            "trades": 1821,
-            "netPnlUsd": -26515.14,
+            "trades": 1860,
+            "netPnlUsd": -27213.33,
             "profitFactor": 0.4599
           },
           {
             "regime": "TRENDING",
-            "trades": 948,
-            "netPnlUsd": -11647.54,
-            "profitFactor": 0.561
+            "trades": 958,
+            "netPnlUsd": -11801.88,
+            "profitFactor": 0.5608
           },
           {
             "regime": "VOLATILE_EXPANSION",
-            "trades": 1220,
-            "netPnlUsd": -19156.44,
-            "profitFactor": 0.5209
+            "trades": 1224,
+            "netPnlUsd": -19274.09,
+            "profitFactor": 0.5202
           }
         ],
         "bySession": [
           {
             "session": "ASIA",
             "trades": 4279,
-            "netPnlUsd": -69479.72,
-            "profitFactor": 0.514
+            "netPnlUsd": -69464.84,
+            "profitFactor": 0.5141
           },
           {
             "session": "LONDON",
             "trades": 2836,
-            "netPnlUsd": -47080.37,
+            "netPnlUsd": -47077.82,
             "profitFactor": 0.5221
           },
           {
             "session": "NEW_YORK",
             "trades": 3816,
-            "netPnlUsd": -69065.15,
-            "profitFactor": 0.4573
+            "netPnlUsd": -69033.59,
+            "profitFactor": 0.4575
           },
           {
             "session": "ROLLOVER",
             "trades": 293,
-            "netPnlUsd": -3745.14,
-            "profitFactor": 0.5747
+            "netPnlUsd": -3743.41,
+            "profitFactor": 0.5749
           }
         ],
         "byFold": [
           {
             "fold": "202401",
             "trades": 812,
-            "netPnlUsd": -14601.32,
+            "netPnlUsd": -14599.23,
             "positive": false
           },
           {
             "fold": "202402",
             "trades": 747,
-            "netPnlUsd": -13472.37,
+            "netPnlUsd": -13466.98,
             "positive": false
           },
           {
             "fold": "202403",
             "trades": 748,
-            "netPnlUsd": -16675.78,
+            "netPnlUsd": -16667.8,
             "positive": false
           },
           {
             "fold": "202404",
             "trades": 1375,
-            "netPnlUsd": -19170.93,
+            "netPnlUsd": -19166.43,
             "positive": false
           },
           {
             "fold": "202405",
             "trades": 1582,
-            "netPnlUsd": -27586.74,
+            "netPnlUsd": -27578.25,
             "positive": false
           },
           {
             "fold": "202406",
             "trades": 1429,
-            "netPnlUsd": -26626.34,
+            "netPnlUsd": -26620.95,
             "positive": false
           },
           {
             "fold": "202407",
             "trades": 1561,
-            "netPnlUsd": -24540.82,
+            "netPnlUsd": -24532.01,
             "positive": false
           },
           {
             "fold": "202408",
             "trades": 1478,
-            "netPnlUsd": -22888.4,
+            "netPnlUsd": -22884.02,
             "positive": false
           },
           {
             "fold": "202409",
             "trades": 1492,
-            "netPnlUsd": -23807.68,
+            "netPnlUsd": -23803.99,
             "positive": false
           }
         ],
@@ -212,7 +232,7 @@
             "bucket": "0.5-0.6",
             "trades": 2105,
             "meanConfidence": 0.5501,
-            "winRate": 0.257
+            "winRate": 0.2575
           },
           {
             "bucket": "0.6-0.7",
@@ -249,34 +269,48 @@
         "waits": 0,
         "wins": 612,
         "losses": 1275,
-        "grossPnlUsd": -14410.41,
-        "netPnlUsd": -37054.41,
+        "grossPnlUsd": -14404.52,
+        "netPnlUsd": -37048.52,
         "commissionUsd": 11322,
         "slippageUsd": 11322,
-        "spreadCostUsd": 9581.58,
+        "spreadCostUsd": 9437.67,
         "profitFactor": 0.5195,
         "sharpePerTrade": -0.3287,
         "sharpeAnnualized": -28.4503,
-        "maxDrawdownUsd": 37134.41,
-        "expectancyUsd": -19.6367,
-        "expectancyR": -0.1525,
-        "avgMfeR": 0.8913,
-        "avgMaeR": 0.9488,
-        "avgGivebackR": 1.0438,
+        "maxDrawdownUsd": 37128.52,
+        "expectancyUsd": -19.6336,
+        "expectancyR": -0.1524,
+        "avgMfeR": 0.8919,
+        "avgMaeR": 0.9481,
+        "avgGivebackR": 1.0443,
         "winRate": 0.3243,
         "balancedAccuracy": 0.4724,
+        "byFamily": [
+          {
+            "family": "M1_EARLY_TRANSITION",
+            "trades": 888,
+            "netPnlUsd": -17211.44,
+            "profitFactor": 0.5222
+          },
+          {
+            "family": "M1_TREND_CONTINUATION",
+            "trades": 999,
+            "netPnlUsd": -19837.08,
+            "profitFactor": 0.5172
+          }
+        ],
         "byInstrument": [
           {
             "instrument": "AUDUSD",
             "trades": 708,
-            "netPnlUsd": -12900.69,
+            "netPnlUsd": -12898.65,
             "profitFactor": 0.5523
           },
           {
             "instrument": "EURUSD",
             "trades": 1179,
-            "netPnlUsd": -24153.72,
-            "profitFactor": 0.4999
+            "netPnlUsd": -24149.87,
+            "profitFactor": 0.5
           }
         ],
         "byRegime": [
@@ -288,60 +322,60 @@
           },
           {
             "regime": "ILLIQUID",
-            "trades": 944,
-            "netPnlUsd": -18249.15,
-            "profitFactor": 0.5218
+            "trades": 930,
+            "netPnlUsd": -18059.35,
+            "profitFactor": 0.5204
           },
           {
             "regime": "RANGING",
-            "trades": 457,
-            "netPnlUsd": -9190.5,
-            "profitFactor": 0.5052
+            "trades": 469,
+            "netPnlUsd": -9301.83,
+            "profitFactor": 0.5106
           },
           {
             "regime": "TRENDING",
-            "trades": 228,
-            "netPnlUsd": -5460.83,
-            "profitFactor": 0.452
+            "trades": 229,
+            "netPnlUsd": -5471.41,
+            "profitFactor": 0.4515
           },
           {
             "regime": "VOLATILE_EXPANSION",
-            "trades": 254,
-            "netPnlUsd": -4165.93,
-            "profitFactor": 0.595
+            "trades": 255,
+            "netPnlUsd": -4227.93,
+            "profitFactor": 0.5914
           }
         ],
         "bySession": [
           {
             "session": "ASIA",
             "trades": 644,
-            "netPnlUsd": -15131.76,
-            "profitFactor": 0.4474
+            "netPnlUsd": -15129.57,
+            "profitFactor": 0.4475
           },
           {
             "session": "LONDON",
             "trades": 519,
-            "netPnlUsd": -7929.18,
+            "netPnlUsd": -7928.94,
             "profitFactor": 0.615
           },
           {
             "session": "NEW_YORK",
             "trades": 657,
-            "netPnlUsd": -13284.81,
+            "netPnlUsd": -13281.7,
             "profitFactor": 0.5043
           },
           {
             "session": "ROLLOVER",
             "trades": 67,
-            "netPnlUsd": -708.66,
-            "profitFactor": 0.6972
+            "netPnlUsd": -708.31,
+            "profitFactor": 0.6973
           }
         ],
         "byFold": [
           {
             "fold": "202410..202412",
             "trades": 1887,
-            "netPnlUsd": -37054.41,
+            "netPnlUsd": -37048.52,
             "positive": false
           }
         ],
@@ -390,39 +424,53 @@
         "engine": "V2_CROSS_STRATEGY_ARBITER",
         "phase": "WALK_FORWARD_FOLD",
         "opportunities": 30575,
-        "simulatedTrades": 302,
-        "abstentions": 29680,
-        "waits": 593,
-        "wins": 66,
-        "losses": 236,
-        "grossPnlUsd": -668.19,
-        "netPnlUsd": -3612.72,
-        "commissionUsd": 1812,
-        "slippageUsd": 1132.56,
-        "spreadCostUsd": 622.07,
-        "profitFactor": 0.5495,
-        "sharpePerTrade": -0.2464,
-        "sharpeAnnualized": -4.9438,
-        "maxDrawdownUsd": 3680.72,
-        "expectancyUsd": -11.9626,
-        "expectancyR": -0.0767,
-        "avgMfeR": 0.9654,
-        "avgMaeR": 0.9398,
-        "avgGivebackR": 1.0421,
-        "winRate": 0.2185,
-        "balancedAccuracy": 0.4961,
+        "simulatedTrades": 305,
+        "abstentions": 29674,
+        "waits": 596,
+        "wins": 67,
+        "losses": 238,
+        "grossPnlUsd": -687.69,
+        "netPnlUsd": -3668.22,
+        "commissionUsd": 1830,
+        "slippageUsd": 1150.56,
+        "spreadCostUsd": 628.07,
+        "profitFactor": 0.5496,
+        "sharpePerTrade": -0.247,
+        "sharpeAnnualized": -4.9804,
+        "maxDrawdownUsd": 3736.22,
+        "expectancyUsd": -12.027,
+        "expectancyR": -0.0772,
+        "avgMfeR": 0.9642,
+        "avgMaeR": 0.9392,
+        "avgGivebackR": 1.0414,
+        "winRate": 0.2197,
+        "balancedAccuracy": 0.4945,
+        "byFamily": [
+          {
+            "family": "CONFIRMED_REVERSAL",
+            "trades": 1,
+            "netPnlUsd": -62,
+            "profitFactor": 0
+          },
+          {
+            "family": "TREND_CONTINUATION",
+            "trades": 304,
+            "netPnlUsd": -3606.22,
+            "profitFactor": 0.5538
+          }
+        ],
         "byInstrument": [
           {
             "instrument": "AUDUSD",
-            "trades": 3,
-            "netPnlUsd": -203.26,
+            "trades": 4,
+            "netPnlUsd": -265.26,
             "profitFactor": 0
           },
           {
             "instrument": "EURUSD",
-            "trades": 155,
-            "netPnlUsd": -2297.8,
-            "profitFactor": 0.6135
+            "trades": 157,
+            "netPnlUsd": -2291.3,
+            "profitFactor": 0.6186
           },
           {
             "instrument": "GBPUSD",
@@ -440,15 +488,15 @@
         "byRegime": [
           {
             "regime": "RANGING",
-            "trades": 100,
-            "netPnlUsd": -1080.74,
-            "profitFactor": 0.5599
+            "trades": 102,
+            "netPnlUsd": -1074.44,
+            "profitFactor": 0.5732
           },
           {
             "regime": "TRENDING",
-            "trades": 201,
-            "netPnlUsd": -2469.98,
-            "profitFactor": 0.5511
+            "trades": 202,
+            "netPnlUsd": -2531.78,
+            "profitFactor": 0.545
           },
           {
             "regime": "VOLATILE_EXPANSION",
@@ -460,9 +508,9 @@
         "bySession": [
           {
             "session": "ASIA",
-            "trades": 89,
-            "netPnlUsd": -1056.32,
-            "profitFactor": 0.4598
+            "trades": 90,
+            "netPnlUsd": -988.22,
+            "profitFactor": 0.4946
           },
           {
             "session": "LONDON",
@@ -472,34 +520,34 @@
           },
           {
             "session": "NEW_YORK",
-            "trades": 115,
-            "netPnlUsd": -1234.25,
-            "profitFactor": 0.6263
+            "trades": 117,
+            "netPnlUsd": -1357.85,
+            "profitFactor": 0.6037
           }
         ],
         "byFold": [
           {
             "fold": "202401",
-            "trades": 17,
-            "netPnlUsd": -224.88,
+            "trades": 18,
+            "netPnlUsd": -286.83,
             "positive": false
           },
           {
             "fold": "202402",
             "trades": 15,
-            "netPnlUsd": -382.38,
+            "netPnlUsd": -382.33,
             "positive": false
           },
           {
             "fold": "202403",
             "trades": 14,
-            "netPnlUsd": -530.88,
+            "netPnlUsd": -530.83,
             "positive": false
           },
           {
             "fold": "202404",
-            "trades": 39,
-            "netPnlUsd": 144.98,
+            "trades": 40,
+            "netPnlUsd": 212.98,
             "positive": true
           },
           {
@@ -511,25 +559,25 @@
           {
             "fold": "202406",
             "trades": 33,
-            "netPnlUsd": -309.86,
+            "netPnlUsd": -309.71,
             "positive": false
           },
           {
             "fold": "202407",
             "trades": 40,
-            "netPnlUsd": -657.75,
+            "netPnlUsd": -657.7,
             "positive": false
           },
           {
             "fold": "202408",
-            "trades": 51,
-            "netPnlUsd": -933.6,
+            "trades": 52,
+            "netPnlUsd": -995.5,
             "positive": false
           },
           {
             "fold": "202409",
             "trades": 54,
-            "netPnlUsd": -791.29,
+            "netPnlUsd": -791.24,
             "positive": false
           }
         ],
@@ -542,9 +590,9 @@
           },
           {
             "bucket": "0.8-0.9",
-            "trades": 172,
-            "meanConfidence": 0.8557,
-            "winRate": 0.2093
+            "trades": 175,
+            "meanConfidence": 0.8561,
+            "winRate": 0.2114
           },
           {
             "bucket": "0.9-1.0",
@@ -558,27 +606,35 @@
         "engine": "V2_CROSS_STRATEGY_ARBITER",
         "phase": "UNTOUCHED_HOLDOUT",
         "opportunities": 5075,
-        "simulatedTrades": 56,
-        "abstentions": 4904,
-        "waits": 115,
+        "simulatedTrades": 57,
+        "abstentions": 4901,
+        "waits": 117,
         "wins": 16,
-        "losses": 40,
-        "grossPnlUsd": -701.23,
-        "netPnlUsd": -1373.23,
-        "commissionUsd": 336,
-        "slippageUsd": 336,
-        "spreadCostUsd": 140.47,
-        "profitFactor": 0.4438,
-        "sharpePerTrade": -0.4108,
-        "sharpeAnnualized": -6.1253,
-        "maxDrawdownUsd": 1379.23,
-        "expectancyUsd": -24.522,
-        "expectancyR": -0.2423,
-        "avgMfeR": 0.9373,
-        "avgMaeR": 1.0862,
-        "avgGivebackR": 1.1795,
-        "winRate": 0.2857,
-        "balancedAccuracy": 0.375,
+        "losses": 41,
+        "grossPnlUsd": -700.01,
+        "netPnlUsd": -1384.01,
+        "commissionUsd": 342,
+        "slippageUsd": 342,
+        "spreadCostUsd": 139.93,
+        "profitFactor": 0.4419,
+        "sharpePerTrade": -0.4102,
+        "sharpeAnnualized": -6.1707,
+        "maxDrawdownUsd": 1390.01,
+        "expectancyUsd": -24.2809,
+        "expectancyR": -0.2376,
+        "avgMfeR": 0.9474,
+        "avgMaeR": 1.08,
+        "avgGivebackR": 1.185,
+        "winRate": 0.2807,
+        "balancedAccuracy": 0.3682,
+        "byFamily": [
+          {
+            "family": "TREND_CONTINUATION",
+            "trades": 57,
+            "netPnlUsd": -1384.01,
+            "profitFactor": 0.4419
+          }
+        ],
         "byInstrument": [
           {
             "instrument": "AUDUSD",
@@ -588,9 +644,9 @@
           },
           {
             "instrument": "EURUSD",
-            "trades": 55,
-            "netPnlUsd": -1311.23,
-            "profitFactor": 0.4552
+            "trades": 56,
+            "netPnlUsd": -1322.01,
+            "profitFactor": 0.4532
           }
         ],
         "byRegime": [
@@ -602,9 +658,9 @@
           },
           {
             "regime": "TRENDING",
-            "trades": 42,
-            "netPnlUsd": -1025.23,
-            "profitFactor": 0.4455
+            "trades": 43,
+            "netPnlUsd": -1036.01,
+            "profitFactor": 0.4429
           }
         ],
         "bySession": [
@@ -622,16 +678,16 @@
           },
           {
             "session": "NEW_YORK",
-            "trades": 25,
-            "netPnlUsd": -1006.1,
-            "profitFactor": 0.2128
+            "trades": 26,
+            "netPnlUsd": -1016.88,
+            "profitFactor": 0.211
           }
         ],
         "byFold": [
           {
             "fold": "202410..202412",
-            "trades": 56,
-            "netPnlUsd": -1373.23,
+            "trades": 57,
+            "netPnlUsd": -1384.01,
             "positive": false
           }
         ],
@@ -650,9 +706,9 @@
           },
           {
             "bucket": "0.9-1.0",
-            "trades": 19,
-            "meanConfidence": 0.9286,
-            "winRate": 0.2632
+            "trades": 20,
+            "meanConfidence": 0.9283,
+            "winRate": 0.25
           }
         ]
       }
@@ -665,11 +721,19 @@
       "BUY": 6875
     },
     "V2_CROSS_STRATEGY_ARBITER": {
-      "ABSTAIN": 34584,
-      "SELL": 190,
-      "WAIT_FOR_CONFIRMATION": 708,
-      "BUY": 168
+      "ABSTAIN": 34575,
+      "SELL": 192,
+      "WAIT_FOR_CONFIRMATION": 713,
+      "BUY": 170
     }
+  },
+  "observedDemoCohortReference": {
+    "source": "apps/api/scripts/fixtures/pepperstone-demo-deal-fingerprints.csv (verified statement deals, 2026-11-10..23)",
+    "deals": 424,
+    "netPnlUsd": -7045.21,
+    "profitFactorNet": 0.6348,
+    "profitFactorGross": 0.9577,
+    "comparability": "NOT_MATCHED"
   },
   "skipCounts": {
     "OUTSIDE_STUDY_WINDOW": 1877,
@@ -802,24 +866,28 @@
     {
       "instrument": "GBPUSD",
       "month": "202312",
+      "role": "WARMUP_CONTEXT_ONLY",
       "bars": 0,
       "status": "MISSING"
     },
     {
       "instrument": "GBPUSD",
       "month": "202401",
+      "role": "STUDY_WINDOW",
       "bars": 0,
       "status": "MISSING"
     },
     {
       "instrument": "GBPUSD",
       "month": "202402",
+      "role": "STUDY_WINDOW",
       "bars": 0,
       "status": "MISSING"
     },
     {
       "instrument": "GBPUSD",
       "month": "202403",
+      "role": "STUDY_WINDOW",
       "bars": 0,
       "status": "MISSING"
     },
@@ -874,42 +942,49 @@
     {
       "instrument": "GBPUSD",
       "month": "202410",
+      "role": "STUDY_WINDOW",
       "bars": 0,
       "status": "MISSING"
     },
     {
       "instrument": "GBPUSD",
       "month": "202411",
+      "role": "STUDY_WINDOW",
       "bars": 0,
       "status": "MISSING"
     },
     {
       "instrument": "GBPUSD",
       "month": "202412",
+      "role": "STUDY_WINDOW",
       "bars": 0,
       "status": "MISSING"
     },
     {
       "instrument": "USDJPY",
       "month": "202312",
+      "role": "WARMUP_CONTEXT_ONLY",
       "bars": 0,
       "status": "MISSING"
     },
     {
       "instrument": "USDJPY",
       "month": "202401",
+      "role": "STUDY_WINDOW",
       "bars": 0,
       "status": "MISSING"
     },
     {
       "instrument": "USDJPY",
       "month": "202402",
+      "role": "STUDY_WINDOW",
       "bars": 0,
       "status": "MISSING"
     },
     {
       "instrument": "USDJPY",
       "month": "202403",
+      "role": "STUDY_WINDOW",
       "bars": 0,
       "status": "MISSING"
     },
@@ -964,18 +1039,21 @@
     {
       "instrument": "USDJPY",
       "month": "202410",
+      "role": "STUDY_WINDOW",
       "bars": 0,
       "status": "MISSING"
     },
     {
       "instrument": "USDJPY",
       "month": "202411",
+      "role": "STUDY_WINDOW",
       "bars": 0,
       "status": "MISSING"
     },
     {
       "instrument": "USDJPY",
       "month": "202412",
+      "role": "STUDY_WINDOW",
       "bars": 0,
       "status": "MISSING"
     },
@@ -1062,6 +1140,7 @@
     {
       "instrument": "AUDUSD",
       "month": "202410",
+      "role": "STUDY_WINDOW",
       "bars": 0,
       "status": "MISSING"
     },
@@ -1094,21 +1173,21 @@
       {
         "gate": "SHARPE_RATIO",
         "threshold": ">= 1.0",
-        "value": -38.7629,
+        "value": -38.7506,
         "pass": false,
         "detail": "Annualised from the per-trade Sharpe and the observed trade rate."
       },
       {
         "gate": "PROFIT_FACTOR",
         "threshold": ">= 1.15",
-        "value": 0.4984,
+        "value": 0.4985,
         "pass": false,
         "detail": "Net-basis profit factor after spread, commission and slippage."
       },
       {
         "gate": "MAX_DRAWDOWN",
         "threshold": "<= 12%",
-        "value": 189444.38,
+        "value": 189393.66,
         "pass": false,
         "detail": "Drawdown in USD against a 10,000 USD reference equity (12% = 1,200 USD)."
       },
@@ -1138,28 +1217,28 @@
       {
         "gate": "BALANCED_ACCURACY",
         "threshold": ">= 0.52",
-        "value": 0.4961,
+        "value": 0.4945,
         "pass": false,
         "detail": "Recall of up-moves labelled BUY and down-moves labelled SELL, averaged."
       },
       {
         "gate": "SHARPE_RATIO",
         "threshold": ">= 1.0",
-        "value": -4.9438,
+        "value": -4.9804,
         "pass": false,
         "detail": "Annualised from the per-trade Sharpe and the observed trade rate."
       },
       {
         "gate": "PROFIT_FACTOR",
         "threshold": ">= 1.15",
-        "value": 0.5495,
+        "value": 0.5496,
         "pass": false,
         "detail": "Net-basis profit factor after spread, commission and slippage."
       },
       {
         "gate": "MAX_DRAWDOWN",
         "threshold": "<= 12%",
-        "value": 3680.72,
+        "value": 3736.22,
         "pass": false,
         "detail": "Drawdown in USD against a 10,000 USD reference equity (12% = 1,200 USD)."
       },
@@ -1186,5 +1265,5 @@
       }
     ]
   },
-  "elapsedMs": 246611
+  "elapsedMs": 248175
 }

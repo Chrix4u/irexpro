@@ -10,7 +10,7 @@ challenger is NOT qualified for LIVE or DEMO trading authority. On a matched
 of the seven qualification gates, and its heuristic continuation probability
 has no measurable predictive power (AUC 0.4817, below chance). What the
 challenger does demonstrate is a large reduction in capital at risk per
-decision (302 simulated trades versus 11,224 for V1 on the same grid, a 97%
+decision (305 simulated trades versus 11,224 for V1 on the same grid, a 97%
 reduction) and a hard regime/liquidity gate that removes the illiquid-trade
 cohort responsible for 66% of the historical reversal-family losses. Those are
 risk controls, not an edge. No threshold was tuned to manufacture a pass.
@@ -179,18 +179,18 @@ untouched holdout 2024-10..2024-12. Four instruments, 30-minute decision grid.
 
 | Metric | V1 production route | V2 challenger |
 | --- | --- | --- |
-| Simulated trades | 11,224 | 302 |
-| Abstentions | 19,351 | 29,680 |
-| Wait-for-confirmation | 0 | 593 |
-| Win rate | 26.69% | 21.85% |
-| Profit factor (net) | 0.4984 | 0.5495 |
-| Expectancy per trade (R) | −0.1323 | −0.0767 |
-| Annualised Sharpe | −38.76 | −4.94 |
-| Maximum drawdown (USD, 1 lot) | 189,444 | 3,681 |
-| Balanced accuracy | 0.4799 | 0.4961 |
-| Average MFE (R) | 0.886 | 0.965 |
-| Average MAE (R) | 0.945 | 0.940 |
-| Average giveback (R) | 1.018 | 1.042 |
+| Simulated trades | 11,224 | 305 |
+| Abstentions | 19,351 | 29,674 |
+| Wait-for-confirmation | 0 | 596 |
+| Win rate | 26.70% | 21.97% |
+| Profit factor (net) | 0.4985 | 0.5496 |
+| Expectancy per trade (R) | −0.1322 | −0.0772 |
+| Annualised Sharpe | −38.75 | −4.98 |
+| Maximum drawdown (USD, 1 lot) | 189,394 | 3,736 |
+| Balanced accuracy | 0.4799 | 0.4945 |
+| Average MFE (R) | 0.886 | 0.964 |
+| Average MAE (R) | 0.945 | 0.939 |
+| Average giveback (R) | 1.019 | 1.041 |
 | Positive folds | 0 of 9 | 2 of 9 (202404, 202405) |
 | Positive instruments | 0 of 4 | 0 of 4 |
 
@@ -198,27 +198,41 @@ untouched holdout 2024-10..2024-12. Four instruments, 30-minute decision grid.
 
 | Metric | V1 | V2 |
 | --- | --- | --- |
-| Simulated trades | 1,887 | 56 |
-| Profit factor | 0.5195 | 0.4438 |
-| Expectancy (R) | −0.1525 | −0.2423 |
-| Balanced accuracy | 0.4724 | 0.3750 |
+| Simulated trades | 1,887 | 57 |
+| Profit factor | 0.5195 | 0.4419 |
+| Expectancy (R) | −0.1524 | −0.2376 |
+| Balanced accuracy | 0.4724 | 0.3682 |
 
-The holdout is worse for both engines, and V2's small holdout sample (56
+The holdout is worse for both engines, and V2's small holdout sample (57
 trades) is not statistically meaningful. No claim of robustness is made.
 
 ### 5.3 Regime attribution
 
 | Regime | V1 trades | V1 net (USD) | V2 trades | V2 net (USD) |
 | --- | --- | --- | --- | --- |
-| ILLIQUID | 7,214 | −131,500 | 0 | 0 |
-| RANGING | 1,821 | −26,515 | 100 | −1,081 |
-| TRENDING | 948 | −11,648 | 201 | −2,470 |
-| VOLATILE_EXPANSION | 1,220 | −19,156 | 1 | −62 |
-| COMPRESSION | 21 | −551 | 0 | 0 |
+| ILLIQUID | 7,160 | −130,548 | 0 | 0 |
+| RANGING | 1,860 | −27,213 | 102 | −1,074 |
+| TRENDING | 958 | −11,802 | 202 | −2,532 |
+| VOLATILE_EXPANSION | 1,224 | −19,274 | 1 | −62 |
+| COMPRESSION | 22 | −483 | 0 | 0 |
 
-The regime gate is the single largest behavioural difference: V1 placed 7,214
-trades in illiquid conditions and lost $131,500 on them; V2 placed none. This
+The regime gate is the single largest behavioural difference: V1 placed 7,160
+trades in illiquid conditions and lost $130,548 on them; V2 placed none. This
 is a risk control with a measurable effect, not a profitability claim.
+
+### 5.4 Per-strategy breakdown
+
+| Engine | Strategy / route | Trades | Net (USD) | Profit factor |
+| --- | --- | --- | --- | --- |
+| V1 | `M1_TREND_CONTINUATION` | 6,079 | −95,203 | 0.5224 |
+| V1 | `M1_EARLY_TRANSITION` | 5,142 | −93,846 | 0.4727 |
+| V1 | `M1_CONFIRMED_REVERSAL` | 3 | −186 | 0.0000 |
+| V2 | `TREND_CONTINUATION` | 310 | −3,767 | 0.5477 |
+| V2 | `CONFIRMED_REVERSAL` | 1 | −62 | 0.0000 |
+
+V1's continuation route loses almost as much as its early-transition route; the
+loss is not confined to the reversal family. V2's continuation family carries
+almost all of its (much smaller) loss.
 
 ### 5.4 Calibration
 
@@ -227,6 +241,15 @@ V1's confidence is severely miscalibrated: the 0.9–1.0 bucket (mean confidence
 mean confidence, 25.5% win rate) but on 102 trades. Neither engine's confidence
 may be used as a probability of profit.
 
+### 5.6 Actual DEMO cohort reference (not matched)
+
+The verified Pepperstone DEMO statement cohort (424 deals, 2026-11-10..23)
+realised net −$7,045.21, with profit factor 0.6348 net and 0.9577 gross. It is
+included in the report as `observedDemoCohortReference` with
+`comparability: 'NOT_MATCHED'`: it covers a different period, a different
+decision process and includes swap. It is context for the cost findings in
+section 3, never a baseline that a simulated figure may be subtracted from.
+
 ## 6. Qualification gates (directive section 9)
 
 Evaluated on the walk-forward folds. Thresholds are minimum research
@@ -234,10 +257,10 @@ qualifications, not proof of future profitability.
 
 | Gate | Threshold | V2 value | Result |
 | --- | --- | --- | --- |
-| Balanced accuracy | ≥ 0.52 | 0.4961 | FAIL |
-| Sharpe ratio (annualised) | ≥ 1.0 | −4.9438 | FAIL |
-| Profit factor | ≥ 1.15 | 0.5495 | FAIL |
-| Maximum drawdown | ≤ 12% of 10,000 USD | 3,680.72 USD | FAIL |
+| Balanced accuracy | ≥ 0.52 | 0.4945 | FAIL |
+| Sharpe ratio (annualised) | ≥ 1.0 | −4.9804 | FAIL |
+| Profit factor | ≥ 1.15 | 0.5496 | FAIL |
+| Maximum drawdown | ≤ 12% of 10,000 USD | 3,736.22 USD | FAIL |
 | Positive walk-forward folds | ≥ 60% | 22.2% (2/9) | FAIL |
 | Positive instruments | ≥ 67% | 0% (0/4) | FAIL |
 | Calibrated decision confidence | ≥ 60% coverage | 100% coverage | PASS (coverage only) |
@@ -321,8 +344,9 @@ Reported honestly, not imputed:
 - **The continuation heuristic is not predictive** (AUC 0.4817) and
   multi-timeframe alignment has negative incremental value on this window.
 - **Both engines fail the qualification gates.** V2 reduces capital at risk per
-  decision by roughly 97% and cuts the simulated loss by roughly 98% versus V1
-  on the same grid, but it does not produce positive expectancy after costs.
+  decision by roughly 97% (305 versus 11,224 trades) and cuts the simulated
+  loss by roughly 98% versus V1 on the same grid, but it does not produce
+  positive expectancy after costs.
 
 ## 10. Next work (not done here)
 
