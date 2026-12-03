@@ -20,6 +20,8 @@ function fixture() {
     dealStatus: 2,
     executionPrice: 1.1,
     executionTimestamp: now - 900000,
+    commission: -7,
+    moneyDigits: 2,
   };
   const close = {
     ...entry,
@@ -28,6 +30,7 @@ function fixture() {
     tradeSide: 2,
     executionPrice: 1.2,
     executionTimestamp: now - 1000,
+    commission: -13,
     closePositionDetail: {
       closedVolume: 1000000,
       entryPrice: 1.1,
@@ -157,6 +160,32 @@ describe('historical DEMO settlement repair plan', () => {
         ),
       ).toThrow('SETTLEMENT_');
     }
+  });
+
+  it('rejects incomplete commission evidence even when the receipt digest is recomputed', () => {
+    const { plan, approval, now } = fixture();
+    const row = plan.rows[0];
+    const page = row.dealPage.payload;
+    const deals = page.deal as Array<Record<string, unknown>>;
+    const modified: HistoricalSettlementPlan = {
+      ...plan,
+      rows: [
+        {
+          ...row,
+          dealPage: {
+            ...row.dealPage,
+            payload: { ...page, deal: [{ ...deals[0], commission: undefined }, deals[1]] },
+          },
+        },
+      ],
+    };
+    expect(() =>
+      validateHistoricalSettlementPlan(
+        modified,
+        { ...approval, receiptHash: historicalSettlementHash(modified) },
+        now,
+      ),
+    ).toThrow('SETTLEMENT_NOT_UNIQUE_NULL_ONLY');
   });
 
   it('rejects repeated trade/native evidence', () => {

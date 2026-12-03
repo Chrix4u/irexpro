@@ -145,10 +145,35 @@ export function inspectHistoricalPositionSettlement(
   ) {
     return refuse('NATIVE_ECONOMICS_INCOMPLETE');
   }
+  // The position-level commission includes both opening and closing deals.
+  // Do not assume a missing deal fee is zero or double-charge the total.
+  if (
+    !integer(entry.commission) ||
+    entry.commission > 0 ||
+    !integer(entry.moneyDigits) ||
+    entry.moneyDigits < 0 ||
+    entry.moneyDigits > 8 ||
+    !integer(close.commission) ||
+    close.commission > 0 ||
+    !integer(close.moneyDigits) ||
+    close.moneyDigits < 0 ||
+    close.moneyDigits > 8
+  ) {
+    return refuse('NATIVE_DEAL_COMMISSION_INCOMPLETE');
+  }
+  const openingCommission = moneyToDecimalString(entry.commission, entry.moneyDigits);
+  const closingCommission = moneyToDecimalString(close.commission, close.moneyDigits);
+  const totalCommission = moneyToDecimalString(detail.commission, digits);
+  const openingFee = ExactDecimal.tryParse(openingCommission);
+  const closingFee = ExactDecimal.tryParse(closingCommission);
+  const totalFee = ExactDecimal.tryParse(totalCommission);
+  if (!openingFee || !closingFee || !totalFee || !openingFee.add(closingFee).eq(totalFee)) {
+    return refuse('NATIVE_COMMISSION_TOTAL_MISMATCH');
+  }
   const providerEconomics: Record<Field, string> = {
     exitPrice: wirePriceToDecimalString(close.executionPrice),
     realisedPnl: moneyToDecimalString(detail.grossProfit, digits),
-    commission: moneyToDecimalString(detail.commission, digits),
+    commission: totalCommission,
     swap: moneyToDecimalString(detail.swap, digits),
   };
   const missing: Field[] = [];
@@ -173,6 +198,7 @@ export function inspectHistoricalPositionSettlement(
     localObservedClosedAt: anchor.localClosedAt,
     closeTimeDeltaMs: close.executionTimestamp - anchor.localClosedAt,
     providerEconomics,
+    commissionEvidence: { openingCommission, closingCommission, totalCommission },
     conversionFee: moneyToDecimalString(detail.pnlConversionFee, digits),
     missing,
     conflicting,

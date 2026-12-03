@@ -214,7 +214,7 @@ export async function applyHistoricalDemoSettlement(
         proof.closeKind,
         approval.receiptHash,
         approval.revision,
-        JSON.stringify(proof.providerEconomics),
+        JSON.stringify({ ...proof.providerEconomics, commissionEvidence: proof.commissionEvidence }),
         row.localOpenedAt,
       ];
       const result = await m.query(
