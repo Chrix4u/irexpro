@@ -35,3 +35,9 @@ No production release while the maintenance cutover is being reviewed.
   It is not an equity curve or a profitability forecast.
 - Still pending: server-authoritative session P&L/time-series, visual UAT and
   coordinated release. The current session animation is decorative only.
+
+## Third slice
+- Retained 24h reports after failed refresh carry an explicit last-known label, original cutoff and neutral color.
+- Display the shared engine's last recorded evaluation timestamp, not a per-account scan indicator, progress percentage or broker authorization.
+- Keep secondary mobile navigation above the shell navigation.
+- Added browser regressions for view preference across reload, no start/stop requests when switching, and cancellation of the existing stop confirmation. CI and visual review remain required.
