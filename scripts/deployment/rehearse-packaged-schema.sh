@@ -75,6 +75,10 @@ python3 scripts/deployment/stage-runtime-candidate.py \
 # Verify observation-only code in the actual extracted runtime, without
 # invoking any worker main function or reading private files.
 node scripts/deployment/bundle-observation-runtime.cjs verify "$release/api" "$sha"
+# Verify the authenticated maintenance bundle in the same packaged layout:
+# every maintenance script must resolve its dependencies from the packaged
+# api's own node_modules (missing dependency fails closed here).
+node scripts/deployment/bundle-maintenance-runtime.cjs verify "$release/api" "$sha"
 # Validate the generated plan and consume its exact allowlisted argv tokens.
 for service in api web admin ai; do
   python3 scripts/deployment/candidate-service-contract.py \

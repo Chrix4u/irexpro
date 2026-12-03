@@ -74,7 +74,10 @@ jobs:
           bash scripts/deployment/test-lightworld-runner-phase1.sh
           python3 scripts/deployment/test-trading-diagnostics.py
           python3 scripts/deployment/test-verify-legacy-source-contract.py
+          python3 scripts/deployment/test-verify-hosted-maintenance-layout.py
           node --test scripts/deployment/test-migration-ledger-contract.cjs
+          node --test scripts/deployment/test-bundle-maintenance-runtime.cjs
+          node scripts/deployment/maintenance-runtime-paths.cjs
 
       - name: Rehearse isolated port-scoped maintenance boundary
         run: sudo bash scripts/deployment/rehearse-maintenance-ingress.sh
