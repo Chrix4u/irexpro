@@ -108,9 +108,10 @@ suite('Historical DEMO settlement transaction — disposable PostgreSQL', () => 
   async function evidence() {
     const { plan: template } = historicalSettlementFixture();
     const now = Date.now();
-    const [b] = await ds.query('SELECT xmin::text version FROM broker.broker_connections WHERE id=$1', [
-      connection,
-    ]);
+    const [b] = await ds.query(
+      'SELECT xmin::text version FROM broker.broker_connections WHERE id=$1',
+      [connection],
+    );
     const rows = [];
     for (let i = 0; i < tradeIds.length; i++) {
       const shift = i * 100;
@@ -118,15 +119,13 @@ suite('Historical DEMO settlement transaction — disposable PostgreSQL', () => 
         tradeIds[i],
       ]);
       const row = template.rows[0];
-      const deals = (row.dealPage.payload?.deal as Array<Record<string, unknown>>).map(
-        (d, n) => ({
-          ...d,
-          positionId: 10 + shift,
-          orderId: Number(d.orderId) + shift,
-          dealId: Number(d.dealId) + shift,
-          executionTimestamp: n === 0 ? openedAt : brokerExecutedAt,
-        }),
-      );
+      const deals = (row.dealPage.payload?.deal as Array<Record<string, unknown>>).map((d, n) => ({
+        ...d,
+        positionId: 10 + shift,
+        orderId: Number(d.orderId) + shift,
+        dealId: Number(d.dealId) + shift,
+        executionTimestamp: n === 0 ? openedAt : brokerExecutedAt,
+      }));
       const orders = (row.orderPage.payload?.order as Array<Record<string, unknown>>).map(
         (o, n) => ({
           ...o,
@@ -159,7 +158,13 @@ suite('Historical DEMO settlement transaction — disposable PostgreSQL', () => 
     const plan: HistoricalSettlementPlan = { schema: 1, ownerId: owner, completedAt: now, rows };
     return {
       plan,
-      approval: { ownerId: owner, receiptHash: historicalSettlementHash(plan), count: rows.length, revision: '2', token },
+      approval: {
+        ownerId: owner,
+        receiptHash: historicalSettlementHash(plan),
+        count: rows.length,
+        revision: '2',
+        token,
+      },
     };
   }
   async function counts() {
@@ -190,17 +195,23 @@ suite('Historical DEMO settlement transaction — disposable PostgreSQL', () => 
     const { plan, approval } = await evidence();
     const stale = { ...plan, rows: [plan.rows[0], { ...plan.rows[1], tradeVersion: '1' }] };
     await expect(
-      applyHistoricalDemoSettlement(ds, stale, { ...approval, receiptHash: historicalSettlementHash(stale) }),
+      applyHistoricalDemoSettlement(ds, stale, {
+        ...approval,
+        receiptHash: historicalSettlementHash(stale),
+      }),
     ).rejects.toThrow('SETTLEMENT_PREMISE_CHANGED');
     expect(await counts()).toEqual({ corrected: 0, receipts: 0, pending: 2, fills: 0 });
   });
   it('records exact native costs and times, refuses replay and keeps evidence append-only', async () => {
     const { plan, approval } = await evidence();
     const orders = await ds.query('SELECT * FROM trading.orders ORDER BY id');
-    await expect(applyHistoricalDemoSettlement(ds, plan, approval)).resolves.toEqual({ corrected: 2 });
+    await expect(applyHistoricalDemoSettlement(ds, plan, approval)).resolves.toEqual({
+      corrected: 2,
+    });
     expect(await counts()).toEqual({ corrected: 2, receipts: 2, pending: 2, fills: 0 });
     expect(await ds.query('SELECT * FROM trading.orders ORDER BY id')).toEqual(orders);
-    const records = await ds.query(`SELECT t.closed_at,r.local_closed_at,r.broker_executed_at,r.economics,
+    const records =
+      await ds.query(`SELECT t.closed_at,r.local_closed_at,r.broker_executed_at,r.economics,
       t.exit_price::numeric=1.2 AND t.realised_pnl::numeric=2 AND t.commission::numeric=-0.2
       AND t.swap::numeric=-0.1 AS exact
       FROM trading.trades t JOIN trading.historical_demo_settlement_receipts r ON r.trade_id=t.id`);
@@ -229,7 +240,9 @@ suite('Historical DEMO settlement transaction — disposable PostgreSQL', () => 
     const qr = ds.createQueryRunner();
     try {
       await qr.connect();
-      await expect(migration.down(qr)).rejects.toThrow('Historical settlement evidence must be retained');
+      await expect(migration.down(qr)).rejects.toThrow(
+        'Historical settlement evidence must be retained',
+      );
     } finally {
       await qr.release();
     }
