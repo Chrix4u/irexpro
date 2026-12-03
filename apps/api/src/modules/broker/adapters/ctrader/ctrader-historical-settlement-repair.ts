@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { DataSource } from 'typeorm';
+import type { DataSource, QueryRunner } from 'typeorm';
 import { ExactDecimal } from '../../../../common/utils/exact-decimal';
 import {
   HistoricalPositionAnchor,
@@ -161,12 +161,18 @@ export async function applyHistoricalDemoSettlement(
   ds: DataSource,
   plan: HistoricalSettlementPlan,
   approval: HistoricalSettlementApproval,
+  outerRunner?: QueryRunner,
 ): Promise<{ corrected: number }> {
   const candidates = validateHistoricalSettlementPlan(plan, approval);
-  const runner = ds.createQueryRunner();
+  const ownsTransaction = !outerRunner;
+  const runner = outerRunner ?? ds.createQueryRunner();
   try {
-    await runner.connect();
-    await runner.startTransaction('READ COMMITTED');
+    if (ownsTransaction) {
+      await runner.connect();
+      await runner.startTransaction('READ COMMITTED');
+    } else {
+      requireProof(runner.isTransactionActive, 'SETTLEMENT_OUTER_TRANSACTION_REQUIRED');
+    }
     const m = runner.manager;
     await m.query("SET LOCAL lock_timeout='2s'");
     await m.query("SET LOCAL statement_timeout='15s'");
@@ -265,12 +271,12 @@ export async function applyHistoricalDemoSettlement(
       );
     }
     validateHistoricalSettlementPlan(plan, approval);
-    await runner.commitTransaction();
+    if (ownsTransaction) await runner.commitTransaction();
     return { corrected: candidates.length };
   } catch (error) {
-    if (runner.isTransactionActive) await runner.rollbackTransaction();
+    if (ownsTransaction && runner.isTransactionActive) await runner.rollbackTransaction();
     throw error;
   } finally {
-    await runner.release();
+    if (ownsTransaction) await runner.release();
   }
 }

@@ -202,12 +202,17 @@ function validatePlan(plan, approved, now = Date.now()) {
   return candidates;
 }
 
-async function executeRepair(dataSource, Order, OrderService, plan, approved) {
+async function executeRepair(dataSource, Order, OrderService, plan, approved, outerRunner) {
   const candidates = validatePlan(plan, approved);
-  const managerRunner = dataSource.createQueryRunner();
+  const ownsTransaction = !outerRunner;
+  const managerRunner = outerRunner ?? dataSource.createQueryRunner();
   try {
-    await managerRunner.connect();
-    await managerRunner.startTransaction("READ COMMITTED");
+    if (ownsTransaction) {
+      await managerRunner.connect();
+      await managerRunner.startTransaction("READ COMMITTED");
+    } else {
+      assert.ok(managerRunner.isTransactionActive, "OUTER_TRANSACTION_REQUIRED");
+    }
     const m = managerRunner.manager;
     await m.query("SET LOCAL lock_timeout='2s'");
     await m.query("SET LOCAL statement_timeout='15s'");
@@ -355,14 +360,14 @@ async function executeRepair(dataSource, Order, OrderService, plan, approved) {
       "EXCEPTION_COHORT_CHANGED",
     );
     validatePlan(plan, approved);
-    await managerRunner.commitTransaction();
+    if (ownsTransaction) await managerRunner.commitTransaction();
     return { booked: candidates.length, exceptions: remaining.length };
   } catch (err) {
-    if (managerRunner.isTransactionActive)
+    if (ownsTransaction && managerRunner.isTransactionActive)
       await managerRunner.rollbackTransaction();
     throw err;
   } finally {
-    await managerRunner.release();
+    if (ownsTransaction) await managerRunner.release();
   }
 }
 module.exports = { validatePlan, executeRepair };

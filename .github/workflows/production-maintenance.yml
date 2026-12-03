@@ -112,6 +112,28 @@ jobs:
             [.artifacts[] | select(.expired == false and .name == ("irexpro-node-runtime-candidate-" + $sha))] | length == 1
           ' artifacts.json >/dev/null || { echo 'HOLD: exact-revision node artifact missing or expired'; exit 12; }
 
+      - name: Verify retained AI runtime candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          gh api "repos/$REPO/actions/runs/$HOSTED_RUN_ID/artifacts?per_page=100" --jq '.artifacts' > ai-artifacts.json
+          jq -e --arg sha "$APPROVED_SHA" '
+            [.[] | select(.expired == false and .name == ("irexpro-ai-runtime-candidate-" + $sha))] | length == 1
+          ' ai-artifacts.json >/dev/null
+
+      - name: Verify completed exact-main release gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          gh api "repos/$REPO/actions/workflows/main-staging-release-gate.yml/runs?head_sha=$APPROVED_SHA&event=push&per_page=1" > main-gate.json
+          jq -e --arg sha "$APPROVED_SHA" '
+            .workflow_runs[0] | .head_sha == $sha and .event == "push" and
+            .head_branch == "main" and .status == "completed" and .conclusion == "success" and
+            .head_repository.full_name == "Chrix4u/irexpro"
+          ' main-gate.json >/dev/null
+
       - name: Verify green required CI on the exact revision
         env:
           GH_TOKEN: ${{ github.token }}

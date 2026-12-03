@@ -180,6 +180,44 @@ jobs:
       - name: Phase fence-acquire (maintenance admission ownership)
         run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase fence-acquire | tee "$WORK/phase-fence-acquire.json"
 
+      - name: Existing owned fence resumes without release or revision change
+        run: |
+          set -Eeuo pipefail
+          python3 - "$WORK" <<'PY'
+          import json, pathlib, sys, uuid
+          work = pathlib.Path(sys.argv[1])
+          ctx = json.loads((work / "context.json").read_text())
+          ctx["auditDir"] = str(work / "audit-adopted")
+          ctx["existingFenceTokenFile"] = str(work / "audit" / "fence-token.json")
+          (work / "context-adopt.json").write_text(json.dumps(ctx))
+          wrong = json.loads((work / "audit" / "fence-token.json").read_text())
+          wrong["token"] = str(uuid.uuid4())
+          (work / "wrong-adoption-token.json").write_text(json.dumps(wrong))
+          ctx["auditDir"] = str(work / "audit-adoption-refused")
+          ctx["existingFenceTokenFile"] = str(work / "wrong-adoption-token.json")
+          (work / "context-adoption-refused.json").write_text(json.dumps(ctx))
+          PY
+          chmod 600 "$WORK/context-adopt.json" "$WORK/context-adoption-refused.json" "$WORK/wrong-adoption-token.json"
+          psql() { PGPASSWORD="$DB_PASSWORD" command psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1"; }
+          before="$(psql "SELECT revision FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NOT NULL")"
+          for phase in preverify backup drain fence-acquire; do
+            node scripts/deployment/production-maintenance-orchestrator.cjs \
+              --context "$WORK/context-adopt.json" --phase "$phase" > "$WORK/phase-adopt-$phase.json"
+          done
+          grep -q '"adopted": true' "$WORK/phase-adopt-fence-acquire.json"
+          test "$(psql "SELECT revision FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NOT NULL")" = "$before"
+          for phase in preverify backup; do
+            node scripts/deployment/production-maintenance-orchestrator.cjs \
+              --context "$WORK/context-adoption-refused.json" --phase "$phase" > /dev/null
+          done
+          status=0
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context-adoption-refused.json" --phase drain \
+            > "$WORK/negative-adoption-token.json" || status=$?
+          test "$status" -eq 12
+          grep -q 'EXISTING_FENCE_OWNERSHIP_UNPROVEN' "$WORK/negative-adoption-token.json"
+          test "$(psql "SELECT revision FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NOT NULL")" = "$before"
+
       - name: Phase rollback-verify (backup restorable, predecessor retained)
         run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase rollback-verify | tee "$WORK/phase-rollback.json"
 
@@ -218,6 +256,35 @@ jobs:
           set -Eeuo pipefail
           node scripts/deployment/production-maintenance-rehearsal-fixture.cjs --workdir "$WORK" --refresh-plans
           node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase adjudicate-preview | tee "$WORK/phase-preview-2.json"
+
+      - name: Negative - second repair failure rolls back first repair
+        run: |
+          set -Eeuo pipefail
+          plan_file=$(ls "$WORK/plans"/historical-settlement-plan-*.json | tail -1)
+          python3 - "$plan_file" <<'PY'
+          import json, sys
+          path = sys.argv[1]
+          with open(path) as handle:
+              plan = json.load(handle)
+          plan["rows"][0]["tradeVersion"] = "999999999"
+          with open(path, "w") as handle:
+              json.dump(plan, handle, indent=2)
+          PY
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context.json" --phase adjudicate-preview > "$WORK/phase-preview-stale-settlement.json"
+          status=0
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context.json" --phase adjudicate-apply \
+            > "$WORK/negative-joint-rollback.json" || status=$?
+          test "$status" -eq 12
+          grep -q 'SETTLEMENT_PREMISE_CHANGED' "$WORK/negative-joint-rollback.json"
+          psql() { PGPASSWORD="$DB_PASSWORD" command psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1"; }
+          test "$(psql "SELECT count(*) FROM trading.orders WHERE status='FILLED'")" = 0
+          test "$(psql "SELECT count(*) FROM trading.order_fill_evidence")" = 0
+          test "$(psql "SELECT count(*) FROM trading.historical_demo_settlement_receipts")" = 0
+          test "$(psql "SELECT count(*) FROM trading.orders WHERE status='RECONCILIATION_PENDING'")" = 258
+          node scripts/deployment/production-maintenance-rehearsal-fixture.cjs --workdir "$WORK" --refresh-plans
+          node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase adjudicate-preview > "$WORK/phase-preview-after-rollback.json"
 
       - name: "Phase adjudicate-apply (atomic repairs, 248 booked, 3 settled, 10 preserved)"
         run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase adjudicate-apply | tee "$WORK/phase-apply.json"
@@ -271,6 +338,30 @@ jobs:
           cp "$WORK/fence-token.backup.json" "$token_file"
           test "$status" -eq 12
           grep -q 'PHASE_EXECUTION_FAILED' "$WORK/negative-wrong-token.json"
+
+      - name: Negative - failed health precondition leaves admission held
+        run: |
+          set -Eeuo pipefail
+          probe="$WORK/health-probes.json"
+          cp "$probe" "$WORK/healthy-probes.backup.json"
+          python3 - "$probe" <<'PY'
+          import json, sys
+          path = sys.argv[1]
+          with open(path) as handle:
+              probes = json.load(handle)
+          probes["apiReady"]["httpStatus"] = 503
+          with open(path, "w") as handle:
+              json.dump(probes, handle)
+          PY
+          status=0
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context.json" --phase fence-release \
+            > "$WORK/negative-release-health.json" || status=$?
+          cp "$WORK/healthy-probes.backup.json" "$probe"
+          test "$status" -eq 12
+          grep -q 'HEALTH_PROBE_NOT_OK:apiReady' "$WORK/negative-release-health.json"
+          PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -At \
+            -c "SELECT count(*) FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NOT NULL" | grep -qx 1
 
       - name: Phase fence-release (only after every prior phase passed)
         run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase fence-release | tee "$WORK/phase-release.json"
@@ -338,7 +429,7 @@ jobs:
         if: always()
         run: |
           set +e
-          rm -rf "$WORK/plans" "$WORK/audit/fence-token.json" "$WORK/backup.dump" 2>/dev/null || true
+          rm -rf "$WORK/plans" "$WORK/audit/fence-token.json" "$WORK/audit-adopted/fence-token.json" "$WORK/wrong-adoption-token.json" "$WORK/backup.dump" 2>/dev/null || true
 
       - name: Retain sanitized rehearsal evidence
         if: always()
