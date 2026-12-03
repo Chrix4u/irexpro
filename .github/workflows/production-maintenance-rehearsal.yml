@@ -209,7 +209,7 @@ jobs:
           node scripts/deployment/production-maintenance-orchestrator.cjs \
             --context "$WORK/context.json" --phase adjudicate-apply \
             > "$WORK/negative-tampered-apply.json" && exit 1 || test $? -eq 12
-          grep -q 'PLAN_CHANGED_SINCE_PREVIEW\|PLAN_DIGEST_CHANGED' "$WORK/negative-tampered-apply.json"
+          grep -q 'PLAN_CHANGED_SINCE_PREVIEW\|APPROVED_DIGEST_CHANGED' "$WORK/negative-tampered-apply.json"
           PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -At \
             -c "SELECT count(*) FROM trading.orders WHERE status='FILLED'" | grep -qx 0
 
