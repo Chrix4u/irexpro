@@ -79,12 +79,18 @@ const ALLOWED_TRANSITIONS: Readonly<Record<OrderStatus, readonly OrderStatus[]>>
     OrderStatus.REJECTED,
     OrderStatus.CANCELLED,
     OrderStatus.EXPIRED,
+    // Maintenance adjudication (offline transaction core only, under the
+    // maintenance admission fence): authenticated broker evidence proved the
+    // provider closed the position while the local request could not be
+    // attributed. The order is dispositioned WITHOUT recording a local fill.
+    OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED,
   ],
   // Terminal states — no outgoing transitions.
   [OrderStatus.FILLED]: [],
   [OrderStatus.REJECTED]: [],
   [OrderStatus.CANCELLED]: [],
   [OrderStatus.EXPIRED]: [],
+  [OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED]: [],
 };
 
 /** Terminal order states: the lifecycle is over, no further mutation. */
@@ -93,6 +99,7 @@ const TERMINAL_STATUSES: readonly OrderStatus[] = [
   OrderStatus.REJECTED,
   OrderStatus.CANCELLED,
   OrderStatus.EXPIRED,
+  OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED,
 ];
 
 /** Working states: still eligible for fills / cancels / provider actions. */

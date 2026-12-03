@@ -1,4 +1,4 @@
-import { api } from '@/lib/api';
+import { api } from "@/lib/api";
 
 /**
  * Sprint 50 PR-5 — Live Account data loaders (Directive PHASE J contracts +
@@ -33,7 +33,7 @@ export type {
   LiveOrderStatusFilter,
   LivePositionRowView,
   LiveReconciliationSummary,
-} from '@irexpro/types/live-account';
+} from "@irexpro/types/live-account";
 
 import type {
   LiveAccountActivityPage,
@@ -51,30 +51,30 @@ import type {
   LiveOrderStatusFilter,
   LivePositionRowView,
   LiveReconciliationSummary,
-} from '@irexpro/types/live-account';
+} from "@irexpro/types/live-account";
 
 import type {
   BrokerAuthorizationStatus,
   BrokerConnectionStatus,
   BrokerCredentialStatus,
-} from '@irexpro/types';
+} from "@irexpro/types";
 
 // ── Runtime guard helpers ───────────────────────────────────────────────────
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isString(value: unknown): value is string {
-  return typeof value === 'string';
+  return typeof value === "string";
 }
 
 function isNullableString(value: unknown): value is string | null {
-  return value === null || typeof value === 'string';
+  return value === null || typeof value === "string";
 }
 
 function isNonNegativeInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 
 function isNullableNonNegativeInteger(value: unknown): value is number | null {
@@ -82,7 +82,7 @@ function isNullableNonNegativeInteger(value: unknown): value is number | null {
 }
 
 function isIsoDateString(value: unknown): value is string {
-  return typeof value === 'string' && !Number.isNaN(new Date(value).getTime());
+  return typeof value === "string" && !Number.isNaN(new Date(value).getTime());
 }
 
 function isNullableIsoDateString(value: unknown): value is string | null {
@@ -91,144 +91,177 @@ function isNullableIsoDateString(value: unknown): value is string | null {
 
 // ── Enum union guards (explicit, per the shared contract) ───────────────────
 
-function isLiveAccountEnvironment(value: unknown): value is LiveAccountEnvironment {
-  return value === 'DEMO' || value === 'LIVE' || value === 'PAPER' || value === 'UNKNOWN';
+function isLiveAccountEnvironment(
+  value: unknown,
+): value is LiveAccountEnvironment {
+  return (
+    value === "DEMO" ||
+    value === "LIVE" ||
+    value === "PAPER" ||
+    value === "UNKNOWN"
+  );
 }
 
 function isLiveConnectionHealth(value: unknown): value is LiveConnectionHealth {
   return (
-    value === 'HEALTHY' ||
-    value === 'DEGRADED' ||
-    value === 'UNHEALTHY' ||
-    value === 'UNKNOWN'
+    value === "HEALTHY" ||
+    value === "DEGRADED" ||
+    value === "UNHEALTHY" ||
+    value === "UNKNOWN"
   );
 }
 
-function isBrokerConnectionStatus(value: unknown): value is BrokerConnectionStatus {
+function isBrokerConnectionStatus(
+  value: unknown,
+): value is BrokerConnectionStatus {
   return (
-    value === 'CONNECTING' ||
-    value === 'CONNECTED' ||
-    value === 'DISCONNECTED' ||
-    value === 'ERROR' ||
-    value === 'SUSPENDED'
+    value === "CONNECTING" ||
+    value === "CONNECTED" ||
+    value === "DISCONNECTED" ||
+    value === "ERROR" ||
+    value === "SUSPENDED"
   );
 }
 
-function isBrokerAuthorizationStatus(value: unknown): value is BrokerAuthorizationStatus {
+function isBrokerAuthorizationStatus(
+  value: unknown,
+): value is BrokerAuthorizationStatus {
   return (
-    value === 'NOT_CONNECTED' ||
-    value === 'CONNECTING' ||
-    value === 'CONNECTED' ||
-    value === 'VERIFYING' ||
-    value === 'AUTHORIZATION_REQUIRED' ||
-    value === 'AUTHORIZED' ||
-    value === 'READY' ||
-    value === 'ACTIVE' ||
-    value === 'SUSPENDED' ||
-    value === 'REVOKED' ||
-    value === 'ERROR' ||
-    value === 'DISCONNECTED'
+    value === "NOT_CONNECTED" ||
+    value === "CONNECTING" ||
+    value === "CONNECTED" ||
+    value === "VERIFYING" ||
+    value === "AUTHORIZATION_REQUIRED" ||
+    value === "AUTHORIZED" ||
+    value === "READY" ||
+    value === "ACTIVE" ||
+    value === "SUSPENDED" ||
+    value === "REVOKED" ||
+    value === "ERROR" ||
+    value === "DISCONNECTED"
   );
 }
 
-function isBrokerCredentialStatus(value: unknown): value is BrokerCredentialStatus {
+function isBrokerCredentialStatus(
+  value: unknown,
+): value is BrokerCredentialStatus {
   return (
-    value === 'CREATED' ||
-    value === 'VERIFIED' ||
-    value === 'ROTATED' ||
-    value === 'REVOKED' ||
-    value === 'EXPIRED' ||
-    value === 'INVALID'
+    value === "CREATED" ||
+    value === "VERIFIED" ||
+    value === "ROTATED" ||
+    value === "REVOKED" ||
+    value === "EXPIRED" ||
+    value === "INVALID"
   );
 }
 
 function isLiveReconciliationRunStatus(
   value: unknown,
-): value is LiveReconciliationSummary['lastRunStatus'] {
+): value is LiveReconciliationSummary["lastRunStatus"] {
   return (
     value === null ||
-    value === 'PENDING' ||
-    value === 'RUNNING' ||
-    value === 'COMPLETED' ||
-    value === 'COMPLETED_WITH_WARNINGS' ||
-    value === 'FAILED'
+    value === "PENDING" ||
+    value === "RUNNING" ||
+    value === "COMPLETED" ||
+    value === "COMPLETED_WITH_WARNINGS" ||
+    value === "FAILED"
   );
 }
 
-function isLiveAccountAlertKind(value: unknown): value is LiveAccountAlertView['kind'] {
+function isLiveAccountAlertKind(
+  value: unknown,
+): value is LiveAccountAlertView["kind"] {
   return (
-    value === 'AUTHORIZATION_REQUIRED' ||
-    value === 'CREDENTIALS_EXPIRED' ||
-    value === 'CREDENTIALS_INVALID' ||
-    value === 'CONNECTION_ERROR' ||
-    value === 'KILL_SWITCH_ACTIVE' ||
-    value === 'AUTOMATION_SUSPENDED' ||
-    value === 'RECONCILIATION_DISCREPANCIES' ||
-    value === 'ACCOUNT_SYNC_STALE'
+    value === "AUTHORIZATION_REQUIRED" ||
+    value === "CREDENTIALS_EXPIRED" ||
+    value === "CREDENTIALS_INVALID" ||
+    value === "CONNECTION_ERROR" ||
+    value === "KILL_SWITCH_ACTIVE" ||
+    value === "AUTOMATION_SUSPENDED" ||
+    value === "RECONCILIATION_DISCREPANCIES" ||
+    value === "ACCOUNT_SYNC_STALE"
   );
 }
 
 function isLiveAccountAlertSeverity(
   value: unknown,
-): value is LiveAccountAlertView['severity'] {
-  return value === 'INFO' || value === 'WARNING' || value === 'CRITICAL';
+): value is LiveAccountAlertView["severity"] {
+  return value === "INFO" || value === "WARNING" || value === "CRITICAL";
 }
 
-function isLiveAutomationStatus(value: unknown): value is LiveAutomationSummary['status'] {
+function isLiveAutomationStatus(
+  value: unknown,
+): value is LiveAutomationSummary["status"] {
   return (
-    value === 'ACTIVE' ||
-    value === 'PAUSED' ||
-    value === 'SUSPENDED_RISK_LIMIT' ||
-    value === 'SUSPENDED_BROKER' ||
-    value === 'ENDED' ||
-    value === 'IDLE'
+    value === "ACTIVE" ||
+    value === "PAUSED" ||
+    value === "SUSPENDED_RISK_LIMIT" ||
+    value === "SUSPENDED_BROKER" ||
+    value === "ENDED" ||
+    value === "IDLE"
   );
 }
 
-function isOrderKind(value: unknown): value is LiveOrderRowView['orderKind'] {
-  return value === 'MARKET' || value === 'LIMIT' || value === 'STOP' || value === 'STOP_LIMIT';
-}
-
-function isTimeInForce(value: unknown): value is LiveOrderRowView['timeInForce'] {
-  return value === 'GTC' || value === 'DAY' || value === 'IOC' || value === 'FOK';
-}
-
-function isDirection(value: unknown): value is LiveOrderRowView['direction'] {
-  return value === 'BUY' || value === 'SELL';
-}
-
-function isOrderStatus(value: unknown): value is LiveOrderRowView['status'] {
+function isOrderKind(value: unknown): value is LiveOrderRowView["orderKind"] {
   return (
-    value === 'CREATED' ||
-    value === 'SUBMITTED' ||
+    value === "MARKET" ||
+    value === "LIMIT" ||
+    value === "STOP" ||
+    value === "STOP_LIMIT"
+  );
+}
+
+function isTimeInForce(
+  value: unknown,
+): value is LiveOrderRowView["timeInForce"] {
+  return (
+    value === "GTC" || value === "DAY" || value === "IOC" || value === "FOK"
+  );
+}
+
+function isDirection(value: unknown): value is LiveOrderRowView["direction"] {
+  return value === "BUY" || value === "SELL";
+}
+
+function isOrderStatus(value: unknown): value is LiveOrderRowView["status"] {
+  return (
+    value === "CREATED" ||
+    value === "SUBMITTED" ||
     // Round 6 (#365): in-flight dispatch commitment — the API can legitimately
     // return rows in this state (R7-audit-C A7); excluding it made the ALL
     // filter (the api-client default) fail its own fail-closed validation
     // during in-flight dispatches.
-    value === 'DISPATCH_COMMITTED' ||
-    value === 'ACKNOWLEDGED' ||
-    value === 'PARTIALLY_FILLED' ||
-    value === 'FILLED' ||
-    value === 'REJECTED' ||
-    value === 'CANCELLED' ||
-    value === 'EXPIRED' ||
-    value === 'RECONCILIATION_PENDING'
+    value === "DISPATCH_COMMITTED" ||
+    value === "ACKNOWLEDGED" ||
+    value === "PARTIALLY_FILLED" ||
+    value === "FILLED" ||
+    value === "REJECTED" ||
+    value === "CANCELLED" ||
+    value === "EXPIRED" ||
+    value === "RECONCILIATION_PENDING" ||
+    // Terminal maintenance disposition (no local fill recorded) — the API
+    // returns historical rows in this state after the maintenance window.
+    value === "PROVIDER_CLOSED_UNATTRIBUTED"
   );
 }
 
-function isPositionStatus(value: unknown): value is LivePositionRowView['status'] {
-  return value === 'OPEN' || value === 'RECONCILIATION_PENDING';
+function isPositionStatus(
+  value: unknown,
+): value is LivePositionRowView["status"] {
+  return value === "OPEN" || value === "RECONCILIATION_PENDING";
 }
 
-function isActivitySeverity(value: unknown): value is LiveActivityRowView['severity'] {
-  return value === 'INFO' || value === 'WARNING' || value === 'CRITICAL';
+function isActivitySeverity(
+  value: unknown,
+): value is LiveActivityRowView["severity"] {
+  return value === "INFO" || value === "WARNING" || value === "CRITICAL";
 }
 
 // ── View guards (every field per the contract) ──────────────────────────────
 
 function isLiveAccountFinancialSummary(
   value: unknown,
-): value is LiveAccountConnectionView['financial'] {
+): value is LiveAccountConnectionView["financial"] {
   if (!isRecord(value)) return false;
   return (
     isNullableString(value.currency) &&
@@ -242,7 +275,9 @@ function isLiveAccountFinancialSummary(
   );
 }
 
-function isLiveReconciliationSummary(value: unknown): value is LiveReconciliationSummary {
+function isLiveReconciliationSummary(
+  value: unknown,
+): value is LiveReconciliationSummary {
   if (!isRecord(value)) return false;
   return (
     isNullableIsoDateString(value.lastRunAt) &&
@@ -250,7 +285,7 @@ function isLiveReconciliationSummary(value: unknown): value is LiveReconciliatio
     isNonNegativeInteger(value.openDiscrepancies) &&
     isNonNegativeInteger(value.openCritical) &&
     isNonNegativeInteger(value.openWarning) &&
-    typeof value.inSync === 'boolean'
+    typeof value.inSync === "boolean"
   );
 }
 
@@ -267,7 +302,9 @@ function isLiveAccountAlertView(value: unknown): value is LiveAccountAlertView {
   );
 }
 
-function isLiveAccountConnectionView(value: unknown): value is LiveAccountConnectionView {
+function isLiveAccountConnectionView(
+  value: unknown,
+): value is LiveAccountConnectionView {
   if (!isRecord(value)) return false;
   return (
     isString(value.id) &&
@@ -276,47 +313,52 @@ function isLiveAccountConnectionView(value: unknown): value is LiveAccountConnec
     // Phase F accountId minimization: the contract ships maskedAccountId only;
     // a full accountId is not part of the user-facing view.
     isNullableString(value.maskedAccountId) &&
-    (value.accountType === 'DEMO' || value.accountType === 'LIVE') &&
+    (value.accountType === "DEMO" || value.accountType === "LIVE") &&
     isNullableString(value.accountCurrency) &&
     isNullableNonNegativeInteger(value.accountLeverage) &&
     isBrokerConnectionStatus(value.connectionStatus) &&
     isBrokerAuthorizationStatus(value.authorizationStatus) &&
     isBrokerCredentialStatus(value.credentialStatus) &&
-    typeof value.executable === 'boolean' &&
-    typeof value.liveTradingEnabled === 'boolean' &&
+    typeof value.executable === "boolean" &&
+    typeof value.liveTradingEnabled === "boolean" &&
     // Sprint 56 round-5 identity fields: optional on the wire (older
     // payloads), but validated whenever present — never trusted blindly.
     (value.providerBrokerIdentity === undefined ||
       value.providerBrokerIdentity === null ||
-      typeof value.providerBrokerIdentity === 'string') &&
+      typeof value.providerBrokerIdentity === "string") &&
     (value.logicalAccountKey === undefined ||
       value.logicalAccountKey === null ||
-      typeof value.logicalAccountKey === 'string') &&
+      typeof value.logicalAccountKey === "string") &&
     isLiveConnectionHealth(value.health) &&
     isNullableIsoDateString(value.lastSyncAt) &&
     isNullableIsoDateString(value.lastHealthCheckAt) &&
     isNullableString(value.lastErrorMessage) &&
-    (value.financial === null || isLiveAccountFinancialSummary(value.financial)) &&
+    (value.financial === null ||
+      isLiveAccountFinancialSummary(value.financial)) &&
     isLiveReconciliationSummary(value.reconciliation) &&
     isIsoDateString(value.createdAt) &&
     isIsoDateString(value.updatedAt)
   );
 }
 
-function isLiveAutomationSummary(value: unknown): value is LiveAutomationSummary {
+function isLiveAutomationSummary(
+  value: unknown,
+): value is LiveAutomationSummary {
   if (!isRecord(value)) return false;
   return (
     isLiveAutomationStatus(value.status) &&
     isNullableString(value.sessionId) &&
     isNullableString(value.sessionConnectionId) &&
-    typeof value.killSwitchActive === 'boolean' &&
+    typeof value.killSwitchActive === "boolean" &&
     isNullableString(value.killSwitchReason) &&
     isNullableIsoDateString(value.startedAt) &&
     isNullableIsoDateString(value.endedAt)
   );
 }
 
-function isLiveExecutionHealthSummary(value: unknown): value is LiveExecutionHealthSummary {
+function isLiveExecutionHealthSummary(
+  value: unknown,
+): value is LiveExecutionHealthSummary {
   if (!isRecord(value)) return false;
   return (
     isNonNegativeInteger(value.openPositions) &&
@@ -327,7 +369,9 @@ function isLiveExecutionHealthSummary(value: unknown): value is LiveExecutionHea
   );
 }
 
-function isLiveAccountOverviewView(value: unknown): value is LiveAccountOverviewView {
+function isLiveAccountOverviewView(
+  value: unknown,
+): value is LiveAccountOverviewView {
   if (!isRecord(value)) return false;
   return (
     isIsoDateString(value.generatedAt) &&
@@ -338,11 +382,11 @@ function isLiveAccountOverviewView(value: unknown): value is LiveAccountOverview
     Array.isArray(value.alerts) &&
     value.alerts.every(isLiveAccountAlertView) &&
     isLiveAccountEnvironment(value.environment) &&
-    typeof value.hasConnections === 'boolean' &&
+    typeof value.hasConnections === "boolean" &&
     // Phase F partial-failure tri-state: optional (absent on older payloads),
     // but must be a boolean when present.
     (value.reconciliationLoaded === undefined ||
-      typeof value.reconciliationLoaded === 'boolean')
+      typeof value.reconciliationLoaded === "boolean")
   );
 }
 
@@ -372,7 +416,9 @@ function isLiveOrderRowView(value: unknown): value is LiveOrderRowView {
   );
 }
 
-function isLiveAccountOrdersPage(value: unknown): value is LiveAccountOrdersPage {
+function isLiveAccountOrdersPage(
+  value: unknown,
+): value is LiveAccountOrdersPage {
   if (!isRecord(value)) return false;
   return (
     Array.isArray(value.orders) &&
@@ -414,11 +460,11 @@ function isLivePositionRowView(value: unknown): value is LivePositionRowView {
     isNullableString(value.accountCurrency) &&
     isNullableString(value.currentPrice) &&
     (value.markSource === null ||
-      value.markSource === 'STREAM' ||
-      value.markSource === 'REST_M5' ||
-      value.markSource === 'PROVIDER') &&
+      value.markSource === "STREAM" ||
+      value.markSource === "REST_M5" ||
+      value.markSource === "PROVIDER") &&
     isNullableIsoDateString(value.markObservedAt) &&
-    typeof value.markIsStale === 'boolean' &&
+    typeof value.markIsStale === "boolean" &&
     isNullableString(value.unrealisedPnl) &&
     (value.pathDiagnostics === undefined ||
       value.pathDiagnostics === null ||
@@ -434,7 +480,9 @@ function isLivePositionRowView(value: unknown): value is LivePositionRowView {
   );
 }
 
-function isLiveAccountPositionsView(value: unknown): value is LiveAccountPositionsView {
+function isLiveAccountPositionsView(
+  value: unknown,
+): value is LiveAccountPositionsView {
   if (!isRecord(value)) return false;
   return (
     Array.isArray(value.positions) &&
@@ -455,7 +503,9 @@ function isLiveActivityRowView(value: unknown): value is LiveActivityRowView {
   );
 }
 
-function isLiveAccountActivityPage(value: unknown): value is LiveAccountActivityPage {
+function isLiveAccountActivityPage(
+  value: unknown,
+): value is LiveAccountActivityPage {
   if (!isRecord(value)) return false;
   return (
     Array.isArray(value.activity) &&
@@ -483,45 +533,59 @@ function buildQuery(entries: Array<[string, string | number]>): string {
  * powering the Live Account dashboard (Directive §38).
  */
 export async function loadLiveAccountOverview(): Promise<LiveAccountOverviewView> {
-  const payload = await api.request<unknown>('/live-account/overview');
+  const payload = await api.request<unknown>("/live-account/overview");
   if (!isLiveAccountOverviewView(payload)) {
-    throw new Error('Live account overview contract mismatch');
+    throw new Error("Live account overview contract mismatch");
   }
   return payload;
 }
 
 /** GET /live-account/orders?status=&limit=&offset= — paginated order rows. */
 export async function loadLiveAccountOrders(
-  status: LiveOrderStatusFilter = 'WORKING',
+  status: LiveOrderStatusFilter = "WORKING",
   limit = 20,
   offset = 0,
   connectionId?: string,
 ): Promise<LiveAccountOrdersPage> {
   const query = buildQuery([
-    ['status', status],
-    ['limit', limit],
-    ['offset', offset],
-    ...(connectionId ? [['connectionId', connectionId] as [string, string]] : []),
+    ["status", status],
+    ["limit", limit],
+    ["offset", offset],
+    ...(connectionId
+      ? [["connectionId", connectionId] as [string, string]]
+      : []),
   ]);
   const payload = await api.request<unknown>(`/live-account/orders?${query}`);
   if (!isLiveAccountOrdersPage(payload)) {
-    throw new Error('Live account orders contract mismatch');
+    throw new Error("Live account orders contract mismatch");
   }
-  if (connectionId && payload.orders.some((order) => order.brokerConnectionId !== connectionId)) {
-    throw new Error('Live account orders connection scope mismatch');
+  if (
+    connectionId &&
+    payload.orders.some((order) => order.brokerConnectionId !== connectionId)
+  ) {
+    throw new Error("Live account orders connection scope mismatch");
   }
   return payload;
 }
 
 /** GET /live-account/positions — open positions with connection context. */
-export async function loadLiveAccountPositions(connectionId?: string): Promise<LiveAccountPositionsView> {
-  const query = connectionId ? '?' + buildQuery([['connectionId', connectionId]]) : '';
-  const payload = await api.request<unknown>('/live-account/positions' + query);
+export async function loadLiveAccountPositions(
+  connectionId?: string,
+): Promise<LiveAccountPositionsView> {
+  const query = connectionId
+    ? "?" + buildQuery([["connectionId", connectionId]])
+    : "";
+  const payload = await api.request<unknown>("/live-account/positions" + query);
   if (!isLiveAccountPositionsView(payload)) {
-    throw new Error('Live account positions contract mismatch');
+    throw new Error("Live account positions contract mismatch");
   }
-  if (connectionId && payload.positions.some((position) => position.brokerConnectionId !== connectionId)) {
-    throw new Error('Live account positions connection scope mismatch');
+  if (
+    connectionId &&
+    payload.positions.some(
+      (position) => position.brokerConnectionId !== connectionId,
+    )
+  ) {
+    throw new Error("Live account positions connection scope mismatch");
   }
   return payload;
 }
@@ -532,12 +596,12 @@ export async function loadLiveAccountActivity(
   offset = 0,
 ): Promise<LiveAccountActivityPage> {
   const query = buildQuery([
-    ['limit', limit],
-    ['offset', offset],
+    ["limit", limit],
+    ["offset", offset],
   ]);
   const payload = await api.request<unknown>(`/live-account/activity?${query}`);
   if (!isLiveAccountActivityPage(payload)) {
-    throw new Error('Live account activity contract mismatch');
+    throw new Error("Live account activity contract mismatch");
   }
   return payload;
 }

@@ -40,6 +40,10 @@ describe('OrderStateMachine', () => {
       [OrderStatus.RECONCILIATION_PENDING, OrderStatus.REJECTED],
       [OrderStatus.RECONCILIATION_PENDING, OrderStatus.CANCELLED],
       [OrderStatus.RECONCILIATION_PENDING, OrderStatus.EXPIRED],
+      // Maintenance adjudication only (offline transaction core under the
+      // maintenance admission fence): authenticated provider closure with
+      // unattributable local request — dispositioned without a local fill.
+      [OrderStatus.RECONCILIATION_PENDING, OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED],
       // Round 6 (#365) — provider-dispatch commitment point
       [OrderStatus.CREATED, OrderStatus.DISPATCH_COMMITTED],
       [OrderStatus.SUBMITTED, OrderStatus.DISPATCH_COMMITTED],
@@ -56,8 +60,8 @@ describe('OrderStateMachine', () => {
       expect(OrderStateMachine.canTransition(from, to)).toBe(true);
     });
 
-    it('has the full set of declared allowed edges (36 total)', () => {
-      expect(allowed.length).toBe(36);
+    it('has the full set of declared allowed edges (37 total)', () => {
+      expect(allowed.length).toBe(37);
     });
   });
 
@@ -67,6 +71,7 @@ describe('OrderStateMachine', () => {
       OrderStatus.REJECTED,
       OrderStatus.CANCELLED,
       OrderStatus.EXPIRED,
+      OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED,
     ];
 
     it.each(terminals)('%s is terminal and cannot transition anywhere', (from) => {
@@ -90,6 +95,14 @@ describe('OrderStateMachine', () => {
       [OrderStatus.REJECTED, OrderStatus.SUBMITTED], // terminal
       [OrderStatus.CANCELLED, OrderStatus.FILLED], // terminal
       [OrderStatus.EXPIRED, OrderStatus.FILLED], // terminal
+      [OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED, OrderStatus.FILLED], // terminal
+      [OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED, OrderStatus.RECONCILIATION_PENDING], // terminal
+      // The disposition is maintenance-only: working states can never reach it.
+      [OrderStatus.CREATED, OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED],
+      [OrderStatus.SUBMITTED, OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED],
+      [OrderStatus.ACKNOWLEDGED, OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED],
+      [OrderStatus.PARTIALLY_FILLED, OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED],
+      [OrderStatus.DISPATCH_COMMITTED, OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED],
       [OrderStatus.RECONCILIATION_PENDING, OrderStatus.SUBMITTED],
       [OrderStatus.RECONCILIATION_PENDING, OrderStatus.CREATED],
     ];
@@ -144,6 +157,7 @@ describe('OrderStateMachine', () => {
       OrderStatus.REJECTED,
       OrderStatus.CANCELLED,
       OrderStatus.EXPIRED,
+      OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED,
     ] as OrderStatus[])('%s is terminal and NOT working', (status) => {
       expect(OrderStateMachine.isTerminal(status)).toBe(true);
       expect(OrderStateMachine.isWorking(status)).toBe(false);
@@ -163,6 +177,12 @@ describe('OrderStateMachine', () => {
     it('RECONCILIATION_PENDING is neither working nor terminal (uncertain)', () => {
       expect(OrderStateMachine.isWorking(OrderStatus.RECONCILIATION_PENDING)).toBe(false);
       expect(OrderStateMachine.isTerminal(OrderStatus.RECONCILIATION_PENDING)).toBe(false);
+    });
+
+    it('PROVIDER_CLOSED_UNATTRIBUTED is terminal, never working and never fillable', () => {
+      expect(OrderStateMachine.isTerminal(OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED)).toBe(true);
+      expect(OrderStateMachine.isWorking(OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED)).toBe(false);
+      expect(OrderStateMachine.isFillable(OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED)).toBe(false);
     });
 
     it('DISPATCH_COMMITTED (round 6 #365): the commitment is not terminal, not backwards, and dispatch-unique', () => {
@@ -210,6 +230,7 @@ describe('OrderStateMachine', () => {
       OrderStatus.REJECTED,
       OrderStatus.CANCELLED,
       OrderStatus.EXPIRED,
+      OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED,
     ] as OrderStatus[])('%s rejects fills', (status) => {
       expect(OrderStateMachine.isFillable(status)).toBe(false);
     });

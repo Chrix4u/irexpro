@@ -90,6 +90,10 @@ export const ORDER_HISTORY_STATUSES: readonly OrderStatus[] = [
   OrderStatus.REJECTED,
   OrderStatus.CANCELLED,
   OrderStatus.EXPIRED,
+  // Terminal maintenance disposition (no local fill recorded): the
+  // authenticated provider-closure evidence lives in the append-only
+  // historical closure observation ledger that references the order.
+  OrderStatus.PROVIDER_CLOSED_UNATTRIBUTED,
 ];
 
 const ORDER_STATUS_FILTERS: Readonly<

@@ -15,7 +15,7 @@ import type {
   BrokerAuthorizationStatus,
   BrokerConnectionStatus,
   BrokerCredentialStatus,
-} from './index';
+} from "./index";
 
 // ─── Environment / mode ─────────────────────────────────────────────────────
 
@@ -26,14 +26,11 @@ import type {
  * be established (no connections, or no explicit connection mode) reports
  * UNKNOWN — it is never presented as the safe PAPER mode.
  */
-export type LiveAccountEnvironment = 'DEMO' | 'LIVE' | 'PAPER' | 'UNKNOWN';
+export type LiveAccountEnvironment = "DEMO" | "LIVE" | "PAPER" | "UNKNOWN";
 
 /** Derived connection health roll-up (server-computed, fail-closed). */
 export type LiveConnectionHealth =
-  | 'HEALTHY'
-  | 'DEGRADED'
-  | 'UNHEALTHY'
-  | 'UNKNOWN';
+  "HEALTHY" | "DEGRADED" | "UNHEALTHY" | "UNKNOWN";
 
 // ─── Account summary (per connection) ───────────────────────────────────────
 
@@ -55,11 +52,7 @@ export interface LiveAccountFinancialSummary {
 // ─── Reconciliation summary (per connection) ────────────────────────────────
 
 export type LiveReconciliationRunStatus =
-  | 'PENDING'
-  | 'RUNNING'
-  | 'COMPLETED'
-  | 'COMPLETED_WITH_WARNINGS'
-  | 'FAILED';
+  "PENDING" | "RUNNING" | "COMPLETED" | "COMPLETED_WITH_WARNINGS" | "FAILED";
 
 export interface LiveReconciliationSummary {
   /** null when no run has ever executed for this connection. */
@@ -81,16 +74,16 @@ export interface LiveReconciliationSummary {
  * remains authoritative).
  */
 export type LiveAccountAlertKind =
-  | 'AUTHORIZATION_REQUIRED'
-  | 'CREDENTIALS_EXPIRED'
-  | 'CREDENTIALS_INVALID'
-  | 'CONNECTION_ERROR'
-  | 'KILL_SWITCH_ACTIVE'
-  | 'AUTOMATION_SUSPENDED'
-  | 'RECONCILIATION_DISCREPANCIES'
-  | 'ACCOUNT_SYNC_STALE';
+  | "AUTHORIZATION_REQUIRED"
+  | "CREDENTIALS_EXPIRED"
+  | "CREDENTIALS_INVALID"
+  | "CONNECTION_ERROR"
+  | "KILL_SWITCH_ACTIVE"
+  | "AUTOMATION_SUSPENDED"
+  | "RECONCILIATION_DISCREPANCIES"
+  | "ACCOUNT_SYNC_STALE";
 
-export type LiveAccountAlertSeverity = 'INFO' | 'WARNING' | 'CRITICAL';
+export type LiveAccountAlertSeverity = "INFO" | "WARNING" | "CRITICAL";
 
 export interface LiveAccountAlertView {
   kind: LiveAccountAlertKind;
@@ -119,7 +112,7 @@ export interface LiveAccountConnectionView {
   displayName: string | null;
   /** Masked account identifier safe for display (e.g. "•••4123"). */
   maskedAccountId: string | null;
-  accountType: 'DEMO' | 'LIVE';
+  accountType: "DEMO" | "LIVE";
   accountCurrency: string | null;
   accountLeverage: number | null;
   connectionStatus: BrokerConnectionStatus;
@@ -157,12 +150,12 @@ export interface LiveAccountConnectionView {
 // ─── Automation ─────────────────────────────────────────────────────────────
 
 export type LiveAutomationStatus =
-  | 'ACTIVE'
-  | 'PAUSED'
-  | 'SUSPENDED_RISK_LIMIT'
-  | 'SUSPENDED_BROKER'
-  | 'ENDED'
-  | 'IDLE';
+  | "ACTIVE"
+  | "PAUSED"
+  | "SUSPENDED_RISK_LIMIT"
+  | "SUSPENDED_BROKER"
+  | "ENDED"
+  | "IDLE";
 
 export interface LiveAutomationSummary {
   status: LiveAutomationStatus;
@@ -216,7 +209,7 @@ export interface LiveAccountOverviewView {
 
 // ─── Orders (GET /live-account/orders) ──────────────────────────────────────
 
-export type LiveOrderStatusFilter = 'WORKING' | 'HISTORY' | 'ALL';
+export type LiveOrderStatusFilter = "WORKING" | "HISTORY" | "ALL";
 
 /** Frontend-safe order row (mirrors OrderView in orders.ts, trimmed). */
 export interface LiveOrderRowView {
@@ -226,31 +219,33 @@ export interface LiveOrderRowView {
   clientOrderId: string;
   providerOrderId: string | null;
   tradeId: string | null;
-  orderKind: 'MARKET' | 'LIMIT' | 'STOP' | 'STOP_LIMIT';
-  timeInForce: 'GTC' | 'DAY' | 'IOC' | 'FOK';
+  orderKind: "MARKET" | "LIMIT" | "STOP" | "STOP_LIMIT";
+  timeInForce: "GTC" | "DAY" | "IOC" | "FOK";
   instrument: string;
-  direction: 'BUY' | 'SELL';
+  direction: "BUY" | "SELL";
   requestedQuantity: string;
   requestedPrice: string | null;
   stopPrice: string | null;
   filledQuantity: string;
   avgFillPrice: string | null;
   status:
-    | 'CREATED'
-    | 'SUBMITTED'
+    | "CREATED"
+    | "SUBMITTED"
     /** Round 6 (#365): the dispatch commitment is recorded and the provider
      *  call is IN-FLIGHT (mirrors OrderStatus in orders.ts / the API's
      *  order.enums.ts). Observable between SUBMITTED and the outcome — the
      *  ALL filter (the api-client default) can legitimately return rows in
      *  this state, so the union MUST include it (R7-audit-C A7). */
-    | 'DISPATCH_COMMITTED'
-    | 'ACKNOWLEDGED'
-    | 'PARTIALLY_FILLED'
-    | 'FILLED'
-    | 'REJECTED'
-    | 'CANCELLED'
-    | 'EXPIRED'
-    | 'RECONCILIATION_PENDING';
+    | "DISPATCH_COMMITTED"
+    | "ACKNOWLEDGED"
+    | "PARTIALLY_FILLED"
+    | "FILLED"
+    | "REJECTED"
+    | "CANCELLED"
+    | "EXPIRED"
+    | "RECONCILIATION_PENDING"
+    /** Terminal maintenance disposition — no local fill recorded. */
+    | "PROVIDER_CLOSED_UNATTRIBUTED";
   rejectReason: string | null;
   submittedAt: string | null;
   finalizedAt: string | null;
@@ -273,13 +268,13 @@ export interface LivePositionRowView {
   brokerName: string | null;
   environment: LiveAccountEnvironment;
   instrument: string;
-  direction: 'BUY' | 'SELL';
+  direction: "BUY" | "SELL";
   lotSize: string;
   requestedEntryPrice: string;
   fillPrice: string | null;
   accountCurrency: string | null;
   currentPrice: string | null;
-  markSource: 'STREAM' | 'REST_M5' | 'PROVIDER' | null;
+  markSource: "STREAM" | "REST_M5" | "PROVIDER" | null;
   markObservedAt: string | null;
   /** Informational last-known mark. True means do not interpret it as execution-fresh market data. */
   markIsStale: boolean;
@@ -301,7 +296,7 @@ export interface LivePositionRowView {
   stopLoss: string;
   takeProfit: string;
   trailingStopPips: string | null;
-  status: 'OPEN' | 'RECONCILIATION_PENDING';
+  status: "OPEN" | "RECONCILIATION_PENDING";
   openedAt: string | null;
   createdAt: string;
 }
@@ -318,7 +313,7 @@ export interface LiveActivityRowView {
   action: string;
   resourceType: string | null;
   resourceId: string | null;
-  severity: 'INFO' | 'WARNING' | 'CRITICAL';
+  severity: "INFO" | "WARNING" | "CRITICAL";
   createdAt: string;
 }
 
