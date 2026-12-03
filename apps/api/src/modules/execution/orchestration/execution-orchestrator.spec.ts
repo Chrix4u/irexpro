@@ -928,6 +928,31 @@ describe('ExecutionOrchestrator', () => {
       expect(outcome).toMatchObject({ outcome: 'FILLED', avgFillPrice: '1.08500' });
     });
 
+    it('books a native close deal with immutable deal-grade deduplication', async () => {
+      adapter.closeOrder.mockResolvedValueOnce({
+        success: true,
+        externalOrderId: '77',
+        brokerNativeOrderId: '951',
+        brokerNativeDealId: '952',
+        filledPrice: '1.09000',
+        filledQuantity: '0.05',
+        status: 'FILLED',
+      });
+      await orchestrator.dispatchOrder({ ...closeIntent, providerReferenceId: '77' }, connection);
+      expect(orderService.applyFill).toHaveBeenCalledWith(
+        'order-1',
+        {
+          quantity: '0.05',
+          price: '1.09000',
+          providerOrderId: '951',
+          providerPositionId: '77',
+          providerDealId: '952',
+        },
+        {},
+      );
+      expect(adapter.closeOrder).toHaveBeenCalledTimes(1);
+    });
+
     it('CLOSE_POSITION without providerReferenceId → UNKNOWN (fail-closed)', async () => {
       const outcome = await orchestrator.dispatchOrder(
         { ...closeIntent, providerReferenceId: undefined },

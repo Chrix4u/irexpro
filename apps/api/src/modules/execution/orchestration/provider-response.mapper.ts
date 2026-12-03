@@ -29,6 +29,7 @@ export type ProviderResponseAction =
       providerOrderId?: string;
       /** Native POSITION id a filled MARKET order executed against (cTrader externalOrderId when a native order id exists). */
       providerPositionId?: string;
+      providerDealId?: string;
       fillQuantity?: string;
       fillPrice: string;
       realisedPnl?: string;
@@ -71,6 +72,18 @@ export function mapProviderOrderResponse(result: BrokerOrderResult): ProviderRes
         reason: 'Provider reported FILLED without a fill price — outcome cannot be recorded',
       };
     }
+    if (
+      result.brokerNativeDealId !== undefined &&
+      (!/^[1-9][0-9]*$/.test(result.brokerNativeDealId) ||
+        !result.brokerNativeOrderId ||
+        !result.externalOrderId ||
+        !result.filledQuantity)
+    ) {
+      return {
+        action: 'RECONCILIATION_PENDING',
+        reason: 'Native execution identity or quantity incomplete',
+      };
+    }
     return {
       action: 'ACKNOWLEDGE_AND_FILL',
       // Identity separation (migration 1795220000000): for a FILLED MARKET
@@ -81,6 +94,7 @@ export function mapProviderOrderResponse(result: BrokerOrderResult): ProviderRes
       // the historic single-identifier behaviour.
       providerOrderId: result.brokerNativeOrderId ?? result.externalOrderId,
       ...(result.brokerNativeOrderId ? { providerPositionId: result.externalOrderId } : {}),
+      ...(result.brokerNativeDealId ? { providerDealId: result.brokerNativeDealId } : {}),
       fillQuantity: result.filledQuantity,
       fillPrice: result.filledPrice,
       ...(result.realisedPnl !== undefined ? { realisedPnl: result.realisedPnl } : {}),

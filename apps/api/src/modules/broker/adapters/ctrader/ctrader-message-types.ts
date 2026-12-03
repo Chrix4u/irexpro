@@ -282,6 +282,8 @@ export interface CtraderOrder {
   takeProfit?: number;
   clientOrderId?: string;
   positionId?: number;
+  /** True for an order closing an existing position. */
+  closingOrder?: boolean;
   timeInForce?: number;
 }
 

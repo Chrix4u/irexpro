@@ -361,6 +361,8 @@ export interface BrokerOrderResult {
    * other, particularly in real-money certification/reconciliation.
    */
   brokerNativeOrderId?: string;
+  /** Provider-issued deal id for a proven single execution; never a position id. */
+  brokerNativeDealId?: string;
   filledPrice?: string;
   /** Sprint 50 PR-3: filled quantity when the provider reports partial fills
    * (decimal string). When omitted on a FILLED result, orchestrators may

@@ -594,8 +594,9 @@ export class ExecutionOrchestrator {
               ...(action.providerPositionId != null
                 ? { providerPositionId: action.providerPositionId }
                 : {}),
+              ...(action.providerDealId != null ? { providerDealId: action.providerDealId } : {}),
             },
-            { expectedFilledQuantity: filledQuantityPremise },
+            action.providerDealId != null ? {} : { expectedFilledQuantity: filledQuantityPremise },
           );
           // Observational receipt only, scoped to a committed full LIVE entry.
           // If evidence cannot be persisted, keep the ordinary fill and leave
@@ -631,6 +632,7 @@ export class ExecutionOrchestrator {
             metadata: {
               clientOrderId: intent.clientOrderId,
               providerOrderId: filled.providerOrderId ?? null,
+              ...(action.providerDealId != null ? { providerDealId: action.providerDealId } : {}),
               filledQuantity: filled.filledQuantity,
               avgFillPrice: filled.avgFillPrice,
               orderStatus: filled.status,

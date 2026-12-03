@@ -45,6 +45,31 @@ describe('mapProviderOrderResponse', () => {
       });
     });
 
+    it('preserves a verified native deal instead of deduplicating only by order state', () => {
+      expect(
+        mapProviderOrderResponse({
+          ...base,
+          externalOrderId: '77',
+          brokerNativeOrderId: '951',
+          brokerNativeDealId: '952',
+          filledPrice: '1.08500',
+          filledQuantity: '0.05',
+        }),
+      ).toMatchObject({
+        action: 'ACKNOWLEDGE_AND_FILL',
+        providerOrderId: '951',
+        providerPositionId: '77',
+        providerDealId: '952',
+      });
+      expect(
+        mapProviderOrderResponse({
+          ...base,
+          brokerNativeDealId: '952',
+          filledPrice: '1.08500',
+        }),
+      ).toMatchObject({ action: 'RECONCILIATION_PENDING' });
+    });
+
     it('passes through synchronous close economics when the provider reports them', () => {
       const action = mapProviderOrderResponse({
         ...base,
