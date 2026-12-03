@@ -676,4 +676,10 @@ activated automatically.
 ### Hosted legacy migration certification correction — 2026-12-03
 - [x] Diagnose main hosted runtime run 47211292153: rebuilt legacy fixture lacks the exact no-op compatibility migration that production already records.
 - [x] Add dedicated disposable legacy upgrade and rollback verifier allowing only the reviewed placeholder omission; production prefix checks unchanged. Run the full exact-predecessor hosted rehearsal on the corrective PR, not only after merge.
-- [ ] Verify corrective PR hosted rehearsal and exact-main signed runtime; then protected maintenance authorization and operator deployment.
+- [x] Verify corrective PR #944 exact legacy-source hosted rehearsal: 82→92 migrations, fresh-install parity, upgraded backup/restore, and rebuilt legacy rollback all PASS.
+- [ ] Verify exact-main signed runtime, exact-main full maintenance rehearsal and release gate; then protected maintenance authorization and operator deployment.
+
+
+### Exact-main maintenance rehearsal trigger coverage — 2026-12-03
+- [x] Ensure changes to the migration-ledger contract, its tests, the packaged-schema rehearsal and legacy-source contract trigger the full production-maintenance rehearsal on both PR and main push. This is required because protected production authorization checks the full rehearsal against the exact main SHA, not an earlier PR or predecessor commit.
+- [ ] Verify the exact-main maintenance rehearsal, hosted signed candidate and staging release gate for the certified SHA before requesting protected production approval.

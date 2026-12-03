@@ -155,3 +155,8 @@ authenticated maintenance bundle, and the full phase machine executed from
 
 ## Follow-up: exact rebuilt legacy rehearsal
 The main hosted candidate run 47211292153 rejected the independently rebuilt older source fixture: unlike production, it never ran the historical operator migration. The dedicated disposable legacy rehearsal now permits only the exact named no-op placeholder to be absent from an otherwise exact prefix. It executes that migration through TypeORM, verifies the exact final inventory and checks the rebuilt legacy rollback against the upgraded ledger. Strict production planUpgrade and assertLedger remain unchanged. The corrective PR explicitly runs the exact pinned legacy-source rehearsal before merge. No production history is synthesized or edited.
+
+## Exact-main maintenance rehearsal trigger coverage
+The migration compatibility correction changes the packaged schema rehearsal, not the production maintenance orchestrator itself. However, the protected production authorization deliberately requires a full maintenance rehearsal for the exact certified main SHA. Its previous path filters omitted the migration-ledger contract and packaged schema rehearsal, so a merge could leave no exact-SHA rehearsal record. The workflow now runs when those migration/deployment contract files or the hosted runtime build workflow change, on both pull requests and main pushes. This ensures the protected workflow's exact-SHA check is satisfiable without relying on a predecessor run.
+
+PR #944's exact rebuilt legacy-source rehearsal passed: 82-migration predecessor to 92-migration candidate, fresh-install parity, upgraded backup/restore, and legacy rollback. The main-commit certification and production approval remain separate gates.
