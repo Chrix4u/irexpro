@@ -21,7 +21,8 @@ export interface SimpleTraderOverviewProps {
   runtimeWarning: string | null;
   brokerAuthorizationRequired: boolean;
   allocation: UserCapitalAllocationView | null;
-  report: { brokerConnectionId: string; summary: ClosedTradeReportSummaryView; windowEnd: string } | null;
+  report: { brokerConnectionId: string; summary: ClosedTradeReportSummaryView; windowEnd: string; refreshFailed?: boolean } | null;
+  lastEngineEvaluationAt?: string | null;
   positions: readonly LivePositionRowView[];
   positionFeedStatus: PositionFeedStatus;
   paperExecutionScope: string | null;
@@ -49,7 +50,7 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
     ? { wins: summary.wins, losses: summary.losses,
         other: summary.totalTrades - summary.wins - summary.losses }
     : null;
-  const pnlTone = completePnl == null ? "neutral" : Number(completePnl) < 0 ? "negative" : Number(completePnl) > 0 ? "positive" : "neutral";
+  const pnlTone = completePnl == null || report?.refreshFailed ? "neutral" : Number(completePnl) < 0 ? "negative" : Number(completePnl) > 0 ? "positive" : "neutral";
   const scopedSession = id && session?.brokerConnectionId === id ? session : null;
   const status = !sessionKnown ? "Status unverified"
     : !broker ? "Connect a broker"
@@ -93,10 +94,11 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
           <circle cx="140" cy="140" r="105" className="simple-trader__inner" />
         </svg>
         <div className="simple-trader__dial-content">
-          <span className="simple-trader__label">Realized net P&amp;L · 24h</span>
+          <span className="simple-trader__label">{report?.refreshFailed ? "Last known net P&L · 24h" : "Realized net P&L · 24h"}</span>
           <strong data-testid="simple-realised-pnl">{completePnl == null ? "Unavailable" : formatSignedMoney(completePnl, summary?.accountCurrency)}</strong>
           <span>{summary?.unresolvedPnlCount ? "Broker settlement pending" : report ? "Broker-scoped report" : "Waiting for verified report"}</span>
           <small>{report ? "Report through " + formatTimestamp(report.windowEnd) : "No estimate substituted"}</small>
+          {report?.refreshFailed && <small role="status">Refresh failed · previous report only</small>}
         </div>
       </div>
       <div className="simple-trader__status" role="status">
@@ -106,6 +108,10 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
           : activity ? "Active session. Orders still require all server checks."
           : "Review the account controls and trading notices below.")}</p></div>
       </div>
+      <div className="simple-trader__engine">
+        <div><span>Last recorded market evaluation</span><strong>{formatTimestamp(props.lastEngineEvaluationAt)}</strong></div>
+        <small>Shared engine observation, not proof of an entry or scan for this account.</small>
+      </div>
       <div className="simple-trader__metrics">
         <div><span>Closed · 24h</span><strong>{summary?.totalTrades ?? "—"}</strong></div>
         <div><span>Win rate · 24h</span><strong>{summary?.unresolvedPnlCount === 0 && summary.winRate != null ? (summary.winRate * 100).toFixed(1) + "%" : "—"}</strong></div>
@@ -114,7 +120,7 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
       </div>
       {outcomeCounts && summary && (
         <div className="simple-trader__outcomes">
-          <strong>Closed trade outcomes · 24h</strong>
+          <strong>{report?.refreshFailed ? "Last known closed trade outcomes · 24h" : "Closed trade outcomes · 24h"}</strong>
           <div className="simple-trader__outcome-bar" aria-hidden="true">
             <span data-outcome="win" style={{ flexGrow: outcomeCounts.wins }} />
             <span data-outcome="loss" style={{ flexGrow: outcomeCounts.losses }} />
