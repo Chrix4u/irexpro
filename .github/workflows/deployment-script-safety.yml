@@ -73,6 +73,7 @@ jobs:
           bash scripts/deployment/test-staging-cd-bootstrap.sh
           bash scripts/deployment/test-lightworld-runner-phase1.sh
           python3 scripts/deployment/test-trading-diagnostics.py
+          python3 scripts/deployment/test-irexpro-storage-retention.py
           python3 scripts/deployment/test-verify-legacy-source-contract.py
           node --test scripts/deployment/test-migration-ledger-contract.cjs
 
