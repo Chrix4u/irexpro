@@ -36,6 +36,11 @@ export class CreateHistoricalDemoSettlementReceipts1796262000000 implements Migr
       BEFORE UPDATE OR DELETE ON trading.historical_demo_settlement_receipts
       FOR EACH ROW EXECUTE FUNCTION trading.reject_historical_demo_settlement_receipt_mutation()
     `);
+    await q.query(`
+      CREATE TRIGGER trg_historical_demo_settlement_receipt_no_truncate
+      BEFORE TRUNCATE ON trading.historical_demo_settlement_receipts
+      FOR EACH STATEMENT EXECUTE FUNCTION trading.reject_historical_demo_settlement_receipt_mutation()
+    `);
   }
 
   async down(q: QueryRunner): Promise<void> {
@@ -46,6 +51,9 @@ export class CreateHistoricalDemoSettlementReceipts1796262000000 implements Migr
     END $$`);
     await q.query(
       'DROP TRIGGER trg_historical_demo_settlement_receipt_append_only ON trading.historical_demo_settlement_receipts',
+    );
+    await q.query(
+      'DROP TRIGGER trg_historical_demo_settlement_receipt_no_truncate ON trading.historical_demo_settlement_receipts',
     );
     await q.query('DROP FUNCTION trading.reject_historical_demo_settlement_receipt_mutation()');
     await q.query('DROP TABLE trading.historical_demo_settlement_receipts');

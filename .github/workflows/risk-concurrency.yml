@@ -119,5 +119,21 @@ jobs:
           DB_NAME: irexpro_native_repair_fixture
         run: pnpm exec jest --config ./test/jest-pg.json --runInBand --runTestsByPath src/modules/execution/orders/native-demo-repair.pg-integration.spec.ts
 
+      - name: Create disposable historical settlement fixture database
+        env:
+          PGPASSWORD: ci_disposable_password
+        run: createdb -h localhost -p 5432 -U postgres irexpro_historical_settlement_fixture
+
+      - name: Run historical settlement transaction fixture
+        working-directory: apps/api
+        env:
+          NODE_ENV: test
+          DB_HOST: localhost
+          DB_PORT: '5432'
+          DB_USER: postgres
+          DB_PASSWORD: ci_disposable_password
+          DB_NAME: irexpro_historical_settlement_fixture
+        run: pnpm exec jest --config ./test/jest-pg.json --runInBand --runTestsByPath src/modules/broker/adapters/ctrader/ctrader-historical-settlement-repair.pg-integration.spec.ts
+
       - name: Verify patch whitespace
         run: git diff --check origin/main...HEAD
