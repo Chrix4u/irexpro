@@ -910,10 +910,7 @@ export class ExecutionService {
         aiOpenTrades
           .map((trade) => trade.tradingSessionId)
           .filter((sessionId): sessionId is string => Boolean(sessionId))
-          .filter(
-            (sessionId) =>
-              !scope?.sessionId || sessionId === scope.sessionId,
-          ),
+          .filter((sessionId) => !scope?.sessionId || sessionId === scope.sessionId),
       ),
     ];
     await Promise.all(
@@ -1787,10 +1784,7 @@ export class ExecutionService {
         // (bounded retry: the winner's commit can trail the violation by a
         // few milliseconds on some drivers) and apply the same
         // idempotency/conflict decision against it.
-        const winner = await this.findOpenSessionForConnectionWithRetry(
-          userId,
-          brokerConnectionId,
-        );
+        const winner = await this.findOpenSessionForConnectionWithRetry(userId, brokerConnectionId);
         if (winner) {
           if (winner.status !== TradingSessionStatus.ACTIVE) {
             throw new TradingSessionSuspendedException(winner);
@@ -2193,10 +2187,7 @@ export class ExecutionService {
    * a user-wide lookup, so a second account's session can never satisfy a
    * stale reference.
    */
-  async getSessionByIdForUser(
-    userId: string,
-    sessionId: string,
-  ): Promise<TradingSession | null> {
+  async getSessionByIdForUser(userId: string, sessionId: string): Promise<TradingSession | null> {
     if (!sessionId) return null;
     return this.sessionRepo.findOne({ where: { id: sessionId, userId } });
   }

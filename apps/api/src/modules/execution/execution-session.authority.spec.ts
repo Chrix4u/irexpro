@@ -71,6 +71,8 @@ class TradingSessionMirror {
   userId: string;
   @Column({ name: 'broker_connection_id', type: 'varchar' })
   brokerConnectionId: string;
+  @Column({ name: 'logical_account_key', type: 'varchar', length: 255, nullable: true })
+  logicalAccountKey: string | null;
   @Column({
     name: 'execution_mode',
     type: 'varchar',
@@ -222,11 +224,18 @@ describe('ExecutionService — session authority (Round 5, issues #295/#298)', (
       entities: [TradingSessionMirror, RiskGrantMirror, ExecutionConfirmationMirror],
     });
     await dataSource.initialize();
-    // The EXACT production partial unique (migration 1754000000000): at most
-    // ONE ACTIVE session per user. sqlite supports partial indexes.
+    // Concurrent account authority (migration 1796270000000): one NON-ENDED
+    // session per logical account and per connection. sqlite supports partial
+    // indexes, so this mirrors the production arbitration exactly.
     await dataSource.query(
-      `CREATE UNIQUE INDEX IF NOT EXISTS uq_trading_sessions_one_active_per_user
-       ON trading_sessions (user_id) WHERE status = 'ACTIVE'`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS uq_trading_sessions_one_open_per_logical_account
+       ON trading_sessions (user_id, logical_account_key)
+       WHERE status <> 'ENDED' AND logical_account_key IS NOT NULL`,
+    );
+    await dataSource.query(
+      `CREATE UNIQUE INDEX IF NOT EXISTS uq_trading_sessions_one_open_per_connection
+       ON trading_sessions (user_id, broker_connection_id)
+       WHERE status <> 'ENDED'`,
     );
     sessionRepo = dataSource.getRepository(TradingSessionMirror);
     riskGrantRepo = dataSource.getRepository(RiskGrantMirror);
@@ -393,13 +402,36 @@ describe('ExecutionService — session authority (Round 5, issues #295/#298)', (
       expect(Number(activeRows[0].n)).toBe(1);
     });
 
-    it('throws the typed cross-connection conflict (never silently substitutes the account)', async () => {
-      const existing = await start(USER, CONN_A, ExecutionMode.PAPER_ONLY);
+    it('starts a SECOND account concurrently; each session stays bound to its own connection', async () => {
+      const first = await start(USER, CONN_A, ExecutionMode.PAPER_ONLY);
+      const second = await start(USER, CONN_B, ExecutionMode.PAPER_ONLY);
+
+      expect(second.id).not.toBe(first.id);
+      const reloadedFirst = await sessionRepo.findOne({ where: { id: first.id } });
+      const reloadedSecond = await sessionRepo.findOne({ where: { id: second.id } });
+      expect(reloadedFirst?.brokerConnectionId).toBe(CONN_A);
+      expect(reloadedSecond?.brokerConnectionId).toBe(CONN_B);
+
+      const activeRows = await dataSource.query(
+        "SELECT broker_connection_id FROM trading_sessions WHERE user_id = ? AND status = 'ACTIVE'",
+        [USER],
+      );
+      expect(activeRows).toHaveLength(2);
+    });
+
+    it('refuses a second session when two connection rows reach the SAME logical account', async () => {
+      brokerService.findConnectionsByIds.mockImplementation(async (ids: string[]) =>
+        ids.map((id) =>
+          connectionRow(id, USER, {
+            logicalAccountKey: 'paper-broker|demo|shared-account',
+          }),
+        ),
+      );
+      const first = await start(USER, CONN_A, ExecutionMode.PAPER_ONLY);
       await expect(start(USER, CONN_B, ExecutionMode.PAPER_ONLY)).rejects.toThrow(
         ActiveSessionConflictException,
       );
-      // The ACTIVE session remains bound to the EXACT original connection.
-      const reloaded = await sessionRepo.findOne({ where: { id: existing.id } });
+      const reloaded = await sessionRepo.findOne({ where: { id: first.id } });
       expect(reloaded?.brokerConnectionId).toBe(CONN_A);
     });
 
@@ -689,19 +721,13 @@ describe('ExecutionService — session authority (Round 5, issues #295/#298)', (
       expect(Number(activeRows[0].authority_generation)).toBe(1);
     });
 
-    it('a racing start on a DIFFERENT connection never wins the arbitration silently', async () => {
-      // 19 same-target starts + 1 cross-connection start racing for the slot.
+    it('a racing start on a DIFFERENT account wins its own slot without disturbing the first', async () => {
+      // 19 same-account starts + 1 other-account start racing.
       const results = await Promise.allSettled([
         ...Array.from({ length: 19 }, () => start(USER, CONN_A, ExecutionMode.PAPER_ONLY)),
         start(USER, CONN_B, ExecutionMode.PAPER_ONLY),
       ]);
 
-      // The cross-connection caller either lost the insert race (typed
-      // conflict after the winner's commit) or won it (and the 19
-      // same-connection callers then resolve idempotently to its row).
-      const conflicts = results.filter(
-        (r) => r.status === 'rejected' && r.reason instanceof ActiveSessionConflictException,
-      );
       const unexpectedRejections = results.filter(
         (r) => r.status === 'rejected' && !(r.reason instanceof ActiveSessionConflictException),
       );
@@ -711,19 +737,12 @@ describe('ExecutionService — session authority (Round 5, issues #295/#298)', (
         "SELECT broker_connection_id FROM trading_sessions WHERE user_id = ? AND status = 'ACTIVE'",
         [USER],
       );
-      // EXACTLY ONE ACTIVE row survives the arbitration — never two.
-      expect(activeRows).toHaveLength(1);
-      const winnerConnection = activeRows[0].broker_connection_id;
-      expect([CONN_A, CONN_B]).toContain(winnerConnection);
-      if (winnerConnection === CONN_A) {
-        // The cross-connection start lost the race and saw the typed conflict.
-        expect(conflicts).toHaveLength(1);
-      } else {
-        // The cross-connection start won the race: the 19 same-connection
-        // callers must ALL have received the typed conflict (never a silent
-        // substitution of their requested connection).
-        expect(conflicts).toHaveLength(19);
-      }
+      // One session per account: never one shared, never two on one account.
+      expect(activeRows).toHaveLength(2);
+      const connections = activeRows
+        .map((row: { broker_connection_id: string }) => row.broker_connection_id)
+        .sort();
+      expect(connections).toEqual([CONN_A, CONN_B].sort());
     });
   });
 });

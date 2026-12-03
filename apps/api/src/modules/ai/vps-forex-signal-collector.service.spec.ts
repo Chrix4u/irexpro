@@ -35,6 +35,20 @@ import * as PaperChampionDirectionPriorModule from './paper-champion-direction-p
 // Collection fixtures explicitly provide a healthy, empty PAPER history.
 // Missing/empty production store responses are tested separately below.
 function createCollector(...args: ConstructorParameters<typeof VpsForexSignalCollectorService>) {
+  // CONCURRENT ACCOUNT AUTHORITY: the collector resolves the session for the
+  // exact connection. Tests that still stub only the legacy user-wide read get
+  // connection-scoped aliases so the stubbed session is returned for that
+  // account (the stub never models a second account).
+  const executionStub = args[2] as unknown as Record<string, unknown> | undefined;
+  if (executionStub && typeof executionStub === 'object') {
+    const legacy = executionStub.getActiveSession as ((...a: unknown[]) => unknown) | undefined;
+    if (legacy && !executionStub.getActiveSessionForConnection) {
+      executionStub.getActiveSessionForConnection = legacy;
+    }
+    if (legacy && !executionStub.getOpenSessionForConnection) {
+      executionStub.getOpenSessionForConnection = legacy;
+    }
+  }
   const original = args[6];
   args[6] = {
     ...original,

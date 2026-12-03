@@ -491,3 +491,50 @@ Continue the next unblocked item in the active session. All parent workstreams r
 - Review approves #927/#929 machinery only, not actual production writes. Correct stale reviewer counts: actual schema-5 receipt has 248 market candidates and ten exceptions, not 249/nine. A matching native market close is not necessarily exact local request attribution. Private time-limited receipts must be refreshed and explicitly reviewed; do not fabricate fills.
 - Same-owner concurrent DEMO/LIVE remains a release requirement, not yet implemented. Single active session per user and singleton session consumers must be redesigned together; do not simply remove the unique constraint. Account-bound session authority, independent generations, scheduler routing, risk and capital accounting, stop semantics, UI and migration/rollback tests required.
 - V1 only. No financial writes, deployment, fence release or trading activation from source integration. Operator drain verification remains restricted; preserve current maintenance fence and existing runtime.
+
+## P1 — Concurrent DEMO/LIVE account session authority (2026-12-03)
+
+Directive: the owner requires simultaneous DEMO and LIVE trading under the SAME
+user account, with LIVE as the primary objective. The previous authority model
+allowed only one ACTIVE session per user, which made concurrent operation
+impossible and forced an ambiguous "current session" lookup throughout the
+schedulers, collectors, orchestrators, risk engine, execution engine,
+reconciliation and webhook paths.
+
+- [x] Migration `1796270000000-ConcurrentAccountSessionAuthority`: adds
+  `trading_sessions.logical_account_key` (server-derived from the exact
+  connection), backfills it, refuses to proceed on pre-existing duplicates, and
+  enforces one NON-ENDED session per `(user_id, logical_account_key)` and per
+  `(user_id, broker_connection_id)`. The old one-ACTIVE-per-user index is
+  dropped. The down migration refuses while any user still holds more than one
+  non-ended session.
+- [x] Suspension protection: PAUSED and both SUSPENDED states still own the
+  account, so Stop/Start cannot manufacture a fresh session and reset the
+  account's daily-loss, drawdown or exposure limits.
+- [x] Execution authority is account-scoped: connection-scoped active/open
+  lookups, exact-session reads, open-session listing, per-account pause/resume
+  with authority-generation invalidation, and a typed conflict when two
+  connection rows reach the same logical account.
+- [x] Stop is account-scoped: stopping one account closes only that account's
+  AI positions and marks only that session; the other account's session, grant
+  and positions are untouched (proven on real PostgreSQL).
+- [x] Schedulers, signal collector, webhook, exit/strategy orchestrators, parity
+  and readiness services resolve the session for the exact account or the exact
+  session id. The webhook targets an account explicitly, or falls back only
+  when exactly one ACTIVE session exists.
+- [x] Control plane: `GET /trading/sessions/active` returns every open session
+  (`sessions`), and `POST /trading/sessions/:id/pause` / `resume` act on one
+  account only. The web terminal carries `sessions` per account.
+- [x] cTrader client: per-request timeout. The #928 close-proof poll is now
+  bounded to its 5-second window instead of 5 seconds plus the 10-second
+  transport timeout, while preserving exactly one close dispatch.
+- [x] Real-PostgreSQL concurrency spec: simultaneous DEMO/LIVE start, one
+  session per logical account across two connection rows, suspension
+  protection, independent termination and per-account grant isolation.
+- [x] Historical evidence correction: 248 market-close candidates and 10
+  exceptions (supersedes 249 and nine).
+
+Not claimed here: same-account concurrent sessions are intentionally refused;
+per-account scheduler instances remain a deployment configuration concern (the
+scheduler follows the session bound to its configured account and never adopts
+a second account's session).

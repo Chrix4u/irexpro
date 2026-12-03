@@ -49,7 +49,9 @@ export class ConcurrentAccountSessionAuthority1796270000000 implements Migration
     `);
 
     // Fail closed on data that already violates the new invariant.
-    const [duplicateLogical, duplicateConnection] = await q.query(`
+    const [duplicateLogical, duplicateConnection] = await q
+      .query(
+        `
       SELECT
         (SELECT count(*)::int FROM (
           SELECT user_id, logical_account_key
@@ -65,10 +67,14 @@ export class ConcurrentAccountSessionAuthority1796270000000 implements Migration
           GROUP BY user_id, broker_connection_id
           HAVING count(*) > 1
         ) c) AS connection
-    `).then((rows: unknown) => {
-      const row = Array.isArray(rows) ? (rows[0] as Record<string, number>) : (rows as Record<string, number>);
-      return [Number(row?.logical ?? 0), Number(row?.connection ?? 0)];
-    });
+    `,
+      )
+      .then((rows: unknown) => {
+        const row = Array.isArray(rows)
+          ? (rows[0] as Record<string, number>)
+          : (rows as Record<string, number>);
+        return [Number(row?.logical ?? 0), Number(row?.connection ?? 0)];
+      });
 
     if (duplicateLogical > 0 || duplicateConnection > 0) {
       throw new Error(
