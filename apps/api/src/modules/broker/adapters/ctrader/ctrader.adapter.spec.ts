@@ -1819,6 +1819,34 @@ describe('CTraderAdapter', () => {
       },
     );
 
+    it(
+      'retains uncertainty when an accepted close never confirms a volume reduction',
+      async () => {
+        scriptReconcile([SAMPLE_POSITION], []);
+        server.on(CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ, (payload, envelope) =>
+          echo(
+            CTRADER_PAYLOAD_TYPE.EXECUTION_EVENT,
+            {
+              ctidTraderAccountId: payload.ctidTraderAccountId,
+              executionType: 2,
+              position: { positionId: payload.positionId },
+            },
+            envelope,
+          ),
+        );
+        await connectDemo();
+        await expect(adapter.closeOrder('7654321')).rejects.toMatchObject({
+          code: BrokerErrorCode.BROKER_SERVER_ERROR,
+          dispatchCertainty: ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+          isRetryable: false,
+        });
+        expect(
+          server.requests.filter((r) => r.payloadType === CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ),
+        ).toHaveLength(1);
+      },
+      15000,
+    );
+
     it('converts partial close lot sizes into cents', async () => {
       scriptReconcile([SAMPLE_POSITION], []);
       await connectDemo();
