@@ -613,7 +613,9 @@ async function main() {
       ledgerRows.rows.some((row) => row.name === "BackfillBrokerCloseBarrierReasons1793495100000"),
       "predecessor ledger must contain the production orphan record",
     );
-    const pendingNames = files.slice(PREDECESSOR_COUNT).map((name) => name.slice(14, -3));
+    const pendingNames = files
+      .slice(PREDECESSOR_COUNT)
+      .map((name) => name.slice(14, -3) + name.slice(0, 13));
     assert(pendingNames.length === 6, "expected exactly six pending migrations");
     await upgradeClient.end();
 
@@ -689,7 +691,7 @@ async function main() {
     for (let i = 0; i < PREDECESSOR_COUNT; i++)
       await tamper.query("INSERT INTO migrations (timestamp, name) VALUES ($1, $2)", [
         files[i].slice(0, 13),
-        files[i].slice(14, -3),
+        files[i].slice(14, -3) + files[i].slice(0, 13),
       ]);
     await tamper.query("INSERT INTO migrations (timestamp, name) VALUES ($1, $2)", [
       "1799999999999",
@@ -713,7 +715,7 @@ async function main() {
     for (let i = 0; i < PREDECESSOR_COUNT; i++)
       await reset.query("INSERT INTO migrations (timestamp, name) VALUES ($1, $2)", [
         files[i].slice(0, 13),
-        files[i].slice(14, -3),
+        files[i].slice(14, -3) + files[i].slice(0, 13),
       ]);
     await reset.end();
     const flipped = [...pendingNames];

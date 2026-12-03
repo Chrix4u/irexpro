@@ -183,7 +183,9 @@ async function seedDatabase(client, reseed) {
     for (const fileName of compiled)
       await client.query(
         "INSERT INTO migrations (timestamp, name) VALUES ($1, $2)",
-        [fileName.slice(0, 13), fileName.slice(14, -3)],
+        // Ledger names are the full migration class names (<Base><timestamp>),
+        // exactly as TypeORM records them.
+        [fileName.slice(0, 13), fileName.slice(14, -3) + fileName.slice(0, 13)],
       );
   }
   await client.query(`CREATE TABLE broker.broker_connections (

@@ -721,10 +721,9 @@ function loadCompiledMigrationInventory(distRoot) {
     if (!exported) throw new Error("MIGRATION_CLASS_MISSING:" + fileName);
     const instance = new exported();
     const migrationName = instance.name ?? exported.name;
-    const timestamp = String(
-      instance.timestamp ?? fileName.slice(0, 13),
-    );
-    if (migrationName !== fileName.slice(14, -3))
+    const timestamp = String(instance.timestamp ?? fileName.slice(0, 13));
+    // File convention: <timestamp>-<Base>.js with class <Base><timestamp>.
+    if (migrationName !== fileName.slice(14, -3) + timestamp)
       throw new Error("MIGRATION_IDENTITY_MISMATCH:" + fileName);
     if (!/^\d{13}$/.test(timestamp) || !migrationName.endsWith(timestamp))
       throw new Error("MIGRATION_TIMESTAMP_INVALID:" + fileName);
