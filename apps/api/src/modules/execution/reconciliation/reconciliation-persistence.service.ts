@@ -231,6 +231,7 @@ export class ReconciliationPersistenceService {
       internalRefId: string | null;
       providerRef: string | null;
       resolution: string;
+      terminalTradeWarning?: { userId: string; observedBefore: Date };
     }>,
   ): Promise<
     Array<{ id: string; type: string; internalRefId: string | null; providerRef: string | null }>
@@ -249,6 +250,16 @@ export class ReconciliationPersistenceService {
       await manager.query('SELECT pg_advisory_xact_lock($1)', [lockKey]);
 
       for (const ref of refs) {
+        const terminal = ref.terminalTradeWarning;
+        if (
+          terminal &&
+          (!terminal.userId ||
+            !Number.isFinite(terminal.observedBefore.getTime()) ||
+            !['POSITION_CLOSED_EXTERNALLY', 'UNRESOLVED_EXECUTION_RESULT'].includes(ref.type) ||
+            !ref.internalRefId ||
+            !ref.providerRef)
+        )
+          continue;
         const result = await manager.query(
           `UPDATE reconciliation.discrepancies
            SET status = 'RESOLVED',
@@ -261,6 +272,19 @@ export class ReconciliationPersistenceService {
              AND COALESCE(internal_ref_id, '') = COALESCE($4, '')
              AND COALESCE(provider_ref, '') = COALESCE($5, '')
              AND status = 'OPEN'
+             ${
+               terminal
+                 ? `AND user_id = $6::uuid AND internal_ref_type = 'TRADE' AND severity = 'WARNING'
+             AND last_seen_at <= $7::timestamptz
+             AND EXISTS (
+               SELECT 1 FROM trading.trades t WHERE t.id::text = reconciliation.discrepancies.internal_ref_id
+                 AND t.user_id = reconciliation.discrepancies.user_id
+                 AND t.broker_connection_id = reconciliation.discrepancies.broker_connection_id
+                 AND t.status = 'CLOSED'
+                 AND reconciliation.discrepancies.provider_ref IN (t.external_order_id,t.external_position_id)
+             )`
+                 : ''
+             }
            RETURNING id, discrepancy_type, internal_ref_id, provider_ref`,
           [
             brokerConnectionId,
@@ -268,6 +292,7 @@ export class ReconciliationPersistenceService {
             ref.resolution.slice(0, 500),
             ref.internalRefId,
             ref.providerRef,
+            ...(terminal ? [terminal.userId, terminal.observedBefore] : []),
           ],
         );
         // UPDATE ... RETURNING arrives as [rows, rowCount] on the Postgres

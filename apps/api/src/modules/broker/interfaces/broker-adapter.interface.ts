@@ -122,6 +122,12 @@ export interface IBrokerAdapter {
    */
   getCompleteClosedTrades?(from: Date, to: Date): Promise<BrokerClosedTrade[]>;
 
+  /** Read-only exact native opening + full terminal closing deal proof.
+   * Missing or incomplete evidence is never a reason to book a close. */
+  getVerifiedLiveTerminalClose?(
+    input: LiveTerminalCloseFingerprint,
+  ): Promise<VerifiedLiveTerminalClose | null>;
+
   /**
    * DEMO-only native opening-deal proof for a legacy reference that may be
    * either an order ID or a position ID. Never infer the position solely
@@ -328,6 +334,31 @@ export interface BrokerOrderModification {
   newTrailingStop?: string;
 }
 
+/** Internal observation only. Native IDs are private; do not expose the
+ * receipt in API responses, general audit metadata or provider requests. */
+export interface LiveRelativeProtectionReceipt {
+  accountId: string;
+  symbolId: string;
+  symbolDigits: number;
+  instrument: string;
+  direction: 'BUY' | 'SELL';
+  lotSize: string;
+  quote: string;
+  quoteObservedAt: string;
+  requestObservedAt: string;
+  modelStopLoss: string;
+  modelTakeProfit: string;
+  relativeStopPoints: string;
+  relativeTargetPoints: string;
+  nativeOrderId: string;
+  nativePositionId: string;
+  nativeDealId: string;
+  fillPrice: string;
+  filledAt: string;
+  nativeStopLoss: string;
+  nativeTakeProfit: string;
+}
+
 export interface BrokerOrderResult {
   success: boolean;
   externalOrderId?: string;
@@ -352,6 +383,7 @@ export interface BrokerOrderResult {
   status: 'FILLED' | 'PENDING' | 'REJECTED' | 'FAILED';
   brokerMessage?: string;
   rawResponse?: unknown;
+  liveRelativeProtectionReceipt?: LiveRelativeProtectionReceipt;
 }
 
 export interface BrokerCloseAllResult {
@@ -458,6 +490,18 @@ export type BrokerPositionDisplay = Pick<
   unrealisedPnl: string | null;
 };
 
+export interface LiveTerminalCloseFingerprint {
+  accountId: string;
+  currency: string;
+  positionId: string;
+  openingReference: string;
+  instrument: string;
+  direction: 'BUY' | 'SELL';
+  lotSize: string;
+  fillPrice: string;
+  openedAt: Date;
+}
+
 export interface BrokerClosedTrade {
   externalOrderId: string;
   instrument: string;
@@ -486,6 +530,18 @@ export interface BrokerClosedTrade {
    * (the POSITION id) — never substitute either for the other.
    */
   providerNativeOrderId?: string;
+}
+
+/** Ephemeral proof from fresh complete native history and raw reconciliation.
+ * Do not synthesize from normalized best-effort history. */
+export interface VerifiedLiveTerminalClose extends BrokerClosedTrade {
+  nativeProof: {
+    accountId: string;
+    currency: string;
+    openingOrderId: string;
+    openingDealId: string;
+    verifiedAt: Date;
+  };
 }
 
 // ─── Market data types ────────────────────────────────────────────────────────

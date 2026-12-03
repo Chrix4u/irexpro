@@ -96,6 +96,8 @@ import {
   BrokerPrice,
   DecryptedBrokerCredentials,
   IBrokerAdapter,
+  LiveTerminalCloseFingerprint,
+  VerifiedLiveTerminalClose,
   OHLCV,
   RequiredMarginParams,
 } from '../../interfaces/broker-adapter.interface';
@@ -106,6 +108,11 @@ import {
   withDefaultCertainty,
 } from '../../interfaces/provider-dispatch-certainty';
 import { redactString } from '../../../../common/utils/redact-sensitive.util';
+import { proveSingleLiveTerminalDeal } from './ctrader-live-terminal-proof';
+import {
+  captureRelativeProtectionReceipt,
+  RelativeRequestEvidence,
+} from './ctrader-live-protection-receipt';
 import { CTraderClientService } from './ctrader-client.service';
 import {
   decodeCtraderHistoricalTickSide,
@@ -1082,6 +1089,7 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       let marketRelativeStopLoss: number | null = null;
       let marketRelativeTakeProfit: number | null = null;
       let liveFullProtectionAtomic = false;
+      let relativeRequestEvidence: RelativeRequestEvidence | null = null;
       if (order.relativeStopLoss !== undefined) {
         const raw = order.relativeStopLoss;
         if (
@@ -1167,6 +1175,26 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         marketRelativeStopLoss = Number(stopPoints);
         marketRelativeTakeProfit = Number(targetPoints);
         liveFullProtectionAtomic = true;
+        if (Number.isSafeInteger(spot.timestamp) && Number.isInteger(symbol.digits)) {
+          relativeRequestEvidence = {
+            accountId: session.accountId,
+            symbolId: String(symbolId),
+            symbolDigits: symbol.digits!,
+            instrument: order.instrument,
+            direction: order.direction,
+            lotSize: order.lotSize,
+            quote: reference.toString(),
+            quoteObservedAt: new Date(spot.timestamp!).toISOString(),
+            requestObservedAt: new Date().toISOString(),
+            modelStopLoss: order.stopLoss,
+            modelTakeProfit: order.takeProfit,
+            relativeStopPoints: stopPoints,
+            relativeTargetPoints: targetPoints,
+            volumeCents,
+            symbolLotSizeCents: symbol.lotSize,
+            clientOrderId,
+          };
+        }
       }
       const payload: Record<string, unknown> = {
         ctidTraderAccountId: ctid,
@@ -1209,6 +1237,8 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         this.applyProtectionPrices(payload, order.stopLoss, order.takeProfit, symbol.digits ?? 5);
       }
 
+      if (relativeRequestEvidence)
+        relativeRequestEvidence.requestObservedAt = new Date().toISOString();
       const response = await this.client.request(
         session.env,
         CTRADER_PAYLOAD_TYPE.NEW_ORDER_REQ,
@@ -1232,6 +1262,23 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       }
 
       let result = this.mapExecutionEventToOrderResult(response, symbol.lotSize);
+      if (relativeRequestEvidence) {
+        // Capture the actual request immediately before handing it to the
+        // client, and require the original correlated full execution echo.
+        // Failure to observe evidence never changes an already executed fill.
+        try {
+          const receipt = captureRelativeProtectionReceipt(
+            relativeRequestEvidence,
+            expectCtraderPayload<CtraderExecutionEventPayload>(
+              response,
+              CTRADER_PAYLOAD_TYPE.EXECUTION_EVENT,
+            ),
+          );
+          if (receipt) result.liveRelativeProtectionReceipt = receipt;
+        } catch {
+          // No receipt; the existing conservative protection gate remains.
+        }
+      }
       // cTrader can acknowledge a MARKET order as ORDER_ACCEPTED before the
       // fill event is visible to the request/response path. Do a short,
       // read-only reconciliation by our exact idempotency label/comment so a
@@ -1595,14 +1642,23 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     }
   }
 
-  /** Strict single-page DEMO history for accounting proofs, never lossy pagination. */
+  /** Strict single-page DEMO history, never lossy pagination. */
   private async readCompleteDemoDealPage(from: Date, to: Date): Promise<CtraderDeal[]> {
-    const session = this.requireCurrentSession();
+    return this.readCompleteDealPage(from, to, BrokerMode.DEMO);
+  }
+
+  private async readCompleteDealPage(
+    from: Date,
+    to: Date,
+    mode: BrokerMode,
+    pinnedSession?: AdapterSession,
+  ): Promise<CtraderDeal[]> {
+    const session = pinnedSession ?? this.requireCurrentSession();
     const start = from.getTime();
     const end = to.getTime();
     if (
-      this.mode !== BrokerMode.DEMO ||
-      session.env !== 'DEMO' ||
+      this.mode !== mode ||
+      session.env !== mode ||
       !Number.isSafeInteger(start) ||
       !Number.isSafeInteger(end) ||
       start <= 0 ||
@@ -1611,7 +1667,7 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     ) {
       throw new BrokerAdapterError(
         BrokerErrorCode.INVALID_REQUEST,
-        'Strict history requires a bounded authenticated DEMO interval.',
+        'Strict history requires a bounded authenticated matching-mode interval.',
       );
     }
     try {
@@ -1768,6 +1824,75 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     } catch (error) {
       throw this.mapError(error);
     }
+  }
+
+  /** Exact account-scoped native history. This is a READ, not a close order. */
+  async getVerifiedLiveTerminalClose(
+    input: LiveTerminalCloseFingerprint,
+  ): Promise<VerifiedLiveTerminalClose | null> {
+    const session = this.requireCurrentSession();
+    if (
+      this.mode !== BrokerMode.LIVE ||
+      session.env !== 'LIVE' ||
+      session.accountId !== input.accountId ||
+      !/^[1-9]\d*$/.test(input.positionId) ||
+      !Number.isFinite(input.openedAt.getTime())
+    )
+      return null;
+    const observedAt = new Date();
+    const from = new Date(input.openedAt.getTime() - 60_000);
+    // Longer or truncated histories remain unresolved rather than guessed.
+    if (
+      observedAt.getTime() <= from.getTime() ||
+      observedAt.getTime() - from.getTime() > 7 * 86_400_000
+    )
+      return null;
+    const trader = await this.fetchTrader(session);
+    if (
+      String(trader.ctidTraderAccountId) !== input.accountId ||
+      (await this.resolveCurrency(session, trader)) !== input.currency
+    )
+      return null;
+    const deals = await this.readCompleteDealPage(from, observedAt, BrokerMode.LIVE, session);
+    const opening = deals.find(
+      (d) => String(d.positionId) === input.positionId && d.closePositionDetail == null,
+    );
+    if (!opening) return null;
+    const symbol = await this.resolveSymbolDetails(session, opening.symbolId);
+    if (!symbol?.lotSize) return null;
+    const proof = proveSingleLiveTerminalDeal(
+      input,
+      deals,
+      {
+        id: opening.symbolId,
+        name: this.symbolName(session, opening.symbolId),
+        lotSize: symbol.lotSize,
+      },
+      observedAt,
+    );
+    if (!proof) return null;
+    const terminal = await this.mapClosedDeal(session, proof.closing);
+    // Raw reconcile rather than filtered listOrders(): no malformed or
+    // unrecognized working order can silently disappear from this proof.
+    const snapshot = await this.fetchReconcile(session);
+    if (
+      this.mode !== BrokerMode.LIVE ||
+      this.resolveSession(input.accountId) !== session ||
+      snapshot.positions.some((p) => String(p.positionId) === input.positionId) ||
+      snapshot.orders.length !== 0
+    )
+      return null;
+    return {
+      ...terminal,
+      openedAt: new Date(proof.opening.executionTimestamp),
+      nativeProof: {
+        accountId: input.accountId,
+        currency: input.currency,
+        openingOrderId: String(proof.opening.orderId),
+        openingDealId: String(proof.opening.dealId),
+        verifiedAt: new Date(),
+      },
+    };
   }
 
   // ─── z.ai P1: independent cTrader DEMO partial-exit provider read ────────

@@ -194,12 +194,18 @@ describe('StateReconciliationService — Phase E: credential lifecycle + securit
 
 describe('StateReconciliationService', () => {
   let service: StateReconciliationService;
-  let tradeRepo: { find: jest.Mock; findOne: jest.Mock; createQueryBuilder: jest.Mock };
+  let tradeRepo: {
+    find: jest.Mock;
+    findOne: jest.Mock;
+    createQueryBuilder: jest.Mock;
+    manager: { query: jest.Mock };
+  };
   let orderRepo: { find: jest.Mock; createQueryBuilder: jest.Mock };
   let accountRepo: { findOne: jest.Mock; createQueryBuilder: jest.Mock };
   let brokerService: {
     applyProviderAccountSnapshot: jest.Mock;
     findConnectionsByIds: jest.Mock;
+    findConnectionById: jest.Mock;
     assertConnectionEnvironment: jest.Mock;
   };
   let adapterRegistry: { getAdapterForConnection: jest.Mock };
@@ -215,6 +221,7 @@ describe('StateReconciliationService', () => {
   };
   let resolution: {
     closeTradeFromProvider: jest.Mock;
+    closeTradeFromVerifiedLiveProof: jest.Mock;
     recoverTradeToOpen: jest.Mock;
     resolveOrderFromProviderState: jest.Mock;
     backfillClosedDemoSettlement: jest.Mock;
@@ -233,6 +240,7 @@ describe('StateReconciliationService', () => {
     getPositionById: jest.Mock;
     getClosedTrades: jest.Mock;
     getCompleteClosedTrades: jest.Mock;
+    getVerifiedLiveTerminalClose: jest.Mock;
     getDemoOpeningPositionRef: jest.Mock;
     getOrderById: jest.Mock;
     modifyOrder: jest.Mock;
@@ -257,6 +265,7 @@ describe('StateReconciliationService', () => {
       getPositionById: jest.fn().mockResolvedValue(null),
       getClosedTrades: jest.fn().mockResolvedValue([]),
       getCompleteClosedTrades: jest.fn().mockResolvedValue([]),
+      getVerifiedLiveTerminalClose: jest.fn().mockResolvedValue(null),
       getDemoOpeningPositionRef: jest.fn().mockResolvedValue(null),
       getOrderById: jest.fn().mockResolvedValue(null),
       modifyOrder: jest.fn().mockResolvedValue({ success: true, status: 'FILLED' }),
@@ -270,6 +279,9 @@ describe('StateReconciliationService', () => {
         where: jest.fn().mockReturnThis(),
         getRawMany: jest.fn().mockResolvedValue([]),
       }),
+      manager: {
+        query: jest.fn().mockResolvedValue([]),
+      },
     };
     orderRepo = {
       find: jest.fn().mockResolvedValue([]),
@@ -290,6 +302,7 @@ describe('StateReconciliationService', () => {
       applyProviderAccountSnapshot: jest.fn().mockResolvedValue(undefined),
       assertConnectionEnvironment: jest.fn().mockResolvedValue(undefined),
       findConnectionsByIds: jest.fn().mockResolvedValue([]),
+      findConnectionById: jest.fn(),
     };
     adapterRegistry = { getAdapterForConnection: jest.fn().mockReturnValue(adapter) };
     encryptionService = { decrypt: jest.fn() };
@@ -306,6 +319,7 @@ describe('StateReconciliationService', () => {
     };
     resolution = {
       closeTradeFromProvider: jest.fn().mockResolvedValue(true),
+      closeTradeFromVerifiedLiveProof: jest.fn().mockResolvedValue(false),
       recoverTradeToOpen: jest.fn().mockResolvedValue(true),
       resolveOrderFromProviderState: jest.fn().mockResolvedValue(false),
       backfillClosedDemoSettlement: jest.fn().mockResolvedValue(true),
@@ -1379,6 +1393,245 @@ describe('StateReconciliationService', () => {
       await expect(service['findVerifiedStoredPositionRef'](trade)).resolves.toBeNull();
       expect(orderService.applyFill).not.toHaveBeenCalled();
       expect(adapter.modifyOrder).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('LIVE position identity (V1 stabilization — exact bridge)', () => {
+    const liveConn = (): BrokerConnection =>
+      ({
+        ...connection(),
+        brokerId: 'pepperstone-ctrader',
+        accountType: 'LIVE',
+        encryptedCredentials: 'encrypted',
+        credentialIv: 'iv',
+        credentialTag: 'tag',
+      }) as BrokerConnection;
+
+    const livePendingTrade = (overrides: Partial<Trade> = {}): Trade =>
+      ({
+        ...openTrade(),
+        status: TradeStatus.RECONCILIATION_PENDING,
+        externalOrderId: '123456',
+        externalPositionId: '654321',
+        fillPrice: '1.10000',
+        lotSize: '1.0000',
+        openedAt: new Date('2025-01-01T00:00:00Z'),
+        ...overrides,
+      }) as Trade;
+
+    const linkedFilledOrder = (trade: Trade): Order =>
+      ({
+        ...pendingOrder(),
+        id: 'order-1',
+        tradeId: trade.id,
+        providerOrderId: '123456',
+        providerPositionId: '654321',
+        orderKind: OrderKind.MARKET,
+        status: OrderStatus.FILLED,
+        instrument: 'EURUSD',
+        direction: TradeDirection.BUY,
+        filledQuantity: '1.0000',
+        avgFillPrice: '1.10000',
+      }) as Order;
+
+    beforeEach(() => {
+      adapter.connect.mockResolvedValue({ success: true, accountType: 'LIVE' });
+      encryptionService.decrypt.mockReturnValue({ accountId: 'live-id' });
+      resolution.closeTradeFromProvider.mockResolvedValue(false);
+      resolution.recoverTradeToOpen.mockResolvedValue(false);
+    });
+
+    it('proves a LIVE RECONCILIATION_PENDING position id through the durable FILLED-order bridge and recovers it under its true identity', async () => {
+      const trade = livePendingTrade({ externalPositionId: null });
+      // Phase 4 internal orders, then the exact bridge lookup.
+      orderRepo.find.mockResolvedValueOnce([]).mockResolvedValueOnce([linkedFilledOrder(trade)]);
+      tradeRepo.find.mockResolvedValue([trade]);
+      tradeRepo.manager.query.mockResolvedValue([]);
+      const providerPosition = {
+        externalOrderId: '654321',
+        instrument: 'EURUSD',
+        direction: 'BUY',
+        lotSize: '1.0000',
+        openPrice: '1.10000',
+        currentPrice: '1.10500',
+        stopLoss: '1.09500',
+        takeProfit: '1.11000',
+        unrealisedPnl: '10.00',
+        openedAt: new Date('2025-01-01T00:00:00Z'),
+      };
+      adapter.getPositionById.mockResolvedValue(providerPosition);
+      await service.runForConnection(liveConn());
+      // The position endpoint is probed with the PROVEN POSITION id — never
+      // the native ENTRY ORDER id (the namespace mismatch this fixes).
+      expect(adapter.getPositionById).toHaveBeenCalledWith('654321');
+      expect(adapter.getPositionById).not.toHaveBeenCalledWith('123456');
+      expect(resolution.recoverTradeToOpen).toHaveBeenCalledWith(
+        trade,
+        expect.objectContaining({ externalOrderId: '654321' }),
+      );
+    });
+
+    it.each([
+      'verified',
+      'missing',
+      'rotated',
+      'outstanding',
+      'duplicate',
+      'missing-version',
+    ] as const)(
+      'requires exact LIVE terminal proof and scope before releasing allocation (%s)',
+      async (scenario) => {
+        const conn = {
+          ...liveConn(),
+          accountId: '1234',
+          accountCurrency: 'USD',
+          credentialGeneration: 3,
+          deletedAt: null,
+        };
+        const trade = livePendingTrade({ accountCurrency: 'USD' });
+        tradeRepo.find.mockResolvedValue([trade]);
+        tradeRepo.createQueryBuilder.mockReturnValue({
+          addSelect: jest.fn().mockReturnThis(),
+          where: jest.fn().mockReturnThis(),
+          take: jest.fn().mockReturnThis(),
+          getRawAndEntities: jest.fn().mockResolvedValue({
+            entities: scenario === 'duplicate' ? [trade, { ...trade, id: 'other' }] : [trade],
+            raw:
+              scenario === 'duplicate'
+                ? [{ strict_row_version: '100' }, { strict_row_version: '101' }]
+                : [{ strict_row_version: scenario === 'missing-version' ? null : '100' }],
+          }),
+        });
+        orderRepo.find.mockResolvedValue([]);
+        if (scenario === 'outstanding')
+          orderRepo.find.mockResolvedValueOnce([]).mockResolvedValueOnce([pendingOrder()]);
+        adapter.getAccountInfo.mockResolvedValue({
+          ...(await adapter.getAccountInfo()),
+          accountId: '1234',
+          currency: 'USD',
+        });
+        brokerService.findConnectionById.mockResolvedValue(
+          scenario === 'rotated' ? { ...conn, credentialGeneration: 4 } : conn,
+        );
+        const proof = {
+          nativeProof: { accountId: '1234', currency: 'USD', verifiedAt: new Date() },
+        };
+        adapter.getVerifiedLiveTerminalClose.mockResolvedValue(
+          scenario === 'missing' ? null : proof,
+        );
+        resolution.closeTradeFromVerifiedLiveProof.mockResolvedValue(true);
+        await service.runForConnection(conn);
+        expect(resolution.closeTradeFromProvider).not.toHaveBeenCalled();
+        if (scenario === 'verified') {
+          expect(resolution.closeTradeFromVerifiedLiveProof).toHaveBeenCalledWith(
+            trade,
+            proof,
+            '100',
+          );
+          expect(allocationService.releaseAllocationForIntent).toHaveBeenCalledWith(
+            trade.tradeIntentId,
+            'PROVIDER_POSITION_CLOSED',
+          );
+          expect(persistence.resolveDiscrepanciesByRef.mock.calls[0][1]).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                type: ReconciliationDiscrepancyType.POSITION_CLOSED_EXTERNALLY,
+                internalRefId: trade.id,
+                providerRef: '123456',
+                terminalTradeWarning: {
+                  userId: trade.userId,
+                  observedBefore: proof.nativeProof.verifiedAt,
+                },
+              }),
+              expect.objectContaining({
+                type: ReconciliationDiscrepancyType.UNRESOLVED_EXECUTION_RESULT,
+                internalRefId: trade.id,
+                providerRef: '123456',
+              }),
+            ]),
+          );
+        } else {
+          expect(resolution.closeTradeFromVerifiedLiveProof).not.toHaveBeenCalled();
+          expect(allocationService.releaseAllocationForIntent).not.toHaveBeenCalled();
+        }
+      },
+    );
+
+    it('never hides a pending LIVE warning using an unrelated settlement ledger row', async () => {
+      const trade = livePendingTrade();
+      tradeRepo.find.mockResolvedValue([trade]);
+      orderRepo.find.mockResolvedValue([]);
+      tradeRepo.manager.query.mockResolvedValue([
+        { broker_trade_id: '654321', instrument: 'EURUSD', direction: 'BUY', volume: '1.0000' },
+      ]);
+      await service.runForConnection(liveConn());
+      expect(tradeRepo.manager.query).not.toHaveBeenCalled();
+      expect(persistence.persistDiscrepancies.mock.calls[0][2]).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: ReconciliationDiscrepancyType.UNRESOLVED_EXECUTION_RESULT,
+            internalRefId: trade.id,
+          }),
+        ]),
+      );
+      expect(resolution.closeTradeFromProvider).not.toHaveBeenCalled();
+    });
+
+    it('keeps the warning when the settlement evidence does not exactly match (volume mismatch)', async () => {
+      const trade = livePendingTrade();
+      tradeRepo.find.mockResolvedValue([trade]);
+      orderRepo.find.mockResolvedValue([]);
+      tradeRepo.manager.query.mockResolvedValue([
+        { broker_trade_id: '654321', instrument: 'EURUSD', direction: 'BUY', volume: '2.0000' },
+      ]);
+      await service.runForConnection(liveConn());
+      const persistedCandidates = persistence.persistDiscrepancies.mock.calls[0][2] as Array<{
+        type: string;
+        internalRefId: string | null;
+      }>;
+      expect(
+        persistedCandidates.find(
+          (c) =>
+            c.type === ReconciliationDiscrepancyType.UNRESOLVED_EXECUTION_RESULT &&
+            c.internalRefId === trade.id,
+        ),
+      ).toBeDefined();
+      const refs = (persistence.resolveDiscrepanciesByRef.mock.calls[0][1] ?? []) as Array<{
+        internalRefId: string | null;
+      }>;
+      expect(refs.find((r) => r.internalRefId === trade.id)).toBeUndefined();
+    });
+
+    it('never treats a native ENTRY ORDER id as the settlement position identity', async () => {
+      const trade = livePendingTrade({ externalPositionId: null });
+      // No linked order row → the bridge cannot prove a position id.
+      orderRepo.find.mockResolvedValue([]);
+      tradeRepo.find.mockResolvedValue([trade]);
+      tradeRepo.manager.query.mockResolvedValue([
+        // A settlement row keyed by the ORDER id must NOT prove the trade —
+        // order-id and position-id namespaces are never interchangeable.
+        { broker_trade_id: '123456', instrument: 'EURUSD', direction: 'BUY', volume: '1.0000' },
+      ]);
+      await service.runForConnection(liveConn());
+      const persistedCandidates = persistence.persistDiscrepancies.mock.calls[0][2] as Array<{
+        type: string;
+        internalRefId: string | null;
+      }>;
+      expect(
+        persistedCandidates.find(
+          (c) =>
+            c.type === ReconciliationDiscrepancyType.UNRESOLVED_EXECUTION_RESULT &&
+            c.internalRefId === trade.id,
+        ),
+      ).toBeDefined();
+    });
+
+    it('does not consult the settlement ledger for DEMO connections (DEMO rows converge via the DEMO sweeps)', async () => {
+      const trade = livePendingTrade();
+      tradeRepo.find.mockResolvedValue([trade]);
+      orderRepo.find.mockResolvedValue([]);
+      await service.runForConnection(connection());
+      expect(tradeRepo.manager.query).not.toHaveBeenCalled();
     });
   });
 

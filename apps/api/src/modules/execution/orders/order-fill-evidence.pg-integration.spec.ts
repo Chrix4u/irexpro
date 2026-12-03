@@ -81,13 +81,14 @@ describe('OrderService.applyFill — real PostgreSQL ledger proof', () => {
           requested_quantity, status, filled_quantity, submitted_at)
        VALUES ($1, $2, $3, gen_random_uuid()::text,
                'MARKET', 'IOC', 'EURUSD', 'BUY',
-               $4, 'ACKNOWLEDGED', 0, NOW())
+               $4, $5, 0, NOW())
        RETURNING id`,
       [
         userId,
         connectionId,
         `pg-spec-${seedSeq}-${overrides['client_order_id'] ?? 'order'}`,
         overrides['requested_quantity'] ?? '0.5000',
+        overrides['status'] ?? 'ACKNOWLEDGED',
       ],
     );
     return rows[0]!.id;
@@ -218,6 +219,62 @@ describe('OrderService.applyFill — real PostgreSQL ledger proof', () => {
       await manager.query('TRUNCATE TABLE trading.order_fill_evidence, trading.orders');
     });
   });
+
+  // Synthetic cohort only. Reproduce the scale and state of the historical
+  // maintenance backlog, without copying any private customer/broker data
+  // into this public repository. This is not certification of native history.
+  it('books an exact 249-row synthetic reconciliation cohort and leaves nine unproven rows untouched', async () => {
+    const ids: string[] = [];
+    for (let n = 0; n < 258; n++) {
+      ids.push(
+        await seedOrder({
+          status: OrderStatus.RECONCILIATION_PENDING,
+          requested_quantity: '0.1000',
+        }),
+      );
+    }
+    for (let n = 0; n < 249; n++) {
+      const fill = {
+        quantity: '0.1000',
+        price: '1.10000000',
+        providerOrderId: String(100000 + n),
+        providerPositionId: String(200000 + n),
+        providerDealId: String(300000 + n),
+      };
+      const booked = await service.applyFill(ids[n]!, fill);
+      expect(booked.status).toBe(OrderStatus.FILLED);
+      expect(booked.filledQuantity).toBe('0.1000');
+      expect(booked.providerDealId).toBe(fill.providerDealId);
+      const replay = await service.applyFill(ids[n]!, fill);
+      expect(replay.status).toBe(OrderStatus.FILLED);
+      expect(replay.filledQuantity).toBe('0.1000');
+    }
+    const [counts] = await dataSource.query(
+      `
+      SELECT count(*) FILTER(WHERE status='FILLED')::int AS filled,
+             count(*) FILTER(WHERE status='RECONCILIATION_PENDING')::int AS pending
+      FROM trading.orders WHERE id=ANY($1::uuid[])`,
+      [ids],
+    );
+    expect(counts).toEqual({ filled: 249, pending: 9 });
+    const [ledger] = await dataSource.query(
+      `
+      SELECT count(*)::int AS fills,count(DISTINCT provider_deal_id)::int AS deals,
+             sum(quantity)::numeric(12,4)::text AS volume
+      FROM trading.order_fill_evidence WHERE order_id=ANY($1::uuid[])`,
+      [ids],
+    );
+    expect(ledger).toEqual({ fills: 249, deals: 249, volume: '24.9000' });
+    const [exceptions] = await dataSource.query(
+      `
+      SELECT count(*)::int AS untouched FROM trading.orders
+      WHERE id=ANY($1::uuid[]) AND status='RECONCILIATION_PENDING'
+      AND filled_quantity=0 AND avg_fill_price IS NULL AND provider_deal_id IS NULL
+      AND provider_order_id IS NULL AND provider_position_id IS NULL`,
+      [ids.slice(249)],
+    );
+    expect(exceptions.untouched).toBe(9);
+  }, 120_000);
 
   it('closes the confirmed partial-fill replay defect (A 0.10, B 0.10, replayed A stays 0.20)', async () => {
     const orderId = await seedOrder({ requested_quantity: '0.5000' });

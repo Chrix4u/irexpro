@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { IsNull, Raw, Repository } from 'typeorm';
 import { Trade, TradeCloseReason, TradeStatus } from '../entities/trade.entity';
 import { Order } from '../orders/order.entity';
 import { OrderKind, OrderStatus } from '../orders/order.enums';
@@ -15,6 +15,7 @@ import {
   BrokerClosedTrade,
   BrokerOrderState,
   BrokerPosition,
+  VerifiedLiveTerminalClose,
 } from '../../broker/interfaces/broker-adapter.interface';
 import { compareDecimal } from './reconciliation-comparator';
 import { ExactDecimal } from '../../../common/utils/exact-decimal';
@@ -258,9 +259,87 @@ export class ReconciliationResolutionService {
    * Guarded OPEN/RECONCILIATION_PENDING → CLOSED; returns true when THIS
    * call performed the transition (concurrent resolvers get false).
    */
+  /** An authenticated complete native deal chain is required for LIVE
+   * terminal convergence. Never infer execution of a local pending order
+   * from an external position closure. */
+  async closeTradeFromVerifiedLiveProof(
+    trade: Trade,
+    proof: VerifiedLiveTerminalClose,
+    rowVersion: string,
+  ): Promise<boolean> {
+    const native = proof.nativeProof;
+    const exact = (a: string | null, b: string | null): boolean => {
+      const x = a == null ? null : ExactDecimal.tryParse(a);
+      const y = b == null ? null : ExactDecimal.tryParse(b);
+      return x !== null && y !== null && x.eq(y);
+    };
+    const canonicalFx = (v: string): string =>
+      /^[A-Za-z]{3}\/?[A-Za-z]{3}$/.test(v) ? v.replace('/', '').toUpperCase() : v;
+    const observed = native?.verifiedAt instanceof Date ? native.verifiedAt.getTime() : NaN;
+    const age = Date.now() - observed;
+    if (
+      typeof rowVersion !== 'string' ||
+      !/^[1-9][0-9]{0,9}$/.test(rowVersion) ||
+      !native ||
+      !Number.isFinite(age) ||
+      age < 0 ||
+      age > 10_000 ||
+      !trade.externalPositionId ||
+      proof.externalOrderId !== trade.externalPositionId ||
+      ![
+        proof.externalOrderId,
+        proof.providerDealId,
+        proof.providerNativeOrderId,
+        native.openingOrderId,
+        native.openingDealId,
+        native.accountId,
+      ].every((v) => typeof v === 'string' && /^[1-9]\d*$/.test(v)) ||
+      !trade.externalOrderId ||
+      ![native.openingOrderId, trade.externalPositionId].includes(trade.externalOrderId) ||
+      !trade.accountCurrency ||
+      native.currency !== trade.accountCurrency ||
+      ![TradeStatus.OPEN, TradeStatus.RECONCILIATION_PENDING].includes(trade.status) ||
+      !['BUY', 'SELL'].includes(trade.direction) ||
+      proof.direction !== (trade.direction === 'BUY' ? 'SELL' : 'BUY') ||
+      proof.providerNativeOrderId === native.openingOrderId ||
+      proof.providerDealId === native.openingDealId ||
+      !ExactDecimal.tryParse(trade.lotSize)?.isPositive() ||
+      !ExactDecimal.tryParse(trade.fillPrice ?? '')?.isPositive() ||
+      canonicalFx(proof.instrument) !== canonicalFx(trade.instrument) ||
+      !exact(trade.lotSize, proof.lotSize) ||
+      !exact(trade.fillPrice, proof.openPrice) ||
+      !trade.openedAt ||
+      !Number.isFinite(trade.openedAt.getTime()) ||
+      !Number.isFinite(proof.openedAt.getTime()) ||
+      !Number.isFinite(proof.closedAt.getTime()) ||
+      Math.abs(proof.openedAt.getTime() - trade.openedAt.getTime()) > 60_000 ||
+      proof.closedAt.getTime() < proof.openedAt.getTime() ||
+      proof.closedAt.getTime() > observed ||
+      !ExactDecimal.tryParse(proof.closePrice)?.isPositive() ||
+      ![proof.realisedPnl, proof.commission, proof.swap].every(
+        (v) => typeof v === 'string' && ExactDecimal.tryParse(v) !== null,
+      ) ||
+      trade.exitPrice !== null ||
+      trade.realisedPnl !== null ||
+      trade.closedAt !== null ||
+      !(trade.updatedAt instanceof Date) ||
+      !Number.isFinite(trade.updatedAt.getTime())
+    )
+      return false;
+    return this.closeTradeWithProviderEvidence(trade, proof, rowVersion);
+  }
+
   async closeTradeFromProvider(
     trade: Trade,
     closedTrade: BrokerClosedTrade | null,
+  ): Promise<boolean> {
+    return this.closeTradeWithProviderEvidence(trade, closedTrade, null);
+  }
+
+  private async closeTradeWithProviderEvidence(
+    trade: Trade,
+    closedTrade: BrokerClosedTrade | null,
+    strictLiveTerminal: string | null,
   ): Promise<boolean> {
     TradeStateMachine.assertTransition(trade.status, TradeStatus.CLOSED);
 
@@ -320,7 +399,28 @@ export class ReconciliationResolutionService {
           : 'DURABLE_TRADE_TELEMETRY'
         : null;
 
-    const result = await this.tradeRepo.update({ id: trade.id, status: trade.status }, {
+    const where = strictLiveTerminal
+      ? {
+          // PostgreSQL retains microseconds which Date truncates. The row
+          // version was read in the SAME SELECT as the complete trade.
+          id: Raw((alias) => `${alias} = :strictTradeId AND xmin::text = :strictRowVersion`, {
+            strictTradeId: trade.id,
+            strictRowVersion: strictLiveTerminal,
+          }),
+          status: trade.status,
+          userId: trade.userId,
+          brokerConnectionId: trade.brokerConnectionId,
+          externalPositionId: trade.externalPositionId!,
+          externalOrderId: trade.externalOrderId!,
+          lotSize: trade.lotSize,
+          fillPrice: trade.fillPrice!,
+          accountCurrency: trade.accountCurrency!,
+          closedAt: IsNull(),
+          exitPrice: IsNull(),
+          realisedPnl: IsNull(),
+        }
+      : { id: trade.id, status: trade.status };
+    const result = await this.tradeRepo.update(where, {
       status: TradeStatus.CLOSED,
       exitPrice,
       realisedPnl,
@@ -365,6 +465,18 @@ export class ReconciliationResolutionService {
         // Absence in a provider snapshot proves neither a deal timestamp nor
         // its economics. Preserve the local observation separately.
         providerClosedAt: closedTrade ? closedTrade.closedAt.toISOString() : null,
+        ...(strictLiveTerminal
+          ? {
+              nativeTerminalProof: true,
+              providerPositionId: closedTrade?.externalOrderId,
+              providerCloseOrderId: closedTrade?.providerNativeOrderId,
+              providerCloseDealId: closedTrade?.providerDealId,
+              providerOpeningOrderId: (closedTrade as VerifiedLiveTerminalClose).nativeProof
+                .openingOrderId,
+              providerOpeningDealId: (closedTrade as VerifiedLiveTerminalClose).nativeProof
+                .openingDealId,
+            }
+          : {}),
         internalClosedAt: closedAt.toISOString(),
         closeTimeSource: closedTrade ? 'PROVIDER_DEAL' : 'LOCAL_RECONCILIATION_OBSERVATION',
         externalOrderId: trade.externalOrderId,
@@ -402,7 +514,11 @@ export class ReconciliationResolutionService {
     // RECONCILIATION_PENDING forever while the trade itself closed (the
     // stranded-bookkeeping defect). The broker deal in hand now converges the
     // stranded close order through the fill-bearing applyFill CAS.
-    await this.convergeStrandedOrdersAfterProviderClose(trade, closedTrade);
+    // Strict LIVE proof establishes the terminal position, not ownership of
+    // any subsequently discovered pending order. Leave order attribution to
+    // its own exact native proof and preserve unresolved warnings.
+    if (!strictLiveTerminal)
+      await this.convergeStrandedOrdersAfterProviderClose(trade, closedTrade);
 
     return true;
   }

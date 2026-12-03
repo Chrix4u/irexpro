@@ -19,6 +19,8 @@ import {
 } from './order.enums';
 import { OrderStateMachine } from './order-state-machine';
 import { compareDecimal } from '../reconciliation/reconciliation-comparator';
+import type { LiveRelativeProtectionReceipt } from '../../broker/interfaces/broker-adapter.interface';
+import { exactRelativeProtectionGeometry } from '../../broker/adapters/ctrader/ctrader-live-protection-receipt';
 
 /** Non-terminal order statuses the reconciliation cycle may still converge. */
 const RECONCILABLE_ORDER_STATUSES: OrderStatus[] = [
@@ -782,6 +784,81 @@ export class OrderService {
 
       return this.hydrateOrderRow(rows[0]!);
     });
+  }
+
+  /** Persist an observation only after the ordinary fill accounting has
+   * committed. Never synthesize a receipt from model or position prices.
+   * Missing evidence is not an error in the already-booked fill. */
+  async recordLiveRelativeProtectionReceipt(
+    order: Order,
+    credentialGeneration: number,
+    receipt: LiveRelativeProtectionReceipt,
+  ): Promise<boolean> {
+    if (
+      !Number.isInteger(credentialGeneration) ||
+      credentialGeneration < 0 ||
+      order.status !== OrderStatus.FILLED ||
+      order.orderKind !== OrderKind.MARKET ||
+      order.providerOrderId !== receipt.nativeOrderId ||
+      order.providerPositionId !== receipt.nativePositionId ||
+      order.instrument !== receipt.instrument ||
+      order.direction !== receipt.direction ||
+      !order.tradeId ||
+      !order.avgFillPrice ||
+      !exactRelativeProtectionGeometry(receipt) ||
+      compareDecimal(order.requestedQuantity, receipt.lotSize) !== 0 ||
+      compareDecimal(order.filledQuantity, receipt.lotSize) !== 0 ||
+      compareDecimal(order.avgFillPrice, receipt.fillPrice) !== 0
+    )
+      return false;
+    const rows = (await this.dataSource.query(
+      `INSERT INTO trading.live_relative_protection_receipts
+        (order_id,trade_id,user_id,broker_connection_id,allocation_id,credential_generation,
+         native_order_id,native_position_id,native_deal_id,receipt,risk_snapshot)
+       SELECT o.id,t.id,o.user_id,o.broker_connection_id,ca.id,b.credential_generation,
+         $5::text,$6::text,$7::text,$8::jsonb,
+         jsonb_build_object('accountCurrency',ca.account_currency,'allocatedLots',ca.allocated_lots::text,
+           'stopLossDistance',ca.sizing_inputs->>'stopLossDistance',
+           'finalRiskAtStop',ca.sizing_inputs->>'finalRiskAtStop',
+           'riskReferenceEntryPrice',ca.sizing_inputs->>'riskReferenceEntryPrice',
+           'contractSize',ca.sizing_inputs->>'contractSize',
+           'riskCurrencyConversionRate',ca.sizing_inputs->>'riskCurrencyConversionRate')
+       FROM trading.orders o
+       JOIN trading.trades t ON t.id=o.trade_id AND t.user_id=o.user_id AND t.broker_connection_id=o.broker_connection_id
+       JOIN broker.broker_connections b ON b.id=o.broker_connection_id AND b.user_id=o.user_id
+       JOIN trading.capital_allocations ca ON ca.trade_intent_id=t.trade_intent_id
+         AND ca.user_id=o.user_id AND ca.broker_connection_id=o.broker_connection_id
+       WHERE o.id=$1 AND o.user_id=$2 AND o.broker_connection_id=$3 AND b.credential_generation=$4
+         AND o.status='FILLED' AND o.order_kind='MARKET' AND o.provider_order_id=$5::text AND o.provider_position_id=$6::text
+         AND b.account_id=$9::text AND b.account_type='LIVE' AND b.broker_id='pepperstone-ctrader'
+         AND b.provider_broker_identity='pepperstone' AND b.account_currency='USD' AND b.deleted_at IS NULL
+         AND b.credential_status='VERIFIED' AND b.authorization_status='ACTIVE' AND b.status='CONNECTED'
+         AND o.instrument=$10::text AND o.direction::text=$11::text AND t.instrument=$10::text AND t.direction::text=$11::text
+         AND o.requested_quantity=$12::numeric AND o.filled_quantity=$12::numeric AND o.avg_fill_price=$13::numeric
+         AND t.lot_size=$12::numeric AND t.stop_loss=$14::numeric AND t.take_profit=$15::numeric
+         AND t.account_currency='USD' AND t.status IN ('PENDING','OPEN','RECONCILIATION_PENDING')
+         AND ca.status='ACTIVE' AND ca.account_currency='USD' AND ca.allocated_lots=$12::numeric
+         AND ca.instrument=$10::text AND ca.direction::text=$11::text AND ca.created_at <= o.submitted_at
+       ON CONFLICT DO NOTHING RETURNING order_id`,
+      [
+        order.id,
+        order.userId,
+        order.brokerConnectionId,
+        credentialGeneration,
+        receipt.nativeOrderId,
+        receipt.nativePositionId,
+        receipt.nativeDealId,
+        JSON.stringify(receipt),
+        receipt.accountId,
+        receipt.instrument,
+        receipt.direction,
+        receipt.lotSize,
+        receipt.fillPrice,
+        receipt.modelStopLoss,
+        receipt.modelTakeProfit,
+      ],
+    )) as Array<{ order_id: string }>;
+    return rows.length === 1 && rows[0].order_id === order.id;
   }
 
   // ─── Reads ────────────────────────────────────────────────────────────────
