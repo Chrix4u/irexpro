@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type {
+  AiAutomationRuntimeStatusView,
   ClosedTradeReportSummaryView,
   TradingSessionView,
   UserCapitalAllocationView,
@@ -23,6 +24,7 @@ export interface SimpleTraderOverviewProps {
   allocation: UserCapitalAllocationView | null;
   report: { brokerConnectionId: string; summary: ClosedTradeReportSummaryView; windowEnd: string; refreshFailed?: boolean } | null;
   lastEngineEvaluationAt?: string | null;
+  sessionRuntime?: Pick<AiAutomationRuntimeStatusView, "trading_session_id" | "registered" | "enabled" | "active" | "last_run_at" | "last_market_data_at" | "last_decision"> | null;
   positions: readonly LivePositionRowView[];
   positionFeedStatus: PositionFeedStatus;
   paperExecutionScope: string | null;
@@ -60,6 +62,19 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
     : "Session stopped";
   const activity = scopedSession?.status === "ACTIVE" && sessionKnown && controlsVerified
     && !protectionMessage && !runtimeWarning && !brokerAuthorizationRequired;
+  const sessionRuntime = sessionKnown && scopedSession?.status === "ACTIVE"
+    && !runtimeWarning && props.sessionRuntime?.trading_session_id === scopedSession.id
+    ? props.sessionRuntime : null;
+  const decisionLabels: Record<string, string> = {
+    NO_TRADE: "No qualifying trade",
+    NO_NEW_MARKET_DATA: "No new market data",
+    BLOCKED: "Entry blocked",
+    ERROR: "Evaluation error",
+    SIGNAL_PUBLISHED: "Signal published; execution not confirmed",
+  };
+  const recordedDecision = sessionRuntime?.last_decision
+    ? decisionLabels[sessionRuntime.last_decision] ?? "Evaluation recorded"
+    : "No decision recorded";
   const rows = props.positions.filter((row) => id && row.brokerConnectionId === id);
   const paper = broker?.brokerId === "paper-broker";
   const feedStatus = !id || (paper && props.paperExecutionScope !== id)
@@ -112,6 +127,32 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
         <div><span>Last recorded market evaluation</span><strong>{formatTimestamp(props.lastEngineEvaluationAt)}</strong></div>
         <small>Shared engine observation, not proof of an entry or scan for this account.</small>
       </div>
+      {scopedSession?.status === "ACTIVE" && sessionKnown && (
+        <div className="simple-trader__engine" aria-label="Selected session runtime evidence">
+          <div><span>Selected session engine</span><strong>{!sessionRuntime
+            ? "Unverified" : sessionRuntime.registered && sessionRuntime.enabled && sessionRuntime.active
+              ? "Runtime reports active" : "Runtime not active"}</strong></div>
+          {sessionRuntime && (
+            <>
+              <div><span>Last recorded cycle</span><strong>{formatTimestamp(sessionRuntime.last_run_at)}</strong></div>
+              <div><span>Market data through</span><strong>{formatTimestamp(sessionRuntime.last_market_data_at)}</strong></div>
+              <div><span>Last recorded decision</span><strong>{recordedDecision}</strong></div>
+            </>
+          )}
+          <small>Session-specific runtime evidence; an active engine is not a confirmed trade.</small>
+        </div>
+      )}
+      {allocation?.hasAllocation && (
+        <div className="simple-trader__capital">
+          <strong>AI capital allocation</strong>
+          <div className="simple-trader__metrics">
+            <div><span>Allocated</span><strong>{formatMoney(allocation.allocatedCapital, allocation.accountCurrency)}</strong></div>
+            <div><span>Committed</span><strong>{formatMoney(allocation.committedCapital, allocation.accountCurrency)}</strong></div>
+            <div><span>Available</span><strong>{formatMoney(allocation.availableCapital, allocation.accountCurrency)}</strong></div>
+          </div>
+          <small>Committed capital is margin reserved across AI trades, not a realized loss.</small>
+        </div>
+      )}
       <div className="simple-trader__metrics">
         <div><span>Closed · 24h</span><strong>{summary?.totalTrades ?? "—"}</strong></div>
         <div><span>Win rate · 24h</span><strong>{summary?.unresolvedPnlCount === 0 && summary.winRate != null ? (summary.winRate * 100).toFixed(1) + "%" : "—"}</strong></div>
@@ -132,6 +173,18 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
             <span>{outcomeCounts.other} other</span>
           </div>
           <small>Trade counts, not a profit or equity chart.</small>
+        </div>
+      )}
+      {completePnl != null && summary?.accountCurrency && (
+        <div className="simple-trader__capital">
+          <strong>{report?.refreshFailed ? "Last known profit quality · 24h" : "Profit quality · 24h"}</strong>
+          <div className="simple-trader__metrics">
+            <div><span>Gross profit</span><strong>{formatMoney(summary.grossProfit, summary.accountCurrency)}</strong></div>
+            <div><span>Gross loss</span><strong>{formatMoney(summary.grossLoss, summary.accountCurrency)}</strong></div>
+            <div><span>Net explicit costs</span><strong>{formatSignedMoney(summary.totalExplicitCosts, summary.accountCurrency)}</strong></div>
+            <div><span>Net expectancy / trade</span><strong>{formatSignedMoney(summary.expectancyPerTrade, summary.accountCurrency)}</strong></div>
+          </div>
+          <small>Costs are net broker charges; a negative value represents net credits. Win rate alone does not establish profitability.</small>
         </div>
       )}
       <div className="simple-trader__footer">
