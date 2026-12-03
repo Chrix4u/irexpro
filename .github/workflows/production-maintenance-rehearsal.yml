@@ -4,35 +4,45 @@ on:
   pull_request:
     paths:
       - "scripts/deployment/maintenance-verify.cjs"
+      - "scripts/deployment/maintenance-drain-audit.cjs"
       - "scripts/deployment/production-maintenance-orchestrator.cjs"
       - "scripts/deployment/production-maintenance-rehearsal-fixture.cjs"
       - "scripts/deployment/plan-historical-settlement-repair.cjs"
+      - "scripts/deployment/plan-native-demo-order-repair.cjs"
       - "scripts/deployment/native-demo-repair-transaction.cjs"
       - "scripts/deployment/historical-demo-closure-observations.cjs"
       - "scripts/deployment/test-historical-demo-closure-observations.cjs"
       - "scripts/deployment/test-account-performance-reporting-periods.cjs"
-      - "apps/api/src/modules/trading/account-performance-reporting-period*.ts"
       - "scripts/deployment/test-production-maintenance-rehearsal.cjs"
+      - "apps/api/src/modules/trading/account-performance-reporting-period*.ts"
       - "apps/api/src/database/migrations/**"
       - "apps/api/src/modules/execution/orders/**"
+      - "apps/api/src/modules/live-account/**"
       - "apps/api/src/modules/broker/adapters/ctrader/ctrader-historical-settlement-repair.ts"
+      - "packages/types/src/**"
+      - "apps/web/src/lib/**"
       - ".github/workflows/production-maintenance-rehearsal.yml"
   push:
     branches: [main]
     paths:
       - "scripts/deployment/maintenance-verify.cjs"
+      - "scripts/deployment/maintenance-drain-audit.cjs"
       - "scripts/deployment/production-maintenance-orchestrator.cjs"
       - "scripts/deployment/production-maintenance-rehearsal-fixture.cjs"
       - "scripts/deployment/plan-historical-settlement-repair.cjs"
+      - "scripts/deployment/plan-native-demo-order-repair.cjs"
       - "scripts/deployment/native-demo-repair-transaction.cjs"
       - "scripts/deployment/historical-demo-closure-observations.cjs"
       - "scripts/deployment/test-historical-demo-closure-observations.cjs"
       - "scripts/deployment/test-account-performance-reporting-periods.cjs"
-      - "apps/api/src/modules/trading/account-performance-reporting-period*.ts"
       - "scripts/deployment/test-production-maintenance-rehearsal.cjs"
+      - "apps/api/src/modules/trading/account-performance-reporting-period*.ts"
       - "apps/api/src/database/migrations/**"
       - "apps/api/src/modules/execution/orders/**"
+      - "apps/api/src/modules/live-account/**"
       - "apps/api/src/modules/broker/adapters/ctrader/ctrader-historical-settlement-repair.ts"
+      - "packages/types/src/**"
+      - "apps/web/src/lib/**"
       - ".github/workflows/production-maintenance-rehearsal.yml"
 
 permissions:
@@ -445,11 +455,236 @@ jobs:
             > "$WORK/negative-tampered-audit.json" && exit 1 || test $? -eq 12
           grep -q '"auditChain": "BROKEN"' "$WORK/negative-tampered-audit.json"
 
+      # ---------------------------------------------------------------------
+      # PRODUCTION-MODE REHEARSAL — the REAL production path on the same
+      # disposable database: closure observations + historical settlements +
+      # terminal order disposition (no local fills), activation-evidence-
+      # verified fence release, and concurrent DEMO/LIVE admission proof.
+      # ---------------------------------------------------------------------
+
+      - name: Production rehearsal - seed fresh fixture with a current-main context
+        run: |
+          set -Eeuo pipefail
+          work="$RUNNER_TEMP/rehearsal-prod"
+          status=0
+          for attempt in 1 2 3; do
+            sha="$(git ls-remote https://github.com/Chrix4u/irexpro.git main | cut -f1)"
+            echo "production rehearsal attempt $attempt with main sha $sha"
+            rm -rf "$work"; mkdir -p "$work"; chmod 700 "$work"
+            node scripts/deployment/production-maintenance-rehearsal-fixture.cjs \
+              --workdir "$work" --production-context-sha "$sha"
+            if node scripts/deployment/production-maintenance-orchestrator.cjs \
+              --context "$work/context-prod.json" --phase preverify \
+              > "$work/phase-prod-preverify.json"; then
+              status=0
+              break
+            fi
+            status=$?
+            grep -q APPROVED_SHA_NOT_CURRENT_MAIN "$work/phase-prod-preverify.json" \
+              || { cat "$work/phase-prod-preverify.json"; exit 1; }
+            echo "main advanced during attempt $attempt; retrying with a fresh context"
+          done
+          test "$status" -eq 0
+          echo "WORKPROD=$work" >> "$GITHUB_ENV"
+
+      - name: Production rehearsal - phases backup through fence-acquire
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORKPROD/context-prod.json" --phase backup | tee "$WORKPROD/phase-prod-backup.json"
+          node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORKPROD/context-prod.json" --phase drain | tee "$WORKPROD/phase-prod-drain.json"
+          node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORKPROD/context-prod.json" --phase fence-acquire | tee "$WORKPROD/phase-prod-fence-acquire.json"
+          node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORKPROD/context-prod.json" --phase rollback-verify | tee "$WORKPROD/phase-prod-rollback.json"
+
+      - name: Production rehearsal - refresh plans and preview the no-fill disposition
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/production-maintenance-rehearsal-fixture.cjs --workdir "$WORKPROD" --refresh-plans
+          node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORKPROD/context-prod.json" --phase adjudicate-preview | tee "$WORKPROD/phase-prod-preview.json"
+          grep -q 'OBSERVATION_DISPOSITION_NO_LOCAL_FILLS' "$WORKPROD/phase-prod-preview.json"
+
+      - name: Production rehearsal - session activation is refused while the fence is held
+        run: |
+          set -Eeuo pipefail
+          set +e
+          PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 \
+            -c "INSERT INTO trading.trading_sessions (status, broker_connection_id) VALUES ('ACTIVE', (SELECT broker_connection_id FROM trading.trading_sessions LIMIT 1))" \
+            > "$WORKPROD/negative-prod-activation-held.out" 2>&1
+          status=$?
+          set -e
+          test $status -ne 0
+          grep -q "Trading maintenance admission" "$WORKPROD/negative-prod-activation-held.out"
+
+      - name: Production rehearsal - tampered settlement plan rolls the whole disposition back
+        run: |
+          set -Eeuo pipefail
+          plan_file=$(ls "$WORKPROD/plans"/historical-settlement-plan-*.json | tail -1)
+          python3 - "$plan_file" <<'PY'
+          import json, sys
+          path = sys.argv[1]
+          with open(path) as handle:
+              plan = json.load(handle)
+          plan["rows"][0]["tradeVersion"] = "999999999"
+          with open(path, "w") as handle:
+              json.dump(plan, handle, indent=2)
+          PY
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORKPROD/context-prod.json" --phase adjudicate-preview \
+            > "$WORKPROD/phase-prod-preview-stale-settlement.json"
+          status=0
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORKPROD/context-prod.json" --phase adjudicate-apply \
+            > "$WORKPROD/negative-prod-joint-rollback.json" || status=$?
+          test $status -eq 12
+          grep -q 'SETTLEMENT_PREMISE_CHANGED' "$WORKPROD/negative-prod-joint-rollback.json"
+          psql() { PGPASSWORD="$DB_PASSWORD" command psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1"; }
+          test "$(psql "SELECT count(*) FROM trading.orders WHERE status='RECONCILIATION_PENDING'")" = 258
+          test "$(psql "SELECT count(*) FROM trading.historical_demo_closure_observations")" = 0
+          test "$(psql "SELECT count(*) FROM trading.orders WHERE status='PROVIDER_CLOSED_UNATTRIBUTED'")" = 0
+          test "$(psql "SELECT count(*) FROM trading.historical_demo_settlement_receipts")" = 0
+
+      - name: Production rehearsal - apply the disposition (248 observed, 3 settled, 0 local fills)
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/production-maintenance-rehearsal-fixture.cjs --workdir "$WORKPROD" --refresh-plans
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORKPROD/context-prod.json" --phase adjudicate-preview > "$WORKPROD/phase-prod-preview-2.json"
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORKPROD/context-prod.json" --phase adjudicate-apply | tee "$WORKPROD/phase-prod-apply.json"
+          grep -q '"dispositioned": 248' "$WORKPROD/phase-prod-apply.json"
+          grep -q '"localFillsRecorded": 0' "$WORKPROD/phase-prod-apply.json"
+
+      - name: Production rehearsal - accounting invariants include the disposition ledger
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORKPROD/context-prod.json" --phase accounting-verify | tee "$WORKPROD/phase-prod-accounting.json"
+          grep -q '"disposedOrders": 248' "$WORKPROD/phase-prod-accounting.json"
+
+      - name: Production rehearsal - deliver the staged runtime
+        run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORKPROD/context-prod.json" --phase deliver-runtime | tee "$WORKPROD/phase-prod-deliver.json"
+
+      - name: Production rehearsal - operator activation evidence and health verification
+        run: |
+          set -Eeuo pipefail
+          MAIN_SHA="$(python3 -c "import json;print(json.load(open('$WORKPROD/context-prod.json'))['approvedSha'])")"
+          node scripts/deployment/production-maintenance-rehearsal-fixture.cjs \
+            --workdir "$WORKPROD" --write-activation-evidence --production-context-sha "$MAIN_SHA"
+          cp "$WORKPROD/activation-evidence.json" "$WORKPROD/activation-evidence.good.json"
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORKPROD/context-prod.json" --phase health-verify | tee "$WORKPROD/phase-prod-health.json"
+
+      - name: Production rehearsal - activation evidence is independently verified
+        run: |
+          set -Eeuo pipefail
+          expect_hold() {
+            local file="$1"; local blocker="$2"
+            python3 - "$file" "$blocker" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as handle:
+              verdict = json.load(handle)
+          assert verdict["status"] == "HOLD", verdict
+          assert any(sys.argv[2] in b for b in verdict.get("blockers", [])), verdict
+          PY
+          }
+          status=0
+          mv "$WORKPROD/activation-evidence.json" "$WORKPROD/activation-evidence.hidden"
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORKPROD/context-prod.json" --phase fence-release \
+            > "$WORKPROD/negative-prod-no-activation.json" || status=$?
+          test $status -eq 12
+          expect_hold "$WORKPROD/negative-prod-no-activation.json" "ACTIVATION_EVIDENCE_MISSING"
+          mv "$WORKPROD/activation-evidence.hidden" "$WORKPROD/activation-evidence.json"
+          python3 - "$WORKPROD/activation-evidence.json" <<'PY'
+          import json, sys
+          path = sys.argv[1]
+          with open(path) as handle:
+              record = json.load(handle)
+          record["activatedAt"] = "2020-01-01T00:00:00.000Z"
+          with open(path, "w") as handle:
+              json.dump(record, handle, indent=2)
+          PY
+          status=0
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORKPROD/context-prod.json" --phase fence-release \
+            > "$WORKPROD/negative-prod-stale-activation.json" || status=$?
+          test $status -eq 12
+          expect_hold "$WORKPROD/negative-prod-stale-activation.json" "ACTIVATION_BEFORE_DELIVERY_RECEIPT"
+          python3 - "$WORKPROD/activation-evidence.json" <<'PY'
+          import json, sys
+          path = sys.argv[1]
+          with open(path) as handle:
+              record = json.load(handle)
+          record["sourceSha"] = "d" * 40
+          with open(path, "w") as handle:
+              json.dump(record, handle, indent=2)
+          PY
+          status=0
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORKPROD/context-prod.json" --phase fence-release \
+            > "$WORKPROD/negative-prod-wrong-sha.json" || status=$?
+          test $status -eq 12
+          expect_hold "$WORKPROD/negative-prod-wrong-sha.json" "ACTIVATION_SOURCE_SHA_MISMATCH"
+          python3 - "$WORKPROD/activation-evidence.json" <<'PY'
+          import json, sys
+          path = sys.argv[1]
+          with open(path) as handle:
+              record = json.load(handle)
+          record["services"]["ai"]["status"] = "stopped"
+          with open(path, "w") as handle:
+              json.dump(record, handle, indent=2)
+          PY
+          status=0
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORKPROD/context-prod.json" --phase fence-release \
+            > "$WORKPROD/negative-prod-offline-service.json" || status=$?
+          test $status -eq 12
+          expect_hold "$WORKPROD/negative-prod-offline-service.json" "ACTIVATION_SERVICE_NOT_ONLINE:ai"
+          cp "$WORKPROD/activation-evidence.good.json" "$WORKPROD/activation-evidence.json"
+
+      - name: Production rehearsal - release the fence and prove concurrent DEMO/LIVE admission
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORKPROD/context-prod.json" --phase fence-release | tee "$WORKPROD/phase-prod-release.json"
+          grep -q '"tradingAdmission": "RE-ENABLED"' "$WORKPROD/phase-prod-release.json"
+          psql() { PGPASSWORD="$DB_PASSWORD" command psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1"; }
+          DEMO_CONN="$(python3 -c "import json;print(json.load(open('$WORKPROD/fixture-state.json'))['connection'])")"
+          LIVE_CONN="$(psql "SELECT id::text FROM broker.broker_connections WHERE account_type='LIVE'")"
+          psql "INSERT INTO trading.trading_sessions (status, broker_connection_id) VALUES ('ACTIVE', '$DEMO_CONN')" > /dev/null
+          psql "INSERT INTO trading.trading_sessions (status, broker_connection_id) VALUES ('ACTIVE', '$LIVE_CONN')" > /dev/null
+          test "$(psql "SELECT count(*) FROM trading.trading_sessions WHERE status='ACTIVE'")" = 2
+          psql "UPDATE trading.trading_sessions SET status='ENDED' WHERE status='ACTIVE'" > /dev/null
+
+      - name: Production rehearsal - verify the final no-fill disposition state
+        run: |
+          set -Eeuo pipefail
+          psql() { PGPASSWORD="$DB_PASSWORD" command psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1"; }
+          test "$(psql "SELECT count(*) FROM trading.orders WHERE status='PROVIDER_CLOSED_UNATTRIBUTED'")" = 248
+          test "$(psql "SELECT count(*) FROM trading.orders WHERE status='PROVIDER_CLOSED_UNATTRIBUTED' AND filled_quantity=0 AND avg_fill_price IS NULL AND provider_order_id IS NULL AND provider_position_id IS NULL AND provider_deal_id IS NULL AND finalized_at IS NOT NULL")" = 248
+          test "$(psql "SELECT count(*) FROM trading.orders WHERE status='RECONCILIATION_PENDING'")" = 10
+          test "$(psql "SELECT count(*) FROM trading.orders WHERE status='FILLED'")" = 0
+          test "$(psql "SELECT count(*) FROM trading.order_fill_evidence")" = 0
+          test "$(psql "SELECT count(*) FROM trading.historical_demo_closure_observations")" = 248
+          test "$(psql "SELECT count(*) FROM trading.historical_demo_settlement_receipts")" = 3
+          test "$(psql "SELECT count(*) FROM trading.trades WHERE exit_price IS NULL AND realised_pnl IS NULL AND commission IS NULL AND swap IS NULL")" = 0
+          test "$(psql "SELECT count(*) FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NOT NULL")" = 0
+
+      - name: Production rehearsal - verify the production audit chain
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORKPROD/context-prod.json" --verify-audit | tee "$WORKPROD/audit-prod-verify.json"
+          grep -q '"auditChain": "INTACT"' "$WORKPROD/audit-prod-verify.json"
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORKPROD/context-prod.json" --audit-report > "$WORKPROD/audit-prod-report.json"
+          grep -q '"phase": "fence-release"' "$WORKPROD/audit-prod-report.json"
+
       - name: Destroy the disposable database secrets and plans
         if: always()
         run: |
           set +e
           rm -rf "$WORK/plans" "$WORK/audit/fence-token.json" "$WORK/audit-adopted/fence-token.json" "$WORK/wrong-adoption-token.json" "$WORK/backup.dump" 2>/dev/null || true
+          rm -rf "$WORKPROD/plans" "$WORKPROD/audit-prod/fence-token.json" "$WORKPROD/activation-evidence.json" "$WORKPROD/activation-evidence.good.json" "$WORKPROD/backup.dump" 2>/dev/null || true
 
       - name: Retain sanitized rehearsal evidence
         if: always()
@@ -462,6 +697,11 @@ jobs:
             ${{ env.WORK }}/cli-*.json
             ${{ env.WORK }}/audit-verify.json
             ${{ env.WORK }}/audit-report.json
+            ${{ env.WORKPROD }}/phase-prod-*.json
+            ${{ env.WORKPROD }}/negative-prod-*.json
+            ${{ env.WORKPROD }}/negative-prod-*.out
+            ${{ env.WORKPROD }}/audit-prod-verify.json
+            ${{ env.WORKPROD }}/audit-prod-report.json
           if-no-files-found: error
           retention-days: 14
 

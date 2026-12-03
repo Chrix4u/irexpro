@@ -38,6 +38,8 @@ const { Client } = req("pg");
 const FIXTURE_DB = "irexpro_maintenance_rehearsal";
 const APPROVED_SHA = "abad1dea" + "0".repeat(32);
 const PREDECESSOR_SHA = "b0b5eede" + "0".repeat(32);
+const HOSTED_RUN_ID = 47120107095;
+const PRODUCTION_SHAPE_SERVICES = ["api", "web", "admin", "ai"];
 
 const hash = (value) =>
   crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -65,10 +67,25 @@ function parseArgs(argv) {
   const args = {};
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--refresh-plans") args.refreshPlans = true;
+    else if (argv[i] === "--reseed") args.reseed = true;
+    else if (argv[i] === "--production-context-sha")
+      args.productionContextSha = argv[++i];
+    else if (argv[i] === "--write-activation-evidence")
+      args.writeActivationEvidence = true;
+    else if (argv[i] === "--hosted-run-id") args.hostedRunId = argv[++i];
     else if (argv[i] === "--workdir") args.workdir = argv[++i];
   }
   if (!args.workdir) throw new Error("--workdir required");
   args.workdir = path.resolve(args.workdir);
+  if (
+    args.productionContextSha !== undefined &&
+    !/^[0-9a-f]{40}$/.test(args.productionContextSha)
+  )
+    throw new Error("--production-context-sha requires 40 hex characters");
+  if (args.writeActivationEvidence && !args.productionContextSha)
+    throw new Error(
+      "--write-activation-evidence requires --production-context-sha",
+    );
   return args;
 }
 
@@ -93,6 +110,7 @@ const MIGRATION_NAMES = [
   "1796262000000-CreateHistoricalDemoSettlementReceipts",
   "1796270002000-CreateHistoricalDemoClosureObservations",
   "1796270003000-CreateAccountPerformanceReportingPeriods",
+  "1796270004000-AddProviderClosedUnattributedOrderDisposition",
 ];
 const MIGRATIONS = MIGRATION_NAMES.map((name) => {
   const module = require(
@@ -123,7 +141,11 @@ async function connect() {
   return client;
 }
 
-async function seedDatabase(client) {
+async function seedDatabase(client, reseed) {
+  if (reseed)
+    await client.query(
+      "DROP SCHEMA IF EXISTS trading CASCADE; DROP SCHEMA IF EXISTS broker CASCADE",
+    );
   await client.query("CREATE SCHEMA trading");
   await client.query("CREATE SCHEMA broker");
   await client.query(`CREATE TABLE broker.broker_connections (
@@ -619,17 +641,19 @@ function writeEnvironmentFiles(workdir) {
   );
 }
 
-function writeReleases(workdir) {
+function writeReleases(workdir, shas) {
   const releases = path.join(workdir, "releases");
-  for (const sha of [APPROVED_SHA, PREDECESSOR_SHA]) {
+  for (const sha of shas) {
     const evidence = path.join(releases, sha, "release-evidence");
     ensureDir(evidence, 0o700);
+    const installation = path.join(evidence, "INSTALLATION.json");
+    if (fs.existsSync(installation)) continue;
     writePrivate(
-      path.join(evidence, "INSTALLATION.json"),
+      installation,
       JSON.stringify(
         {
           sourceSha: sha,
-          runId: 47120107095,
+          runId: HOSTED_RUN_ID,
           status: "AUTHENTICATED_STAGED_NOT_ACTIVATED",
           artifacts: {},
           targetAbi: { node: "22.23.5", python: "3.11.13" },
@@ -653,7 +677,7 @@ function writeContexts(workdir, planDir, releases) {
     mode: "rehearsal",
     operatorLabel: "rehearsal-operator",
     approvedSha: APPROVED_SHA,
-    hostedRunId: 47120107095,
+    hostedRunId: HOSTED_RUN_ID,
     auditDir: path.join(workdir, "audit"),
     backup: {
       manifestDir: path.join(workdir, "backup-manifests"),
@@ -713,6 +737,77 @@ function writeContexts(workdir, planDir, releases) {
   return base;
 }
 
+/**
+ * Production-mode context for the disposable rehearsal of the REAL
+ * production path: approvedSha bound to the current main revision (verified
+ * again by the preverify phase via git ls-remote), activation evidence file
+ * the "operator" writes between deliver-runtime and health-verify, and its
+ * own audit chain directory.
+ */
+function writeProductionContext(workdir, planDir, releases, sha, hostedRunId) {
+  const context = {
+    mode: "production",
+    operatorLabel: "rehearsal-production-operator",
+    approvedSha: sha,
+    hostedRunId,
+    auditDir: path.join(workdir, "audit-prod"),
+    backup: {
+      manifestDir: path.join(workdir, "backup-manifests"),
+      maxAgeMinutes: 240,
+      expectedDatabase: FIXTURE_DB,
+    },
+    drain: {
+      processStateFile: path.join(workdir, "process-state.json"),
+      ingressStateFile: path.join(workdir, "ingress-state.json"),
+    },
+    adjudication: {
+      planDir,
+      expectedCandidates: 248,
+      expectedExceptions: 10,
+      expectedSettlements: 3,
+    },
+    runtime: {
+      releasesRoot: releases,
+      predecessorSha: PREDECESSOR_SHA,
+      activationFile: path.join(workdir, "activation-evidence.json"),
+    },
+    health: { probeFile: path.join(workdir, "health-probes.json") },
+    distRoot: path.join(apiRoot, "dist"),
+  };
+  const file = path.join(workdir, "context-prod.json");
+  fs.writeFileSync(file, JSON.stringify(context, null, 2) + "\n", {
+    mode: 0o600,
+  });
+  return context;
+}
+
+/**
+ * Simulated runtime-cutover activation evidence: the record a production
+ * operator captures when switching the supervised services onto the staged
+ * authenticated release. activatedAt is the capture moment, so the workflow
+ * must invoke this between the deliver-runtime and health-verify phases for
+ * the fence-release ordering proof to hold.
+ */
+function writeActivationEvidence(workdir, sha, hostedRunId) {
+  const releases = path.join(workdir, "releases");
+  const record = {
+    sourceSha: sha,
+    runId: hostedRunId,
+    activatedAt: new Date().toISOString(),
+    services: Object.fromEntries(
+      PRODUCTION_SHAPE_SERVICES.map((name) => [
+        name,
+        { status: "online", cwd: path.join(releases, sha, name) },
+      ]),
+    ),
+  };
+  const file = path.join(workdir, "activation-evidence.json");
+  fs.writeFileSync(file, JSON.stringify(record, null, 2) + "\n", {
+    mode: 0o600,
+  });
+  return record;
+}
+
 // ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
@@ -726,11 +821,28 @@ async function main() {
     process.stdout.write("PLANS_REFRESHED " + planDir + "\n");
     return;
   }
+  const hostedRunId = Number(args.hostedRunId ?? HOSTED_RUN_ID);
+  if (args.writeActivationEvidence) {
+    const record = writeActivationEvidence(
+      args.workdir,
+      args.productionContextSha,
+      hostedRunId,
+    );
+    process.stdout.write(
+      "ACTIVATION_EVIDENCE_READY " +
+        JSON.stringify({ sourceSha: record.sourceSha, runId: record.runId }) +
+        "\n",
+    );
+    return;
+  }
   ensureDir(args.workdir, 0o700);
   const client = await connect();
   let state;
   try {
-    await seedDatabase(client);
+    await seedDatabase(
+      client,
+      args.reseed || Boolean(args.productionContextSha),
+    );
     state = await seedCohort(client, {});
   } finally {
     await client.end();
@@ -747,9 +859,19 @@ async function main() {
     Date.now() - 3 * 24 * 60 * 60000,
   );
   writeEnvironmentFiles(args.workdir);
-  const releases = writeReleases(args.workdir);
+  const shas = [APPROVED_SHA, PREDECESSOR_SHA];
+  if (args.productionContextSha) shas.push(args.productionContextSha);
+  const releases = writeReleases(args.workdir, shas);
   const planDir = writePlans(args.workdir, state);
   writeContexts(args.workdir, planDir, releases);
+  if (args.productionContextSha)
+    writeProductionContext(
+      args.workdir,
+      planDir,
+      releases,
+      args.productionContextSha,
+      hostedRunId,
+    );
   process.stdout.write(
     "FIXTURE_READY " +
       JSON.stringify({
@@ -759,6 +881,7 @@ async function main() {
         exceptions: 10,
         settlementTargets: 3,
         liveAccountPresent: true,
+        productionContext: Boolean(args.productionContextSha),
       }) +
       "\n",
   );
