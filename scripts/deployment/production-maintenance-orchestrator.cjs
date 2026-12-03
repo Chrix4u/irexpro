@@ -1093,15 +1093,31 @@ async function runAccountingVerify(ctx, roots) {
 // the compiled runtime the maintenance window depends on.
 // ---------------------------------------------------------------------------
 
+const O_RDONLY_NOFOLLOW = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+
+/**
+ * fd-bound regular-file reader: one open (O_NOFOLLOW) binds the symlink
+ * refusal and the content to the same inode, so the path cannot be swapped
+ * between the check and the read.
+ */
+function readBoundFile(file) {
+  const fd = fs.openSync(file, O_RDONLY_NOFOLLOW);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) throw new Error("NOT_A_REGULAR_FILE");
+    return fs.readFileSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function verifyMaintenanceBundle(releaseDir) {
   const blockers = [];
   const dir = path.join(releaseDir, "api", "maintenance");
   const manifestFile = path.join(dir, "MAINTENANCE_RUNTIME.json");
   let manifest = null;
   try {
-    const stat = fs.lstatSync(manifestFile);
-    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error("NOT_REGULAR");
-    manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+    manifest = JSON.parse(readBoundFile(manifestFile).toString("utf8"));
   } catch {
     return { blockers: ["MAINTENANCE_BUNDLE_MANIFEST_ABSENT"], entryCount: 0 };
   }
@@ -1137,13 +1153,9 @@ function verifyMaintenanceBundle(releaseDir) {
     blockers.push("MAINTENANCE_BUNDLE_FILE_SET_MISMATCH");
   for (const entry of manifest.files) {
     try {
-      const file = path.join(dir, entry.name);
-      const stat = fs.lstatSync(file);
-      if (stat.isSymbolicLink() || !stat.isFile())
-        throw new Error("NOT_REGULAR");
       const digest = crypto
         .createHash("sha256")
-        .update(fs.readFileSync(file))
+        .update(readBoundFile(path.join(dir, entry.name)))
         .digest("hex");
       if (digest !== entry.sha256)
         blockers.push("MAINTENANCE_SCRIPT_DIGEST_MISMATCH:" + entry.name);
@@ -1161,13 +1173,23 @@ function verifyPredecessorRuntime(ctx) {
   const blockers = [];
   if (kind === "packaged-release") {
     const dir = path.join(path.resolve(ctx.runtime.releasesRoot), sha);
-    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory())
-      blockers.push("PREDECESSOR_RELEASE_ABSENT_FOR_ROLLBACK");
-    else if (
-      !fs.existsSync(path.join(dir, "api", "dist", "main.js")) ||
-      !fs.existsSync(path.join(dir, "release-evidence", "INSTALLATION.json"))
-    )
-      blockers.push("PREDECESSOR_RELEASE_INCOMPLETE_FOR_ROLLBACK");
+    const present =
+      fs.existsSync(dir) &&
+      !fs.lstatSync(dir).isSymbolicLink() &&
+      fs.statSync(dir).isDirectory();
+    if (!present) blockers.push("PREDECESSOR_RELEASE_ABSENT_FOR_ROLLBACK");
+    else {
+      try {
+        readBoundFile(path.join(dir, "api", "dist", "main.js"));
+        JSON.parse(
+          readBoundFile(
+            path.join(dir, "release-evidence", "INSTALLATION.json"),
+          ).toString("utf8"),
+        );
+      } catch {
+        blockers.push("PREDECESSOR_RELEASE_INCOMPLETE_FOR_ROLLBACK");
+      }
+    }
   } else {
     // Legacy runtime: a source checkout (the currently deployed shape before
     // the first packaged cutover). Rollback compatibility is proven by the
@@ -1182,8 +1204,11 @@ function verifyPredecessorRuntime(ctx) {
         timeout: 30000,
       }).trim();
       if (head !== sha) blockers.push("PREDECESSOR_CHECKOUT_SHA_MISMATCH");
-      if (!fs.existsSync(path.join(root, "apps", "api", "dist", "main.js")))
+      try {
+        readBoundFile(path.join(root, "apps", "api", "dist", "main.js"));
+      } catch {
         blockers.push("PREDECESSOR_CHECKOUT_BUILD_ABSENT");
+      }
     } catch {
       blockers.push("PREDECESSOR_CHECKOUT_NOT_VERIFIABLE");
     }
@@ -1286,10 +1311,7 @@ function expectedActivationCwds(ctx) {
     ctx.approvedSha,
   );
   const planFile = path.join(releaseDir, "launch-plan.json");
-  const stat = fs.lstatSync(planFile);
-  if (stat.isSymbolicLink() || !stat.isFile())
-    throw new Error("LAUNCH_PLAN_NOT_REGULAR");
-  const plan = JSON.parse(fs.readFileSync(planFile, "utf8"));
+  const plan = JSON.parse(readBoundFile(planFile).toString("utf8"));
   const services = plan?.services;
   if (!services || typeof services !== "object")
     throw new Error("LAUNCH_PLAN_SERVICES_INVALID");

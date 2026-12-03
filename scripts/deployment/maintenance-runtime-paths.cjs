@@ -29,20 +29,51 @@ const path = require("node:path");
 
 const MODULE_DIR = __dirname;
 
+const O_RDONLY_NOFOLLOW = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+
+/**
+ * Read a regular file with the symlink refusal, regular-file check and the
+ * content bound to ONE open file descriptor: the path cannot be swapped
+ * between the check and the read (TOCTOU-safe).
+ */
+function readBoundFile(file) {
+  const fd = fs.openSync(file, O_RDONLY_NOFOLLOW);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) throw new Error("NOT_A_REGULAR_FILE");
+    return fs.readFileSync(fd, "utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** fd-bound existence probe for a required regular file. */
+function isBoundRegularFile(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, O_RDONLY_NOFOLLOW);
+    return fs.fstatSync(fd).isFile();
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 function isApiRoot(candidate) {
   try {
     const root = path.resolve(candidate);
-    const pkg = path.join(root, "package.json");
-    const dist = path.join(root, "dist", "database", "data-source.js");
     if (!fs.statSync(root).isDirectory()) return null;
-    if (fs.statSync(pkg).isFile()) {
-      const name = JSON.parse(fs.readFileSync(pkg, "utf8")).name;
-      if (name === "@irexpro/api" && fs.statSync(dist).isFile()) return root;
-    }
+    const pkg = JSON.parse(readBoundFile(path.join(root, "package.json")));
+    if (pkg.name !== "@irexpro/api") return null;
+    if (
+      !isBoundRegularFile(path.join(root, "dist", "database", "data-source.js"))
+    )
+      return null;
+    return root;
   } catch {
     return null;
   }
-  return null;
 }
 
 function resolveApiRoot(env) {
@@ -77,11 +108,17 @@ function resolveLayout(apiRoot) {
 
 function readPrivateEnvFile(file) {
   const resolved = path.resolve(file);
-  const stat = fs.lstatSync(resolved);
-  if (stat.isSymbolicLink() || !stat.isFile())
-    throw new Error("PRIVATE_CONFIG_NOT_REGULAR_FILE");
-  if (stat.mode & 0o077) throw new Error("PRIVATE_CONFIG_NOT_OWNER_ONLY");
-  return fs.readFileSync(resolved, "utf8");
+  // One open (O_NOFOLLOW) binds the symlink refusal, the owner-only mode
+  // check and the content to the same inode.
+  const fd = fs.openSync(resolved, O_RDONLY_NOFOLLOW);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) throw new Error("PRIVATE_CONFIG_NOT_REGULAR_FILE");
+    if (stat.mode & 0o077) throw new Error("PRIVATE_CONFIG_NOT_OWNER_ONLY");
+    return fs.readFileSync(fd, "utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 /**
