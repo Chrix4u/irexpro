@@ -634,3 +634,10 @@ activated automatically.
 - [ ] Verify CI and mobile/desktop visual and interaction UAT.
 - [ ] Build exact server-authoritative per-session P&L/close series; never fabricate history.
 - [ ] Coordinate review and release after maintenance clearance.
+
+### Simple Mode verification and truthful telemetry
+- [x] Last-known 24h report presentation on failed refresh.
+- [x] Shared engine recorded evaluation timestamp, explicitly not account-scoped.
+- [x] Mobile navigation shell clearance and Playwright cases for preference and stop confirmation.
+- [ ] Verify CI and review nine-viewport screenshots.
+- [ ] Implement account/session-scoped scan and settlement evidence before any session-specific graph.
