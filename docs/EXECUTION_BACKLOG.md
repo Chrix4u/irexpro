@@ -619,3 +619,11 @@ activated automatically.
   release) remains an operator action under the protected workflow's
   authorization; the current production fence (revision 2) is untouched by
   this work.
+
+
+## Hosted maintenance integration checkpoint — 2026-12-03
+
+- [x] Independently verify packaged artifact layout and identify operator-template mismatch; provide read-only verifier and disposable layout tests.
+- [x] Remove misleading literal-success examples and source-checkout assumptions from protected operator template.
+- [ ] Certify operator-source/module resolution against actual hosted artifacts, legacy rollback, existing-fence ownership, verified migration ledger and independently measured current health/native exposure. No production cutover authorized by layout verification.
+- [ ] Complete full fresh recovery and operational review before any admission release. Never use rehearsal fixtures as production evidence.
