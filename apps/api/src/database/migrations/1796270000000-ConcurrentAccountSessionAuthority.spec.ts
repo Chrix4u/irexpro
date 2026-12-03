@@ -27,9 +27,7 @@ describe('concurrent account session authority migration (1796270000000)', () =>
   }
 
   it('up() adds the key, backfills it, installs both indexes and drops the per-user index', async () => {
-    const { queryRunner, sql } = capturingQueryRunner(() => [
-      { logical: 0, connection: 0 },
-    ]);
+    const { queryRunner, sql } = capturingQueryRunner(() => [{ logical: 0, connection: 0 }]);
     await new ConcurrentAccountSessionAuthority1796270000000().up(queryRunner);
 
     const joined = sql.join('\n');
@@ -38,17 +36,17 @@ describe('concurrent account session authority migration (1796270000000)', () =>
     expect(joined).toContain('SET logical_account_key = b.logical_account_key');
     expect(joined).toContain('uq_trading_sessions_one_open_per_logical_account');
     expect(joined).toContain('uq_trading_sessions_one_open_per_connection');
-    expect(joined).toContain("DROP INDEX IF EXISTS trading.uq_trading_sessions_one_active_per_user");
+    expect(joined).toContain(
+      'DROP INDEX IF EXISTS trading.uq_trading_sessions_one_active_per_user',
+    );
     expect(joined).toContain("WHERE status <> 'ENDED'");
   });
 
   it('up() refuses to proceed when duplicates already exist', async () => {
-    const { queryRunner, sql } = capturingQueryRunner(() => [
-      { logical: 1, connection: 0 },
-    ]);
-    await expect(new ConcurrentAccountSessionAuthority1796270000000().up(queryRunner)).rejects.toThrow(
-      /duplicate\(s\) already exist/,
-    );
+    const { queryRunner, sql } = capturingQueryRunner(() => [{ logical: 1, connection: 0 }]);
+    await expect(
+      new ConcurrentAccountSessionAuthority1796270000000().up(queryRunner),
+    ).rejects.toThrow(/duplicate\(s\) already exist/);
     expect(sql.join('\n')).not.toContain('CREATE UNIQUE INDEX');
   });
 
@@ -66,7 +64,9 @@ describe('concurrent account session authority migration (1796270000000)', () =>
 
     const joined = sql.join('\n');
     expect(joined).toContain('uq_trading_sessions_one_active_per_user');
-    expect(joined).toContain('DROP INDEX IF EXISTS trading.uq_trading_sessions_one_open_per_connection');
+    expect(joined).toContain(
+      'DROP INDEX IF EXISTS trading.uq_trading_sessions_one_open_per_connection',
+    );
     expect(joined).toContain(
       'DROP INDEX IF EXISTS trading.uq_trading_sessions_one_open_per_logical_account',
     );

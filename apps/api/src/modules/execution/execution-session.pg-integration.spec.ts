@@ -182,7 +182,10 @@ describe('ExecutionService — session authority on real PostgreSQL (#295/#298)'
     const resolution = new ExecutionSessionResolutionService(sessionRepo);
     auditService = { log: jest.fn().mockResolvedValue(undefined) };
     const eventBus = { publish: jest.fn() } as unknown as DomainEventBus;
-    logicalKeys = { [CONN_A]: 'paper-broker|demo|account-A', [CONN_B]: 'paper-broker|live|account-B' };
+    logicalKeys = {
+      [CONN_A]: 'paper-broker|demo|account-A',
+      [CONN_B]: 'paper-broker|live|account-B',
+    };
     brokerService = {
       findConnectionsByIds: jest.fn().mockImplementation(async (ids: string[]) =>
         ids.map((id) => ({
@@ -230,7 +233,10 @@ describe('ExecutionService — session authority on real PostgreSQL (#295/#298)'
   });
 
   beforeEach(async () => {
-    logicalKeys = { [CONN_A]: 'paper-broker|demo|account-A', [CONN_B]: 'paper-broker|live|account-B' };
+    logicalKeys = {
+      [CONN_A]: 'paper-broker|demo|account-A',
+      [CONN_B]: 'paper-broker|live|account-B',
+    };
     await dataSource.query('DELETE FROM trading.execution_confirmations');
     await dataSource.query('DELETE FROM trading.risk_grants');
     await dataSource.query('DELETE FROM trading.trading_sessions');
@@ -357,12 +363,20 @@ describe('ExecutionService — session authority on real PostgreSQL (#295/#298)'
       [USER],
     );
     expect(rows).toHaveLength(2);
-    expect(rows.map((r: { broker_connection_id: string }) => r.broker_connection_id).sort()).toEqual([CONN_A, CONN_B].sort());
+    expect(
+      rows.map((r: { broker_connection_id: string }) => r.broker_connection_id).sort(),
+    ).toEqual([CONN_A, CONN_B].sort());
   });
 
   it('one logical account reached through TWO connection rows admits only ONE open session', async () => {
     logicalKeys = { [CONN_A]: 'paper-broker|demo|shared', [CONN_B]: 'paper-broker|demo|shared' };
-    const first = await service.startSession(USER, CONN_A, '10000.00', null, ExecutionMode.PAPER_ONLY);
+    const first = await service.startSession(
+      USER,
+      CONN_A,
+      '10000.00',
+      null,
+      ExecutionMode.PAPER_ONLY,
+    );
 
     await expect(
       service.startSession(USER, CONN_B, '10000.00', null, ExecutionMode.PAPER_ONLY),
@@ -378,8 +392,20 @@ describe('ExecutionService — session authority on real PostgreSQL (#295/#298)'
   });
 
   it('a SUSPENDED account cannot be restarted to reset its risk limits while the other account keeps running', async () => {
-    const demo = await service.startSession(USER, CONN_A, '10000.00', null, ExecutionMode.PAPER_ONLY);
-    const live = await service.startSession(USER, CONN_B, '50000.00', null, ExecutionMode.FULL_AUTO);
+    const demo = await service.startSession(
+      USER,
+      CONN_A,
+      '10000.00',
+      null,
+      ExecutionMode.PAPER_ONLY,
+    );
+    const live = await service.startSession(
+      USER,
+      CONN_B,
+      '50000.00',
+      null,
+      ExecutionMode.FULL_AUTO,
+    );
 
     await dataSource.query(
       `UPDATE trading.trading_sessions SET status = 'SUSPENDED_RISK_LIMIT'
@@ -389,7 +415,9 @@ describe('ExecutionService — session authority on real PostgreSQL (#295/#298)'
 
     await expect(
       service.startSession(USER, CONN_A, '10000.00', null, ExecutionMode.PAPER_ONLY),
-    ).rejects.toMatchObject({ status: 'SUSPENDED_RISK_LIMIT' });
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ sessionStatus: 'SUSPENDED_RISK_LIMIT' }),
+    });
 
     const demoRow = await dataSource.query(
       `SELECT status, authority_generation FROM trading.trading_sessions WHERE id = $1`,
@@ -406,8 +434,20 @@ describe('ExecutionService — session authority on real PostgreSQL (#295/#298)'
   });
 
   it('ending one account leaves the other account session and its authority untouched', async () => {
-    const demo = await service.startSession(USER, CONN_A, '10000.00', null, ExecutionMode.PAPER_ONLY);
-    const live = await service.startSession(USER, CONN_B, '50000.00', null, ExecutionMode.FULL_AUTO);
+    const demo = await service.startSession(
+      USER,
+      CONN_A,
+      '10000.00',
+      null,
+      ExecutionMode.PAPER_ONLY,
+    );
+    const live = await service.startSession(
+      USER,
+      CONN_B,
+      '50000.00',
+      null,
+      ExecutionMode.FULL_AUTO,
+    );
 
     const liveGrant = riskGrantRepo.create({
       userId: USER,
@@ -419,7 +459,12 @@ describe('ExecutionService — session authority on real PostgreSQL (#295/#298)'
       brokerConnectionId: CONN_B,
       authorityGeneration: 1,
       orderPayloadDigest: DIGEST('d'),
-      orderPayload: { instrument: 'EURUSD', direction: 'BUY', quantity: '0.1', orderType: 'MARKET' },
+      orderPayload: {
+        instrument: 'EURUSD',
+        direction: 'BUY',
+        quantity: '0.1',
+        orderType: 'MARKET',
+      },
       issuedAt: new Date(),
       expiresAt: new Date(Date.now() + 60_000),
       status: RiskGrantStatus.ACTIVE,
@@ -450,8 +495,20 @@ describe('ExecutionService — session authority on real PostgreSQL (#295/#298)'
   });
 
   it('a mode change on one account invalidates only that account’s grant', async () => {
-    const demo = await service.startSession(USER, CONN_A, '10000.00', null, ExecutionMode.PAPER_ONLY);
-    const live = await service.startSession(USER, CONN_B, '50000.00', null, ExecutionMode.FULL_AUTO);
+    const demo = await service.startSession(
+      USER,
+      CONN_A,
+      '10000.00',
+      null,
+      ExecutionMode.PAPER_ONLY,
+    );
+    const live = await service.startSession(
+      USER,
+      CONN_B,
+      '50000.00',
+      null,
+      ExecutionMode.FULL_AUTO,
+    );
 
     const demoGrant = await riskGrantRepo.save(
       riskGrantRepo.create({
@@ -464,7 +521,12 @@ describe('ExecutionService — session authority on real PostgreSQL (#295/#298)'
         brokerConnectionId: CONN_A,
         authorityGeneration: 1,
         orderPayloadDigest: DIGEST('f'),
-        orderPayload: { instrument: 'EURUSD', direction: 'BUY', quantity: '0.1', orderType: 'MARKET' },
+        orderPayload: {
+          instrument: 'EURUSD',
+          direction: 'BUY',
+          quantity: '0.1',
+          orderType: 'MARKET',
+        },
         issuedAt: new Date(),
         expiresAt: new Date(Date.now() + 60_000),
         status: RiskGrantStatus.ACTIVE,
@@ -481,7 +543,12 @@ describe('ExecutionService — session authority on real PostgreSQL (#295/#298)'
         brokerConnectionId: CONN_B,
         authorityGeneration: 1,
         orderPayloadDigest: DIGEST('2'),
-        orderPayload: { instrument: 'EURUSD', direction: 'SELL', quantity: '0.1', orderType: 'MARKET' },
+        orderPayload: {
+          instrument: 'EURUSD',
+          direction: 'SELL',
+          quantity: '0.1',
+          orderType: 'MARKET',
+        },
         issuedAt: new Date(),
         expiresAt: new Date(Date.now() + 60_000),
         status: RiskGrantStatus.ACTIVE,

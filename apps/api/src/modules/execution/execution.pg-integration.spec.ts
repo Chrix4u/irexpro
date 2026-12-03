@@ -190,6 +190,7 @@ describe('ExecutionService — real PostgreSQL advisory-lock concurrency', () =>
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id UUID NOT NULL,
       broker_connection_id UUID NOT NULL,
+      logical_account_key VARCHAR(255),
       execution_mode VARCHAR(20) NOT NULL DEFAULT 'PAPER_ONLY',
       authority_generation INTEGER NOT NULL DEFAULT 1,
       status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
