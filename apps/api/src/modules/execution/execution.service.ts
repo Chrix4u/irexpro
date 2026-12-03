@@ -1253,6 +1253,21 @@ export class ExecutionService {
       reason === TradeCloseReason.AI_CLOSE_SIGNAL && aiCloseTrigger ? { aiCloseTrigger } : {};
 
     if (dispatch.outcome === 'FILLED') {
+      // Keep broker execution time distinct from our observation. A native
+      // timestamp is eligible only when it falls inside the trade lifetime.
+      // Invalid/missing chronology does not undo a proven full economic fill.
+      const observedAt = new Date();
+      const nativeAt = dispatch.nativeExecutedAt;
+      const openedAtMs = trade.openedAt?.getTime();
+      const nativeTimeValid =
+        nativeAt instanceof Date &&
+        Number.isFinite(nativeAt.getTime()) &&
+        nativeAt.getTime() > 0 &&
+        openedAtMs != null &&
+        Number.isFinite(openedAtMs) &&
+        nativeAt.getTime() >= openedAtMs &&
+        nativeAt.getTime() <= observedAt.getTime();
+      const closedAt = nativeTimeValid ? nativeAt : observedAt;
       // Persist every close economic the provider can prove AT the CLOSED
       // transition. Providers that cannot report P&L synchronously leave the
       // optional fields absent for the reconciliation enrichment path.
@@ -1268,7 +1283,7 @@ export class ExecutionService {
           ...(dispatch.realisedPnl !== undefined ? { realisedPnl: dispatch.realisedPnl } : {}),
           ...(dispatch.commission !== undefined ? { commission: dispatch.commission } : {}),
           ...(dispatch.swap !== undefined ? { swap: dispatch.swap } : {}),
-          closedAt: new Date(),
+          closedAt,
           closeReason: reason,
         },
         context: {
@@ -1292,6 +1307,10 @@ export class ExecutionService {
           closeReason: reason,
           externalOrderId: trade.externalOrderId,
           closeOrderId: dispatch.orderId,
+          providerClosedAt: nativeTimeValid ? nativeAt.toISOString() : null,
+          localCloseObservedAt: observedAt.toISOString(),
+          closeTimeSource: nativeTimeValid ? 'PROVIDER_DEAL' : 'LOCAL_CLOSE_OBSERVATION',
+          nativeTimeRejected: nativeAt != null && !nativeTimeValid,
           casOutcome: outcome.outcome,
           ...triggerMetadata,
         },

@@ -1740,6 +1740,9 @@ describe('CTraderAdapter', () => {
       const result = await adapter.closeOrder('7654321');
       expect(result.success).toBe(true);
       expect(result.status).toBe('FILLED');
+      expect(result.brokerNativeOrderId).toBe('7654398');
+      expect(result.brokerNativeDealId).toBe('7654399');
+      expect(result.externalOrderId).toBe('7654321');
       expect(findRequest(server, CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ)!.payload).toMatchObject({
         ctidTraderAccountId: 1234567,
         positionId: 7654321,
@@ -1747,7 +1750,7 @@ describe('CTraderAdapter', () => {
       });
     });
 
-    it('confirms an ORDER_ACCEPTED close through reconciliation before reporting FILLED', async () => {
+    it('does not attribute an accepted close to a position that subsequently disappears', async () => {
       let positions = [SAMPLE_POSITION];
       server.on(CTRADER_PAYLOAD_TYPE.RECONCILE_REQ, (payload, envelope) =>
         echo(
@@ -1770,19 +1773,196 @@ describe('CTraderAdapter', () => {
       });
       await connectDemo();
 
-      const result = await adapter.closeOrder('7654321');
-
-      expect(result).toMatchObject({
-        success: true,
-        externalOrderId: '7654321',
-        status: 'FILLED',
+      await expect(adapter.closeOrder('7654321')).rejects.toMatchObject({
+        code: BrokerErrorCode.BROKER_SERVER_ERROR,
+        dispatchCertainty: ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+        isRetryable: false,
       });
       expect(
-        server.requests.filter(
-          (request) => request.payloadType === CTRADER_PAYLOAD_TYPE.RECONCILE_REQ,
-        ),
-      ).toHaveLength(2);
+        server.requests.filter((r) => r.payloadType === CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ),
+      ).toHaveLength(1);
+      expect(findRequest(server, CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_REQ)).toBeUndefined();
     });
+
+    it.each(['market', 'protective', 'foreign-account', 'missing-deal', 'wrong-volume'])(
+      'requires exact native order details for an acknowledged close: %s',
+      async (kind) => {
+        scriptReconcile([SAMPLE_POSITION], []);
+        server.on(CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ, (payload, envelope) =>
+          echo(
+            CTRADER_PAYLOAD_TYPE.EXECUTION_EVENT,
+            {
+              ctidTraderAccountId: payload.ctidTraderAccountId,
+              executionType: 2,
+              order: { orderId: 7654398, orderType: 1, positionId: payload.positionId },
+            },
+            envelope,
+          ),
+        );
+        server.on(CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_REQ, (payload, envelope) =>
+          echo(
+            CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_RES,
+            {
+              ctidTraderAccountId: kind === 'foreign-account' ? 123 : payload.ctidTraderAccountId,
+              order: {
+                orderId: payload.orderId,
+                orderType: kind === 'protective' ? 4 : 1,
+                orderStatus: 2,
+                positionId: 7654321,
+                closingOrder: true,
+                tradeData: { symbolId: 101, tradeSide: 2, volume: 1000000 },
+                executedVolume: 1000000,
+                executionPrice: 1.087,
+              },
+              deal:
+                kind === 'missing-deal'
+                  ? []
+                  : [
+                      {
+                        dealId: 7654399,
+                        orderId: payload.orderId,
+                        positionId: 7654321,
+                        symbolId: 101,
+                        tradeSide: 2,
+                        dealStatus: 2,
+                        volume: 1000000,
+                        filledVolume: 1000000,
+                        executionPrice: 1.087,
+                        executionTimestamp: 1757000000456,
+                        closePositionDetail: {
+                          closedVolume: kind === 'wrong-volume' ? 500000 : 1000000,
+                        },
+                      },
+                    ],
+            },
+            envelope,
+          ),
+        );
+        await connectDemo();
+        if (kind === 'market') {
+          await expect(adapter.closeOrder('7654321')).resolves.toMatchObject({
+            status: 'FILLED',
+            externalOrderId: '7654321',
+            brokerNativeOrderId: '7654398',
+            brokerNativeDealId: '7654399',
+            filledPrice: '1.087',
+          });
+        } else {
+          await expect(adapter.closeOrder('7654321')).rejects.toMatchObject({
+            dispatchCertainty: ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+            isRetryable: false,
+          });
+        }
+        expect(
+          server.requests.filter((r) => r.payloadType === CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ),
+        ).toHaveLength(1);
+        expect(
+          server.requests.filter((r) => r.payloadType === CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_REQ),
+        ).toHaveLength(1);
+      },
+    );
+
+    it.each(['account', 'missing-account', 'position', 'order', 'deal'])(
+      'refuses to attribute a mismatched close response: %s',
+      async (fault) => {
+        scriptReconcile([SAMPLE_POSITION], []);
+        server.on(CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ, (payload, envelope) =>
+          echo(
+            CTRADER_PAYLOAD_TYPE.EXECUTION_EVENT,
+            {
+              ctidTraderAccountId:
+                fault === 'missing-account'
+                  ? undefined
+                  : fault === 'account'
+                    ? Number(payload.ctidTraderAccountId) + 1
+                    : payload.ctidTraderAccountId,
+              executionType: 3,
+              position:
+                fault === 'position' ? { positionId: Number(payload.positionId) + 1 } : undefined,
+              order: fault === 'order' ? { positionId: Number(payload.positionId) + 1 } : undefined,
+              deal: fault === 'deal' ? { positionId: Number(payload.positionId) + 1 } : undefined,
+            },
+            envelope,
+          ),
+        );
+        await connectDemo();
+        await expect(adapter.closeOrder('7654321')).rejects.toMatchObject({
+          code: BrokerErrorCode.BROKER_SERVER_ERROR,
+          dispatchCertainty: ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+          isRetryable: false,
+        });
+        expect(
+          server.requests.filter((r) => r.payloadType === CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ),
+        ).toHaveLength(1);
+      },
+    );
+
+    it('retains uncertainty when an accepted close has no native order identity', async () => {
+      scriptReconcile([SAMPLE_POSITION], []);
+      server.on(CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ, (payload, envelope) =>
+        echo(
+          CTRADER_PAYLOAD_TYPE.EXECUTION_EVENT,
+          {
+            ctidTraderAccountId: payload.ctidTraderAccountId,
+            executionType: 2,
+            position: { positionId: payload.positionId },
+          },
+          envelope,
+        ),
+      );
+      await connectDemo();
+      await expect(adapter.closeOrder('7654321')).rejects.toMatchObject({
+        code: BrokerErrorCode.BROKER_SERVER_ERROR,
+        dispatchCertainty: ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+        isRetryable: false,
+      });
+      expect(
+        server.requests.filter((r) => r.payloadType === CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ),
+      ).toHaveLength(1);
+    }, 15000);
+
+    it.each(['partial-event', 'short-volume', 'missing-deal', 'wrong-order', 'server-event'])(
+      'keeps incomplete native close evidence unresolved: %s',
+      async (fault) => {
+        scriptReconcile([SAMPLE_POSITION], []);
+        server.on(CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ, (payload, envelope) =>
+          echo(
+            CTRADER_PAYLOAD_TYPE.EXECUTION_EVENT,
+            {
+              ctidTraderAccountId: payload.ctidTraderAccountId,
+              executionType: fault === 'partial-event' ? 11 : 3,
+              isServerEvent: fault === 'server-event',
+              order: fault === 'wrong-order' ? { orderId: 7654397 } : undefined,
+              deal:
+                fault === 'missing-deal'
+                  ? undefined
+                  : {
+                      dealId: 7654399,
+                      orderId: 7654398,
+                      positionId: payload.positionId,
+                      symbolId: 101,
+                      tradeSide: 2,
+                      dealStatus: 2,
+                      volume: payload.volume,
+                      filledVolume: fault === 'short-volume' ? 500_000 : payload.volume,
+                      executionPrice: 1.087,
+                      executionTimestamp: 1757000000456,
+                    },
+            },
+            envelope,
+          ),
+        );
+        await connectDemo();
+        await expect(adapter.closeOrder('7654321')).rejects.toMatchObject({
+          code: BrokerErrorCode.BROKER_SERVER_ERROR,
+          dispatchCertainty: ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+          isRetryable: false,
+        });
+        expect(
+          server.requests.filter((r) => r.payloadType === CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ),
+        ).toHaveLength(1);
+      },
+    );
 
     it('converts partial close lot sizes into cents', async () => {
       scriptReconcile([SAMPLE_POSITION], []);

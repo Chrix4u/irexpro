@@ -928,6 +928,75 @@ describe('ExecutionOrchestrator', () => {
       expect(outcome).toMatchObject({ outcome: 'FILLED', avgFillPrice: '1.08500' });
     });
 
+    it('books a native close deal with immutable deal-grade deduplication', async () => {
+      adapter.closeOrder.mockResolvedValueOnce({
+        success: true,
+        externalOrderId: '77',
+        brokerNativeOrderId: '951',
+        brokerNativeDealId: '952',
+        filledAt: new Date('2026-11-25T12:00:00.123Z'),
+        filledPrice: '1.09000',
+        filledQuantity: '0.05',
+        status: 'FILLED',
+      });
+      orderService.applyFill.mockResolvedValueOnce({
+        ...baseOrder,
+        status: OrderStatus.FILLED,
+        filledQuantity: '0.05',
+        avgFillPrice: '1.09000',
+        providerOrderId: '951',
+        providerPositionId: '77',
+        providerDealId: '952',
+      });
+      const outcome = await orchestrator.dispatchOrder(
+        { ...closeIntent, providerReferenceId: '77' },
+        connection,
+      );
+      expect(outcome).toMatchObject({
+        outcome: 'FILLED',
+        nativeExecutedAt: new Date('2026-11-25T12:00:00.123Z'),
+      });
+      expect(auditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: AuditAction.ORDER_FILLED,
+          metadata: expect.objectContaining({
+            providerDealId: '952',
+            providerExecutedAt: '2026-11-25T12:00:00.123Z',
+          }),
+        }),
+      );
+      expect(orderService.applyFill).toHaveBeenCalledWith(
+        'order-1',
+        {
+          quantity: '0.05',
+          price: '1.09000',
+          providerOrderId: '951',
+          providerPositionId: '77',
+          providerDealId: '952',
+        },
+        {},
+      );
+      expect(adapter.closeOrder).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a partial persisted close unresolved rather than closing the trade', async () => {
+      orderService.applyFill.mockResolvedValueOnce({
+        ...baseOrder,
+        status: OrderStatus.PARTIALLY_FILLED,
+        filledQuantity: '0.02',
+        avgFillPrice: '1.09000',
+      });
+      const outcome = await orchestrator.dispatchOrder(closeIntent, connection);
+      expect(outcome).toMatchObject({
+        outcome: 'UNKNOWN',
+        certainty: 'MAY_HAVE_REACHED_PROVIDER',
+      });
+      expect(adapter.closeOrder).toHaveBeenCalledTimes(1);
+      expect(eventBus.publish.mock.calls.map((c) => c[0])).not.toContain(
+        DomainEventType.ORDER_FILLED,
+      );
+    });
+
     it('CLOSE_POSITION without providerReferenceId → UNKNOWN (fail-closed)', async () => {
       const outcome = await orchestrator.dispatchOrder(
         { ...closeIntent, providerReferenceId: undefined },
