@@ -95,8 +95,8 @@ def scan_tree(path):
     for item in entries:
         m = item.lstat()
         require(m.st_uid == meta.st_uid and m.st_dev == meta.st_dev, "owner/device mismatch")
-        require(m.st_mode & 0o022 == 0, "writable by other principals")
         require(stat.S_ISDIR(m.st_mode) or stat.S_ISREG(m.st_mode), "unexpected file type")
+        require(m.st_mode & 0o022 == 0, "writable by other principals")
         if stat.S_ISREG(m.st_mode):
             require(m.st_nlink == 1, "hardlinked file")
     return entries
