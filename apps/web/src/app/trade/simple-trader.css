@@ -69,3 +69,8 @@
 .simple-trader__engine span,.simple-trader__engine small { color:var(--simple-muted); font-size:12px; }
 .simple-trader__engine strong { font-size:13px; overflow-wrap:anywhere; }
 @media(min-width:860px) { .simple-trader__engine { grid-column:1/-1; } }
+
+.simple-trader__capital { grid-column:1/-1; display:grid; gap:8px; padding:12px; border:1px solid #34465e; border-radius:13px; background:#111d2d; min-width:0; }
+.simple-trader__capital>strong { font-size:13px; }
+.simple-trader__capital small { color:var(--simple-muted); font-size:12px; }
+.simple-trader__capital .simple-trader__metrics>div { background:#142338; }
