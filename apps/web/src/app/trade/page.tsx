@@ -3665,6 +3665,7 @@ export default function AiTradingPage() {
                 allocation={allocationWarning ? null : allocation}
                 report={realised24hReport}
                 lastEngineEvaluationAt={vpsScannerStatus?.lastEvaluatedAt ?? null}
+                sessionRuntime={automationRuntime}
                 positions={aiOpenPositions}
                 positionFeedStatus={positionFeedStatus}
                 paperExecutionScope={executionScopedBrokerId}
