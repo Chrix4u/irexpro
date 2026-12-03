@@ -573,3 +573,17 @@ by this workstream. No LIVE or DEMO authority was added, extended or activated.
   realistic costs on 2024 data, and its heuristic probability is not predictive.
 - Genuine blockers: streaming tick data (XSI-09), private owner cohort
   (XSI-10), swap/financing modelling, and a second untouched evaluation year.
+
+### V2 challenger: trained directional model and cost-hurdle gate — 2026-12-03
+
+- [x] V2P-01 Shared directional feature extractor (22 features, completed candles only, train/serve parity by construction; no-look-ahead pinned by spec).
+- [x] V2P-02 Trained logistic directional model with purged walk-forward (2024 monthly folds, 1-day + label-window embargo; L2 selected on validation only): 2025 holdout AUC 0.5190 (n=56,962, touched once), 2026 AUC 0.5202 (n=68,310); honest calibration (mean predicted 0.513 vs actual 0.513 on 2025).
+- [x] V2P-03 Frozen artifact committed at src (one file shared by trainer and runtime) with provenance and holdout metrics.
+- [x] V2P-04 Model wired into all six evaluators as calibratedProbability (HISTORICAL_COHORT basis, model version recorded; explicit null disables).
+- [x] V2P-05 MODEL_EDGE_VS_HURDLE arbiter rule: model-informed candidates are refused (ABSTAIN_EDGE_BELOW_COST_HURDLE) until a measured, independently verified positive after-cost edge is recorded; hurdle and model probability traced on every decision.
+- [x] V2P-06 Edge-vs-hurdle study on 2024 validation: the model's directed edge (~4% R, real) is NEGATIVE after costs in every conviction decile, session and geometry (M1 scalp / intraday swing / multi-day swing); edge ~0.2-0.3 pips vs hurdle ~1.9-2.7 pips.
+- [x] V2P-07 Corrected comparative study (USDJPY pip-value bug fixed: 1000/price, not 10/price — 2024 report regenerated; earlier figures superseded): V1 −$201,580 (11,224 trades), V2 ungated −$4,568 (305), V2 + model gate 0 trades / $0 on both 2024 validation and the 2025 holdout run once.
+- [ ] V2P-08 A genuine trading edge requires either round-turn costs below ~0.5 pips or a stronger alpha source (tick/order-flow data — the standing XSI-09 blocker). Until one is independently verified, the gated challenger correctly refuses to trade; this is the measured-profitable behaviour at the current cost structure.
+
+No LIVE or DEMO authority was added or activated; the quarantine, arbitration
+scope and execution-contract boundaries are unchanged.

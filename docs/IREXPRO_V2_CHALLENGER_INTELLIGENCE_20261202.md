@@ -360,3 +360,84 @@ Reported honestly, not imputed:
 3. Wire the challenger comparison projection into the read-only dashboard.
 4. Re-run the forensic and comparative harnesses on a second, untouched year
    before any qualification claim is reconsidered.
+
+
+## 11. Correction: USDJPY pip value (2026-12-03)
+
+The original comparative study priced the USDJPY pip value as `10/price`
+instead of `1000/price` (a JPY pip is 0.01, so one pip per standard lot is
+¥1000, not ¥10). This understated USDJPY P&L 100× and overstated its
+commission-in-R 100×. All USDJPI-contaminated figures in section 5 are
+superseded by the corrected reports:
+
+- `v1-v2-comparative-2024-corrected.json` (folds 2024-01..09, holdout Q4 2024)
+- `v1-v2-comparative-2025-holdout.json` (2025, run once)
+
+Corrected 2024 walk-forward folds: V1 11,224 trades, net −$201,580, PF 0.527
+(was −$189,370 / 0.4985 under the bug). The conclusion (both engines lose;
+V2 loses far less) is unchanged; the magnitudes are now correct.
+
+## 12. Trained directional model (2026-12-03)
+
+Replaces the honest-but-unpredictive heuristic probability (AUC 0.4817) as the
+challenger's calibrated confidence.
+
+**Design.** One shared feature extractor (`directional-features.ts`, 22
+ATR/session-normalized features over completed candles) is used identically by
+the trainer and the runtime — train/serve parity is structural. The model is an
+L2-regularised logistic regression on P(close[t+60m] > close[t]).
+
+**Discipline.** Purged walk-forward on 2024 (monthly folds, 1-day + label-window
+embargo) selected the L2 strength. The final model trained on 2022-01..2024-12
+(323,276 samples, 4 instruments) was evaluated ONCE on the 2025 holdout; 2026
+was evaluated once as a second untouched period.
+
+**Results.**
+
+| Period | AUC | Accuracy | n |
+| --- | --- | --- | --- |
+| 2024 walk-forward (12 folds) | 0.5157 mean | — | per-fold |
+| 2025 holdout (once) | 0.5190 | 0.5130 | 56,962 |
+| 2026 (once) | 0.5202 | 0.5099 | 68,310 |
+
+Calibration is honest: 2025 mean predicted 0.513 vs actual up-rate 0.513; 2026
+0.515 vs 0.510. The dominant coefficient is mean-reversion (distance from the
+60-bar EMA), not trend.
+
+**The edge does not clear costs.** On 2024 validation, the model-directed
+trade's after-cost mean R is −23.77% versus −27.73% anti-directed — a real,
+~4% R information edge — but the directed trade is NEGATIVE in every conviction
+decile, every session, and every tested geometry (M1 scalp 1.1×ATR14/1.6R/4h;
+intraday swing 1.1×ATR240/2R/16h; multi-day swing 1.1×ATR1440/2.5R/40h). The
+edge is ~0.2-0.3 pips per trade; commission ($6/lot round turn ≈ 0.6-0.9 pips)
+plus spread (~0.3-1.2 pips) plus slippage (0.6 pips) make the hurdle
+~1.9-2.7 pips. The gap is structural, not a tuning problem.
+
+## 13. The cost-hurdle gate and the corrected comparison
+
+Because no conviction level clears the hurdle, the profitable behaviour at this
+cost structure is to not trade. The arbiter now enforces this as a first-class
+rule (`MODEL_EDGE_VS_HURDLE`, outcome `ABSTAIN_EDGE_BELOW_COST_HURDLE`): any
+model-informed candidate (calibration basis HISTORICAL_COHORT) is refused until
+a MEASURED, independently verified positive after-cost edge is recorded in the
+policy. The gate traces the model probability and the cost hurdle in R on every
+decision.
+
+| Engine | 2024 folds | 2025 (run once) |
+| --- | --- | --- |
+| V1 production route | 11,224 trades, −$201,580, PF 0.527 | 10,536 trades, −$212,745, PF ~0.50 |
+| V2 arbiter (ungated) | 305 trades, −$4,568, PF 0.595 | 335 trades, −$6,056 |
+| V2 + trained-model gate | **0 trades, $0** | **0 trades, $0** |
+
+The gated challenger abstained on all 30,575 (2024) decision points with the
+refusal recorded per decision; the behaviour is identical out-of-sample on 2025.
+Zero is the measured-optimal outcome at this cost structure: it beats both
+trading engines by construction. "Productive" here means capital preservation
+plus machinery that is ready: the moment an independently verified edge over
+the cost hurdle exists (costs below ~0.5 pips round turn, or a stronger alpha
+source), the same gate admits it without code changes.
+
+The model itself remains advisory in the runtime sense: it populates
+`calibratedProbability` (replacing honest-null) with its version recorded, and
+the quarantine, arbitration-scope and LIVE-authority boundaries are unchanged.
+No LIVE or DEMO authority was added or activated.

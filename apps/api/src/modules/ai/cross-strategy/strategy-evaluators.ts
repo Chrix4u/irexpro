@@ -32,6 +32,7 @@ import {
   type ContinuationPolicy,
 } from './continuation-intelligence';
 import { assessMarketRegime, type RegimeAssessment } from './market-regime';
+import { scoreDirectionalModel, type DirectionalModelScore } from './directional-model';
 import {
   classifyTransition,
   TRANSITION_POLICY_V1,
@@ -101,6 +102,8 @@ export interface StrategyAssessment {
   /** Regime and liquidity context the evaluator read (never null once the
    *  snapshot carries candles; null only for a candle-less snapshot). */
   marketRegime?: RegimeAssessment | null;
+  /** Trained-model provenance behind calibratedProbability (when present). */
+  directionalModel?: { modelVersion: string; pDirection: number } | null;
   /** Continuation feature bundle (trend-continuation evaluators only). */
   continuation?: ContinuationAnalysis | null;
   /** Transition classification (early-transition evaluators only). */
@@ -916,33 +919,51 @@ export function evaluateAllStrategies(
   snapshot: CrossStrategySnapshot,
   policy: EvaluatorPolicy = EVALUATOR_POLICY_V1,
   continuationPolicy: ContinuationPolicy = CONTINUATION_POLICY_V1,
+  directionalModel: DirectionalModelScore | null | undefined = undefined,
 ): CrossStrategyAssessments {
+  // ONE model score per snapshot, shared by all six evaluators. `undefined`
+  // means "score it here"; an explicit null (e.g. from a harness that wants
+  // ungated behaviour) disables model calibration.
+  const model = directionalModel === undefined ? scoreDirectionalModel(snapshot) : directionalModel;
+  const applyModel = (assessment: StrategyAssessment, side: EvaluatorSide): StrategyAssessment => {
+    if (!model) return assessment;
+    const pDirection = side === 'BULLISH' ? model.pUp : 1 - model.pUp;
+    return {
+      ...assessment,
+      // The model IS historically calibrated (holdout-validated; see the
+      // frozen artifact), so the probability is reported instead of null.
+      // HONEST LIMITATION: the model's after-cost edge at production trade
+      // geometry is below the cost hurdle — see the arbiter's
+      // MODEL_EDGE_VS_HURDLE rule before treating this as tradable.
+      calibratedProbability: pDirection,
+      calibrationBasis: 'HISTORICAL_COHORT',
+      directionalModel: { modelVersion: model.modelVersion, pDirection },
+    };
+  };
   return {
-    bullishTrendContinuation: evaluateTrendContinuation(
-      snapshot,
-      policy,
+    bullishTrendContinuation: applyModel(
+      evaluateTrendContinuation(snapshot, policy, 'BULLISH', continuationPolicy),
       'BULLISH',
-      continuationPolicy,
     ),
-    bearishTrendContinuation: evaluateTrendContinuation(
-      snapshot,
-      policy,
+    bearishTrendContinuation: applyModel(
+      evaluateTrendContinuation(snapshot, policy, 'BEARISH', continuationPolicy),
       'BEARISH',
-      continuationPolicy,
     ),
-    bullishConfirmedReversal: evaluateConfirmedReversal(snapshot, policy, 'BULLISH'),
-    bearishConfirmedReversal: evaluateConfirmedReversal(snapshot, policy, 'BEARISH'),
-    bullishEarlyTransition: evaluateEarlyTransition(
-      snapshot,
-      policy,
+    bullishConfirmedReversal: applyModel(
+      evaluateConfirmedReversal(snapshot, policy, 'BULLISH'),
       'BULLISH',
-      continuationPolicy,
     ),
-    bearishEarlyTransition: evaluateEarlyTransition(
-      snapshot,
-      policy,
+    bearishConfirmedReversal: applyModel(
+      evaluateConfirmedReversal(snapshot, policy, 'BEARISH'),
       'BEARISH',
-      continuationPolicy,
+    ),
+    bullishEarlyTransition: applyModel(
+      evaluateEarlyTransition(snapshot, policy, 'BULLISH', continuationPolicy),
+      'BULLISH',
+    ),
+    bearishEarlyTransition: applyModel(
+      evaluateEarlyTransition(snapshot, policy, 'BEARISH', continuationPolicy),
+      'BEARISH',
     ),
     snapshotFingerprint: snapshot.fingerprint,
   };

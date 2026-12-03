@@ -1,0 +1,1949 @@
+{
+  "generatedAt": "2026-12-03T12:23:16.884Z",
+  "parameters": {
+    "instruments": [
+      "EURUSD",
+      "GBPUSD",
+      "USDJPY",
+      "AUDUSD"
+    ],
+    "decisionStepMinutes": 15,
+    "labelHorizonBars": 60,
+    "purgeBars": 1500,
+    "trainFrom": "202201",
+    "validationMonths": [
+      "202401",
+      "202402",
+      "202403",
+      "202404",
+      "202405",
+      "202406",
+      "202407",
+      "202408",
+      "202409",
+      "202410",
+      "202411",
+      "202412"
+    ],
+    "l2Grid": [
+      0.0001,
+      0.0003
+    ]
+  },
+  "l2Selection": [
+    {
+      "l2": 0.0001,
+      "meanAuc": 0.5157,
+      "folds": 12
+    },
+    {
+      "l2": 0.0003,
+      "meanAuc": 0.5157,
+      "folds": 12
+    }
+  ],
+  "walkForwardFolds": [
+    {
+      "testMonth": "202401",
+      "n": 4170,
+      "auc": 0.5256,
+      "accuracy": 0.5168,
+      "meanPredicted": 0.5022,
+      "actualUpRate": 0.4784,
+      "calibrationBuckets": {
+        "0.4-0.5": {
+          "n": 1846,
+          "meanP": 0.48530014161333584,
+          "upRate": 0.45666305525460454
+        },
+        "0.5-0.6": {
+          "n": 2324,
+          "meanP": 0.5156104840871256,
+          "upRate": 0.49569707401032703
+        }
+      }
+    },
+    {
+      "testMonth": "202402",
+      "n": 3942,
+      "auc": 0.5184,
+      "accuracy": 0.5142,
+      "meanPredicted": 0.5004,
+      "actualUpRate": 0.5304,
+      "calibrationBuckets": {
+        "0.4-0.5": {
+          "n": 1908,
+          "meanP": 0.4840742739949303,
+          "upRate": 0.5167714884696016
+        },
+        "0.5-0.6": {
+          "n": 2034,
+          "meanP": 0.5157664440867965,
+          "upRate": 0.5432645034414946
+        }
+      }
+    },
+    {
+      "testMonth": "202403",
+      "n": 3922,
+      "auc": 0.5074,
+      "accuracy": 0.4964,
+      "meanPredicted": 0.5024,
+      "actualUpRate": 0.5186,
+      "calibrationBuckets": {
+        "0.5-0.6": {
+          "n": 2213,
+          "meanP": 0.5163121033460707,
+          "upRate": 0.5133303208314505
+        },
+        "0.4-0.5": {
+          "n": 1709,
+          "meanP": 0.48445597649864613,
+          "upRate": 0.5254534815681685
+        }
+      }
+    },
+    {
+      "testMonth": "202404",
+      "n": 8266,
+      "auc": 0.5203,
+      "accuracy": 0.5174,
+      "meanPredicted": 0.5018,
+      "actualUpRate": 0.5179,
+      "calibrationBuckets": {
+        "0.4-0.5": {
+          "n": 3744,
+          "meanP": 0.48483643920856156,
+          "upRate": 0.500534188034188
+        },
+        "0.5-0.6": {
+          "n": 4522,
+          "meanP": 0.515897783049936,
+          "upRate": 0.5322865988500664
+        }
+      }
+    },
+    {
+      "testMonth": "202405",
+      "n": 8502,
+      "auc": 0.517,
+      "accuracy": 0.5096,
+      "meanPredicted": 0.5024,
+      "actualUpRate": 0.5275,
+      "calibrationBuckets": {
+        "0.4-0.5": {
+          "n": 3796,
+          "meanP": 0.48461169327539244,
+          "upRate": 0.5200210748155953
+        },
+        "0.5-0.6": {
+          "n": 4706,
+          "meanP": 0.5167538366017688,
+          "upRate": 0.5335741606459838
+        }
+      }
+    },
+    {
+      "testMonth": "202406",
+      "n": 7584,
+      "auc": 0.5177,
+      "accuracy": 0.5124,
+      "meanPredicted": 0.5036,
+      "actualUpRate": 0.5102,
+      "calibrationBuckets": {
+        "0.5-0.6": {
+          "n": 4435,
+          "meanP": 0.5172237794163402,
+          "upRate": 0.5192784667418264
+        },
+        "0.4-0.5": {
+          "n": 3149,
+          "meanP": 0.484396040655483,
+          "upRate": 0.4973007303906002
+        }
+      }
+    },
+    {
+      "testMonth": "202407",
+      "n": 8617,
+      "auc": 0.5105,
+      "accuracy": 0.5111,
+      "meanPredicted": 0.5048,
+      "actualUpRate": 0.5002,
+      "calibrationBuckets": {
+        "0.4-0.5": {
+          "n": 3340,
+          "meanP": 0.48538400203111626,
+          "upRate": 0.48592814371257487
+        },
+        "0.5-0.6": {
+          "n": 5276,
+          "meanP": 0.5171318672145895,
+          "upRate": 0.5090978013646702
+        },
+        "0.6-0.7": {
+          "n": 1,
+          "meanP": 0.6006460101033776,
+          "upRate": 1
+        }
+      }
+    },
+    {
+      "testMonth": "202408",
+      "n": 8148,
+      "auc": 0.5208,
+      "accuracy": 0.5179,
+      "meanPredicted": 0.5036,
+      "actualUpRate": 0.5137,
+      "calibrationBuckets": {
+        "0.4-0.5": {
+          "n": 3270,
+          "meanP": 0.48568737240558046,
+          "upRate": 0.4948012232415902
+        },
+        "0.5-0.6": {
+          "n": 4878,
+          "meanP": 0.515580155247659,
+          "upRate": 0.5264452644526445
+        }
+      }
+    },
+    {
+      "testMonth": "202409",
+      "n": 7972,
+      "auc": 0.4954,
+      "accuracy": 0.5011,
+      "meanPredicted": 0.5044,
+      "actualUpRate": 0.5236,
+      "calibrationBuckets": {
+        "0.5-0.6": {
+          "n": 4815,
+          "meanP": 0.5170325819416224,
+          "upRate": 0.5204569055036344
+        },
+        "0.4-0.5": {
+          "n": 3157,
+          "meanP": 0.48509760390029066,
+          "upRate": 0.5283496990814064
+        }
+      }
+    },
+    {
+      "testMonth": "202410",
+      "n": 2165,
+      "auc": 0.5192,
+      "accuracy": 0.4979,
+      "meanPredicted": 0.507,
+      "actualUpRate": 0.4855,
+      "calibrationBuckets": {
+        "0.4-0.5": {
+          "n": 725,
+          "meanP": 0.48799348229195694,
+          "upRate": 0.48137931034482756
+        },
+        "0.5-0.6": {
+          "n": 1440,
+          "meanP": 0.5165409392809835,
+          "upRate": 0.4875
+        }
+      }
+    },
+    {
+      "testMonth": "202411",
+      "n": 3888,
+      "auc": 0.5185,
+      "accuracy": 0.5118,
+      "meanPredicted": 0.5054,
+      "actualUpRate": 0.4941,
+      "calibrationBuckets": {
+        "0.4-0.5": {
+          "n": 1405,
+          "meanP": 0.4870494878414488,
+          "upRate": 0.47544483985765124
+        },
+        "0.5-0.6": {
+          "n": 2483,
+          "meanP": 0.515806137162525,
+          "upRate": 0.50463149416029
+        }
+      }
+    },
+    {
+      "testMonth": "202412",
+      "n": 3973,
+      "auc": 0.5181,
+      "accuracy": 0.5064,
+      "meanPredicted": 0.5062,
+      "actualUpRate": 0.4848,
+      "calibrationBuckets": {
+        "0.5-0.6": {
+          "n": 2619,
+          "meanP": 0.5158920282541457,
+          "upRate": 0.4933180603283696
+        },
+        "0.4-0.5": {
+          "n": 1354,
+          "meanP": 0.48737942129061773,
+          "upRate": 0.46824224519940916
+        }
+      }
+    }
+  ],
+  "finalModel": {
+    "validation": {
+      "n": 71149,
+      "auc": 0.5168,
+      "accuracy": 0.5131,
+      "meanPredicted": 0.5047,
+      "actualUpRate": 0.5105,
+      "calibrationBuckets": {
+        "0.4-0.5": {
+          "n": 26705,
+          "meanP": 0.4865889322628913,
+          "upRate": 0.49657367534169633
+        },
+        "0.5-0.6": {
+          "n": 44444,
+          "meanP": 0.5155864374509465,
+          "upRate": 0.51890018900189
+        }
+      }
+    },
+    "holdout2025": {
+      "n": 56962,
+      "auc": 0.519,
+      "accuracy": 0.513,
+      "meanPredicted": 0.5053,
+      "actualUpRate": 0.5061,
+      "calibrationBuckets": {
+        "0.5-0.6": {
+          "n": 36293,
+          "meanP": 0.5154593584388364,
+          "upRate": 0.5150028931198853
+        },
+        "0.4-0.5": {
+          "n": 20669,
+          "meanP": 0.48733911433778493,
+          "upRate": 0.4905413904881707
+        }
+      }
+    },
+    "holdout2026": {
+      "n": 68310,
+      "auc": 0.5202,
+      "accuracy": 0.5099,
+      "meanPredicted": 0.5054,
+      "actualUpRate": 0.5006,
+      "calibrationBuckets": {
+        "0.5-0.6": {
+          "n": 43693,
+          "meanP": 0.5154072545815347,
+          "upRate": 0.5081820886640881
+        },
+        "0.4-0.5": {
+          "n": 24617,
+          "meanP": 0.4875708551872904,
+          "upRate": 0.48714303123857494
+        }
+      }
+    }
+  },
+  "coefficients": [
+    {
+      "feature": "ema60DistAtr",
+      "weight": -0.07825
+    },
+    {
+      "feature": "rsi14",
+      "weight": 0.024
+    },
+    {
+      "feature": "sessionCos",
+      "weight": 0.02199
+    },
+    {
+      "feature": "ret5Atr",
+      "weight": -0.01971
+    },
+    {
+      "feature": "distLow20Atr",
+      "weight": -0.01739
+    },
+    {
+      "feature": "emaSlopeAtr",
+      "weight": -0.01408
+    },
+    {
+      "feature": "distHigh20Atr",
+      "weight": 0.01285
+    },
+    {
+      "feature": "ret60Atr",
+      "weight": 0.00903
+    },
+    {
+      "feature": "dowCos",
+      "weight": 0.00784
+    },
+    {
+      "feature": "bodyPressure5",
+      "weight": 0.00762
+    },
+    {
+      "feature": "sessionSin",
+      "weight": -0.00757
+    },
+    {
+      "feature": "bodyPressure1",
+      "weight": -0.00736
+    },
+    {
+      "feature": "ret15Atr",
+      "weight": 0.00716
+    },
+    {
+      "feature": "atrExpansion",
+      "weight": -0.00595
+    },
+    {
+      "feature": "emaSepAtr",
+      "weight": 0.00414
+    },
+    {
+      "feature": "wickBalance5",
+      "weight": 0.00385
+    },
+    {
+      "feature": "m5BodyPressure3",
+      "weight": -0.0036
+    },
+    {
+      "feature": "atrPercentile",
+      "weight": -0.00357
+    },
+    {
+      "feature": "m5MomentumAtr",
+      "weight": 0.00301
+    },
+    {
+      "feature": "dowSin",
+      "weight": 0.00188
+    },
+    {
+      "feature": "ret1Atr",
+      "weight": 0.00074
+    },
+    {
+      "feature": "efficiency30",
+      "weight": 0.00045
+    }
+  ],
+  "corpusCoverage": [
+    {
+      "instrument": "EURUSD",
+      "ym": "202201",
+      "status": "LOADED",
+      "samples": 1996,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202202",
+      "status": "LOADED",
+      "samples": 1877,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202203",
+      "status": "LOADED",
+      "samples": 2163,
+      "medianSpreadPrice": 0.00004
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202204",
+      "status": "LOADED",
+      "samples": 1945,
+      "medianSpreadPrice": 0.00004
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202205",
+      "status": "LOADED",
+      "samples": 2093,
+      "medianSpreadPrice": 0.00004
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202206",
+      "status": "LOADED",
+      "samples": 2066,
+      "medianSpreadPrice": 0.00004
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202207",
+      "status": "LOADED",
+      "samples": 1973,
+      "medianSpreadPrice": 0.00004
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202208",
+      "status": "LOADED",
+      "samples": 2167,
+      "medianSpreadPrice": 0.00005
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202209",
+      "status": "LOADED",
+      "samples": 2043,
+      "medianSpreadPrice": 0.00005
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202210",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202211",
+      "status": "LOADED",
+      "samples": 2067,
+      "medianSpreadPrice": 0.00005
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202212",
+      "status": "LOADED",
+      "samples": 2036,
+      "medianSpreadPrice": 0.00005
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202301",
+      "status": "LOADED",
+      "samples": 2086,
+      "medianSpreadPrice": 0.00005
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202302",
+      "status": "LOADED",
+      "samples": 1676,
+      "medianSpreadPrice": 0.00005
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202303",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202304",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202305",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202306",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202307",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202308",
+      "status": "LOADED",
+      "samples": 2164,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202309",
+      "status": "LOADED",
+      "samples": 1933,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202310",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202311",
+      "status": "LOADED",
+      "samples": 2065,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202312",
+      "status": "LOADED",
+      "samples": 1873,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202401",
+      "status": "LOADED",
+      "samples": 2078,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202402",
+      "status": "LOADED",
+      "samples": 1974,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202403",
+      "status": "LOADED",
+      "samples": 1966,
+      "medianSpreadPrice": 0.00002
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202404",
+      "status": "LOADED",
+      "samples": 2065,
+      "medianSpreadPrice": 0.00002
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202405",
+      "status": "LOADED",
+      "samples": 2126,
+      "medianSpreadPrice": 0.00002
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202406",
+      "status": "LOADED",
+      "samples": 1895,
+      "medianSpreadPrice": 0.00002
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202407",
+      "status": "LOADED",
+      "samples": 2154,
+      "medianSpreadPrice": 0.00002
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202408",
+      "status": "LOADED",
+      "samples": 2042,
+      "medianSpreadPrice": 0.00002
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202409",
+      "status": "LOADED",
+      "samples": 1997,
+      "medianSpreadPrice": 0.00002
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202410",
+      "status": "LOADED",
+      "samples": 2165,
+      "medianSpreadPrice": 0.00002
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202411",
+      "status": "LOADED",
+      "samples": 1946,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202412",
+      "status": "LOADED",
+      "samples": 1992,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202501",
+      "status": "LOADED",
+      "samples": 2071,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202502",
+      "status": "LOADED",
+      "samples": 1880,
+      "medianSpreadPrice": 0.00005
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202503",
+      "status": "LOADED",
+      "samples": 2000,
+      "medianSpreadPrice": 0.00005
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202504",
+      "status": "LOADED",
+      "samples": 2072,
+      "medianSpreadPrice": 0.00006
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202505",
+      "status": "LOADED",
+      "samples": 2046,
+      "medianSpreadPrice": 0.00006
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202506",
+      "status": "LOADED",
+      "samples": 2004,
+      "medianSpreadPrice": 0.00005
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202507",
+      "status": "LOADED",
+      "samples": 2167,
+      "medianSpreadPrice": 0.00004
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202508",
+      "status": "LOADED",
+      "samples": 1974,
+      "medianSpreadPrice": 0.00004
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202509",
+      "status": "LOADED",
+      "samples": 2067,
+      "medianSpreadPrice": 0.00004
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202510",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202511",
+      "status": "LOADED",
+      "samples": 1904,
+      "medianSpreadPrice": 0.00004
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202512",
+      "status": "LOADED",
+      "samples": 2054,
+      "medianSpreadPrice": 0.00004
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202601",
+      "status": "LOADED",
+      "samples": 1974,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202602",
+      "status": "LOADED",
+      "samples": 1878,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202603",
+      "status": "LOADED",
+      "samples": 2096,
+      "medianSpreadPrice": 0.00004
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202604",
+      "status": "LOADED",
+      "samples": 2067,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202605",
+      "status": "LOADED",
+      "samples": 1934,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202606",
+      "status": "LOADED",
+      "samples": 2066,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202607",
+      "status": "LOADED",
+      "samples": 2133,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202608",
+      "status": "LOADED",
+      "samples": 1998,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202609",
+      "status": "LOADED",
+      "samples": 2065,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202610",
+      "status": "LOADED",
+      "samples": 2042,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "EURUSD",
+      "ym": "202611",
+      "status": "LOADED",
+      "samples": 922,
+      "medianSpreadPrice": 0.00003
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202201",
+      "status": "LOADED",
+      "samples": 1995,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202202",
+      "status": "LOADED",
+      "samples": 1877,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202203",
+      "status": "LOADED",
+      "samples": 2159,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202204",
+      "status": "LOADED",
+      "samples": 1943,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202205",
+      "status": "LOADED",
+      "samples": 2096,
+      "medianSpreadPrice": 0.0001
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202206",
+      "status": "LOADED",
+      "samples": 2063,
+      "medianSpreadPrice": 0.0001
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202207",
+      "status": "LOADED",
+      "samples": 1974,
+      "medianSpreadPrice": 0.0001
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202208",
+      "status": "LOADED",
+      "samples": 2160,
+      "medianSpreadPrice": 0.00012
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202209",
+      "status": "LOADED",
+      "samples": 2041,
+      "medianSpreadPrice": 0.00013
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202210",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202211",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202212",
+      "status": "LOADED",
+      "samples": 2023,
+      "medianSpreadPrice": 0.00014
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202301",
+      "status": "LOADED",
+      "samples": 2090,
+      "medianSpreadPrice": 0.00012
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202302",
+      "status": "LOADED",
+      "samples": 1677,
+      "medianSpreadPrice": 0.00011
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202303",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202304",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202305",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202306",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202307",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202308",
+      "status": "LOADED",
+      "samples": 2167,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202309",
+      "status": "LOADED",
+      "samples": 1938,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202310",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202311",
+      "status": "LOADED",
+      "samples": 2065,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202312",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202401",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202402",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202403",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202404",
+      "status": "LOADED",
+      "samples": 2067,
+      "medianSpreadPrice": 0.00007
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202405",
+      "status": "LOADED",
+      "samples": 2120,
+      "medianSpreadPrice": 0.00007
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202406",
+      "status": "LOADED",
+      "samples": 1895,
+      "medianSpreadPrice": 0.00007
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202407",
+      "status": "LOADED",
+      "samples": 2155,
+      "medianSpreadPrice": 0.00007
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202408",
+      "status": "LOADED",
+      "samples": 2039,
+      "medianSpreadPrice": 0.00008
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202409",
+      "status": "LOADED",
+      "samples": 1991,
+      "medianSpreadPrice": 0.00008
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202410",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202411",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202412",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202501",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202502",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202503",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202504",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202505",
+      "status": "LOADED",
+      "samples": 2036,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202506",
+      "status": "LOADED",
+      "samples": 1996,
+      "medianSpreadPrice": 0.00008
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202507",
+      "status": "LOADED",
+      "samples": 2164,
+      "medianSpreadPrice": 0.00008
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202508",
+      "status": "LOADED",
+      "samples": 1966,
+      "medianSpreadPrice": 0.00007
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202509",
+      "status": "LOADED",
+      "samples": 2061,
+      "medianSpreadPrice": 0.00007
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202510",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202511",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202512",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202601",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202602",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202603",
+      "status": "LOADED",
+      "samples": 2094,
+      "medianSpreadPrice": 0.00008
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202604",
+      "status": "LOADED",
+      "samples": 2063,
+      "medianSpreadPrice": 0.00007
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202605",
+      "status": "LOADED",
+      "samples": 1923,
+      "medianSpreadPrice": 0.00007
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202606",
+      "status": "LOADED",
+      "samples": 2067,
+      "medianSpreadPrice": 0.00007
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202607",
+      "status": "LOADED",
+      "samples": 2133,
+      "medianSpreadPrice": 0.00007
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202608",
+      "status": "LOADED",
+      "samples": 1999,
+      "medianSpreadPrice": 0.00007
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202609",
+      "status": "LOADED",
+      "samples": 2066,
+      "medianSpreadPrice": 0.00006
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202610",
+      "status": "LOADED",
+      "samples": 2042,
+      "medianSpreadPrice": 0.00006
+    },
+    {
+      "instrument": "GBPUSD",
+      "ym": "202611",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202201",
+      "status": "LOADED",
+      "samples": 1995,
+      "medianSpreadPrice": 0.004
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202202",
+      "status": "LOADED",
+      "samples": 1877,
+      "medianSpreadPrice": 0.004
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202203",
+      "status": "LOADED",
+      "samples": 2159,
+      "medianSpreadPrice": 0.005
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202204",
+      "status": "LOADED",
+      "samples": 1943,
+      "medianSpreadPrice": 0.006
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202205",
+      "status": "LOADED",
+      "samples": 2096,
+      "medianSpreadPrice": 0.006
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202206",
+      "status": "LOADED",
+      "samples": 2069,
+      "medianSpreadPrice": 0.007
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202207",
+      "status": "LOADED",
+      "samples": 1972,
+      "medianSpreadPrice": 0.007
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202208",
+      "status": "LOADED",
+      "samples": 2158,
+      "medianSpreadPrice": 0.009
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202209",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202210",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202211",
+      "status": "LOADED",
+      "samples": 2066,
+      "medianSpreadPrice": 0.008
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202212",
+      "status": "LOADED",
+      "samples": 2035,
+      "medianSpreadPrice": 0.008
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202301",
+      "status": "LOADED",
+      "samples": 2090,
+      "medianSpreadPrice": 0.008
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202302",
+      "status": "LOADED",
+      "samples": 1672,
+      "medianSpreadPrice": 0.007
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202303",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202304",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202305",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202306",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202307",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202308",
+      "status": "LOADED",
+      "samples": 2167,
+      "medianSpreadPrice": 0.006
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202309",
+      "status": "LOADED",
+      "samples": 1941,
+      "medianSpreadPrice": 0.006
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202310",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202311",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202312",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202401",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202402",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202403",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202404",
+      "status": "LOADED",
+      "samples": 2071,
+      "medianSpreadPrice": 0.005
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202405",
+      "status": "LOADED",
+      "samples": 2134,
+      "medianSpreadPrice": 0.005
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202406",
+      "status": "LOADED",
+      "samples": 1904,
+      "medianSpreadPrice": 0.005
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202407",
+      "status": "LOADED",
+      "samples": 2165,
+      "medianSpreadPrice": 0.006
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202408",
+      "status": "LOADED",
+      "samples": 2028,
+      "medianSpreadPrice": 0.007
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202409",
+      "status": "LOADED",
+      "samples": 1994,
+      "medianSpreadPrice": 0.006
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202410",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202411",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202412",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202501",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202502",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202503",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202504",
+      "status": "LOADED",
+      "samples": 2063,
+      "medianSpreadPrice": 0.007
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202505",
+      "status": "LOADED",
+      "samples": 2042,
+      "medianSpreadPrice": 0.007
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202506",
+      "status": "LOADED",
+      "samples": 2001,
+      "medianSpreadPrice": 0.005
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202507",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202508",
+      "status": "LOADED",
+      "samples": 1970,
+      "medianSpreadPrice": 0.004
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202509",
+      "status": "LOADED",
+      "samples": 2068,
+      "medianSpreadPrice": 0.003
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202510",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202511",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202512",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202601",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202602",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202603",
+      "status": "LOADED",
+      "samples": 2093,
+      "medianSpreadPrice": 0.006
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202604",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202605",
+      "status": "LOADED",
+      "samples": 1968,
+      "medianSpreadPrice": 0.005
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202606",
+      "status": "LOADED",
+      "samples": 2048,
+      "medianSpreadPrice": 0.004
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202607",
+      "status": "LOADED",
+      "samples": 2137,
+      "medianSpreadPrice": 0.004
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202608",
+      "status": "LOADED",
+      "samples": 2002,
+      "medianSpreadPrice": 0.004
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202609",
+      "status": "LOADED",
+      "samples": 2070,
+      "medianSpreadPrice": 0.004
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202610",
+      "status": "LOADED",
+      "samples": 2044,
+      "medianSpreadPrice": 0.004
+    },
+    {
+      "instrument": "USDJPY",
+      "ym": "202611",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202201",
+      "status": "LOADED",
+      "samples": 1992,
+      "medianSpreadPrice": 0.00011
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202202",
+      "status": "LOADED",
+      "samples": 1877,
+      "medianSpreadPrice": 0.00011
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202203",
+      "status": "LOADED",
+      "samples": 2158,
+      "medianSpreadPrice": 0.00011
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202204",
+      "status": "LOADED",
+      "samples": 1941,
+      "medianSpreadPrice": 0.00011
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202205",
+      "status": "LOADED",
+      "samples": 2089,
+      "medianSpreadPrice": 0.00012
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202206",
+      "status": "LOADED",
+      "samples": 2055,
+      "medianSpreadPrice": 0.00012
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202207",
+      "status": "LOADED",
+      "samples": 1970,
+      "medianSpreadPrice": 0.00012
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202208",
+      "status": "LOADED",
+      "samples": 2159,
+      "medianSpreadPrice": 0.00013
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202209",
+      "status": "LOADED",
+      "samples": 2034,
+      "medianSpreadPrice": 0.00013
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202210",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202211",
+      "status": "LOADED",
+      "samples": 2055,
+      "medianSpreadPrice": 0.00016
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202212",
+      "status": "LOADED",
+      "samples": 2014,
+      "medianSpreadPrice": 0.00014
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202301",
+      "status": "LOADED",
+      "samples": 2075,
+      "medianSpreadPrice": 0.00012
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202302",
+      "status": "LOADED",
+      "samples": 1678,
+      "medianSpreadPrice": 0.00012
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202303",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202304",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202305",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202306",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202307",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202308",
+      "status": "LOADED",
+      "samples": 2162,
+      "medianSpreadPrice": 0.0001
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202309",
+      "status": "LOADED",
+      "samples": 1931,
+      "medianSpreadPrice": 0.0001
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202310",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202311",
+      "status": "LOADED",
+      "samples": 2062,
+      "medianSpreadPrice": 0.0001
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202312",
+      "status": "LOADED",
+      "samples": 1872,
+      "medianSpreadPrice": 0.00011
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202401",
+      "status": "LOADED",
+      "samples": 2092,
+      "medianSpreadPrice": 0.0001
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202402",
+      "status": "LOADED",
+      "samples": 1968,
+      "medianSpreadPrice": 0.0001
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202403",
+      "status": "LOADED",
+      "samples": 1956,
+      "medianSpreadPrice": 0.0001
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202404",
+      "status": "LOADED",
+      "samples": 2063,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202405",
+      "status": "LOADED",
+      "samples": 2122,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202406",
+      "status": "LOADED",
+      "samples": 1890,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202407",
+      "status": "LOADED",
+      "samples": 2143,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202408",
+      "status": "LOADED",
+      "samples": 2039,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202409",
+      "status": "LOADED",
+      "samples": 1990,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202410",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202411",
+      "status": "LOADED",
+      "samples": 1942,
+      "medianSpreadPrice": 0.0001
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202412",
+      "status": "LOADED",
+      "samples": 1981,
+      "medianSpreadPrice": 0.0001
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202501",
+      "status": "LOADED",
+      "samples": 2069,
+      "medianSpreadPrice": 0.0001
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202502",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202503",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202504",
+      "status": "LOADED",
+      "samples": 2064,
+      "medianSpreadPrice": 0.00011
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202505",
+      "status": "LOADED",
+      "samples": 2037,
+      "medianSpreadPrice": 0.0001
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202506",
+      "status": "LOADED",
+      "samples": 1997,
+      "medianSpreadPrice": 0.0001
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202507",
+      "status": "LOADED",
+      "samples": 2161,
+      "medianSpreadPrice": 0.0001
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202508",
+      "status": "LOADED",
+      "samples": 1966,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202509",
+      "status": "LOADED",
+      "samples": 2062,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202510",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202511",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202512",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202601",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202602",
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202603",
+      "status": "LOADED",
+      "samples": 2096,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202604",
+      "status": "LOADED",
+      "samples": 2065,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202605",
+      "status": "LOADED",
+      "samples": 1937,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202606",
+      "status": "LOADED",
+      "samples": 2066,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202607",
+      "status": "LOADED",
+      "samples": 2132,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202608",
+      "status": "LOADED",
+      "samples": 1993,
+      "medianSpreadPrice": 0.00009
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202609",
+      "status": "LOADED",
+      "samples": 2058,
+      "medianSpreadPrice": 0.00008
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202610",
+      "status": "LOADED",
+      "samples": 2039,
+      "medianSpreadPrice": 0.00008
+    },
+    {
+      "instrument": "AUDUSD",
+      "ym": "202611",
+      "status": "MISSING"
+    }
+  ],
+  "caveats": [
+    "Candle-close labels are BID-basis HistData candles; broker execution prices differ by spread and slippage.",
+    "AUC measures directional ranking information over a 60-minute horizon, not after-cost trade profitability.",
+    "The conviction threshold is NOT selected here; it is selected on 2024 validation only in the comparative replay.",
+    "2025 and 2026 are untouched holdouts evaluated once; no parameter was chosen on them."
+  ]
+}

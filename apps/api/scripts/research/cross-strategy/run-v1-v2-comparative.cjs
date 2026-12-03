@@ -71,7 +71,11 @@ const {
 
 function summarizeGates(report) {
   const gates = {};
-  for (const engine of ['V1_PRODUCTION_ROUTE', 'V2_CROSS_STRATEGY_ARBITER']) {
+  for (const engine of [
+    'V1_PRODUCTION_ROUTE',
+    'V2_CROSS_STRATEGY_ARBITER',
+    'V2_TRAINED_MODEL_GATE',
+  ]) {
     const foldMetrics = report.metrics[engine].WALK_FORWARD_FOLD;
     const folds = foldMetrics.byFold;
     const positiveFolds = folds.filter((fold) => fold.positive).length;
@@ -187,7 +191,11 @@ function main() {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, `${JSON.stringify(output, null, 2)}\n`);
 
-  for (const engine of ['V1_PRODUCTION_ROUTE', 'V2_CROSS_STRATEGY_ARBITER']) {
+  for (const engine of [
+    'V1_PRODUCTION_ROUTE',
+    'V2_CROSS_STRATEGY_ARBITER',
+    'V2_TRAINED_MODEL_GATE',
+  ]) {
     const m = report.metrics[engine];
     const fold = m.WALK_FORWARD_FOLD;
     const hold = m.UNTOUCHED_HOLDOUT;

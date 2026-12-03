@@ -40,6 +40,7 @@ import {
   CROSS_STRATEGY_ARBITER_VERSION,
 } from '../cross-strategy/cross-strategy-arbiter';
 import { assessMarketRegime, REGIME_POLICY_V1 } from '../cross-strategy/market-regime';
+import { scoreDirectionalModel } from '../cross-strategy/directional-model';
 import { buildM1TacticalCandidates, M1_TACTICAL_POLICY_V2 } from '../m1-tactical-candidate';
 import { classifyM1TacticalRoute } from '../m1-tactical-route';
 import type { StructureCandleInput } from '../cross-strategy/market-structure';
@@ -47,7 +48,10 @@ import type { AdaptiveMarketSession } from '../adaptive-market-state';
 
 export const COMPARATIVE_REPLAY_VERSION = 'v1-v2-comparative-replay-v1';
 
-export type EngineId = 'V1_PRODUCTION_ROUTE' | 'V2_CROSS_STRATEGY_ARBITER';
+export type EngineId =
+  | 'V1_PRODUCTION_ROUTE'
+  | 'V2_CROSS_STRATEGY_ARBITER'
+  | 'V2_TRAINED_MODEL_GATE';
 
 export type ReplayPhase = 'WALK_FORWARD_FOLD' | 'UNTOUCHED_HOLDOUT';
 
@@ -259,12 +263,14 @@ function pipSize(instrument: string): number {
 
 /** USD value of one pip for one standard lot. */
 function pipValueUsd(instrument: string, price: number): number {
-  const upper = instrument.trim().toUpperCase();
-  // Quote-currency USD pairs: 100,000 * pip = 10 USD.
-  if (upper.endsWith('USD')) return 10;
-  // USD-base pairs: pip value in the quote currency converted at price.
-  if (upper.startsWith('USD') && price > 0) return 10 / price;
-  return 10;
+  const u = instrument.trim().toUpperCase();
+  if (u.endsWith('USD')) return 10;
+  // Quote currency is not USD (USDJPY, USDCHF, USDCAD): pip value is
+  // pipSize x 100000 units of the quote currency converted at price. JPY's
+  // pip is 0.01, so 0.01 x 100000 = 1000 JPY -> 1000/price USD (NOT 10/price,
+  // which understates it 100x and inflates commission-in-R 100x).
+  const pip = u.endsWith('JPY') ? 0.01 : 0.0001;
+  return price > 0 ? (pip * 100000) / price : 10;
 }
 
 function round(value: number, places = 2): number {
@@ -682,6 +688,7 @@ export function runComparativeReplay(
   const decisionCounts: Record<EngineId, Record<string, number>> = {
     V1_PRODUCTION_ROUTE: {},
     V2_CROSS_STRATEGY_ARBITER: {},
+    V2_TRAINED_MODEL_GATE: {},
   };
   const skipCounts: Record<string, number> = {};
   const skip = (reason: string): void => {
@@ -787,6 +794,9 @@ export function runComparativeReplay(
         (decisionCounts.V1_PRODUCTION_ROUTE[v1Direction ?? 'ABSTAIN'] ?? 0) + 1;
 
       // --- V2: the challenger arbiter. -------------------------------------
+      // The UNGATED V2 engine passes an explicit null: no model calibration,
+      // so the arbiter's MODEL_EDGE_VS_HURDLE rule does not apply to it and
+      // the comparison isolates the gate's effect.
       const assessments = evaluateAllStrategies(
         snapshot,
         EVALUATOR_POLICY_V1,
@@ -795,6 +805,7 @@ export function runComparativeReplay(
             ? null
             : (input.ablationFeature as keyof ContinuationFeatures),
         ),
+        null,
       );
       const decision = arbitrateCrossStrategy({
         snapshot,
@@ -916,6 +927,39 @@ export function runComparativeReplay(
         decision.decision,
       );
 
+      // V2 + trained-model gate: the challenger WITH the cost-hurdle rule that
+      // refuses model-informed candidates until a measured positive after-cost
+      // edge is verified. evaluateAllStrategies embeds the model score, so the
+      // gate sees calibrationBasis = HISTORICAL_COHORT on every candidate.
+      const gatedAssessments = evaluateAllStrategies(
+        snapshot,
+        EVALUATOR_POLICY_V1,
+        ablatedContinuationPolicy(
+          input.ablationFeature == null
+            ? null
+            : (input.ablationFeature as keyof ContinuationFeatures),
+        ),
+        scoreDirectionalModel(snapshot),
+      );
+      const gatedDecision = arbitrateCrossStrategy({
+        snapshot,
+        assessments: gatedAssessments,
+        regime,
+      });
+      const gatedDirection =
+        gatedDecision.decision === 'BUY' || gatedDecision.decision === 'SELL'
+          ? gatedDecision.decision
+          : null;
+      decisionCounts.V2_TRAINED_MODEL_GATE[gatedDecision.decision] =
+        (decisionCounts.V2_TRAINED_MODEL_GATE[gatedDecision.decision] ?? 0) + 1;
+      evaluateEngine(
+        'V2_TRAINED_MODEL_GATE',
+        gatedDirection,
+        gatedDecision.selectedFamily,
+        gatedDecision.authorized ? gatedDecision.confidence : null,
+        gatedDecision.decision,
+      );
+
       if (options.onProgress && processed % 500 === 0) options.onProgress(processed, total);
     }
   }
@@ -925,7 +969,11 @@ export function runComparativeReplay(
     Math.max(1, (Date.parse(to) - Date.parse(from)) / 86_400_000);
 
   const metrics = {} as Record<EngineId, Record<ReplayPhase, EngineMetrics>>;
-  for (const engine of ['V1_PRODUCTION_ROUTE', 'V2_CROSS_STRATEGY_ARBITER'] as const) {
+  for (const engine of [
+    'V1_PRODUCTION_ROUTE',
+    'V2_CROSS_STRATEGY_ARBITER',
+    'V2_TRAINED_MODEL_GATE',
+  ] as const) {
     metrics[engine] = {
       WALK_FORWARD_FOLD: aggregateMetrics(
         engine,

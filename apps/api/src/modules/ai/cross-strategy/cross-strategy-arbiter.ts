@@ -62,6 +62,7 @@ export type ArbitrationOutcome =
   | 'ABSTAIN_REGIME_NOT_TRADEABLE'
   | 'ABSTAIN_REGIME_NOT_SUPPORTIVE'
   | 'ABSTAIN_FAIL_CLOSED'
+  | 'ABSTAIN_EDGE_BELOW_COST_HURDLE'
   | 'WAIT_PENDING_CONFIRMATION';
 
 export type ArbitrationDecision = 'BUY' | 'SELL' | 'ABSTAIN' | 'WAIT_FOR_CONFIRMATION';
@@ -77,6 +78,7 @@ export interface ArbitrationRuleTrace {
     | 'R7_SAME_DIRECTION_AGREEMENT'
     | 'R8_OPPOSITE_REJECTION_NOT_APPROVAL'
     | 'COST_FLOOR'
+    | 'MODEL_EDGE_VS_HURDLE'
     | 'REGIME_GATE'
     | 'WAIT_FOR_CONFIRMATION'
     | 'NO_FORCED_TRADE';
@@ -146,6 +148,22 @@ export interface ArbitrationPolicy {
   minIndependentFamiliesForBoost: number;
   /** Minimum score for a PENDING hypothesis to justify WAIT instead of ABSTAIN. */
   minPendingScoreToWait: number;
+  /**
+   * COST-HURDLE GATE (2026-12-03): require a MEASURED, independently
+   * verified positive after-cost edge before any model-informed
+   * authorization. The 2024-validation evidence (see
+   * docs/IREXPRO_V2_CHALLENGER_INTELLIGENCE_20261202.md) measured the
+   * trained model's after-cost edge as NEGATIVE at every conviction decile
+   * and every trade geometry — the information edge (~0.2-0.3 pips/trade)
+   * is structurally below the round-turn cost hurdle (~1.5-2 pips). Until
+   * new independent evidence (materially lower costs or a stronger alpha
+   * source) is recorded here, model-informed candidates are refused.
+   */
+  requireVerifiedEdgeOverCostHurdle: boolean;
+  /** Round-turn commission in USD per standard lot for the hurdle estimate. */
+  costCommissionPerLotRoundTurnUsd: number;
+  /** One-way slippage in pips for the hurdle estimate. */
+  costSlippagePips: number;
 }
 
 export const ARBITRATION_POLICY_V1: Readonly<ArbitrationPolicy> = Object.freeze({
@@ -157,6 +175,9 @@ export const ARBITRATION_POLICY_V1: Readonly<ArbitrationPolicy> = Object.freeze(
   maxAgreementConfidenceBoost: 0.08,
   minIndependentFamiliesForBoost: 2,
   minPendingScoreToWait: 0.45,
+  requireVerifiedEdgeOverCostHurdle: true,
+  costCommissionPerLotRoundTurnUsd: 6,
+  costSlippagePips: 0.3,
 });
 
 export interface ExpertAdvisoryInput {
@@ -638,6 +659,41 @@ function finalizeAuthorization(
         regimeView,
       ),
     };
+  }
+
+  // --- MODEL_EDGE_VS_HURDLE: no authorization without a MEASURED edge that
+  // clears the transaction cost. The 2024-validation study measured the
+  // trained model's after-cost directed edge as negative at EVERY conviction
+  // decile and trade geometry, so the default policy refuses model-informed
+  // candidates until independent evidence is recorded. This is the rule that
+  // makes the challenger REFUSE to trade when the edge cannot pay for the
+  // transaction — the measured-profitable behaviour at this cost structure.
+  const modelEvidence = selected.directionalModel ?? null;
+  // The selected assessment's own cost model already prices commission +
+  // spread + slippage in R against its stop geometry (totalCostR).
+  const totalCostR = selected.expectedReturns.cost?.totalCostR ?? null;
+  const modelGateApplies =
+    policy.requireVerifiedEdgeOverCostHurdle &&
+    selected.calibrationBasis === 'HISTORICAL_COHORT' &&
+    modelEvidence != null;
+  trace.push({
+    rule: 'MODEL_EDGE_VS_HURDLE',
+    detail:
+      `modelP=${modelEvidence ? modelEvidence.pDirection.toFixed(4) : 'na'} ` +
+      `costHurdleR=${totalCostR != null ? totalCostR.toFixed(3) : 'na'} ` +
+      `verifiedPositiveEdge=${!policy.requireVerifiedEdgeOverCostHurdle}`,
+    outcome: modelGateApplies ? 'APPLY' : 'OBSERVE',
+  });
+  if (modelGateApplies) {
+    return abstainDecision(
+      snapshot,
+      'ABSTAIN_EDGE_BELOW_COST_HURDLE',
+      ['MODEL_EDGE_NOT_VERIFIED_OVER_COST_HURDLE'],
+      trace,
+      hypotheses(null),
+      [],
+      regimeView,
+    );
   }
 
   let confidence = Math.max(selected.score, 0.5);
