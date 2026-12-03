@@ -30,7 +30,7 @@ function validateScope(scope: PositionHistoryScope): void {
     !Number.isSafeInteger(scope.toTimestamp) ||
     scope.fromTimestamp < 0 ||
     scope.toTimestamp < scope.fromTimestamp ||
-    scope.toTimestamp > 2147483646000
+    scope.toTimestamp > 8_640_000_000_000_000
   ) {
     throw new Error('POSITION_HISTORY_INVALID_SCOPE');
   }
