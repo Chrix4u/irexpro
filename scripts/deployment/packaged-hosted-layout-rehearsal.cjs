@@ -29,7 +29,7 @@ const os = require("node:os");
 const path = require("node:path");
 const http = require("node:http");
 const crypto = require("node:crypto");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const { createRequire } = require("node:module");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
