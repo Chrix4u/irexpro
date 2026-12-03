@@ -19,6 +19,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+// Shared resolution for BOTH maintenance layouts (repository checkout and
+// authenticated hosted runtime package).
+const maintenancePaths = require("./maintenance-runtime-paths.cjs");
 
 const DOMAINS = ["backup", "drain", "fence", "accounting", "readiness"];
 const HOLD_EXIT = 12;
@@ -544,41 +547,10 @@ function readinessEvidenceSql() {
 // ---------------------------------------------------------------------------
 
 function resolveClientModule() {
-  const root = process.env.STAGING_ROOT
-    ? path.resolve(process.env.STAGING_ROOT)
-    : path.resolve(__dirname, "../..");
-  const api = path.join(root, "apps/api");
-  if (process.env.DB_HOST) {
-    // Rehearsal / CI: connection settings come from the process environment
-    // (disposable database). pg is still resolved from the API workspace.
-    const { Client } = require(path.join(api, "node_modules/pg"));
-    return {
-      Client,
-      config: {
-        host: process.env.DB_HOST,
-        port: Number(process.env.DB_PORT || 5432),
-        database: process.env.DB_NAME,
-        user: process.env.DB_USER,
-        password: process.env.DB_PASSWORD,
-        ssl: false,
-      },
-    };
-  }
-  const env = require(path.join(api, "node_modules/dotenv")).parse(
-    fs.readFileSync(path.join(api, ".env")),
-  );
+  const api = maintenancePaths.resolveApiRoot(process.env);
+  const config = maintenancePaths.databaseConfig(api, process.env);
   const { Client } = require(path.join(api, "node_modules/pg"));
-  return {
-    Client,
-    config: {
-      host: env.DB_HOST,
-      port: Number(env.DB_PORT || 5432),
-      database: env.DB_NAME,
-      user: env.DB_USER,
-      password: env.DB_PASSWORD,
-      ssl: env.DB_SSL === "true" ? { rejectUnauthorized: false } : false,
-    },
-  };
+  return { Client, config };
 }
 
 async function withClient(fn) {

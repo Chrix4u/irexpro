@@ -6,10 +6,11 @@
 const fs = require("fs"),
   path = require("path"),
   { createRequire } = require("module");
-const root = path.resolve(
-    process.env.STAGING_ROOT || path.resolve(__dirname, "../.."),
-    "apps/api",
-  ),
+// Works from BOTH layouts: repository checkout (scripts/deployment) and the
+// authenticated hosted runtime (api/maintenance). Private configuration is
+// never packaged; it comes from IREXPRO_PRIVATE_CONFIG or the checkout .env.
+const maintenancePaths = require("./maintenance-runtime-paths.cjs");
+const root = maintenancePaths.resolveApiRoot(process.env),
   req = createRequire(path.join(root, "package.json"));
 const crypto = require("node:crypto");
 const receiptDir = process.env.IREXPRO_DEMO_PLAN_DIR;
@@ -21,7 +22,7 @@ if (
 )
   throw Error("PRIVATE_RECEIPT_DIRECTORY_REQUIRED");
 if (process.argv.slice(2).length) throw Error("READ_ONLY_PLAN_ONLY");
-const e = req("dotenv").parse(fs.readFileSync(path.join(root, ".env"))),
+const e = maintenancePaths.loadPrivateEnvironment(root, process.env),
   { Client } = req("pg"),
   { ConfigService } = req("@nestjs/config");
 const dist = (p) => req("./dist/" + p);
