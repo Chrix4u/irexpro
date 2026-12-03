@@ -1,200 +1,60 @@
-AUTHORIZED PRODUCTION MAINTENANCE — EXACT OPERATOR PHASE COMMANDS
-=================================================================
+PROTECTED OPERATOR REVIEW — HOSTED RUNTIME MAINTENANCE
+=====================================================
 
 Certified revision: @APPROVED_SHA@
 Hosted runtime build run: @HOSTED_RUN_ID@
 Operator: @OPERATOR_LABEL@
 Maximum backup age: @MAX_BACKUP_AGE_MINUTES@ minutes
 
-Rendered by the protected `production-maintenance` GitHub workflow after
-explicit reviewer approval. Repository-side only: GitHub holds no VPS
-credentials. Execute every command on the production host as the maintenance
-operator, in this exact order. Every phase fails closed; a HOLD stops the
-window until the blocker is resolved. Nothing here places, closes or cancels
-any broker order, and no trading session starts automatically.
+This is a non-executable review checklist. The protected GitHub workflow
+authorizes review of an exact source revision; it does not establish the
+actual host evidence or authorize bypassing an operational restriction.
+No example success values are valid production receipts.
 
-PREREQUISITES (operator, before the window)
--------------------------------------------
-export RELEASES=/home/lightworld/webapps/irexpro-releases
-export CERTIFIED="$RELEASES/@APPROVED_SHA@"
-export MAINT="$CERTIFIED/maintenance-window"
-export AUDIT="$MAINT/audit"; export PLANS="$MAINT/plans"
-export BACKUPS="$MAINT/backup-manifests"
-export PREDECESSOR="$(readlink -f "$RELEASES/current" | xargs basename)"
-test -d "$CERTIFIED/release-evidence"   # staged authenticated release exists
-umask 077
-mkdir -p "$AUDIT" "$PLANS" "$BACKUPS"
-chmod 700 "$MAINT" "$AUDIT" "$PLANS" "$BACKUPS"
-# The certified repair cores and scripts run from the staged release tree:
-export STAGING_ROOT="$CERTIFIED"
+1. Identify actual authenticated runtime directory from the installation
+   receipt. Hosted runtime layout is api/dist, web/apps/web, admin/apps/admin,
+   and ai. It is NOT a source checkout and does not contain apps/api/dist
+   or scripts/deployment. Run the read-only hosted layout verifier from
+   the reviewed source package. Verify exact SHA and hosted run identity.
 
-1. FRESH BACKUP (operator action, recorded)
--------------------------------------------
-DUMP="$MAINT/backup-$(date -u +%Y%m%dT%H%M%SZ).dump"
-pg_dump -h 127.0.0.1 -U irexpro -d irexpro_prod -Fc -f "$DUMP"
-MIG_COUNT="$(psql -h 127.0.0.1 -U irexpro -d irexpro_prod -At \
-  -c 'SELECT count(*) FROM migrations_table')"
-MIG_DIGEST="$(psql -h 127.0.0.1 -U irexpro -d irexpro_prod -At \
-  -c "SELECT md5(string_agg(timestamp::text || ':' || name, ',' ORDER BY timestamp, name)) FROM migrations_table")"
-node "$CERTIFIED/scripts/deployment/maintenance-verify.cjs" \
-  --domain backup --manifest-dir "$BACKUPS" --record \
-  --dump-file "$DUMP" --database irexpro_prod \
-  --operator-label "@OPERATOR_LABEL@" \
-  --migration-count "$MIG_COUNT" --migration-digest "$MIG_DIGEST"
+2. Keep operator source separate from runtime. Authenticate the source
+   revision, review exact script dependencies, and verify actual module and
+   private configuration resolution. The existing phase machine and planners
+   assume source-checkout paths; the packaged layout verifier does not make
+   them production-ready by itself.
 
-2. WORKER AND INGRESS DRAIN EVIDENCE (operator action)
-------------------------------------------------------
-# Stop the AI/API workers (scheduler and collectors first; sessions are
-# already ENDED; the strict drain audit must show zero inflight activity).
-pm2 jlist > "$MAINT/process-state.json"
-cat > "$MAINT/ingress-state.json" <<'JSON'
-{"api":{"status":"maintenance"},"web":{"status":"maintenance"},
- "admin":{"status":"maintenance"},"ai":{"status":"maintenance"}}
-JSON
-chmod 600 "$MAINT/process-state.json" "$MAINT/ingress-state.json"
+3. Verify the actual database identity from approved private configuration,
+   current migration ledger, fresh backup checksum and full isolated restore.
+   Compare the exact pending compiled migration prefix before approval.
+   Archive decode alone is not restoration proof. Do not assume database
+   names or migration table names from examples.
 
-3. MAINTENANCE CONTEXT (operator action)
-----------------------------------------
-cat > "$MAINT/context.json" <<JSON
-{
-  "mode": "production",
-  "operatorLabel": "@OPERATOR_LABEL@",
-  "approvedSha": "@APPROVED_SHA@",
-  "hostedRunId": @HOSTED_RUN_ID@,
-  "auditDir": "$AUDIT",
-  "backup": {
-    "manifestDir": "$BACKUPS",
-    "maxAgeMinutes": @MAX_BACKUP_AGE_MINUTES@,
-    "expectedDatabase": "irexpro_prod"
-  },
-  "drain": {
-    "processStateFile": "$MAINT/process-state.json",
-    "ingressStateFile": "$MAINT/ingress-state.json"
-  },
-  "adjudication": {
-    "planDir": "$PLANS",
-    "expectedCandidates": 248,
-    "expectedExceptions": 10,
-    "expectedSettlements": 3
-  },
-  "runtime": {
-    "releasesRoot": "$RELEASES",
-    "predecessorSha": "$PREDECESSOR",
-    "activationFile": "$MAINT/activation-evidence.json"
-  },
-  "health": { "probeFile": "$MAINT/health-probes.json" },
-  "distRoot": "$CERTIFIED/apps/api/dist"
-}
-JSON
-chmod 600 "$MAINT/context.json"
+4. Establish the actual predecessor runtime and tested rollback procedure,
+   including the supported legacy checkout case. Do not assume a current
+   symlink or a packaged predecessor exists.
 
-4. PHASES (operator executes, in order; each prints one JSON verdict and
-   appends one immutable hash-chained audit receipt)
-------------------------------------------------------------------------
-ORCH() { node "$CERTIFIED/scripts/deployment/production-maintenance-orchestrator.cjs" \
-  --context "$MAINT/context.json" "$@"; }
-ORCH --phase preverify
-ORCH --phase backup
-ORCH --phase drain
-ORCH --phase fence-acquire
+5. Independently establish current process and ingress isolation, scheduled
+   provider-worker quiescence, exact broker-native exposure, and existing
+   fence ownership. If already held, retain the same revision and private
+   ownership receipt. Do not invent a new token or use synthetic evidence.
 
-# Inside the fence: generate the FRESH private plans (read-only planners that
-# bind live authenticated native evidence; they must be consumed within sixty
-# seconds by the preview and apply phases):
-IREXPRO_DEMO_PLAN_DIR="$PLANS" \
-  node "$CERTIFIED/scripts/deployment/plan-native-demo-order-repair.cjs"
-IREXPRO_SETTLEMENT_PLAN_DIR="$PLANS" \
-  node "$CERTIFIED/scripts/deployment/plan-historical-settlement-repair.cjs"
+6. The phase machine is ordered and fail-closed. Only an authorized operator
+   with a reviewed host-specific procedure may perform production maintenance.
+   Before accounting operations, verify the required migration ledger and
+   exact fresh native evidence. Preserve ten unproven exceptions rather than
+   inventing fill attribution. The 248/10/3 cohort is a rehearsal expectation,
+   not an assertion of current production facts.
 
-ORCH --phase adjudicate-preview
-ORCH --phase adjudicate-apply
-# PRODUCTION apply path (mode=production): records the authenticated closure
-# observations for the 248 exact-proof candidates, completes the three
-# historical settlements from authenticated broker history, and terminally
-# dispositions those orders to PROVIDER_CLOSED_UNATTRIBUTED — WITHOUT
-# recording any local fill (filled_quantity stays 0, avg_fill_price and
-# provider identifiers stay NULL; the evidence lives only in the append-only
-# observation ledger). The ten unproven exceptions remain RECONCILIATION_PENDING
-# and are still accounted exactly by accounting-verify. All three operations
-# commit in ONE transaction: any premise drift rolls everything back.
-ORCH --phase accounting-verify
-ORCH --phase rollback-verify
-ORCH --phase deliver-runtime
+7. Verify private configuration and models, live supervisor identity,
+   resolved service roots, and actual measured health/ready responses after
+   any authorized cutover. Revalidate current evidence before release.
+   Never manufacture a maintenance, HTTP 200 or online receipt.
 
-5. RUNTIME CUTOVER (operator action, between deliver-runtime and health-verify)
--------------------------------------------------------------------------------
-# Switch the PM2 services to the staged authenticated release for
-# @APPROVED_SHA@ following the reviewed cutover procedure. The predecessor
-# release must remain installed for rollback. No database or broker action.
+8. Keep all safeguards, prior runtime, backups and audit evidence. Any missing
+   or inconsistent prerequisite is HOLD; retain the existing admission fence.
+   This package never starts a trading session. Owner activation remains
+   manual and separate.
 
-# AFTER the switch, capture the activation evidence (private, machine-recorded
-# from the live supervision state — every service online and running from the
-# approved release tree). The fence-release phase independently verifies this
-# record against the audit chain: activation must postdate the deliver-runtime
-# PASS receipt and predate the health-verify PASS receipt, so the recorded
-# health proof is provably about the ACTIVATED runtime.
-pm2 jlist > "$MAINT/pm2-state.json"
-python3 - "$MAINT" <<'PY'
-import json, sys, datetime, pathlib
-maint = pathlib.Path(sys.argv[1])
-state = json.loads((maint / "pm2-state.json").read_text())
-services = {}
-for proc in state:
-    name = proc.get("name", "")
-    for key in ("api", "web", "admin", "ai"):
-        if name == "irexpro-" + key + "-staging":
-            services[key] = {
-                "status": proc.get("pm2_env", {}).get("status", "unknown"),
-                "cwd": proc.get("pm2_env", {}).get("pm_cwd", ""),
-            }
-record = {
-    "sourceSha": "@APPROVED_SHA@",
-    "runId": @HOSTED_RUN_ID@,
-    "activatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-    "services": services,
-}
-assert set(services) == {"api", "web", "admin", "ai"}, services
-assert all(s["status"] == "online" for s in services.values()), services
-assert all("/@APPROVED_SHA@/" in "/" + s["cwd"] + "/" for s in services.values()), services
-(maint / "activation-evidence.json").write_text(json.dumps(record, indent=2) + "\n")
-(maint / "activation-evidence.json").chmod(0o600)
-PY
-
-6. POST-CUTOVER HEALTH PROBES (operator action)
------------------------------------------------
-cat > "$MAINT/health-probes.json" <<'JSON'
-{"apiLive":{"status":"http","httpStatus":200},"apiReady":{"status":"http","httpStatus":200},
- "web":{"status":"http","httpStatus":200},"admin":{"status":"http","httpStatus":200},
- "ai":{"status":"http","httpStatus":200}}
-JSON
-chmod 600 "$MAINT/health-probes.json"
-ORCH --phase health-verify
-# The production fence release independently verifies: the production
-# adjudication receipt (no-fill disposition) in this audit chain, the
-# activation evidence above, drain/accounting/readiness evidence, the exact
-# preserved-exception and disposition counts, and fence ownership — then
-# re-enables trading admission. DEMO/LIVE sessions remain MANUAL owner actions.
-ORCH --phase fence-release
-
-7. AUDIT (operator action, retain forever)
-------------------------------------------
-ORCH --verify-audit
-ORCH --audit-report > "$MAINT/audit-report.json"
-# Attach the sanitized audit report (contains no private values) to the
-# maintenance tracking issue. The fence-token file may be destroyed after
-# the release receipt is recorded.
-
-8. TRADING (explicitly NOT automated)
--------------------------------------
-# DEMO or LIVE trading sessions are started manually by the owner from the
-# application. Nothing in this workflow, these scripts or the release starts
-# a session, places an order or moves funds automatically.
-
-ROLLBACK (abort path)
----------------------
-# If any phase HOLDs irrecoverably or the cutover fails:
-#   1. keep or restore the predecessor release ("$PREDECESSOR");
-#   2. restore the database from the recorded backup dump (pg_restore);
-#   3. re-run health-verify; only then release the fence or keep it held;
-#   4. record the rollback in the maintenance tracking issue with the full
-#      audit chain retained. The orchestrator never rolls back automatically.
+See docs/runbooks/production-readiness-completion-20261204.md and its
+independent post-merge host integration review. Production execution is
+not certified by a successful disposable rehearsal.

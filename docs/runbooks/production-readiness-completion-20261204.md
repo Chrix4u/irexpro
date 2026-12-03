@@ -1,6 +1,6 @@
 # Production readiness completion — owner-controlled DEMO/LIVE restoration
 
-Status: repository-side implementation complete; production execution is an
+Status: repository-side transaction implementation tested; hosted operator integration remains under review. Production execution is an
 explicit owner/operator action. Nothing in this repository automatically
 places, closes or cancels any broker order or starts any trading session.
 
@@ -54,7 +54,7 @@ places, closes or cancels any broker order or starts any trading session.
    verification (staged authenticated release + retained predecessor) and the
    mandatory risk controls are all preserved and extended to the new ledgers.
 
-## Exact deployment procedure
+## Deployment prerequisites (not executable production instructions)
 
 1. Merge this revision to `main` and let the required CI, the Hosted Runtime
    Build (`hosted-runtime-build.yml`) and the full disposable-PostgreSQL
@@ -68,12 +68,7 @@ places, closes or cancels any broker order or starts any trading session.
    re-verifies the exact revision, the retained runtime artifacts, the green
    required CI and the successful exact-revision rehearsal, then emits the
    authorized operator package with the exact phase commands.
-4. Execute `docs/runbooks/production-maintenance-phase-commands.template`
-   (rendered by the workflow) on the host, in order: backup, drain,
-   fence-acquire, fresh plans, preview, apply (no-fill disposition), accounting
-   verification, rollback verification, runtime delivery, the PM2 cutover with
-   the machine-recorded activation evidence, health probes, and the production
-   fence release.
+4. Review the non-executable protected operator checklist. The actual hosted layout, existing fence ownership, migration chain, legacy predecessor, full fresh restore, live supervisor and measured ingress/health evidence must be established separately. The phase template intentionally does not emit literal success receipts or assume a checkout layout. The host-specific execution integration remains outstanding.
 5. After the fence is released, the OWNER manually starts DEMO and/or LIVE
    trading sessions from the application. Trading activation is never
    automated, never part of any workflow, and remains an explicit owner
