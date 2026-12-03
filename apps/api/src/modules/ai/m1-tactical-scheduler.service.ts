@@ -989,39 +989,28 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
     this.running = true;
     try {
       const userId = this.userId();
-      let brokerConnectionId = this.connectionId();
-      let requireExecutionBrokerSource = false;
+      const configuredConnectionId = this.connectionId();
+      let targets = configuredConnectionId
+        ? [{ brokerConnectionId: configuredConnectionId, requireExecutionBrokerSource: false }]
+        : [];
       if (
         this.rolloutPolicy.phase === 'DEMO_EARLY_TRANSITION_PROFESSIONAL' &&
         this.executionService
       ) {
-        // CONCURRENT ACCOUNT AUTHORITY: never adopt an arbitrary session. The
-        // session bound to THIS scheduler's configured account is authoritative.
-        // A different account's session may be followed ONLY when it is the
-        // unique FULL_AUTO session (no ambiguity); with two or more sessions the
-        // scheduler stays on its configured account and does not guess.
-        const own = await this.executionService.getActiveSessionForConnection(
-          userId,
-          brokerConnectionId,
+        const activeSessions = await this.executionService.listActiveSessions(userId);
+        const fullAuto = activeSessions.filter(
+          (session) => session.executionMode === ExecutionMode.FULL_AUTO,
         );
-        if (own?.executionMode === ExecutionMode.FULL_AUTO) {
-          // In production this is the configured connection itself (the lookup
-          // is connection-scoped); the assignment keeps the execution-sourced
-          // market data bound to the account that actually owns authority.
-          brokerConnectionId = own.brokerConnectionId;
-          requireExecutionBrokerSource = true;
-        } else {
-          const activeSessions = await this.executionService.listActiveSessions(userId);
-          const fullAuto = activeSessions.filter(
-            (session) => session.executionMode === ExecutionMode.FULL_AUTO,
-          );
-          if (fullAuto.length === 1) {
-            brokerConnectionId = fullAuto[0]!.brokerConnectionId;
-            requireExecutionBrokerSource = true;
-          }
+        if (fullAuto.length > 0) {
+          targets = [...new Set(fullAuto.map((session) => session.brokerConnectionId))]
+            .sort()
+            .map((brokerConnectionId) => ({
+              brokerConnectionId,
+              requireExecutionBrokerSource: true,
+            }));
         }
       }
-      if (!brokerConnectionId) return;
+      if (targets.length === 0) return;
       // Evaluate every approved DEMO entry pair before running historical
       // research settlements. The V2 list contains all six majors, and this
       // order does not grant additional broker execution authority.
@@ -1040,70 +1029,72 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
         trace: M1TacticalScanTiming;
         settle: () => Promise<void>;
       }> = [];
-      for (const instrument of scanOrder) {
-        const startedAt = Date.now();
-        const trace: M1TacticalScanTiming = {
-          slotTime: slotKey,
-          startedAfterSlotMs: Math.max(0, startedAt - decisionTime.getTime()),
-          finishedAfterSlotMs: 0,
-          totalMs: 0,
-          marketLoadMs: null,
-          decisionEvaluationMs: null,
-          trainedExpertFetchMs: null,
-          shadowSettlementMs: null,
-          state: 'ERROR',
-        };
-        try {
-          const settle = await this.processInstrument(
-            userId,
-            brokerConnectionId,
-            instrument,
-            decisionTime,
-            trace,
-            requireExecutionBrokerSource,
-          );
-          if (settle) deferredShadow.push({ instrument, trace, settle });
-          if (trace.state === 'ERROR') trace.state = 'COMPLETED';
-        } catch (error) {
-          this.logger.warn(
-            'M1 tactical ' +
-              instrument +
-              ' slot=' +
-              slotKey +
-              ' failed closed: ' +
-              (error as Error).message,
-          );
-        } finally {
-          const finishedAt = Date.now();
-          trace.totalMs = Math.max(0, finishedAt - startedAt);
-          trace.finishedAfterSlotMs = Math.max(0, finishedAt - decisionTime.getTime());
-          this.lastScanTimings.set(instrument, { ...trace });
-          // Avoid per-minute logs for healthy fast pairs; log timing anomalies.
-          // A historical/test-injected slot should not produce false live-latency alarms.
-          if (
-            trace.startedAfterSlotMs <= 5 * 60_000 &&
-            (trace.totalMs >= 15_000 || trace.startedAfterSlotMs >= 35_000)
-          ) {
+      for (const { brokerConnectionId, requireExecutionBrokerSource } of targets) {
+        for (const instrument of scanOrder) {
+          const startedAt = Date.now();
+          const trace: M1TacticalScanTiming = {
+            slotTime: slotKey,
+            startedAfterSlotMs: Math.max(0, startedAt - decisionTime.getTime()),
+            finishedAfterSlotMs: 0,
+            totalMs: 0,
+            marketLoadMs: null,
+            decisionEvaluationMs: null,
+            trainedExpertFetchMs: null,
+            shadowSettlementMs: null,
+            state: 'ERROR',
+          };
+          try {
+            const settle = await this.processInstrument(
+              userId,
+              brokerConnectionId,
+              instrument,
+              decisionTime,
+              trace,
+              requireExecutionBrokerSource,
+            );
+            if (settle) deferredShadow.push({ instrument, trace, settle });
+            if (trace.state === 'ERROR') trace.state = 'COMPLETED';
+          } catch (error) {
             this.logger.warn(
-              'M1 tactical latency instrument=' +
+              'M1 tactical ' +
                 instrument +
                 ' slot=' +
                 slotKey +
-                ' startLagMs=' +
-                trace.startedAfterSlotMs +
-                ' totalMs=' +
-                trace.totalMs +
-                ' marketMs=' +
-                (trace.marketLoadMs ?? 'UNKNOWN') +
-                ' decisionMs=' +
-                (trace.decisionEvaluationMs ?? 'UNKNOWN') +
-                ' trainedExpertFetchMs=' +
-                (trace.trainedExpertFetchMs ?? 'UNKNOWN') +
-                ' shadowMs=' +
-                (trace.shadowSettlementMs ?? 'UNKNOWN') +
-                ' state=' +
-                trace.state,
+                ' failed closed: ' +
+                (error as Error).message,
             );
+          } finally {
+            const finishedAt = Date.now();
+            trace.totalMs = Math.max(0, finishedAt - startedAt);
+            trace.finishedAfterSlotMs = Math.max(0, finishedAt - decisionTime.getTime());
+            this.lastScanTimings.set(instrument, { ...trace });
+            // Avoid per-minute logs for healthy fast pairs; log timing anomalies.
+            // A historical/test-injected slot should not produce false live-latency alarms.
+            if (
+              trace.startedAfterSlotMs <= 5 * 60_000 &&
+              (trace.totalMs >= 15_000 || trace.startedAfterSlotMs >= 35_000)
+            ) {
+              this.logger.warn(
+                'M1 tactical latency instrument=' +
+                  instrument +
+                  ' slot=' +
+                  slotKey +
+                  ' startLagMs=' +
+                  trace.startedAfterSlotMs +
+                  ' totalMs=' +
+                  trace.totalMs +
+                  ' marketMs=' +
+                  (trace.marketLoadMs ?? 'UNKNOWN') +
+                  ' decisionMs=' +
+                  (trace.decisionEvaluationMs ?? 'UNKNOWN') +
+                  ' trainedExpertFetchMs=' +
+                  (trace.trainedExpertFetchMs ?? 'UNKNOWN') +
+                  ' shadowMs=' +
+                  (trace.shadowSettlementMs ?? 'UNKNOWN') +
+                  ' state=' +
+                  trace.state,
+              );
+            }
           }
         }
       }
