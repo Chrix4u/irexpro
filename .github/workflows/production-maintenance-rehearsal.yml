@@ -180,6 +180,44 @@ jobs:
       - name: Phase fence-acquire (maintenance admission ownership)
         run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase fence-acquire | tee "$WORK/phase-fence-acquire.json"
 
+      - name: Existing owned fence resumes without release or revision change
+        run: |
+          set -Eeuo pipefail
+          python3 - "$WORK" <<'PY'
+          import json, pathlib, sys, uuid
+          work = pathlib.Path(sys.argv[1])
+          ctx = json.loads((work / "context.json").read_text())
+          ctx["auditDir"] = str(work / "audit-adopted")
+          ctx["existingFenceTokenFile"] = str(work / "audit" / "fence-token.json")
+          (work / "context-adopt.json").write_text(json.dumps(ctx))
+          wrong = json.loads((work / "audit" / "fence-token.json").read_text())
+          wrong["token"] = str(uuid.uuid4())
+          (work / "wrong-adoption-token.json").write_text(json.dumps(wrong))
+          ctx["auditDir"] = str(work / "audit-adoption-refused")
+          ctx["existingFenceTokenFile"] = str(work / "wrong-adoption-token.json")
+          (work / "context-adoption-refused.json").write_text(json.dumps(ctx))
+          PY
+          chmod 600 "$WORK/context-adopt.json" "$WORK/context-adoption-refused.json" "$WORK/wrong-adoption-token.json"
+          psql() { PGPASSWORD="$DB_PASSWORD" command psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1"; }
+          before="$(psql "SELECT revision FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NOT NULL")"
+          for phase in preverify backup drain fence-acquire; do
+            node scripts/deployment/production-maintenance-orchestrator.cjs \
+              --context "$WORK/context-adopt.json" --phase "$phase" > "$WORK/phase-adopt-$phase.json"
+          done
+          grep -q '"adopted": true' "$WORK/phase-adopt-fence-acquire.json"
+          test "$(psql "SELECT revision FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NOT NULL")" = "$before"
+          for phase in preverify backup; do
+            node scripts/deployment/production-maintenance-orchestrator.cjs \
+              --context "$WORK/context-adoption-refused.json" --phase "$phase" > /dev/null
+          done
+          status=0
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context-adoption-refused.json" --phase drain \
+            > "$WORK/negative-adoption-token.json" || status=$?
+          test "$status" -eq 12
+          grep -q 'EXISTING_FENCE_OWNERSHIP_UNPROVEN' "$WORK/negative-adoption-token.json"
+          test "$(psql "SELECT revision FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NOT NULL")" = "$before"
+
       - name: Phase rollback-verify (backup restorable, predecessor retained)
         run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase rollback-verify | tee "$WORK/phase-rollback.json"
 
@@ -391,7 +429,7 @@ jobs:
         if: always()
         run: |
           set +e
-          rm -rf "$WORK/plans" "$WORK/audit/fence-token.json" "$WORK/backup.dump" 2>/dev/null || true
+          rm -rf "$WORK/plans" "$WORK/audit/fence-token.json" "$WORK/audit-adopted/fence-token.json" "$WORK/wrong-adoption-token.json" "$WORK/backup.dump" 2>/dev/null || true
 
       - name: Retain sanitized rehearsal evidence
         if: always()
