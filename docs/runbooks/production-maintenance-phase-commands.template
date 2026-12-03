@@ -13,48 +13,130 @@ operator, in this exact order. Every phase fails closed; a HOLD stops the
 window until the blocker is resolved. Nothing here places, closes or cancels
 any broker order, and no trading session starts automatically.
 
+The certified runtime is the PACKAGED HOSTED LAYOUT:
+  api/dist  api/node_modules  api/package.json  api/maintenance
+  web/apps/web  admin/apps/admin  ai  release-evidence
+It is NOT a repository checkout: there is no apps/api/dist and no
+scripts/deployment. The maintenance window runs from the authenticated
+api/maintenance bundle, and the read-only layout verifier proves it.
+
 PREREQUISITES (operator, before the window)
 -------------------------------------------
-export RELEASES=/home/lightworld/webapps/irexpro-releases
+# 1. Identify the certified release from the private installation evidence.
+#    Never assume a path convention: resolve it from the receipt.
+export RELEASES=/home/lightworld/webapps/irexpro-releases   # adjust to the private deployment root
 export CERTIFIED="$RELEASES/@APPROVED_SHA@"
+test -d "$CERTIFIED" || { echo 'HOLD: certified release not staged'; exit 12; }
+test -f "$CERTIFIED/release-evidence/INSTALLATION.json" || { echo 'HOLD: installation receipt absent'; exit 12; }
+python3 - "$CERTIFIED" <<'PY'
+import json, sys
+receipt = json.load(open(sys.argv[1] + "/release-evidence/INSTALLATION.json"))
+assert receipt["sourceSha"] == "@APPROVED_SHA@", receipt
+assert receipt["runId"] == @HOSTED_RUN_ID@, receipt
+assert receipt["status"] == "AUTHENTICATED_STAGED_NOT_ACTIVATED", receipt
+PY
+
+# 2. Read the database identity from the APPROVED PRIVATE CONFIGURATION
+#    (never from this template). The file must be owner-only.
+: "${IREXPRO_PRIVATE_CONFIG:?path to the approved private configuration file}"
+test "$(stat -c '%a' "$IREXPRO_PRIVATE_CONFIG")" = "600" || { echo 'HOLD: private config not owner-only'; exit 12; }
+set -a; . "$IREXPRO_PRIVATE_CONFIG"; set +a
+: "${DB_HOST:?}" : "${DB_NAME:?}" : "${DB_USER:?}"
+export DB_HOST DB_PORT="${DB_PORT:-5432}" DB_NAME DB_USER DB_PASSWORD
+
+# 3. Verify the ACTUAL hosted layout from the authenticated bundle. This is
+#    a read-only filesystem contract: packaged layout, authenticated
+#    maintenance bundle, compiled migrations including the compatibility
+#    placeholder for the applied production ledger record
+#    BackfillBrokerCloseBarrierReasons1793495100000.
+python3 "$CERTIFIED/api/maintenance/verify-hosted-maintenance-layout.py" \
+  --release "$CERTIFIED" --sha "@APPROVED_SHA@" --run-id @HOSTED_RUN_ID@
+
+# 4. Identify the ACTUAL predecessor runtime for rollback. Do not assume a
+#    current symlink or a packaged predecessor: read the live supervision
+#    state and record what is actually running.
+#    - If the predecessor is a packaged release: PREDECESSOR_KIND=packaged-release
+#      and PREDECESSOR_SHA is that release directory's exact source SHA.
+#    - If the predecessor is a legacy source checkout (the pre-cutover
+#      deployment shape): PREDECESSOR_KIND=legacy-checkout, PREDECESSOR_SHA is
+#      `git -C <checkout> rev-parse HEAD`, and PREDECESSOR_ROOT is the
+#      checkout itself (must contain apps/api/dist/main.js).
+#    Both variants are verified again inside the window by the orchestrator.
+export PREDECESSOR_KIND=            # packaged-release | legacy-checkout (from the live state)
+export PREDECESSOR_SHA=             # actual predecessor identity (40 hex)
+export PREDECESSOR_ROOT=            # legacy-checkout only: absolute checkout path
+test -n "$PREDECESSOR_KIND" && test -n "$PREDECESSOR_SHA" || { echo 'HOLD: predecessor runtime unidentified'; exit 12; }
+
+# 5. Private configuration and AI model compatibility preflight. Run the
+#    reviewed private-inventory preflight FROM THE OPERATOR'S REVIEWED SOURCE
+#    CHECKOUT of the certified revision (the packaged runtime never carries
+#    configuration or models), pointing at the approved private inventory
+#    root and its recorded source SHA. Read-only; never prints secret values
+#    or asset names. A failed preflight is a HOLD.
+#    git clone https://github.com/Chrix4u/irexpro.git && git -C irexpro checkout @APPROVED_SHA@
+#    python3 irexpro/scripts/deployment/private-runtime-preflight.py \
+#      --inventory <approved private inventory JSON> --sha @APPROVED_SHA@
+
+# 6. Prepare the private maintenance workspace.
 export MAINT="$CERTIFIED/maintenance-window"
 export AUDIT="$MAINT/audit"; export PLANS="$MAINT/plans"
 export BACKUPS="$MAINT/backup-manifests"
-export PREDECESSOR="$(readlink -f "$RELEASES/current" | xargs basename)"
-test -d "$CERTIFIED/release-evidence"   # staged authenticated release exists
 umask 077
 mkdir -p "$AUDIT" "$PLANS" "$BACKUPS"
 chmod 700 "$MAINT" "$AUDIT" "$PLANS" "$BACKUPS"
-# The certified repair cores and scripts run from the staged release tree:
-export STAGING_ROOT="$CERTIFIED"
 
-1. FRESH BACKUP (operator action, recorded)
--------------------------------------------
+1. FRESH BACKUP AND FULL ISOLATED RESTORATION VERIFICATION (operator action)
+-----------------------------------------------------------------------------
+# A fresh backup is not sufficient evidence: restore it into an ISOLATED
+# scratch database and verify the restored ledger and row counts before the
+# window may proceed.
 DUMP="$MAINT/backup-$(date -u +%Y%m%dT%H%M%SZ).dump"
-pg_dump -h 127.0.0.1 -U irexpro -d irexpro_prod -Fc -f "$DUMP"
-MIG_COUNT="$(psql -h 127.0.0.1 -U irexpro -d irexpro_prod -At \
-  -c 'SELECT count(*) FROM migrations_table')"
-MIG_DIGEST="$(psql -h 127.0.0.1 -U irexpro -d irexpro_prod -At \
-  -c "SELECT md5(string_agg(timestamp::text || ':' || name, ',' ORDER BY timestamp, name)) FROM migrations_table")"
-node "$CERTIFIED/scripts/deployment/maintenance-verify.cjs" \
+pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -Fc -f "$DUMP"
+RESTORE_DB="irexpro_restore_verify_$(date -u +%Y%m%dT%H%M%SZ)"
+createdb -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" "$RESTORE_DB"
+pg_restore -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$RESTORE_DB" --no-owner --exit-on-error "$DUMP"
+MIG_COUNT="$(psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$RESTORE_DB" -At \
+  -c 'SELECT count(*) FROM migrations')"
+MIG_DIGEST="$(psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$RESTORE_DB" -At \
+  -c "SELECT md5(string_agg(timestamp::text || ':' || name, ',' ORDER BY timestamp, name)) FROM migrations")"
+ORIG_COUNT="$(psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -At \
+  -c 'SELECT count(*) FROM migrations')"
+ORIG_DIGEST="$(psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -At \
+  -c "SELECT md5(string_agg(timestamp::text || ':' || name, ',' ORDER BY timestamp, name)) FROM migrations")"
+test "$MIG_COUNT" = "$ORIG_COUNT" && test "$MIG_DIGEST" = "$ORIG_DIGEST" \
+  || { echo 'HOLD: isolated restore does not match the source ledger'; exit 12; }
+dropdb -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" "$RESTORE_DB"
+node "$CERTIFIED/api/maintenance/maintenance-verify.cjs" \
   --domain backup --manifest-dir "$BACKUPS" --record \
-  --dump-file "$DUMP" --database irexpro_prod \
+  --dump-file "$DUMP" --database "$DB_NAME" \
   --operator-label "@OPERATOR_LABEL@" \
   --migration-count "$MIG_COUNT" --migration-digest "$MIG_DIGEST"
 
-2. WORKER AND INGRESS DRAIN EVIDENCE (operator action)
-------------------------------------------------------
-# Stop the AI/API workers (scheduler and collectors first; sessions are
-# already ENDED; the strict drain audit must show zero inflight activity).
+2. WORKER AND INGRESS DRAIN EVIDENCE (operator action, MEASURED)
+-----------------------------------------------------------------
+# Stop the AI/API workers (scheduler and collectors first; sessions must be
+# ENDED; the strict drain audit must show zero inflight activity).
 pm2 jlist > "$MAINT/process-state.json"
-cat > "$MAINT/ingress-state.json" <<'JSON'
-{"api":{"status":"maintenance"},"web":{"status":"maintenance"},
- "admin":{"status":"maintenance"},"ai":{"status":"maintenance"}}
-JSON
+# MEASURE the ingress state with the authenticated probe tool: every value in
+# ingress-state.json is a real observation (refusal, timeout or 503/502).
+# Adjust the four URLs to the actual local ingress endpoints.
+node "$CERTIFIED/api/maintenance/measure-service-probes.cjs" \
+  --out "$MAINT/ingress-state.json" \
+  --probe api=http://127.0.0.1:8080/api/v1/live \
+  --probe web=http://127.0.0.1:8081/ \
+  --probe admin=http://127.0.0.1:8082/ \
+  --probe ai=http://127.0.0.1:8083/health
 chmod 600 "$MAINT/process-state.json" "$MAINT/ingress-state.json"
 
 3. MAINTENANCE CONTEXT (operator action)
 ----------------------------------------
+# If the maintenance admission fence is ALREADY HELD from a previous window
+# you own, set EXISTING_FENCE_TOKEN_FILE to that window's retained private
+# fence-token.json: the drain and fence-acquire phases will ADOPT it (same
+# revision, same token) instead of creating a new one. A wrong token fails
+# closed (EXISTING_FENCE_OWNERSHIP_UNPROVEN). For an unheld fence, leave the
+# line out entirely.
+EXISTING_FENCE_TOKEN_FILE=            # absolute path or empty
 cat > "$MAINT/context.json" <<JSON
 {
   "mode": "production",
@@ -62,10 +144,11 @@ cat > "$MAINT/context.json" <<JSON
   "approvedSha": "@APPROVED_SHA@",
   "hostedRunId": @HOSTED_RUN_ID@,
   "auditDir": "$AUDIT",
+  "existingFenceTokenFile": "${EXISTING_FENCE_TOKEN_FILE}",
   "backup": {
     "manifestDir": "$BACKUPS",
     "maxAgeMinutes": @MAX_BACKUP_AGE_MINUTES@,
-    "expectedDatabase": "irexpro_prod"
+    "expectedDatabase": "$DB_NAME"
   },
   "drain": {
     "processStateFile": "$MAINT/process-state.json",
@@ -77,67 +160,109 @@ cat > "$MAINT/context.json" <<JSON
     "expectedExceptions": 10,
     "expectedSettlements": 3
   },
+  "migration": {
+    "expectedPending": [
+      "CreateHistoricalDemoSettlementReceipts1796262000000",
+      "ConcurrentAccountSessionAuthority1796270000000",
+      "ScopeConcurrentSessionGrants1796270001000",
+      "CreateHistoricalDemoClosureObservations1796270002000",
+      "CreateAccountPerformanceReportingPeriods1796270003000",
+      "AddProviderClosedUnattributedOrderDisposition1796270004000"
+    ]
+  },
   "runtime": {
     "releasesRoot": "$RELEASES",
-    "predecessorSha": "$PREDECESSOR",
+    "predecessorSha": "$PREDECESSOR_SHA",
+    "predecessorKind": "$PREDECESSOR_KIND",
+    "predecessorRoot": "${PREDECESSOR_ROOT}",
     "activationFile": "$MAINT/activation-evidence.json"
   },
   "health": { "probeFile": "$MAINT/health-probes.json" },
-  "distRoot": "$CERTIFIED/apps/api/dist"
+  "apiRoot": "$CERTIFIED/api"
 }
 JSON
-chmod 600 "$MAINT/context.json"
+python3 - "$MAINT/context.json" <<'PY'
+import json, os, sys
+path = sys.argv[1]
+ctx = json.load(open(path))
+if not ctx.get("existingFenceTokenFile"):
+    del ctx["existingFenceTokenFile"]
+if ctx["runtime"]["predecessorKind"] != "legacy-checkout":
+    del ctx["runtime"]["predecessorRoot"]
+json.dump(ctx, open(path, "w"), indent=2)
+os.chmod(path, 0o600)
+PY
+
+# The reviewed pending migration set above is the exact expectation for THIS
+# candidate: the production ledger's 86 applied records (85 repository
+# migrations plus the operator-side BackfillBrokerCloseBarrierReasons
+# 1793495100000 whose compatibility placeholder ships in this release) are an
+# exact prefix of the 92 compiled migrations, leaving exactly these six
+# pending. Any ledger drift, unexpected pending set or failed apply HOLDs.
 
 4. PHASES (operator executes, in order; each prints one JSON verdict and
    appends one immutable hash-chained audit receipt)
 ------------------------------------------------------------------------
-ORCH() { node "$CERTIFIED/scripts/deployment/production-maintenance-orchestrator.cjs" \
+ORCH() { node "$CERTIFIED/api/maintenance/production-maintenance-orchestrator.cjs" \
   --context "$MAINT/context.json" "$@"; }
 ORCH --phase preverify
 ORCH --phase backup
 ORCH --phase drain
 ORCH --phase fence-acquire
+# VERIFIED DATABASE UPGRADE — inside the fence, before any disposition SQL:
+# the phase re-reads the live ledger, proves it is an exact prefix of the
+# packaged compiled inventory, proves the pending set equals the reviewed
+# expectation above, applies exactly those migrations through the packaged
+# DataSource and re-verifies the final ledger. Ledger records are never
+# deleted or fabricated.
+ORCH --phase migrate-apply
+ORCH --phase rollback-verify
 
 # Inside the fence: generate the FRESH private plans (read-only planners that
-# bind live authenticated native evidence; they must be consumed within sixty
-# seconds by the preview and apply phases):
-IREXPRO_DEMO_PLAN_DIR="$PLANS" \
-  node "$CERTIFIED/scripts/deployment/plan-native-demo-order-repair.cjs"
-IREXPRO_SETTLEMENT_PLAN_DIR="$PLANS" \
-  node "$CERTIFIED/scripts/deployment/plan-historical-settlement-repair.cjs"
+# bind live authenticated broker-native evidence; they must be consumed within
+# sixty seconds by the preview and apply phases). The private configuration is
+# supplied via IREXPRO_PRIVATE_CONFIG, never packaged inside the runtime.
+IREXPRO_PRIVATE_CONFIG="$IREXPRO_PRIVATE_CONFIG" IREXPRO_DEMO_PLAN_DIR="$PLANS" \
+  node "$CERTIFIED/api/maintenance/plan-native-demo-order-repair.cjs"
+IREXPRO_PRIVATE_CONFIG="$IREXPRO_PRIVATE_CONFIG" IREXPRO_SETTLEMENT_PLAN_DIR="$PLANS" \
+  node "$CERTIFIED/api/maintenance/plan-historical-settlement-repair.cjs"
 
 ORCH --phase adjudicate-preview
 ORCH --phase adjudicate-apply
 # PRODUCTION apply path (mode=production): records the authenticated closure
-# observations for the 248 exact-proof candidates, completes the three
-# historical settlements from authenticated broker history, and terminally
-# dispositions those orders to PROVIDER_CLOSED_UNATTRIBUTED — WITHOUT
-# recording any local fill (filled_quantity stays 0, avg_fill_price and
-# provider identifiers stay NULL; the evidence lives only in the append-only
-# observation ledger). The ten unproven exceptions remain RECONCILIATION_PENDING
-# and are still accounted exactly by accounting-verify. All three operations
+# observations for the 248 exact-proof candidates (native schema-5 evidence
+# archived append-only in trading.historical_demo_closure_observations),
+# completes the three historical settlements from authenticated broker
+# history, and terminally dispositions those orders to
+# PROVIDER_CLOSED_UNATTRIBUTED — WITHOUT recording any local fill
+# (filled_quantity stays 0, avg_fill_price and provider identifiers stay
+# NULL). The ten unproven exceptions remain RECONCILIATION_PENDING, preserved
+# and still accounted exactly by accounting-verify. All three operations
 # commit in ONE transaction: any premise drift rolls everything back.
 ORCH --phase accounting-verify
-ORCH --phase rollback-verify
 ORCH --phase deliver-runtime
 
 5. RUNTIME CUTOVER (operator action, between deliver-runtime and health-verify)
 -------------------------------------------------------------------------------
-# Switch the PM2 services to the staged authenticated release for
+# Switch the supervised services to the staged authenticated release for
 # @APPROVED_SHA@ following the reviewed cutover procedure. The predecessor
-# release must remain installed for rollback. No database or broker action.
+# runtime (packaged release or legacy checkout) must remain available for
+# rollback. No database or broker action.
 
-# AFTER the switch, capture the activation evidence (private, machine-recorded
-# from the live supervision state — every service online and running from the
-# approved release tree). The fence-release phase independently verifies this
-# record against the audit chain: activation must postdate the deliver-runtime
-# PASS receipt and predate the health-verify PASS receipt, so the recorded
-# health proof is provably about the ACTIVATED runtime.
+# AFTER the switch, capture the activation evidence — machine-recorded from
+# the live supervision state: every service online, its EXACT working
+# directory as the release launch plan defines it (api, web/apps/web,
+# admin/apps/admin, ai), its live process id and exec path. The fence-release
+# phase resolves these against the launch plan and the audit chain; a
+# hand-written or predecessor-path record fails closed.
 pm2 jlist > "$MAINT/pm2-state.json"
-python3 - "$MAINT" <<'PY'
-import json, sys, datetime, pathlib
+python3 - "$MAINT" "@APPROVED_SHA@" <<'PY'
+import datetime, json, pathlib, sys
 maint = pathlib.Path(sys.argv[1])
+sha = sys.argv[2]
+release_root = maint.parent.resolve()
 state = json.loads((maint / "pm2-state.json").read_text())
+LAUNCH_CWD = {"api": "api", "web": "web/apps/web", "admin": "admin/apps/admin", "ai": "ai"}
 services = {}
 for proc in state:
     name = proc.get("name", "")
@@ -146,34 +271,47 @@ for proc in state:
             services[key] = {
                 "status": proc.get("pm2_env", {}).get("status", "unknown"),
                 "cwd": proc.get("pm2_env", {}).get("pm_cwd", ""),
+                "pid": proc.get("pid", 0),
+                "execPath": proc.get("pm2_env", {}).get("pm_exec_path", ""),
             }
 record = {
-    "sourceSha": "@APPROVED_SHA@",
+    "sourceSha": sha,
     "runId": @HOSTED_RUN_ID@,
     "activatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     "services": services,
 }
-assert set(services) == {"api", "web", "admin", "ai"}, services
-assert all(s["status"] == "online" for s in services.values()), services
-assert all("/@APPROVED_SHA@/" in "/" + s["cwd"] + "/" for s in services.values()), services
-(maint / "activation-evidence.json").write_text(json.dumps(record, indent=2) + "\n")
-(maint / "activation-evidence.json").chmod(0o600)
+assert set(services) == set(LAUNCH_CWD), services
+for key, svc in services.items():
+    expected = str(release_root.joinpath(LAUNCH_CWD[key]).resolve())
+    assert svc["status"] == "online", (key, svc)
+    assert isinstance(svc["pid"], int) and svc["pid"] > 0, (key, svc)
+    assert str(pathlib.Path(svc["cwd"]).resolve()) == expected, (key, svc["cwd"], expected)
+out = maint / "activation-evidence.json"
+out.write_text(json.dumps(record, indent=2) + "\n")
+out.chmod(0o600)
 PY
 
-6. POST-CUTOVER HEALTH PROBES (operator action)
------------------------------------------------
-cat > "$MAINT/health-probes.json" <<'JSON'
-{"apiLive":{"status":"http","httpStatus":200},"apiReady":{"status":"http","httpStatus":200},
- "web":{"status":"http","httpStatus":200},"admin":{"status":"http","httpStatus":200},
- "ai":{"status":"http","httpStatus":200}}
-JSON
+6. POST-CUTOVER HEALTH PROBES (operator action, MEASURED)
+---------------------------------------------------------
+# MEASURE the live service endpoints with the authenticated probe tool. Every
+# value in health-probes.json is a real observation; a service answering 503
+# is recorded as 503 and the release phase refuses. Adjust the URLs to the
+# actual local endpoints.
+node "$CERTIFIED/api/maintenance/measure-service-probes.cjs" \
+  --out "$MAINT/health-probes.json" \
+  --probe apiLive=http://127.0.0.1:8080/api/v1/live \
+  --probe apiReady=http://127.0.0.1:8080/api/v1/ready \
+  --probe web=http://127.0.0.1:8081/login \
+  --probe admin=http://127.0.0.1:8082/ \
+  --probe ai=http://127.0.0.1:8083/health
 chmod 600 "$MAINT/health-probes.json"
 ORCH --phase health-verify
 # The production fence release independently verifies: the production
 # adjudication receipt (no-fill disposition) in this audit chain, the
-# activation evidence above, drain/accounting/readiness evidence, the exact
-# preserved-exception and disposition counts, and fence ownership — then
-# re-enables trading admission. DEMO/LIVE sessions remain MANUAL owner actions.
+# activation evidence above (exact release identity, live pids, inside this
+# window), drain/accounting/readiness evidence, the exact preserved-exception
+# and disposition counts, and fence ownership — then re-enables trading
+# admission. DEMO/LIVE sessions remain MANUAL owner actions.
 ORCH --phase fence-release
 
 7. AUDIT (operator action, retain forever)
@@ -193,8 +331,11 @@ ORCH --audit-report > "$MAINT/audit-report.json"
 ROLLBACK (abort path)
 ---------------------
 # If any phase HOLDs irrecoverably or the cutover fails:
-#   1. keep or restore the predecessor release ("$PREDECESSOR");
-#   2. restore the database from the recorded backup dump (pg_restore);
+#   1. keep or restore the predecessor runtime — packaged release
+#      ("$RELEASES/$PREDECESSOR_SHA") or legacy checkout ("$PREDECESSOR_ROOT"
+#      at "$PREDECESSOR_SHA"), exactly as identified before the window;
+#   2. restore the database from the recorded, restore-verified backup dump
+#      (pg_restore) — the dump was proven restorable in step 1;
 #   3. re-run health-verify; only then release the fence or keep it held;
 #   4. record the rollback in the maintenance tracking issue with the full
 #      audit chain retained. The orchestrator never rolls back automatically.

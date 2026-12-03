@@ -1,7 +1,9 @@
 # Production readiness completion — owner-controlled DEMO/LIVE restoration
 
-Status: repository-side implementation complete; production execution is an
-explicit owner/operator action. Nothing in this repository automatically
+Status: repository-side implementation complete, including the hosted
+packaged-layout operator integration (see
+docs/runbooks/hosted-deployment-integration-20261204.md). Production
+execution is an explicit owner/operator action. Nothing in this repository automatically
 places, closes or cancels any broker order or starts any trading session.
 
 ## What this release implements

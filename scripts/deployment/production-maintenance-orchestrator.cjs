@@ -29,6 +29,7 @@ const PHASE_ORDER = [
   "backup",
   "drain",
   "fence-acquire",
+  "migrate-apply",
   "adjudicate-preview",
   "adjudicate-apply",
   "accounting-verify",
@@ -37,6 +38,9 @@ const PHASE_ORDER = [
   "fence-release",
 ];
 const AUX_PHASES = ["rollback-verify"];
+const PREDECESSOR_KINDS = ["packaged-release", "legacy-checkout"];
+const SERVICE_NAMES = ["api", "web", "admin", "ai"];
+const MIGRATIONS_TABLE = "migrations";
 const HOLD_EXIT = 12;
 const USAGE_EXIT = 64;
 
@@ -267,6 +271,15 @@ function validateContext(ctx) {
     problems.push("RUNTIME_RELEASES_ROOT_INVALID");
   if (ctx.mode === "production" && !isHex40(ctx.runtime?.predecessorSha))
     problems.push("RUNTIME_PREDECESSOR_SHA_INVALID");
+  const predecessorKind = ctx.runtime?.predecessorKind ?? "packaged-release";
+  if (!PREDECESSOR_KINDS.includes(predecessorKind))
+    problems.push("RUNTIME_PREDECESSOR_KIND_INVALID");
+  if (
+    predecessorKind === "legacy-checkout" &&
+    (typeof ctx.runtime?.predecessorRoot !== "string" ||
+      !path.isAbsolute(ctx.runtime?.predecessorRoot ?? ""))
+  )
+    problems.push("RUNTIME_PREDECESSOR_ROOT_INVALID");
   if (
     ctx.mode === "production" &&
     (typeof ctx.runtime?.activationFile !== "string" ||
@@ -275,22 +288,51 @@ function validateContext(ctx) {
     problems.push("RUNTIME_ACTIVATION_FILE_INVALID");
   if (!ctx.health || typeof ctx.health.probeFile !== "string")
     problems.push("HEALTH_PROBE_FILE_INVALID");
+  const migration = ctx.migration ?? null;
+  if (
+    !migration ||
+    !Array.isArray(migration.expectedPending) ||
+    migration.expectedPending.some(
+      (name) =>
+        typeof name !== "string" || !/^[A-Za-z0-9_-]+\d{13}$/.test(name),
+    )
+  )
+    problems.push("MIGRATION_EXPECTED_PENDING_INVALID");
   return problems;
 }
 
 // ---------------------------------------------------------------------------
-// module resolution (dist for app modules, workspace node_modules for pg)
+// module resolution — BOTH supported maintenance layouts:
+//   repository source checkout: <repo>/apps/api (rehearsal, development)
+//   authenticated hosted runtime: <releases>/<sha>/api (production)
+// The packaged runtime carries the maintenance scripts itself, in
+// api/maintenance/, authenticated by MAINTENANCE_RUNTIME.json. Resolution is
+// centralized in maintenance-runtime-paths.cjs (bundled alongside).
 // ---------------------------------------------------------------------------
 
+const maintenancePaths = require("./maintenance-runtime-paths.cjs");
+
 function resolveRoots(ctx) {
-  const repoRoot = process.env.STAGING_ROOT
-    ? path.resolve(process.env.STAGING_ROOT)
-    : path.resolve(__dirname, "../..");
-  const apiRoot = path.join(repoRoot, "apps/api");
+  const apiRoot = ctx.apiRoot
+    ? maintenancePaths.resolveApiRoot({
+        IREXPRO_API_ROOT: path.resolve(ctx.apiRoot),
+      })
+    : maintenancePaths.resolveApiRoot(process.env);
   const distRoot = ctx.distRoot
     ? path.resolve(ctx.distRoot)
     : path.join(apiRoot, "dist");
-  return { repoRoot, apiRoot, distRoot };
+  for (const probe of [
+    "main.js",
+    "database/data-source.js",
+    "database/migrations",
+  ])
+    if (!fs.existsSync(path.join(distRoot, probe)))
+      throw new Error("API_DIST_ROOT_INVALID: missing " + probe);
+  return {
+    apiRoot,
+    distRoot,
+    layout: maintenancePaths.resolveLayout(apiRoot),
+  };
 }
 
 function loadDist(distRoot) {
@@ -316,27 +358,7 @@ function typeormModule(apiRoot) {
 }
 
 function dbConfig(apiRoot) {
-  if (process.env.DB_HOST) {
-    return {
-      host: process.env.DB_HOST,
-      port: Number(process.env.DB_PORT || 5432),
-      database: process.env.DB_NAME,
-      user: process.env.DB_USER,
-      password: process.env.DB_PASSWORD,
-      ssl: false,
-    };
-  }
-  const env = require(path.join(apiRoot, "node_modules/dotenv")).parse(
-    fs.readFileSync(path.join(apiRoot, ".env")),
-  );
-  return {
-    host: env.DB_HOST,
-    port: Number(env.DB_PORT || 5432),
-    database: env.DB_NAME,
-    user: env.DB_USER,
-    password: env.DB_PASSWORD,
-    ssl: env.DB_SSL === "true" ? { rejectUnauthorized: false } : false,
-  };
+  return maintenancePaths.databaseConfig(apiRoot, process.env);
 }
 
 async function withClient(apiRoot, fn) {
@@ -669,6 +691,168 @@ async function runFenceAcquire(ctx, roots) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// migrate-apply: the verified, fail-closed production database upgrade.
+// Runs INSIDE the maintenance window (fence held). Refuses to touch the
+// ledger unless: the current ledger is an EXACT prefix of the compiled
+// inventory (migration-ledger-contract.planUpgrade), the planned pending set
+// equals the reviewed expectation from the maintenance context, and every
+// applied migration is executed by the packaged DataSource itself.
+// ---------------------------------------------------------------------------
+
+async function readMigrationLedger(apiRoot) {
+  return withClient(apiRoot, async (client) => {
+    const result = await client.query(
+      `SELECT timestamp::text AS timestamp, name FROM ${MIGRATIONS_TABLE} ORDER BY timestamp, name`,
+    );
+    return result.rows.map((row) => ({
+      timestamp: String(row.timestamp),
+      name: row.name,
+    }));
+  });
+}
+
+/** Identity-bound inventory compiled from the packaged dist migrations. */
+function loadCompiledMigrationInventory(distRoot) {
+  const dir = path.join(distRoot, "database", "migrations");
+  const files = fs
+    .readdirSync(dir)
+    .filter((name) => /^\d{13}-[A-Za-z0-9_-]+\.js$/.test(name))
+    .sort();
+  if (!files.length) throw new Error("COMPILED_MIGRATIONS_ABSENT");
+  return files.map((fileName) => {
+    const module = require(path.join(dir, fileName));
+    const exported = Object.values(module).find(
+      (value) => typeof value === "function",
+    );
+    if (!exported) throw new Error("MIGRATION_CLASS_MISSING:" + fileName);
+    const instance = new exported();
+    const migrationName = instance.name ?? exported.name;
+    const timestamp = String(instance.timestamp ?? fileName.slice(0, 13));
+    // File convention: <timestamp>-<Base>.js with class <Base><timestamp>.
+    if (migrationName !== fileName.slice(14, -3) + timestamp)
+      throw new Error("MIGRATION_IDENTITY_MISMATCH:" + fileName);
+    if (!/^\d{13}$/.test(timestamp) || !migrationName.endsWith(timestamp))
+      throw new Error("MIGRATION_TIMESTAMP_INVALID:" + fileName);
+    return {
+      timestamp,
+      name: migrationName,
+      file: path.join(dir, fileName),
+    };
+  });
+}
+
+const ledgerDigest = (rows) =>
+  crypto.createHash("sha256").update(JSON.stringify(rows)).digest("hex");
+
+async function runMigrateApply(ctx, roots) {
+  const {
+    planUpgrade,
+    assertLedger,
+  } = require("./migration-ledger-contract.cjs");
+  const inventory = loadCompiledMigrationInventory(roots.distRoot);
+  const tokenRecord = readFenceToken(ctx.auditDir);
+  // The fence must be held for the whole upgrade; migrations never run
+  // against an unfenced database.
+  const fence = await withClient(roots.apiRoot, async (client) => {
+    const result = await client.query(
+      "SELECT revision::text AS revision, operator_token IS NOT NULL AS held FROM trading.maintenance_admission WHERE id=1 FOR SHARE",
+    );
+    return result.rows[0] ?? null;
+  });
+  if (!fence || fence.held !== true)
+    return { status: "HOLD", blockers: ["MIGRATION_FENCE_NOT_HELD"] };
+  const before = await readMigrationLedger(roots.apiRoot);
+  let pending;
+  try {
+    pending = planUpgrade(inventory, before);
+  } catch (error) {
+    return {
+      status: "HOLD",
+      blockers: ["MIGRATION_LEDGER_NOT_EXACT_PREFIX"],
+      detail: String(error?.message ?? error),
+      ledgerRecords: before.length,
+      compiledMigrations: inventory.length,
+    };
+  }
+  const pendingNames = pending.map((migration) => migration.name);
+  if (
+    JSON.stringify(pendingNames) !==
+    JSON.stringify(ctx.migration.expectedPending)
+  )
+    return {
+      status: "HOLD",
+      blockers: ["PENDING_MIGRATIONS_MISMATCH"],
+      plannedPending: pendingNames,
+      expectedPending: ctx.migration.expectedPending,
+      ledgerRecords: before.length,
+      compiledMigrations: inventory.length,
+    };
+  if (pending.length > 0) {
+    const typeorm = typeormModule(roots.apiRoot);
+    const cfg = dbConfig(roots.apiRoot);
+    // planUpgrade returns contract-normalized {timestamp, name} rows; the
+    // executable files are resolved back from the identity-bound inventory.
+    const pendingFiles = pending.map((migration) => {
+      const entry = inventory.find((item) => item.name === migration.name);
+      if (!entry)
+        throw new Error("PENDING_MIGRATION_FILE_UNRESOLVED:" + migration.name);
+      return entry.file;
+    });
+    const ds = new typeorm.DataSource({
+      type: "postgres",
+      host: cfg.host,
+      port: cfg.port,
+      database: cfg.database,
+      username: cfg.user,
+      password: cfg.password,
+      ssl: cfg.ssl,
+      entities: [],
+      migrations: pendingFiles,
+      synchronize: false,
+      logging: false,
+    });
+    try {
+      await ds.initialize();
+      const applied = await ds.runMigrations({ transaction: "each" });
+      const appliedNames = applied.map(
+        (migration) => migration.name ?? migration.constructor.name,
+      );
+      if (JSON.stringify(appliedNames) !== JSON.stringify(pendingNames)) {
+        return {
+          status: "HOLD",
+          blockers: ["APPLIED_MIGRATIONS_DIVERGED"],
+          plannedPending: pendingNames,
+          applied: appliedNames,
+        };
+      }
+    } finally {
+      if (ds.isInitialized) await ds.destroy();
+    }
+  }
+  const after = await readMigrationLedger(roots.apiRoot);
+  try {
+    assertLedger(inventory, after);
+  } catch (error) {
+    return {
+      status: "HOLD",
+      blockers: ["MIGRATION_LEDGER_MISMATCH_AFTER_APPLY"],
+      detail: String(error?.message ?? error),
+    };
+  }
+  return {
+    status: "PASS",
+    fenceRevision: String(tokenRecord.revision),
+    ledgerBefore: before.length,
+    ledgerAfter: after.length,
+    applied: pendingNames,
+    ledgerDigestBefore: ledgerDigest(before),
+    ledgerDigestAfter: ledgerDigest(after),
+    compiledMigrations: inventory.length,
+    note: "Ledger records are never deleted or fabricated; the upgrade only appends verified pending migrations.",
+  };
+}
+
 async function runAdjudicatePreview(ctx, roots, phase) {
   const load = loadDist(roots.distRoot);
   const native = loadNativePlan(ctx.adjudication.planDir);
@@ -903,6 +1087,135 @@ async function runAccountingVerify(ctx, roots) {
     : { status: "PASS", report: verdict.report };
 }
 
+// ---------------------------------------------------------------------------
+// hosted release layout verification (both modes): the approved release
+// must carry the independently authenticated maintenance script bundle and
+// the compiled runtime the maintenance window depends on.
+// ---------------------------------------------------------------------------
+
+const O_RDONLY_NOFOLLOW = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+
+/**
+ * fd-bound regular-file reader: one open (O_NOFOLLOW) binds the symlink
+ * refusal and the content to the same inode, so the path cannot be swapped
+ * between the check and the read.
+ */
+function readBoundFile(file) {
+  const fd = fs.openSync(file, O_RDONLY_NOFOLLOW);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) throw new Error("NOT_A_REGULAR_FILE");
+    return fs.readFileSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function verifyMaintenanceBundle(releaseDir) {
+  const blockers = [];
+  const dir = path.join(releaseDir, "api", "maintenance");
+  const manifestFile = path.join(dir, "MAINTENANCE_RUNTIME.json");
+  let manifest = null;
+  try {
+    manifest = JSON.parse(readBoundFile(manifestFile).toString("utf8"));
+  } catch {
+    return { blockers: ["MAINTENANCE_BUNDLE_MANIFEST_ABSENT"], entryCount: 0 };
+  }
+  if (
+    !Array.isArray(manifest?.files) ||
+    manifest?.status !== "MAINTENANCE_CODE_ONLY_NOT_ENABLED"
+  ) {
+    return { blockers: ["MAINTENANCE_BUNDLE_MANIFEST_INVALID"], entryCount: 0 };
+  }
+  const required = new Set([
+    "production-maintenance-orchestrator.cjs",
+    "maintenance-verify.cjs",
+    "maintenance-drain-audit.cjs",
+    "maintenance-runtime-paths.cjs",
+    "migration-ledger-contract.cjs",
+    "native-demo-repair-transaction.cjs",
+    "historical-demo-closure-observations.cjs",
+    "plan-native-demo-order-repair.cjs",
+    "plan-historical-settlement-repair.cjs",
+    "measure-service-probes.cjs",
+    "verify-hosted-maintenance-layout.py",
+  ]);
+  const listed = manifest.files.map((entry) => entry?.name);
+  for (const name of required)
+    if (!listed.includes(name))
+      blockers.push("MAINTENANCE_SCRIPT_MISSING:" + name);
+  const actual = fs.existsSync(dir)
+    ? fs
+        .readdirSync(dir)
+        .filter((name) => name.endsWith(".cjs") || name.endsWith(".py"))
+    : [];
+  if (JSON.stringify([...actual].sort()) !== JSON.stringify([...listed].sort()))
+    blockers.push("MAINTENANCE_BUNDLE_FILE_SET_MISMATCH");
+  for (const entry of manifest.files) {
+    try {
+      const digest = crypto
+        .createHash("sha256")
+        .update(readBoundFile(path.join(dir, entry.name)))
+        .digest("hex");
+      if (digest !== entry.sha256)
+        blockers.push("MAINTENANCE_SCRIPT_DIGEST_MISMATCH:" + entry.name);
+    } catch {
+      blockers.push("MAINTENANCE_SCRIPT_UNREADABLE:" + entry.name);
+    }
+  }
+  return { blockers, entryCount: manifest.files.length };
+}
+
+function verifyPredecessorRuntime(ctx) {
+  const kind = ctx.runtime.predecessorKind ?? "packaged-release";
+  const sha = ctx.runtime.predecessorSha;
+  if (!sha) return [];
+  const blockers = [];
+  if (kind === "packaged-release") {
+    const dir = path.join(path.resolve(ctx.runtime.releasesRoot), sha);
+    const present =
+      fs.existsSync(dir) &&
+      !fs.lstatSync(dir).isSymbolicLink() &&
+      fs.statSync(dir).isDirectory();
+    if (!present) blockers.push("PREDECESSOR_RELEASE_ABSENT_FOR_ROLLBACK");
+    else {
+      try {
+        readBoundFile(path.join(dir, "api", "dist", "main.js"));
+        JSON.parse(
+          readBoundFile(
+            path.join(dir, "release-evidence", "INSTALLATION.json"),
+          ).toString("utf8"),
+        );
+      } catch {
+        blockers.push("PREDECESSOR_RELEASE_INCOMPLETE_FOR_ROLLBACK");
+      }
+    }
+  } else {
+    // Legacy runtime: a source checkout (the currently deployed shape before
+    // the first packaged cutover). Rollback compatibility is proven by the
+    // exact git identity of that checkout and its built API output.
+    const root = ctx.runtime.predecessorRoot;
+    if (typeof root !== "string" || !path.isAbsolute(root))
+      return ["PREDECESSOR_ROOT_INVALID"];
+    try {
+      const { execFileSync } = require("node:child_process");
+      const head = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], {
+        encoding: "utf8",
+        timeout: 30000,
+      }).trim();
+      if (head !== sha) blockers.push("PREDECESSOR_CHECKOUT_SHA_MISMATCH");
+      try {
+        readBoundFile(path.join(root, "apps", "api", "dist", "main.js"));
+      } catch {
+        blockers.push("PREDECESSOR_CHECKOUT_BUILD_ABSENT");
+      }
+    } catch {
+      blockers.push("PREDECESSOR_CHECKOUT_NOT_VERIFIABLE");
+    }
+  }
+  return blockers;
+}
+
 function runDeliverRuntime(ctx, roots) {
   const blockers = [];
   const releases = path.resolve(ctx.runtime.releasesRoot);
@@ -923,22 +1236,35 @@ function runDeliverRuntime(ctx, roots) {
   } catch (error) {
     blockers.push("STAGED_RELEASE_ABSENT");
   }
-  if (ctx.mode === "production") {
-    const predecessor = path.join(releases, ctx.runtime.predecessorSha);
-    if (!fs.existsSync(predecessor))
-      blockers.push("PREDECESSOR_RELEASE_ABSENT_FOR_ROLLBACK");
-  } else if (ctx.runtime.predecessorSha) {
-    const predecessor = path.join(releases, ctx.runtime.predecessorSha);
-    if (!fs.existsSync(predecessor))
-      blockers.push("PREDECESSOR_RELEASE_ABSENT_FOR_ROLLBACK");
+  // The release the operator is about to activate must itself carry the
+  // authenticated maintenance bundle this window runs from, plus the
+  // packaged compiled runtime the adjudication cores execute.
+  const bundle = verifyMaintenanceBundle(releaseDir);
+  blockers.push(...bundle.blockers);
+  for (const probe of [
+    path.join("api", "dist", "main.js"),
+    path.join("api", "dist", "database", "data-source.js"),
+    path.join("api", "dist", "database", "migrations"),
+    path.join("api", "node_modules"),
+    path.join("api", "package.json"),
+    "launch-plan.json",
+  ]) {
+    const target = path.join(releaseDir, probe);
+    if (fs.existsSync(target) && !fs.lstatSync(target).isSymbolicLink())
+      continue;
+    blockers.push("STAGED_RELEASE_LAYOUT_INCOMPLETE:" + probe);
   }
+  if (ctx.mode === "production" || ctx.runtime.predecessorSha)
+    blockers.push(...verifyPredecessorRuntime(ctx));
   return blockers.length
-    ? { status: "HOLD", blockers }
+    ? { status: "HOLD", blockers: [...new Set(blockers)] }
     : {
         status: "PASS",
         approvedSha: ctx.approvedSha,
         staged: true,
         activated: false,
+        maintenanceBundleEntries: bundle.entryCount,
+        predecessorKind: ctx.runtime.predecessorKind ?? "packaged-release",
         rollbackPredecessorRetained: true,
       };
 }
@@ -974,6 +1300,32 @@ function latestPassReceipt(receipts, phase) {
 }
 
 /**
+ * Expected exact per-service working directories of the approved release,
+ * read from the release's own launch plan (api → <release>/api,
+ * web → <release>/web/apps/web, admin → <release>/admin/apps/admin,
+ * ai → <release>/ai). Never a heuristic path-segment match.
+ */
+function expectedActivationCwds(ctx) {
+  const releaseDir = path.join(
+    path.resolve(ctx.runtime.releasesRoot),
+    ctx.approvedSha,
+  );
+  const planFile = path.join(releaseDir, "launch-plan.json");
+  const plan = JSON.parse(readBoundFile(planFile).toString("utf8"));
+  const services = plan?.services;
+  if (!services || typeof services !== "object")
+    throw new Error("LAUNCH_PLAN_SERVICES_INVALID");
+  const expected = {};
+  for (const name of SERVICE_NAMES) {
+    const cwd = services[name]?.cwd;
+    if (typeof cwd !== "string" || !cwd.length)
+      throw new Error("LAUNCH_PLAN_SERVICE_CWD_INVALID:" + name);
+    expected[name] = path.resolve(releaseDir, cwd);
+  }
+  return expected;
+}
+
+/**
  * Pure, fail-closed verification of the operator's private activation
  * evidence for the production fence release. Independently binds:
  *   - the activated release to the approved certified SHA and hosted run;
@@ -981,8 +1333,10 @@ function latestPassReceipt(receipts, phase) {
  *     deliver-runtime PASS receipt, strictly before the health-verify PASS
  *     receipt — so the recorded health proof applies to the ACTIVATED
  *     runtime, never its predecessor);
- *   - every supervised service to the approved release tree and to the
- *     online state.
+ *   - every supervised service to the RESOLVED EXACT working directory of
+ *     the approved release (launch-plan bound, canonicalized — not merely a
+ *     SHA path segment), to a live process identity, and to the online
+ *     state.
  */
 function verifyActivationEvidence(record, ctx, receipts) {
   const blockers = [];
@@ -1006,19 +1360,37 @@ function verifyActivationEvidence(record, ctx, receipts) {
         blockers.push("ACTIVATION_AFTER_HEALTH_VERIFICATION");
     }
   }
+  let expected = null;
+  try {
+    expected = expectedActivationCwds(ctx);
+  } catch {
+    blockers.push("ACTIVATION_LAUNCH_PLAN_UNREADABLE");
+  }
   const services = record.services;
   if (!services || typeof services !== "object")
     blockers.push("ACTIVATION_SERVICES_MISSING");
   else
-    for (const name of ["api", "web", "admin", "ai"]) {
+    for (const name of SERVICE_NAMES) {
       const service = services[name];
       if (service?.status !== "online")
         blockers.push("ACTIVATION_SERVICE_NOT_ONLINE:" + name);
-      if (
-        typeof service?.cwd !== "string" ||
-        !service.cwd.split(path.sep).includes(ctx.approvedSha)
-      )
+      // A live supervised process identity is mandatory: the record must be
+      // machine-captured from the actual process listing, not hand-written.
+      if (!Number.isSafeInteger(service?.pid) || service?.pid <= 0)
+        blockers.push("ACTIVATION_SERVICE_PID_MISSING:" + name);
+      if (typeof service?.cwd !== "string")
         blockers.push("ACTIVATION_SERVICE_NOT_ON_APPROVED_RELEASE:" + name);
+      else if (expected) {
+        const resolved = path.resolve(service.cwd);
+        if (resolved !== expected[name])
+          blockers.push("ACTIVATION_SERVICE_NOT_ON_APPROVED_RELEASE:" + name);
+      }
+      if (
+        typeof service?.execPath === "string" &&
+        expected &&
+        !path.resolve(service.execPath).startsWith(expected[name] + path.sep)
+      )
+        blockers.push("ACTIVATION_SERVICE_EXEC_OUTSIDE_RELEASE:" + name);
     }
   return blockers;
 }
@@ -1176,12 +1548,8 @@ function runRollbackVerify(ctx, roots) {
       }
     }
   }
-  const predecessor = path.join(
-    path.resolve(ctx.runtime.releasesRoot),
-    ctx.runtime.predecessorSha ?? "",
-  );
-  if (ctx.runtime.predecessorSha && !fs.existsSync(predecessor))
-    blockers.push("PREDECESSOR_RELEASE_ABSENT_FOR_ROLLBACK");
+  if (ctx.runtime.predecessorSha)
+    blockers.push(...verifyPredecessorRuntime(ctx));
   const { receipts } = loadReceipts(ctx.auditDir);
   const chainProblems = verifyAuditChain(receipts);
   if (chainProblems.length) blockers.push("AUDIT_CHAIN_BROKEN");
@@ -1190,6 +1558,7 @@ function runRollbackVerify(ctx, roots) {
     : {
         status: "PASS",
         backupRestoreReady: true,
+        predecessorKind: ctx.runtime.predecessorKind ?? "packaged-release",
         predecessorRuntimeRetained: true,
         auditReceiptsRetained: receipts.length,
         note: "Rollback remains an explicit operator action; it is never automatic.",
@@ -1218,6 +1587,7 @@ function selfTest() {
       expectedExceptions: 10,
       expectedSettlements: 3,
     },
+    migration: { expectedPending: [] },
     runtime: { releasesRoot: "/tmp/releases", predecessorSha: "b".repeat(40) },
     health: { probeFile: "/tmp/probe.json" },
   };
@@ -1229,6 +1599,12 @@ function selfTest() {
     (c) => void delete c.backup,
     (c) => void (c.adjudication.expectedCandidates = -1),
     (c) => void (c.runtime.predecessorSha = "short"),
+    (c) => void (c.runtime.predecessorKind = "unknown"),
+    (c) =>
+      void ((c.runtime.predecessorKind = "legacy-checkout"),
+      delete c.runtime.predecessorRoot),
+    (c) => void (c.migration.expectedPending = "not-an-array"),
+    (c) => void (c.migration.expectedPending = ["bad name"]),
   ])
     assert.ok(validateContext(mutation(structuredClone(baseCtx))).length > 0);
 
@@ -1411,8 +1787,11 @@ async function main() {
   const roots = resolveRoots(ctx);
   if (ctx.mode === "rehearsal") {
     const cfg = dbConfig(roots.apiRoot);
+    // Disposable named rehearsal fixtures only: the base cohort fixture and
+    // suffixed variants (for example the packaged-layout upgrade window on
+    // irexpro_maintenance_rehearsal_upgrade). Never a production name.
     if (
-      cfg.database !== "irexpro_maintenance_rehearsal" ||
+      !/^irexpro_maintenance_rehearsal(_[a-z0-9_]+)?$/.test(cfg.database) ||
       !["localhost", "127.0.0.1", "::1"].includes(cfg.host)
     ) {
       process.stdout.write(
@@ -1431,6 +1810,7 @@ async function main() {
     backup: () => Promise.resolve(runBackup(ctx)),
     drain: () => runDrain(ctx, roots),
     "fence-acquire": () => runFenceAcquire(ctx, roots),
+    "migrate-apply": () => runMigrateApply(ctx, roots),
     "adjudicate-preview": () => runAdjudicatePreview(ctx, roots, phase),
     "adjudicate-apply": () => runAdjudicateApply(ctx, roots),
     "accounting-verify": () => runAccountingVerify(ctx, roots),
@@ -1478,6 +1858,7 @@ async function main() {
 module.exports = {
   PHASE_ORDER,
   AUX_PHASES,
+  PREDECESSOR_KINDS,
   canonicalJson,
   digest,
   sealReceipt,
@@ -1490,6 +1871,10 @@ module.exports = {
   constructNativeApproval,
   latestPassReceipt,
   verifyActivationEvidence,
+  expectedActivationCwds,
+  verifyMaintenanceBundle,
+  verifyPredecessorRuntime,
+  loadCompiledMigrationInventory,
 };
 
 if (require.main === module) void main();

@@ -22,6 +22,18 @@ LAYOUT = {
     "admin": ("node", "admin.tar.gz", "apps/admin/server.js", "apps/admin/.next/static"),
     "ai": ("ai", "ai-runtime.tar.gz", "app/main.py", "deps"),
 }
+# The authenticated maintenance bundle must travel inside the packaged api
+# component: the operator window runs from api/maintenance, never from a
+# source checkout (deployment integration review finding 1).
+API_MAINTENANCE = ("maintenance/production-maintenance-orchestrator.cjs",
+                   "maintenance/maintenance-verify.cjs",
+                   "maintenance/maintenance-runtime-paths.cjs",
+                   "maintenance/migration-ledger-contract.cjs",
+                   "maintenance/plan-native-demo-order-repair.cjs",
+                   "maintenance/plan-historical-settlement-repair.cjs",
+                   "maintenance/measure-service-probes.cjs",
+                   "maintenance/verify-hosted-maintenance-layout.py",
+                   "maintenance/MAINTENANCE_RUNTIME.json")
 BLOCKED = {".git", ".env", ".env.local", ".env.production",
            ".env.production.local", ".npmrc", ".venv"}
 
@@ -75,6 +87,9 @@ def stage(sha, node, ai, manifest, release):
         extract_component(roots[kind] / filename, target)
         if not (target / entrypoint).is_file() or not (target / required).exists():
             raise ValueError("incomplete installed component: " + component)
+    for relative in API_MAINTENANCE:
+        if not (release / "api" / relative).is_file():
+            raise ValueError("authenticated maintenance bundle incomplete: " + relative)
     # Mark completion only after every component has passed validation.
     (release / "SOURCE_SHA").write_text(sha + "\n")
     (release / "STATUS").write_text("CANDIDATE_ONLY_NOT_DEPLOYABLE\n")

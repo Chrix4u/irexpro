@@ -19,11 +19,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { createRequire } = require("node:module");
+// Works from BOTH layouts: repository checkout (scripts/deployment) and the
+// authenticated hosted runtime (api/maintenance). Private configuration is
+// never packaged; it comes from IREXPRO_PRIVATE_CONFIG or the checkout .env.
+const maintenancePaths = require("./maintenance-runtime-paths.cjs");
 
-const repoRoot = path.resolve(
-  process.env.STAGING_ROOT || path.resolve(__dirname, "../.."),
-);
-const apiRoot = path.join(repoRoot, "apps/api");
+const apiRoot = maintenancePaths.resolveApiRoot(process.env);
 const req = createRequire(path.join(apiRoot, "package.json"));
 
 const receiptDir = process.env.IREXPRO_SETTLEMENT_PLAN_DIR;
@@ -35,7 +36,7 @@ if (
 )
   throw Error("PRIVATE_PLAN_DIRECTORY_REQUIRED");
 
-const e = req("dotenv").parse(fs.readFileSync(path.join(apiRoot, ".env")));
+const e = maintenancePaths.loadPrivateEnvironment(apiRoot, process.env);
 const { Client } = req("pg");
 const { ConfigService } = req("@nestjs/config");
 const dist = (p) => req(path.join(apiRoot, "dist/" + p));
@@ -78,6 +79,11 @@ function code(error) {
 }
 
 (async () => {
+  // Declared BEFORE the try block: the finally handler scrubs broker
+  // credentials and disconnects adapters even when the read-only cohort
+  // query refuses early (an out-of-scope reference previously masked the
+  // honest refusal with a ReferenceError).
+  const connections = new Map();
   const db = new Client({
     host: e.DB_HOST,
     port: +e.DB_PORT,
@@ -119,7 +125,6 @@ function code(error) {
     if (targets.length === 0 || targets.length > 20)
       throw Error("SETTLEMENT_COHORT_OUT_OF_RANGE");
     const rows = [];
-    const connections = new Map();
     for (const target of targets) {
       if (!connections.has(target.connection_id)) {
         connections.set(target.connection_id, {
@@ -284,7 +289,7 @@ function code(error) {
       }),
     );
   } finally {
-    for (const state of connections?.values?.() ?? []) {
+    for (const state of connections.values()) {
       if (state?.creds)
         for (const k of Object.keys(state.creds)) state.creds[k] = null;
       try {

@@ -6,6 +6,9 @@
 // native broker absence, ingress isolation, or provider-process drainage.
 const fs = require("node:fs");
 const path = require("node:path");
+// Shared resolution for BOTH maintenance layouts (repository checkout and
+// authenticated hosted runtime package).
+const maintenancePaths = require("./maintenance-runtime-paths.cjs");
 
 const fields = [
   "non_ended_sessions",
@@ -29,19 +32,11 @@ function classify(row, fence, expectedRevision) {
 }
 
 async function read() {
-  const root = process.env.STAGING_ROOT || path.resolve(__dirname, "../..");
-  const api = path.join(root, "apps/api");
-  const env = require(path.join(api, "node_modules/dotenv")).parse(
-    fs.readFileSync(path.join(api, ".env")),
-  );
+  const api = maintenancePaths.resolveApiRoot(process.env);
+  const config = maintenancePaths.databaseConfig(api, process.env);
   const { Client } = require(path.join(api, "node_modules/pg"));
   const c = new Client({
-    host: env.DB_HOST,
-    port: Number(env.DB_PORT || 5432),
-    database: env.DB_NAME,
-    user: env.DB_USER,
-    password: env.DB_PASSWORD,
-    ssl: env.DB_SSL === "true" ? { rejectUnauthorized: false } : false,
+    ...config,
     connectionTimeoutMillis: 5000,
     statement_timeout: 10000,
     application_name: "irexpro_maintenance_readonly_drain_audit",

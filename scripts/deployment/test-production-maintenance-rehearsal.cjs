@@ -264,6 +264,79 @@ test("settlement plan rejects stale, foreign and mutated approvals", () => {
   );
 });
 
+test("predecessor runtime contract verifies packaged releases and legacy checkouts", () => {
+  // Packaged predecessor: release directory with compiled api + receipt.
+  const releasesRoot = fs.mkdtempSync(path.join(os.tmpdir(), "irexpro-pred-"));
+  const packagedSha = "e".repeat(40);
+  const packagedDir = path.join(releasesRoot, packagedSha);
+  fs.mkdirSync(path.join(packagedDir, "api", "dist"), { recursive: true });
+  fs.writeFileSync(path.join(packagedDir, "api", "dist", "main.js"), "");
+  fs.mkdirSync(path.join(packagedDir, "release-evidence"), { recursive: true });
+  fs.writeFileSync(
+    path.join(packagedDir, "release-evidence", "INSTALLATION.json"),
+    "{}",
+  );
+  const packagedCtx = {
+    runtime: {
+      releasesRoot,
+      predecessorSha: packagedSha,
+      predecessorKind: "packaged-release",
+    },
+  };
+  assert.deepEqual(orchestrator.verifyPredecessorRuntime(packagedCtx), []);
+  // Incomplete packaged predecessor fails closed.
+  fs.rmSync(path.join(packagedDir, "release-evidence"), { recursive: true });
+  assert.ok(
+    orchestrator
+      .verifyPredecessorRuntime(packagedCtx)
+      .includes("PREDECESSOR_RELEASE_INCOMPLETE_FOR_ROLLBACK"),
+  );
+  // Legacy checkout predecessor: THIS repository checkout (a real source
+  // checkout with a built api) verifies by exact git identity.
+  const { execFileSync } = require("node:child_process");
+  const repoRoot = path.resolve(__dirname, "..", "..");
+  const head = execFileSync("git", ["-C", repoRoot, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+  }).trim();
+  const legacyCtx = {
+    runtime: {
+      predecessorSha: head,
+      predecessorKind: "legacy-checkout",
+      predecessorRoot: repoRoot,
+    },
+  };
+  assert.deepEqual(orchestrator.verifyPredecessorRuntime(legacyCtx), []);
+  // A wrong legacy identity fails closed.
+  const wrongLegacy = {
+    runtime: {
+      predecessorSha: "f".repeat(40),
+      predecessorKind: "legacy-checkout",
+      predecessorRoot: repoRoot,
+    },
+  };
+  assert.ok(
+    orchestrator
+      .verifyPredecessorRuntime(wrongLegacy)
+      .includes("PREDECESSOR_CHECKOUT_SHA_MISMATCH"),
+  );
+  // A non-git directory is not verifiable.
+  const notGit = fs.mkdtempSync(path.join(os.tmpdir(), "irexpro-notgit-"));
+  const notGitCtx = {
+    runtime: {
+      predecessorSha: head,
+      predecessorKind: "legacy-checkout",
+      predecessorRoot: notGit,
+    },
+  };
+  assert.ok(
+    orchestrator
+      .verifyPredecessorRuntime(notGitCtx)
+      .includes("PREDECESSOR_CHECKOUT_NOT_VERIFIABLE"),
+  );
+  fs.rmSync(releasesRoot, { recursive: true, force: true });
+  fs.rmSync(notGit, { recursive: true, force: true });
+});
+
 test("orchestrator phase machine enforces order and immutability", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orch-test-"));
   try {
@@ -298,6 +371,12 @@ test("orchestrator phase machine enforces order and immutability", () => {
     run("backup", "PASS");
     run("drain", "PASS");
     run("fence-acquire", "PASS");
+    // The verified database upgrade is mandatory before any adjudication.
+    assert.equal(
+      orchestrator.canRunPhase(receipts, "adjudicate-preview").reason,
+      "PHASE_OUT_OF_ORDER",
+    );
+    run("migrate-apply", "PASS");
     // rollback verification is allowed mid-window but not before the fence.
     assert.equal(
       orchestrator.canRunPhase(receipts, "rollback-verify").ok,
@@ -394,6 +473,7 @@ test("context validation accepts the clean rehearsal context shape", () => {
       expectedExceptions: 10,
       expectedSettlements: 3,
     },
+    migration: { expectedPending: [] },
     runtime: {
       releasesRoot: "/tmp/releases",
       predecessorSha: fixture.PREDECESSOR_SHA,
@@ -403,7 +483,7 @@ test("context validation accepts the clean rehearsal context shape", () => {
   assert.deepEqual(orchestrator.validateContext(ctx), []);
 });
 
-test("production context requires hosted run, predecessor and activation evidence file", () => {
+test("production context requires hosted run, predecessor, migration plan and activation evidence file", () => {
   const productionCtx = {
     mode: "production",
     operatorLabel: "operator",
@@ -418,6 +498,9 @@ test("production context requires hosted run, predecessor and activation evidenc
       expectedExceptions: 10,
       expectedSettlements: 3,
     },
+    migration: {
+      expectedPending: ["CreateHistoricalDemoSettlementReceipts1796262000000"],
+    },
     runtime: {
       releasesRoot: "/tmp/releases",
       predecessorSha: "b".repeat(40),
@@ -426,6 +509,29 @@ test("production context requires hosted run, predecessor and activation evidenc
     health: { probeFile: "/tmp/probe.json" },
   };
   assert.deepEqual(orchestrator.validateContext(productionCtx), []);
+  // The reviewed pending-migration expectation is mandatory.
+  const noMigration = structuredClone(productionCtx);
+  delete noMigration.migration;
+  assert.ok(
+    orchestrator
+      .validateContext(noMigration)
+      .includes("MIGRATION_EXPECTED_PENDING_INVALID"),
+  );
+  // Predecessor kind must be known; legacy checkouts need an absolute root.
+  const badKind = structuredClone(productionCtx);
+  badKind.runtime.predecessorKind = "cloud-image";
+  assert.ok(
+    orchestrator
+      .validateContext(badKind)
+      .includes("RUNTIME_PREDECESSOR_KIND_INVALID"),
+  );
+  const legacyNoRoot = structuredClone(productionCtx);
+  legacyNoRoot.runtime.predecessorKind = "legacy-checkout";
+  assert.ok(
+    orchestrator
+      .validateContext(legacyNoRoot)
+      .includes("RUNTIME_PREDECESSOR_ROOT_INVALID"),
+  );
   // Missing activation evidence file is invalid in production.
   const noActivation = structuredClone(productionCtx);
   delete noActivation.runtime.activationFile;
@@ -449,11 +555,28 @@ test("production context requires hosted run, predecessor and activation evidenc
   assert.deepEqual(orchestrator.validateContext(rehearsalNoActivation), []);
 });
 
-test("activation evidence binds sha, run, window ordering and online services", () => {
+test("activation evidence binds sha, run, window ordering, exact release identity and live pids", () => {
   const approvedSha = "c".repeat(40);
+  const releaseRoot = fs.mkdtempSync(
+    path.join(os.tmpdir(), "irexpro-activation-test-"),
+  );
+  const releaseDir = path.join(releaseRoot, approvedSha);
+  fs.mkdirSync(path.join(releaseDir, "api"), { recursive: true });
+  fs.writeFileSync(
+    path.join(releaseDir, "launch-plan.json"),
+    JSON.stringify({
+      services: {
+        api: { cwd: "api", argv: ["node", "dist/main.js"] },
+        web: { cwd: "web/apps/web", argv: ["node", "server.js"] },
+        admin: { cwd: "admin/apps/admin", argv: ["node", "server.js"] },
+        ai: { cwd: "ai", argv: [] },
+      },
+    }),
+  );
   const ctx = {
     approvedSha,
     hostedRunId: 47120107095,
+    runtime: { releasesRoot: releaseRoot },
   };
   const base = Date.now();
   const iso = (offsetMinutes) =>
@@ -481,9 +604,19 @@ test("activation evidence binds sha, run, window ordering and online services", 
     runId: 47120107095,
     activatedAt: iso(-8),
     services: Object.fromEntries(
-      ["api", "web", "admin", "ai"].map((name) => [
+      [
+        ["api", "api"],
+        ["web", path.join("web", "apps", "web")],
+        ["admin", path.join("admin", "apps", "admin")],
+        ["ai", "ai"],
+      ].map(([name, cwd]) => [
         name,
-        { status: "online", cwd: "/releases/" + approvedSha + "/" + name },
+        {
+          status: "online",
+          cwd: path.join(releaseDir, cwd),
+          pid: process.pid,
+          execPath: path.join(releaseDir, cwd, "server.js"),
+        },
       ]),
     ),
   };
@@ -542,12 +675,29 @@ test("activation evidence binds sha, run, window ordering and online services", 
       .includes("ACTIVATION_SERVICE_NOT_ONLINE:ai"),
   );
   const wrongTree = structuredClone(good);
-  wrongTree.services.web.cwd = "/releases/someone-else/web";
+  wrongTree.services.web.cwd = path.join(releaseDir, "..", "web");
   assert.ok(
     orchestrator
       .verifyActivationEvidence(wrongTree, ctx, receipts)
       .includes("ACTIVATION_SERVICE_NOT_ON_APPROVED_RELEASE:web"),
   );
+  // A record without live process identity is refused.
+  const noPid = structuredClone(good);
+  delete noPid.services.api.pid;
+  assert.ok(
+    orchestrator
+      .verifyActivationEvidence(noPid, ctx, receipts)
+      .includes("ACTIVATION_SERVICE_PID_MISSING:api"),
+  );
+  // An exec path outside the exact release service directory is refused.
+  const outsideExec = structuredClone(good);
+  outsideExec.services.api.execPath = "/usr/local/bin/rogue.js";
+  assert.ok(
+    orchestrator
+      .verifyActivationEvidence(outsideExec, ctx, receipts)
+      .includes("ACTIVATION_SERVICE_EXEC_OUTSIDE_RELEASE:api"),
+  );
+  fs.rmSync(releaseRoot, { recursive: true, force: true });
   assert.ok(
     orchestrator
       .verifyActivationEvidence(good, ctx, [])
