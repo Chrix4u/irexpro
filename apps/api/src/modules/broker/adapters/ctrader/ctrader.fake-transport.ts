@@ -103,7 +103,15 @@ export class FakeCtraderTransport implements CtraderTransport {
     return Promise.resolve();
   }
 
-  send(message: CtraderMessageEnvelope): void {
+  send(message: CtraderMessageEnvelope, beforeWireSend?: () => void): void {
+    if (beforeWireSend) {
+      if (!this.openState)
+        throw new CtraderTransportSendError(
+          'not-open',
+          'Guarded order requires an open transport.',
+        );
+      beforeWireSend();
+    }
     if (this.failNextWriteAttempt) {
       this.failNextWriteAttempt = false;
       this.openState = false; // the generation is unhealthy from here on

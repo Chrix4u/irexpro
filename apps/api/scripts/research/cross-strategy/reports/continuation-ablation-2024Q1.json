@@ -1,0 +1,64 @@
+{
+  "artifact": "continuation-feature-ablation-v1",
+  "generatedAt": "2026-12-03T00:19:26.306Z",
+  "parameters": {
+    "instruments": [
+      "EURUSD",
+      "GBPUSD"
+    ],
+    "window": {
+      "from": "2024-01-01T00:00:00.000Z",
+      "to": "2024-04-01T00:00:00.000Z"
+    },
+    "decisionStepMinutes": 15,
+    "forwardBars": 60,
+    "decisionsScored": 11472,
+    "decisions": 5736,
+    "policy": "CONTINUATION_POLICY_V1"
+  },
+  "fullPolicyAuc": 0.4817,
+  "ablations": [
+    {
+      "feature": "pullbackHealth",
+      "aucWithout": 0.4774,
+      "deltaAuc": 0.0043,
+      "verdict": "NO_MEASURABLE_INCREMENTAL_VALUE"
+    },
+    {
+      "feature": "breakoutQuality",
+      "aucWithout": 0.4811,
+      "deltaAuc": 0.0006,
+      "verdict": "NO_MEASURABLE_INCREMENTAL_VALUE"
+    },
+    {
+      "feature": "volatilityRegime",
+      "aucWithout": 0.4812,
+      "deltaAuc": 0.0005,
+      "verdict": "NO_MEASURABLE_INCREMENTAL_VALUE"
+    },
+    {
+      "feature": "momentumAcceleration",
+      "aucWithout": 0.4813,
+      "deltaAuc": 0.0004,
+      "verdict": "NO_MEASURABLE_INCREMENTAL_VALUE"
+    },
+    {
+      "feature": "momentumPersistence",
+      "aucWithout": 0.4822,
+      "deltaAuc": -0.0005,
+      "verdict": "NO_MEASURABLE_INCREMENTAL_VALUE"
+    },
+    {
+      "feature": "mtfAlignment",
+      "aucWithout": 0.4936,
+      "deltaAuc": -0.0119,
+      "verdict": "NEGATIVE_INCREMENTAL_VALUE"
+    }
+  ],
+  "caveats": [
+    "The continuation probability is ADVISORY and does not gate authorization; a calibrated model is required before it may.",
+    "AUC measures ranking information against the forward 60-bar move, not profitability after costs.",
+    "A feature with no measurable incremental value here may still matter through the rule-based confirmation gates.",
+    "Chronological single window; no parameter was fitted on this data."
+  ]
+}

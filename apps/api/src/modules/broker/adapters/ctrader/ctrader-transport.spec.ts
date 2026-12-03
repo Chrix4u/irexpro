@@ -127,6 +127,36 @@ describe('NodeWebSocketCtraderTransport (bounded outbound serialization)', () =>
     jest.restoreAllMocks();
   });
 
+  it('refuses guarded frames while connecting or draining, and checks before a wire write', async () => {
+    const { transport, sockets } = createHarness();
+    const ready = transport.connect(DEMO_URL);
+    const socket = sockets[0];
+    const guard = jest.fn();
+    expect(() => transport.send(requestEnvelope('guarded-connecting'), guard)).toThrow(
+      CtraderTransportSendError,
+    );
+    socket.dispatchOpen();
+    await ready;
+    expect(socket.sentFrames).toHaveLength(0);
+    expect(guard).not.toHaveBeenCalled();
+    socket.onSend = () => {
+      expect(() => transport.send(requestEnvelope('guarded-reentrant'), guard)).toThrow(
+        CtraderTransportSendError,
+      );
+    };
+    transport.send(requestEnvelope('normal'));
+    socket.onSend = undefined;
+    expect(guard).not.toHaveBeenCalled();
+    expect(() =>
+      transport.send(requestEnvelope('expired'), () => {
+        throw new Error('expired');
+      }),
+    ).toThrow('expired');
+    transport.send(requestEnvelope('valid'), guard);
+    expect(guard).toHaveBeenCalledTimes(1);
+    expect(parsedFrames(socket).map((frame) => frame.clientMsgId)).toEqual(['normal', 'valid']);
+  });
+
   it('preserves exact wire order under high-concurrency submission (300 sequential + 50 concurrent)', async () => {
     const { transport, sockets } = createHarness();
     const connectPromise = transport.connect(DEMO_URL);

@@ -32,6 +32,25 @@ import {
 export type M1TacticalDecisionRoute = M1ReliabilityRoute | 'ABSTAIN';
 export type M1TacticalDecisionAuthority = 'NONE' | 'PAPER_ONLY_RESEARCH' | 'BROKER_NATIVE';
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Parse an OPTIONAL uuid query parameter into a bindable value.
+ * - absent/empty -> null (SQL: parameter unused)
+ * - valid uuid -> lowercase normalized uuid string
+ * - anything else -> Error (the caller must answer 400, never reach the
+ *   database with a text value that would compare against a uuid column —
+ *   independent review finding 2, 2026-12-01).
+ */
+export function parseOptionalUuid(value: string | null | undefined, field: string): string | null {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) return null;
+  if (!UUID_PATTERN.test(trimmed)) {
+    throw new Error(`INVALID_UUID:${field}`);
+  }
+  return trimmed.toLowerCase();
+}
+
 export interface M1TacticalDecisionInput {
   userId: string;
   brokerConnectionId: string;
@@ -864,6 +883,335 @@ export class M1TacticalEvidenceService {
       profitFactor: grossLossR > 0 ? round(grossProfitR / grossLossR) : null,
       recent3R: round(netRs.slice(0, 3).reduce((sum, value) => sum + value, 0)),
     };
+  }
+
+  /**
+   * Verified execution scope of a broker connection (independent review
+   * finding 4, 2026-12-01; second review 2026-12-02 adds the CURRENT
+   * connection status and the credential rotation generation). The
+   * cross-strategy arbitration authority may only ever bind to a connection
+   * that is (a) owned by this exact user, (b) not soft-deleted, (c) an
+   * explicit DEMO account, (d) CURRENTLY CONNECTED and (e) carrying a
+   * credential generation (a later rotation fences rebinds at submit and
+   * dispatch). LIVE and unresolvable connections return ownerVerified=false /
+   * their true account type so the caller can fail closed; nothing is
+   * assumed.
+   */
+  async loadBrokerConnectionExecutionScope(
+    userId: string,
+    brokerConnectionId: string,
+  ): Promise<{
+    accountType: 'DEMO' | 'LIVE' | 'UNKNOWN';
+    ownerVerified: boolean;
+    connectionStatus: string | null;
+    credentialGeneration: number | null;
+    nativeAccountId: string | null;
+  }> {
+    const rows = (await this.dataSource.query(
+      `
+        SELECT account_type, status, credential_generation, account_id
+        FROM broker.broker_connections
+        WHERE id = $1::uuid AND user_id = $2 AND deleted_at IS NULL
+        LIMIT 1
+      `,
+      [parseOptionalUuid(brokerConnectionId, 'brokerConnectionId'), userId],
+    )) as Array<{
+      account_type: string;
+      status: string;
+      credential_generation: number | null;
+      account_id: string | null;
+    }>;
+    const row = rows[0];
+    if (!row) {
+      return {
+        accountType: 'UNKNOWN',
+        ownerVerified: false,
+        connectionStatus: null,
+        credentialGeneration: null,
+        nativeAccountId: null,
+      };
+    }
+    const accountType =
+      row.account_type === 'DEMO' || row.account_type === 'LIVE' ? row.account_type : 'UNKNOWN';
+    return {
+      accountType,
+      ownerVerified: true,
+      connectionStatus: row.status ?? null,
+      credentialGeneration:
+        row.credential_generation != null && Number.isFinite(Number(row.credential_generation))
+          ? Number(row.credential_generation)
+          : null,
+      nativeAccountId: row.account_id ?? null,
+    };
+  }
+
+  /**
+   * The persisted cross-strategy decision record bound to a signal — the
+   * durable evidence the FINAL broker dispatch boundary re-verifies when an
+   * intent claims the CROSS_STRATEGY_ARBITRATION authority (second
+   * independent review, 2026-12-02). Read-only; no credentials, no mutable
+   * authority. The decision linked via trade_intent_id is preferred; the
+   * signal_id linkage is the fallback used while the intent link write is
+   * still in flight.
+   */
+  async loadCrossStrategyDecisionForDispatchVerification(input: {
+    userId: string;
+    brokerConnectionId: string;
+    signalId: string;
+    tradeIntentId?: string | null;
+  }): Promise<{
+    decisionId: string;
+    instrument: string;
+    direction: 'BUY' | 'SELL';
+    route: string;
+    evaluatedAt: Date;
+    governance: Record<string, unknown> | null;
+    executionAuthority: string | null;
+    outcomeState: string | null;
+  } | null> {
+    const rows = (await this.dataSource.query(
+      `
+        SELECT d.id, d.instrument, d.direction, d.route, d.evaluated_at, d.governance,
+               d.execution_authority, d.outcome_state
+        FROM trading.m1_tactical_decisions d
+        JOIN broker.broker_connections bc
+          ON bc.id = d.broker_connection_id AND bc.user_id = d.user_id
+        WHERE d.user_id = $1
+          AND d.broker_connection_id = $2::uuid
+          AND (
+            ($3::uuid IS NOT NULL AND d.trade_intent_id = $3::uuid)
+            OR d.signal_id = $4
+          )
+        ORDER BY d.evaluated_at DESC, d.created_at DESC
+        LIMIT 1
+      `,
+      [
+        input.userId,
+        parseOptionalUuid(input.brokerConnectionId, 'brokerConnectionId'),
+        parseOptionalUuid(input.tradeIntentId ?? null, 'tradeIntentId'),
+        input.signalId,
+      ],
+    )) as Array<{
+      id: string;
+      instrument: string;
+      direction: string;
+      route: string;
+      evaluated_at: string | Date;
+      governance: Record<string, unknown> | null;
+      execution_authority: string | null;
+      outcome_state: string | null;
+    }>;
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      decisionId: row.id,
+      instrument: row.instrument,
+      direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
+      route: row.route,
+      evaluatedAt: date(row.evaluated_at),
+      governance: row.governance ?? null,
+      executionAuthority: row.execution_authority ?? null,
+      outcomeState: row.outcome_state ?? null,
+    };
+  }
+
+  /**
+   * Read-only Strategy Intelligence projection (directive 2026-12-02):
+   * recent persisted decisions that carry a cross-strategy governance
+   * record. Strict projection only — no credentials, no private economics,
+   * no execution authority.
+   *
+   * SQL-contract (independent review finding 2, 2026-12-01): the optional
+   * broker connection filter is bound as a REAL uuid parameter and every
+   * returned row is owner-scoped through broker.broker_connections, so the
+   * query can never compare uuid = text (PostgreSQL 42883) and one owner can
+   * never observe another owner's connection scope.
+   */
+  async loadRecentCrossStrategyDecisions(input: {
+    userId: string;
+    brokerConnectionId?: string;
+    instruments?: string[];
+    limit?: number;
+  }): Promise<Record<string, unknown>[]> {
+    const limit = Math.max(1, Math.min(50, input.limit ?? 12));
+    const rows = (await this.dataSource.query(
+      `
+        SELECT d.instrument, d.direction, d.route, d.bar_time, d.evaluated_at,
+               d.execution_authority, d.blockers, d.governance
+        FROM trading.m1_tactical_decisions d
+        JOIN broker.broker_connections bc
+          ON bc.id = d.broker_connection_id AND bc.user_id = d.user_id
+        WHERE d.user_id = $1
+          AND d.governance ? 'crossStrategy'
+          AND ($2::uuid IS NULL OR d.broker_connection_id = $2::uuid)
+          AND (CARDINALITY($3::text[]) = 0 OR d.instrument = ANY($3::text[]))
+        ORDER BY d.evaluated_at DESC, d.instrument ASC
+        LIMIT $4
+      `,
+      [
+        input.userId,
+        parseOptionalUuid(input.brokerConnectionId, 'brokerConnectionId'),
+        input.instruments ?? [],
+        limit,
+      ],
+    )) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      instrument: row.instrument,
+      direction: row.direction,
+      route: row.route,
+      barTime: row.bar_time,
+      evaluatedAt: row.evaluated_at,
+      executionAuthority: row.execution_authority,
+      blockers: row.blockers,
+      crossStrategy: (row.governance as Record<string, unknown> | null)?.crossStrategy ?? null,
+      reversalQuarantine:
+        (row.governance as Record<string, unknown> | null)?.reversalQuarantine ?? null,
+    }));
+  }
+
+  /**
+   * Read-only per-strategy economics for the Strategy Intelligence panel
+   * (directive 2026-12-02 section 10), reworked per independent review
+   * finding 3 (2026-12-01):
+   *
+   *   - Attribution is the AUTHORITATIVE EXECUTED intent attribution: the
+   *     earliest decision linked to the trade's intent. The shadow
+   *     arbitration selectedFamily is used ONLY when the trade demonstrably
+   *     executed under the new CROSS_STRATEGY_ARBITRATION authority; a
+   *     shadow decision never relabels an executed trade.
+   *   - Every qualifying trade is included exactly ONCE (deduplicated by
+   *     trade identity, not "latest trade per intent").
+   *   - Values are grouped per actual account currency and never summed
+   *     across currencies; realised_pnl/commission/swap are account-currency
+   *     amounts.
+   *   - grossGains/grossLosses are GROSS of costs (realised P&L only);
+   *     commissions and swaps are reported separately; netPnl = realised
+   *     − |commission| + swap. Settled means CLOSED with complete
+   *     settlement fields — incomplete settlements are counted as unsettled
+   *     and never zero-filled.
+   *   - Second review (2026-12-02): attribution is the AUTHORITABLE
+   *     IMMUTABLE INTENT attribution — the trade's own durable intent
+   *     record (ti.strategy_code, recorded at signal intake before
+   *     execution) is authoritative; earliest-decision governance is only
+   *     the fallback. Decisions are joined through the exact owner+
+   *     connection scope (broker_connections ownership + matching
+   *     connection on the intent). A CLOSED trade WITHOUT closed_at is an
+   *     EXPLICIT missing-close-time exception cohort: counted as unsettled
+   *     AND reported separately (closedMissingCloseTime) — never silently
+   *     excluded and never zero-filled; its window membership is
+   *     conservatively updated_at so the cohort stays visible.
+   */
+  async loadStrategyEconomics(input: {
+    userId: string;
+    brokerConnectionId?: string;
+    days?: number;
+  }): Promise<
+    Array<{
+      strategy: string;
+      currency: string;
+      closedTrades: number;
+      unsettledTrades: number;
+      closedMissingCloseTime: number;
+      grossGains: number;
+      grossLosses: number;
+      commissions: number;
+      swaps: number;
+      netPnl: number;
+    }>
+  > {
+    const rows = (await this.dataSource.query(
+      `
+        WITH scoped_trades AS (
+          SELECT t.id AS trade_id, t.user_id, t.status, t.realised_pnl, t.commission, t.swap,
+                 COALESCE(t.account_currency, 'UNKNOWN') AS currency, t.trade_intent_id,
+                 (t.status = 'CLOSED' AND t.closed_at IS NULL) AS closed_missing_close_time
+          FROM trading.trades t
+          JOIN broker.broker_connections bc
+            ON bc.id = t.broker_connection_id AND bc.user_id = t.user_id
+          WHERE t.user_id = $1
+            AND ($2::uuid IS NULL OR t.broker_connection_id = $2::uuid)
+            AND (
+              (t.status = 'CLOSED' AND t.closed_at IS NOT NULL
+                 AND t.closed_at >= NOW() - ($3::int * INTERVAL '1 day'))
+              OR (t.status = 'CLOSED' AND t.closed_at IS NULL
+                 AND t.updated_at >= NOW() - ($3::int * INTERVAL '1 day'))
+              OR (t.status <> 'CLOSED' AND t.opened_at IS NOT NULL
+                 AND t.opened_at >= NOW() - ($3::int * INTERVAL '1 day'))
+            )
+        ),
+        executed_attribution AS (
+          SELECT DISTINCT ON (d.trade_intent_id)
+            d.trade_intent_id,
+            CASE
+              WHEN d.governance->'crossStrategy'->>'mode' = 'authorized'
+                AND d.governance->'crossStrategy'->>'executionAuthorityPath'
+                     = 'CROSS_STRATEGY_ARBITRATION'
+                AND d.governance->'crossStrategy'->'authorityBinding' IS NOT NULL
+                AND d.governance->'crossStrategy'->'authorityBinding'->>'authorityPath'
+                     = 'CROSS_STRATEGY_ARBITRATION'
+              THEN d.governance->'crossStrategy'->'arbitration'->>'selectedFamily'
+              ELSE COALESCE(
+                ti.strategy_code,
+                d.governance->'multimodelEnsemble'->>'strategyRoute',
+                'UNATTRIBUTED'
+              )
+            END AS strategy
+          FROM trading.m1_tactical_decisions d
+          JOIN broker.broker_connections bc
+            ON bc.id = d.broker_connection_id AND bc.user_id = d.user_id AND bc.deleted_at IS NULL
+          JOIN trading.trade_intents ti
+            ON ti.id = d.trade_intent_id AND ti.user_id = d.user_id
+          WHERE d.user_id = $1
+            AND ($2::uuid IS NULL OR d.broker_connection_id = $2::uuid)
+            AND d.trade_intent_id IS NOT NULL
+            AND d.broker_connection_id = ti.broker_connection_id
+          ORDER BY d.trade_intent_id, d.evaluated_at ASC, d.created_at ASC, d.id ASC
+        ),
+        attributed AS (
+          SELECT
+            st.trade_id, st.status, st.realised_pnl, st.commission, st.swap, st.currency,
+            st.closed_missing_close_time,
+            COALESCE(ea.strategy, ti.strategy_code, 'UNATTRIBUTED') AS strategy,
+            (st.status = 'CLOSED' AND st.closed_missing_close_time = false
+               AND st.realised_pnl IS NOT NULL
+               AND st.commission IS NOT NULL AND st.swap IS NOT NULL) AS settled
+          FROM scoped_trades st
+          LEFT JOIN executed_attribution ea ON ea.trade_intent_id = st.trade_intent_id
+          LEFT JOIN trading.trade_intents ti
+            ON ti.id = st.trade_intent_id AND ti.user_id = st.user_id
+        )
+        SELECT strategy,
+               currency,
+               COUNT(*) FILTER (WHERE settled) AS closed_trades,
+               COUNT(*) FILTER (WHERE NOT settled) AS unsettled_trades,
+               COUNT(*) FILTER (WHERE closed_missing_close_time) AS closed_missing_close_time,
+               COALESCE(SUM(realised_pnl) FILTER (WHERE settled AND realised_pnl > 0), 0) AS gross_gains,
+               COALESCE(SUM(realised_pnl) FILTER (WHERE settled AND realised_pnl < 0), 0) AS gross_losses,
+               COALESCE(SUM(ABS(commission)) FILTER (WHERE settled), 0) AS commissions,
+               COALESCE(SUM(swap) FILTER (WHERE settled), 0) AS swaps,
+               COALESCE(SUM(realised_pnl - ABS(commission) + swap) FILTER (WHERE settled), 0) AS net_pnl
+        FROM attributed
+        GROUP BY strategy, currency
+        ORDER BY strategy, currency
+      `,
+      [
+        input.userId,
+        parseOptionalUuid(input.brokerConnectionId, 'brokerConnectionId'),
+        input.days ?? 30,
+      ],
+    )) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      strategy: String(row.strategy ?? 'UNATTRIBUTED'),
+      currency: String(row.currency ?? 'UNKNOWN'),
+      closedTrades: Number(row.closed_trades ?? 0),
+      unsettledTrades: Number(row.unsettled_trades ?? 0),
+      closedMissingCloseTime: Number(row.closed_missing_close_time ?? 0),
+      grossGains: Number(row.gross_gains ?? 0),
+      grossLosses: Number(row.gross_losses ?? 0),
+      commissions: Number(row.commissions ?? 0),
+      swaps: Number(row.swaps ?? 0),
+      netPnl: Number(row.net_pnl ?? 0),
+    }));
   }
 
   async loadLatestDecisionStateForUser(

@@ -159,7 +159,7 @@ export interface CtraderTransport {
    * backpressure ('queue-overflow') or closed-connection ('not-open')
    * failures — callers must handle it; messages are never silently dropped.
    */
-  send(message: CtraderMessageEnvelope): void;
+  send(message: CtraderMessageEnvelope, beforeWireSend?: () => void): void;
   /** Registers the inbound-message callback (single handler per transport). */
   onMessage(handler: CtraderTransportMessageHandler): void;
   /**
@@ -319,7 +319,7 @@ export class NodeWebSocketCtraderTransport implements CtraderTransport {
     });
   }
 
-  send(message: CtraderMessageEnvelope): void {
+  send(message: CtraderMessageEnvelope, beforeWireSend?: () => void): void {
     if (
       this.intentionallyClosed ||
       this.writeFailureDetected ||
@@ -342,6 +342,23 @@ export class NodeWebSocketCtraderTransport implements CtraderTransport {
         'queue-overflow',
         `cTrader outbound queue is at capacity (${this.queueCapacity}) — the message was not enqueued.`,
       );
+    }
+    if (beforeWireSend) {
+      // A guarded order cannot wait in CONNECTING or behind an active drain.
+      // The synchronous check and drain below have no intervening await.
+      if (this.socket.readyState !== SOCKET_OPEN) {
+        throw new CtraderTransportSendError(
+          'not-open',
+          'Guarded order requires an open transport.',
+        );
+      }
+      if (this.draining || this.outbox.length !== 0) {
+        throw new CtraderTransportSendError(
+          'queue-overflow',
+          'Guarded order cannot wait in the outbound queue.',
+        );
+      }
+      beforeWireSend();
     }
     this.outbox.push(message);
     this.drain();

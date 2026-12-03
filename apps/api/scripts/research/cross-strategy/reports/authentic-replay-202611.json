@@ -1,0 +1,300 @@
+{
+  "generatedAt": "2026-12-01T18:57:19.833Z",
+  "engineVersion": "cross-strategy-replay-v1",
+  "windowUtc": {
+    "gridStart": "2026-11-10T00:00:00.000Z",
+    "gridEnd": "2026-11-13T21:00:00.000Z",
+    "gridStepMinutes": 15,
+    "gridPointsPerPair": 373
+  },
+  "dataProvenance": {
+    "marketData": "VERIFIED_THIRD_PARTY_HISTDATA_ASCII_M1_BID_NOVEMBER_2026",
+    "observedBaseline": "IN_REPO_PEPPERSTONE_DEMO_DEAL_FINGERPRINTS_424_DEALS",
+    "limitations": [
+      "Third-party BID M1 bars, not broker-native candles: replay decisions are labelled VERIFIED_THIRD_PARTY and differ from the broker-native evidence the production engine consumed.",
+      "The free third-party source covers 2026-11-01..2026-11-13 only; the replay grid is 2026-11-10..2026-11-13 UTC (the overlap with the deal corpus). 2026-11-14..12-01 remains broker-native-only evidence.",
+      "Observed deal entries lack entry timestamps and strategy/authority labels in the public evidence, so variant B counts all 424 as unattributable and missed-winners/prevented-losses linkage is not computable from public data alone.",
+      "Simulated outcomes are MIDPOINT-basis with SL-first conservative fills; observed baseline economics are OBSERVED_FILL (commission added, spread/slippage already in prices)."
+    ]
+  },
+  "observedBaselineMetrics": {
+    "settledTrades": 424,
+    "incompleteSettlementCount": 0,
+    "grossProfitUsd": 15729.27,
+    "grossLossUsd": -16423.15,
+    "netPnlUsd": -7045.21,
+    "commissionUsd": -6351.33,
+    "swapUsd": 0,
+    "lots": 1058.55,
+    "wins": 227,
+    "losses": 197,
+    "winRate": 53.54,
+    "profitFactor": 0.9577,
+    "expectancyUsd": -16.62,
+    "avgWinnerUsd": 53.94,
+    "avgLoserUsd": -97.91,
+    "payoffRatio": 0.5509,
+    "sharpePerTrade": -0.1642,
+    "maxDrawdownUsd": 7221.03,
+    "resultPerUnitRisk": null,
+    "observedFillTrades": 424,
+    "midpointSimulatedTrades": 0,
+    "byInstrument": [
+      {
+        "key": "AUDUSD",
+        "trades": 122,
+        "netPnlUsd": -934.53,
+        "wins": 69,
+        "losses": 53,
+        "profitFactor": 1.1731
+      },
+      {
+        "key": "EURUSD",
+        "trades": 85,
+        "netPnlUsd": -28.01,
+        "wins": 49,
+        "losses": 36,
+        "profitFactor": 1.3814
+      },
+      {
+        "key": "GBPUSD",
+        "trades": 8,
+        "netPnlUsd": -946,
+        "wins": 2,
+        "losses": 6,
+        "profitFactor": 0.0671
+      },
+      {
+        "key": "USDCAD",
+        "trades": 91,
+        "netPnlUsd": -2300.92,
+        "wins": 48,
+        "losses": 43,
+        "profitFactor": 0.7319
+      },
+      {
+        "key": "USDCHF",
+        "trades": 9,
+        "netPnlUsd": -348.03,
+        "wins": 4,
+        "losses": 5,
+        "profitFactor": 0.7995
+      },
+      {
+        "key": "USDJPY",
+        "trades": 109,
+        "netPnlUsd": -2487.72,
+        "wins": 55,
+        "losses": 54,
+        "profitFactor": 0.8531
+      }
+    ],
+    "byDirection": [
+      {
+        "key": "BUY",
+        "trades": 143,
+        "netPnlUsd": -4396.12,
+        "wins": 67,
+        "losses": 76,
+        "profitFactor": 0.6241
+      },
+      {
+        "key": "SELL",
+        "trades": 281,
+        "netPnlUsd": -2649.09,
+        "wins": 160,
+        "losses": 121,
+        "profitFactor": 1.1733
+      }
+    ],
+    "bySession": [
+      {
+        "key": "ASIA_00_07",
+        "trades": 135,
+        "netPnlUsd": -1686.95,
+        "wins": 68,
+        "losses": 67,
+        "profitFactor": 0.974
+      },
+      {
+        "key": "LONDON_07_12",
+        "trades": 139,
+        "netPnlUsd": -3138.48,
+        "wins": 72,
+        "losses": 67,
+        "profitFactor": 0.8975
+      },
+      {
+        "key": "LONDON_NY_OVERLAP_12_17",
+        "trades": 129,
+        "netPnlUsd": -1819.25,
+        "wins": 76,
+        "losses": 53,
+        "profitFactor": 1.0269
+      },
+      {
+        "key": "NY_17_21",
+        "trades": 19,
+        "netPnlUsd": -470.2,
+        "wins": 10,
+        "losses": 9,
+        "profitFactor": 0.7983
+      },
+      {
+        "key": "ROLLOVER_21_24",
+        "trades": 2,
+        "netPnlUsd": 69.67,
+        "wins": 1,
+        "losses": 1,
+        "profitFactor": 105.1778
+      }
+    ],
+    "byStrategy": [
+      {
+        "key": "UNKNOWN",
+        "trades": 424,
+        "netPnlUsd": -7045.21,
+        "wins": 227,
+        "losses": 197,
+        "profitFactor": 0.9577
+      }
+    ],
+    "byAuthority": [
+      {
+        "key": "UNKNOWN",
+        "trades": 424,
+        "netPnlUsd": -7045.21,
+        "wins": 227,
+        "losses": 197,
+        "profitFactor": 0.9577
+      }
+    ],
+    "byProvenance": [
+      {
+        "key": "BROKER_NATIVE",
+        "trades": 424,
+        "netPnlUsd": -7045.21,
+        "wins": 227,
+        "losses": 197,
+        "profitFactor": 0.9577
+      }
+    ]
+  },
+  "variants": [
+    {
+      "variant": "A_PRODUCTION_BASELINE",
+      "decisions": 424,
+      "authorizedCount": 424,
+      "rejectedCount": 0,
+      "newOpportunities": 0,
+      "missedWinners": 0,
+      "preventedLosses": 0,
+      "averageEvaluationMs": 0,
+      "notes": [],
+      "directionSplit": {
+        "BUY": 143,
+        "SELL": 281
+      },
+      "simulatedNetR": 0,
+      "simulatedExits": {}
+    },
+    {
+      "variant": "B_BASELINE_MINUS_QUARANTINED",
+      "decisions": 424,
+      "authorizedCount": 0,
+      "rejectedCount": 424,
+      "newOpportunities": 0,
+      "missedWinners": 227,
+      "preventedLosses": 197,
+      "averageEvaluationMs": 0,
+      "notes": [
+        "UNATTRIBUTABLE_BASELINE_TRADE_deal-1: authority attribution missing; trade counted as rejected-by-ignorance, not silently retained.",
+        "UNATTRIBUTABLE_BASELINE_TRADE_deal-2: authority attribution missing; trade counted as rejected-by-ignorance, not silently retained.",
+        "UNATTRIBUTABLE_BASELINE_TRADE_deal-3: authority attribution missing; trade counted as rejected-by-ignorance, not silently retained.",
+        "UNATTRIBUTABLE_BASELINE_TRADE_deal-4: authority attribution missing; trade counted as rejected-by-ignorance, not silently retained.",
+        "UNATTRIBUTABLE_BASELINE_TRADE_deal-5: authority attribution missing; trade counted as rejected-by-ignorance, not silently retained."
+      ],
+      "directionSplit": {
+        "NONE": 424
+      },
+      "simulatedNetR": 0,
+      "simulatedExits": {}
+    },
+    {
+      "variant": "C_STRICT_M1_CONFIRMED_REVERSAL",
+      "decisions": 2238,
+      "authorizedCount": 0,
+      "rejectedCount": 2238,
+      "newOpportunities": 0,
+      "missedWinners": 0,
+      "preventedLosses": 0,
+      "averageEvaluationMs": 37.05,
+      "notes": [],
+      "directionSplit": {
+        "NONE": 2238
+      },
+      "simulatedNetR": 0,
+      "simulatedExits": {}
+    },
+    {
+      "variant": "D_CROSS_STRATEGY_ARBITRATION",
+      "decisions": 2238,
+      "authorizedCount": 118,
+      "rejectedCount": 2120,
+      "newOpportunities": 118,
+      "missedWinners": 0,
+      "preventedLosses": 0,
+      "averageEvaluationMs": 37.6,
+      "notes": [],
+      "directionSplit": {
+        "NONE": 2120,
+        "BUY": 57,
+        "SELL": 61
+      },
+      "simulatedNetR": 19.350149999998653,
+      "simulatedExits": {
+        "TARGET": 58,
+        "STOP": 58,
+        "HORIZON": 2
+      }
+    },
+    {
+      "variant": "E_ARBITRATION_STRUCTURAL",
+      "decisions": 2238,
+      "authorizedCount": 118,
+      "rejectedCount": 2120,
+      "newOpportunities": 118,
+      "missedWinners": 0,
+      "preventedLosses": 0,
+      "averageEvaluationMs": 37.2,
+      "notes": [],
+      "directionSplit": {
+        "NONE": 2120,
+        "BUY": 57,
+        "SELL": 61
+      },
+      "simulatedNetR": 19.350149999998653,
+      "simulatedExits": {
+        "TARGET": 58,
+        "STOP": 58,
+        "HORIZON": 2
+      }
+    },
+    {
+      "variant": "F_TRAINED_MODEL_ADVISORY",
+      "decisions": 0,
+      "authorizedCount": 0,
+      "rejectedCount": 0,
+      "newOpportunities": 0,
+      "missedWinners": 0,
+      "preventedLosses": 0,
+      "averageEvaluationMs": 0,
+      "notes": [
+        "F_TRAINED_MODEL_ADVISORY_NOT_RUN_NO_QUALIFIED_MODEL: streaming-tick training data is not available in this environment; no model is fabricated."
+      ],
+      "directionSplit": {},
+      "simulatedNetR": 0,
+      "simulatedExits": {}
+    }
+  ]
+}

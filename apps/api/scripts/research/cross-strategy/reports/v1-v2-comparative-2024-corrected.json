@@ -1,0 +1,1390 @@
+{
+  "artifact": "v1-v2-comparative-replay-v1",
+  "generatedAt": "2026-12-03T12:47:06.623Z",
+  "engineVersions": {
+    "arbiter": "cross-strategy-arbiter-v2",
+    "snapshot": "cross-strategy-snapshot-v2",
+    "evaluatorPolicy": "EVALUATOR_POLICY_V1",
+    "v1Policy": "m1-tactical-v2-m5-lifecycle"
+  },
+  "parameters": {
+    "decisionStepMinutes": 30,
+    "horizonBars": 240,
+    "commissionPerLotRoundTurnUsd": 6,
+    "slippagePips": 0.3,
+    "lots": 1,
+    "instruments": [
+      "EURUSD",
+      "GBPUSD",
+      "USDJPY",
+      "AUDUSD"
+    ],
+    "folds": [
+      "202401",
+      "202402",
+      "202403",
+      "202404",
+      "202405",
+      "202406",
+      "202407",
+      "202408",
+      "202409"
+    ],
+    "holdout": "202410..202412",
+    "ablationFeature": null
+  },
+  "provenance": "BROKER_NATIVE",
+  "metrics": {
+    "V1_PRODUCTION_ROUTE": {
+      "WALK_FORWARD_FOLD": {
+        "engine": "V1_PRODUCTION_ROUTE",
+        "phase": "WALK_FORWARD_FOLD",
+        "opportunities": 30575,
+        "simulatedTrades": 11224,
+        "abstentions": 19351,
+        "waits": 0,
+        "wins": 3751,
+        "losses": 7473,
+        "grossPnlUsd": -71222.72,
+        "netPnlUsd": -201580.26,
+        "commissionUsd": 67344,
+        "slippageUsd": 63013.78,
+        "spreadCostUsd": 64802.52,
+        "profitFactor": 0.527,
+        "sharpePerTrade": -0.3143,
+        "sharpeAnnualized": -38.4448,
+        "maxDrawdownUsd": 201654.26,
+        "expectancyUsd": -17.9598,
+        "expectancyR": -0.1322,
+        "avgMfeR": 0.8862,
+        "avgMaeR": 0.9445,
+        "avgGivebackR": 1.0185,
+        "winRate": 0.3342,
+        "balancedAccuracy": 0.4799,
+        "byFamily": [
+          {
+            "family": "M1_CONFIRMED_REVERSAL",
+            "trades": 3,
+            "netPnlUsd": -186,
+            "profitFactor": 0
+          },
+          {
+            "family": "M1_EARLY_TRANSITION",
+            "trades": 5142,
+            "netPnlUsd": -99875.85,
+            "profitFactor": 0.4967
+          },
+          {
+            "family": "M1_TREND_CONTINUATION",
+            "trades": 6079,
+            "netPnlUsd": -101518.41,
+            "profitFactor": 0.5539
+          }
+        ],
+        "byInstrument": [
+          {
+            "instrument": "AUDUSD",
+            "trades": 3506,
+            "netPnlUsd": -74543.99,
+            "profitFactor": 0.4837
+          },
+          {
+            "instrument": "EURUSD",
+            "trades": 3463,
+            "netPnlUsd": -64463.82,
+            "profitFactor": 0.5198
+          },
+          {
+            "instrument": "GBPUSD",
+            "trades": 2151,
+            "netPnlUsd": -37563.62,
+            "profitFactor": 0.564
+          },
+          {
+            "instrument": "USDJPY",
+            "trades": 2104,
+            "netPnlUsd": -25008.83,
+            "profitFactor": 0.5928
+          }
+        ],
+        "byRegime": [
+          {
+            "regime": "COMPRESSION",
+            "trades": 22,
+            "netPnlUsd": -699.22,
+            "profitFactor": 0.2224
+          },
+          {
+            "regime": "ILLIQUID",
+            "trades": 7160,
+            "netPnlUsd": -137859.35,
+            "profitFactor": 0.502
+          },
+          {
+            "regime": "RANGING",
+            "trades": 1860,
+            "netPnlUsd": -29460.19,
+            "profitFactor": 0.5507
+          },
+          {
+            "regime": "TRENDING",
+            "trades": 958,
+            "netPnlUsd": -12673.18,
+            "profitFactor": 0.6369
+          },
+          {
+            "regime": "VOLATILE_EXPANSION",
+            "trades": 1224,
+            "netPnlUsd": -20888.32,
+            "profitFactor": 0.5646
+          }
+        ],
+        "bySession": [
+          {
+            "session": "ASIA",
+            "trades": 4279,
+            "netPnlUsd": -73193.38,
+            "profitFactor": 0.5465
+          },
+          {
+            "session": "LONDON",
+            "trades": 2836,
+            "netPnlUsd": -49282.68,
+            "profitFactor": 0.5536
+          },
+          {
+            "session": "NEW_YORK",
+            "trades": 3816,
+            "netPnlUsd": -75239.5,
+            "profitFactor": 0.4793
+          },
+          {
+            "session": "ROLLOVER",
+            "trades": 293,
+            "netPnlUsd": -3864.7,
+            "profitFactor": 0.6102
+          }
+        ],
+        "byFold": [
+          {
+            "fold": "202401",
+            "trades": 812,
+            "netPnlUsd": -14599.23,
+            "positive": false
+          },
+          {
+            "fold": "202402",
+            "trades": 747,
+            "netPnlUsd": -13466.98,
+            "positive": false
+          },
+          {
+            "fold": "202403",
+            "trades": 748,
+            "netPnlUsd": -16667.8,
+            "positive": false
+          },
+          {
+            "fold": "202404",
+            "trades": 1375,
+            "netPnlUsd": -20357.85,
+            "positive": false
+          },
+          {
+            "fold": "202405",
+            "trades": 1582,
+            "netPnlUsd": -31404.41,
+            "positive": false
+          },
+          {
+            "fold": "202406",
+            "trades": 1429,
+            "netPnlUsd": -30316.52,
+            "positive": false
+          },
+          {
+            "fold": "202407",
+            "trades": 1561,
+            "netPnlUsd": -26012.74,
+            "positive": false
+          },
+          {
+            "fold": "202408",
+            "trades": 1478,
+            "netPnlUsd": -23949.99,
+            "positive": false
+          },
+          {
+            "fold": "202409",
+            "trades": 1492,
+            "netPnlUsd": -24804.74,
+            "positive": false
+          }
+        ],
+        "calibration": [
+          {
+            "bucket": "0.0-0.5",
+            "trades": 5207,
+            "meanConfidence": 0.3514,
+            "winRate": 0.3274
+          },
+          {
+            "bucket": "0.5-0.6",
+            "trades": 2105,
+            "meanConfidence": 0.5501,
+            "winRate": 0.3264
+          },
+          {
+            "bucket": "0.6-0.7",
+            "trades": 1744,
+            "meanConfidence": 0.6477,
+            "winRate": 0.3429
+          },
+          {
+            "bucket": "0.7-0.8",
+            "trades": 1218,
+            "meanConfidence": 0.7452,
+            "winRate": 0.3465
+          },
+          {
+            "bucket": "0.8-0.9",
+            "trades": 648,
+            "meanConfidence": 0.8436,
+            "winRate": 0.3642
+          },
+          {
+            "bucket": "0.9-1.0",
+            "trades": 270,
+            "meanConfidence": 0.9402,
+            "winRate": 0.3259
+          }
+        ]
+      },
+      "UNTOUCHED_HOLDOUT": {
+        "engine": "V1_PRODUCTION_ROUTE",
+        "phase": "UNTOUCHED_HOLDOUT",
+        "opportunities": 5075,
+        "simulatedTrades": 1887,
+        "abstentions": 3188,
+        "waits": 0,
+        "wins": 612,
+        "losses": 1275,
+        "grossPnlUsd": -14404.52,
+        "netPnlUsd": -37048.52,
+        "commissionUsd": 11322,
+        "slippageUsd": 11322,
+        "spreadCostUsd": 9437.67,
+        "profitFactor": 0.5195,
+        "sharpePerTrade": -0.3287,
+        "sharpeAnnualized": -28.4503,
+        "maxDrawdownUsd": 37128.52,
+        "expectancyUsd": -19.6336,
+        "expectancyR": -0.1524,
+        "avgMfeR": 0.8919,
+        "avgMaeR": 0.9481,
+        "avgGivebackR": 1.0443,
+        "winRate": 0.3243,
+        "balancedAccuracy": 0.4724,
+        "byFamily": [
+          {
+            "family": "M1_EARLY_TRANSITION",
+            "trades": 888,
+            "netPnlUsd": -17211.44,
+            "profitFactor": 0.5222
+          },
+          {
+            "family": "M1_TREND_CONTINUATION",
+            "trades": 999,
+            "netPnlUsd": -19837.08,
+            "profitFactor": 0.5172
+          }
+        ],
+        "byInstrument": [
+          {
+            "instrument": "AUDUSD",
+            "trades": 708,
+            "netPnlUsd": -12898.65,
+            "profitFactor": 0.5523
+          },
+          {
+            "instrument": "EURUSD",
+            "trades": 1179,
+            "netPnlUsd": -24149.87,
+            "profitFactor": 0.5
+          }
+        ],
+        "byRegime": [
+          {
+            "regime": "COMPRESSION",
+            "trades": 4,
+            "netPnlUsd": 12,
+            "profitFactor": 1.0968
+          },
+          {
+            "regime": "ILLIQUID",
+            "trades": 930,
+            "netPnlUsd": -18059.35,
+            "profitFactor": 0.5204
+          },
+          {
+            "regime": "RANGING",
+            "trades": 469,
+            "netPnlUsd": -9301.83,
+            "profitFactor": 0.5106
+          },
+          {
+            "regime": "TRENDING",
+            "trades": 229,
+            "netPnlUsd": -5471.41,
+            "profitFactor": 0.4515
+          },
+          {
+            "regime": "VOLATILE_EXPANSION",
+            "trades": 255,
+            "netPnlUsd": -4227.93,
+            "profitFactor": 0.5914
+          }
+        ],
+        "bySession": [
+          {
+            "session": "ASIA",
+            "trades": 644,
+            "netPnlUsd": -15129.57,
+            "profitFactor": 0.4475
+          },
+          {
+            "session": "LONDON",
+            "trades": 519,
+            "netPnlUsd": -7928.94,
+            "profitFactor": 0.615
+          },
+          {
+            "session": "NEW_YORK",
+            "trades": 657,
+            "netPnlUsd": -13281.7,
+            "profitFactor": 0.5043
+          },
+          {
+            "session": "ROLLOVER",
+            "trades": 67,
+            "netPnlUsd": -708.31,
+            "profitFactor": 0.6973
+          }
+        ],
+        "byFold": [
+          {
+            "fold": "202410..202412",
+            "trades": 1887,
+            "netPnlUsd": -37048.52,
+            "positive": false
+          }
+        ],
+        "calibration": [
+          {
+            "bucket": "0.0-0.5",
+            "trades": 873,
+            "meanConfidence": 0.3494,
+            "winRate": 0.331
+          },
+          {
+            "bucket": "0.5-0.6",
+            "trades": 337,
+            "meanConfidence": 0.5501,
+            "winRate": 0.3116
+          },
+          {
+            "bucket": "0.6-0.7",
+            "trades": 305,
+            "meanConfidence": 0.6466,
+            "winRate": 0.3508
+          },
+          {
+            "bucket": "0.7-0.8",
+            "trades": 210,
+            "meanConfidence": 0.7445,
+            "winRate": 0.319
+          },
+          {
+            "bucket": "0.8-0.9",
+            "trades": 123,
+            "meanConfidence": 0.8447,
+            "winRate": 0.2927
+          },
+          {
+            "bucket": "0.9-1.0",
+            "trades": 35,
+            "meanConfidence": 0.9408,
+            "winRate": 0.2286
+          }
+        ]
+      }
+    },
+    "V2_CROSS_STRATEGY_ARBITER": {
+      "WALK_FORWARD_FOLD": {
+        "engine": "V2_CROSS_STRATEGY_ARBITER",
+        "phase": "WALK_FORWARD_FOLD",
+        "opportunities": 30575,
+        "simulatedTrades": 305,
+        "abstentions": 29674,
+        "waits": 596,
+        "wins": 107,
+        "losses": 198,
+        "grossPnlUsd": -1136.07,
+        "netPnlUsd": -4568.36,
+        "commissionUsd": 1830,
+        "slippageUsd": 1602.26,
+        "spreadCostUsd": 1054.51,
+        "profitFactor": 0.5946,
+        "sharpePerTrade": -0.2468,
+        "sharpeAnnualized": -4.9764,
+        "maxDrawdownUsd": 4641.7,
+        "expectancyUsd": -14.9782,
+        "expectancyR": -0.0772,
+        "avgMfeR": 0.9642,
+        "avgMaeR": 0.9392,
+        "avgGivebackR": 1.0414,
+        "winRate": 0.3508,
+        "balancedAccuracy": 0.4945,
+        "byFamily": [
+          {
+            "family": "CONFIRMED_REVERSAL",
+            "trades": 1,
+            "netPnlUsd": -62,
+            "profitFactor": 0
+          },
+          {
+            "family": "TREND_CONTINUATION",
+            "trades": 304,
+            "netPnlUsd": -4506.36,
+            "profitFactor": 0.5979
+          }
+        ],
+        "byInstrument": [
+          {
+            "instrument": "AUDUSD",
+            "trades": 4,
+            "netPnlUsd": -265.26,
+            "profitFactor": 0
+          },
+          {
+            "instrument": "EURUSD",
+            "trades": 157,
+            "netPnlUsd": -2291.3,
+            "profitFactor": 0.6186
+          },
+          {
+            "instrument": "GBPUSD",
+            "trades": 30,
+            "netPnlUsd": -418.58,
+            "profitFactor": 0.6447
+          },
+          {
+            "instrument": "USDJPY",
+            "trades": 114,
+            "netPnlUsd": -1593.22,
+            "profitFactor": 0.5828
+          }
+        ],
+        "byRegime": [
+          {
+            "regime": "RANGING",
+            "trades": 102,
+            "netPnlUsd": -1368.18,
+            "profitFactor": 0.6131
+          },
+          {
+            "regime": "TRENDING",
+            "trades": 202,
+            "netPnlUsd": -3138.18,
+            "profitFactor": 0.5909
+          },
+          {
+            "regime": "VOLATILE_EXPANSION",
+            "trades": 1,
+            "netPnlUsd": -62,
+            "profitFactor": 0
+          }
+        ],
+        "bySession": [
+          {
+            "session": "ASIA",
+            "trades": 90,
+            "netPnlUsd": -1293.15,
+            "profitFactor": 0.5885
+          },
+          {
+            "session": "LONDON",
+            "trades": 98,
+            "netPnlUsd": -1675.53,
+            "profitFactor": 0.5604
+          },
+          {
+            "session": "NEW_YORK",
+            "trades": 117,
+            "netPnlUsd": -1599.68,
+            "profitFactor": 0.6293
+          }
+        ],
+        "byFold": [
+          {
+            "fold": "202401",
+            "trades": 18,
+            "netPnlUsd": -286.83,
+            "positive": false
+          },
+          {
+            "fold": "202402",
+            "trades": 15,
+            "netPnlUsd": -382.33,
+            "positive": false
+          },
+          {
+            "fold": "202403",
+            "trades": 14,
+            "netPnlUsd": -530.83,
+            "positive": false
+          },
+          {
+            "fold": "202404",
+            "trades": 40,
+            "netPnlUsd": -85.14,
+            "positive": false
+          },
+          {
+            "fold": "202405",
+            "trades": 39,
+            "netPnlUsd": -303.66,
+            "positive": false
+          },
+          {
+            "fold": "202406",
+            "trades": 33,
+            "netPnlUsd": -521.07,
+            "positive": false
+          },
+          {
+            "fold": "202407",
+            "trades": 40,
+            "netPnlUsd": -693.11,
+            "positive": false
+          },
+          {
+            "fold": "202408",
+            "trades": 52,
+            "netPnlUsd": -1426.16,
+            "positive": false
+          },
+          {
+            "fold": "202409",
+            "trades": 54,
+            "netPnlUsd": -339.23,
+            "positive": false
+          }
+        ],
+        "calibration": [
+          {
+            "bucket": "0.7-0.8",
+            "trades": 28,
+            "meanConfidence": 0.779,
+            "winRate": 0.2857
+          },
+          {
+            "bucket": "0.8-0.9",
+            "trades": 175,
+            "meanConfidence": 0.8561,
+            "winRate": 0.36
+          },
+          {
+            "bucket": "0.9-1.0",
+            "trades": 102,
+            "meanConfidence": 0.9281,
+            "winRate": 0.3529
+          }
+        ]
+      },
+      "UNTOUCHED_HOLDOUT": {
+        "engine": "V2_CROSS_STRATEGY_ARBITER",
+        "phase": "UNTOUCHED_HOLDOUT",
+        "opportunities": 5075,
+        "simulatedTrades": 57,
+        "abstentions": 4901,
+        "waits": 117,
+        "wins": 16,
+        "losses": 41,
+        "grossPnlUsd": -700.01,
+        "netPnlUsd": -1384.01,
+        "commissionUsd": 342,
+        "slippageUsd": 342,
+        "spreadCostUsd": 139.93,
+        "profitFactor": 0.4419,
+        "sharpePerTrade": -0.4102,
+        "sharpeAnnualized": -6.1707,
+        "maxDrawdownUsd": 1390.01,
+        "expectancyUsd": -24.2809,
+        "expectancyR": -0.2376,
+        "avgMfeR": 0.9474,
+        "avgMaeR": 1.08,
+        "avgGivebackR": 1.185,
+        "winRate": 0.2807,
+        "balancedAccuracy": 0.3682,
+        "byFamily": [
+          {
+            "family": "TREND_CONTINUATION",
+            "trades": 57,
+            "netPnlUsd": -1384.01,
+            "profitFactor": 0.4419
+          }
+        ],
+        "byInstrument": [
+          {
+            "instrument": "AUDUSD",
+            "trades": 1,
+            "netPnlUsd": -62,
+            "profitFactor": 0
+          },
+          {
+            "instrument": "EURUSD",
+            "trades": 56,
+            "netPnlUsd": -1322.01,
+            "profitFactor": 0.4532
+          }
+        ],
+        "byRegime": [
+          {
+            "regime": "RANGING",
+            "trades": 14,
+            "netPnlUsd": -348,
+            "profitFactor": 0.4387
+          },
+          {
+            "regime": "TRENDING",
+            "trades": 43,
+            "netPnlUsd": -1036.01,
+            "profitFactor": 0.4429
+          }
+        ],
+        "bySession": [
+          {
+            "session": "ASIA",
+            "trades": 11,
+            "netPnlUsd": -301.53,
+            "profitFactor": 0.4075
+          },
+          {
+            "session": "LONDON",
+            "trades": 20,
+            "netPnlUsd": -65.6,
+            "profitFactor": 0.9038
+          },
+          {
+            "session": "NEW_YORK",
+            "trades": 26,
+            "netPnlUsd": -1016.88,
+            "profitFactor": 0.211
+          }
+        ],
+        "byFold": [
+          {
+            "fold": "202410..202412",
+            "trades": 57,
+            "netPnlUsd": -1384.01,
+            "positive": false
+          }
+        ],
+        "calibration": [
+          {
+            "bucket": "0.7-0.8",
+            "trades": 7,
+            "meanConfidence": 0.789,
+            "winRate": 0.1429
+          },
+          {
+            "bucket": "0.8-0.9",
+            "trades": 30,
+            "meanConfidence": 0.8512,
+            "winRate": 0.3333
+          },
+          {
+            "bucket": "0.9-1.0",
+            "trades": 20,
+            "meanConfidence": 0.9283,
+            "winRate": 0.25
+          }
+        ]
+      }
+    },
+    "V2_TRAINED_MODEL_GATE": {
+      "WALK_FORWARD_FOLD": {
+        "engine": "V2_TRAINED_MODEL_GATE",
+        "phase": "WALK_FORWARD_FOLD",
+        "opportunities": 30575,
+        "simulatedTrades": 0,
+        "abstentions": 29979,
+        "waits": 596,
+        "wins": 0,
+        "losses": 0,
+        "grossPnlUsd": 0,
+        "netPnlUsd": 0,
+        "commissionUsd": 0,
+        "slippageUsd": 0,
+        "spreadCostUsd": 0,
+        "profitFactor": null,
+        "sharpePerTrade": null,
+        "sharpeAnnualized": null,
+        "maxDrawdownUsd": 0,
+        "expectancyUsd": null,
+        "expectancyR": null,
+        "avgMfeR": null,
+        "avgMaeR": null,
+        "avgGivebackR": null,
+        "winRate": null,
+        "balancedAccuracy": null,
+        "byFamily": [],
+        "byInstrument": [],
+        "byRegime": [],
+        "bySession": [],
+        "byFold": [],
+        "calibration": []
+      },
+      "UNTOUCHED_HOLDOUT": {
+        "engine": "V2_TRAINED_MODEL_GATE",
+        "phase": "UNTOUCHED_HOLDOUT",
+        "opportunities": 5075,
+        "simulatedTrades": 0,
+        "abstentions": 4958,
+        "waits": 117,
+        "wins": 0,
+        "losses": 0,
+        "grossPnlUsd": 0,
+        "netPnlUsd": 0,
+        "commissionUsd": 0,
+        "slippageUsd": 0,
+        "spreadCostUsd": 0,
+        "profitFactor": null,
+        "sharpePerTrade": null,
+        "sharpeAnnualized": null,
+        "maxDrawdownUsd": 0,
+        "expectancyUsd": null,
+        "expectancyR": null,
+        "avgMfeR": null,
+        "avgMaeR": null,
+        "avgGivebackR": null,
+        "winRate": null,
+        "balancedAccuracy": null,
+        "byFamily": [],
+        "byInstrument": [],
+        "byRegime": [],
+        "bySession": [],
+        "byFold": [],
+        "calibration": []
+      }
+    }
+  },
+  "decisionCounts": {
+    "V1_PRODUCTION_ROUTE": {
+      "ABSTAIN": 22539,
+      "SELL": 6236,
+      "BUY": 6875
+    },
+    "V2_CROSS_STRATEGY_ARBITER": {
+      "ABSTAIN": 34575,
+      "SELL": 192,
+      "WAIT_FOR_CONFIRMATION": 713,
+      "BUY": 170
+    },
+    "V2_TRAINED_MODEL_GATE": {
+      "ABSTAIN": 34937,
+      "WAIT_FOR_CONFIRMATION": 713
+    }
+  },
+  "observedDemoCohortReference": {
+    "source": "apps/api/scripts/fixtures/pepperstone-demo-deal-fingerprints.csv (verified statement deals, 2026-11-10..23)",
+    "deals": 424,
+    "netPnlUsd": -7045.21,
+    "profitFactorNet": 0.6348,
+    "profitFactorGross": 0.9577,
+    "comparability": "NOT_MATCHED"
+  },
+  "skipCounts": {
+    "OUTSIDE_STUDY_WINDOW": 1877,
+    "NO_FEATURES:H1_STALE,H4_STALE,FEATURE_CONTEXT_UNAVAILABLE,NO_USABLE_M1_STRUCTURE_WINDOW": 73,
+    "NO_FEATURES:M15_STALE,H1_STALE,H4_STALE,FEATURE_CONTEXT_UNAVAILABLE,NO_USABLE_M1_STRUCTURE_WINDOW": 54,
+    "NO_FEATURES:M5_STALE,M15_STALE,H1_STALE,H4_STALE,FEATURE_CONTEXT_UNAVAILABLE,NO_USABLE_M1_STRUCTURE_WINDOW": 16,
+    "NO_FEATURES:M15_STALE,FEATURE_CONTEXT_UNAVAILABLE,NO_USABLE_M1_STRUCTURE_WINDOW": 2,
+    "NO_FEATURES:FEATURE_CONTEXT_UNAVAILABLE,NO_USABLE_M1_STRUCTURE_WINDOW": 35,
+    "NO_FEATURES:H1_STALE,FEATURE_CONTEXT_UNAVAILABLE,NO_USABLE_M1_STRUCTURE_WINDOW": 2,
+    "NO_FEATURES:FEATURE_CONTEXT_UNAVAILABLE": 301
+  },
+  "caveats": [
+    "SIMULATED_NOT_BROKER_PERFORMANCE: every V1/V2 outcome here is a candle-level simulation; no order was placed, filled or settled.",
+    "IDENTICAL_INPUTS: both engines consume the same immutable snapshot at the same decision time.",
+    "NO_SWAP_MODELED: swap/financing is excluded from both engines; observed broker cohorts include it.",
+    "NO_TICK_DATA: entry uses the next bar open plus half spread and fixed slippage; tick-level queue position is not modeled.",
+    "NO_PORTFOLIO_EFFECTS: each decision is evaluated independently; margin, exposure and overlapping positions are not modeled.",
+    "HORIZON_TRUNCATION: outcomes open at the horizon are closed at the last bar, not at an actual exit."
+  ],
+  "missingEvidence": [
+    "Streaming tick data (queue position, partial fills, quote freshness at the microsecond level).",
+    "Swap/financing charges per instrument and session.",
+    "Private owner cohort (282 trades) for a matched actual-broker comparison."
+  ],
+  "corpusCoverage": [
+    {
+      "instrument": "EURUSD",
+      "month": "202312",
+      "role": "WARMUP_CONTEXT_ONLY",
+      "bars": 28632,
+      "medianSpreadPrice": 0.00003,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202401",
+      "role": "STUDY_WINDOW",
+      "bars": 31703,
+      "medianSpreadPrice": 0.00003,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202402",
+      "role": "STUDY_WINDOW",
+      "bars": 30142,
+      "medianSpreadPrice": 0.00003,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202403",
+      "role": "STUDY_WINDOW",
+      "bars": 30026,
+      "medianSpreadPrice": 0.00002,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202404",
+      "role": "STUDY_WINDOW",
+      "bars": 31509,
+      "medianSpreadPrice": 0.00002,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202405",
+      "role": "STUDY_WINDOW",
+      "bars": 32420,
+      "medianSpreadPrice": 0.00002,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202406",
+      "role": "STUDY_WINDOW",
+      "bars": 28954,
+      "medianSpreadPrice": 0.00002,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202407",
+      "role": "STUDY_WINDOW",
+      "bars": 32843,
+      "medianSpreadPrice": 0.00002,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202408",
+      "role": "STUDY_WINDOW",
+      "bars": 31156,
+      "medianSpreadPrice": 0.00002,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202409",
+      "role": "STUDY_WINDOW",
+      "bars": 30488,
+      "medianSpreadPrice": 0.00002,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202410",
+      "role": "STUDY_WINDOW",
+      "bars": 33008,
+      "medianSpreadPrice": 0.00002,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202411",
+      "role": "STUDY_WINDOW",
+      "bars": 29716,
+      "medianSpreadPrice": 0.00003,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "EURUSD",
+      "month": "202412",
+      "role": "STUDY_WINDOW",
+      "bars": 30415,
+      "medianSpreadPrice": 0.00003,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202312",
+      "role": "WARMUP_CONTEXT_ONLY",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202401",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202402",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202403",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202404",
+      "role": "STUDY_WINDOW",
+      "bars": 31540,
+      "medianSpreadPrice": 0.00007,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202405",
+      "role": "STUDY_WINDOW",
+      "bars": 32327,
+      "medianSpreadPrice": 0.00007,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202406",
+      "role": "STUDY_WINDOW",
+      "bars": 28954,
+      "medianSpreadPrice": 0.00007,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202407",
+      "role": "STUDY_WINDOW",
+      "bars": 32852,
+      "medianSpreadPrice": 0.00007,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202408",
+      "role": "STUDY_WINDOW",
+      "bars": 31111,
+      "medianSpreadPrice": 0.00008,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202409",
+      "role": "STUDY_WINDOW",
+      "bars": 30401,
+      "medianSpreadPrice": 0.00008,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202410",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202411",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "GBPUSD",
+      "month": "202412",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202312",
+      "role": "WARMUP_CONTEXT_ONLY",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202401",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202402",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202403",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202404",
+      "role": "STUDY_WINDOW",
+      "bars": 31604,
+      "medianSpreadPrice": 0.005,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202405",
+      "role": "STUDY_WINDOW",
+      "bars": 32549,
+      "medianSpreadPrice": 0.005,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202406",
+      "role": "STUDY_WINDOW",
+      "bars": 29093,
+      "medianSpreadPrice": 0.005,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202407",
+      "role": "STUDY_WINDOW",
+      "bars": 33008,
+      "medianSpreadPrice": 0.006,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202408",
+      "role": "STUDY_WINDOW",
+      "bars": 30959,
+      "medianSpreadPrice": 0.007,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202409",
+      "role": "STUDY_WINDOW",
+      "bars": 30444,
+      "medianSpreadPrice": 0.006,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202410",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202411",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "USDJPY",
+      "month": "202412",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202312",
+      "role": "WARMUP_CONTEXT_ONLY",
+      "bars": 28615,
+      "medianSpreadPrice": 0.00011,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202401",
+      "role": "STUDY_WINDOW",
+      "bars": 31910,
+      "medianSpreadPrice": 0.0001,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202402",
+      "role": "STUDY_WINDOW",
+      "bars": 30054,
+      "medianSpreadPrice": 0.0001,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202403",
+      "role": "STUDY_WINDOW",
+      "bars": 29875,
+      "medianSpreadPrice": 0.0001,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202404",
+      "role": "STUDY_WINDOW",
+      "bars": 31477,
+      "medianSpreadPrice": 0.00009,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202405",
+      "role": "STUDY_WINDOW",
+      "bars": 32356,
+      "medianSpreadPrice": 0.00009,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202406",
+      "role": "STUDY_WINDOW",
+      "bars": 28887,
+      "medianSpreadPrice": 0.00009,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202407",
+      "role": "STUDY_WINDOW",
+      "bars": 32677,
+      "medianSpreadPrice": 0.00009,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202408",
+      "role": "STUDY_WINDOW",
+      "bars": 31111,
+      "medianSpreadPrice": 0.00009,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202409",
+      "role": "STUDY_WINDOW",
+      "bars": 30386,
+      "medianSpreadPrice": 0.00009,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202410",
+      "role": "STUDY_WINDOW",
+      "bars": 0,
+      "status": "MISSING"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202411",
+      "role": "STUDY_WINDOW",
+      "bars": 29659,
+      "medianSpreadPrice": 0.0001,
+      "status": "LOADED"
+    },
+    {
+      "instrument": "AUDUSD",
+      "month": "202412",
+      "role": "STUDY_WINDOW",
+      "bars": 30251,
+      "medianSpreadPrice": 0.0001,
+      "status": "LOADED"
+    }
+  ],
+  "qualificationGates": {
+    "V1_PRODUCTION_ROUTE": [
+      {
+        "gate": "BALANCED_ACCURACY",
+        "threshold": ">= 0.52",
+        "value": 0.4799,
+        "pass": false,
+        "detail": "Recall of up-moves labelled BUY and down-moves labelled SELL, averaged."
+      },
+      {
+        "gate": "SHARPE_RATIO",
+        "threshold": ">= 1.0",
+        "value": -38.4448,
+        "pass": false,
+        "detail": "Annualised from the per-trade Sharpe and the observed trade rate."
+      },
+      {
+        "gate": "PROFIT_FACTOR",
+        "threshold": ">= 1.15",
+        "value": 0.527,
+        "pass": false,
+        "detail": "Net-basis profit factor after spread, commission and slippage."
+      },
+      {
+        "gate": "MAX_DRAWDOWN",
+        "threshold": "<= 12%",
+        "value": 201654.26,
+        "pass": false,
+        "detail": "Drawdown in USD against a 10,000 USD reference equity (12% = 1,200 USD)."
+      },
+      {
+        "gate": "POSITIVE_WALK_FORWARD_FOLDS",
+        "threshold": ">= 60%",
+        "value": 0,
+        "pass": false,
+        "detail": "Share of chronological folds with positive net P&L."
+      },
+      {
+        "gate": "POSITIVE_INSTRUMENTS",
+        "threshold": ">= 67%",
+        "value": 0,
+        "pass": false,
+        "detail": "Share of instruments with positive net P&L."
+      },
+      {
+        "gate": "CALIBRATED_DECISION_CONFIDENCE",
+        "threshold": ">= 60%",
+        "value": 0.9971,
+        "pass": true,
+        "detail": "Share of authorised decisions carrying a confidence figure (calibration quality is reported separately)."
+      }
+    ],
+    "V2_CROSS_STRATEGY_ARBITER": [
+      {
+        "gate": "BALANCED_ACCURACY",
+        "threshold": ">= 0.52",
+        "value": 0.4945,
+        "pass": false,
+        "detail": "Recall of up-moves labelled BUY and down-moves labelled SELL, averaged."
+      },
+      {
+        "gate": "SHARPE_RATIO",
+        "threshold": ">= 1.0",
+        "value": -4.9764,
+        "pass": false,
+        "detail": "Annualised from the per-trade Sharpe and the observed trade rate."
+      },
+      {
+        "gate": "PROFIT_FACTOR",
+        "threshold": ">= 1.15",
+        "value": 0.5946,
+        "pass": false,
+        "detail": "Net-basis profit factor after spread, commission and slippage."
+      },
+      {
+        "gate": "MAX_DRAWDOWN",
+        "threshold": "<= 12%",
+        "value": 4641.7,
+        "pass": false,
+        "detail": "Drawdown in USD against a 10,000 USD reference equity (12% = 1,200 USD)."
+      },
+      {
+        "gate": "POSITIVE_WALK_FORWARD_FOLDS",
+        "threshold": ">= 60%",
+        "value": 0,
+        "pass": false,
+        "detail": "Share of chronological folds with positive net P&L."
+      },
+      {
+        "gate": "POSITIVE_INSTRUMENTS",
+        "threshold": ">= 67%",
+        "value": 0,
+        "pass": false,
+        "detail": "Share of instruments with positive net P&L."
+      },
+      {
+        "gate": "CALIBRATED_DECISION_CONFIDENCE",
+        "threshold": ">= 60%",
+        "value": 1,
+        "pass": true,
+        "detail": "Share of authorised decisions carrying a confidence figure (calibration quality is reported separately)."
+      }
+    ],
+    "V2_TRAINED_MODEL_GATE": [
+      {
+        "gate": "BALANCED_ACCURACY",
+        "threshold": ">= 0.52",
+        "value": null,
+        "pass": null,
+        "detail": "Recall of up-moves labelled BUY and down-moves labelled SELL, averaged."
+      },
+      {
+        "gate": "SHARPE_RATIO",
+        "threshold": ">= 1.0",
+        "value": null,
+        "pass": null,
+        "detail": "Annualised from the per-trade Sharpe and the observed trade rate."
+      },
+      {
+        "gate": "PROFIT_FACTOR",
+        "threshold": ">= 1.15",
+        "value": null,
+        "pass": null,
+        "detail": "Net-basis profit factor after spread, commission and slippage."
+      },
+      {
+        "gate": "MAX_DRAWDOWN",
+        "threshold": "<= 12%",
+        "value": 0,
+        "pass": true,
+        "detail": "Drawdown in USD against a 10,000 USD reference equity (12% = 1,200 USD)."
+      },
+      {
+        "gate": "POSITIVE_WALK_FORWARD_FOLDS",
+        "threshold": ">= 60%",
+        "value": 0,
+        "pass": false,
+        "detail": "Share of chronological folds with positive net P&L."
+      },
+      {
+        "gate": "POSITIVE_INSTRUMENTS",
+        "threshold": ">= 67%",
+        "value": 0,
+        "pass": false,
+        "detail": "Share of instruments with positive net P&L."
+      },
+      {
+        "gate": "CALIBRATED_DECISION_CONFIDENCE",
+        "threshold": ">= 60%",
+        "value": null,
+        "pass": null,
+        "detail": "Share of authorised decisions carrying a confidence figure (calibration quality is reported separately)."
+      }
+    ]
+  },
+  "elapsedMs": 393764
+}

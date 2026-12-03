@@ -237,6 +237,8 @@ const CTRADER_ROOT_BROKER_IDENTITY = Symbol('CTRADER_ROOT_BROKER_IDENTITY');
 
 @Injectable()
 export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
+  readonly supportsWireGuard = true as const;
+
   private readonly logger = new Logger(CTraderAdapter.name);
 
   readonly brokerId = 'ctrader';
@@ -1241,6 +1243,7 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         session.env,
         CTRADER_PAYLOAD_TYPE.NEW_ORDER_REQ,
         payload,
+        order.beforeWireSend,
       );
 
       // ProtoOAOrderErrorEvent (2132) — a typed rejection of OUR request.

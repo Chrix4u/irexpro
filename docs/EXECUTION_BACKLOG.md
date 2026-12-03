@@ -28,6 +28,24 @@ Public-safe engineering checkpoint. Do not commit broker statements, customer in
 - [ ] RES-04 Compare session and position profit-protection hypotheses offline against unchanged baseline, including missed winners, loss tails, transaction costs, drawdown and sample uncertainty. Do not activate unvalidated policy.
 - [ ] RES-05 Review model registry, versions, data quality, promotion tests, drift detection, rollback and operator-visible provenance.
 
+## P1 — Cross-strategy intelligence and reversal rehabilitation (2026-12-02)
+
+Evidence: docs/IREXPRO_CROSS_STRATEGY_INTELLIGENCE_REVERSAL_REHAB_20261202.md. The November
+corpus reproduction (net-basis PF 0.6348; gross-basis PF 0.9577 — commissions destroyed a
+near-breakeven gross edge) and the owner-supplied private reversal audit motivated a decision-
+architecture rebuild rather than threshold tuning.
+
+- [x] XSI-01 Independently reproduce the public November corpus economics from raw deal prices (exact decimal arithmetic; 0 mismatches; balance chain exact).
+- [x] XSI-02 Fail-closed quarantine of DEMO_CONTINUOUS_REVERSAL_EARLY_EVIDENCE and every equivalent reversal-family path (explicit registry; default ON; no disable flag; strict M1_CONFIRMED_REVERSAL or arbitration-only passage; research evidence and position protection preserved).
+- [x] XSI-03 Six independent evaluators over ONE immutable multi-window snapshot (60/120/240/480 M1 + M5 structure + production feature view), full mandated assessment contract, no order path.
+- [x] XSI-04 Cross-strategy arbitration engine implementing the eight mandated rules, cost floor and one final authority per instrument decision; shadow-only unless IREXPRO_CROSS_STRATEGY_ARBITRATION=enabled.
+- [x] XSI-05 Rebuilt reversal confirmation: BOS/CHoCH, divergence, failed-breakout vs sweep discrimination, displacement, exhaustion; a weak opposing trend alone can never confirm a reversal; no look-ahead/repainting/unfinished-candle leakage (test-pinned).
+- [x] XSI-06 Cost-aware metrics + variants A-F replay harness with provenance tagging, no-lookahead proof and double-counting prevention; authentic third-party replay report committed.
+- [x] XSI-07 Read-only Strategy Intelligence dashboard panel + GET /ai/strategy-intelligence with per-strategy after-cost economics and honest (null-when-uncalibrated) probabilities.
+- [ ] XSI-08 Controlled DEMO qualification of the arbitration authority: enable the flag on the VPS DEMO scope, observe via the Strategy Intelligence panel and the persisted governance, and evaluate against the qualification gates. No LIVE promotion without it.
+- [ ] XSI-09 Variant-F trained entry models: requires a qualified streaming-tick dataset and chronological, purged walk-forward training against the established gates (never optimized on November outcomes).
+- [ ] XSI-10 Reproduce the owner-supplied private 282-trade cohort and its 156/282 opposite-direction coverage against the private ledger; the earlier 126 trades remain explicitly unverified until then.
+
 ## P1 — Platform modules
 
 - [ ] BRO-01 Audit direct broker OAuth, account selection, refresh/revocation, broker capabilities, precision, health and reconnect; test sandbox contracts and credential isolation. Review optional connectors separately against infrastructure cost and support constraints.
@@ -383,6 +401,101 @@ Continue the next unblocked item in the active session. All parent workstreams r
 
 - Main #915 candidate failed the hosted rehearsal on the restored predecessor schema before the appended migration was applied. Preserve exact-source provenance and the legacy CD hold; test the actual old-to-new migration, fresh-install ledger equivalence, upgraded backup restoration, old runtime rollback and candidate recovery in isolated hosted CI. Require the exact predecessor branch rehearsal before merging this correction. The production database, runtime and trading authority remain untouched.
 
+### Cross-strategy independent-review corrections — PR #917 (2026-12-01)
+
+- [x] Fix all exact-head CI failures: 228 API lint errors (prettier + unused vars), VPS dependency audit (ws GHSA-37g9-w4hg-h9qr -> 6.2.7/7.5.14/8.23.0, tar GHSA-25mm-r35j-6hgm -> 8.0.0 overrides), Web Playwright spec defect (blanket route interception starved the auth fixtures; URL-specific interception + role-scoped locators, 9/9 viewports).
+- [x] Finding 2: bind the Strategy Intelligence connection filters as real uuid parameters (never uuid = text / 42883), validate input before the database, owner-scope through broker.broker_connections; 17-test real-PostgreSQL proof (valid/omitted/invalid/foreign).
+- [x] Finding 3: rework loadStrategyEconomics — authoritative executed-intent attribution (earliest decision per intent; shadow arbitration never relabels), trade-identity dedup, all qualifying trades, per-currency grouping (never summed across currencies), gross-vs-net corrected with separate commissions/swaps, closed_at reporting window, incomplete settlements counted unsettled and never zero-filled, exact reconciliation to ledger totals; panel contract carries currency + swaps.
+- [x] Finding 4: decision-time authority binding (exact verified DEMO scope, instrument, direction, family, snapshot fingerprint, one-slot freshness); PAPER/LIVE/unverified never bind (negative tests); quarantine checks quarantined paths FIRST (no revival via authorization); new authority flows only via the dedicated CROSS_STRATEGY_ARBITRATION path; strict route requires the positive whitelist (PRIMARY_PLAN_B / HIGH_CONVICTION_RESCUE) — unknown authority fails closed; persist + submit re-derive the binding; records labeled shadow/authorized.
+- [x] Finding 5: deep broker-native M1 history (480 bars) fetched from the same source with requested/available/used + latency recorded and no fabrication; per-window contiguity validation (gaps mark windows unavailable); staleness across ALL timeframes incl. H1/H4; SHA-256 snapshot fingerprint over every candle of every timeframe + spread + provenance + policy; snapshot owns frozen candle copies and deep-freeze recurses through pre-frozen containers.
+- [x] Finding 6: replay declares the candle price basis (BID/MID/ASK) with correct-side executable prices (BUY enters at ask, SELL exits at ask) and explicit missing-spread bias notes; every report carries the frozen parameter manifest and seven mandatory simulation caveats; committed authentic November report preserved unchanged (D=118/2238 stands); later untouched periods must use the frozen manifest — no retrospective promotion.
+
+### Cross-strategy checkpoint — 2026-12-02
+
+- Branch `feat/cross-strategy-intelligence-20261202` from main `8d259736` (contains #914/#915). All XSI-01..07 slices committed with green suites (api 7,388 tests, web 341 tests, cross-strategy 77 + replay 20 + integration 291) and clean typechecks.
+- Quarantine is fail-closed ON by default: reversal-family pilot execution authority is revoked; the November evidence and protective management of existing positions are preserved; continuation paths are unaffected.
+- Arbitration is shadow-only until IREXPRO_CROSS_STRATEGY_ARBITRATION=enabled; enabling it is a runtime DEMO decision that must be followed by XSI-08 qualification. No LIVE authority was added or extended.
+- Genuine blockers: private-ledger access for the owner cohort (XSI-10), broker-native candles for Nov 14–Dec 1 replay, and a streaming-tick dataset for variant F (XSI-09). None are bypassed.
+- Next task: XSI-08 controlled DEMO qualification after review and merge.
+
+### Second independent review corrections — 2026-12-02
+
+All four remaining merge blockers of the second review (comment 7329246456) are resolved on the same branch:
+
+- Canonical admission/dispatch plan: the ORIGINAL legacy execution authority path is retained end to end (persist record, quarantine input, submit metadata, dispatch contract) — the cross-strategy authority never replaces or renames it; quarantine precedence evaluates BOTH the original and the resolved route (a caller cannot hide a banned route); legacy alternate/bridge/fallback/handoff/scout concessions refuse the binding (LEGACY_CONCESSIONS_ACTIVE); the arbitration family must EXACTLY match the admission geometry (FAMILY_MISMATCH otherwise); submit metadata carries the RESOLVED path and truthful mode/authority labels from the binding (never the raw arbitration verdict).
+- Authorization expiry + account revalidation: the 90s one-slot freshness is measured against the REAL clock at submit (injected-clock seam, integration-tested) and at the final dispatch boundary; the submit path re-reads a FRESH connection scope (status + credential generation required) and enforces REBIND continuity against the decision-time binding (rotation/disconnect/scope change fails closed); the flag gates ONLY the exact approved DEMO owner+connection scope (IREXPRO_CROSS_STRATEGY_DEMO_USER_ID + IREXPRO_CROSS_STRATEGY_DEMO_BROKER_CONNECTION_ID) — non-DEMO legacy path behavior is preserved and explicitly tested; protective exits untouched.
+- Final dispatch boundary: new StrategyExecutionContractService + ExecutionOrchestrator.assertStrategyExecutionContract enforce the persisted-intent binding verification at the ACTUAL final broker dispatch boundary (inside the per-account dispatch critical section, before the market-safety gate and the provider-dispatch commitment, NEW_EXPOSURE PLACE only). Forged (no/shadow/mismatched record), expired (queued/retried/restarted), revoked (disconnect/LIVE flip) and rotated (credential generation change) evidence is a typed STRATEGY_EXECUTION_CONTRACT_INVALID FinalDispatchBlockedException with ZERO provider calls; a positive end-to-end authorized DEMO synthetic case proves the full path (persisted decision → claiming intent → executeTrade → synthetic DEMO adapter FILLS) on real PostgreSQL.
+- Economics: attribution prioritizes the AUTHORITATIVE IMMUTABLE INTENT metadata (ti.strategy_code) over earliest-decision governance with an exact owner+connection join (decisions join through broker_connections ownership AND the intent's connection); CLOSED trades WITHOUT closed_at are an EXPLICIT missing-close-time exception cohort — counted as unsettled AND reported separately (closedMissingCloseTime across the types/api/web contract), never silently excluded, never zero-filled; real-PG assertions pin all of it.
+
+### Independent release and native wire checkpoint — 2026-12-02
+
+- [x] Verify prior PR #917 revision 5174b461 descended from consolidated V1 main 94558e36 and all 15 recorded workflows completed successfully.
+- [x] Add post-authentication native account identity and first-attempt freshness checks (b42d6099), including fail-closed claimed identity handling; add cTrader synchronous wire fence and refuse deferred guarded frames or unsupported adapter capability (af8bb0cc). Regression fixtures added; exact-head tests not yet verified.
+- [ ] Validate exact current authorization/credential revision at final send and retry, independently confirm actual grant/order geometry binding, and test negative and protective-close paths on PostgreSQL and transport fixtures. No synthetic result constitutes broker qualification.
+- [ ] Register a reviewed iRexPro Central CI profile with isolated Node/pnpm and PostgreSQL testing, resource limits, reproducible dependencies and signed artifact provenance. Current central executor has Python-only profiles and no registered iRexPro project; existing GitHub Actions checks are not available for the newly pushed private-repo heads.
+- [ ] Complete exact-head release gates and guarded startup/rollback rehearsal. Consolidated V1 main is staged but not activated; do not restart while trading sessions or exposure are active. Historical native and PAPER repair remains subject to exact settlement proof and maintenance verification. No new LIVE execution authority.
+
+### Fourth review corrections — PR #917 (2026-12-02, reconciled with b42d6099/af8bb0cc/4cc0cb28)
+
+All three remaining integration gaps of the fourth review (comment 7347135816,
+review of exact head 5174b461) are resolved, reconciled WITH the verification
+bot's overlapping post-authentication/wire-fence commits so nothing from either
+side was lost:
+
+- **DI (finding 1):** `StrategyExecutionContractService` injects the REAL
+  `ConfigService` by its CLASS token as a MANDATORY constructor dependency —
+  the previous `@Optional() config?: ContractConfigReader` interface token was
+  erased at runtime, so Nest could never provide it and the dispatch-boundary
+  config re-validation could only ever run against a manually-constructed
+  double. Proven by a REAL Nest TestingModule provider-resolution test (the
+  module resolves and verifies end to end; a module WITHOUT a ConfigService
+  provider fails to instantiate — never silently optional) plus config
+  revocation proofs on the real ConfigService; the PG integration spec flips
+  real values via `ConfigService.set` on the same instance the service reads.
+- **Post-connect + wire fences (finding 2, union of both corrections):** the
+  authenticated `adapter.connect` is awaited I/O running AFTER the
+  POST_COMMITMENT fence, and the retry fence previously ran only before
+  RETRIES — the FIRST `placeOrder` could fire past expiry, past a failed
+  connect, or against a credential authenticating a DIFFERENT native account.
+  The reconciled boundary now enforces, for every contract-claiming dispatch:
+  (0) the adapter must support the synchronous wire fence (`supportsWireGuard`,
+  from af8bb0cc — deferred/unguarded transports refuse claimed orders);
+  (1) the authenticated connect SUCCEEDED (typed AUTHENTICATION_FAILED
+  refusal); (2) the AUTHENTICATED native account id equals the contract's
+  verified native account, the authenticated session is the DEMO environment,
+  and the DECRYPTED credential's own account reference carries the same
+  identity (typed ENVIRONMENT_MISMATCH refusal — not merely the stored row or
+  environment label); (3) one-slot freshness re-checked immediately after the
+  connect (expiry-during-connect never places); (4) the withRetry loop-top
+  fence guards EVERY provider call including the FIRST (a suppressed retry
+  propagates the ORIGINAL provider error); (5) the cTrader transport
+  ADDITIONALLY invokes `assertWireFreshness` at its wire boundary
+  (`beforeWireSend`, from af8bb0cc). All fences throw with
+  DEFINITELY_NOT_SENT — zero provider writes, honest committed-but-unsent
+  accounting. Unit matrix (failed connect / foreign account / expiry during
+  connect / expired before first call / wire-guard refusal) + real-PG
+  end-to-end proofs (zero provider calls, persisted DEFINITELY_NOT_SENT
+  certainty and reason).
+- **Exact identifiers + linkage uniqueness + authorization allowlist (finding
+  3):** a dispatch that CLAIMS the authority but carries NEITHER a signal id
+  nor a trade-intent id fails closed (INTENT_IDENTITY_UNRESOLVED — the early
+  return checks the claim hint first, matching b42d6099's both-identifiers
+  requirement); ordinary unclaimed legacy/manual dispatches keep their
+  existing behavior. `loadTradeIntent` and `loadPersistedDecision` read ALL
+  matching rows and the caller requires EXACTLY ONE
+  (INTENT_IDENTITY_AMBIGUOUS / DECISION_IDENTITY_AMBIGUOUS) — LIMIT 1 was a
+  choice, not a uniqueness proof, and the schema allows multiple linked
+  decision rows. The automation authorization state is checked by EXACT
+  ALLOWLIST (only ACTIVE permits execution — every other state including
+  ERROR, DISCONNECTED, AUTHORIZATION_REQUIRED and unknown values fails
+  closed), replacing the REVOKED/SUSPENDED-only denylist; an ACTIVE state
+  carrying a revocation timestamp still fails.
+- Reconciliation note: the stale native order-ID vs position-ID warnings are
+  being resolved on the SEPARATE V1 stabilization PR (#926, off main 94558e36)
+  per the operator's priority split — the V2 branch's regression spec
+  documents the two durable identity populations without resolving production
+  warnings itself.
+
 ### V1 LIVE native warning repair checkpoint — 2026-12-02
 
 - [x] Independently authenticate the owner-scoped Pepperstone LIVE account and prove all seven CLOSED trades linked to eight historical warnings against six complete bounded native-history pages. Require unique full opening/closing deal evidence, exact economics, current USD account scope, no native exposure or working orders.
@@ -429,3 +542,48 @@ Continue the next unblocked item in the active session. All parent workstreams r
 - [x] Five source-executed mock resolution assertions passed, including successful exact version, lost race, missing/zero/malformed version. Four actual PostgreSQL 18 synthetic temporary-table checks passed under non-superuser app role in isolated restored database: old truncated timestamp misses, exact row version matches, same-millisecond concurrent update invalidates prior version, stale writer leaves state unchanged. Isolated server stopped. Full Jest/typecheck and real end-to-end repository transaction remain outstanding.
 - [ ] Central CI remains an infrastructure dependency: installed trusted executor supports Python profiles only, with network-disabled sandbox and no admitted build capacity. Requires separately reviewed offline Node/pnpm and isolated PostgreSQL profile plus exact-head release attestation. No relaxation of shared-host admission.
 - [ ] Production still quiescent: legacy guard PASS, strict HOLD (258 unresolved historical DEMO orders and missing maintenance barrier). No changes to broker, financial records, or active runtime.
+
+## P1 — V2 Challenger strategy intelligence (2026-12-02, PR #917)
+
+Evidence: docs/IREXPRO_V2_CHALLENGER_INTELLIGENCE_20261202.md. V1 stabilization,
+reconciliation and deployment are owned separately on PR #926 and are untouched
+by this workstream. No LIVE or DEMO authority was added, extended or activated.
+
+- [x] V2I-01 Market regime and liquidity context: pure classification over the shared immutable snapshot (TRENDING / RANGING / COMPRESSION / VOLATILE_EXPANSION / ILLIQUID / UNAVAILABLE), spread-vs-ATR and quote-freshness hard gates, regime-aware directional permission per family.
+- [x] V2I-02 Continuation intelligence: weighted MTF alignment, pullback depth/duration/retracement, momentum persistence and acceleration, breakout follow-through vs failure, volatility regime; verdict can downgrade a confirmation to PENDING; heuristic probability explicitly advisory and UNCALIBRATED.
+- [x] V2I-03 Early-transition discrimination: CONTINUATION_AFTER_PULLBACK / TEMPORARY_RETRACE / EMERGING_REVERSAL / CONSOLIDATION / VOLATILITY_EXPANSION / UNCERTAIN, with earlier-entry benefit vs false-positive risk and rejected competing hypotheses.
+- [x] V2I-04 Arbitration v2: BUY / SELL / ABSTAIN / WAIT_FOR_CONFIRMATION; every evaluated strategy retained as a competing hypothesis with an explicit rejection reason; regime/liquidity hard gate; noForcedTrade (inactivity is not an input).
+- [x] V2I-05 Reversal forensics on genuine M1 history: 6,045 signals (2024 H1, 4 instruments); 74.2% fired with an unexhausted old trend, 24.2% inside a strong trend, 21.2% against the HTF, 40.3% late, 17.1% premature, 66.3% in an illiquid regime, 28.6% win rate, −0.156R average, calibration gap 0.1535. Rebuilt V2 confirmation fired zero times (dormant, reported as a limitation).
+- [x] V2I-06 V1 vs V2 matched comparative replay: identical snapshots, observed spread + commission + slippage, monthly walk-forward folds 2024-01..09 and untouched holdout 2024-10..12. V1 11,224 trades / PF 0.4985 / −0.132R; V2 305 trades / PF 0.5496 / −0.077R. Both lose; V2 cuts capital at risk per decision by ~97%.
+- [x] V2I-07 Qualification gates evaluated honestly: V2 fails balanced accuracy (0.4961), Sharpe (−4.94), profit factor (0.5495), max drawdown, positive folds (2/9) and positive instruments (0/4); the confidence gate passes only as coverage, and actual calibration fails.
+- [x] V2I-08 Feature ablation: full-policy AUC 0.4817 (below chance); every continuation feature has no measurable incremental value and mtfAlignment is negative (−0.0119). Reported as an unsuccessful experiment.
+- [x] V2I-09 Independent challenger runtime contract: independent engine/model/strategy version ids, matched snapshot fingerprint, CHALLENGER-only attribution, independent paper ledger with no V1 allocation reference, LIVE refused at the boundary, duplicate-decision ownership refused, no promotion path.
+- [ ] V2I-10 Wire the challenger comparison projection into the read-only Strategy Intelligence dashboard (data model and projection are ready; UI surface pending).
+- [ ] V2I-11 Calibrate a continuation/reversal probability on a qualified streaming-tick dataset (XSI-09) with purged walk-forward training; only then may a probability influence authorization.
+- [ ] V2I-12 Re-run the forensic and comparative harnesses on a second untouched year before any qualification claim is reconsidered.
+
+### V2 challenger checkpoint — 2026-12-02
+
+- Branch `feat/cross-strategy-intelligence-20261202` at the V2 intelligence
+  commit; PR #917 open, not merged; no LIVE or DEMO authority activated.
+- Suites: cross-strategy 11 suites / 162 tests, replay 3 suites / 12 tests, API
+  typecheck clean; research scripts run read-only over the genuine M1 corpus.
+- Honest status: the challenger is NOT qualified. It reduces capital at risk and
+  removes the illiquid-trade cohort, but it has no positive expectancy after
+  realistic costs on 2024 data, and its heuristic probability is not predictive.
+- Genuine blockers: streaming tick data (XSI-09), private owner cohort
+  (XSI-10), swap/financing modelling, and a second untouched evaluation year.
+
+### V2 challenger: trained directional model and cost-hurdle gate — 2026-12-03
+
+- [x] V2P-01 Shared directional feature extractor (22 features, completed candles only, train/serve parity by construction; no-look-ahead pinned by spec).
+- [x] V2P-02 Trained logistic directional model with purged walk-forward (2024 monthly folds, 1-day + label-window embargo; L2 selected on validation only): 2025 holdout AUC 0.5190 (n=56,962, touched once), 2026 AUC 0.5202 (n=68,310); honest calibration (mean predicted 0.513 vs actual 0.513 on 2025).
+- [x] V2P-03 Frozen artifact committed at src (one file shared by trainer and runtime) with provenance and holdout metrics.
+- [x] V2P-04 Model wired into all six evaluators as calibratedProbability (HISTORICAL_COHORT basis, model version recorded; explicit null disables).
+- [x] V2P-05 MODEL_EDGE_VS_HURDLE arbiter rule: model-informed candidates are refused (ABSTAIN_EDGE_BELOW_COST_HURDLE) until a measured, independently verified positive after-cost edge is recorded; hurdle and model probability traced on every decision.
+- [x] V2P-06 Edge-vs-hurdle study on 2024 validation: the model's directed edge (~4% R, real) is NEGATIVE after costs in every conviction decile, session and geometry (M1 scalp / intraday swing / multi-day swing); edge ~0.2-0.3 pips vs hurdle ~1.9-2.7 pips.
+- [x] V2P-07 Corrected comparative study (USDJPY pip-value bug fixed: 1000/price, not 10/price — 2024 report regenerated; earlier figures superseded): V1 −$201,580 (11,224 trades), V2 ungated −$4,568 (305), V2 + model gate 0 trades / $0 on both 2024 validation and the 2025 holdout run once.
+- [ ] V2P-08 A genuine trading edge requires either round-turn costs below ~0.5 pips or a stronger alpha source (tick/order-flow data — the standing XSI-09 blocker). Until one is independently verified, the gated challenger correctly refuses to trade; this is the measured-profitable behaviour at the current cost structure.
+
+No LIVE or DEMO authority was added or activated; the quarantine, arbitration
+scope and execution-contract boundaries are unchanged.

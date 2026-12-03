@@ -9,6 +9,20 @@ import { compareDecimal } from './reconciliation-comparator';
  * This independent DEMO-only proof gates late settlement for a trade already
  * marked CLOSED with all three economics columns NULL. No trading authority.
  */
+
+/**
+ * A plausible NATIVE broker identifier: numeric and positive. cTrader
+ * order/position/deal ids are allocated as positive integers — the adapter
+ * itself rejects `positionId <= 0` and validates refs with /^[1-9]\d*$/
+ * (mapClosedDeal / readCompleteDemoDealPage). A zero value is therefore a
+ * namespace placeholder, never a provable native identity: the ORDER-id and
+ * POSITION-id namespaces are never interchangeable through it (PR #917
+ * native-order/position identity regression proof, 2026-12-02).
+ */
+export function isPlausibleNativeRef(value: string | null | undefined): value is string {
+  return typeof value === 'string' && /^\d+$/.test(value) && !/^0+$/.test(value);
+}
+
 export interface UnsettledDemoTradeFingerprint {
   externalOrderId: string | null;
   externalPositionId: string | null;
@@ -30,13 +44,11 @@ export function proveCtraderEntryOrderPositionRef(
   providerOrder: BrokerOrderState | null,
 ): string | null {
   if (
-    !trade.externalOrderId ||
-    !/^\d+$/.test(trade.externalOrderId) ||
+    !isPlausibleNativeRef(trade.externalOrderId) ||
     !providerOrder ||
     providerOrder.providerOrderId !== trade.externalOrderId ||
     providerOrder.status !== 'FILLED' ||
-    !providerOrder.providerPositionId ||
-    !/^\d+$/.test(providerOrder.providerPositionId) ||
+    !isPlausibleNativeRef(providerOrder.providerPositionId) ||
     providerOrder.direction !== trade.direction ||
     providerOrder.instrument.replace(/[^a-z]/gi, '').toUpperCase() !==
       trade.instrument.replace(/[^a-z]/gi, '').toUpperCase()
@@ -80,8 +92,7 @@ export function proveUniqueCtraderDemoSettlement(
     return { matched: false, reason: 'NOT_CTRADER_DEMO' };
   const ref = trade.externalPositionId || trade.externalOrderId;
   if (
-    !ref ||
-    !/^\d+$/.test(ref) ||
+    !isPlausibleNativeRef(ref) ||
     !trade.openedAt ||
     !trade.closedAt ||
     !Number.isFinite(trade.openedAt.getTime()) ||

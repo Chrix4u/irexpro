@@ -87,6 +87,13 @@ export type FinalDispatchBlockedReason =
   | 'EXECUTION_CONTROL_REVISION_MISMATCH'
   | 'KILL_SWITCH_PROFILE_REVISION_MISMATCH'
   | 'ORDER_COMMITMENT_TRANSITION_LOST'
+  // Second independent review (PR #917, 2026-12-02): the strategy-to-order
+  // execution contract — the persisted cross-strategy intent binding is
+  // re-verified at the final broker dispatch boundary; a forged, expired,
+  // revoked or mismatched CROSS_STRATEGY_ARBITRATION claim is a typed
+  // zero-provider-call rejection.
+  | 'STRATEGY_EXECUTION_CONTRACT_INVALID'
+  // Main #920: maintenance admission control at the final dispatch boundary.
   | 'MAINTENANCE_ADMISSION_CLOSED';
 
 /** 409-style reasons (conflict family — the caller may reload + re-request). */

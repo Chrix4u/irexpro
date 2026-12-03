@@ -291,6 +291,33 @@ describe('CTraderAdapter', () => {
   // ─── placeOrder: 2106 wire building ─────────────────────────────────────────
 
   describe('placeOrder — MARKET order building', () => {
+    it('propagates a wire-boundary refusal after adapter preparation with zero native order requests', async () => {
+      await connectDemo();
+      const beforeWireSend = jest.fn(() => {
+        throw new BrokerAdapterError(
+          BrokerErrorCode.INVALID_REQUEST,
+          'expired before wire',
+          undefined,
+          false,
+          ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+        );
+      });
+      await expect(
+        adapter.placeOrder({
+          idempotencyKey: 'expired-wire-guard',
+          instrument: 'EUR/USD',
+          direction: 'BUY',
+          lotSize: '0.10',
+          stopLoss: '0',
+          takeProfit: '0',
+          orderKind: 'MARKET',
+          beforeWireSend,
+        }),
+      ).rejects.toMatchObject({ dispatchCertainty: ProviderDispatchCertainty.DEFINITELY_NOT_SENT });
+      expect(beforeWireSend).toHaveBeenCalledTimes(1);
+      expect(findRequest(server, CTRADER_PAYLOAD_TYPE.NEW_ORDER_REQ)).toBeUndefined();
+    });
+
     it('builds ProtoOANewOrderReq with orderType/tradeSide/volume cents and idempotency everywhere', async () => {
       await connectDemo();
 

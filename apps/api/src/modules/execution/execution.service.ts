@@ -42,6 +42,7 @@ import { DomainEventType } from '../events/enums/domain-event-type.enum';
 import { TradeLifecycleCasService } from './orders/trade-lifecycle-cas.service';
 import { OrderKind, OrderTimeInForce } from './orders/order.enums';
 import { ExecutionOrchestrator } from './orchestration/execution-orchestrator.service';
+import { extractContractClaim } from './orchestration/strategy-execution-contract.service';
 import {
   FinalDispatchBoundary,
   FinalDispatchBlockedException,
@@ -419,6 +420,16 @@ export class ExecutionService {
       referencePrice: this.resolveMarketReferencePrice(order, preCommitmentGrant),
       comment: order.idempotencyKey,
       strategyTimeframe: order.strategyTimeframe,
+      // Second review (PR #917): the durable intent this dispatch derives
+      // from — the strategy execution contract gate at the final broker
+      // dispatch boundary re-reads it from CURRENT durable state. The claim
+      // is the ROUTING hint from the intent metadata; the gate verifies it
+      // against the persisted decision record (a forged hint fails closed
+      // there).
+      tradeIntentId: tradeIntent.id,
+      strategyExecutionContractClaim: extractContractClaim(
+        (tradeIntent.metadata ?? null) as Record<string, unknown> | null,
+      ),
       providerAction: 'PLACE',
     };
 

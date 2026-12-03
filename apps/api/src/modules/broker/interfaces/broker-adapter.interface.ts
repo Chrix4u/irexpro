@@ -16,6 +16,9 @@
 import type { OrderCapabilityDeclaration } from './order-capability';
 
 export interface IBrokerAdapter {
+  /** Explicit opt-in to a synchronous, no-queue entry authorization fence. */
+  readonly supportsWireGuard?: true;
+
   readonly brokerId: string;
   readonly brokerName: string;
   readonly supportsDemo: boolean;
@@ -299,6 +302,9 @@ export interface BrokerOrderRequest {
   comment?: string;
   /** Opaque provider account reference; memory-only and never audited. */
   connectionReference?: string;
+  /** Internal synchronous, memory-only authorization fence. Never serialize or
+   * audit it. Supporting transports must refuse deferred/queued writes. */
+  beforeWireSend?: () => void;
 
   // ─── Sprint 50 PR-3 — normalized order model passthrough ──────────────────
   // All OPTIONAL for backward compatibility with market-only call sites.

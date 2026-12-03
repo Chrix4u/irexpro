@@ -30,6 +30,10 @@
       "types": "./src/ai-decision-explorer.ts",
       "default": "./src/ai-decision-explorer.ts"
     },
+    "./strategy-intelligence": {
+      "types": "./src/strategy-intelligence.ts",
+      "default": "./src/strategy-intelligence.ts"
+    },
     "./strategy-lab": {
       "types": "./src/strategy-lab.ts",
       "default": "./src/strategy-lab.ts"

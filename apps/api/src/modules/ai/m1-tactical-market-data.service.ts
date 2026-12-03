@@ -183,6 +183,53 @@ export class M1TacticalMarketDataService {
     return this.loadPaperSnapshot(executionConnectionId, normalizedInstrument, decisionTime);
   }
 
+  /**
+   * Deeper broker-native M1 history for the cross-strategy multi-window
+   * analysis (independent review finding 5, 2026-12-01). Loads from the SAME
+   * source the tactical snapshot uses (the configured source account, or the
+   * exact execution account when required). Returns exactly what the
+   * provider holds — completed-bar filtering, contiguity validation and
+   * per-window availability happen in the snapshot builder; absent deeper
+   * history is NEVER fabricated (the caller records requested vs available).
+   */
+  async loadDeepM1History(
+    connectionId: string,
+    instrument: string,
+    decisionTime: Date,
+    count: number,
+    options: { requireExecutionBrokerSource?: boolean } = {},
+  ): Promise<OHLCV[]> {
+    const executionConnectionId = connectionId.trim();
+    const normalizedInstrument = instrument.trim().toUpperCase();
+    if (
+      !executionConnectionId ||
+      !normalizedInstrument ||
+      !Number.isFinite(decisionTime.getTime()) ||
+      !Number.isInteger(count) ||
+      count <= 0
+    ) {
+      return [];
+    }
+    const configuredSource = this.configuredMarketDataConnectionId();
+    const brokerSource = options.requireExecutionBrokerSource
+      ? executionConnectionId
+      : configuredSource || executionConnectionId;
+    try {
+      return await this.store.getCandles(
+        brokerSource,
+        normalizedInstrument,
+        'M1',
+        count,
+        decisionTime,
+      );
+    } catch {
+      // Read-only research fetch: a provider failure degrades honestly to
+      // the shallower tactical window; it never fails the scan and never
+      // fabricates history.
+      return [];
+    }
+  }
+
   private async loadBrokerNativeSnapshot(
     connectionId: string,
     instrument: string,
