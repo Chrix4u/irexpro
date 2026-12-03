@@ -619,3 +619,16 @@ activated automatically.
   release) remains an operator action under the protected workflow's
   authorization; the current production fence (revision 2) is untouched by
   this work.
+
+
+## Storage retention checkpoint — 2026-12-03
+
+- [x] Define the owner-approved public-safe storage policy in `docs/VPS_STORAGE_POLICY.md`.
+- [x] Implement bounded temporary package cleanup with RECORD verification, dry-run, project lock, activity checks, and disposable regression tests; integrate tests into Deployment Script Safety.
+- [ ] Certify the exact cleanup revision in CI and review installation/integration with the existing host maintenance procedure.
+- [ ] Publish independently reviewed, public-safe signed runtime bundles as durable GitHub Releases with verified asset digests. Actions artifacts alone are insufficient for removal.
+- [ ] Confirm installed active/previous runtime, authenticated restore, shared deployment lock coverage and post-health hook before enabling automatic old-release retirement.
+- [ ] Preserve local-only source and private migration/recovery evidence; remove no unverified release/worktree/backup. Keep private host audit results off GitHub.
+- [ ] Resume existing V1 accounting/production readiness backlog without changing trading admission during storage maintenance.
+
+- [x] Implement source-only durable runtime archive workflow: exact main push runs, signed provenance, disposable extraction, no VPS data, draft publication and byte-for-byte release asset download verification. [ ] Certify, publish and verify actual durable archives before release deletion.

@@ -41,6 +41,12 @@ const MAIN_ATTEST_JOB = [
   "            ${{ runner.temp }}/trusted-main-manifest/runtime-manifest.json",
   "            ${{ runner.temp }}/trusted-main-manifest/packaged-schema-evidence.txt"
 ];
+// Exact reviewed main-only candidate archive workflow. The owner requested
+// durable GitHub release publication. No general write exception is granted.
+// Any change to its trigger, read-only verification or publishing job requires
+// new review of this exact contract.
+const ARCHIVE_WORKFLOW_CONTRACT = "name: Durable Runtime Candidate Archive\n\non:\n  workflow_dispatch:\n    inputs:\n      source_sha:\n        description: Exact reviewed main commit to archive\n        required: true\n        type: string\n      hosted_run_id:\n        description: Successful exact-main Hosted Runtime Build Candidate push run\n        required: true\n        type: string\n      gate_run_id:\n        description: Successful exact-main Main Staging Release Gate push run\n        required: true\n        type: string\n\npermissions:\n  contents: read\n\nconcurrency:\n  group: durable-runtime-candidate-archive-${{ inputs.source_sha }}\n  cancel-in-progress: false\n\njobs:\n  verify:\n    if: github.repository == 'Chrix4u/irexpro' && github.ref == 'refs/heads/main'\n    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n    permissions:\n      contents: read\n      actions: read\n      attestations: read\n    env:\n      GH_TOKEN: ${{ github.token }}\n      SOURCE_SHA: ${{ inputs.source_sha }}\n      HOSTED_RUN: ${{ inputs.hosted_run_id }}\n      GATE_RUN: ${{ inputs.gate_run_id }}\n    steps:\n      - name: Checkout trusted archive verifier\n        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09\n        with:\n          ref: ${{ github.sha }}\n          persist-credentials: false\n      - name: Verify source-built archive, attestations and disposable restoration\n        run: |\n          set -Eeuo pipefail\n          test \"$(git rev-parse HEAD)\" = \"$GITHUB_SHA\"\n          python3 scripts/deployment/test-archive-verified-runtime.py\n          python3 scripts/deployment/archive-verified-runtime.py \\\n            --sha \"$SOURCE_SHA\" --hosted-run \"$HOSTED_RUN\" --gate-run \"$GATE_RUN\" \\\n            --bundle \"$RUNNER_TEMP/verified-runtime-archive\"\n      - name: Transfer only verified source-built archive assets\n        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f\n        with:\n          name: verified-durable-runtime-archive\n          path: ${{ runner.temp }}/verified-runtime-archive/\n          if-no-files-found: error\n          retention-days: 1\n          compression-level: 0\n\n  publish:\n    needs: verify\n    if: github.repository == 'Chrix4u/irexpro' && github.ref == 'refs/heads/main'\n    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n    permissions:\n      contents: write\n    env:\n      GH_TOKEN: ${{ github.token }}\n      SOURCE_SHA: ${{ inputs.source_sha }}\n      HOSTED_RUN: ${{ inputs.hosted_run_id }}\n      GATE_RUN: ${{ inputs.gate_run_id }}\n    steps:\n      # No checkout or execution of archive contents in the write-token job.\n      - name: Receive verified assets from this workflow run\n        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0\n        with:\n          name: verified-durable-runtime-archive\n          path: ${{ runner.temp }}/archive\n      - name: Publish immutable candidate archive and verify downloaded bytes\n        shell: bash\n        run: |\n          set -Eeuo pipefail\n          [[ \"$SOURCE_SHA\" =~ ^[0-9a-f]{40}$ ]]\n          [[ \"$HOSTED_RUN\" =~ ^[1-9][0-9]*$ && \"$GATE_RUN\" =~ ^[1-9][0-9]*$ ]]\n          tag=\"runtime-archive-$SOURCE_SHA\"\n          # Refuse an existing tag pointing anywhere except the exact source.\n          export ARCHIVE_TAG=\"$tag\"\n          existing_tag=\"$(gh api \"repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag\" --jq '.[] | select(.ref == (\"refs/tags/\" + env.ARCHIVE_TAG)) | .object.sha' 2>/dev/null)\"\n          test -z \"$existing_tag\" || test \"$existing_tag\" = \"$SOURCE_SHA\"\n          cd \"$RUNNER_TEMP/archive\"\n          test \"$(find . -mindepth 1 -maxdepth 1 -type f | wc -l)\" = 5\n          test \"$(find . -mindepth 1 -maxdepth 1 | wc -l)\" = 5\n          jq -e --arg sha \"$SOURCE_SHA\" --argjson hosted \"$HOSTED_RUN\" --argjson gate \"$GATE_RUN\" '\n            .sourceSha == $sha and .hostedRunId == $hosted and .gateRunId == $gate and\n            .status == \"VERIFIED_HOSTED_CANDIDATE_ARCHIVE_NOT_PRODUCTION_APPROVAL\"\n          ' ARCHIVE.json >/dev/null\n          sha256sum -c SHA256SUMS\n          # Never replace an existing release or asset. A failed new draft\n          # remains private pending repair rather than silently overwriting.\n          if gh release view \"$tag\" -R \"$GITHUB_REPOSITORY\" --json tagName >/dev/null 2>&1; then\n            echo \"Existing archive: verify exact assets without modifying them.\"\n          else\n            gh release create \"$tag\" ARCHIVE.json SHA256SUMS ai.zip manifest.zip node.zip \\\n              -R \"$GITHUB_REPOSITORY\" --target \"$SOURCE_SHA\" --draft --prerelease --latest=false \\\n              --title \"Signed runtime candidate archive $SOURCE_SHA\" \\\n              --notes \"Source-built hosted runtime archive. Not a deployment approval, operational rollback certification, or trading authorization.\"\n          fi\n          gh release view \"$tag\" -R \"$GITHUB_REPOSITORY\" --json tagName,targetCommitish,isDraft,isPrerelease,assets > \"$RUNNER_TEMP/release.json\"\n          jq -e --arg tag \"$tag\" --arg sha \"$SOURCE_SHA\" '\n            .tagName == $tag and .targetCommitish == $sha and .isPrerelease == true and\n            ([.assets[].name]|sort) == [\"ARCHIVE.json\",\"SHA256SUMS\",\"ai.zip\",\"manifest.zip\",\"node.zip\"]\n          ' \"$RUNNER_TEMP/release.json\" >/dev/null\n          mkdir \"$RUNNER_TEMP/downloaded\"\n          gh release download \"$tag\" -R \"$GITHUB_REPOSITORY\" --dir \"$RUNNER_TEMP/downloaded\"\n          for asset in ARCHIVE.json SHA256SUMS ai.zip manifest.zip node.zip; do\n            cmp \"$asset\" \"$RUNNER_TEMP/downloaded/$asset\"\n          done\n          if jq -e '.isDraft' \"$RUNNER_TEMP/release.json\" >/dev/null; then\n            gh release edit \"$tag\" -R \"$GITHUB_REPOSITORY\" --draft=false --prerelease=true --latest=false\n          fi\n          gh api \"repos/$GITHUB_REPOSITORY/git/ref/tags/$tag\" --jq .object.sha | grep -Fx \"$SOURCE_SHA\"\n          gh release view \"$tag\" -R \"$GITHUB_REPOSITORY\" --json isDraft,isPrerelease,url --jq .\n";
+
 const FLOATING_GITHUB_RUNNER = /^(?:ubuntu|windows|macos)-latest$/i;
 
 function stripMatchingQuotes(value) {
@@ -101,6 +107,11 @@ function isApprovedScopedWrite(workflowName, lines, lineIndex, permission) {
       .filter((line) => line.trim() && !line.trimStart().startsWith('#'))
       .map((line) => line.trimEnd());
     return JSON.stringify(actual) === JSON.stringify(MAIN_ATTEST_JOB);
+  }
+  if (workflowName === 'archive-verified-runtime.yml' && permission === 'contents') {
+    const bounds = jobBoundsForLine(lines, lineIndex);
+    return bounds?.job === 'publish' &&
+      lines.join('\n') === ARCHIVE_WORKFLOW_CONTRACT;
   }
   const approval = SCOPED_WRITE_APPROVALS.get(workflowName);
   if (!approval || approval.permission !== permission) return false;
@@ -366,6 +377,20 @@ export function runSelfTests() {
   }
   assert(auditWorkflowText('other.yml', fixture).failures.some((f) =>
     f.includes('unapproved token write permission')), 'another workflow must not sign');
+  assert(auditWorkflowText('archive-verified-runtime.yml', ARCHIVE_WORKFLOW_CONTRACT).failures.length === 0,
+    'exact reviewed archive workflow must pass');
+  for (const modified of [
+    ARCHIVE_WORKFLOW_CONTRACT.replace('workflow_dispatch:', 'pull_request:'),
+    ARCHIVE_WORKFLOW_CONTRACT.replace("github.ref == 'refs/heads/main'", "github.ref != 'refs/heads/main'"),
+    ARCHIVE_WORKFLOW_CONTRACT.replace('needs: verify', 'needs: []'),
+    ARCHIVE_WORKFLOW_CONTRACT.replace('sha256sum -c SHA256SUMS', 'echo unchecked'),
+    ARCHIVE_WORKFLOW_CONTRACT.replace('      contents: write', '      contents: write\n      actions: write'),
+  ]) {
+    assert(auditWorkflowText('archive-verified-runtime.yml', modified).failures.some((f) =>
+      f.includes('unapproved token write permission')), 'modified archive workflow must fail closed');
+  }
+  assert(auditWorkflowText('unrelated.yml', ARCHIVE_WORKFLOW_CONTRACT).failures.some((f) =>
+    f.includes('unapproved token write permission')), 'another workflow must not inherit archive permission');
   const codeqlWrite = auditWorkflowText(
     'codeql.yml',
     goodWorkflow('  security-events: write\n'),
