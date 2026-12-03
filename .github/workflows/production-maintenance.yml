@@ -1,0 +1,209 @@
+name: Production Maintenance (Protected)
+
+# Controlled, repository-side production maintenance authorization. This
+# workflow NEVER touches the production VPS, database, broker or runtime:
+# there are no credentials for that in GitHub. It provides:
+#   1. an explicit, protected operator approval gate (environment
+#      `production-maintenance` with a required reviewer and protected-branch
+#      policy);
+#   2. exact-revision verification (certified main SHA, successful hosted
+#      runtime build with signed provenance, green required CI, and a
+#      successful full disposable-PostgreSQL maintenance rehearsal for the
+#      exact same revision);
+#   3. the authorized operator execution package (exact phase commands and
+#      audit contracts) for the on-host orchestrator.
+# Trading activation is never part of this or any workflow; sessions are
+# started manually by the operator after the fence is released.
+
+on:
+  workflow_dispatch:
+    inputs:
+      approved-sha:
+        description: "Certified exact main revision (40 hex characters)"
+        required: true
+        type: string
+      hosted-run-id:
+        description: "Successful Hosted Runtime Build run id for that exact SHA"
+        required: true
+        type: string
+      operator-label:
+        description: "Human-readable maintenance operator identity (1-120 chars)"
+        required: true
+        type: string
+      max-backup-age-minutes:
+        description: "Maximum acceptable age of the freshest backup manifest"
+        required: false
+        default: "240"
+        type: string
+      confirmation:
+        description: "Type exactly: APPROVE PRODUCTION MAINTENANCE"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: production-maintenance-authorization
+  cancel-in-progress: false
+
+env:
+  REPO: Chrix4u/irexpro
+  APPROVED_SHA: ${{ inputs.approved-sha }}
+  HOSTED_RUN_ID: ${{ inputs.hosted-run-id }}
+
+jobs:
+  authorize:
+    name: Explicit operator approval and exact-revision verification
+    # Protected environment: required reviewer + protected branches only.
+    # The job does not start until the required reviewer approves.
+    if: >-
+      github.repository == 'Chrix4u/irexpro' &&
+      inputs.confirmation == 'APPROVE PRODUCTION MAINTENANCE'
+    environment:
+      name: production-maintenance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Validate dispatch inputs (never interpolated into the shell)
+        env:
+          OPERATOR_LABEL: ${{ inputs.operator-label }}
+          MAX_BACKUP_AGE: ${{ inputs.max-backup-age-minutes }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'HOLD: approved SHA malformed'; exit 12; }
+          [[ "$HOSTED_RUN_ID" =~ ^[0-9]+$ ]] || { echo 'HOLD: hosted run id malformed'; exit 12; }
+          [[ "$OPERATOR_LABEL" =~ ^[[:alnum:][:space:]._-]{1,120}$ ]] || { echo 'HOLD: operator label malformed'; exit 12; }
+          [[ "$MAX_BACKUP_AGE" =~ ^[1-9][0-9]{0,4}$ ]] || { echo 'HOLD: backup age malformed'; exit 12; }
+
+      - name: Verify the certified revision is still exact main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          main_sha="$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)"
+          test "$main_sha" = "$APPROVED_SHA" || { echo "HOLD: main advanced to $main_sha"; exit 12; }
+
+      - name: Verify the hosted runtime build run is a successful exact-main push run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          gh api "repos/$REPO/actions/runs/$HOSTED_RUN_ID" > run.json
+          jq -e --arg sha "$APPROVED_SHA" --arg run "$HOSTED_RUN_ID" '
+            (.id|tostring) == $run and .head_sha == $sha and
+            .head_branch == "main" and .event == "push" and
+            .path == ".github/workflows/hosted-runtime-build.yml" and
+            .status == "completed" and .conclusion == "success" and
+            .head_repository.full_name == "Chrix4u/irexpro"
+          ' run.json >/dev/null || { echo 'HOLD: hosted runtime run is not the successful exact-main build'; exit 12; }
+
+      - name: Verify the exact-revision runtime artifacts are still retained
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          gh api "repos/$REPO/actions/runs/$HOSTED_RUN_ID/artifacts?per_page=100" > artifacts.json
+          jq -e --arg sha "$APPROVED_SHA" '
+            [.artifacts[] | select(.expired == false and .name == ("irexpro-combined-runtime-manifest-" + $sha))] | length == 1
+          ' artifacts.json >/dev/null || { echo 'HOLD: exact-revision manifest artifact missing or expired'; exit 12; }
+          jq -e --arg sha "$APPROVED_SHA" '
+            [.artifacts[] | select(.expired == false and .name == ("irexpro-node-runtime-candidate-" + $sha))] | length == 1
+          ' artifacts.json >/dev/null || { echo 'HOLD: exact-revision node artifact missing or expired'; exit 12; }
+
+      - name: Verify green required CI on the exact revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          gh api "repos/$REPO/commits/$APPROVED_SHA/check-runs?per_page=100" > checks.json
+          failing="$(jq -r '[.check_runs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")] | length' checks.json)"
+          test "$failing" = 0 || { echo "HOLD: $failing required checks not green"; jq -r '.check_runs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | .name' checks.json; exit 12; }
+
+      - name: Verify a successful full maintenance rehearsal for the exact revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          deadline=$(( $(date +%s) + 900 ))
+          while :; do
+            status="$(gh api "repos/$REPO/actions/workflows/production-maintenance-rehearsal.yml/runs?head_sha=$APPROVED_SHA&per_page=1" --jq '[.workflow_runs[] | select(.event == "push" or .event == "pull_request")] | .[0].conclusion // "none"')"
+            if [ "$status" = "success" ]; then break; fi
+            if [ "$status" = "failure" ] || [ "$status" = "cancelled" ]; then
+              echo "HOLD: maintenance rehearsal for $APPROVED_SHA concluded $status"; exit 12
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo 'HOLD: no completed maintenance rehearsal run for the exact revision'; exit 12
+            fi
+            sleep 15
+          done
+
+      - name: Emit the authorization receipt
+        env:
+          OPERATOR_LABEL: ${{ inputs.operator-label }}
+          MAX_BACKUP_AGE: ${{ inputs.max-backup-age-minutes }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p evidence
+          {
+            echo "authorized_at_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "approved_sha=$APPROVED_SHA"
+            echo "hosted_runtime_run_id=$HOSTED_RUN_ID"
+            echo "operator_label=$OPERATOR_LABEL"
+            echo "max_backup_age_minutes=$MAX_BACKUP_AGE"
+            echo "approval_gate=protected_environment_production_maintenance"
+            echo "repository_side_only=true"
+            echo "vps_access=none"
+            echo "trading_activation=manual_operator_action_only"
+            echo "result=AUTHORIZED_FOR_OPERATOR_EXECUTION"
+          } > evidence/authorization.txt
+
+      - name: Retain the authorization receipt
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: production-maintenance-authorization-${{ env.APPROVED_SHA }}
+          path: evidence/authorization.txt
+          if-no-files-found: error
+          retention-days: 90
+
+  operator-execution-package:
+    name: Authorized operator execution package (no VPS access)
+    needs: [authorize]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the certified revision
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.APPROVED_SHA }}
+          persist-credentials: false
+      - name: Verify exact checkout
+        run: test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+      - name: Render the exact phase commands
+        env:
+          OPERATOR_LABEL: ${{ inputs.operator-label }}
+          MAX_BACKUP_AGE: ${{ inputs.max-backup-age-minutes }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p evidence
+          # The label format was validated in the authorize job (alnum,
+          # space, dot, underscore, hyphen only), so it cannot inject sed
+          # metacharacters here.
+          sed -e "s|@APPROVED_SHA@|$APPROVED_SHA|g" \
+              -e "s|@HOSTED_RUN_ID@|$HOSTED_RUN_ID|g" \
+              -e "s|@OPERATOR_LABEL@|$OPERATOR_LABEL|g" \
+              -e "s|@MAX_BACKUP_AGE_MINUTES@|$MAX_BACKUP_AGE|g" \
+              docs/runbooks/production-maintenance-phase-commands.template \
+              > evidence/authorized-operator-commands.txt
+          if grep -qE '@[A-Z_]+@' evidence/authorized-operator-commands.txt; then
+            echo 'HOLD: unresolved template placeholders' >&2
+            exit 1
+          fi
+      - name: Retain the operator package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: production-maintenance-operator-package-${{ env.APPROVED_SHA }}
+          path: evidence/authorized-operator-commands.txt
+          if-no-files-found: error
+          retention-days: 90

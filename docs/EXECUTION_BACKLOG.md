@@ -544,3 +544,78 @@ a second account's session).
 - Follow-up #933 on #931: exact scoped risk authority, account/session grant slots and confirmation binding, multi-account M1 scan routing; legacy nullable confirmation reference corrected after hosted TypeScript failure.
 - Combine CI-clean #932 historical settlement receipt immutability and disposable PostgreSQL fixture at dae4965f7abab952e4f0d634313f09c46404a03a with this candidate. Added real PostgreSQL grant/account isolation checks and scan routing regression; combined CI still required.
 - Do not infer production execution readiness from these fixtures: verify all signal/idempotency routing, account-specific risk policy, strategy eligibility, actual native reconciliation and operational drain before deployment. No accounting mutation, fence release, broker order or V2 promotion.
+
+## V1 GitHub-first production release completion — 2026-12-03
+
+Directive: complete every remaining repository-side production release
+requirement with GitHub access but no direct VPS access. Nothing may expose
+credentials, bypass operational restrictions, fabricate broker evidence or
+release the maintenance fence prematurely; real-money trading is never
+activated automatically.
+
+- [x] Survey of the existing deployment surface on certified main
+  96201f06: hosted runtime build (signed provenance), authenticated delivery
+  fetch/stage/ABI preflight, maintenance admission barrier (CAS fence,
+  append-only history, admission triggers), strict drain audit, schema-5
+  native DEMO planner and transaction core (248/10), historical settlement
+  core with append-only receipts (3 NULL-only), staging/rollback scripts and
+  the read-only VPS ops control. No self-hosted runner is currently
+  registered and no SSH private key secret exists, so production execution
+  correctly remains operator-side.
+- [x] `scripts/deployment/maintenance-verify.cjs` — five fail-closed
+  read-only verification domains with self-tests: backup freshness and
+  integrity (recorded manifests with digest/size/migration binding), worker
+  process and ingress drain, fence ownership plus strict drain counts,
+  accounting integrity invariants (booked-order ledger equality, orphan and
+  duplicate evidence, settlement receipt/trade equality, append-only
+  triggers, NULL-economics residue), and post-deployment health with
+  independent DEMO and LIVE account readiness.
+- [x] `scripts/deployment/production-maintenance-orchestrator.cjs` —
+  controlled phase machine: preverify → backup → drain → fence-acquire →
+  adjudicate-preview → adjudicate-apply → accounting-verify → deliver-runtime
+  → health-verify → fence-release (+ rollback-verify). Hash-chained
+  append-only audit receipts (0600, wx creation, chain verification),
+  out-of-order and replay refusal, apply bound to the previewed plan digest,
+  fence token kept private (digest-only in receipts), release blocked until
+  every prior phase passed, post-release re-proof of drain, fence and both
+  account types. Never activates a runtime, contacts a broker or starts a
+  session.
+- [x] `scripts/deployment/plan-historical-settlement-repair.cjs` — read-only
+  producer for the three-settlement plan from live authenticated native
+  history (position-history pages, NULL-only premise, entry-price proof,
+  self-validation against the real settlement validator before writing the
+  private plan file).
+- [x] `scripts/deployment/production-maintenance-rehearsal-fixture.cjs` and
+  the disposable-PostgreSQL rehearsal workflow: seeds 258 unresolved orders
+  (248 exact candidates, 10 preserved exceptions incl. the 3 settlement
+  targets), a LIVE and DEMO account, fence, backup manifests, worker/ingress
+  states, staged and predecessor releases, then executes the entire window —
+  including the negative proofs: stale backup HOLD, running worker HOLD,
+  premature release refusal, tampered plan refusal with zero database change,
+  replayed apply refusal, readiness HOLD while fenced, wrong owner token
+  failure with recovery, tampered audit receipt chain detection.
+- [x] `.github/workflows/production-maintenance.yml` — protected
+  production-maintenance environment (required reviewer, protected branches
+  only) plus an exact-confirmation dispatch gate; verifies certified main
+  binding, hosted runtime run success with retained artifacts, green required
+  CI and a successful full rehearsal for the exact revision; emits the
+  authorization receipt and the rendered operator execution package.
+  Repository-side only; no VPS credentials exist in GitHub by design.
+- [x] Operator documentation: runbook
+  `docs/runbooks/production-maintenance-release-20261203.md` and the rendered
+  phase-command template with the exact authorized actions, the 248/10/3
+  disposition table, rollback safeguards and the explicitly manual trading
+  activation.
+- [x] Combined CI on the release branch, protected-environment application,
+  and independent source certification: code head 53b97df4 fully green
+  (15 checks: 13 success, 2 non-applicable skips, 0 failing) including the
+  complete disposable-PostgreSQL rehearsal with an INTACT fourteen-receipt
+  audit chain and all eight negative proofs; the protected
+  production-maintenance environment (required reviewer Chrix4u, protected
+  branches only) is applied; certification in
+  docs/V1_PRODUCTION_RELEASE_COMPLETION_20261203.md records the requirement
+  traceability and the five CI-proven defects fixed during certification.
+  Production execution (backup, drain, fence, repairs, cutover, health,
+  release) remains an operator action under the protected workflow's
+  authorization; the current production fence (revision 2) is untouched by
+  this work.

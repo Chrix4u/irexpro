@@ -1,0 +1,404 @@
+"use strict";
+
+// Unit tests for the production maintenance rehearsal fixture and the
+// orchestrator's approval construction against the REAL compiled validators.
+// Pure logic only: no database, no network, no broker. The full transactional
+// rehearsal runs in the disposable-PostgreSQL CI workflow.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const fs = require("node:fs");
+const os = require("node:os");
+const crypto = require("node:crypto");
+
+const root = path.resolve(__dirname, "../..");
+const fixture = require("./production-maintenance-rehearsal-fixture.cjs");
+const { validatePlan } = require("./native-demo-repair-transaction.cjs");
+const orchestrator = require("./production-maintenance-orchestrator.cjs");
+const dist = (p) => require(path.join(root, "apps/api/dist", p));
+const settlement = dist(
+  "modules/broker/adapters/ctrader/ctrader-historical-settlement-repair",
+);
+
+const hash = (value) =>
+  crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+function syntheticState() {
+  const ownerId = crypto.randomUUID();
+  const connectionId = crypto.randomUUID();
+  const account = {
+    id: connectionId,
+    user_id: ownerId,
+    broker_id: "ctrader",
+    account_id: "1234",
+    account_currency: "USD",
+    account_type: "DEMO",
+    provider_broker_identity: null,
+    credential_generation: 3,
+    credential_status: "VERIFIED",
+    authorization_status: "ACTIVE",
+    status: "CONNECTED",
+    deleted_at: null,
+    encrypted_credentials: "fixture-only",
+    credential_iv: "fixture-only",
+    credential_tag: "fixture-only",
+    encryption_key_id: "fixture-only",
+  };
+  const now = Date.now();
+  const rows = [];
+  for (let n = 0; n < 258; n++) {
+    const isSettlementTarget = n >= 255;
+    const shift = (n - 255) * 10;
+    const row = {
+      orderId: crypto.randomUUID(),
+      tradeId: crypto.randomUUID(),
+      connectionId,
+    };
+    if (isSettlementTarget) {
+      rows.push({
+        ...row,
+        reason: "UNPROVEN",
+        __settlementIndex: n - 255,
+        __trade: {
+          tradeId: row.tradeId,
+          tradeVersion: String(1000 + n),
+          positionId: 500000 + shift,
+          openingOrderId: 500100 + shift,
+          openedAt: now - 3600000 - n * 1000,
+          localClosedAt: now - 3500000 - n * 1000,
+        },
+      });
+    } else if (n >= 248) {
+      rows.push({ ...row, reason: "UNPROVEN" });
+    } else {
+      rows.push({
+        ...row,
+        reason: "EXACT_PROOF_CANDIDATE",
+        proof: {
+          matched: true,
+          quantity: "0.1",
+          price: "1.1",
+          dealId: String(200000 + n),
+          orderId: String(300000 + n),
+          positionRef: String(400000 + n),
+          nativeMarketClose: {
+            accountId: "1234",
+            orderId: String(300000 + n),
+            dealId: String(200000 + n),
+            positionRef: String(400000 + n),
+            orderType: 1,
+            orderStatus: 2,
+            closingOrder: true,
+            dealStatus: 2,
+            volume: 1000000,
+            executedVolume: 1000000,
+            closedVolume: 1000000,
+            price: "1.1",
+            executedAt: now - 3400000 - n * 1000,
+          },
+        },
+        scope: {
+          ownerId,
+          accountId: "1234",
+          currency: "USD",
+          credentialGeneration: 3,
+          accountIdentitySha256: hash(Object.values(account)),
+          orderVersion: String(5000 + n),
+          tradeVersion: String(1000 + n),
+        },
+      });
+    }
+  }
+  return {
+    owner: ownerId,
+    connection: connectionId,
+    account,
+    accountVersion: "9",
+    rows,
+  };
+}
+
+const state = syntheticState();
+const candidatesCount = state.rows.filter(
+  (r) => r.reason === "EXACT_PROOF_CANDIDATE",
+).length;
+
+test("fixture cohort matches the certified historical evidence (248/10 + 3)", () => {
+  assert.equal(candidatesCount, 248);
+  assert.equal(state.rows.length, 258);
+  assert.equal(
+    state.rows.filter((r) => r.__settlementIndex !== undefined).length,
+    3,
+  );
+});
+
+test("native plan passes the real transaction-core validator", () => {
+  const plan = fixture.nativePlan(state);
+  assert.equal(plan.schema, 5);
+  assert.equal(plan.readOnly, true);
+  assert.equal(plan.rows.length, 258);
+  const candidates = plan.rows
+    .filter((r) => r.reason === "EXACT_PROOF_CANDIDATE")
+    .sort((a, b) => a.orderId.localeCompare(b.orderId));
+  assert.equal(candidates.length, 248);
+  const approval = orchestrator.constructNativeApproval(
+    plan,
+    candidates,
+    2,
+    crypto.randomUUID(),
+  );
+  // The real fail-closed validator from the transaction core must accept it.
+  validatePlan(plan, approval);
+  assert.equal(approval.count, 248);
+});
+
+test("native plan survives the private-file round trip used by the orchestrator", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "plan-roundtrip-"));
+  try {
+    const plan = fixture.nativePlan(state);
+    const file = path.join(dir, "native-demo-maintenance-plan-1.json");
+    fs.writeFileSync(file, JSON.stringify(plan, null, 2) + "\n", {
+      mode: 0o600,
+    });
+    const loaded = JSON.parse(fs.readFileSync(file, "utf8"));
+    const candidates = loaded.rows
+      .filter((r) => r.reason === "EXACT_PROOF_CANDIDATE")
+      .sort((a, b) => a.orderId.localeCompare(b.orderId));
+    const approval = orchestrator.constructNativeApproval(
+      loaded,
+      candidates,
+      2,
+      crypto.randomUUID(),
+    );
+    validatePlan(loaded, approval);
+    assert.equal(approval.hash, loaded.planSha256);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("settlement plan survives the private-file round trip used by the orchestrator", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "settlement-roundtrip-"));
+  try {
+    const plan = fixture.settlementPlan(state);
+    const file = path.join(dir, "historical-settlement-plan-1.json");
+    fs.writeFileSync(file, JSON.stringify(plan, null, 2) + "\n", {
+      mode: 0o600,
+    });
+    const loaded = JSON.parse(fs.readFileSync(file, "utf8"));
+    const approval = {
+      ownerId: loaded.ownerId,
+      receiptHash: settlement.historicalSettlementHash(loaded),
+      count: loaded.rows.length,
+      revision: "2",
+      token: crypto.randomUUID(),
+    };
+    settlement.validateHistoricalSettlementPlan(loaded, approval);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("native plan approval binding fails on any mutation", () => {
+  const plan = fixture.nativePlan(state);
+  const candidates = plan.rows.filter(
+    (r) => r.reason === "EXACT_PROOF_CANDIDATE",
+  );
+  const approval = orchestrator.constructNativeApproval(
+    plan,
+    candidates,
+    2,
+    crypto.randomUUID(),
+  );
+  assert.throws(() => validatePlan({ ...plan, cohort: 257 }, approval));
+  assert.throws(() => validatePlan(plan, { ...approval, count: 247 }));
+  assert.throws(() =>
+    validatePlan(plan, { ...approval, receiptHash: "0".repeat(64) }),
+  );
+});
+
+test("settlement plan passes the real settlement validator", () => {
+  const plan = fixture.settlementPlan(state);
+  assert.equal(plan.schema, 1);
+  assert.equal(plan.rows.length, 3);
+  const approval = {
+    ownerId: plan.ownerId,
+    receiptHash: settlement.historicalSettlementHash(plan),
+    count: plan.rows.length,
+    revision: "2",
+    token: crypto.randomUUID(),
+  };
+  settlement.validateHistoricalSettlementPlan(plan, approval);
+});
+
+test("settlement plan rejects stale, foreign and mutated approvals", () => {
+  const plan = fixture.settlementPlan(state);
+  const approval = {
+    ownerId: plan.ownerId,
+    receiptHash: settlement.historicalSettlementHash(plan),
+    count: plan.rows.length,
+    revision: "2",
+    token: crypto.randomUUID(),
+  };
+  const stale = { ...plan, completedAt: Date.now() - 120000 };
+  assert.throws(
+    () =>
+      settlement.validateHistoricalSettlementPlan(stale, {
+        ...approval,
+        receiptHash: settlement.historicalSettlementHash(stale),
+      }),
+    /SETTLEMENT_PLAN_STALE/,
+  );
+  assert.throws(() =>
+    settlement.validateHistoricalSettlementPlan(plan, {
+      ...approval,
+      ownerId: crypto.randomUUID(),
+    }),
+  );
+  assert.throws(() =>
+    settlement.validateHistoricalSettlementPlan(
+      { ...plan, rows: plan.rows.slice(0, 2) },
+      approval,
+    ),
+  );
+});
+
+test("orchestrator phase machine enforces order and immutability", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orch-test-"));
+  try {
+    const context = {
+      operatorLabel: "unit",
+      __startedAt: Date.now(),
+      __contextDigest: "e".repeat(64),
+    };
+    const receipts = [];
+    const run = (phase, status) => {
+      const receipt = orchestrator.appendReceipt(
+        dir,
+        phase,
+        status,
+        { phase },
+        context,
+      );
+      receipts.push({ fileName: "x", receipt });
+      return receipt;
+    };
+    run("preverify", "PASS");
+    assert.equal(orchestrator.nextPhase(receipts), "backup");
+    assert.equal(
+      orchestrator.canRunPhase(receipts, "adjudicate-apply").reason,
+      "PHASE_OUT_OF_ORDER",
+    );
+    assert.equal(orchestrator.canRunPhase(receipts, "fence-release").ok, false);
+    run("backup", "HOLD");
+    // A HOLD does not advance the machine; the phase may be retried.
+    assert.equal(orchestrator.nextPhase(receipts), "backup");
+    assert.equal(orchestrator.canRunPhase(receipts, "backup").ok, true);
+    run("backup", "PASS");
+    run("drain", "PASS");
+    run("fence-acquire", "PASS");
+    // rollback verification is allowed mid-window but not before the fence.
+    assert.equal(
+      orchestrator.canRunPhase(receipts, "rollback-verify").ok,
+      true,
+    );
+    run("rollback-verify", "PASS");
+    assert.deepEqual(orchestrator.verifyAuditChain(receipts), []);
+    // Every phase before release must pass; simulate full happy path.
+    for (const phase of [
+      "adjudicate-preview",
+      "adjudicate-apply",
+      "accounting-verify",
+      "deliver-runtime",
+      "health-verify",
+    ])
+      run(phase, "PASS");
+    assert.equal(orchestrator.nextPhase(receipts), "fence-release");
+    assert.equal(orchestrator.canRunPhase(receipts, "fence-release").ok, true);
+    // Repairs and the release both require proven rollback readiness; a
+    // history without a PASS rollback-verify receipt is refused.
+    const noRollback = receipts.filter(
+      (r) => r.receipt.phase !== "rollback-verify",
+    );
+    const applyChain = noRollback.filter(
+      (r) => r.receipt.phase !== "adjudicate-apply",
+    );
+    assert.equal(
+      orchestrator.canRunPhase(applyChain, "adjudicate-apply").reason,
+      "ROLLBACK_VERIFICATION_REQUIRED",
+    );
+    assert.equal(
+      orchestrator.canRunPhase(noRollback, "fence-release").reason,
+      "ROLLBACK_VERIFICATION_REQUIRED",
+    );
+    // A HOLD in the middle blocks the release after a fresh audit dir replay.
+    const blocked = [];
+    for (const r of receipts) blocked.push(r);
+    blocked.splice(
+      blocked.findIndex((r) => r.receipt.phase === "health-verify"),
+      1,
+      {
+        fileName: "x",
+        receipt: {
+          ...blocked.find((r) => r.receipt.phase === "health-verify").receipt,
+          status: "HOLD",
+        },
+      },
+    );
+    assert.equal(orchestrator.canRunPhase(blocked, "fence-release").ok, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("audit chain verification detects tampering and reordering", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "audit-tamper-"));
+  try {
+    const context = {
+      operatorLabel: "unit",
+      __startedAt: Date.now(),
+      __contextDigest: "e".repeat(64),
+    };
+    orchestrator.appendReceipt(dir, "preverify", "PASS", {}, context);
+    orchestrator.appendReceipt(dir, "backup", "PASS", {}, context);
+    const problems = orchestrator.verifyAuditChain(
+      orchestrator.loadReceipts(dir).receipts,
+    );
+    assert.deepEqual(problems, []);
+    const second = path.join(dir, "0002-receipt.json");
+    const receipt = JSON.parse(fs.readFileSync(second, "utf8"));
+    receipt.evidence.sneaky = true;
+    fs.writeFileSync(second, JSON.stringify(receipt, null, 2) + "\n");
+    assert.ok(
+      orchestrator
+        .verifyAuditChain(orchestrator.loadReceipts(dir).receipts)
+        .some((p) => p.startsWith("RECEIPT_DIGEST")),
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("context validation accepts the clean rehearsal context shape", () => {
+  const ctx = {
+    mode: "rehearsal",
+    operatorLabel: "rehearsal-operator",
+    approvedSha: fixture.APPROVED_SHA,
+    auditDir: "/tmp/audit",
+    backup: { manifestDir: "/tmp/b", maxAgeMinutes: 240 },
+    drain: { processStateFile: "/tmp/p.json", ingressStateFile: "/tmp/i.json" },
+    adjudication: {
+      planDir: "/tmp/plans",
+      expectedCandidates: 248,
+      expectedExceptions: 10,
+      expectedSettlements: 3,
+    },
+    runtime: {
+      releasesRoot: "/tmp/releases",
+      predecessorSha: fixture.PREDECESSOR_SHA,
+    },
+    health: { probeFile: "/tmp/probe.json" },
+  };
+  assert.deepEqual(orchestrator.validateContext(ctx), []);
+});

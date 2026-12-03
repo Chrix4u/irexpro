@@ -1,0 +1,152 @@
+AUTHORIZED PRODUCTION MAINTENANCE — EXACT OPERATOR PHASE COMMANDS
+=================================================================
+
+Certified revision: @APPROVED_SHA@
+Hosted runtime build run: @HOSTED_RUN_ID@
+Operator: @OPERATOR_LABEL@
+Maximum backup age: @MAX_BACKUP_AGE_MINUTES@ minutes
+
+Rendered by the protected `production-maintenance` GitHub workflow after
+explicit reviewer approval. Repository-side only: GitHub holds no VPS
+credentials. Execute every command on the production host as the maintenance
+operator, in this exact order. Every phase fails closed; a HOLD stops the
+window until the blocker is resolved. Nothing here places, closes or cancels
+any broker order, and no trading session starts automatically.
+
+PREREQUISITES (operator, before the window)
+-------------------------------------------
+export RELEASES=/home/lightworld/webapps/irexpro-releases
+export CERTIFIED="$RELEASES/@APPROVED_SHA@"
+export MAINT="$CERTIFIED/maintenance-window"
+export AUDIT="$MAINT/audit"; export PLANS="$MAINT/plans"
+export BACKUPS="$MAINT/backup-manifests"
+export PREDECESSOR="$(readlink -f "$RELEASES/current" | xargs basename)"
+test -d "$CERTIFIED/release-evidence"   # staged authenticated release exists
+umask 077
+mkdir -p "$AUDIT" "$PLANS" "$BACKUPS"
+chmod 700 "$MAINT" "$AUDIT" "$PLANS" "$BACKUPS"
+# The certified repair cores and scripts run from the staged release tree:
+export STAGING_ROOT="$CERTIFIED"
+
+1. FRESH BACKUP (operator action, recorded)
+-------------------------------------------
+DUMP="$MAINT/backup-$(date -u +%Y%m%dT%H%M%SZ).dump"
+pg_dump -h 127.0.0.1 -U irexpro -d irexpro_prod -Fc -f "$DUMP"
+MIG_COUNT="$(psql -h 127.0.0.1 -U irexpro -d irexpro_prod -At \
+  -c 'SELECT count(*) FROM migrations_table')"
+MIG_DIGEST="$(psql -h 127.0.0.1 -U irexpro -d irexpro_prod -At \
+  -c "SELECT md5(string_agg(timestamp::text || ':' || name, ',' ORDER BY timestamp, name)) FROM migrations_table")"
+node "$CERTIFIED/scripts/deployment/maintenance-verify.cjs" \
+  --domain backup --manifest-dir "$BACKUPS" --record \
+  --dump-file "$DUMP" --database irexpro_prod \
+  --operator-label "@OPERATOR_LABEL@" \
+  --migration-count "$MIG_COUNT" --migration-digest "$MIG_DIGEST"
+
+2. WORKER AND INGRESS DRAIN EVIDENCE (operator action)
+------------------------------------------------------
+# Stop the AI/API workers (scheduler and collectors first; sessions are
+# already ENDED; the strict drain audit must show zero inflight activity).
+pm2 jlist > "$MAINT/process-state.json"
+cat > "$MAINT/ingress-state.json" <<'JSON'
+{"api":{"status":"maintenance"},"web":{"status":"maintenance"},
+ "admin":{"status":"maintenance"},"ai":{"status":"maintenance"}}
+JSON
+chmod 600 "$MAINT/process-state.json" "$MAINT/ingress-state.json"
+
+3. MAINTENANCE CONTEXT (operator action)
+----------------------------------------
+cat > "$MAINT/context.json" <<JSON
+{
+  "mode": "production",
+  "operatorLabel": "@OPERATOR_LABEL@",
+  "approvedSha": "@APPROVED_SHA@",
+  "hostedRunId": @HOSTED_RUN_ID@,
+  "auditDir": "$AUDIT",
+  "backup": {
+    "manifestDir": "$BACKUPS",
+    "maxAgeMinutes": @MAX_BACKUP_AGE_MINUTES@,
+    "expectedDatabase": "irexpro_prod"
+  },
+  "drain": {
+    "processStateFile": "$MAINT/process-state.json",
+    "ingressStateFile": "$MAINT/ingress-state.json"
+  },
+  "adjudication": {
+    "planDir": "$PLANS",
+    "expectedCandidates": 248,
+    "expectedExceptions": 10,
+    "expectedSettlements": 3
+  },
+  "runtime": {
+    "releasesRoot": "$RELEASES",
+    "predecessorSha": "$PREDECESSOR"
+  },
+  "health": { "probeFile": "$MAINT/health-probes.json" },
+  "distRoot": "$CERTIFIED/apps/api/dist"
+}
+JSON
+chmod 600 "$MAINT/context.json"
+
+4. PHASES (operator executes, in order; each prints one JSON verdict and
+   appends one immutable hash-chained audit receipt)
+------------------------------------------------------------------------
+ORCH() { node "$CERTIFIED/scripts/deployment/production-maintenance-orchestrator.cjs" \
+  --context "$MAINT/context.json" "$@"; }
+ORCH --phase preverify
+ORCH --phase backup
+ORCH --phase drain
+ORCH --phase fence-acquire
+
+# Inside the fence: generate the FRESH private plans (read-only planners that
+# bind live authenticated native evidence; they must be consumed within sixty
+# seconds by the preview and apply phases):
+IREXPRO_DEMO_PLAN_DIR="$PLANS" \
+  node "$CERTIFIED/scripts/deployment/plan-native-demo-order-repair.cjs"
+IREXPRO_SETTLEMENT_PLAN_DIR="$PLANS" \
+  node "$CERTIFIED/scripts/deployment/plan-historical-settlement-repair.cjs"
+
+ORCH --phase adjudicate-preview
+ORCH --phase adjudicate-apply
+ORCH --phase accounting-verify
+ORCH --phase rollback-verify
+ORCH --phase deliver-runtime
+
+5. RUNTIME CUTOVER (operator action, between deliver-runtime and health-verify)
+-------------------------------------------------------------------------------
+# Switch the PM2 services to the staged authenticated release for
+# @APPROVED_SHA@ following the reviewed cutover procedure. The predecessor
+# release must remain installed for rollback. No database or broker action.
+
+6. POST-CUTOVER HEALTH PROBES (operator action)
+-----------------------------------------------
+cat > "$MAINT/health-probes.json" <<'JSON'
+{"apiLive":{"status":"http","httpStatus":200},"apiReady":{"status":"http","httpStatus":200},
+ "web":{"status":"http","httpStatus":200},"admin":{"status":"http","httpStatus":200},
+ "ai":{"status":"http","httpStatus":200}}
+JSON
+chmod 600 "$MAINT/health-probes.json"
+ORCH --phase health-verify
+ORCH --phase fence-release
+
+7. AUDIT (operator action, retain forever)
+------------------------------------------
+ORCH --verify-audit
+ORCH --audit-report > "$MAINT/audit-report.json"
+# Attach the sanitized audit report (contains no private values) to the
+# maintenance tracking issue. The fence-token file may be destroyed after
+# the release receipt is recorded.
+
+8. TRADING (explicitly NOT automated)
+-------------------------------------
+# DEMO or LIVE trading sessions are started manually by the owner from the
+# application. Nothing in this workflow, these scripts or the release starts
+# a session, places an order or moves funds automatically.
+
+ROLLBACK (abort path)
+---------------------
+# If any phase HOLDs irrecoverably or the cutover fails:
+#   1. keep or restore the predecessor release ("$PREDECESSOR");
+#   2. restore the database from the recorded backup dump (pg_restore);
+#   3. re-run health-verify; only then release the fence or keep it held;
+#   4. record the rollback in the maintenance tracking issue with the full
+#      audit chain retained. The orchestrator never rolls back automatically.

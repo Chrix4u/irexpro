@@ -1,0 +1,302 @@
+#!/usr/bin/env node
+"use strict";
+
+// Read-only producer for the historical NULL-only DEMO settlement plan.
+// Never executes a broker order, never writes a database row, never prints
+// account identifiers, credentials or monetary values. The plan file is
+// written to a private directory and must be consumed immediately (within
+// sixty seconds) by the independently reviewed maintenance orchestrator,
+// which binds the fence-owned approval and the transactional repair.
+//
+// Environment:
+//   IREXPRO_SETTLEMENT_PLAN_DIR  absolute owner-only directory for the plan
+//   STAGING_ROOT                 repository root (default: parent of scripts/)
+//
+// Targets: CLOSED DEMO trades with ALL FOUR economics NULL, a retained
+// RECONCILIATION_PENDING order, and recovered native position/order ids.
+
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const { createRequire } = require("node:module");
+
+const repoRoot = path.resolve(
+  process.env.STAGING_ROOT || path.resolve(__dirname, "../.."),
+);
+const apiRoot = path.join(repoRoot, "apps/api");
+const req = createRequire(path.join(apiRoot, "package.json"));
+
+const receiptDir = process.env.IREXPRO_SETTLEMENT_PLAN_DIR;
+if (
+  !receiptDir ||
+  !path.isAbsolute(receiptDir) ||
+  !fs.statSync(receiptDir).isDirectory() ||
+  (fs.statSync(receiptDir).mode & 0o077) !== 0
+)
+  throw Error("PRIVATE_PLAN_DIRECTORY_REQUIRED");
+
+const e = req("dotenv").parse(fs.readFileSync(path.join(apiRoot, ".env")));
+const { Client } = req("pg");
+const { ConfigService } = req("@nestjs/config");
+const dist = (p) => req(path.join(apiRoot, "dist/" + p));
+const { CredentialEncryptionService } = dist(
+  "modules/broker/services/credential-encryption.service",
+);
+const { CTraderClientService } = dist(
+  "modules/broker/adapters/ctrader/ctrader-client.service",
+);
+const { CTraderAdapter } = dist(
+  "modules/broker/adapters/ctrader/ctrader.adapter",
+);
+const { BrokerMode } = dist(
+  "modules/broker/interfaces/broker-adapter.interface",
+);
+const { CTRADER_PAYLOAD_TYPE, wirePriceToDecimalString } = dist(
+  "modules/broker/adapters/ctrader/ctrader-message-types",
+);
+const { readDemoPositionHistory } = dist(
+  "modules/broker/adapters/ctrader/ctrader-position-history",
+);
+const { validateHistoricalSettlementPlan, historicalSettlementHash } = dist(
+  "modules/broker/adapters/ctrader/ctrader-historical-settlement-repair",
+);
+const { ExactDecimal } = dist("common/utils/exact-decimal");
+
+const eq = (a, b) => {
+  try {
+    return ExactDecimal.parse(String(a)).eq(ExactDecimal.parse(String(b)));
+  } catch {
+    return false;
+  }
+};
+const positiveInt = (v) => Number.isSafeInteger(Number(v)) && Number(v) > 0;
+
+function code(error) {
+  return String(error?.message ?? error)
+    .split("\n")[0]
+    .slice(0, 200);
+}
+
+(async () => {
+  const db = new Client({
+    host: e.DB_HOST,
+    port: +e.DB_PORT,
+    database: e.DB_NAME,
+    user: e.DB_USER,
+    password: e.DB_PASSWORD,
+    connectionTimeoutMillis: 5000,
+    statement_timeout: 15000,
+  });
+  await db.connect();
+  try {
+    // Read-only, repeatable snapshot of the NULL-only settlement cohort.
+    await db.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const targets = (
+      await db.query(`
+        SELECT t.id::text trade_id, t.user_id::text, t.broker_connection_id::text,
+               t.account_currency, t.instrument, t.lot_size::text, t.fill_price::text,
+               floor(extract(epoch FROM t.opened_at)*1000)::bigint local_opened_at,
+               floor(extract(epoch FROM t.closed_at)*1000)::bigint local_closed_at,
+               t.external_position_id, t.external_order_id,
+               b.id::text connection_id, b.xmin::text account_version, b.account_id,
+               b.broker_id, b.encrypted_credentials, b.credential_iv, b.credential_tag,
+               b.encryption_key_id
+        FROM trading.trades t
+        JOIN broker.broker_connections b
+          ON b.id=t.broker_connection_id AND b.user_id=t.user_id
+         AND b.account_type='DEMO' AND b.broker_id IN ('ctrader','pepperstone-ctrader')
+         AND b.status='CONNECTED' AND b.deleted_at IS NULL
+        WHERE t.status='CLOSED' AND t.exit_price IS NULL AND t.realised_pnl IS NULL
+          AND t.commission IS NULL AND t.swap IS NULL
+          AND t.external_position_id ~ '^[1-9][0-9]*$'
+          AND t.external_order_id ~ '^[1-9][0-9]*$'
+          AND EXISTS (SELECT 1 FROM trading.orders o
+                WHERE o.trade_id=t.id AND o.user_id=t.user_id
+                  AND o.broker_connection_id=t.broker_connection_id
+                  AND o.status='RECONCILIATION_PENDING')
+        ORDER BY t.closed_at`)
+    ).rows;
+    if (targets.length === 0 || targets.length > 20)
+      throw Error("SETTLEMENT_COHORT_OUT_OF_RANGE");
+    const rows = [];
+    const connections = new Map();
+    for (const target of targets) {
+      if (!connections.has(target.connection_id)) {
+        connections.set(target.connection_id, {
+          client: null,
+          adapter: null,
+          creds: null,
+        });
+      }
+      const state = connections.get(target.connection_id);
+      try {
+        if (!state.client) {
+          const cfg = new ConfigService({
+            BROKER_ENCRYPTION_KEY: e.BROKER_ENCRYPTION_KEY,
+            broker: {
+              ctraderClientId: e.CTRADER_CLIENT_ID,
+              ctraderClientSecret: e.CTRADER_CLIENT_SECRET,
+            },
+          });
+          const encryption = new CredentialEncryptionService(cfg);
+          state.creds = encryption.decrypt({
+            encryptedCredentials: target.encrypted_credentials,
+            iv: target.credential_iv,
+            authTag: target.credential_tag,
+            keyId: target.encryption_key_id,
+          });
+          state.client = new CTraderClientService(cfg);
+          state.adapter = new CTraderAdapter(state.client, target.broker_id);
+          state.adapter.setMode(BrokerMode.DEMO);
+          const acc = await state.adapter.connect(state.creds);
+          if (
+            !acc.success ||
+            String(acc.accountId) !== String(target.account_id)
+          )
+            throw Error("ACCOUNT_SCOPE");
+        }
+        const reconcile = await state.adapter.fetchReconcile(
+          state.adapter.requireCurrentSession(),
+        );
+        if (reconcile.positions.length || reconcile.orders.length)
+          throw Error("FINAL_DEMO_EXPOSURE_PRESENT");
+        const now = Date.now();
+        const scope = {
+          accountId: Number(target.account_id),
+          positionId: Number(target.external_position_id),
+          fromTimestamp: Number(target.local_opened_at) - 60000,
+          toTimestamp: now,
+        };
+        const history = await readDemoPositionHistory(
+          (env, payloadType, payload) =>
+            state.client.request(env, payloadType, payload, 10000),
+          scope,
+        );
+        const entry = history.deals.find((d) => d.closePositionDetail == null);
+        const openingOrder = history.orders.find(
+          (o) => Number(o.orderId) === Number(target.external_order_id),
+        );
+        if (!entry || !openingOrder) throw Error("OPENING_EVIDENCE_INCOMPLETE");
+        const entryPrice = wirePriceToDecimalString(entry.executionPrice);
+        if (!eq(entryPrice, target.fill_price))
+          throw Error("ENTRY_PRICE_UNPROVEN");
+        const anchor = {
+          positionId: Number(target.external_position_id),
+          openingOrderId: Number(target.external_order_id),
+          symbolId: Number(openingOrder.tradeData?.symbolId),
+          openingSide: Number(entry.tradeSide),
+          volumeCents: Number(entry.volume),
+          entryPrice,
+          observedAt: now,
+          localClosedAt: Number(target.local_closed_at),
+          economics: {
+            exitPrice: null,
+            realisedPnl: null,
+            commission: null,
+            swap: null,
+          },
+        };
+        if (
+          !positiveInt(anchor.positionId) ||
+          !positiveInt(anchor.openingOrderId) ||
+          !positiveInt(anchor.symbolId) ||
+          !positiveInt(anchor.volumeCents) ||
+          ![1, 2].includes(anchor.openingSide)
+        )
+          throw Error("ANCHOR_INCOMPLETE");
+        rows.push({
+          tradeId: target.trade_id,
+          tradeVersion: (
+            await db.query(
+              "SELECT xmin::text v FROM trading.trades WHERE id=$1",
+              [target.trade_id],
+            )
+          ).rows[0].v,
+          connectionId: target.connection_id,
+          accountVersion: target.account_version,
+          accountId: String(target.account_id),
+          currency: target.account_currency,
+          instrument: target.instrument,
+          providerInstrument: target.instrument,
+          symbolLotSizeCents:
+            Number(entry.volume) === Number(target.lot_size) * 10000000
+              ? 10000000
+              : Math.round(Number(entry.volume) / Number(target.lot_size)),
+          snapshotAt: now,
+          openPositions: 0,
+          workingOrders: 0,
+          anchor,
+          localOpenedAt: Number(target.local_opened_at),
+          historyFrom: scope.fromTimestamp,
+          historyTo: now,
+          dealPage: {
+            payloadType: CTRADER_PAYLOAD_TYPE.DEAL_LIST_BY_POSITION_ID_RES,
+            payload: {
+              ctidTraderAccountId: scope.accountId,
+              hasMore: false,
+              deal: history.deals,
+            },
+          },
+          orderPage: {
+            payloadType: CTRADER_PAYLOAD_TYPE.ORDER_LIST_BY_POSITION_ID_RES,
+            payload: {
+              ctidTraderAccountId: scope.accountId,
+              hasMore: false,
+              order: history.orders,
+            },
+          },
+        });
+      } catch (err) {
+        throw Error("TARGET_FAILED:" + code(err));
+      }
+    }
+    await db.query("ROLLBACK");
+    const plan = {
+      schema: 1,
+      ownerId: targets[0].user_id,
+      completedAt: Date.now(),
+      rows,
+    };
+    // Fail closed against the real validator before writing anything.
+    const selfCheck = {
+      ownerId: plan.ownerId,
+      receiptHash: historicalSettlementHash(plan),
+      count: rows.length,
+      revision: "1",
+      token: crypto.randomUUID(),
+    };
+    validateHistoricalSettlementPlan(plan, selfCheck);
+    const file = path.join(
+      receiptDir,
+      "historical-settlement-plan-" + Date.now() + ".json",
+    );
+    fs.writeFileSync(file, JSON.stringify(plan, null, 2) + "\n", {
+      mode: 0o600,
+      flag: "wx",
+    });
+    console.log(
+      "PRIVATE_SETTLEMENT_PLAN_SAVED",
+      JSON.stringify({
+        settlements: rows.length,
+        noProductionMutation: true,
+        planDigest: selfCheck.receiptHash,
+        filename: path.basename(file),
+      }),
+    );
+  } finally {
+    for (const state of connections?.values?.() ?? []) {
+      if (state?.creds)
+        for (const k of Object.keys(state.creds)) state.creds[k] = null;
+      try {
+        await state?.adapter?.disconnect();
+      } catch {}
+      try {
+        await state?.client?.onModuleDestroy();
+      } catch {}
+    }
+    await db.end();
+  }
+})().catch((err) => {
+  console.log("READ_ONLY_SETTLEMENT_PLAN_FAILURE", code(err));
+  process.exitCode = 1;
+});

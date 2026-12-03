@@ -1,0 +1,358 @@
+name: Production Maintenance Rehearsal
+
+on:
+  pull_request:
+    paths:
+      - "scripts/deployment/maintenance-verify.cjs"
+      - "scripts/deployment/production-maintenance-orchestrator.cjs"
+      - "scripts/deployment/production-maintenance-rehearsal-fixture.cjs"
+      - "scripts/deployment/plan-historical-settlement-repair.cjs"
+      - "scripts/deployment/native-demo-repair-transaction.cjs"
+      - "scripts/deployment/test-production-maintenance-rehearsal.cjs"
+      - "apps/api/src/database/migrations/**"
+      - "apps/api/src/modules/execution/orders/**"
+      - "apps/api/src/modules/broker/adapters/ctrader/ctrader-historical-settlement-repair.ts"
+      - ".github/workflows/production-maintenance-rehearsal.yml"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/deployment/maintenance-verify.cjs"
+      - "scripts/deployment/production-maintenance-orchestrator.cjs"
+      - "scripts/deployment/production-maintenance-rehearsal-fixture.cjs"
+      - "scripts/deployment/plan-historical-settlement-repair.cjs"
+      - "scripts/deployment/native-demo-repair-transaction.cjs"
+      - "scripts/deployment/test-production-maintenance-rehearsal.cjs"
+      - "apps/api/src/database/migrations/**"
+      - "apps/api/src/modules/execution/orders/**"
+      - "apps/api/src/modules/broker/adapters/ctrader/ctrader-historical-settlement-repair.ts"
+      - ".github/workflows/production-maintenance-rehearsal.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-maintenance-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22"
+  PNPM_VERSION: "10.34.5"
+  POSTGRES_CONTAINER_IMAGE: postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55 # Docker Official Image
+  POSTGRES_PASSWORD: ci_disposable_password
+  CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+  DB_HOST: localhost
+  DB_PORT: "5432"
+  DB_USER: postgres
+  DB_PASSWORD: ci_disposable_password
+  DB_NAME: irexpro_maintenance_rehearsal
+
+jobs:
+  pure-contracts:
+    name: Pure maintenance contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+      - name: Verify exact candidate checkout
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Install dependencies (validators import compiled app modules)
+        run: pnpm install --frozen-lockfile
+      - name: Build API dist for the real compiled validators
+        working-directory: apps/api
+        run: pnpm exec nest build
+      - name: Self-tests
+        run: |
+          node scripts/deployment/maintenance-verify.cjs --self-test
+          node scripts/deployment/production-maintenance-orchestrator.cjs --self-test
+      - name: Plan and phase-machine unit tests against real validators
+        run: node --test scripts/deployment/test-production-maintenance-rehearsal.cjs
+
+  full-disposable-postgres-rehearsal:
+    name: Full rehearsal on disposable PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55 # Docker Official Image
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_disposable_password
+          POSTGRES_DB: irexpro_maintenance_rehearsal
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d irexpro_maintenance_rehearsal"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Verify exact candidate checkout
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies from frozen lockfile
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the certified API dist (migrations, repair cores)
+        working-directory: apps/api
+        run: pnpm exec nest build
+
+      - name: Seed simulated production environment (258 orders + 3 settlements)
+        run: |
+          set -Eeuo pipefail
+          work="$RUNNER_TEMP/rehearsal"
+          mkdir -p "$work"
+          node scripts/deployment/production-maintenance-rehearsal-fixture.cjs --workdir "$work"
+          echo "WORK=$work" >> "$GITHUB_ENV"
+
+      - name: Negative - stale backup must HOLD
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context-stale-backup.json" --phase preverify > /dev/null
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context-stale-backup.json" --phase backup \
+            > "$WORK/negative-stale-backup.json" && exit 1 || test $? -eq 12
+          grep -q 'BACKUP_STALE' "$WORK/negative-stale-backup.json"
+
+      - name: Negative - running worker must HOLD
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context-running-worker.json" --phase preverify > /dev/null
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context-running-worker.json" --phase backup > /dev/null
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context-running-worker.json" --phase drain \
+            > "$WORK/negative-running-worker.json" && exit 1 || test $? -eq 12
+          grep -q 'PROCESS_NOT_STOPPED' "$WORK/negative-running-worker.json"
+
+      - name: Negative - premature fence release must be refused
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context-stale-backup.json" --phase fence-release \
+            > "$WORK/negative-early-release.json" && exit 1 || test $? -eq 12
+          grep -q 'PHASE_OUT_OF_ORDER' "$WORK/negative-early-release.json"
+
+      - name: Phase preverify
+        run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase preverify | tee "$WORK/phase-preverify.json"
+
+      - name: Phase backup (fresh backup manifest)
+        run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase backup | tee "$WORK/phase-backup.json"
+
+      - name: Phase drain (workers stopped, ingress quiescent, database drained)
+        run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase drain | tee "$WORK/phase-drain.json"
+
+      - name: Phase fence-acquire (maintenance admission ownership)
+        run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase fence-acquire | tee "$WORK/phase-fence-acquire.json"
+
+      - name: Phase rollback-verify (backup restorable, predecessor retained)
+        run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase rollback-verify | tee "$WORK/phase-rollback.json"
+
+      - name: Refresh plans (fresh authenticated snapshots for the window)
+        run: node scripts/deployment/production-maintenance-rehearsal-fixture.cjs --workdir "$WORK" --refresh-plans
+
+      - name: Phase adjudicate-preview (read-only, 248/10 + 3)
+        run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase adjudicate-preview | tee "$WORK/phase-preview.json"
+
+      - name: Negative - tampered plan after preview must refuse and change nothing
+        run: |
+          set -Eeuo pipefail
+          plan_file=$(ls "$WORK/plans"/native-demo-maintenance-plan-*.json | tail -1)
+          python3 - "$plan_file" <<'PY'
+          import json, sys
+          path = sys.argv[1]
+          with open(path) as handle:
+              plan = json.load(handle)
+          for row in plan["rows"]:
+              if row.get("reason") == "EXACT_PROOF_CANDIDATE":
+                  row["proof"]["price"] = "1.3"
+                  row["proof"]["nativeMarketClose"]["price"] = "1.3"
+                  break
+          with open(path, "w") as handle:
+              json.dump(plan, handle, indent=2)
+          PY
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context.json" --phase adjudicate-apply \
+            > "$WORK/negative-tampered-apply.json" && exit 1 || test $? -eq 12
+          grep -q 'PLAN_CHANGED_SINCE_PREVIEW\|APPROVED_DIGEST_CHANGED' "$WORK/negative-tampered-apply.json"
+          PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -At \
+            -c "SELECT count(*) FROM trading.orders WHERE status='FILLED'" | grep -qx 0
+
+      - name: Refresh and re-preview the untampered fresh plan
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/production-maintenance-rehearsal-fixture.cjs --workdir "$WORK" --refresh-plans
+          node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase adjudicate-preview | tee "$WORK/phase-preview-2.json"
+
+      - name: "Phase adjudicate-apply (atomic repairs, 248 booked, 3 settled, 10 preserved)"
+        run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase adjudicate-apply | tee "$WORK/phase-apply.json"
+
+      - name: Negative - replayed apply must be refused (immutable phase)
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context.json" --phase adjudicate-apply \
+            > "$WORK/negative-replay-apply.json" && exit 1 || test $? -eq 12
+          grep -q 'PHASE_ALREADY_PASSED_IMMUTABLE' "$WORK/negative-replay-apply.json"
+
+      - name: Phase accounting-verify (ledger, receipts and residue invariants)
+        run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase accounting-verify | tee "$WORK/phase-accounting.json"
+
+      - name: Standalone accounting integrity verifier (CLI)
+        run: node scripts/deployment/maintenance-verify.cjs --domain accounting | tee "$WORK/cli-accounting.json"
+
+      - name: Phase deliver-runtime (staged authenticated release, predecessor retained)
+        run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase deliver-runtime | tee "$WORK/phase-deliver.json"
+
+      - name: Phase health-verify (probes + independent DEMO/LIVE readiness)
+        run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase health-verify | tee "$WORK/phase-health.json"
+
+      - name: Negative - readiness must HOLD while the fence is still held
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/maintenance-verify.cjs --domain readiness \
+            --probe-file "$WORK/health-probes.json" \
+            > "$WORK/negative-readiness-fence.json" && exit 1 || test $? -eq 12
+          grep -q 'MAINTENANCE_FENCE_STILL_HELD' "$WORK/negative-readiness-fence.json"
+
+      - name: Negative - wrong fence owner token must fail closed
+        run: |
+          set -Eeuo pipefail
+          token_file="$WORK/audit/fence-token.json"
+          cp "$token_file" "$WORK/fence-token.backup.json"
+          python3 - "$token_file" <<'PY'
+          import json, sys, uuid
+          path = sys.argv[1]
+          with open(path) as handle:
+              record = json.load(handle)
+          record["token"] = str(uuid.uuid4())
+          with open(path, "w") as handle:
+              json.dump(record, handle, indent=2)
+          PY
+          status=0
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context.json" --phase fence-release \
+            > "$WORK/negative-wrong-token.json" || status=$?
+          cp "$WORK/fence-token.backup.json" "$token_file"
+          test "$status" -eq 12
+          grep -q 'PHASE_EXECUTION_FAILED' "$WORK/negative-wrong-token.json"
+
+      - name: Phase fence-release (only after every prior phase passed)
+        run: node scripts/deployment/production-maintenance-orchestrator.cjs --context "$WORK/context.json" --phase fence-release | tee "$WORK/phase-release.json"
+
+      - name: Standalone readiness verifier passes after release (DEMO and LIVE)
+        run: node scripts/deployment/maintenance-verify.cjs --domain readiness --probe-file "$WORK/health-probes.json" | tee "$WORK/cli-readiness.json"
+
+      - name: Verify final database state and fence history
+        run: |
+          set -Eeuo pipefail
+          psql() { PGPASSWORD="$DB_PASSWORD" command psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1"; }
+          test "$(psql "SELECT count(*) FROM trading.orders WHERE status='FILLED'")" = 248
+          test "$(psql "SELECT count(*) FROM trading.orders WHERE status='RECONCILIATION_PENDING'")" = 10
+          test "$(psql "SELECT count(*) FROM trading.order_fill_evidence")" = 248
+          test "$(psql "SELECT count(*) FROM trading.historical_demo_settlement_receipts")" = 3
+          test "$(psql "SELECT count(*) FROM trading.trades WHERE exit_price IS NULL AND realised_pnl IS NULL AND commission IS NULL AND swap IS NULL")" = 0
+          test "$(psql "SELECT count(*) FROM trading.trades WHERE status IN ('PENDING','OPEN','RECONCILIATION_PENDING')")" = 0
+          test "$(psql "SELECT count(*) FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NOT NULL")" = 0
+          test "$(psql "SELECT count(*) FROM trading.maintenance_admission_history WHERE action='ACQUIRE'")" -ge 1
+          test "$(psql "SELECT count(*) FROM trading.maintenance_admission_history WHERE action='RELEASE'")" -ge 1
+          test "$(psql "SELECT count(*) FROM trading.historical_demo_settlement_receipts WHERE economics->>'exitPrice' IS NULL")" = 0
+
+      - name: Verify the complete audit chain and emit the sanitized report
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context.json" --verify-audit | tee "$WORK/audit-verify.json"
+          grep -q '"auditChain": "INTACT"' "$WORK/audit-verify.json"
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context.json" --audit-report > "$WORK/audit-report.json"
+          grep -q '"phase": "fence-release"' "$WORK/audit-report.json"
+
+      - name: Negative - tampered audit receipt must break the chain
+        run: |
+          set -Eeuo pipefail
+          cp -a "$WORK/audit" "$WORK/audit-tampered"
+          receipt=$(ls "$WORK/audit-tampered"/*-receipt.json | head -1)
+          python3 - "$receipt" <<'PY'
+          import json, sys
+          path = sys.argv[1]
+          with open(path) as handle:
+              receipt = json.load(handle)
+          receipt["evidence"]["forged"] = True
+          with open(path, "w") as handle:
+              json.dump(receipt, handle, indent=2)
+          PY
+          # The real chain must remain intact; the tampered copy is separate.
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context.json" --verify-audit > /dev/null 2>&1 \
+            || { echo 'REAL CHAIN UNEXPECTEDLY BROKEN'; exit 1; }
+          python3 - "$WORK" <<'PY'
+          import json, pathlib, sys
+          work = pathlib.Path(sys.argv[1])
+          context = json.loads((work / "context.json").read_text())
+          context["auditDir"] = str(work / "audit-tampered")
+          (work / "context-tampered.json").write_text(json.dumps(context, indent=2))
+          PY
+          chmod 600 "$WORK/context-tampered.json"
+          node scripts/deployment/production-maintenance-orchestrator.cjs \
+            --context "$WORK/context-tampered.json" --verify-audit \
+            > "$WORK/negative-tampered-audit.json" && exit 1 || test $? -eq 12
+          grep -q '"auditChain": "BROKEN"' "$WORK/negative-tampered-audit.json"
+
+      - name: Destroy the disposable database secrets and plans
+        if: always()
+        run: |
+          set +e
+          rm -rf "$WORK/plans" "$WORK/audit/fence-token.json" "$WORK/backup.dump" 2>/dev/null || true
+
+      - name: Retain sanitized rehearsal evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: production-maintenance-rehearsal-evidence-${{ env.CANDIDATE_SHA }}
+          path: |
+            ${{ env.WORK }}/phase-*.json
+            ${{ env.WORK }}/negative-*.json
+            ${{ env.WORK }}/cli-*.json
+            ${{ env.WORK }}/audit-verify.json
+            ${{ env.WORK }}/audit-report.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Verify patch whitespace
+        run: git diff --check origin/main...HEAD
