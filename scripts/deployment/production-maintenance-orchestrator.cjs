@@ -428,6 +428,23 @@ function loadSettlementPlan(planDir) {
   return { plan, fileName };
 }
 
+function typeormDataSourceConfig(apiRoot, typeorm, entities) {
+  const cfg = dbConfig(apiRoot);
+  // TypeORM's postgres driver expects `username`; the pg Client uses `user`.
+  return new typeorm.DataSource({
+    type: "postgres",
+    host: cfg.host,
+    port: cfg.port,
+    database: cfg.database,
+    username: cfg.user,
+    password: cfg.password,
+    ssl: cfg.ssl,
+    entities,
+    synchronize: false,
+    logging: false,
+  });
+}
+
 function readFenceToken(auditDir) {
   const file = path.join(path.resolve(auditDir), "fence-token.json");
   const record = readPrivateJson(file, "FENCE_TOKEN");
@@ -678,13 +695,7 @@ async function runAdjudicateApply(ctx, roots) {
       status: "HOLD",
       blockers: ["SETTLEMENT_PLAN_CHANGED_SINCE_PREVIEW"],
     };
-  const ds = new typeorm.DataSource({
-    type: "postgres",
-    ...dbConfig(roots.apiRoot),
-    entities: [load.Order],
-    synchronize: false,
-    logging: false,
-  });
+  const ds = typeormDataSourceConfig(roots.apiRoot, typeorm, [load.Order]);
   try {
     await ds.initialize();
     const repair = await executeRepair(
