@@ -123,7 +123,7 @@ jobs:
       PRIOR_RUN: '46198478044'
       # Exact source observed on the current VPS. Repin following approved cutover.
       # Only exercise this for the designated PR and its eventual main build.
-      PRIOR_LEGACY_SHA: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && (github.head_ref == 'ops/exact-prior-runtime-rehearsal-20261201' || github.head_ref == 'ops/legacy-schema-upgrade-rehearsal-20261201') && github.event.pull_request.head.repo.full_name == github.repository) && '975eb2e71b9ad45e866b4519d04765f5ff7d6167' || '' }}
+      PRIOR_LEGACY_SHA: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && (github.head_ref == 'ops/exact-prior-runtime-rehearsal-20261201' || github.head_ref == 'ops/legacy-schema-upgrade-rehearsal-20261201' || github.head_ref == 'fix/hosted-legacy-ledger-compatibility-20261203') && github.event.pull_request.head.repo.full_name == github.repository) && '975eb2e71b9ad45e866b4519d04765f5ff7d6167' || '' }}
       # Source-advancing era (since #914): the legacy rollback rehearsal still
       # requires a byte-identical AI-engine source and an unchanged (append-
       # only) deployed migration prefix, but intentionally allows a reviewed

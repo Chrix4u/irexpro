@@ -4,6 +4,8 @@ const {
   migrationInventory,
   planUpgrade,
   assertLedger,
+  planLegacyRehearsalUpgrade,
+  assertLegacyRehearsalRollbackLedger,
 } = require("./migration-ledger-contract.cjs");
 const a = { name: "Base1000000000000", timestamp: "1000000000000" };
 const b = { name: "Second1000000000001", timestamp: "1000000000001" };
@@ -117,4 +119,26 @@ test("production orphan ledger record plans exactly the six reviewed pending mig
       },
     ]),
   );
+});
+
+test("disposable legacy rehearsal permits only the exact missing no-op placeholder", () => {
+  const earlier = { name: "Earlier1793495000000", timestamp: "1793495000000" };
+  const compat = { name: "BackfillBrokerCloseBarrierReasons1793495100000", timestamp: "1793495100000" };
+  const later = { name: "Later1793510000000", timestamp: "1793510000000" };
+  const tail = { name: "Tail1793520000000", timestamp: "1793520000000" };
+  const next = { name: "Next1796270000000", timestamp: "1796270000000" };
+  const candidate = [earlier, compat, later, tail, next];
+  const legacy = [earlier, later, tail];
+  assert.deepEqual(planLegacyRehearsalUpgrade(candidate, legacy), [compat, next]);
+  assert.deepEqual(planLegacyRehearsalUpgrade(candidate, [earlier, compat, later, tail]), [next]);
+  assert.doesNotThrow(() => assertLegacyRehearsalRollbackLedger(legacy, candidate));
+  assert.throws(() => planUpgrade(candidate, legacy));
+  assert.throws(() => assertLedger(legacy, candidate, true));
+  assert.throws(() => planLegacyRehearsalUpgrade(candidate, [earlier, tail]));
+  assert.throws(() => planLegacyRehearsalUpgrade(candidate, [later, tail]));
+  assert.throws(() => planLegacyRehearsalUpgrade(candidate, [earlier, {...later, name:"Foreign1793510000000"}, tail]));
+  assert.throws(() => planLegacyRehearsalUpgrade(candidate, [...legacy, later]));
+  assert.throws(() => planLegacyRehearsalUpgrade(candidate, [...legacy, {name:"Foreign1796260000000",timestamp:"1796260000000"}]));
+  assert.throws(() => assertLegacyRehearsalRollbackLedger(legacy, [earlier, compat, tail, next]));
+  assert.throws(() => planLegacyRehearsalUpgrade([earlier, {...compat, name:"Other1793495100000"}, later, tail, next], legacy));
 });

@@ -127,7 +127,7 @@ run_migrations() {
     -v "$(realpath scripts/deployment/migration-ledger-contract.cjs):/migration-ledger-contract.cjs:ro" \
     -w "$api_cwd" -e HOME=/tmp -e DB_HOST=disposable-db -e DB_PORT=5432 \
     -e DB_USER=postgres -e DB_PASSWORD -e DB_NAME="$db_name" -e DB_SSL=false \
-    -e DB_LOGGING=false -e OPERATION="$operation" "$node_image" node - <<'NODE'
+    -e DB_LOGGING=false -e OPERATION="$operation" -e LEGACY_REHEARSAL_SHA="$legacy_sha" "$node_image" node - <<'NODE'
 const assert = require('node:assert/strict');
 const { AppDataSource: ds } = require('./dist/database/data-source.js');
 (async () => {
@@ -137,7 +137,7 @@ const { AppDataSource: ds } = require('./dist/database/data-source.js');
   assert.equal(ds.options.synchronize, false);
   await ds.initialize();
   try {
-    const { migrationInventory, assertLedger, planUpgrade } = require('/migration-ledger-contract.cjs');
+    const { migrationInventory, assertLedger, planLegacyRehearsalUpgrade, assertLegacyRehearsalRollbackLedger } = require('/migration-ledger-contract.cjs');
     assert.ok(ds.migrations.length >= 20, 'complete migration chain expected');
     const inventory = migrationInventory(ds.migrations);
     const readLedger = () => ds.query('SELECT timestamp::text, name FROM migrations ORDER BY timestamp, name');
@@ -147,13 +147,20 @@ const { AppDataSource: ds } = require('./dist/database/data-source.js');
       const applied = await ds.runMigrations({ transaction: 'each' });
       assert.deepEqual(migrationInventory(applied), inventory, 'fresh install must apply complete inventory');
     } else if (operation === 'upgrade') {
-      const pending = planUpgrade(inventory, await readLedger());
+      assert.match(process.env.LEGACY_REHEARSAL_SHA || '', /^[0-9a-f]{40}$/);
+      const pending = planLegacyRehearsalUpgrade(inventory, await readLedger());
+      console.log('LEGACY_REHEARSAL_PENDING=' + JSON.stringify(pending));
       const applied = await ds.runMigrations({ transaction: 'each' });
       assert.deepEqual(migrationInventory(applied), pending, 'upgrade must apply exactly the appended migrations');
     }
     assert.equal(await ds.showMigrations(), false, 'unexpected pending migrations');
     const rows = await readLedger();
-    assertLedger(inventory, rows, operation === 'verify-predecessor');
+    if (operation === 'verify-predecessor') {
+      assert.match(process.env.LEGACY_REHEARSAL_SHA || '', /^[0-9a-f]{40}$/);
+      assertLegacyRehearsalRollbackLedger(inventory, rows);
+    } else {
+      assertLedger(inventory, rows);
+    }
     const hash = require('node:crypto').createHash('sha256').update(JSON.stringify(rows)).digest('hex');
     console.log('PACKAGED_MIGRATIONS=' + rows.length + ':' + hash);
   } finally {
