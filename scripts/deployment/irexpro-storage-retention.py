@@ -180,10 +180,26 @@ def inspect_candidate(name, apply=False):
     p, entries, empty = classify(TEMP, name)
     require(not is_mounted(p) and not references(p), "active or mounted candidate")
     # Refuse configured references as well as live process references.
+    roots = ["/etc/systemd/system", "/etc/cron.d", "/etc/crontab",
+             "/var/spool/cron", "/usr/local/sbin", "/root/.pm2/dump.pm2"]
+    # Webuzo builds nginx under /usr/local/apps, rather than /etc/nginx.
+    # Establish the actual compiled configuration path and also inspect
+    # conventional configuration roots if present.
+    nginx = subprocess.run(
+        ["nginx", "-V"], capture_output=True, text=True, timeout=10, check=True,
+    )
+    compiled = re.search(r"(?:^|\s)--conf-path=([^\s]+)", nginx.stderr + nginx.stdout)
+    require(compiled is not None, "nginx configuration path unproven")
+    config = Path(compiled.group(1))
+    require(config.is_absolute() and config.is_file(), "nginx configuration missing")
+    roots.append(str(config.parent.resolve()))
+    for optional in ("/etc/nginx", "/usr/local/webuzo/conf"):
+        if Path(optional).is_dir():
+            roots.append(optional)
+    require(all(Path(root).exists() for root in roots), "configuration inventory incomplete")
     result = subprocess.run(
-        ["grep", "-rlF", "--", str(p), "/etc/systemd/system", "/etc/cron.d",
-         "/etc/nginx", "/usr/local/sbin", "/root/.pm2/dump.pm2"],
-        capture_output=True, text=True, timeout=20,
+        ["grep", "-rlF", "--", str(p), *sorted(set(roots))],
+        capture_output=True, text=True, timeout=30,
     )
     require(result.returncode == 1 and not result.stdout, "configuration reference or incomplete scan")
     total = sum(q.lstat().st_blocks * 512 for q in entries)
