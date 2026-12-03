@@ -293,7 +293,9 @@ describe('StrategyOrchestratorService', () => {
   });
 
   it('rejects a signal whose session belongs to a different account before sizing or risk', async () => {
-    const result = await service.processSignal(validCandidate({ brokerConnectionId: 'other-conn' }));
+    const result = await service.processSignal(
+      validCandidate({ brokerConnectionId: 'other-conn' }),
+    );
     expect(result.outcome).toBe('SESSION_INACTIVE');
     expect(riskService.validateProposedTrade).not.toHaveBeenCalled();
     expect(sizingMock.sizePosition).not.toHaveBeenCalled();
