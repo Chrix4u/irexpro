@@ -96,7 +96,9 @@ import {
   resetDailyLossProtectionForBroker,
   shouldOfferRiskResetAfterEndedSession,
 } from "@/lib/trader-session";
+import { SimpleTraderOverview } from "@/components/trading/SimpleTraderOverview";
 import "./ai-trader.css";
+import "./simple-trader.css";
 
 function formatTimestamp(value: string | null | undefined): string {
   if (!value) return "Not available";
@@ -1893,6 +1895,8 @@ function MarketPriceChart({ candles, seriesKey, transitioning }: { candles: Mark
 export default function AiTradingPage() {
   const { user, logout, restoring } = useAuth();
   const notify = useNotification();
+  // Presentation preference only: neither mode grants execution authority.
+  const [traderView, setTraderView] = useState<"simple" | "professional">("professional");
 
   const [terminal, setTerminal] = useState<TraderTerminalStatus | null>(null);
   const [execution, setExecution] = useState<TraderExecutionSnapshot | null>(
@@ -1903,6 +1907,7 @@ export default function AiTradingPage() {
   const [realised24hReport, setRealised24hReport] = useState<{
     brokerConnectionId: string;
     summary: ClosedTradeReportSummaryView;
+    windowEnd: string;
   } | null>(null);
   const [livePositions, setLivePositions] = useState<LivePositionRowView[]>([]);
   const [positionFeedStatus, setPositionFeedStatus] = useState<PositionFeedStatus>("PENDING");
@@ -2473,6 +2478,7 @@ export default function AiTradingPage() {
           setRealised24hReport({
             brokerConnectionId: brokerId,
             summary: realisedReport.summary,
+            windowEnd: realisedWindowEnd.toISOString(),
           });
         } else if (!brokerId) {
           setRealised24hReport(null);
@@ -3476,7 +3482,7 @@ export default function AiTradingPage() {
       activeRoute="/trade"
       title="AI Trading"
     >
-      <main className="ai-trader" data-testid="ai-trader-workspace">
+      <main className={`ai-trader ai-trader--${traderView}`} data-testid="ai-trader-workspace">
         <OwnerDemoLossClusterNotice
           incident={ownerDemoLossCluster}
           brokerConnectionId={selectedBroker?.id ?? null}
@@ -3565,6 +3571,10 @@ export default function AiTradingPage() {
           </div>
         </section>
 
+        <div className="simple-trader-mode" role="group" aria-label="Trader view">
+          <button type="button" aria-pressed={traderView === "simple"} onClick={() => setTraderView("simple")}>Simple Mode</button>
+          <button type="button" aria-pressed={traderView === "professional"} onClick={() => setTraderView("professional")}>Professional Mode</button>
+        </div>
         <section className="ai-live-notices" aria-label="Trading notices" tabIndex={0}>
         {automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active) && (
           <div role="status" className="portfolio-brake-alert">
@@ -3621,6 +3631,27 @@ export default function AiTradingPage() {
           </Card>
         ) : (
           <>
+            {traderView === "simple" && (
+              <SimpleTraderOverview
+                broker={selectedBroker}
+                sessionKnown={terminal?.sessionStateKnown === true}
+                session={terminal?.session ?? null}
+                controlsVerified={controlStateReady}
+                protectionMessage={automationProtectionMessage}
+                runtimeWarning={automationRuntimeWarning}
+                brokerAuthorizationRequired={demoAutomationNeedsActivation}
+                allocation={allocationWarning ? null : allocation}
+                report={realised24hReport}
+                positions={aiOpenPositions}
+                positionFeedStatus={positionFeedStatus}
+                paperExecutionScope={executionScopedBrokerId}
+                formatMoney={money}
+                formatSignedMoney={signedMoney}
+                formatTimestamp={formatTimestamp}
+                sumDecimalStrings={sumDecimalStrings}
+                historyHref={closedTradeHistoryHref}
+              />
+            )}
             <section
               className="ai-kpi-grid"
               data-testid="ai-financial-overview"

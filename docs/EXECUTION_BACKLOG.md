@@ -619,3 +619,10 @@ activated automatically.
   release) remains an operator action under the protected workflow's
   authorization; the current production fence (revision 2) is untouched by
   this work.
+
+
+## Simple Mode UX redesign — 2026-12-03
+
+- [x] Implement first opt-in Simple Mode overview from AI Pulse visual reference; shared existing trading controls and warnings; tests for scoped and unavailable values.
+- [ ] Verify web CI, visual mobile/desktop UAT and accessibility; integrate after V1 maintenance release independently reviewed.
+- [ ] Implement mobile navigation, simplified account setup, server-authoritative session performance chart, profit-protection summary and per-user mode preference. No trading authority changes.

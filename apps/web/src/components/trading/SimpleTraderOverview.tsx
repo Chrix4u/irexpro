@@ -1,0 +1,114 @@
+"use client";
+
+import Link from "next/link";
+import type {
+  ClosedTradeReportSummaryView,
+  TradingSessionView,
+  UserCapitalAllocationView,
+} from "@irexpro/types/execution";
+import type { LivePositionRowView } from "@irexpro/types/live-account";
+import type { TerminalBrokerView } from "@/lib/trader-terminal-status";
+import { describeOpenPositionFeed, type PositionFeedStatus } from "@/lib/open-position-feed";
+
+type MoneyFormatter = (value: string | null | undefined, currency: string | null | undefined) => string;
+
+export interface SimpleTraderOverviewProps {
+  broker: TerminalBrokerView | null;
+  sessionKnown: boolean;
+  session: TradingSessionView | null;
+  controlsVerified: boolean;
+  protectionMessage: string | null;
+  runtimeWarning: string | null;
+  brokerAuthorizationRequired: boolean;
+  allocation: UserCapitalAllocationView | null;
+  report: { brokerConnectionId: string; summary: ClosedTradeReportSummaryView; windowEnd: string } | null;
+  positions: readonly LivePositionRowView[];
+  positionFeedStatus: PositionFeedStatus;
+  paperExecutionScope: string | null;
+  formatMoney: MoneyFormatter;
+  formatSignedMoney: MoneyFormatter;
+  formatTimestamp: (value: string | null | undefined) => string;
+  sumDecimalStrings: (values: Array<string | null | undefined>) => string | null;
+  historyHref: string;
+}
+
+/** Presentation only. Existing trading controls, confirmations and risk gates remain in the parent. */
+export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
+  const { broker, session, sessionKnown, controlsVerified, protectionMessage, runtimeWarning,
+    brokerAuthorizationRequired, formatMoney, formatSignedMoney, formatTimestamp } = props;
+  const id = broker?.id;
+  const allocation = id && props.allocation?.brokerConnectionId === id ? props.allocation : null;
+  const report = id && props.report?.brokerConnectionId === id ? props.report : null;
+  const summary = report?.summary;
+  const completePnl = summary && summary.unresolvedPnlCount === 0 && summary.accountCurrency
+    ? summary.netRealisedPnl : null;
+  const pnlTone = completePnl == null ? "neutral" : Number(completePnl) < 0 ? "negative" : Number(completePnl) > 0 ? "positive" : "neutral";
+  const scopedSession = id && session?.brokerConnectionId === id ? session : null;
+  const status = !sessionKnown ? "Status unverified"
+    : !broker ? "Connect a broker"
+    : session && !scopedSession ? "Session scope unverified"
+    : scopedSession?.status === "ACTIVE" ? "Session active"
+    : scopedSession ? scopedSession.status.replaceAll("_", " ").toLowerCase()
+    : "Session stopped";
+  const activity = scopedSession?.status === "ACTIVE" && sessionKnown && controlsVerified
+    && !protectionMessage && !runtimeWarning && !brokerAuthorizationRequired;
+  const rows = props.positions.filter((row) => id && row.brokerConnectionId === id);
+  const paper = broker?.brokerId === "paper-broker";
+  const feedStatus = !id || (paper && props.paperExecutionScope !== id)
+    ? "PENDING" : props.positionFeedStatus;
+  const position = describeOpenPositionFeed(rows, feedStatus);
+  const openPnl = position.emptyConfirmed ? "0" : !position.lastKnown && position.currency
+    ? props.sumDecimalStrings(rows.map((row) => row.unrealisedPnl)) : null;
+  const openDisplay = openPnl == null ? "Unavailable" : formatSignedMoney(openPnl, position.currency ?? allocation?.accountCurrency);
+  const equity = allocation?.brokerEquity && allocation.accountCurrency
+    ? formatMoney(allocation.brokerEquity, allocation.accountCurrency) : "Unavailable";
+
+  return (
+    <section className="simple-trader" aria-labelledby="simple-trader-title">
+      <header className="simple-trader__header">
+        <div>
+          <p className="simple-trader__eyebrow">iRexPro · Account overview</p>
+          <h2 id="simple-trader-title">{broker?.displayName || broker?.brokerName || "No account selected"}</h2>
+        </div>
+        <span className="simple-trader__account" data-environment={paper ? "PAPER" : broker?.accountType ?? "NONE"}>
+          {paper ? "PAPER" : broker?.accountType ?? "No broker"}
+        </span>
+      </header>
+      <div className="simple-trader__equity">
+        <span>Broker equity</span>
+        <strong>{equity}</strong>
+      </div>
+      <div className="simple-trader__dial" data-active={activity} data-tone={pnlTone}>
+        <svg viewBox="0 0 280 280" aria-hidden="true" className="simple-trader__ring">
+          <circle cx="140" cy="140" r="132" className="simple-trader__ticks" />
+          <circle cx="140" cy="140" r="120" className="simple-trader__track" />
+          <circle cx="140" cy="140" r="120" className="simple-trader__arc" pathLength="100" />
+          <circle cx="140" cy="140" r="105" className="simple-trader__inner" />
+        </svg>
+        <div className="simple-trader__dial-content">
+          <span className="simple-trader__label">Realized net P&amp;L · 24h</span>
+          <strong data-testid="simple-realised-pnl">{completePnl == null ? "Unavailable" : formatSignedMoney(completePnl, summary?.accountCurrency)}</strong>
+          <span>{summary?.unresolvedPnlCount ? "Broker settlement pending" : report ? "Broker-scoped report" : "Waiting for verified report"}</span>
+          <small>{report ? "Report through " + formatTimestamp(report.windowEnd) : "No estimate substituted"}</small>
+        </div>
+      </div>
+      <div className="simple-trader__status" role="status">
+        <span className="simple-trader__dot" data-active={activity} aria-hidden="true" />
+        <div><strong>{status}</strong><p>{protectionMessage || runtimeWarning || (brokerAuthorizationRequired
+          ? "Broker automation authorization required."
+          : activity ? "Active session. Orders still require all server checks."
+          : "Review the account controls and trading notices below.")}</p></div>
+      </div>
+      <div className="simple-trader__metrics">
+        <div><span>Closed · 24h</span><strong>{summary?.totalTrades ?? "—"}</strong></div>
+        <div><span>Win rate · 24h</span><strong>{summary?.unresolvedPnlCount === 0 && summary.winRate != null ? (summary.winRate * 100).toFixed(1) + "%" : "—"}</strong></div>
+        <div><span>Positions</span><strong>{position.countLabel}</strong></div>
+        <div><span>Open P&amp;L</span><strong>{openDisplay}</strong></div>
+      </div>
+      <div className="simple-trader__footer">
+        <span>Realized and open P&amp;L are separate.</span>
+        <Link href={props.historyHref} prefetch={false}>View trade history</Link>
+      </div>
+    </section>
+  );
+}
