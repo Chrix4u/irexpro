@@ -292,6 +292,14 @@ describe('StrategyOrchestratorService', () => {
     await module.close();
   });
 
+  it('rejects a signal whose session belongs to a different account before sizing or risk', async () => {
+    const result = await service.processSignal(validCandidate({ brokerConnectionId: 'other-conn' }));
+    expect(result.outcome).toBe('SESSION_INACTIVE');
+    expect(riskService.validateProposedTrade).not.toHaveBeenCalled();
+    expect(sizingMock.sizePosition).not.toHaveBeenCalled();
+    expect(executionService.executeTrade).not.toHaveBeenCalled();
+  });
+
   describe('Gate 1: Signal structure validation', () => {
     it('rejects malformed signal missing instrument', async () => {
       const result = await service.processSignal(validCandidate({ instrument: '' }));
