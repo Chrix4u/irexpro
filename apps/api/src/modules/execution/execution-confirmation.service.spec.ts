@@ -118,6 +118,31 @@ describe('ExecutionConfirmationService (Round 7 SEMI_AUTO confirm-path)', () => 
   });
 
   describe('listPending() — Round 7 P1 expiry hygiene', () => {
+    it('uses only the exact bound grant and never a same-signal grant from another account', async () => {
+      const other = confirmationRow({
+        id: 'conf-2',
+        sessionId: 'session-2',
+        brokerConnectionId: 'other-conn',
+        riskGrantId: 'grant-2',
+      });
+      confirmationRepo.find.mockResolvedValue([
+        confirmationRow(),
+        other,
+        confirmationRow({ id: 'legacy', riskGrantId: null }),
+      ]);
+      riskGrantRepo.find.mockResolvedValue([
+        { ...other, id: 'grant-2', executionMode: ExecutionMode.SEMI_AUTO, orderPayload: {} },
+        { ...other, id: 'grant-1', executionMode: ExecutionMode.SEMI_AUTO, orderPayload: {} },
+      ]);
+      const views = await service.listPending(USER);
+      expect(views.map((view) => view.executionMode)).toEqual([
+        null,
+        ExecutionMode.SEMI_AUTO,
+        null,
+      ]);
+      expect(riskGrantRepo.find.mock.calls[0][0].where.userId).toBe(USER);
+    });
+
     it('never lists a PENDING confirmation whose window has already passed (dead proposals are not actionable)', async () => {
       const liveRow = confirmationRow(); // live window
       const deadRow = confirmationRow({

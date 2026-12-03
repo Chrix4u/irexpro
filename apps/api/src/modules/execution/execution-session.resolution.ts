@@ -196,9 +196,8 @@ export class BrokerConnectionRequiredException extends HttpException {
 /**
  * resolveActiveSessionAuthority(userId) — the single seam every EXECUTION-side
  * NEW-exposure decision uses to obtain the authoritative execution target.
- * Orders by authorityGeneration DESC, startedAt DESC and returns a single row
- * so a legacy multi-ACTIVE row state resolves deterministically (the partial
- * unique index makes this unreachable in new data).
+ * Exact owned session/connection scope is mandatory for new exposure.
+ * Legacy unscoped reads succeed only when there is one ACTIVE session.
  */
 @Injectable()
 export class ExecutionSessionResolutionService {
@@ -207,11 +206,22 @@ export class ExecutionSessionResolutionService {
     private readonly sessionRepo: Repository<TradingSession>,
   ) {}
 
-  async resolveActiveSessionAuthority(userId: string): Promise<ActiveSessionAuthority> {
-    const session = await this.sessionRepo.findOne({
-      where: { userId, status: TradingSessionStatus.ACTIVE },
-      order: { authorityGeneration: 'DESC', startedAt: 'DESC' },
+  async resolveActiveSessionAuthority(
+    userId: string,
+    scope?: { sessionId?: string; brokerConnectionId: string },
+  ): Promise<ActiveSessionAuthority> {
+    // A scoped caller must never fall back to the other account's session.
+    // For legacy status callers, exactly one ACTIVE row is required.
+    const sessions = await this.sessionRepo.find({
+      where: {
+        userId,
+        status: TradingSessionStatus.ACTIVE,
+        ...(scope ? { brokerConnectionId: scope.brokerConnectionId } : {}),
+        ...(scope?.sessionId ? { id: scope.sessionId } : {}),
+      },
+      take: 2,
     });
+    const session = sessions.length === 1 ? sessions[0] : null;
     if (!session) {
       throw new SessionAuthorityNotActiveException(userId);
     }

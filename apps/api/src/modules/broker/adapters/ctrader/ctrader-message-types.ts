@@ -84,8 +84,12 @@ export const CTRADER_PAYLOAD_TYPE = {
   // orders — the getOrderById surface).
   ORDER_LIST_REQ: 2175,
   ORDER_LIST_RES: 2176,
+  DEAL_LIST_BY_POSITION_ID_REQ: 2179,
+  DEAL_LIST_BY_POSITION_ID_RES: 2180,
   ORDER_DETAILS_REQ: 2181,
   ORDER_DETAILS_RES: 2182,
+  ORDER_LIST_BY_POSITION_ID_REQ: 2183,
+  ORDER_LIST_BY_POSITION_ID_RES: 2184,
   GET_POSITION_UNREALIZED_PNL_REQ: 2187,
   GET_POSITION_UNREALIZED_PNL_RES: 2188,
   // ticks (historical rate-limit class)
@@ -102,6 +106,8 @@ export const CTRADER_HISTORICAL_PAYLOAD_TYPES: ReadonlySet<number> = new Set<num
   CTRADER_PAYLOAD_TYPE.GET_TRENDBARS_REQ,
   CTRADER_PAYLOAD_TYPE.GET_TICKDATA_REQ,
   CTRADER_PAYLOAD_TYPE.ORDER_LIST_REQ,
+  CTRADER_PAYLOAD_TYPE.DEAL_LIST_BY_POSITION_ID_REQ,
+  CTRADER_PAYLOAD_TYPE.ORDER_LIST_BY_POSITION_ID_REQ,
 ]);
 
 // ─── Environments / hosts (DEMO and LIVE are FULLY separated) ─────────────────
@@ -282,6 +288,8 @@ export interface CtraderOrder {
   takeProfit?: number;
   clientOrderId?: string;
   positionId?: number;
+  /** True for an order closing an existing position. */
+  closingOrder?: boolean;
   timeInForce?: number;
 }
 

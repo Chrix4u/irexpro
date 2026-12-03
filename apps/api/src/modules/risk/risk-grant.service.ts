@@ -259,7 +259,12 @@ export class RiskGrantService {
     // Bounded convergence loop: each iteration either reuses, supersedes, or
     // inserts; a lost unique-race reloads the winner and tries once more.
     for (let attempt = 0; attempt < 3; attempt++) {
-      const existing = await this.findActiveGrantForSignal(input.userId, input.signalId);
+      const existing = await this.findActiveGrantForSignal(
+        input.userId,
+        input.signalId,
+        input.sessionId,
+        input.brokerConnectionId,
+      );
       if (existing) {
         if (
           existing.authorityBindingDigest !== null &&
@@ -538,9 +543,11 @@ export class RiskGrantService {
   private async findActiveGrantForSignal(
     userId: string,
     signalId: string,
+    sessionId: string,
+    brokerConnectionId: string,
   ): Promise<RiskGrant | null> {
     return this.grantRepo.findOne({
-      where: { userId, signalId, status: RiskGrantStatus.ACTIVE },
+      where: { userId, signalId, sessionId, brokerConnectionId, status: RiskGrantStatus.ACTIVE },
     });
   }
 
@@ -576,12 +583,20 @@ export class RiskGrantService {
       .createQueryBuilder()
       .update()
       .set({ riskGrantId: grant.id })
-      .where('id = :id AND user_id = :userId AND signal_id = :signalId AND status = :pending', {
-        id: confirmationId,
-        userId,
-        signalId,
-        pending: ExecutionConfirmationStatus.PENDING,
-      })
+      .where(
+        'id = :id AND user_id = :userId AND signal_id = :signalId AND status = :pending ' +
+          'AND session_id = :sessionId AND broker_connection_id = :brokerConnectionId ' +
+          'AND session_generation = :sessionGeneration',
+        {
+          id: confirmationId,
+          userId,
+          signalId,
+          pending: ExecutionConfirmationStatus.PENDING,
+          sessionId: grant.sessionId,
+          brokerConnectionId: grant.brokerConnectionId,
+          sessionGeneration: grant.sessionGeneration,
+        },
+      )
       .execute();
     if ((result.affected ?? 0) !== 1) {
       throw new PendingConfirmationRebindError(

@@ -330,7 +330,10 @@ export class RiskService {
     // calls findActiveConnectionForUser() to rediscover a connection.
     let authority: ActiveSessionAuthority;
     try {
-      authority = await this.sessionResolution.resolveActiveSessionAuthority(userId);
+      authority = await this.sessionResolution.resolveActiveSessionAuthority(userId, {
+        sessionId: trade.sessionId!,
+        brokerConnectionId: trade.brokerConnectionId!,
+      });
     } catch (err) {
       if (err instanceof SessionAuthorityNotActiveException) {
         appliedRules.push('SESSION_AUTHORITY');
@@ -2060,10 +2063,13 @@ export class RiskService {
    * Round 5 (#313/#317): EXACT decimals + the session opening-balance
    * baseline (same arithmetic as the pipeline's Step 3a).
    */
-  async hasDailyLossLimitBreached(userId: string): Promise<boolean> {
+  async hasDailyLossLimitBreached(userId: string, brokerConnectionId?: string): Promise<boolean> {
     try {
       const profile = await this.getOrCreateProfile(userId);
-      const authority = await this.sessionResolution.resolveActiveSessionAuthority(userId);
+      const authority = await this.sessionResolution.resolveActiveSessionAuthority(
+        userId,
+        brokerConnectionId ? { brokerConnectionId } : undefined,
+      );
       const session = await this.sessionRepo.findOne({
         where: { id: authority.sessionId, userId },
       });
@@ -2800,7 +2806,7 @@ export class RiskService {
       code === RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED ||
       code === RiskRejectionCode.MAX_DRAWDOWN_REACHED
     ) {
-      await this.suspendSessionForRiskLimit(userId, code).catch((err) =>
+      await this.suspendSessionForRiskLimit(userId, code, trade.sessionId).catch((err) =>
         this.logger.error(
           `Session risk-limit suspension failed for user ${userId} ` +
             `(rejection stands; retried on the next signal): ${(err as Error).message}`,
@@ -2820,11 +2826,29 @@ export class RiskService {
    * grant invalidation. Idempotent: a session already degraded (or ended) is
    * a no-op; the §16 state machine forbids everything else.
    */
-  private async suspendSessionForRiskLimit(userId: string, code: RiskRejectionCode): Promise<void> {
-    const session = await this.sessionRepo.findOne({
-      where: { userId, status: TradingSessionStatus.ACTIVE },
-      order: { startedAt: 'DESC' },
-    });
+  private async suspendSessionForRiskLimit(
+    userId: string,
+    code: RiskRejectionCode,
+    sessionId?: string,
+  ): Promise<void> {
+    // CONCURRENT ACCOUNT AUTHORITY: the breach belongs to the account whose
+    // trade was rejected. Suspend THAT session only — a user-wide lookup could
+    // suspend the OTHER account's session (halting innocent LIVE/DEMO
+    // exposure) while leaving the breached account ACTIVE past its limit. A
+    // missing session id (legacy caller) may target only the sole ACTIVE
+    // session and never guesses between accounts.
+    let session: TradingSession | null = null;
+    if (sessionId) {
+      session = await this.sessionRepo.findOne({
+        where: { id: sessionId, userId, status: TradingSessionStatus.ACTIVE },
+      });
+    } else {
+      const active = await this.sessionRepo.find({
+        where: { userId, status: TradingSessionStatus.ACTIVE },
+        order: { startedAt: 'DESC' },
+      });
+      session = active.length === 1 ? active[0]! : null;
+    }
     if (!session) return; // nothing ACTIVE to degrade (idempotent)
 
     TradingSessionStateMachine.assertTransition(

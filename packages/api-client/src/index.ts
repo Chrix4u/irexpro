@@ -59,6 +59,7 @@ import type {
   StartTradingSessionRequest,
   StartTradingSessionResponse,
   StopTradingSessionResponse,
+  TradingSessionView,
   SetUserCapitalAllocationRequest,
   TradeExecutionView,
   UserCapitalAllocationView,
@@ -335,6 +336,10 @@ export interface ApiClient {
    * closure of AI-opened positions and return the server-authoritative summary.
    */
   stopTradingSession(sessionId: string): Promise<StopTradingSessionResponse>;
+  /** POST /trading/sessions/:id/pause → pause ONE account's session only. */
+  pauseTradingSession(sessionId: string): Promise<TradingSessionView>;
+  /** POST /trading/sessions/:id/resume → resume ONE account's paused session. */
+  resumeTradingSession(sessionId: string): Promise<TradingSessionView>;
   /**
    * POST /trading/sessions/:id/mode → 200 `{ session }` — audited mode change
    * that bumps `authorityGeneration` (outstanding SEMI_AUTO confirmations
@@ -785,6 +790,20 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     stopTradingSession: (sessionId) =>
       request<StopTradingSessionResponse>(
         `/trading/sessions/${encodeURIComponent(sessionId)}/stop`,
+        { method: "POST" },
+      ),
+
+    /** Pause ONE account's session; another account's session is untouched. */
+    pauseTradingSession: (sessionId) =>
+      request<TradingSessionView>(
+        `/trading/sessions/${encodeURIComponent(sessionId)}/pause`,
+        { method: "POST" },
+      ),
+
+    /** Resume ONE account's paused session; pre-pause authority is never revived. */
+    resumeTradingSession: (sessionId) =>
+      request<TradingSessionView>(
+        `/trading/sessions/${encodeURIComponent(sessionId)}/resume`,
         { method: "POST" },
       ),
 

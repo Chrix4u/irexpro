@@ -1574,7 +1574,7 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
             position.tradeData.volume,
             symbol.lotSize,
           );
-          if (result.success) closedCount++;
+          if (result.success && result.status === 'FILLED') closedCount++;
           else {
             failedCount++;
             errors.push(`${position.positionId}: ${result.brokerMessage ?? 'failed'}`);
@@ -2843,10 +2843,27 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       const errorPayload = (response.payload ?? {}) as { errorCode?: string; description?: string };
       throw mapCtraderError(errorPayload.errorCode, errorPayload.description);
     }
-    const event = expectCtraderPayload<CtraderExecutionEventPayload>(
+    let event = expectCtraderPayload<CtraderExecutionEventPayload>(
       response,
       CTRADER_PAYLOAD_TYPE.EXECUTION_EVENT,
     );
+    // A correlated envelope does not by itself establish account/position
+    // identity. Never report a foreign execution as this close's outcome.
+    if (
+      event.isServerEvent === true ||
+      event.ctidTraderAccountId !== parseCtraderId(session.accountId, 'ctidTraderAccountId') ||
+      (event.position?.positionId != null && event.position.positionId !== position.positionId) ||
+      (event.order?.positionId != null && event.order.positionId !== position.positionId) ||
+      (event.deal?.positionId != null && event.deal.positionId !== position.positionId)
+    ) {
+      throw new BrokerAdapterError(
+        BrokerErrorCode.BROKER_SERVER_ERROR,
+        'Close response identity is inconsistent; provider outcome unresolved',
+        undefined,
+        false,
+        ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+      );
+    }
     if (event.executionType === CtraderExecutionType.ORDER_REJECTED) {
       return {
         success: false,
@@ -2857,61 +2874,177 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       };
     }
     if (event.executionType === CtraderExecutionType.ORDER_ACCEPTED) {
-      const originalVolume = position.tradeData.volume;
-      const expectedRemainingVolume = Math.max(0, originalVolume - volumeCents);
-      const deadline = Date.now() + 5_000;
-      let remainingVolume = originalVolume;
-
-      while (Date.now() <= deadline) {
-        const positions = await this.fetchReconcilePositions(session);
-        const current = positions.find((candidate) => candidate.positionId === position.positionId);
-        remainingVolume = current?.tradeData.volume ?? 0;
-        if (!current || remainingVolume <= expectedRemainingVolume) {
-          return {
-            success: true,
-            externalOrderId: String(position.positionId),
-            filledQuantity:
-              symbolLotSizeCents !== undefined
-                ? volumeCentsToLotString(volumeCents, symbolLotSizeCents)
-                : undefined,
-            filledAt: new Date(),
-            status: 'FILLED',
-            brokerMessage: 'Close accepted and confirmed by provider reconciliation',
-            rawResponse: response.payload,
-          };
+      // Position disappearance proves neither the identity nor the economics of
+      // this request: a protective or manual close can win the race. Only an
+      // actual native order id from the correlated acknowledgement is eligible
+      // for a bounded, read-only details lookup. Never send another close.
+      const acknowledgedOrderId = event.order?.orderId;
+      try {
+        if (
+          acknowledgedOrderId === undefined ||
+          !Number.isSafeInteger(acknowledgedOrderId) ||
+          acknowledgedOrderId <= 0 ||
+          event.order?.orderType !== CtraderOrderType.MARKET
+        ) {
+          throw new Error('Native MARKET close acknowledgement identity unavailable');
         }
-        if (Date.now() >= deadline) break;
-        await new Promise<void>((resolve) => setTimeout(resolve, 100));
+        // A single immediate read races the provider's own fill processing:
+        // the acknowledgement is accepted before the deal exists. Poll the
+        // read-only ORDER_DETAILS endpoint inside a bounded window. The close
+        // itself is NEVER re-sent, and a foreign order is never retried.
+        const deadline = Date.now() + 5_000;
+        // Once the provider reports the order FILLED, the deal is already
+        // materialised; allow only a short grace window for the deal payload
+        // to become visible, then fail closed instead of spinning.
+        let filledSeenAt: number | null = null;
+        let resolved = false;
+        while (!resolved) {
+          // Bound EVERY attempt to the remaining window. The transport's own
+          // timeout is 10s, so without this the nominal 5s loop could block for
+          // up to 15s on its final read.
+          const remainingMs = deadline - Date.now();
+          if (remainingMs <= 0) {
+            throw new Error('Native terminal close proof unavailable');
+          }
+          const details = await this.client.request(
+            session.env,
+            CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_REQ,
+            {
+              ctidTraderAccountId: parseCtraderId(session.accountId, 'ctidTraderAccountId'),
+              orderId: acknowledgedOrderId,
+            },
+            Math.max(1, remainingMs),
+          );
+          const payload = expectCtraderPayload<{
+            ctidTraderAccountId: number;
+            order?: CtraderOrder;
+            deal?: CtraderDeal[];
+          }>(details, CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_RES);
+          const nativeOrder = payload.order;
+          const nativeDeal =
+            Array.isArray(payload.deal) && payload.deal.length === 1 ? payload.deal[0] : undefined;
+          // Identity is exact on EVERY read. A foreign account, order or
+          // position is a hard mismatch, never a retryable race.
+          if (
+            payload.ctidTraderAccountId !== event.ctidTraderAccountId ||
+            !nativeOrder ||
+            nativeOrder.orderId !== acknowledgedOrderId ||
+            nativeOrder.positionId !== position.positionId ||
+            nativeOrder.orderType !== CtraderOrderType.MARKET
+          ) {
+            throw new Error('Native close identity mismatch');
+          }
+          if (
+            nativeOrder.orderStatus === CtraderOrderStatus.ORDER_STATUS_REJECTED ||
+            nativeOrder.orderStatus === CtraderOrderStatus.ORDER_STATUS_CANCELLED ||
+            nativeOrder.orderStatus === CtraderOrderStatus.ORDER_STATUS_EXPIRED
+          ) {
+            throw new Error('Native close order terminated without a fill');
+          }
+          if (nativeOrder.orderStatus === CtraderOrderStatus.ORDER_STATUS_FILLED) {
+            if (filledSeenAt == null) filledSeenAt = Date.now();
+            if (
+              Date.now() - filledSeenAt >= 1_000 &&
+              !(
+                nativeOrder.closingOrder === true &&
+                nativeOrder.executedVolume === volumeCents &&
+                nativeDeal &&
+                nativeDeal.orderId === acknowledgedOrderId &&
+                nativeDeal.closePositionDetail?.closedVolume === volumeCents &&
+                nativeOrder.executionPrice === nativeDeal.executionPrice
+              )
+            ) {
+              throw new Error('Native terminal close proof unavailable');
+            }
+          }
+          if (
+            nativeOrder.orderStatus === CtraderOrderStatus.ORDER_STATUS_FILLED &&
+            nativeOrder.closingOrder === true &&
+            nativeOrder.executedVolume === volumeCents &&
+            nativeDeal &&
+            nativeDeal.orderId === acknowledgedOrderId &&
+            nativeDeal.closePositionDetail?.closedVolume === volumeCents &&
+            nativeOrder.executionPrice === nativeDeal.executionPrice
+          ) {
+            event = {
+              ctidTraderAccountId: payload.ctidTraderAccountId,
+              executionType: CtraderExecutionType.ORDER_FILLED,
+              order: nativeOrder,
+              deal: nativeDeal,
+            };
+            resolved = true;
+            break;
+          }
+          if (Date.now() >= deadline) {
+            throw new Error('Native terminal close proof unavailable');
+          }
+          await new Promise<void>((resolve) => setTimeout(resolve, 150));
+        }
+      } catch {
+        throw new BrokerAdapterError(
+          BrokerErrorCode.BROKER_SERVER_ERROR,
+          'Close acknowledged; native execution remains unresolved',
+          undefined,
+          false,
+          ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+        );
       }
-
-      return {
-        success: false,
-        externalOrderId: String(position.positionId),
-        status: 'FAILED',
-        brokerMessage:
-          `Close was accepted but provider reconciliation did not confirm the requested volume reduction ` +
-          `within 5000ms (remainingVolume=${remainingVolume}, expected<=${expectedRemainingVolume})`,
-        rawResponse: response.payload,
-      };
     }
-    const filled =
-      event.executionType === CtraderExecutionType.ORDER_FILLED ||
-      event.executionType === CtraderExecutionType.ORDER_PARTIAL_FILL;
-    const filledCents = event.deal?.filledVolume;
+    const deal = event.deal;
+    // Only a correlated, complete native deal proves this requested close.
+    // A partial or malformed response may have reduced exposure but must not
+    // close the local trade or imply that the request can be sent again.
+    if (
+      event.executionType !== CtraderExecutionType.ORDER_FILLED ||
+      event.isServerEvent === true ||
+      !deal ||
+      deal.positionId !== position.positionId ||
+      !Number.isSafeInteger(deal.orderId) ||
+      deal.orderId <= 0 ||
+      !Number.isSafeInteger(deal.dealId) ||
+      deal.dealId <= 0 ||
+      (event.order != null &&
+        (event.order.orderId !== deal.orderId ||
+          event.order.orderType !== CtraderOrderType.MARKET ||
+          event.order.orderStatus !== CtraderOrderStatus.ORDER_STATUS_FILLED ||
+          event.order.positionId !== position.positionId ||
+          event.order.tradeData?.symbolId !== deal.symbolId ||
+          event.order.tradeData?.tradeSide !== deal.tradeSide ||
+          event.order.executedVolume !== volumeCents)) ||
+      (deal.closePositionDetail?.closedVolume !== undefined &&
+        deal.closePositionDetail.closedVolume !== volumeCents) ||
+      deal.symbolId !== position.tradeData.symbolId ||
+      deal.tradeSide !==
+        (position.tradeData.tradeSide === CtraderTradeSide.BUY
+          ? CtraderTradeSide.SELL
+          : CtraderTradeSide.BUY) ||
+      deal.dealStatus !== CtraderDealStatus.FILLED ||
+      deal.filledVolume !== volumeCents ||
+      deal.volume !== volumeCents ||
+      typeof deal.executionPrice !== 'number' ||
+      !Number.isFinite(deal.executionPrice) ||
+      deal.executionPrice <= 0 ||
+      !Number.isSafeInteger(deal.executionTimestamp) ||
+      deal.executionTimestamp <= 0 ||
+      symbolLotSizeCents === undefined
+    ) {
+      throw new BrokerAdapterError(
+        BrokerErrorCode.BROKER_SERVER_ERROR,
+        'Complete native close evidence unavailable; provider outcome unresolved',
+        undefined,
+        false,
+        ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+      );
+    }
     return {
-      success: filled,
+      success: true,
       externalOrderId: String(position.positionId),
-      filledPrice: filled ? wirePriceToDecimalString(event.deal?.executionPrice) : undefined,
-      // Sprint 50 PR-3: partial closes report the actually-filled quantity.
-      filledQuantity:
-        filled && filledCents !== undefined && filledCents > 0 && symbolLotSizeCents !== undefined
-          ? volumeCentsToLotString(filledCents, symbolLotSizeCents)
-          : undefined,
-      filledAt:
-        filled && event.deal?.executionTimestamp
-          ? new Date(event.deal.executionTimestamp)
-          : undefined,
-      status: filled ? 'FILLED' : 'FAILED',
+      brokerNativeOrderId: String(deal.orderId),
+      brokerNativeDealId: String(deal.dealId),
+      filledPrice: wirePriceToDecimalString(deal.executionPrice),
+      filledQuantity: volumeCentsToLotString(deal.filledVolume, symbolLotSizeCents),
+      filledAt: new Date(deal.executionTimestamp),
+      status: 'FILLED',
       brokerMessage: `Close executionType ${event.executionType}`,
       rawResponse: response.payload,
     };

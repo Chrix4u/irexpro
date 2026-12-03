@@ -46,7 +46,8 @@ describe("Core-first AI terminal loading", () => {
     (api.request as jest.Mock).mockImplementation((path: string) => {
       if (path === "/risk/status") return Promise.resolve(risk);
       if (path === "/trading/sessions/active") return Promise.resolve(null);
-      if (path === "/trading/sessions/latest-ended") return new Promise(() => {});
+      if (path === "/trading/sessions/latest-ended")
+        return new Promise(() => {});
       throw Error("Unexpected path: " + path);
     });
 
@@ -90,7 +91,11 @@ describe("independent Stop session verification", () => {
       startedAt: "2026-11-30T19:44:07.000Z",
     };
     (api.request as jest.Mock).mockResolvedValue({ session });
-    await expect(loadVerifiedTradingSession()).resolves.toEqual({ known: true, session });
+    await expect(loadVerifiedTradingSession()).resolves.toEqual({
+      known: true,
+      session,
+      sessions: [session],
+    });
     expect(api.request).toHaveBeenCalledTimes(1);
     expect(api.request).toHaveBeenCalledWith("/trading/sessions/active");
     expect(api.listBrokerConnections).not.toHaveBeenCalled();
@@ -98,10 +103,24 @@ describe("independent Stop session verification", () => {
 
   it("distinguishes verified absence from a malformed or failed response", async () => {
     (api.request as jest.Mock).mockResolvedValueOnce({ session: null });
-    await expect(loadVerifiedTradingSession()).resolves.toEqual({ known: true, session: null });
-    (api.request as jest.Mock).mockResolvedValueOnce({ session: { status: "ACTIVE" } });
-    await expect(loadVerifiedTradingSession()).resolves.toEqual({ known: false, session: null });
+    await expect(loadVerifiedTradingSession()).resolves.toEqual({
+      known: true,
+      session: null,
+      sessions: [],
+    });
+    (api.request as jest.Mock).mockResolvedValueOnce({
+      session: { status: "ACTIVE" },
+    });
+    await expect(loadVerifiedTradingSession()).resolves.toEqual({
+      known: false,
+      session: null,
+      sessions: [],
+    });
     (api.request as jest.Mock).mockRejectedValueOnce(new Error("Unauthorized"));
-    await expect(loadVerifiedTradingSession()).resolves.toEqual({ known: false, session: null });
+    await expect(loadVerifiedTradingSession()).resolves.toEqual({
+      known: false,
+      session: null,
+      sessions: [],
+    });
   });
 });

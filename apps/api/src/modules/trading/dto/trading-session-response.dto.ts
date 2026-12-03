@@ -85,4 +85,11 @@ export class ActiveTradingSessionResponseDto {
       'Authoritative current non-ended trading session, including paused/suspended states, or null when no session remains open.',
   })
   session: TradingSessionResponseDto | null;
+
+  @ApiPropertyOptional({
+    type: [TradingSessionResponseDto],
+    description:
+      'Every open (non-ended) session for the user, one per logical broker account. DEMO and LIVE sessions are independent and are never merged.',
+  })
+  sessions?: TradingSessionResponseDto[];
 }

@@ -147,16 +147,14 @@ export class AiExitOrchestratorService {
 
     // ── Gate 3: session binding (a stale session reference is a stale
     // decision — same discipline as entry Gate 3) ─────────────────────────
-    const session = await this.executionService.getActiveSession(userId);
+    // CONCURRENT ACCOUNT AUTHORITY: bind to the exact session the exit names.
+    // A second account's active session must never satisfy a stale reference.
+    const session = await this.executionService.getSessionByIdForUser(
+      userId,
+      signal.tradingSessionId,
+    );
     if (!session || session.status !== TradingSessionStatus.ACTIVE) {
       return this.ignoreExit(signal, 'SESSION_INACTIVE', 'No active trading session');
-    }
-    if (session.id !== signal.tradingSessionId) {
-      return this.ignoreExit(
-        signal,
-        'SESSION_INACTIVE',
-        `Exit session ${signal.tradingSessionId} does not match active session ${session.id}`,
-      );
     }
 
     // ── Gate 4: signal identity (#302 discipline, exit material fields) ──

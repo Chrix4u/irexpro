@@ -78,12 +78,11 @@ export class BrokerParityV7Service implements OnModuleInit, OnModuleDestroy {
       : this.paperMarket.status('__unconfigured_broker_parity__');
     let activeTargetSession = false;
     if (ownsBinding && paperConnectionId) {
-      const session = await this.executionService.getActiveSession(userId);
-      activeTargetSession = Boolean(
-        session &&
-        session.executionMode === ExecutionMode.PAPER_ONLY &&
-        session.brokerConnectionId === paperConnectionId,
+      const session = await this.executionService.getActiveSessionForConnection(
+        userId,
+        paperConnectionId,
       );
+      activeTargetSession = Boolean(session && session.executionMode === ExecutionMode.PAPER_ONLY);
     }
 
     let state: ParityState;
@@ -201,12 +200,11 @@ export class BrokerParityV7Service implements OnModuleInit, OnModuleDestroy {
           'Broker-Parity execution requires a formally frozen qualified artifact digest',
         );
       }
-      const session = await this.executionService.getActiveSession(userId);
-      if (
-        !session ||
-        session.executionMode !== ExecutionMode.PAPER_ONLY ||
-        session.brokerConnectionId !== paperConnectionId
-      ) {
+      const session = await this.executionService.getActiveSessionForConnection(
+        userId,
+        paperConnectionId,
+      );
+      if (!session || session.executionMode !== ExecutionMode.PAPER_ONLY) {
         return;
       }
 

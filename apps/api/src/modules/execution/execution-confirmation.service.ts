@@ -139,19 +139,23 @@ export class ExecutionConfirmationService {
     });
     if (confirmations.length === 0) return [];
 
-    const grants = await this.riskGrantRepo.find({
-      where: { signalId: In(confirmations.map((c) => c.signalId)) },
-      order: { issuedAt: 'DESC' },
+    const grantIds = confirmations
+      .map((c) => c.riskGrantId)
+      .filter((id): id is string => id !== null);
+    const grants = grantIds.length
+      ? await this.riskGrantRepo.find({ where: { userId, id: In(grantIds) } })
+      : [];
+    const grantById = new Map(grants.map((grant) => [grant.id, grant]));
+    return confirmations.map((c) => {
+      const grant = c.riskGrantId ? grantById.get(c.riskGrantId) : undefined;
+      const exact =
+        grant?.userId === c.userId &&
+        grant.signalId === c.signalId &&
+        grant.sessionId === c.sessionId &&
+        grant.sessionGeneration === c.sessionGeneration &&
+        grant.brokerConnectionId === c.brokerConnectionId;
+      return this.toView(c, exact ? grant : null);
     });
-    const grantBySignal = new Map<string, RiskGrant>();
-    for (const grant of grants) {
-      const existing = grantBySignal.get(grant.signalId);
-      if (!existing || grant.issuedAt > existing.issuedAt) {
-        grantBySignal.set(grant.signalId, grant);
-      }
-    }
-
-    return confirmations.map((c) => this.toView(c, grantBySignal.get(c.signalId) ?? null));
   }
 
   /**

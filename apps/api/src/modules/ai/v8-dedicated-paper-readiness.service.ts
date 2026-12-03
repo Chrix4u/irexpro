@@ -56,12 +56,11 @@ export class V8DedicatedPaperReadinessService {
 
     let activeTargetSession = false;
     if (configured) {
-      const session = await this.executionService.getActiveSession(userId);
-      activeTargetSession = Boolean(
-        session &&
-        session.executionMode === ExecutionMode.PAPER_ONLY &&
-        session.brokerConnectionId === targetConnectionId,
+      const session = await this.executionService.getActiveSessionForConnection(
+        userId,
+        targetConnectionId,
       );
+      activeTargetSession = Boolean(session && session.executionMode === ExecutionMode.PAPER_ONLY);
     }
 
     let state: V8PaperState;

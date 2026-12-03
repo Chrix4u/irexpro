@@ -40,10 +40,28 @@ export class TradingViewWebhookService {
       }
     }
 
-    const session = await this.executionService.getActiveSession(userId);
+    // CONCURRENT ACCOUNT AUTHORITY: a user may hold one ACTIVE session per
+    // logical broker account. Resolve the exact account, or fall back to the
+    // single active session only when it is unambiguous. Never guess between
+    // DEMO and LIVE.
+    let session: Awaited<ReturnType<typeof this.executionService.getSessionByIdForUser>>;
+    if (dto.brokerConnectionId) {
+      session = await this.executionService.getActiveSessionForConnection(
+        userId,
+        dto.brokerConnectionId,
+      );
+    } else {
+      const active = await this.executionService.listActiveSessions(userId);
+      if (active.length > 1) {
+        throw new BadRequestException(
+          'Multiple active trading sessions exist. Specify brokerConnectionId to target one account.',
+        );
+      }
+      session = active[0] ?? null;
+    }
     if (!session) {
       throw new ServiceUnavailableException(
-        'No active PAPER trading session is available for TradingView',
+        'No active trading session is available for this account',
       );
     }
 

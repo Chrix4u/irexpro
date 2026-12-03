@@ -429,3 +429,118 @@ Continue the next unblocked item in the active session. All parent workstreams r
 - [x] Five source-executed mock resolution assertions passed, including successful exact version, lost race, missing/zero/malformed version. Four actual PostgreSQL 18 synthetic temporary-table checks passed under non-superuser app role in isolated restored database: old truncated timestamp misses, exact row version matches, same-millisecond concurrent update invalidates prior version, stale writer leaves state unchanged. Isolated server stopped. Full Jest/typecheck and real end-to-end repository transaction remain outstanding.
 - [ ] Central CI remains an infrastructure dependency: installed trusted executor supports Python profiles only, with network-disabled sandbox and no admitted build capacity. Requires separately reviewed offline Node/pnpm and isolated PostgreSQL profile plus exact-head release attestation. No relaxation of shared-host admission.
 - [ ] Production still quiescent: legacy guard PASS, strict HOLD (258 unresolved historical DEMO orders and missing maintenance barrier). No changes to broker, financial records, or active runtime.
+
+### V1 exact-main release staged — 2026-12-02 23:45 UTC
+
+- [x] PR #926 exact candidate 408097eb: 16/16 workflows successful, 7,322 API tests passed (13 skipped), 109/109 real PostgreSQL tests. Merged to main 0fe79cea7478b082482fac37c4cb8a0a0c8d219c. Main push: 8/8 workflows successful including signed hosted run 46994808383 and main staging gate.
+- [x] Authenticated exact main delivery and inactive runtime installation on AlmaLinux 9 target: target ABI PASS, installation status AUTHENTICATED_STAGED_NOT_ACTIVATED. No change to current runtime pointer.
+- [x] Exact signed packaged migration classes (maintenance admission and append-only LIVE protection receipts) executed together as non-superuser on restored isolated PostgreSQL 18 database; acquire/held session and order refusal/release and append-only trigger existence passed. Transaction rollback verified both tables absent; isolated server stopped. Not a production upgrade or complete host startup rehearsal.
+- [x] Read-only native DEMO plan: 249/258 exact proof candidates across 142 complete windows, zero broker exposure at each final account snapshot. Initial recheck revealed health updates changed both account row versions despite unchanged order/trade economics and credential generation. Planner now binds exact security/authorization fields and encrypted credential identity via private digest, and rechecks both durable row versions after native history. Schema 3 plan validated 249/249 current identity and versions at completion. Private receipt remains on VPS; no private records in GitHub.
+- [ ] Transactional actual cohort accounting repair through OrderService, using freshly revalidated native evidence and held exact maintenance revision, still not executed. Nine unproven local order attributions remain exceptions; do not equate broker position closure with an unproven local close order fill. Existing isolated actual-data accounting rehearsal was refused by remote execution safety controls; synthetic PostgreSQL cohort passed, not a replacement for exact operational transaction verification.
+- [ ] Actual host ingress and worker drain, fresh backup and reviewed cutover/rollback, production maintenance barrier and schema upgrade, actual repair and activation. Runtime predecessor still ready; zero active sessions, exposure or grants/confirmations; strict guard HOLD 258 unresolved DEMO orders and missing fence. VPS now 87% utilized, 43 GiB available; no additional duplicate releases or builds. Only verified inactive staged files installed this round.
+
+### V1 maintenance transaction draft — 2026-12-02 23:51 UTC
+
+- [x] Re-established VPS access. Exact main 0fe79cea remains staged and predecessor healthy; strict drain HOLD, 258 outstanding orders, zero active sessions/trades/grants/confirmations, no maintenance fence. No further build required for staged revision.
+- [x] Draft transaction core scripts/deployment/native-demo-repair-transaction.cjs: no executable production CLI; validate private candidate plan, age and maintenance ownership, lock proof relations, revalidate order/trade row versions and DEMO credential identity, use existing OrderService.applyFill within a common outer transaction, verify fill ledger and exact exception cohort before commit. Syntax and formatting checked only.
+- [ ] NOT APPROVED FOR EXECUTION. Full private receipt digest (including timestamps, account snapshots and exception rows) must also be bound to approval, and real PostgreSQL positive/negative and rollback tests plus independent review must pass before any operational use. Planned hardening and synthetic test command was blocked before execution by remote tool safety controls. No tests or production accounting changes claimed for this draft. Prior actual native evidence is time-limited; reacquire it under reviewed maintenance conditions. Production ingress/worker drain and exact maintenance barrier remain unproven.
+
+### V1 native repair certification — 2026-12-03 00:04 UTC
+
+- [x] Bind the full private receipt digest (including exceptions, timestamps and account snapshots) to exact maintenance approval. Eleven network-free synthetic validation assertions passed, including stale or tampered evidence rejection.
+- [x] Add dedicated disposable PostgreSQL fixture with the actual OrderService and migrations: 258 synthetic orders, 249 eligible, nine exceptions; wrong maintenance token refusal, injected mid-transaction failure rollback, exact atomic booking/ledger readback, unchanged trade economics, exception preservation and stale replay refusal. Fixture is restricted to the named empty local test database and GitHub-hosted risk-concurrency workflow. No private broker data or production connection. Pending actual hosted test results.
+- [ ] Independent review and real operational qualification of receipt/repair transaction, then fresh evidence under held maintenance and verified ingress/worker drainage. No production repair, migration or activation yet. Existing signed main remains staged; do not rebuild or alter authority.
+
+### Native DEMO repair receipt account-scope hardening — 2026-12-03
+
+- Require schema 4: every row, including exceptions, maps to a unique authenticated account snapshot with exact per-account cohort count and matching credential identity. Verify snapshot chronology and recheck the complete account identity set after history collection and in the locked transaction. Keep private connection identifiers and identity digests out of logs.
+- Old schema-3 receipts are ineligible for apply. Generate fresh private evidence; never relabel old receipts. Eight independently rehashed negative fixtures exercise snapshot scope, identity, cohort, chronology and old-schema rejection (19 total pure assertions).
+- Source hardening only: exact-head hosted PostgreSQL and independent review required. Preserve all unresolved orders until the fresh approved receipt, backup, owned fence, ingress/worker drain and operational qualification are verified.
+
+### Production maintenance checkpoint — 2026-12-03 02:28 UTC
+
+- [x] Apply exact signed main additive migration suffix (83 → 86) and acquire production maintenance admission revision 2 in the same PostgreSQL transaction. Financial rows unchanged; zero sessions/open trades; strict audit now reports only historical unresolved orders. Existing runtime remains operational, trading admission held.
+- [x] Inspect native order details for all 249 prior candidates: 248 MARKET, one protective; both authenticated DEMO accounts flat. Reclassify the protective close as an exception, bringing the unresolved exception cohort to ten. No local client-order reference was found; independently review whether the complete unique market proof suffices for attribution. Native records remain private.
+- [x] Prepare schema-5 receipt planner and transaction guard requiring matching native MARKET order details and fresh authenticated snapshots across accounts; reject old schema and protective execution. Synthetic regression fixture updated to 248/10. CI pending.
+- [ ] Fresh schema-5 private plan, exact independent review and actual worker/ingress drain required before any accounting write. Production drain command blocked by execution safety controls before invocation. No service/scheduler change from that command. Do not bypass safety controls. Review three NULL-only settlement records separately under #929 and preserve all ten unresolved order requests unless their disposition is proven.
+
+### Historical DEMO settlement evidence — 2026-12-03
+
+- [x] Recover all nine previously unresolved native terminal position histories using position-specific order/deal history. Exact diagnostic replay: five protective, four market closes; three trades have all four economics absent, six agree with native economics, zero non-null conflicts. No local close-request attribution established.
+- [x] Prepare independent NULL-only settlement transaction core and append-only receipt schema: retain original local closure time, record broker execution time and native identities separately, bind exact receipt digest and row versions, reject stale/foreign/duplicate/partial evidence and held-fence mismatch. No order status, balance, or authority changes. Synthetic validation tests added; CI and real PostgreSQL transaction review pending.
+- [ ] Independent review of cost completeness (including opening commission), actual private plan scope, ledger and receipt uniqueness, transactional rollback and readback, plus performance-billing effects. Add real PG fixture covering races and failure injection. No production invocation until certified. Re-evaluate all 249 original order repair candidates for protective versus market provenance; preserve unresolved local request states where attribution is not proven.
+- [ ] Signed runtime cutover remains HOLD pending reviewed maintenance ownership, actual ingress/worker drainage, production accounting disposition and release approval. No live trading activation. Shared VPS at storage threshold; hosted CI only.
+
+### Historical settlement cost proof — 2026-12-03 03:15 UTC
+
+- [x] Read-only native cost audit across all nine exceptional positions: each position-level commission exactly equals its opening-deal plus closing-deal commissions (account-specific decimal exponents); both components were present and nonpositive, and conversion fees were zero. No private monetary values published.
+- [x] Require these three independent commission values and exact-decimal equality before historical settlement proof; preserve component evidence in append-only settlement receipts. Add missing, contradictory and mixed-exponent regression cases. No financial write or order attribution implied.
+- [ ] Exact revised hosted CI and independent review, private fresh settlement plan and actual worker drain before repair. Production fence remains held; no bypass or automatic trading activation.
+
+### V1 integrated release candidate — 2026-12-03 08:20 UTC
+
+- Owner explicitly authorizes V1 production maintenance, accounting reconciliation and concurrent DEMO/LIVE enablement, with LIVE as the primary objective; retain separate account routing, risk controls, ledgers and all mandatory integrity and safety gates. No arbitrary DEMO waiting period. This is owner authorization, not independent technical approval or an instruction to place orders.
+- Integrate exact individually CI-clean PR heads #927 5b8235d11cacec0f4b68b690ab44dbbb38283d8b, #928 4094a5bc783aec4944723b78c496ea06d1214246, #929 a8623ba206217e68d09d8b313c4181bcbc80b61b into one review-only candidate; preserve both protocol additions and backlog histories. No V2 development or promotion. Combined CI and independent exact-head review required.
+- Production still HOLD: revision 2 fence held, zero active sessions/open trades/grants/confirmations, 258 historical unresolved orders. API health 200. No production accounting mutation or new runtime activation in this pass.
+- Review unique market closure evidence for 248 candidates, correct disposition of ten exceptions, three NULL-only settlements, and actual worker/ingress drain. Refresh private receipts before any approved write. Previously restricted drain operation has not been rerun or bypassed.
+- Before cutover, verify exact signed release, target-role migration/rollback, private config/model parity, independent scoped DEMO and LIVE readiness and safe supervisor continuity. Do not release maintenance solely because CI passes.
+
+### V1 independent source review — 2026-12-03 09:37 UTC
+
+- z.ai review document: cert/v1-release-certification-20261203 at a9cf472ce0d9a2e2b3a4721a337d824d58e1bef4. Reported 7,322 API tests and targeted suites passed. Verified independently on GitHub: #927 and #929 unchanged and CI clean; #928 advanced to f601f9ab317b6a6e5929d6cc889c202d6dda0cd2 and CI clean. Integrated #928 polling correction without other source changes. Request combined CI and exact integrated-head review.
+- Review approves #927/#929 machinery only, not actual production writes. Correct stale reviewer counts: actual schema-5 receipt has 248 market candidates and ten exceptions, not 249/nine. A matching native market close is not necessarily exact local request attribution. Private time-limited receipts must be refreshed and explicitly reviewed; do not fabricate fills.
+- Same-owner concurrent DEMO/LIVE remains a release requirement, not yet implemented. Single active session per user and singleton session consumers must be redesigned together; do not simply remove the unique constraint. Account-bound session authority, independent generations, scheduler routing, risk and capital accounting, stop semantics, UI and migration/rollback tests required.
+- V1 only. No financial writes, deployment, fence release or trading activation from source integration. Operator drain verification remains restricted; preserve current maintenance fence and existing runtime.
+
+## P1 — Concurrent DEMO/LIVE account session authority (2026-12-03)
+
+Directive: the owner requires simultaneous DEMO and LIVE trading under the SAME
+user account, with LIVE as the primary objective. The previous authority model
+allowed only one ACTIVE session per user, which made concurrent operation
+impossible and forced an ambiguous "current session" lookup throughout the
+schedulers, collectors, orchestrators, risk engine, execution engine,
+reconciliation and webhook paths.
+
+- [x] Migration `1796270000000-ConcurrentAccountSessionAuthority`: adds
+  `trading_sessions.logical_account_key` (server-derived from the exact
+  connection), backfills it, refuses to proceed on pre-existing duplicates, and
+  enforces one NON-ENDED session per `(user_id, logical_account_key)` and per
+  `(user_id, broker_connection_id)`. The old one-ACTIVE-per-user index is
+  dropped. The down migration refuses while any user still holds more than one
+  non-ended session.
+- [x] Suspension protection: PAUSED and both SUSPENDED states still own the
+  account, so Stop/Start cannot manufacture a fresh session and reset the
+  account's daily-loss, drawdown or exposure limits.
+- [x] Execution authority is account-scoped: connection-scoped active/open
+  lookups, exact-session reads, open-session listing, per-account pause/resume
+  with authority-generation invalidation, and a typed conflict when two
+  connection rows reach the same logical account.
+- [x] Stop is account-scoped: stopping one account closes only that account's
+  AI positions and marks only that session; the other account's session, grant
+  and positions are untouched (proven on real PostgreSQL).
+- [x] Schedulers, signal collector, webhook, exit/strategy orchestrators, parity
+  and readiness services resolve the session for the exact account or the exact
+  session id. The webhook targets an account explicitly, or falls back only
+  when exactly one ACTIVE session exists.
+- [x] Control plane: `GET /trading/sessions/active` returns every open session
+  (`sessions`), and `POST /trading/sessions/:id/pause` / `resume` act on one
+  account only. The web terminal carries `sessions` per account.
+- [x] cTrader client: per-request timeout. The #928 close-proof poll is now
+  bounded to its 5-second window instead of 5 seconds plus the 10-second
+  transport timeout, while preserving exactly one close dispatch.
+- [x] Real-PostgreSQL concurrency spec: simultaneous DEMO/LIVE start, one
+  session per logical account across two connection rows, suspension
+  protection, independent termination and per-account grant isolation.
+- [x] Historical evidence correction: 248 market-close candidates and 10
+  exceptions (supersedes 249 and nine).
+
+Not claimed here: same-account concurrent sessions are intentionally refused;
+per-account scheduler instances remain a deployment configuration concern (the
+scheduler follows the session bound to its configured account and never adopts
+a second account's session).
+
+### V1 integrated concurrent-account and historical-settlement qualification — 2026-12-03
+
+- Follow-up #933 on #931: exact scoped risk authority, account/session grant slots and confirmation binding, multi-account M1 scan routing; legacy nullable confirmation reference corrected after hosted TypeScript failure.
+- Combine CI-clean #932 historical settlement receipt immutability and disposable PostgreSQL fixture at dae4965f7abab952e4f0d634313f09c46404a03a with this candidate. Added real PostgreSQL grant/account isolation checks and scan routing regression; combined CI still required.
+- Do not infer production execution readiness from these fixtures: verify all signal/idempotency routing, account-specific risk policy, strategy eligibility, actual native reconciliation and operational drain before deployment. No accounting mutation, fence release, broker order or V2 promotion.

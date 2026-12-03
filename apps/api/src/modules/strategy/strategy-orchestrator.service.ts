@@ -245,7 +245,10 @@ export class StrategyOrchestratorService {
 
     // ── Gate 3: Trading session active ────────────────────────────────────────
     try {
-      session = await this.executionService.getActiveSession(userId);
+      session = await this.executionService.getSessionByIdForUser(
+        userId,
+        candidate.tradingSessionId,
+      );
       if (!session || session.status !== TradingSessionStatus.ACTIVE) {
         const reason = 'No active trading session';
         this.logger.warn(`Signal ${signalId} rejected: ${reason}`);
@@ -257,8 +260,12 @@ export class StrategyOrchestratorService {
         );
         return { outcome: 'SESSION_INACTIVE', signalId, reason };
       }
-      if (session.id !== candidate.tradingSessionId) {
-        const reason = `Signal session ${candidate.tradingSessionId} does not match active session ${session.id}`;
+      if (
+        session.id !== candidate.tradingSessionId ||
+        session.userId !== userId ||
+        session.brokerConnectionId !== candidate.brokerConnectionId
+      ) {
+        const reason = 'Signal does not match the exact owned session and broker connection';
         this.logger.warn(`Signal ${signalId} rejected: ${reason}`);
         await this.recordIgnored(
           candidate,

@@ -21,8 +21,14 @@ export enum TradingSessionStatus {
  *
  * (userId, sessionId, sessionGeneration, brokerConnectionId) identifies one
  * immutable execution target. RiskService and ExecutionService MUST use
- * session.brokerConnectionId — never findActiveConnectionForUser(). At most
- * one ACTIVE session per user is enforced by a partial unique index.
+ * session.brokerConnectionId — never findActiveConnectionForUser().
+ *
+ * CONCURRENT ACCOUNT AUTHORITY (2026-12-03): at most ONE NON-ENDED session per
+ * LOGICAL BROKER ACCOUNT, enforced by two partial unique indexes:
+ *   (user_id, logical_account_key) WHERE status <> 'ENDED' AND key IS NOT NULL
+ *   (user_id, broker_connection_id) WHERE status <> 'ENDED'
+ * "Non-ended" includes PAUSED and both SUSPENDED states, so Stop/Start cannot
+ * manufacture a fresh session for an account and reset its risk limits.
  *
  * authorityGeneration (issue #298): monotonic counter advanced on explicit,
  * audited changes (mode change, connection switch, suspension/resume).
@@ -46,6 +52,15 @@ export class TradingSession {
 
   @Column({ name: 'broker_connection_id', type: 'uuid' })
   brokerConnectionId: string;
+
+  /**
+   * Server-derived logical broker account identity copied from the connection
+   * the session was opened from (never client-supplied). NULL only for legacy
+   * rows whose connection carries no key; those are still covered by the
+   * per-connection uniqueness index.
+   */
+  @Column({ name: 'logical_account_key', type: 'varchar', length: 255, nullable: true })
+  logicalAccountKey: string | null;
 
   /** Durable execution mode — part of the session authority (issue #298). */
   @Column({

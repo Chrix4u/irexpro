@@ -39,6 +39,7 @@ describe('TradingService — Sprint 32 Snapshot Immutability', () => {
       id: 'session-1',
       userId: 'user-1',
       brokerConnectionId: 'conn-1',
+      logicalAccountKey: 'ctrader|pepperstone|1234',
       executionMode: ExecutionMode.PAPER_ONLY,
       authorityGeneration: 1,
       status: TradingSessionStatus.ACTIVE,

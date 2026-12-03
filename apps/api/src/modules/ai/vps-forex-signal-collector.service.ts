@@ -1174,11 +1174,13 @@ export class VpsForexSignalCollectorService implements OnModuleInit, OnModuleDes
     // provider begins evidence collection, otherwise replay/model decisions
     // could compete for the same risk/capital authority.
     try {
-      const active = await this.executionService.getActiveSession(userId);
+      const active = await this.executionService.getActiveSessionForConnection(
+        userId,
+        connectionId,
+      );
       if (
         active &&
         active.executionMode === ExecutionMode.PAPER_ONLY &&
-        active.brokerConnectionId === connectionId &&
         this.aiEngineClient.isSchedulerIntegrationEnabled()
       ) {
         await this.aiEngineClient.notifySessionStopped({ tradingSessionId: active.id });
@@ -1237,13 +1239,12 @@ export class VpsForexSignalCollectorService implements OnModuleInit, OnModuleDes
     try {
       await this.primeMarketData(apiKey, connectionId);
       if (this.destroyed) return;
-      const activeAfterPrime = await this.executionService.getActiveSession(userId);
+      const activeAfterPrime = await this.executionService.getActiveSessionForConnection(
+        userId,
+        connectionId,
+      );
       if (this.destroyed) return;
-      if (
-        activeAfterPrime &&
-        activeAfterPrime.executionMode === ExecutionMode.PAPER_ONLY &&
-        activeAfterPrime.brokerConnectionId === connectionId
-      ) {
+      if (activeAfterPrime && activeAfterPrime.executionMode === ExecutionMode.PAPER_ONLY) {
         await this.heartbeatLivePaper(userId, connectionId);
         this.logger.log(
           'Multi-model startup live PAPER protection heartbeat completed for 6/6 pairs',
@@ -1351,12 +1352,11 @@ export class VpsForexSignalCollectorService implements OnModuleInit, OnModuleDes
         this.loadEnsembleCampaignStatus(requestingUserId, configuredConnectionId),
         this.loadPaperTrendPairSideReliabilitySnapshot(requestingUserId, configuredConnectionId),
       ]);
-      const session = await this.executionService.getActiveSession(requestingUserId);
-      activePaperSession = Boolean(
-        session &&
-        session.executionMode === ExecutionMode.PAPER_ONLY &&
-        session.brokerConnectionId === this.connectionId(),
+      const session = await this.executionService.getActiveSessionForConnection(
+        requestingUserId,
+        configuredConnectionId,
       );
+      activePaperSession = Boolean(session && session.executionMode === ExecutionMode.PAPER_ONLY);
     }
     const postEntryShadow = this.ensemblePostEntryProtection
       ? await this.ensemblePostEntryProtection.getUserStatus(requestingUserId)
@@ -1601,11 +1601,12 @@ export class VpsForexSignalCollectorService implements OnModuleInit, OnModuleDes
       }
       await this.resolvePendingEnsembleShadowOutcomes(userId, connectionId, seriesByInstrument);
 
-      const activeSession = await this.executionService.getActiveSession(userId);
+      const activeSession = await this.executionService.getActiveSessionForConnection(
+        userId,
+        connectionId,
+      );
       const paperSession =
-        activeSession &&
-        activeSession.executionMode === ExecutionMode.PAPER_ONLY &&
-        activeSession.brokerConnectionId === connectionId
+        activeSession && activeSession.executionMode === ExecutionMode.PAPER_ONLY
           ? activeSession
           : null;
 

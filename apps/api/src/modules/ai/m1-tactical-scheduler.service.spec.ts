@@ -1142,10 +1142,25 @@ function phase2Harness(
   const getActiveSessionForClient = jest
     .fn()
     .mockResolvedValue(options.currentSession === undefined ? null : options.currentSession);
+  // CONCURRENT ACCOUNT AUTHORITY: the scheduler resolves the session for the
+  // exact connection it is evaluating, never a user-wide "current session".
+  const getActiveSessionForConnection = jest
+    .fn()
+    .mockImplementation(async () => getActiveSession());
+  const getOpenSessionForConnection = jest
+    .fn()
+    .mockImplementation(async (userId: string) => getActiveSessionForClient(userId));
+  const listActiveSessions = jest.fn().mockImplementation(async () => {
+    const session = await getActiveSession();
+    return session ? [session] : [];
+  });
   const closeTrade = jest.fn();
   const execution = {
     getActiveSession,
     getActiveSessionForClient,
+    getActiveSessionForConnection,
+    getOpenSessionForConnection,
+    listActiveSessions,
     closeTrade,
   } as unknown as ExecutionService;
   const findBySignal = jest
@@ -1206,6 +1221,9 @@ function phase2Harness(
     receiveSignal,
     getActiveSession,
     getActiveSessionForClient,
+    getActiveSessionForConnection,
+    getOpenSessionForConnection,
+    listActiveSessions,
     closeTrade,
     loadOpenPaperPositions,
     loadOpenPaperRiskPositions,
@@ -1316,7 +1334,7 @@ describe('M1TacticalSchedulerService PAPER continuation phase', () => {
   it('submits a governed continuation only with the exact active PAPER session', async () => {
     const h = phase2Harness();
     await driveCleanContinuation(h);
-    expect(h.getActiveSession).toHaveBeenCalledWith('user-1');
+    expect(h.getActiveSessionForConnection).toHaveBeenCalledWith('user-1', 'conn-1');
     expect(h.receiveSignal).toHaveBeenCalledTimes(1);
 
     for (const badSession of [
@@ -2237,6 +2255,25 @@ describe('M1 early-transition tiered v7 PAPER scout', () => {
 });
 
 describe('M1 professional v8 DEMO promotion', () => {
+  it('evaluates every active FULL_AUTO account once per completed minute', async () => {
+    const h = phase2Harness({ rollout: M1_TACTICAL_ROLLOUT_POLICY_V8 });
+    const accounts = ['demo-conn-1', 'live-conn-1'];
+    h.listActiveSessions.mockResolvedValue(
+      accounts.map((brokerConnectionId) => ({
+        id: 'session-' + brokerConnectionId,
+        brokerConnectionId,
+        executionMode: ExecutionMode.FULL_AUTO,
+      })),
+    );
+    // Test scan routing separately from strategy eligibility; no dispatch.
+    const evaluate = jest.spyOn(h.service as any, 'processInstrument').mockResolvedValue(null);
+    await h.service.runOnce(OPEN_NOW);
+    await h.service.runOnce(OPEN_NOW);
+    expect(evaluate.mock.calls.map((call) => call[1])).toEqual(accounts);
+    expect(evaluate.mock.calls.every((call) => call[5] === true)).toBe(true);
+    expect(h.receiveSignal).not.toHaveBeenCalled();
+  });
+
   const matureHealthyOutcomes = [
     { observedAt: new Date('2026-10-15T10:29:00.000Z'), netR: 0.74 },
     { observedAt: new Date('2026-10-15T10:19:00.000Z'), netR: 0.44 },

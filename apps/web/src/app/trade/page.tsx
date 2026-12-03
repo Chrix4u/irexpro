@@ -3532,6 +3532,33 @@ export default function AiTradingPage() {
                       ? "RUNNING"
                       : "STOPPED"}
             </Badge>
+            {/* CONCURRENT ACCOUNT AUTHORITY: every open session is shown per
+                account. DEMO and LIVE never share a status, a control or a
+                position set; stopping one account never touches the other. */}
+            {(terminal?.sessions ?? []).length > 0 && (
+              <div className="flex flex-wrap items-center gap-2" data-testid="account-sessions">
+                {(terminal?.sessions ?? []).map((accountSession) => {
+                  const accountBroker = (terminal?.brokers ?? []).find(
+                    (broker) => broker.id === accountSession.brokerConnectionId,
+                  );
+                  return (
+                    <span
+                      key={accountSession.id}
+                      className="flex items-center gap-2 rounded-md border border-[var(--border)] px-2 py-1 text-xs"
+                      data-testid={`account-session-${accountSession.id}`}
+                    >
+                      <Badge variant={accountSession.status === "ACTIVE" ? "success" : "warning"}>
+                        {accountBroker?.accountType === "LIVE" ? "LIVE" : "DEMO"} ·{" "}
+                        {accountSession.status}
+                      </Badge>
+                      <span className="text-[var(--muted-foreground)]">
+                        {accountBroker?.brokerName ?? accountSession.brokerConnectionId}
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
             {selectedBroker?.brokerId === "paper-broker" && (
               <Badge variant="warning">PAPER</Badge>
             )}
