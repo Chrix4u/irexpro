@@ -39,6 +39,9 @@ describe('TradingController (Hotfix — UUID identity regression)', () => {
         id: SESSION_ID,
         userId: USER_ID,
       }),
+      listOpenSessions: jest.fn().mockResolvedValue([
+        { id: SESSION_ID, userId: USER_ID },
+      ]),
       getSessionById: jest.fn().mockResolvedValue({
         id: SESSION_ID,
         userId: USER_ID,
@@ -94,8 +97,8 @@ describe('TradingController (Hotfix — UUID identity regression)', () => {
 
     it('getActive passes userId as UUID string', async () => {
       await controller.getActive(USER_ID);
-      expect(tradingService.getActiveSession).toHaveBeenCalledWith(USER_ID);
-      expect(typeof tradingService.getActiveSession.mock.calls[0][0]).toBe('string');
+      expect(tradingService.listOpenSessions).toHaveBeenCalledWith(USER_ID);
+      expect(typeof tradingService.listOpenSessions.mock.calls[0][0]).toBe('string');
     });
 
     it('getById passes userId as UUID string', async () => {

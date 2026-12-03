@@ -192,8 +192,12 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
     executionService = {
       startSession: jest.fn().mockResolvedValue(mockSession()),
       endSession: jest.fn().mockResolvedValue(undefined),
-      getActiveSession: jest.fn().mockResolvedValue(mockSession()),
       getActiveSessionForClient: jest.fn().mockResolvedValue(mockSession()),
+      getSessionByIdForUser: jest.fn().mockResolvedValue(mockSession()),
+      listOpenSessions: jest.fn().mockResolvedValue([mockSession()]),
+      getOpenSessionForConnection: jest.fn().mockResolvedValue(mockSession()),
+      pauseSession: jest.fn().mockResolvedValue(mockSession()),
+      resumeSession: jest.fn().mockResolvedValue(mockSession()),
       findSessionById: jest.fn().mockResolvedValue(mockSession()),
       changeExecutionMode: jest
         .fn()
@@ -1269,7 +1273,7 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
 
     it('records a durable account/day reset before resuming a DAILY-loss suspended session', async () => {
       jest.useFakeTimers().setSystemTime(new Date('2026-10-28T15:00:00.000Z'));
-      executionService.getActiveSessionForClient.mockResolvedValue(
+      executionService.getSessionByIdForUser.mockResolvedValue(
         mockSession({
           status: TradingSessionStatus.SUSPENDED_RISK_LIMIT,
           authorityGeneration: 2,
@@ -1316,7 +1320,7 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
 
     it('resets drawdown protection to fresh broker equity after explicit user confirmation', async () => {
       jest.useFakeTimers().setSystemTime(new Date('2026-10-29T12:00:00.000Z'));
-      executionService.getActiveSessionForClient.mockResolvedValue(
+      executionService.getSessionByIdForUser.mockResolvedValue(
         mockSession({
           status: TradingSessionStatus.SUSPENDED_RISK_LIMIT,
           peakEquity: '920.12',
@@ -1386,7 +1390,7 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
 
     it('records a durable current-day DAILY-loss reset when the old suspended session is already gone', async () => {
       jest.useFakeTimers().setSystemTime(new Date('2026-10-28T16:30:00.000Z'));
-      executionService.getActiveSessionForClient.mockResolvedValue(null);
+      executionService.getOpenSessionForConnection.mockResolvedValue(null);
       riskService.getViolations.mockResolvedValue([
         {
           rejectionCode: RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED,
@@ -1429,7 +1433,7 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
 
     it('resets the current-day daily-loss window after an ended session even when a later drawdown violation exists', async () => {
       jest.useFakeTimers().setSystemTime(new Date('2026-10-29T10:30:00.000Z'));
-      executionService.getActiveSessionForClient.mockResolvedValue(null);
+      executionService.getOpenSessionForConnection.mockResolvedValue(null);
       riskService.getViolations.mockResolvedValue([
         {
           rejectionCode: RiskRejectionCode.MAX_DRAWDOWN_REACHED,
@@ -1482,6 +1486,7 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
       expect(executionService.closeAllAiOpenPositions).toHaveBeenCalledWith(
         'user-1',
         TradeCloseReason.MANUAL_CLOSE,
+        { brokerConnectionId: 'conn-1', sessionId: 'session-1' },
       );
       expect(executionService.endSession.mock.invocationCallOrder[0]).toBeLessThan(
         executionService.closeAllAiOpenPositions.mock.invocationCallOrder[0],
@@ -1539,8 +1544,7 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
     });
 
     it('can explicitly end and flatten a risk-suspended current session', async () => {
-      executionService.getActiveSession.mockResolvedValue(null);
-      executionService.getActiveSessionForClient.mockResolvedValue(
+      executionService.getSessionByIdForUser.mockResolvedValue(
         mockSession({ status: TradingSessionStatus.SUSPENDED_RISK_LIMIT }),
       );
 
@@ -1556,8 +1560,7 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
     });
 
     it('throws NotFoundException when no current non-ended session exists', async () => {
-      executionService.getActiveSession.mockResolvedValue(null);
-      executionService.getActiveSessionForClient.mockResolvedValue(null);
+      executionService.getSessionByIdForUser.mockResolvedValue(null);
       await expect(service.stopTradingSession('user-1', 'session-1')).rejects.toThrow(
         NotFoundException,
       );
@@ -1865,18 +1868,26 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
     });
   });
 
-  describe('getActiveSession() + getSessionById()', () => {
-    it('returns the projected browser active session', async () => {
-      const session = await service.getActiveSession('user-1');
-      expect(session?.id).toBe('session-1');
-      expect(executionService.getActiveSessionForClient).toHaveBeenCalledWith('user-1');
-      expect(executionService.getActiveSession).not.toHaveBeenCalled();
+  describe('listOpenSessions() + getSessionById()', () => {
+    it('returns every open session so DEMO and LIVE are never merged', async () => {
+      executionService.listOpenSessions.mockResolvedValue([mockSession()]);
+      const sessions = await service.listOpenSessions('user-1');
+      expect(sessions).toHaveLength(1);
+      expect(sessions[0]!.id).toBe('session-1');
+      expect(executionService.listOpenSessions).toHaveBeenCalledWith('user-1');
     });
 
-    it('returns null when no session', async () => {
-      executionService.getActiveSessionForClient.mockResolvedValue(null);
-      const session = await service.getActiveSession('user-1');
-      expect(session).toBeNull();
+    it('returns an empty list when no session is open', async () => {
+      executionService.listOpenSessions.mockResolvedValue([]);
+      const sessions = await service.listOpenSessions('user-1');
+      expect(sessions).toEqual([]);
+    });
+
+    it('resolves the open session for one exact account', async () => {
+      executionService.getOpenSessionForConnection.mockResolvedValue(mockSession());
+      const session = await service.getOpenSessionForConnection('user-1', 'conn-1');
+      expect(session?.id).toBe('session-1');
+      expect(executionService.getOpenSessionForConnection).toHaveBeenCalledWith('user-1', 'conn-1');
     });
 
     it('returns session owned by user', async () => {

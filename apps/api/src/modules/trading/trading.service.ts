@@ -551,8 +551,8 @@ export class TradingService {
       );
     }
 
-    const session = await this.executionService.getActiveSessionForClient(userId);
-    if (!session || session.id !== sessionId) {
+    const session = await this.executionService.getSessionByIdForUser(userId, sessionId);
+    if (!session) {
       throw new NotFoundException('The trading session is not available for daily-loss reset.');
     }
     if (session.status !== TradingSessionStatus.SUSPENDED_RISK_LIMIT) {
@@ -683,10 +683,15 @@ export class TradingService {
 
     await this.brokerService.findConnectionById(brokerConnectionId, userId);
 
-    const currentSession = await this.executionService.getActiveSessionForClient(userId);
+    // CONCURRENT ACCOUNT AUTHORITY: only THIS account's open session blocks a
+    // broker-scoped risk reset. Another account's session is irrelevant.
+    const currentSession = await this.executionService.getOpenSessionForConnection(
+      userId,
+      brokerConnectionId,
+    );
     if (currentSession) {
       throw new ForbiddenException(
-        'A current AI trading session still exists. Review that session’s risk suspension instead.',
+        'A current AI trading session still exists for this account. Review that session’s risk suspension instead.',
       );
     }
 
@@ -785,7 +790,9 @@ export class TradingService {
    * while unresolved broker truth remains visible for reconciliation.
    */
   async stopTradingSession(userId: string, sessionId: string): Promise<StopTradingSessionResult> {
-    const session = await this.executionService.getActiveSessionForClient(userId);
+    // CONCURRENT ACCOUNT AUTHORITY: resolve the EXACT session being stopped.
+    // Stopping DEMO must never close LIVE positions, and vice versa.
+    const session = await this.executionService.getSessionByIdForUser(userId, sessionId);
 
     if (!session) {
       throw new NotFoundException('No current trading session found.');
@@ -811,6 +818,10 @@ export class TradingService {
       const closeResults = await this.executionService.closeAllAiOpenPositions(
         userId,
         TradeCloseReason.MANUAL_CLOSE,
+        {
+          brokerConnectionId: session.brokerConnectionId,
+          sessionId: session.id,
+        },
       );
       targetCount = closeResults.length;
       closedCount = closeResults.filter((result) => result.closed).length;
@@ -903,8 +914,30 @@ export class TradingService {
     return { message, sessionId, positionCloseSummary };
   }
 
-  async getActiveSession(userId: string): Promise<TradingSession | null> {
-    return this.executionService.getActiveSessionForClient(userId);
+  /**
+   * CONCURRENT ACCOUNT AUTHORITY: the browser control plane reads ALL open
+   * sessions (one per account). A single-session read is ambiguous when DEMO
+   * and LIVE run together, so it is no longer provided.
+   */
+  /** Pause ONE account's session; the other account is untouched. */
+  async pauseTradingSession(userId: string, sessionId: string): Promise<TradingSession> {
+    return this.executionService.pauseSession(userId, sessionId);
+  }
+
+  /** Resume ONE paused session; pre-pause authority is never revived. */
+  async resumeTradingSession(userId: string, sessionId: string): Promise<TradingSession> {
+    return this.executionService.resumeSession(userId, sessionId);
+  }
+
+  async listOpenSessions(userId: string): Promise<TradingSession[]> {
+    return this.executionService.listOpenSessions(userId);
+  }
+
+  async getOpenSessionForConnection(
+    userId: string,
+    brokerConnectionId: string,
+  ): Promise<TradingSession | null> {
+    return this.executionService.getOpenSessionForConnection(userId, brokerConnectionId);
   }
 
   async getLatestEndedSession(userId: string): Promise<TradingSession | null> {

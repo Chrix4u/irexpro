@@ -85,7 +85,8 @@ const exitSignal = (overrides: Partial<AiExitSignal> = {}): AiExitSignal => ({
 describe('AiExitOrchestratorService — the §10 serialized AI exit pipeline', () => {
   let service: AiExitOrchestratorService;
   let auditService: { log: jest.Mock };
-  let executionService: { closeTrade: jest.Mock; getActiveSession: jest.Mock };
+  // Test double: the orchestrator only calls closeTrade / getSessionByIdForUser.
+  let executionService: any;
   let executionReadService: { listOpenPositions: jest.Mock };
   let signalIdentityGate: { registerOrReuse: jest.Mock };
 
@@ -98,7 +99,8 @@ describe('AiExitOrchestratorService — the §10 serialized AI exit pipeline', (
     executionService = {
       closeTrade: jest.fn(),
       getActiveSession: jest.fn().mockResolvedValue(session()),
-    };
+      getSessionByIdForUser: jest.fn().mockResolvedValue(session()),
+    } as unknown as ExecutionService;
     executionReadService = { listOpenPositions: jest.fn().mockResolvedValue([]) };
     signalIdentityGate = { registerOrReuse: jest.fn().mockResolvedValue(freshRegistration()) };
     service = new AiExitOrchestratorService(
@@ -152,16 +154,17 @@ describe('AiExitOrchestratorService — the §10 serialized AI exit pipeline', (
   // ── Gate 3: session binding ──────────────────────────────────────────────
 
   it('SESSION_INACTIVE when no active session exists', async () => {
-    executionService.getActiveSession.mockResolvedValue(null);
+    executionService.getSessionByIdForUser.mockResolvedValue(null);
     const result = await service.processExitSignal(exitSignal());
     expect(result.outcome).toBe('SESSION_INACTIVE');
     expect(signalIdentityGate.registerOrReuse).not.toHaveBeenCalled();
   });
 
-  it('SESSION_INACTIVE when the session reference is stale (mismatch)', async () => {
+  it('SESSION_INACTIVE when the session reference is stale (unknown session id)', async () => {
+    executionService.getSessionByIdForUser.mockResolvedValue(null);
     const result = await service.processExitSignal(exitSignal({ tradingSessionId: 'session-OLD' }));
     expect(result.outcome).toBe('SESSION_INACTIVE');
-    expect(result.reason).toContain('does not match');
+    expect(executionService.closeTrade).not.toHaveBeenCalled();
   });
 
   // ── Gate 4: signal identity ──────────────────────────────────────────────
@@ -544,7 +547,7 @@ describe('AiExitOrchestratorService — the §10 serialized AI exit pipeline', (
 
   it('different users proceed concurrently (no global lock)', async () => {
     const order: string[] = [];
-    executionService.getActiveSession.mockImplementation(async (userId: string) => {
+    executionService.getSessionByIdForUser.mockImplementation(async (userId: string) => {
       order.push(`start:${userId}`);
       await new Promise((r) => setTimeout(r, 10));
       order.push(`end:${userId}`);

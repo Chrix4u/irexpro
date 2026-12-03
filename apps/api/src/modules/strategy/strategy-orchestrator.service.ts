@@ -245,7 +245,10 @@ export class StrategyOrchestratorService {
 
     // ── Gate 3: Trading session active ────────────────────────────────────────
     try {
-      session = await this.executionService.getActiveSession(userId);
+      session = await this.executionService.getSessionByIdForUser(
+        userId,
+        candidate.tradingSessionId,
+      );
       if (!session || session.status !== TradingSessionStatus.ACTIVE) {
         const reason = 'No active trading session';
         this.logger.warn(`Signal ${signalId} rejected: ${reason}`);

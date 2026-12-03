@@ -299,9 +299,18 @@ export interface AiAutomationRuntimeStatusView {
   downstream_rejected_total?: number;
 }
 
-/** GET /trading/sessions/active → 200 `{ session }`; session includes active/paused/suspended control states and is null only when no non-ended session remains. */
+/**
+ * GET /trading/sessions/active → 200 `{ session, sessions }`.
+ *
+ * CONCURRENT ACCOUNT AUTHORITY: `sessions` carries EVERY open session, one per
+ * logical broker account (DEMO and LIVE are independent and never merged). The
+ * legacy single `session` field is populated only when exactly one session is
+ * open; with two accounts it is null so a second account can never be hidden
+ * behind an ambiguous "current session".
+ */
 export interface ActiveTradingSessionResponse {
   session: TradingSessionView | null;
+  sessions?: TradingSessionView[];
 }
 
 /** POST /trading/sessions/start request body. */

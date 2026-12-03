@@ -29,9 +29,9 @@ describe('TradingViewWebhookService', () => {
       } as unknown as ConfigService,
       { receiveSignal } as unknown as AiSignalService,
       {
-        getActiveSession: jest
+        listActiveSessions: jest
           .fn()
-          .mockResolvedValue({ id: 'session-1', brokerConnectionId: 'conn-1' }),
+          .mockResolvedValue([{ id: 'session-1', brokerConnectionId: 'conn-1' }]),
       } as unknown as ExecutionService,
     );
     await service.receive(dto());
@@ -57,9 +57,9 @@ describe('TradingViewWebhookService', () => {
   it('uses deterministic signal identity for TradingView retries', async () => {
     const receiveSignal = jest.fn().mockResolvedValue({ outcome: 'RISK_REJECTED', signalId: 'x' });
     const execution = {
-      getActiveSession: jest
+      listActiveSessions: jest
         .fn()
-        .mockResolvedValue({ id: 'session-1', brokerConnectionId: 'conn-1' }),
+        .mockResolvedValue([{ id: 'session-1', brokerConnectionId: 'conn-1' }]),
     } as unknown as ExecutionService;
     const config = { get: jest.fn(() => 'user-1') } as unknown as ConfigService;
     const service = new TradingViewWebhookService(
@@ -79,7 +79,7 @@ describe('TradingViewWebhookService', () => {
     const service = new TradingViewWebhookService(
       { get: jest.fn(() => 'user-1') } as unknown as ConfigService,
       { receiveSignal: jest.fn() } as unknown as AiSignalService,
-      { getActiveSession: jest.fn().mockResolvedValue(null) } as unknown as ExecutionService,
+      { listActiveSessions: jest.fn().mockResolvedValue([]) } as unknown as ExecutionService,
     );
     await expect(service.receive(dto())).rejects.toBeInstanceOf(ServiceUnavailableException);
   });

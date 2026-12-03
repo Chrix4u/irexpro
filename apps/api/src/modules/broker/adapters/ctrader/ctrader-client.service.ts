@@ -400,9 +400,13 @@ export class CTraderClientService implements OnModuleDestroy {
     env: CtraderEnvironment,
     payloadType: number,
     payload: Record<string, unknown>,
+    timeoutMs: number = REQUEST_TIMEOUT_MS,
   ): Promise<CtraderMessageEnvelope> {
     const conn = await this.ensureEnvConnection(env);
-    return this.rawRequest(conn, payloadType, payload);
+    // A caller-supplied deadline must bound the request itself, not only the
+    // caller's own loop: without this a 5s poll could still block for the
+    // full 10s transport timeout on its final attempt.
+    return this.rawRequest(conn, payloadType, payload, { timeoutMs });
   }
 
   /**
@@ -727,7 +731,7 @@ export class CTraderClientService implements OnModuleDestroy {
     conn: EnvironmentConnection,
     payloadType: number,
     payload: Record<string, unknown>,
-    options: { skipAuthCheck?: boolean } = {},
+    options: { skipAuthCheck?: boolean; timeoutMs?: number } = {},
   ): Promise<CtraderMessageEnvelope> {
     // A request racing a connection loss must surface CONNECTION_LOST (the
     // truthful condition), never a misleading auth error.
@@ -787,6 +791,10 @@ export class CTraderClientService implements OnModuleDestroy {
     }
     const clientMsgId = randomUUID();
     return new Promise<CtraderMessageEnvelope>((resolve, reject) => {
+      const requestTimeoutMs =
+        Number.isFinite(options.timeoutMs) && (options.timeoutMs as number) > 0
+          ? (options.timeoutMs as number)
+          : REQUEST_TIMEOUT_MS;
       const timer = setTimeout(() => {
         conn.pending.delete(clientMsgId);
         // The frame was WRITTEN (transport.send() returned synchronously
@@ -797,13 +805,13 @@ export class CTraderClientService implements OnModuleDestroy {
         reject(
           new BrokerAdapterError(
             BrokerErrorCode.CONNECTION_TIMEOUT,
-            `cTrader request (payloadType ${payloadType}) timed out after ${REQUEST_TIMEOUT_MS}ms.`,
+            `cTrader request (payloadType ${payloadType}) timed out after ${requestTimeoutMs}ms.`,
             undefined,
             true,
             ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
           ),
         );
-      }, REQUEST_TIMEOUT_MS);
+      }, requestTimeoutMs);
       const accountId = payload.ctidTraderAccountId;
       conn.pending.set(clientMsgId, {
         resolve,

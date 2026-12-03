@@ -201,6 +201,51 @@ export class TradingController {
   }
 
   /**
+   * POST /api/v1/trading/sessions/:id/pause
+   *
+   * Pauses ONE account's session. The other account's session is untouched:
+   * new exposure stops only for this session, and outstanding authority for it
+   * is invalidated.
+   */
+  @Post(':id/pause')
+  @ApiOperation({
+    summary: 'Pause one account’s trading session',
+    description:
+      'Pauses only the named session. A concurrent session on another broker ' +
+      'account (DEMO vs LIVE) is not paused, ended or closed.',
+  })
+  async pauseSession(
+    @CurrentUserId() userId: string,
+    @Param('id', ParseUUIDPipe) sessionId: string,
+  ): Promise<TradingSessionResponseDto> {
+    return toTradingSessionResponse(
+      await this.tradingService.pauseTradingSession(userId, sessionId),
+    );
+  }
+
+  /**
+   * POST /api/v1/trading/sessions/:id/resume
+   *
+   * Resumes ONE paused session. Authority generation advances, so pre-pause
+   * grants and confirmations can never be revived.
+   */
+  @Post(':id/resume')
+  @ApiOperation({
+    summary: 'Resume one account’s paused trading session',
+    description:
+      'Resumes only the named session. A concurrent session on another broker ' +
+      'account is not affected.',
+  })
+  async resumeSession(
+    @CurrentUserId() userId: string,
+    @Param('id', ParseUUIDPipe) sessionId: string,
+  ): Promise<TradingSessionResponseDto> {
+    return toTradingSessionResponse(
+      await this.tradingService.resumeTradingSession(userId, sessionId),
+    );
+  }
+
+  /**
    * Explicit DAILY-loss reset for an account whose previous suspended session
    * has already ended. This records only the durable loss-window cutoff; the
    * caller must still pass the normal session-start gates afterward.
@@ -304,9 +349,14 @@ export class TradingController {
   @ApiOperation({ summary: 'Get the current non-ended trading control session' })
   @ApiResponse({ status: 200, type: ActiveTradingSessionResponseDto })
   async getActive(@CurrentUserId() userId: string): Promise<ActiveTradingSessionResponseDto> {
-    const session = await this.tradingService.getActiveSession(userId);
+    // CONCURRENT ACCOUNT AUTHORITY: return EVERY open session (one per logical
+    // broker account). The legacy single-session field is populated only when
+    // exactly one session is open, so a second account can never be silently
+    // hidden behind an ambiguous "current session".
+    const sessions = await this.tradingService.listOpenSessions(userId);
     return {
-      session: session ? toTradingSessionResponse(session) : null,
+      session: sessions.length === 1 ? toTradingSessionResponse(sessions[0]!) : null,
+      sessions: sessions.map(toTradingSessionResponse),
     };
   }
 

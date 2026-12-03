@@ -1607,49 +1607,36 @@ describe('ExecutionService', () => {
   });
 
   describe('getActiveSessionForClient()', () => {
-    it('reads only browser-authority fields with deterministic active-session ordering', async () => {
-      const projectedSession = {
+    it('returns the sole open session for the browser control plane', async () => {
+      sessionRepo.find.mockResolvedValue([
+        {
+          id: 'session-1',
+          userId: 'user-1',
+          brokerConnectionId: 'conn-1',
+          status: TradingSessionStatus.ACTIVE,
+        },
+      ]);
+      await expect(service.getActiveSessionForClient('user-1')).resolves.toMatchObject({
         id: 'session-1',
         brokerConnectionId: 'conn-1',
-        executionMode: ExecutionMode.PAPER_ONLY,
-        authorityGeneration: 3,
-        status: TradingSessionStatus.ACTIVE,
-        startedAt: new Date('2026-09-18T12:00:00.000Z'),
-        endedAt: null,
-        createdAt: new Date('2026-09-18T12:00:00.000Z'),
-        updatedAt: new Date('2026-09-18T12:00:00.000Z'),
-      } as TradingSession;
-
-      const qb = {
-        select: jest.fn().mockReturnThis(),
-        where: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        orderBy: jest.fn().mockReturnThis(),
-        addOrderBy: jest.fn().mockReturnThis(),
-        getOne: jest.fn().mockResolvedValue(projectedSession),
-      };
-
-      sessionRepo.createQueryBuilder.mockReturnValue(qb as never);
-
-      await expect(service.getActiveSessionForClient('user-1')).resolves.toBe(projectedSession);
-      expect(sessionRepo.createQueryBuilder).toHaveBeenCalledWith('session');
-      expect(qb.select).toHaveBeenCalledWith([
-        'session.id',
-        'session.brokerConnectionId',
-        'session.executionMode',
-        'session.authorityGeneration',
-        'session.status',
-        'session.startedAt',
-        'session.endedAt',
-        'session.createdAt',
-        'session.updatedAt',
-      ]);
-      expect(qb.where).toHaveBeenCalledWith('session.userId = :userId', { userId: 'user-1' });
-      expect(qb.andWhere).toHaveBeenCalledWith('session.status != :ended', {
-        ended: TradingSessionStatus.ENDED,
       });
-      expect(qb.orderBy).toHaveBeenCalledWith('session.authorityGeneration', 'DESC');
-      expect(qb.addOrderBy).toHaveBeenCalledWith('session.startedAt', 'DESC');
+      expect(sessionRepo.find).toHaveBeenCalledWith({
+        where: { userId: 'user-1', status: expect.anything() },
+        order: { authorityGeneration: 'DESC', startedAt: 'DESC' },
+      });
+    });
+
+    it('returns null when DEMO and LIVE are both open (no ambiguous single session)', async () => {
+      sessionRepo.find.mockResolvedValue([
+        { id: 'demo-session', userId: 'user-1', brokerConnectionId: 'demo-conn' },
+        { id: 'live-session', userId: 'user-1', brokerConnectionId: 'live-conn' },
+      ]);
+      await expect(service.getActiveSessionForClient('user-1')).resolves.toBeNull();
+    });
+
+    it('returns null when no session is open', async () => {
+      sessionRepo.find.mockResolvedValue([]);
+      await expect(service.getActiveSessionForClient('user-1')).resolves.toBeNull();
     });
   });
 

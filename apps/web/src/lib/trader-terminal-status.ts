@@ -82,6 +82,8 @@ export interface TraderTerminalStatus {
    * sessionStateKnown=true. If false, null means unknown and MUST fail closed.
    */
   session: TradingSessionView | null;
+  /** Every open session, one per logical broker account (DEMO/LIVE independent). */
+  sessions: TradingSessionView[];
   sessionStateKnown: boolean;
   brokers: TerminalBrokerView[];
   /** Broker bound to the active session, when one exists and is visible. */
@@ -257,19 +259,33 @@ function normalizeTradingSession(value: unknown): TradingSessionView | null {
 function normalizeActiveTradingSessionPayload(
   value: unknown,
   depth = 0,
-): { known: true; session: TradingSessionView | null } | null {
+): { known: true; session: TradingSessionView | null; sessions: TradingSessionView[] } | null {
   if (depth > 2) return null;
 
   if (value === null) {
-    return { known: true, session: null };
+    return { known: true, session: null, sessions: [] };
   }
 
   const direct = normalizeTradingSession(value);
   if (direct) {
-    return { known: true, session: direct };
+    return { known: true, session: direct, sessions: [direct] };
   }
 
   if (!isRecord(value)) return null;
+
+  // Concurrent account authority: accept the explicit `sessions` array and
+  // keep the legacy single session only when it is unambiguous.
+  if (Array.isArray(value.sessions)) {
+    const sessions = value.sessions
+      .map((item) => normalizeTradingSession(item))
+      .filter((item): item is TradingSessionView => item !== null);
+    const single = normalizeTradingSession(value.session);
+    return {
+      known: true,
+      session: single ?? (sessions.length === 1 ? sessions[0]! : null),
+      sessions,
+    };
+  }
 
   for (const key of ["session", "data"] as const) {
     if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
@@ -374,14 +390,21 @@ export async function loadLatestEndedTradingSession(): Promise<TradingSessionVie
 export async function loadVerifiedTradingSession(): Promise<{
   known: boolean;
   session: TradingSessionView | null;
+  sessions: TradingSessionView[];
 }> {
   try {
     const payload = await readWithSingleNetworkRetry(() =>
       api.request<unknown>("/trading/sessions/active"),
     );
-    return normalizeActiveTradingSessionPayload(payload) ?? { known: false, session: null };
+    return (
+      normalizeActiveTradingSessionPayload(payload) ?? {
+        known: false,
+        session: null,
+        sessions: [],
+      }
+    );
   } catch {
-    return { known: false, session: null };
+    return { known: false, session: null, sessions: [] };
   }
 }
 
@@ -431,6 +454,7 @@ export async function loadTraderTerminalStatus(): Promise<TraderTerminalStatus> 
   }
 
   let session: TradingSessionView | null = null;
+  let sessions: TradingSessionView[] = [];
   let sessionStateKnown = false;
   const normalizedSession =
     sessionResult.status === "fulfilled"
@@ -439,6 +463,7 @@ export async function loadTraderTerminalStatus(): Promise<TraderTerminalStatus> 
 
   if (normalizedSession) {
     session = normalizedSession.session;
+    sessions = normalizedSession.sessions;
     sessionStateKnown = normalizedSession.known;
   } else {
     controlWarnings.push(
@@ -465,6 +490,7 @@ export async function loadTraderTerminalStatus(): Promise<TraderTerminalStatus> 
   return {
     risk,
     session,
+    sessions,
     sessionStateKnown,
     brokers,
     sessionBroker,

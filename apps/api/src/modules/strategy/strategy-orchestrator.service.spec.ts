@@ -128,7 +128,7 @@ describe('StrategyOrchestratorService', () => {
     };
 
     executionService = {
-      getActiveSession: jest.fn().mockResolvedValue(activeSession()),
+      getSessionByIdForUser: jest.fn().mockResolvedValue(activeSession()),
       executeTrade: jest
         .fn()
         .mockResolvedValue({ id: 'trade-1', status: TradeStatus.OPEN } as Trade),
@@ -375,7 +375,7 @@ describe('StrategyOrchestratorService', () => {
       });
 
     it('allows the real low confidence only on the exact PAPER_ONLY internal paper broker and rebases the workflow probe onto its execution quote', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         executionMode: ExecutionMode.PAPER_ONLY,
       });
@@ -428,7 +428,7 @@ describe('StrategyOrchestratorService', () => {
     });
 
     it('does not rebase or advance the paper market for a duplicate UAT signal', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         executionMode: ExecutionMode.PAPER_ONLY,
       });
@@ -458,7 +458,7 @@ describe('StrategyOrchestratorService', () => {
     });
 
     it('rejects the same probe on a real-provider DEMO connection', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         executionMode: ExecutionMode.PAPER_ONLY,
       });
@@ -479,7 +479,7 @@ describe('StrategyOrchestratorService', () => {
     });
 
     it('rejects the probe when the authoritative session is not PAPER_ONLY', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         executionMode: ExecutionMode.FULL_AUTO,
       });
@@ -514,7 +514,7 @@ describe('StrategyOrchestratorService', () => {
       });
 
     it('allows a certified-shape external signal only on the exact internal PAPER broker', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         executionMode: ExecutionMode.PAPER_ONLY,
       });
@@ -534,7 +534,7 @@ describe('StrategyOrchestratorService', () => {
     });
 
     it('rejects an external provider signal on FULL_AUTO even with a paper broker connection', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         executionMode: ExecutionMode.FULL_AUTO,
       });
@@ -555,7 +555,7 @@ describe('StrategyOrchestratorService', () => {
     });
 
     it('allows only the server-promoted M1 tactical model on an activated real-provider DEMO FULL_AUTO session and applies professional sizing', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         executionMode: ExecutionMode.FULL_AUTO,
       });
@@ -627,7 +627,7 @@ describe('StrategyOrchestratorService', () => {
     ])(
       'rejects an unapproved/suffixed DEMO %s signal from %s before risk evaluation and broker dispatch',
       async (instrument, strategyCode, modelVersion) => {
-        (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+        (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
           ...activeSession(),
           executionMode: ExecutionMode.FULL_AUTO,
         });
@@ -668,7 +668,7 @@ describe('StrategyOrchestratorService', () => {
     it.each(['GBPUSD', 'USDCHF'])(
       'blocks dormant %s at central DEMO execution boundary even if external signal is replayed',
       async (instrument) => {
-        (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+        (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
           ...activeSession(),
           executionMode: ExecutionMode.FULL_AUTO,
         });
@@ -693,7 +693,7 @@ describe('StrategyOrchestratorService', () => {
     it.each(['USDCAD', 'USDJPY'])(
       'permits approved four-pair %s to reach the separate primary broker-risk gates',
       async (instrument) => {
-        (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+        (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
           ...activeSession(),
           executionMode: ExecutionMode.FULL_AUTO,
         });
@@ -725,7 +725,7 @@ describe('StrategyOrchestratorService', () => {
     );
 
     it('does not permit an unapproved suffixed DEMO signal by omitting external provider metadata', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         executionMode: ExecutionMode.FULL_AUTO,
       });
@@ -747,7 +747,7 @@ describe('StrategyOrchestratorService', () => {
     });
 
     it('does not re-gate a server-promoted multi-model DEMO decision on the legacy generic 0.60 confidence floor', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         executionMode: ExecutionMode.FULL_AUTO,
       });
@@ -787,7 +787,7 @@ describe('StrategyOrchestratorService', () => {
     });
 
     it('recognizes the current M1 tactical v2 lifecycle tuple on an activated real-provider DEMO FULL_AUTO session', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         executionMode: ExecutionMode.FULL_AUTO,
       });
@@ -825,7 +825,7 @@ describe('StrategyOrchestratorService', () => {
     });
 
     it('allows only the server-promoted multi-model ensemble tuple on an activated real-provider DEMO FULL_AUTO session', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         executionMode: ExecutionMode.FULL_AUTO,
       });
@@ -882,7 +882,7 @@ describe('StrategyOrchestratorService', () => {
     });
 
     it('keeps the promoted multi-model tuple fail-closed on a LIVE broker account', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         executionMode: ExecutionMode.FULL_AUTO,
       });
@@ -923,7 +923,7 @@ describe('StrategyOrchestratorService', () => {
     });
 
     it('permits exact locally branded primary M1 LIVE signal to reach all original sizing, risk and execution checks', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         executionMode: ExecutionMode.FULL_AUTO,
       });
@@ -973,7 +973,7 @@ describe('StrategyOrchestratorService', () => {
     });
 
     it('never accepts a branded M1 signal if LIVE certification or authorization is absent', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         executionMode: ExecutionMode.FULL_AUTO,
       });
@@ -1026,7 +1026,7 @@ describe('StrategyOrchestratorService', () => {
     });
 
     it('rejects an external provider signal on a real-provider DEMO connection', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         executionMode: ExecutionMode.PAPER_ONLY,
       });
@@ -1049,13 +1049,13 @@ describe('StrategyOrchestratorService', () => {
 
   describe('Gate 3: Trading session active', () => {
     it('rejects when no active session', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue(null);
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue(null);
       const result = await service.processSignal(validCandidate());
       expect(result.outcome).toBe('SESSION_INACTIVE');
     });
 
     it('rejects when session ID does not match', async () => {
-      (executionService.getActiveSession as jest.Mock).mockResolvedValue({
+      (executionService.getSessionByIdForUser as jest.Mock).mockResolvedValue({
         ...activeSession(),
         id: 'different-session',
       });

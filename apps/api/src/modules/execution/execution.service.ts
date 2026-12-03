@@ -8,7 +8,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Brackets, DataSource, QueryDeepPartialEntity, Repository } from 'typeorm';
+import { Brackets, DataSource, Not, QueryDeepPartialEntity, Repository } from 'typeorm';
 import { Trade, TradeCloseReason, TradeDirection, TradeStatus } from './entities/trade.entity';
 import { TradingSession, TradingSessionStatus } from './entities/trading-session.entity';
 import { TradingSessionStateMachine } from './entities/trading-session-state-machine';
@@ -881,9 +881,19 @@ export class ExecutionService {
   async closeAllAiOpenPositions(
     userId: string,
     reason: TradeCloseReason = TradeCloseReason.MANUAL_CLOSE,
+    scope?: { brokerConnectionId?: string; sessionId?: string },
   ): Promise<AiPositionCloseResult[]> {
+    // CONCURRENT ACCOUNT AUTHORITY: a Stop request for one account must never
+    // close the other account's positions. When a scope is supplied, only
+    // trades opened on that exact connection (and, when given, that exact
+    // session) are eligible.
     const openTrades = await this.tradeRepo.find({
-      where: { userId, status: TradeStatus.OPEN },
+      where: {
+        userId,
+        status: TradeStatus.OPEN,
+        ...(scope?.brokerConnectionId ? { brokerConnectionId: scope.brokerConnectionId } : {}),
+        ...(scope?.sessionId ? { tradingSessionId: scope.sessionId } : {}),
+      },
       order: { openedAt: 'ASC' },
     });
 
@@ -899,7 +909,11 @@ export class ExecutionService {
       ...new Set(
         aiOpenTrades
           .map((trade) => trade.tradingSessionId)
-          .filter((sessionId): sessionId is string => Boolean(sessionId)),
+          .filter((sessionId): sessionId is string => Boolean(sessionId))
+          .filter(
+            (sessionId) =>
+              !scope?.sessionId || sessionId === scope.sessionId,
+          ),
       ),
     ];
     await Promise.all(
@@ -1719,8 +1733,10 @@ export class ExecutionService {
       );
     }
 
-    // ── 3+4: idempotency / typed conflict against an existing ACTIVE session ─
-    const existing = await this.findCurrentSessionOrdered(userId);
+    // ── 3+4: idempotency / typed conflict against an existing session FOR
+    // THIS EXACT ACCOUNT. A session on another account (DEMO vs LIVE) is not
+    // a conflict and must never be ended or reused here.
+    const existing = await this.findOpenSessionForConnection(userId, brokerConnectionId);
     if (existing) {
       if (existing.status !== TradingSessionStatus.ACTIVE) {
         throw new TradingSessionSuspendedException(existing);
@@ -1737,6 +1753,8 @@ export class ExecutionService {
       id: sessionId,
       userId,
       brokerConnectionId,
+      // Server-derived only: copied from the exact connection resolved above.
+      logicalAccountKey: connection.logicalAccountKey ?? null,
       executionMode,
       authorityGeneration: 1,
       status: TradingSessionStatus.ACTIVE,
@@ -1769,10 +1787,34 @@ export class ExecutionService {
         // (bounded retry: the winner's commit can trail the violation by a
         // few milliseconds on some drivers) and apply the same
         // idempotency/conflict decision against it.
-        const winner = await this.findActiveSessionOrderedWithRetry(userId);
+        const winner = await this.findOpenSessionForConnectionWithRetry(
+          userId,
+          brokerConnectionId,
+        );
         if (winner) {
+          if (winner.status !== TradingSessionStatus.ACTIVE) {
+            throw new TradingSessionSuspendedException(winner);
+          }
           this.assertStartMatchesExistingAuthority(winner, brokerConnectionId, executionMode);
           return winner;
+        }
+        // The logical-account index can fire across two connection rows that
+        // reach the SAME account. Surface a typed conflict naming that account's
+        // existing session instead of leaking a raw constraint error.
+        if (connection.logicalAccountKey) {
+          const accountWinner = await this.findOpenSessionByLogicalAccount(
+            userId,
+            connection.logicalAccountKey,
+          );
+          if (accountWinner) {
+            throw new ActiveSessionConflictException({
+              existingSessionId: accountWinner.id,
+              existingBrokerConnectionId: accountWinner.brokerConnectionId,
+              existingExecutionMode: accountWinner.executionMode,
+              requestedBrokerConnectionId: brokerConnectionId,
+              requestedExecutionMode: executionMode,
+            });
+          }
         }
       }
       throw err;
@@ -1935,6 +1977,78 @@ export class ExecutionService {
   }
 
   /**
+   * Legacy call sites that do not name a session may only proceed when the
+   * user holds exactly ONE non-ended session. With concurrent DEMO/LIVE
+   * accounts a user-wide "current session" is ambiguous and fails closed.
+   */
+  private async resolveSoleOpenSession(userId: string): Promise<TradingSession | null> {
+    const open = await this.listOpenSessions(userId);
+    if (open.length === 0) return null;
+    if (open.length > 1) {
+      throw new ConflictException(
+        'Multiple trading sessions are open. Name the exact session (account) to stop, pause or resume.',
+      );
+    }
+    return open[0]!;
+  }
+
+  /**
+   * Pause ONE session (its account only). New exposure for that account stops;
+   * the other account's session is untouched. Authority generation advances so
+   * outstanding grants and confirmations for this session fail closed.
+   */
+  async pauseSession(userId: string, sessionId: string): Promise<TradingSession> {
+    return this.transitionSessionStatus(userId, sessionId, TradingSessionStatus.PAUSED);
+  }
+
+  /** Resume ONE paused session (its account only). */
+  async resumeSession(userId: string, sessionId: string): Promise<TradingSession> {
+    return this.transitionSessionStatus(userId, sessionId, TradingSessionStatus.ACTIVE);
+  }
+
+  private async transitionSessionStatus(
+    userId: string,
+    sessionId: string,
+    target: TradingSessionStatus,
+  ): Promise<TradingSession> {
+    const session = await this.getSessionByIdForUser(userId, sessionId);
+    if (!session) throw new NotFoundException(`Trading session ${sessionId} not found`);
+    TradingSessionStateMachine.assertTransition(session.status, target);
+    const observed = session.authorityGeneration;
+    const result = await this.sessionRepo
+      .createQueryBuilder()
+      .update()
+      .set({
+        status: target,
+        authorityGeneration: () => 'authority_generation + 1',
+        updatedAt: new Date(),
+      })
+      .where(
+        'id = :id AND user_id = :userId AND status = :status AND authority_generation = :observed',
+        { id: sessionId, userId, status: session.status, observed },
+      )
+      .execute();
+    if (!result.affected) {
+      const current = await this.getSessionByIdForUser(userId, sessionId);
+      throw new SessionAuthorityGenerationConflictException({
+        sessionId,
+        observedGeneration: observed,
+        currentGeneration: current?.authorityGeneration ?? null,
+        currentExecutionMode: current?.executionMode ?? null,
+        currentStatus: current?.status ?? null,
+      });
+    }
+    await this.invalidateOutstandingAuthority(
+      sessionId,
+      observed,
+      SESSION_AUTHORITY_GENERATION_CHANGED,
+    );
+    const reloaded = await this.getSessionByIdForUser(userId, sessionId);
+    if (!reloaded) throw new NotFoundException(`Trading session ${sessionId} not found`);
+    return reloaded;
+  }
+
+  /**
    * End the user's current non-ended session. A risk/broker suspension is
    * still a live control-plane session and may be explicitly ended by the user.
    * The transition is CAS-guarded on the exact observed status + authority
@@ -1952,7 +2066,11 @@ export class ExecutionService {
     const maxAttempts = 4;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      const session = await this.findCurrentSessionOrdered(userId);
+      // CONCURRENT ACCOUNT AUTHORITY: resolve the EXACT session being stopped.
+      // A user-wide lookup could end the other account's session.
+      const session = options.expectedSessionId
+        ? await this.getSessionByIdForUser(userId, options.expectedSessionId)
+        : await this.resolveSoleOpenSession(userId);
       if (!session) {
         // A concurrent end can win after TradingService has already read the
         // exact session the user confirmed stopping. Preserve the durable
@@ -2030,8 +2148,57 @@ export class ExecutionService {
     }
   }
 
-  async getActiveSession(userId: string): Promise<TradingSession | null> {
-    return this.findActiveSessionOrdered(userId);
+  /**
+   * CONCURRENT ACCOUNT AUTHORITY (2026-12-03).
+   *
+   * A user may hold one NON-ENDED session per logical broker account (DEMO and
+   * LIVE independently). "The active session for a user" is therefore
+   * ambiguous and is no longer resolved anywhere in this service. Callers must
+   * name the exact account (connection) or the exact session id.
+   */
+  async getActiveSessionForConnection(
+    userId: string,
+    brokerConnectionId: string,
+  ): Promise<TradingSession | null> {
+    return this.findActiveSessionForConnection(userId, brokerConnectionId);
+  }
+
+  /** The non-ended session owning this exact connection (any open status). */
+  async getOpenSessionForConnection(
+    userId: string,
+    brokerConnectionId: string,
+  ): Promise<TradingSession | null> {
+    return this.findOpenSessionForConnection(userId, brokerConnectionId);
+  }
+
+  /** Every non-ended session for the user, newest authority first. */
+  async listOpenSessions(userId: string): Promise<TradingSession[]> {
+    return this.sessionRepo.find({
+      where: { userId, status: Not(TradingSessionStatus.ENDED) },
+      order: { authorityGeneration: 'DESC', startedAt: 'DESC' },
+    });
+  }
+
+  /** Every ACTIVE session for the user, newest authority first. */
+  async listActiveSessions(userId: string): Promise<TradingSession[]> {
+    return this.sessionRepo.find({
+      where: { userId, status: TradingSessionStatus.ACTIVE },
+      order: { authorityGeneration: 'DESC', startedAt: 'DESC' },
+    });
+  }
+
+  /**
+   * Exact-session read scoped to the owner. Callers that already carry a
+   * session id (signals, exits, confirmations, grants) MUST use this instead of
+   * a user-wide lookup, so a second account's session can never satisfy a
+   * stale reference.
+   */
+  async getSessionByIdForUser(
+    userId: string,
+    sessionId: string,
+  ): Promise<TradingSession | null> {
+    if (!sessionId) return null;
+    return this.sessionRepo.findOne({ where: { id: sessionId, userId } });
   }
 
   /**
@@ -2043,24 +2210,15 @@ export class ExecutionService {
    * columns must not make the browser lose authoritative session state.
    */
   async getActiveSessionForClient(userId: string): Promise<TradingSession | null> {
-    return this.sessionRepo
-      .createQueryBuilder('session')
-      .select([
-        'session.id',
-        'session.brokerConnectionId',
-        'session.executionMode',
-        'session.authorityGeneration',
-        'session.status',
-        'session.startedAt',
-        'session.endedAt',
-        'session.createdAt',
-        'session.updatedAt',
-      ])
-      .where('session.userId = :userId', { userId })
-      .andWhere('session.status != :ended', { ended: TradingSessionStatus.ENDED })
-      .orderBy('session.authorityGeneration', 'DESC')
-      .addOrderBy('session.startedAt', 'DESC')
-      .getOne();
+    // CONCURRENT ACCOUNT AUTHORITY: a single-session projection is only
+    // truthful when the user holds exactly ONE open session. With DEMO and
+    // LIVE running together this returns null; callers must use
+    // listOpenSessions / getOpenSessionForConnection instead.
+    const open = await this.sessionRepo.find({
+      where: { userId, status: Not(TradingSessionStatus.ENDED) },
+      order: { authorityGeneration: 'DESC', startedAt: 'DESC' },
+    });
+    return open.length === 1 ? open[0]! : null;
   }
 
   /**
@@ -2097,16 +2255,59 @@ export class ExecutionService {
 
   /** Latest non-ended control session. A suspended/paused session remains visible
    * to the browser and blocks creation of a fresh authority baseline. */
-  private async findCurrentSessionOrdered(userId: string): Promise<TradingSession | null> {
+  private async findOpenSessionForConnection(
+    userId: string,
+    brokerConnectionId: string,
+  ): Promise<TradingSession | null> {
     return this.sessionRepo.findOne({
       where: [
-        { userId, status: TradingSessionStatus.ACTIVE },
-        { userId, status: TradingSessionStatus.PAUSED },
-        { userId, status: TradingSessionStatus.SUSPENDED_RISK_LIMIT },
-        { userId, status: TradingSessionStatus.SUSPENDED_BROKER },
+        { userId, brokerConnectionId, status: TradingSessionStatus.ACTIVE },
+        { userId, brokerConnectionId, status: TradingSessionStatus.PAUSED },
+        { userId, brokerConnectionId, status: TradingSessionStatus.SUSPENDED_RISK_LIMIT },
+        { userId, brokerConnectionId, status: TradingSessionStatus.SUSPENDED_BROKER },
       ],
       order: { authorityGeneration: 'DESC', startedAt: 'DESC' },
     });
+  }
+
+  /** The open session owning a logical account, across connection rows. */
+  private async findOpenSessionByLogicalAccount(
+    userId: string,
+    logicalAccountKey: string,
+  ): Promise<TradingSession | null> {
+    return this.sessionRepo.findOne({
+      where: { userId, logicalAccountKey, status: Not(TradingSessionStatus.ENDED) },
+      order: { authorityGeneration: 'DESC', startedAt: 'DESC' },
+    });
+  }
+
+  private async findActiveSessionForConnection(
+    userId: string,
+    brokerConnectionId: string,
+  ): Promise<TradingSession | null> {
+    return this.sessionRepo.findOne({
+      where: { userId, brokerConnectionId, status: TradingSessionStatus.ACTIVE },
+      order: { authorityGeneration: 'DESC', startedAt: 'DESC' },
+    });
+  }
+
+  /**
+   * Bounded re-read of the OPEN session for one connection after a
+   * unique-violation on INSERT: the winning concurrent start can commit a few
+   * milliseconds after the loser's violation surfaces on some drivers.
+   */
+  private async findOpenSessionForConnectionWithRetry(
+    userId: string,
+    brokerConnectionId: string,
+    attempts = 3,
+    delayMs = 10,
+  ): Promise<TradingSession | null> {
+    let session = await this.findOpenSessionForConnection(userId, brokerConnectionId);
+    for (let attempt = 1; attempt < attempts && !session; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      session = await this.findOpenSessionForConnection(userId, brokerConnectionId);
+    }
+    return session;
   }
 
   /**

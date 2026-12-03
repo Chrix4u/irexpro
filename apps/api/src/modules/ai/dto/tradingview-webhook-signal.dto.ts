@@ -1,5 +1,6 @@
 import {
   IsDateString,
+  IsUUID,
   IsIn,
   IsNumber,
   IsOptional,
@@ -87,4 +88,14 @@ export class TradingViewWebhookSignalDto {
   @IsOptional()
   @IsDateString()
   expiresAt?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Exact broker connection (account) this signal targets. Required when more than one ' +
+      'ACTIVE session exists (DEMO and LIVE can run concurrently); a user-wide ' +
+      '"current session" is ambiguous and is never guessed.',
+  })
+  @IsOptional()
+  @IsUUID()
+  brokerConnectionId?: string;
 }

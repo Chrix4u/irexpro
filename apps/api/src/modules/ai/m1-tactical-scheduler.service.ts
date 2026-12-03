@@ -995,10 +995,30 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
         this.rolloutPolicy.phase === 'DEMO_EARLY_TRANSITION_PROFESSIONAL' &&
         this.executionService
       ) {
-        const active = await this.executionService.getActiveSession(userId);
-        if (active?.executionMode === ExecutionMode.FULL_AUTO) {
-          brokerConnectionId = active.brokerConnectionId;
+        // CONCURRENT ACCOUNT AUTHORITY: never adopt an arbitrary session. The
+        // session bound to THIS scheduler's configured account is authoritative.
+        // A different account's session may be followed ONLY when it is the
+        // unique FULL_AUTO session (no ambiguity); with two or more sessions the
+        // scheduler stays on its configured account and does not guess.
+        const own = await this.executionService.getActiveSessionForConnection(
+          userId,
+          brokerConnectionId,
+        );
+        if (own?.executionMode === ExecutionMode.FULL_AUTO) {
+          // In production this is the configured connection itself (the lookup
+          // is connection-scoped); the assignment keeps the execution-sourced
+          // market data bound to the account that actually owns authority.
+          brokerConnectionId = own.brokerConnectionId;
           requireExecutionBrokerSource = true;
+        } else {
+          const activeSessions = await this.executionService.listActiveSessions(userId);
+          const fullAuto = activeSessions.filter(
+            (session) => session.executionMode === ExecutionMode.FULL_AUTO,
+          );
+          if (fullAuto.length === 1) {
+            brokerConnectionId = fullAuto[0]!.brokerConnectionId;
+            requireExecutionBrokerSource = true;
+          }
         }
       }
       if (!brokerConnectionId) return;
@@ -2124,11 +2144,11 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       this.executionService
     ) {
       try {
-        const active = await this.executionService.getActiveSession(userId);
-        if (
-          active?.executionMode === ExecutionMode.FULL_AUTO &&
-          active.brokerConnectionId === brokerConnectionId
-        ) {
+        const active = await this.executionService.getActiveSessionForConnection(
+          userId,
+          brokerConnectionId,
+        );
+        if (active?.executionMode === ExecutionMode.FULL_AUTO) {
           ownerDemoRecoveryVerified = await this.evidence.isPepperstoneUsdDemoBrokerConnection({
             userId,
             brokerConnectionId,
@@ -2397,11 +2417,11 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
     let portfolioNetLossBrake: M1PortfolioNetLossBrakeDecision | null = null;
     if (professionalDemoPhase && preliminaryCanExecute && this.executionService) {
       try {
-        const active = await this.executionService.getActiveSession(userId);
-        if (
-          active?.executionMode === ExecutionMode.FULL_AUTO &&
-          active.brokerConnectionId === brokerConnectionId
-        ) {
+        const active = await this.executionService.getActiveSessionForConnection(
+          userId,
+          brokerConnectionId,
+        );
+        if (active?.executionMode === ExecutionMode.FULL_AUTO) {
           portfolioNetLossBrake = await this.evidence.loadPortfolioNetLossStreakBrake({
             userId,
             brokerConnectionId,
@@ -2441,11 +2461,11 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       this.executionService
     ) {
       try {
-        const active = await this.executionService.getActiveSession(userId);
-        if (
-          active?.executionMode === ExecutionMode.FULL_AUTO &&
-          active.brokerConnectionId === brokerConnectionId
-        ) {
+        const active = await this.executionService.getActiveSessionForConnection(
+          userId,
+          brokerConnectionId,
+        );
+        if (active?.executionMode === ExecutionMode.FULL_AUTO) {
           ownerAcceptedPortfolioBrake = await this.demoPortfolioBrakeConsent.isOverrideActive({
             userId,
             brokerConnectionId,
@@ -2734,11 +2754,11 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       this.executionService
     ) {
       try {
-        const active = await this.executionService.getActiveSession(userId);
-        if (
-          active?.executionMode === ExecutionMode.FULL_AUTO &&
-          active.brokerConnectionId === brokerConnectionId
-        ) {
+        const active = await this.executionService.getActiveSessionForConnection(
+          userId,
+          brokerConnectionId,
+        );
+        if (active?.executionMode === ExecutionMode.FULL_AUTO) {
           ownerApprovedStrategyContinuation =
             await this.demoStrategyBrakeOwner.isContinuationApproved({
               userId,
@@ -2769,11 +2789,11 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
         portfolioNetLossBrake?.active === true)
     ) {
       try {
-        const activeSession = await this.executionService.getActiveSession(userId);
-        if (
-          activeSession?.executionMode === ExecutionMode.FULL_AUTO &&
-          activeSession.brokerConnectionId === brokerConnectionId
-        ) {
+        const activeSession = await this.executionService.getActiveSessionForConnection(
+          userId,
+          brokerConnectionId,
+        );
+        if (activeSession?.executionMode === ExecutionMode.FULL_AUTO) {
           ownerDemoDiscretionaryPausesAdvisory =
             await this.evidence.isPepperstoneUsdDemoBrokerConnection({
               userId,
@@ -3757,15 +3777,17 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
     },
   ): Promise<void> {
     const session = this.executionService
-      ? await this.executionService.getActiveSession(userId)
+      ? await this.executionService.getActiveSessionForConnection(userId, brokerConnectionId)
       : null;
     const professionalDemoPhase = this.rolloutPolicy.phase === 'DEMO_EARLY_TRANSITION_PROFESSIONAL';
     if (!session && professionalDemoPhase && this.executionService) {
-      const currentSession = await this.executionService.getActiveSessionForClient(userId);
+      const currentSession = await this.executionService.getOpenSessionForConnection(
+        userId,
+        brokerConnectionId,
+      );
       if (
         currentSession?.status === TradingSessionStatus.SUSPENDED_RISK_LIMIT &&
-        currentSession.executionMode === ExecutionMode.FULL_AUTO &&
-        currentSession.brokerConnectionId === brokerConnectionId
+        currentSession.executionMode === ExecutionMode.FULL_AUTO
       ) {
         await this.evidence.markOutcomeState(
           decisionId,

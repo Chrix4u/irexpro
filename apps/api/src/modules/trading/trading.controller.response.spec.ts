@@ -56,6 +56,7 @@ describe('TradingController frontend-safe session response', () => {
         authorityGeneration: 2,
       }),
       getActiveSession: jest.fn().mockResolvedValue(internalSession),
+      listOpenSessions: jest.fn().mockResolvedValue([internalSession]),
       getSessionById: jest.fn().mockResolvedValue(internalSession),
     };
 
@@ -102,13 +103,17 @@ describe('TradingController frontend-safe session response', () => {
   it('returns null when there is no active session', async () => {
     const tradingService = {
       getActiveSession: jest.fn().mockResolvedValue(null),
+      listOpenSessions: jest.fn().mockResolvedValue([]),
     };
     const controller = new TradingController(
       tradingService as unknown as TradingService,
       disabledScannerConfig(),
     );
 
-    await expect(controller.getActive(USER_ID)).resolves.toEqual({ session: null });
+    await expect(controller.getActive(USER_ID)).resolves.toEqual({
+      session: null,
+      sessions: [],
+    });
   });
 
   it('sanitizes a session returned by id', async () => {

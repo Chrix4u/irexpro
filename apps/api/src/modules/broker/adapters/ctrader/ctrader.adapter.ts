@@ -2899,6 +2899,13 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         let filledSeenAt: number | null = null;
         let resolved = false;
         while (!resolved) {
+          // Bound EVERY attempt to the remaining window. The transport's own
+          // timeout is 10s, so without this the nominal 5s loop could block for
+          // up to 15s on its final read.
+          const remainingMs = deadline - Date.now();
+          if (remainingMs <= 0) {
+            throw new Error('Native terminal close proof unavailable');
+          }
           const details = await this.client.request(
             session.env,
             CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_REQ,
@@ -2906,6 +2913,7 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
               ctidTraderAccountId: parseCtraderId(session.accountId, 'ctidTraderAccountId'),
               orderId: acknowledgedOrderId,
             },
+            Math.max(1, remainingMs),
           );
           const payload = expectCtraderPayload<{
             ctidTraderAccountId: number;
