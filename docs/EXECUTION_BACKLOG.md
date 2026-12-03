@@ -619,3 +619,32 @@ activated automatically.
   release) remains an operator action under the protected workflow's
   authorization; the current production fence (revision 2) is untouched by
   this work.
+
+
+## Simple Mode UX redesign — 2026-12-03
+
+- [x] Implement first opt-in Simple Mode overview from AI Pulse visual reference; shared existing trading controls and warnings; tests for scoped and unavailable values.
+- [ ] Verify web CI, visual mobile/desktop UAT and accessibility; integrate after V1 maintenance release independently reviewed.
+- [ ] Implement mobile navigation, simplified account setup, server-authoritative session performance chart, profit-protection summary and per-user mode preference. No trading authority changes.
+
+### Simple Mode follow-up — presentation branch
+- [x] Browser-local display preference and safe fallback.
+- [x] Mobile navigation to existing trading sections; no execution changes.
+- [x] Broker-scoped complete-report outcome distribution; regression cases.
+- [ ] Verify CI and mobile/desktop visual and interaction UAT.
+- [ ] Build exact server-authoritative per-session P&L/close series; never fabricate history.
+- [ ] Coordinate review and release after maintenance clearance.
+
+### Simple Mode verification and truthful telemetry
+- [x] Last-known 24h report presentation on failed refresh.
+- [x] Shared engine recorded evaluation timestamp, explicitly not account-scoped.
+- [x] Mobile navigation shell clearance and Playwright cases for preference and stop confirmation.
+- [ ] Verify CI and review nine-viewport screenshots.
+- [ ] Implement account/session-scoped scan and settlement evidence before any session-specific graph.
+
+### Simple Mode — session evidence and accounting visibility
+- [x] Bind runtime display to exact selected active session ID; suppress stale failed reads and mismatched sessions.
+- [x] Restore broker-scoped capital commitment and complete-report profit-quality figures without a second controller.
+- [ ] Verify final web CI and visual acceptance; exact session settlement series still pending.
+
+- [x] Guard recorded runtime cycle and decision against missing/pre-session timestamps; distinguish publish failures and replay telemetry. Regression cases added, CI pending.
