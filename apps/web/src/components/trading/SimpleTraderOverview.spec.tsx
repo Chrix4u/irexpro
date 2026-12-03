@@ -55,6 +55,24 @@ describe("Simple Mode broker-scoped presentation",()=>{
     render(<SimpleTraderOverview {...base} report={{...report!,summary:{...report!.summary,wins:8}}}/>);
     expect(screen.queryByText("Closed trade outcomes · 24h")).toBeNull();
   });
+  it("shows only runtime evidence belonging to the selected active session",()=>{
+    const session={id:"session-a",brokerConnectionId:"demo-a",status:"ACTIVE"} as SimpleTraderOverviewProps["session"];
+    const sessionRuntime={trading_session_id:"session-a",enabled:true,registered:true,active:true,last_run_at:"2026-12-03T20:02:00Z",last_market_data_at:null,last_decision:"SIGNAL_PUBLISHED"};
+    const {rerender}=render(<SimpleTraderOverview {...base} session={session} sessionRuntime={sessionRuntime}/>);
+    expect(screen.getByText("Signal published; execution not confirmed")).toBeTruthy();
+    expect(screen.getByText("2026-12-03T20:02:00Z")).toBeTruthy();
+    rerender(<SimpleTraderOverview {...base} session={session} sessionRuntime={{...sessionRuntime,trading_session_id:"other-session"}}/>);
+    expect(screen.queryByText("Signal published; execution not confirmed")).toBeNull();
+    rerender(<SimpleTraderOverview {...base} session={session} sessionRuntime={sessionRuntime} runtimeWarning="Runtime refresh failed"/>);
+    expect(screen.queryByText("2026-12-03T20:02:00Z")).toBeNull();
+  });
+  it("displays exact account allocation and server reported costs without inventing a return",()=>{
+    render(<SimpleTraderOverview {...base} allocation={{...allocation!,hasAllocation:true,allocatedCapital:"250.00",committedCapital:"70.00",availableCapital:"180.00"}} report={{...report!,summary:{...report!.summary,totalExplicitCosts:"6.40",grossProfit:"25.00",grossLoss:"31.00",expectancyPerTrade:"-1.77"}}}/>);
+    expect(screen.getByText("250.00 USD")).toBeTruthy();
+    expect(screen.getByText("70.00 USD")).toBeTruthy();
+    expect(screen.getByText("6.40 USD")).toBeTruthy();
+    expect(screen.getByText("-1.77 USD")).toBeTruthy();
+  });
   it("keeps blocked active sessions visually non-active",()=>{
     const session={brokerConnectionId:"demo-a",status:"ACTIVE"} as SimpleTraderOverviewProps["session"];
     const {container}=render(<SimpleTraderOverview {...base} session={session} protectionMessage="Risk protection active"/>);
