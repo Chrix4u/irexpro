@@ -29,7 +29,7 @@ const os = require("node:os");
 const path = require("node:path");
 const http = require("node:http");
 const crypto = require("node:crypto");
-const { spawnSync } = require("node:child_process");
+const { spawn } = require("node:child_process");
 const { createRequire } = require("node:module");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -271,9 +271,23 @@ async function startStubs(mode) {
 function measureProbes(releaseDir, out, probes) {
   const args = [path.join(releaseDir, "api", "maintenance", "measure-service-probes.cjs"), "--out", out];
   for (const [name, url] of Object.entries(probes)) args.push("--probe", name + "=" + url);
-  const result = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 30000 });
-  assert(result.status === 0, "probe measurement failed: " + result.stderr);
-  return JSON.parse(fs.readFileSync(out, "utf8"));
+  return new Promise((resolve, reject) => {
+    // Async spawn: a synchronous spawnSync would freeze this process's event
+    // loop and the local service stubs could never answer the probe requests.
+    const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code !== 0) return reject(new Error("probe measurement failed: " + stderr));
+      try {
+        resolve(JSON.parse(fs.readFileSync(out, "utf8")));
+      } catch (error) {
+        reject(error);
+      }
+    });
+  });
 }
 
 /**
@@ -393,7 +407,7 @@ async function main() {
   // Maintenance-mode ingress measured against real local stubs.
   const maintenanceStubs = await startStubs("maintenance");
   const ingressFile = path.join(args.workdir, "ingress-measured.json");
-  const ingress = measureProbes(releaseDir, ingressFile, {
+  const ingress = await measureProbes(releaseDir, ingressFile, {
     api: "http://127.0.0.1:" + maintenanceStubs.ports.api + "/",
     web: "http://127.0.0.1:" + maintenanceStubs.ports.web + "/",
     admin: "http://127.0.0.1:" + maintenanceStubs.ports.admin + "/",
@@ -484,7 +498,7 @@ async function main() {
     admin: "http://127.0.0.1:" + healthyStubs.ports.admin + "/",
     ai: "http://127.0.0.1:" + healthyStubs.ports.ai + "/health",
   };
-  const probes = measureProbes(releaseDir, healthFile, healthyProbeMap);
+  const probes = await measureProbes(releaseDir, healthFile, healthyProbeMap);
   for (const name of ["apiLive", "apiReady", "web", "admin", "ai"])
     assert(probes[name].status === "http" && probes[name].httpStatus === 200,
       "measured probe " + name + " not healthy: " + JSON.stringify(probes[name]));
@@ -493,7 +507,7 @@ async function main() {
   // Negative: a MEASURED non-200 probe must refuse the release. The healthy
   // stubs stay up; the degraded evidence comes from separate 503 stubs.
   const degradedStubs = await startStubs("maintenance");
-  measureProbes(releaseDir, healthFile, {
+  await measureProbes(releaseDir, healthFile, {
     apiLive: "http://127.0.0.1:" + degradedStubs.ports.api + "/api/v1/live",
     apiReady: "http://127.0.0.1:" + degradedStubs.ports.api + "/api/v1/ready",
     web: "http://127.0.0.1:" + degradedStubs.ports.web + "/login",
@@ -510,7 +524,7 @@ async function main() {
     "window A degraded health negative",
   );
   // Re-measure the still-running healthy services, then release.
-  measureProbes(releaseDir, healthFile, healthyProbeMap);
+  await measureProbes(releaseDir, healthFile, healthyProbeMap);
   healthyStubs.stop();
 
   expectPass(releaseDir, contextAFile, "fence-release", envFixture, "window A fence-release");
