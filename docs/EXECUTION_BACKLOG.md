@@ -641,3 +641,8 @@ activated automatically.
 - [x] Mobile navigation shell clearance and Playwright cases for preference and stop confirmation.
 - [ ] Verify CI and review nine-viewport screenshots.
 - [ ] Implement account/session-scoped scan and settlement evidence before any session-specific graph.
+
+### Simple Mode — session evidence and accounting visibility
+- [x] Bind runtime display to exact selected active session ID; suppress stale failed reads and mismatched sessions.
+- [x] Restore broker-scoped capital commitment and complete-report profit-quality figures without a second controller.
+- [ ] Verify final web CI and visual acceptance; exact session settlement series still pending.
