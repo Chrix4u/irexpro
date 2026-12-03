@@ -682,4 +682,9 @@ activated automatically.
 
 ### Exact-main maintenance rehearsal trigger coverage — 2026-12-03
 - [x] Ensure changes to the migration-ledger contract, its tests, the packaged-schema rehearsal and legacy-source contract trigger the full production-maintenance rehearsal on both PR and main push. This is required because protected production authorization checks the full rehearsal against the exact main SHA, not an earlier PR or predecessor commit.
+- [x] Add hosted runtime build trigger coverage for changes to the production-maintenance rehearsal workflow itself; this closes the paired exact-main dependency (the protected approval requires both exact-SHA workflows).
 - [ ] Verify the exact-main maintenance rehearsal, hosted signed candidate and staging release gate for the certified SHA before requesting protected production approval.
+
+### Paired exact-main production certification triggers — 2026-12-03
+- [x] Ensure changes to `.github/workflows/production-maintenance-rehearsal.yml` trigger the hosted runtime candidate workflow on both PR and main push. The protected authorization requires a successful exact-main hosted build as well as the full maintenance rehearsal; both must run for the same SHA.
+- [ ] Verify both exact-main workflows, release security and main staging release gate after the trigger correction merges.
