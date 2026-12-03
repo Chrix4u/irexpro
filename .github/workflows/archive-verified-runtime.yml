@@ -86,6 +86,10 @@ jobs:
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$HOSTED_RUN" =~ ^[1-9][0-9]*$ && "$GATE_RUN" =~ ^[1-9][0-9]*$ ]]
           tag="runtime-archive-$SOURCE_SHA"
+          # Refuse an existing tag pointing anywhere except the exact source.
+          export ARCHIVE_TAG="$tag"
+          existing_tag="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[] | select(.ref == ("refs/tags/" + env.ARCHIVE_TAG)) | .object.sha' 2>/dev/null)"
+          test -z "$existing_tag" || test "$existing_tag" = "$SOURCE_SHA"
           cd "$RUNNER_TEMP/archive"
           test "$(find . -mindepth 1 -maxdepth 1 -type f | wc -l)" = 5
           test "$(find . -mindepth 1 -maxdepth 1 | wc -l)" = 5
