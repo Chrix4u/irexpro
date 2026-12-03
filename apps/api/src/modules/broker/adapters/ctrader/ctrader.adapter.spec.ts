@@ -1814,21 +1814,26 @@ describe('CTraderAdapter', () => {
                 executedVolume: 1000000,
                 executionPrice: 1.087,
               },
-              deal: kind === 'missing-deal' ? [] : [
-                {
-                  dealId: 7654399,
-                  orderId: payload.orderId,
-                  positionId: 7654321,
-                  symbolId: 101,
-                  tradeSide: 2,
-                  dealStatus: 2,
-                  volume: 1000000,
-                  filledVolume: 1000000,
-                  executionPrice: 1.087,
-                  executionTimestamp: 1757000000456,
-                  closePositionDetail: { closedVolume: kind === 'wrong-volume' ? 500000 : 1000000 },
-                },
-              ],
+              deal:
+                kind === 'missing-deal'
+                  ? []
+                  : [
+                      {
+                        dealId: 7654399,
+                        orderId: payload.orderId,
+                        positionId: 7654321,
+                        symbolId: 101,
+                        tradeSide: 2,
+                        dealStatus: 2,
+                        volume: 1000000,
+                        filledVolume: 1000000,
+                        executionPrice: 1.087,
+                        executionTimestamp: 1757000000456,
+                        closePositionDetail: {
+                          closedVolume: kind === 'wrong-volume' ? 500000 : 1000000,
+                        },
+                      },
+                    ],
             },
             envelope,
           ),

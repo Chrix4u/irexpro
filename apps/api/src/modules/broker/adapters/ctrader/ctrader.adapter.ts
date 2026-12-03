@@ -2902,9 +2902,8 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
           deal?: CtraderDeal[];
         }>(details, CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_RES);
         const nativeOrder = payload.order;
-        const nativeDeal = Array.isArray(payload.deal) && payload.deal.length === 1
-          ? payload.deal[0]
-          : undefined;
+        const nativeDeal =
+          Array.isArray(payload.deal) && payload.deal.length === 1 ? payload.deal[0] : undefined;
         if (
           payload.ctidTraderAccountId !== event.ctidTraderAccountId ||
           !nativeOrder ||
