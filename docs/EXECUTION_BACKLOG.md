@@ -606,8 +606,16 @@ activated automatically.
   phase-command template with the exact authorized actions, the 248/10/3
   disposition table, rollback safeguards and the explicitly manual trading
   activation.
-- [ ] Combined CI on the release branch, protected-environment application,
-  and independent source certification of the final head. Production
-  execution (backup, drain, fence, repairs, cutover, health, release) remains
-  an operator action under the protected workflow's authorization; the
-  current production fence (revision 2) is untouched by this work.
+- [x] Combined CI on the release branch, protected-environment application,
+  and independent source certification: code head 53b97df4 fully green
+  (15 checks: 13 success, 2 non-applicable skips, 0 failing) including the
+  complete disposable-PostgreSQL rehearsal with an INTACT fourteen-receipt
+  audit chain and all eight negative proofs; the protected
+  production-maintenance environment (required reviewer Chrix4u, protected
+  branches only) is applied; certification in
+  docs/V1_PRODUCTION_RELEASE_COMPLETION_20261203.md records the requirement
+  traceability and the five CI-proven defects fixed during certification.
+  Production execution (backup, drain, fence, repairs, cutover, health,
+  release) remains an operator action under the protected workflow's
+  authorization; the current production fence (revision 2) is untouched by
+  this work.

@@ -204,6 +204,13 @@ function canRunPhase(receipts, phase) {
       reason: "PHASE_OUT_OF_ORDER",
       expected,
     };
+  // Repairs and the release both require proven rollback readiness: the
+  // restorable backup dump and the retained predecessor runtime.
+  if (
+    (phase === "adjudicate-apply" || phase === "fence-release") &&
+    !passed.has("rollback-verify")
+  )
+    return { ok: false, reason: "ROLLBACK_VERIFICATION_REQUIRED" };
   if (phase === "fence-release") {
     // Requiring the next phase already implies every earlier phase passed;
     // keep an explicit belt-and-braces check for the critical release.

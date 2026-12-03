@@ -303,6 +303,7 @@ test("orchestrator phase machine enforces order and immutability", () => {
       orchestrator.canRunPhase(receipts, "rollback-verify").ok,
       true,
     );
+    run("rollback-verify", "PASS");
     assert.deepEqual(orchestrator.verifyAuditChain(receipts), []);
     // Every phase before release must pass; simulate full happy path.
     for (const phase of [
@@ -315,6 +316,22 @@ test("orchestrator phase machine enforces order and immutability", () => {
       run(phase, "PASS");
     assert.equal(orchestrator.nextPhase(receipts), "fence-release");
     assert.equal(orchestrator.canRunPhase(receipts, "fence-release").ok, true);
+    // Repairs and the release both require proven rollback readiness; a
+    // history without a PASS rollback-verify receipt is refused.
+    const noRollback = receipts.filter(
+      (r) => r.receipt.phase !== "rollback-verify",
+    );
+    const applyChain = noRollback.filter(
+      (r) => r.receipt.phase !== "adjudicate-apply",
+    );
+    assert.equal(
+      orchestrator.canRunPhase(applyChain, "adjudicate-apply").reason,
+      "ROLLBACK_VERIFICATION_REQUIRED",
+    );
+    assert.equal(
+      orchestrator.canRunPhase(noRollback, "fence-release").reason,
+      "ROLLBACK_VERIFICATION_REQUIRED",
+    );
     // A HOLD in the middle blocks the release after a fresh audit dir replay.
     const blocked = [];
     for (const r of receipts) blocked.push(r);

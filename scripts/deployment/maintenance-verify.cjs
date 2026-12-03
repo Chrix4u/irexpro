@@ -149,6 +149,7 @@ function verifyBackupFreshness(manifests, options) {
     latest: {
       fileName: parsed[0].fileName,
       completedAt: latest.completedAt,
+      dumpPath: latest.dumpPath,
       dumpSha256: latest.dumpSha256,
       dumpSizeBytes: latest.dumpSizeBytes,
       database: latest.database,
