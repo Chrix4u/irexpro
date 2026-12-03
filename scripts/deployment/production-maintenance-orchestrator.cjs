@@ -1109,6 +1109,7 @@ function verifyMaintenanceBundle(releaseDir) {
     "plan-native-demo-order-repair.cjs",
     "plan-historical-settlement-repair.cjs",
     "measure-service-probes.cjs",
+    "verify-hosted-maintenance-layout.py",
   ]);
   const listed = manifest.files.map((entry) => entry?.name);
   for (const name of required)

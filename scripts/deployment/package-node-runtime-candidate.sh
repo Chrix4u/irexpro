@@ -27,6 +27,9 @@ cp -a apps/api/dist "$scratch/api/dist"
 test -f "$scratch/api/dist/main.js"
 test -f "$scratch/api/dist/database/data-source.js"
 node scripts/deployment/bundle-observation-runtime.cjs assemble "$scratch/api" "$sha"
+# The authenticated maintenance bundle travels with the release: the
+# operator window runs from api/maintenance, never from a source checkout.
+node scripts/deployment/bundle-maintenance-runtime.cjs assemble "$scratch/api" "$sha"
 
 # Legacy pnpm deploy may hoist a self-reference to the original workspace
 # package. Retarget only that exact, verified API alias to the assembled API
@@ -107,6 +110,9 @@ PY
 
 # Verify static dependency closure; do not execute monitoring workers.
 node scripts/deployment/bundle-observation-runtime.cjs verify "$scratch/api" "$sha"
+# Verify the packaged maintenance bundle resolves every dependency from the
+# packaged runtime's own node_modules (missing dependency = fail closed).
+node scripts/deployment/bundle-maintenance-runtime.cjs verify "$scratch/api" "$sha"
 
 # Smoke the native API dependency without starting the backend or using credentials.
 (
