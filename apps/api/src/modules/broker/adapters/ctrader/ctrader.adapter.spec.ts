@@ -1784,6 +1784,72 @@ describe('CTraderAdapter', () => {
       expect(findRequest(server, CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_REQ)).toBeUndefined();
     });
 
+    it('polls read-only order details until the acknowledged close is provably filled', async () => {
+      scriptReconcile([SAMPLE_POSITION], []);
+      server.on(CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ, (payload, envelope) =>
+        echo(
+          CTRADER_PAYLOAD_TYPE.EXECUTION_EVENT,
+          {
+            ctidTraderAccountId: payload.ctidTraderAccountId,
+            executionType: 2,
+            order: { orderId: 7654398, orderType: 1, positionId: payload.positionId },
+          },
+          envelope,
+        ),
+      );
+      let reads = 0;
+      server.on(CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_REQ, (payload, envelope) => {
+        reads += 1;
+        // First read: the provider has accepted but not yet processed the fill.
+        // Second read: the terminal deal is visible.
+        const filled = reads >= 2;
+        return echo(
+          CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_RES,
+          {
+            ctidTraderAccountId: payload.ctidTraderAccountId,
+            order: {
+              orderId: payload.orderId,
+              orderType: 1,
+              orderStatus: filled ? 2 : 1,
+              positionId: 7654321,
+              closingOrder: true,
+              tradeData: { symbolId: 101, tradeSide: 2, volume: 1000000 },
+              executedVolume: filled ? 1000000 : 0,
+              executionPrice: filled ? 1.087 : 0,
+            },
+            deal: filled
+              ? [
+                  {
+                    dealId: 7654399,
+                    orderId: payload.orderId,
+                    positionId: 7654321,
+                    symbolId: 101,
+                    tradeSide: 2,
+                    dealStatus: 2,
+                    volume: 1000000,
+                    filledVolume: 1000000,
+                    executionPrice: 1.087,
+                    executionTimestamp: 1757000000456,
+                    closePositionDetail: { closedVolume: 1000000 },
+                  },
+                ]
+              : [],
+          },
+          envelope,
+        );
+      });
+      await connectDemo();
+      await expect(adapter.closeOrder('7654321')).resolves.toMatchObject({
+        status: 'FILLED',
+        brokerNativeOrderId: '7654398',
+        brokerNativeDealId: '7654399',
+      });
+      expect(
+        server.requests.filter((r) => r.payloadType === CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ),
+      ).toHaveLength(1);
+      expect(reads).toBe(2);
+    });
+
     it.each(['market', 'protective', 'foreign-account', 'missing-deal', 'wrong-volume'])(
       'requires exact native order details for an acknowledged close: %s',
       async (kind) => {
@@ -1858,7 +1924,7 @@ describe('CTraderAdapter', () => {
         ).toHaveLength(1);
         expect(
           server.requests.filter((r) => r.payloadType === CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_REQ),
-        ).toHaveLength(1);
+        ).not.toHaveLength(0);
       },
     );
 
