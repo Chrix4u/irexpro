@@ -78,7 +78,7 @@ function moveOrCopy(from, to) {
   spawnSync("cp", ["-a", from, to], { stdio: "inherit" });
 }
 
-/** Canonicalize the packaged api root: dist + maintenance bundle. */
+/** Canonicalize the packaged api copy inside the release: dist + bundle. */
 function assembleReleaseApi(apiRoot, sha) {
   const distSource = path.join(REPO_ROOT, "apps/api", "dist");
   const distTarget = path.join(apiRoot, "dist");
@@ -359,8 +359,11 @@ async function main() {
   const releaseDir = path.join(releases, sha);
   if (fs.existsSync(releaseDir)) fail("release already staged in workdir");
   ensureDir(releaseDir);
-  assembleReleaseApi(args.apiRoot, sha);
-  moveOrCopy(args.apiRoot, path.join(releaseDir, "api"));
+  // Copy the materialized runtime first, then canonicalize the COPY: the
+  // materialized deployment stays pristine and reusable for repeated runs.
+  spawnSync("cp", ["-a", args.apiRoot, path.join(releaseDir, "api")], { stdio: "inherit" });
+  spawnSync("rm", ["-rf", path.join(releaseDir, "api", "maintenance")]);
+  assembleReleaseApi(path.join(releaseDir, "api"), sha);
   buildReleaseLayout(releaseDir, sha, args.hostedRunId, { maintenance: false });
   const predecessorDir = path.join(releases, fixture.PREDECESSOR_SHA);
   buildReleaseLayout(predecessorDir, fixture.PREDECESSOR_SHA, args.hostedRunId, {
