@@ -938,7 +938,20 @@ describe('ExecutionOrchestrator', () => {
         filledQuantity: '0.05',
         status: 'FILLED',
       });
-      await orchestrator.dispatchOrder({ ...closeIntent, providerReferenceId: '77' }, connection);
+      orderService.applyFill.mockResolvedValueOnce({
+        ...baseOrder,
+        status: OrderStatus.FILLED,
+        filledQuantity: '0.05',
+        avgFillPrice: '1.09000',
+        providerOrderId: '951',
+        providerPositionId: '77',
+        providerDealId: '952',
+      });
+      const outcome = await orchestrator.dispatchOrder(
+        { ...closeIntent, providerReferenceId: '77' },
+        connection,
+      );
+      expect(outcome.outcome).toBe('FILLED');
       expect(orderService.applyFill).toHaveBeenCalledWith(
         'order-1',
         {
@@ -951,6 +964,24 @@ describe('ExecutionOrchestrator', () => {
         {},
       );
       expect(adapter.closeOrder).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a partial persisted close unresolved rather than closing the trade', async () => {
+      orderService.applyFill.mockResolvedValueOnce({
+        ...baseOrder,
+        status: OrderStatus.PARTIALLY_FILLED,
+        filledQuantity: '0.02',
+        avgFillPrice: '1.09000',
+      });
+      const outcome = await orchestrator.dispatchOrder(closeIntent, connection);
+      expect(outcome).toMatchObject({
+        outcome: 'UNKNOWN',
+        certainty: 'MAY_HAVE_REACHED_PROVIDER',
+      });
+      expect(adapter.closeOrder).toHaveBeenCalledTimes(1);
+      expect(eventBus.publish.mock.calls.map((c) => c[0])).not.toContain(
+        DomainEventType.ORDER_FILLED,
+      );
     });
 
     it('CLOSE_POSITION without providerReferenceId → UNKNOWN (fail-closed)', async () => {

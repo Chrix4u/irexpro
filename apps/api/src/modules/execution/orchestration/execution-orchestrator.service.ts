@@ -37,6 +37,7 @@ import { FinalDispatchBoundary, FinalDispatchBlockedException } from './final-di
 import { MetricsService } from '../../metrics/metrics.service';
 import { METRIC_NAMES } from '../../metrics/metric-names';
 import { mapProviderOrderResponse } from './provider-response.mapper';
+import { compareDecimal } from '../reconciliation/reconciliation-comparator';
 import { classifyIntentOperation, isExposureIncreasingOperation } from './provider-operation-class';
 import { ProviderOperationClass } from '../interfaces/execution-authority';
 
@@ -598,6 +599,26 @@ export class ExecutionOrchestrator {
             },
             action.providerDealId != null ? {} : { expectedFilledQuantity: filledQuantityPremise },
           );
+          // A persisted partial/stale fill is not a terminal close. In
+          // particular, do not close the trade when ledger readback does not
+          // agree with the correlated native deal and full requested volume.
+          if (
+            intent.providerAction === 'CLOSE_POSITION' &&
+            (filled.status !== OrderStatus.FILLED ||
+              compareDecimal(filled.filledQuantity, intent.requestedQuantity) !== 0 ||
+              (action.providerDealId != null &&
+                (filled.providerDealId !== action.providerDealId ||
+                  filled.providerOrderId !== action.providerOrderId ||
+                  filled.providerPositionId !== action.providerPositionId)))
+          ) {
+            throw new BrokerAdapterError(
+              BrokerErrorCode.BROKER_SERVER_ERROR,
+              'Close accounting readback is not a proven full fill',
+              undefined,
+              false,
+              ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+            );
+          }
           // Observational receipt only, scoped to a committed full LIVE entry.
           // If evidence cannot be persisted, keep the ordinary fill and leave
           // relative-barrier proof unavailable. Never log the private receipt.
