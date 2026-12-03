@@ -48,8 +48,16 @@ import { AiEngineClientModule } from '../ai-engine-client/ai-engine-client.modul
     AuditModule,
     AiEngineClientModule,
   ],
-  controllers: [TradingController, TradingReportsController, AccountPerformanceReportingPeriodController],
-  providers: [TradingService, ProfitProtectionExitQualityService, AccountPerformanceReportingPeriodService],
+  controllers: [
+    TradingController,
+    TradingReportsController,
+    AccountPerformanceReportingPeriodController,
+  ],
+  providers: [
+    TradingService,
+    ProfitProtectionExitQualityService,
+    AccountPerformanceReportingPeriodService,
+  ],
   exports: [TradingService],
 })
 export class TradingModule {}

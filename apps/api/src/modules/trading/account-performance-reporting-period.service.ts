@@ -10,7 +10,11 @@ export interface AccountPerformanceReportingPeriod {
   reportOnly: true;
 }
 
-type PeriodRow = { connection_id: string; period_id: string | null; starts_at: Date | string | null };
+type PeriodRow = {
+  connection_id: string;
+  period_id: string | null;
+  starts_at: Date | string | null;
+};
 
 /**
  * A reporting preference only. Never consumes this period in a risk, billing,

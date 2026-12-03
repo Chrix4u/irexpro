@@ -44,27 +44,39 @@ describe('AccountPerformanceReportingPeriodService', () => {
   it('does not start a period for an account belonging to someone else', async () => {
     const { service, query } = setup();
     query.mockResolvedValue([]);
-    await expect(service.start(user, connection, request)).rejects.toThrow('Broker connection not found');
+    await expect(service.start(user, connection, request)).rejects.toThrow(
+      'Broker connection not found',
+    );
     expect(query).toHaveBeenCalledTimes(1);
     expect(query).toHaveBeenCalledWith(expect.stringContaining('FOR UPDATE'), [connection, user]);
   });
 
   it('inserts only a scoped, idempotent report marker with a server-generated timestamp', async () => {
     const { service, query, transaction } = setup();
-    query.mockResolvedValueOnce([{ id: connection }]).mockResolvedValueOnce([]).mockResolvedValueOnce([row]);
-    await expect(service.start(user, connection, request)).resolves.toMatchObject({ startsAt, reportOnly: true });
+    query
+      .mockResolvedValueOnce([{ id: connection }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([row]);
+    await expect(service.start(user, connection, request)).resolves.toMatchObject({
+      startsAt,
+      reportOnly: true,
+    });
     expect(transaction).toHaveBeenCalledTimes(1);
     expect(query).toHaveBeenNthCalledWith(
       2,
       expect.stringContaining('ON CONFLICT (user_id,broker_connection_id,request_id) DO NOTHING'),
       [user, connection, request],
     );
-    expect(query.mock.calls.map(([sql]) => sql).join(' ')).not.toMatch(/(?:UPDATE|DELETE FROM|INSERT INTO)\s+trading\.(?:orders|trades|risk_grants|trading_sessions)\b/i);
+    expect(query.mock.calls.map(([sql]) => sql).join(' ')).not.toMatch(
+      /(?:UPDATE|DELETE FROM|INSERT INTO)\s+trading\.(?:orders|trades|risk_grants|trading_sessions)\b/i,
+    );
   });
 
   it('rejects invalid requests before opening a transaction', async () => {
     const { service, query, transaction } = setup();
-    await expect(service.start(user, connection, 'invalid')).rejects.toThrow('Valid reporting request id required');
+    await expect(service.start(user, connection, 'invalid')).rejects.toThrow(
+      'Valid reporting request id required',
+    );
     expect(query).not.toHaveBeenCalled();
     expect(transaction).not.toHaveBeenCalled();
   });
