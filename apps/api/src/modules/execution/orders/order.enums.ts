@@ -68,6 +68,18 @@ export enum OrderTimeInForce {
  *                         without full fill.
  *   RECONCILIATION_PENDING Provider state unknown (timeout/network partition);
  *                         synchronization in progress.
+ *   PROVIDER_CLOSED_UNATTRIBUTED
+ *                         Terminal — maintenance adjudication proved the
+ *                         provider closed the position (authenticated broker
+ *                         closure evidence archived in
+ *                         trading.historical_demo_closure_observations) while
+ *                         the local request that MAY have caused the closure
+ *                         could not be attributed. No local fill is recorded:
+ *                         filled_quantity stays 0, avg_fill_price and provider
+ *                         identifiers stay NULL on the order. The historical
+ *                         evidence lives only in the append-only observation
+ *                         ledger (classification
+ *                         PROVIDER_CLOSURE_LOCAL_REQUEST_UNPROVEN).
  *
  * SECURITY INVARIANTS
  * - Transitions are validated by OrderStateMachine — no arbitrary mutation is
@@ -88,6 +100,7 @@ export enum OrderStatus {
   CANCELLED = 'CANCELLED',
   EXPIRED = 'EXPIRED',
   RECONCILIATION_PENDING = 'RECONCILIATION_PENDING',
+  PROVIDER_CLOSED_UNATTRIBUTED = 'PROVIDER_CLOSED_UNATTRIBUTED',
 }
 
 /** All order statuses, in lifecycle (non-authoritative) order. */

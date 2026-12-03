@@ -7,33 +7,39 @@
  * credentials ever appear here by construction).
  */
 
-export type OrderKind = 'MARKET' | 'LIMIT' | 'STOP' | 'STOP_LIMIT';
+export type OrderKind = "MARKET" | "LIMIT" | "STOP" | "STOP_LIMIT";
 
-export type OrderTimeInForce = 'GTC' | 'DAY' | 'IOC' | 'FOK';
+export type OrderTimeInForce = "GTC" | "DAY" | "IOC" | "FOK";
 
 export type OrderStatus =
-  | 'CREATED'
-  | 'SUBMITTED'
+  | "CREATED"
+  | "SUBMITTED"
   /** Round 6 (#365): the provider-dispatch commitment point — the request
    *  is committed and in-flight (mirrors the API's order.enums.ts; the
    *  frontend may observe this state between SUBMITTED and the outcome). */
-  | 'DISPATCH_COMMITTED'
-  | 'ACKNOWLEDGED'
-  | 'PARTIALLY_FILLED'
-  | 'FILLED'
-  | 'REJECTED'
-  | 'CANCELLED'
-  | 'EXPIRED'
-  | 'RECONCILIATION_PENDING';
+  | "DISPATCH_COMMITTED"
+  | "ACKNOWLEDGED"
+  | "PARTIALLY_FILLED"
+  | "FILLED"
+  | "REJECTED"
+  | "CANCELLED"
+  | "EXPIRED"
+  | "RECONCILIATION_PENDING"
+  /** Terminal maintenance disposition: the provider closed the position
+   *  (authenticated closure evidence archived in the historical closure
+   *  observation ledger) while the local request stayed unattributed. No
+   *  local fill is recorded for this state. */
+  | "PROVIDER_CLOSED_UNATTRIBUTED";
 
-export type OrderDirection = 'BUY' | 'SELL';
+export type OrderDirection = "BUY" | "SELL";
 
 /** Terminal order states — lifecycle is over. */
 export const TERMINAL_ORDER_STATUSES: readonly OrderStatus[] = [
-  'FILLED',
-  'REJECTED',
-  'CANCELLED',
-  'EXPIRED',
+  "FILLED",
+  "REJECTED",
+  "CANCELLED",
+  "EXPIRED",
+  "PROVIDER_CLOSED_UNATTRIBUTED",
 ];
 
 /**

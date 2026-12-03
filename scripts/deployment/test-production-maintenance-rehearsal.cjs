@@ -402,3 +402,170 @@ test("context validation accepts the clean rehearsal context shape", () => {
   };
   assert.deepEqual(orchestrator.validateContext(ctx), []);
 });
+
+test("production context requires hosted run, predecessor and activation evidence file", () => {
+  const productionCtx = {
+    mode: "production",
+    operatorLabel: "operator",
+    approvedSha: "c".repeat(40),
+    hostedRunId: 47120107095,
+    auditDir: "/tmp/audit",
+    backup: { manifestDir: "/tmp/b", maxAgeMinutes: 240 },
+    drain: { processStateFile: "/tmp/p.json", ingressStateFile: "/tmp/i.json" },
+    adjudication: {
+      planDir: "/tmp/plans",
+      expectedCandidates: 248,
+      expectedExceptions: 10,
+      expectedSettlements: 3,
+    },
+    runtime: {
+      releasesRoot: "/tmp/releases",
+      predecessorSha: "b".repeat(40),
+      activationFile: "/tmp/activation.json",
+    },
+    health: { probeFile: "/tmp/probe.json" },
+  };
+  assert.deepEqual(orchestrator.validateContext(productionCtx), []);
+  // Missing activation evidence file is invalid in production.
+  const noActivation = structuredClone(productionCtx);
+  delete noActivation.runtime.activationFile;
+  assert.ok(
+    orchestrator
+      .validateContext(noActivation)
+      .includes("RUNTIME_ACTIVATION_FILE_INVALID"),
+  );
+  const relativeActivation = structuredClone(productionCtx);
+  relativeActivation.runtime.activationFile = "activation.json";
+  assert.ok(
+    orchestrator
+      .validateContext(relativeActivation)
+      .includes("RUNTIME_ACTIVATION_FILE_INVALID"),
+  );
+  // Rehearsal mode never requires the activation file.
+  const rehearsalNoActivation = structuredClone(productionCtx);
+  rehearsalNoActivation.mode = "rehearsal";
+  delete rehearsalNoActivation.runtime.activationFile;
+  delete rehearsalNoActivation.hostedRunId;
+  assert.deepEqual(orchestrator.validateContext(rehearsalNoActivation), []);
+});
+
+test("activation evidence binds sha, run, window ordering and online services", () => {
+  const approvedSha = "c".repeat(40);
+  const ctx = {
+    approvedSha,
+    hostedRunId: 47120107095,
+  };
+  const base = Date.now();
+  const iso = (offsetMinutes) =>
+    new Date(base + offsetMinutes * 60000).toISOString();
+  const receipts = [
+    {
+      fileName: "x",
+      receipt: {
+        phase: "deliver-runtime",
+        status: "PASS",
+        completedAt: iso(-10),
+      },
+    },
+    {
+      fileName: "y",
+      receipt: {
+        phase: "health-verify",
+        status: "PASS",
+        completedAt: iso(-5),
+      },
+    },
+  ];
+  const good = {
+    sourceSha: approvedSha,
+    runId: 47120107095,
+    activatedAt: iso(-8),
+    services: Object.fromEntries(
+      ["api", "web", "admin", "ai"].map((name) => [
+        name,
+        { status: "online", cwd: "/releases/" + approvedSha + "/" + name },
+      ]),
+    ),
+  };
+  assert.deepEqual(
+    orchestrator.verifyActivationEvidence(good, ctx, receipts),
+    [],
+  );
+  assert.ok(
+    orchestrator
+      .verifyActivationEvidence(
+        { ...good, sourceSha: "d".repeat(40) },
+        ctx,
+        receipts,
+      )
+      .includes("ACTIVATION_SOURCE_SHA_MISMATCH"),
+  );
+  assert.ok(
+    orchestrator
+      .verifyActivationEvidence({ ...good, runId: 1 }, ctx, receipts)
+      .includes("ACTIVATION_RUN_MISMATCH"),
+  );
+  // Activation before the delivery receipt or after health verification is
+  // refused: the health proof must apply to the activated runtime.
+  assert.ok(
+    orchestrator
+      .verifyActivationEvidence(
+        { ...good, activatedAt: iso(-11) },
+        ctx,
+        receipts,
+      )
+      .includes("ACTIVATION_BEFORE_DELIVERY_RECEIPT"),
+  );
+  assert.ok(
+    orchestrator
+      .verifyActivationEvidence(
+        { ...good, activatedAt: iso(-4) },
+        ctx,
+        receipts,
+      )
+      .includes("ACTIVATION_AFTER_HEALTH_VERIFICATION"),
+  );
+  assert.ok(
+    orchestrator
+      .verifyActivationEvidence(
+        { ...good, activatedAt: "not-a-time" },
+        ctx,
+        receipts,
+      )
+      .includes("ACTIVATION_TIMESTAMP_INVALID"),
+  );
+  const offline = structuredClone(good);
+  offline.services.ai.status = "stopped";
+  assert.ok(
+    orchestrator
+      .verifyActivationEvidence(offline, ctx, receipts)
+      .includes("ACTIVATION_SERVICE_NOT_ONLINE:ai"),
+  );
+  const wrongTree = structuredClone(good);
+  wrongTree.services.web.cwd = "/releases/someone-else/web";
+  assert.ok(
+    orchestrator
+      .verifyActivationEvidence(wrongTree, ctx, receipts)
+      .includes("ACTIVATION_SERVICE_NOT_ON_APPROVED_RELEASE:web"),
+  );
+  assert.ok(
+    orchestrator
+      .verifyActivationEvidence(good, ctx, [])
+      .includes("ACTIVATION_CHAIN_RECEIPTS_MISSING"),
+  );
+  assert.deepEqual(orchestrator.verifyActivationEvidence(null, ctx, receipts), [
+    "ACTIVATION_EVIDENCE_INVALID",
+  ]);
+});
+
+test("latestPassReceipt selects the most recent PASS of a phase", () => {
+  const receipts = [
+    { fileName: "a", receipt: { phase: "drain", status: "HOLD" } },
+    { fileName: "b", receipt: { phase: "drain", status: "PASS", n: 1 } },
+    { fileName: "c", receipt: { phase: "drain", status: "PASS", n: 2 } },
+    { fileName: "d", receipt: { phase: "backup", status: "PASS", n: 3 } },
+  ];
+  assert.equal(orchestrator.latestPassReceipt(receipts, "drain").n, 2);
+  assert.equal(orchestrator.latestPassReceipt(receipts, "backup").n, 3);
+  assert.equal(orchestrator.latestPassReceipt(receipts, "fence-acquire"), null);
+});

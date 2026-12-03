@@ -79,7 +79,8 @@ cat > "$MAINT/context.json" <<JSON
   },
   "runtime": {
     "releasesRoot": "$RELEASES",
-    "predecessorSha": "$PREDECESSOR"
+    "predecessorSha": "$PREDECESSOR",
+    "activationFile": "$MAINT/activation-evidence.json"
   },
   "health": { "probeFile": "$MAINT/health-probes.json" },
   "distRoot": "$CERTIFIED/apps/api/dist"
@@ -107,6 +108,15 @@ IREXPRO_SETTLEMENT_PLAN_DIR="$PLANS" \
 
 ORCH --phase adjudicate-preview
 ORCH --phase adjudicate-apply
+# PRODUCTION apply path (mode=production): records the authenticated closure
+# observations for the 248 exact-proof candidates, completes the three
+# historical settlements from authenticated broker history, and terminally
+# dispositions those orders to PROVIDER_CLOSED_UNATTRIBUTED — WITHOUT
+# recording any local fill (filled_quantity stays 0, avg_fill_price and
+# provider identifiers stay NULL; the evidence lives only in the append-only
+# observation ledger). The ten unproven exceptions remain RECONCILIATION_PENDING
+# and are still accounted exactly by accounting-verify. All three operations
+# commit in ONE transaction: any premise drift rolls everything back.
 ORCH --phase accounting-verify
 ORCH --phase rollback-verify
 ORCH --phase deliver-runtime
@@ -117,6 +127,39 @@ ORCH --phase deliver-runtime
 # @APPROVED_SHA@ following the reviewed cutover procedure. The predecessor
 # release must remain installed for rollback. No database or broker action.
 
+# AFTER the switch, capture the activation evidence (private, machine-recorded
+# from the live supervision state — every service online and running from the
+# approved release tree). The fence-release phase independently verifies this
+# record against the audit chain: activation must postdate the deliver-runtime
+# PASS receipt and predate the health-verify PASS receipt, so the recorded
+# health proof is provably about the ACTIVATED runtime.
+pm2 jlist > "$MAINT/pm2-state.json"
+python3 - "$MAINT" <<'PY'
+import json, sys, datetime, pathlib
+maint = pathlib.Path(sys.argv[1])
+state = json.loads((maint / "pm2-state.json").read_text())
+services = {}
+for proc in state:
+    name = proc.get("name", "")
+    for key in ("api", "web", "admin", "ai"):
+        if name == "irexpro-" + key + "-staging":
+            services[key] = {
+                "status": proc.get("pm2_env", {}).get("status", "unknown"),
+                "cwd": proc.get("pm2_env", {}).get("pm_cwd", ""),
+            }
+record = {
+    "sourceSha": "@APPROVED_SHA@",
+    "runId": @HOSTED_RUN_ID@,
+    "activatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    "services": services,
+}
+assert set(services) == {"api", "web", "admin", "ai"}, services
+assert all(s["status"] == "online" for s in services.values()), services
+assert all("/@APPROVED_SHA@/" in "/" + s["cwd"] + "/" for s in services.values()), services
+(maint / "activation-evidence.json").write_text(json.dumps(record, indent=2) + "\n")
+(maint / "activation-evidence.json").chmod(0o600)
+PY
+
 6. POST-CUTOVER HEALTH PROBES (operator action)
 -----------------------------------------------
 cat > "$MAINT/health-probes.json" <<'JSON'
@@ -126,6 +169,11 @@ cat > "$MAINT/health-probes.json" <<'JSON'
 JSON
 chmod 600 "$MAINT/health-probes.json"
 ORCH --phase health-verify
+# The production fence release independently verifies: the production
+# adjudication receipt (no-fill disposition) in this audit chain, the
+# activation evidence above, drain/accounting/readiness evidence, the exact
+# preserved-exception and disposition counts, and fence ownership — then
+# re-enables trading admission. DEMO/LIVE sessions remain MANUAL owner actions.
 ORCH --phase fence-release
 
 7. AUDIT (operator action, retain forever)

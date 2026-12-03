@@ -120,7 +120,7 @@ const code = (err) =>
       await db.query(`SELECT
 (SELECT count(*)::int FROM trading.trading_sessions WHERE status<>'ENDED') sessions,
 (SELECT count(*)::int FROM trading.trades WHERE status IN ('PENDING','OPEN','RECONCILIATION_PENDING')) trades,
-(SELECT count(*)::int FROM trading.orders WHERE status NOT IN ('FILLED','REJECTED','CANCELLED','EXPIRED','RECONCILIATION_PENDING')) inflight,
+(SELECT count(*)::int FROM trading.orders WHERE status NOT IN ('FILLED','REJECTED','CANCELLED','EXPIRED','RECONCILIATION_PENDING','PROVIDER_CLOSED_UNATTRIBUTED')) inflight,
 (SELECT count(*)::int FROM trading.risk_grants WHERE status='ACTIVE' AND expires_at>now()) grants,
 (SELECT count(*)::int FROM trading.execution_confirmations WHERE status='PENDING' AND expires_at>now()) confirmations`)
     ).rows[0];
@@ -346,7 +346,7 @@ const code = (err) =>
         }
       }
       for (const r of combined)
-        for (let from = r.from; from <= r.to; ) {
+        for (let from = r.from; from <= r.to;) {
           const to = Math.min(r.to, from + 6 * 3600000 - 1);
           await page(from, to);
           from = to + 1;
@@ -617,7 +617,8 @@ const code = (err) =>
             n.closingOrder !== true ||
             !Array.isArray(ds) ||
             ds.length !== 1
-          ) throw Error("NATIVE_ORDER_SCOPE");
+          )
+            throw Error("NATIVE_ORDER_SCOPE");
           const detail = ds[0];
           if (
             String(detail.dealId) !== proof.dealId ||
@@ -635,7 +636,8 @@ const code = (err) =>
             n.executionPrice !== d.executionPrice ||
             n.tradeData?.symbolId !== d.symbolId ||
             n.tradeData?.tradeSide !== d.tradeSide
-          ) throw Error("NATIVE_ORDER_DEAL_MISMATCH");
+          )
+            throw Error("NATIVE_ORDER_DEAL_MISMATCH");
           if (n.orderType !== 1) {
             outcome(x, "NATIVE_CLOSE_NOT_MARKET");
             continue;
@@ -731,19 +733,32 @@ const code = (err) =>
       adapter = new CTraderAdapter(client, a.broker_id);
       adapter.setMode(BrokerMode.DEMO);
       const acc = await adapter.connect(creds);
-      if (!acc.success || String(acc.accountId) !== String(a.account_id) || acc.accountType !== "DEMO")
+      if (
+        !acc.success ||
+        String(acc.accountId) !== String(a.account_id) ||
+        acc.accountType !== "DEMO"
+      )
         throw Error("SCOPE");
       const info = await adapter.getAccountInfo();
-      if (info.accountId !== a.account_id || info.currency !== a.account_currency)
+      if (
+        info.accountId !== a.account_id ||
+        info.currency !== a.account_currency
+      )
         throw Error("ACCOUNT_CURRENCY_UNPROVEN");
-      const final = await adapter.fetchReconcile(adapter.requireCurrentSession());
+      const final = await adapter.fetchReconcile(
+        adapter.requireCurrentSession(),
+      );
       if (final.positions.length || final.orders.length)
         throw Error("FINAL_DEMO_EXPOSURE_PRESENT");
       summary.finalSnapshotAt = new Date().toISOString();
     } finally {
       if (creds) for (const k of Object.keys(creds)) creds[k] = null;
-      try { await adapter?.disconnect(); } catch {}
-      try { await client?.onModuleDestroy(); } catch {}
+      try {
+        await adapter?.disconnect();
+      } catch {}
+      try {
+        await client?.onModuleDestroy();
+      } catch {}
     }
   }
   // Revalidate the exact private cohort after all provider reads, without
@@ -802,7 +817,7 @@ const code = (err) =>
       await recheck.query(`SELECT
       (SELECT count(*)::int FROM trading.trading_sessions WHERE status<>'ENDED') sessions,
       (SELECT count(*)::int FROM trading.trades WHERE status IN ('PENDING','OPEN','RECONCILIATION_PENDING')) trades,
-      (SELECT count(*)::int FROM trading.orders WHERE status NOT IN ('FILLED','REJECTED','CANCELLED','EXPIRED','RECONCILIATION_PENDING')) inflight,
+      (SELECT count(*)::int FROM trading.orders WHERE status NOT IN ('FILLED','REJECTED','CANCELLED','EXPIRED','RECONCILIATION_PENDING','PROVIDER_CLOSED_UNATTRIBUTED')) inflight,
       (SELECT count(*)::int FROM trading.risk_grants WHERE status='ACTIVE' AND expires_at>now()) grants,
       (SELECT count(*)::int FROM trading.execution_confirmations WHERE status='PENDING' AND expires_at>now()) confirmations`)
     ).rows[0];
