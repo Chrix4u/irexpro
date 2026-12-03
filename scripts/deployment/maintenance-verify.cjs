@@ -160,9 +160,17 @@ function verifyBackupFreshness(manifests, options) {
 
 function readBackupManifests(dir) {
   const resolved = path.resolve(dir);
-  const stat = fs.statSync(resolved);
-  if (!stat.isDirectory()) throw new Error("BACKUP_MANIFEST_DIR_NOT_DIRECTORY");
-  if (stat.mode & 0o077) throw new Error("BACKUP_MANIFEST_DIR_NOT_PRIVATE");
+  // Directory privacy is verified on an open descriptor; each manifest file
+  // is separately privacy-checked through its own descriptor when read.
+  const dirFd = fs.openSync(resolved, "r");
+  try {
+    const stat = fs.fstatSync(dirFd);
+    if (!stat.isDirectory())
+      throw new Error("BACKUP_MANIFEST_DIR_NOT_DIRECTORY");
+    if (stat.mode & 0o077) throw new Error("BACKUP_MANIFEST_DIR_NOT_PRIVATE");
+  } finally {
+    fs.closeSync(dirFd);
+  }
   return fs
     .readdirSync(resolved)
     .filter((name) => name.endsWith(".json"))
@@ -211,11 +219,16 @@ function recordBackupManifest(options) {
     manifest.completedAt.replace(/[^0-9]/g, "").slice(0, 14) +
     ".json";
   const target = path.join(dir, fileName);
-  if (fs.existsSync(target)) throw new Error("MANIFEST_ALREADY_EXISTS");
-  fs.writeFileSync(target, JSON.stringify(manifest, null, 2) + "\n", {
-    mode: 0o600,
-    flag: "wx",
-  });
+  try {
+    // 'wx' is the exclusive-creation guarantee itself; no separate probe.
+    fs.writeFileSync(target, JSON.stringify(manifest, null, 2) + "\n", {
+      mode: 0o600,
+      flag: "wx",
+    });
+  } catch (error) {
+    if (error.code === "EEXIST") throw new Error("MANIFEST_ALREADY_EXISTS");
+    throw error;
+  }
   return { fileName, manifest };
 }
 
