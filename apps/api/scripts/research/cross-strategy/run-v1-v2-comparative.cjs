@@ -53,6 +53,7 @@ function parseArgs(argv) {
     ablation: 'none',
     max: '100000',
     out: null,
+    reverse: 'false',
   };
   for (let i = 2; i < argv.length; i += 2) {
     const key = argv[i].replace(/^--/, '');
@@ -162,11 +163,12 @@ function main() {
       slippagePips: 0.3,
       lots: 1,
       walkForward: { folds, holdout },
-      provenance: 'BROKER_NATIVE',
+      provenance: 'VERIFIED_THIRD_PARTY',
       ablationFeature: ablation,
     },
     {
       maxDecisionsPerInstrument: maxDecisions,
+      pairedDirectionStudy: args.reverse === 'true',
       onProgress: (processed, total) => {
         process.stdout.write(`  progress ${processed}/${total}\r`);
       },
@@ -178,6 +180,9 @@ function main() {
   const output = {
     ...report,
     corpusCoverage: coverage,
+    pairedDirectionStudyCaveat: args.reverse === 'true'
+      ? 'Offline paired subset only: assumed midpoint, fixed spread, exact once-per-side slippage, commission once, stop-first, excluded gaps/truncations; no swap or portfolio constraints.'
+      : undefined,
     qualificationGates: gates,
     elapsedMs: Date.now() - startedAt,
   };
