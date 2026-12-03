@@ -76,19 +76,32 @@ function fixture() {
           localClosedAt: now - 300000,
           economics: { exitPrice: null, realisedPnl: null, commission: null, swap: null },
         },
-        deals: [entry, close],
-        orders: [
-          opening,
-          {
+        localOpenedAt: now - 900000,
+        historyFrom: now - 1000000,
+        historyTo: now - 100,
+        dealPage: {
+          payloadType: 2180,
+          payload: { ctidTraderAccountId: 3, hasMore: false, deal: [entry, close] },
+        },
+        orderPage: {
+          payloadType: 2184,
+          payload: {
+            ctidTraderAccountId: 3,
+            hasMore: false,
+            order: [
+              { ...opening, utcLastUpdateTimestamp: now - 900000 },
+              {
             ...opening,
             orderId: 40,
             orderType: 4,
             closingOrder: true,
             executionPrice: 1.2,
             tradeData: { symbolId: 30, tradeSide: 2 },
-            utcLastUpdateTimestamp: now - 1000,
+                utcLastUpdateTimestamp: now - 1000,
+              },
+            ],
           },
-        ],
+        },
       },
     ],
   };
@@ -129,6 +142,7 @@ describe('historical DEMO settlement repair plan', () => {
     for (const changed of [
       { ...row, openPositions: 1 },
       { ...row, providerInstrument: 'GBPUSD' },
+      { ...row, localOpenedAt: now - 700000 },
       {
         ...row,
         anchor: { ...row.anchor, economics: { ...row.anchor.economics, swap: '0' } },

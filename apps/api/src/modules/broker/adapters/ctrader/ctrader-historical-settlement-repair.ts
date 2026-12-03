@@ -6,7 +6,8 @@ import {
   inspectHistoricalPositionSettlement,
 } from './ctrader-historical-position-settlement';
 
-type Row = Readonly<Record<string, unknown>>;
+import { CtraderMessageEnvelope } from './ctrader-message-types';
+import { validatePositionHistoryPage } from './ctrader-position-history';
 
 export interface HistoricalSettlementRow {
   tradeId: string;
@@ -22,8 +23,11 @@ export interface HistoricalSettlementRow {
   openPositions: number;
   workingOrders: number;
   anchor: HistoricalPositionAnchor;
-  deals: readonly Row[];
-  orders: readonly Row[];
+  localOpenedAt: number;
+  historyFrom: number;
+  historyTo: number;
+  dealPage: CtraderMessageEnvelope;
+  orderPage: CtraderMessageEnvelope;
 }
 
 export interface HistoricalSettlementPlan {
@@ -100,11 +104,33 @@ export function validateHistoricalSettlementPlan(
         plan.completedAt - row.snapshotAt <= 120_000 &&
         row.openPositions === 0 &&
         row.workingOrders === 0 &&
+        Number.isSafeInteger(row.localOpenedAt) &&
+        row.localOpenedAt > 0 &&
+        row.localOpenedAt <= row.anchor.localClosedAt &&
+        row.historyFrom <= row.localOpenedAt - 60_000 &&
+        row.historyTo >= row.anchor.localClosedAt &&
+        row.historyTo <= row.snapshotAt &&
+        row.snapshotAt - row.historyTo <= 60_000 &&
         row.anchor.observedAt >= row.snapshotAt &&
         row.anchor.observedAt <= plan.completedAt,
       'SETTLEMENT_SCOPE_OR_SNAPSHOT',
     );
-    const proof = inspectHistoricalPositionSettlement(row.anchor, row.deals, row.orders);
+    const scope = {
+      accountId: Number(row.accountId),
+      positionId: row.anchor.positionId,
+      fromTimestamp: row.historyFrom,
+      toTimestamp: row.historyTo,
+    };
+    const nativeDeals = validatePositionHistoryPage('deal', scope, row.dealPage);
+    const nativeOrders = validatePositionHistoryPage('order', scope, row.orderPage);
+    const entry = nativeDeals.find((deal) => deal.closePositionDetail == null);
+    requireProof(
+      entry &&
+        typeof entry.executionTimestamp === 'number' &&
+        Math.abs(entry.executionTimestamp - row.localOpenedAt) <= 60_000,
+      'SETTLEMENT_ENTRY_TIME_UNPROVEN',
+    );
+    const proof = inspectHistoricalPositionSettlement(row.anchor, nativeDeals, nativeOrders);
     requireProof(
       proof.matched &&
         proof.closeKind !== 'OTHER' &&
@@ -151,7 +177,7 @@ export async function applyHistoricalDemoSettlement(
     requireProof(fence.length === 1, 'SETTLEMENT_FENCE_NOT_OWNED');
     await m.query(`LOCK TABLE broker.broker_connections, trading.trading_sessions,
       trading.trades, trading.orders, trading.risk_grants, trading.execution_confirmations,
-      trading.historical_demo_settlement_receipts IN SHARE ROW EXCLUSIVE MODE`);
+      trading.order_fill_evidence, trading.historical_demo_settlement_receipts IN SHARE ROW EXCLUSIVE MODE`);
     const [drain] = await m.query(`
       SELECT
         (SELECT count(*)::int FROM trading.trading_sessions WHERE status<>'ENDED') sessions,
@@ -189,6 +215,7 @@ export async function applyHistoricalDemoSettlement(
         approval.receiptHash,
         approval.revision,
         JSON.stringify(proof.providerEconomics),
+        row.localOpenedAt,
       ];
       const result = await m.query(
         `WITH corrected AS (
@@ -205,6 +232,7 @@ export async function applyHistoricalDemoSettlement(
             AND (t.external_position_id IS NULL OR t.external_position_id=$12)
             AND t.external_order_id IN ($12,$13) AND t.direction=$14
             AND floor(extract(epoch FROM t.closed_at)*1000)=$15::numeric
+            AND floor(extract(epoch FROM t.opened_at)*1000)=$27::numeric
             AND t.exit_price IS NULL AND t.realised_pnl IS NULL AND t.commission IS NULL AND t.swap IS NULL
             AND EXISTS (SELECT 1 FROM trading.orders o WHERE o.trade_id=t.id
               AND o.user_id=t.user_id AND o.broker_connection_id=t.broker_connection_id
@@ -212,13 +240,19 @@ export async function applyHistoricalDemoSettlement(
             AND NOT EXISTS (SELECT 1 FROM trading.trades x WHERE x.id<>t.id
               AND x.broker_connection_id=t.broker_connection_id AND
               (x.external_position_id=$12 OR x.external_order_id IN ($12,$13)))
-          RETURNING t.id,t.user_id,t.broker_connection_id,t.closed_at
+            AND NOT EXISTS (SELECT 1 FROM trading.order_fill_evidence f JOIN trading.orders o ON o.id=f.order_id
+              WHERE f.broker_connection_id=t.broker_connection_id AND o.trade_id IS DISTINCT FROM t.id
+              AND (f.provider_deal_id=$21 OR f.provider_order_id=$20))
+            AND NOT EXISTS (SELECT 1 FROM trading.orders o WHERE o.broker_connection_id=t.broker_connection_id
+              AND o.trade_id IS DISTINCT FROM t.id AND (o.provider_order_id=$20 OR o.provider_deal_id=$21))
+          RETURNING t.id,t.user_id,t.broker_connection_id,t.closed_at,t.exit_price,t.realised_pnl,t.commission,t.swap
         ), recorded AS (
           INSERT INTO trading.historical_demo_settlement_receipts
             (trade_id,user_id,broker_connection_id,native_position_id,native_order_id,native_deal_id,
               local_closed_at,broker_executed_at,close_kind,receipt_hash,maintenance_revision,economics)
           SELECT id,user_id,broker_connection_id,$12,$20,$21,closed_at,$22,$23,$24,$25::bigint,$26::jsonb
-          FROM corrected RETURNING trade_id
+          FROM corrected WHERE exit_price=$16::numeric AND realised_pnl=$17::numeric
+            AND commission=$18::numeric AND swap=$19::numeric RETURNING trade_id
         ) SELECT trade_id::text FROM recorded`,
         values,
       );
