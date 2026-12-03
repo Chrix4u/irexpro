@@ -264,6 +264,75 @@ test("settlement plan rejects stale, foreign and mutated approvals", () => {
   );
 });
 
+test("predecessor runtime contract verifies packaged releases and legacy checkouts", () => {
+  // Packaged predecessor: release directory with compiled api + receipt.
+  const releasesRoot = fs.mkdtempSync(path.join(os.tmpdir(), "irexpro-pred-"));
+  const packagedSha = "e".repeat(40);
+  const packagedDir = path.join(releasesRoot, packagedSha);
+  fs.mkdirSync(path.join(packagedDir, "api", "dist"), { recursive: true });
+  fs.writeFileSync(path.join(packagedDir, "api", "dist", "main.js"), "");
+  fs.mkdirSync(path.join(packagedDir, "release-evidence"), { recursive: true });
+  fs.writeFileSync(
+    path.join(packagedDir, "release-evidence", "INSTALLATION.json"),
+    "{}",
+  );
+  const packagedCtx = {
+    runtime: { releasesRoot, predecessorSha: packagedSha, predecessorKind: "packaged-release" },
+  };
+  assert.deepEqual(orchestrator.verifyPredecessorRuntime(packagedCtx), []);
+  // Incomplete packaged predecessor fails closed.
+  fs.rmSync(path.join(packagedDir, "release-evidence"), { recursive: true });
+  assert.ok(
+    orchestrator
+      .verifyPredecessorRuntime(packagedCtx)
+      .includes("PREDECESSOR_RELEASE_INCOMPLETE_FOR_ROLLBACK"),
+  );
+  // Legacy checkout predecessor: THIS repository checkout (a real source
+  // checkout with a built api) verifies by exact git identity.
+  const { execFileSync } = require("node:child_process");
+  const repoRoot = path.resolve(__dirname, "..", "..");
+  const head = execFileSync("git", ["-C", repoRoot, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+  }).trim();
+  const legacyCtx = {
+    runtime: {
+      predecessorSha: head,
+      predecessorKind: "legacy-checkout",
+      predecessorRoot: repoRoot,
+    },
+  };
+  assert.deepEqual(orchestrator.verifyPredecessorRuntime(legacyCtx), []);
+  // A wrong legacy identity fails closed.
+  const wrongLegacy = {
+    runtime: {
+      predecessorSha: "f".repeat(40),
+      predecessorKind: "legacy-checkout",
+      predecessorRoot: repoRoot,
+    },
+  };
+  assert.ok(
+    orchestrator
+      .verifyPredecessorRuntime(wrongLegacy)
+      .includes("PREDECESSOR_CHECKOUT_SHA_MISMATCH"),
+  );
+  // A non-git directory is not verifiable.
+  const notGit = fs.mkdtempSync(path.join(os.tmpdir(), "irexpro-notgit-"));
+  const notGitCtx = {
+    runtime: {
+      predecessorSha: head,
+      predecessorKind: "legacy-checkout",
+      predecessorRoot: notGit,
+    },
+  };
+  assert.ok(
+    orchestrator
+      .verifyPredecessorRuntime(notGitCtx)
+      .includes("PREDECESSOR_CHECKOUT_NOT_VERIFIABLE"),
+  );
+  fs.rmSync(releasesRoot, { recursive: true, force: true });
+  fs.rmSync(notGit, { recursive: true, force: true });
+});
+
 test("orchestrator phase machine enforces order and immutability", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orch-test-"));
   try {
