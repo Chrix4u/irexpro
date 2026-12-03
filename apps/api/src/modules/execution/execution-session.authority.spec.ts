@@ -368,6 +368,32 @@ describe('ExecutionService — session authority (Round 5, issues #295/#298)', (
       });
     });
 
+    it('resolves two concurrent accounts only by their explicit authority scope', async () => {
+      const demo = await start(USER, CONN_A, ExecutionMode.FULL_AUTO);
+      const live = await start(USER, CONN_B, ExecutionMode.FULL_AUTO);
+      await expect(
+        resolution.resolveActiveSessionAuthority(USER, {
+          sessionId: demo.id,
+          brokerConnectionId: CONN_A,
+        }),
+      ).resolves.toMatchObject({ sessionId: demo.id, brokerConnectionId: CONN_A });
+      await expect(
+        resolution.resolveActiveSessionAuthority(USER, {
+          sessionId: live.id,
+          brokerConnectionId: CONN_B,
+        }),
+      ).resolves.toMatchObject({ sessionId: live.id, brokerConnectionId: CONN_B });
+      await expect(resolution.resolveActiveSessionAuthority(USER)).rejects.toThrow(
+        SessionAuthorityNotActiveException,
+      );
+      await expect(
+        resolution.resolveActiveSessionAuthority(USER, {
+          sessionId: demo.id,
+          brokerConnectionId: CONN_B,
+        }),
+      ).rejects.toThrow(SessionAuthorityNotActiveException);
+    });
+
     it('throws the typed not-active error when the user has no ACTIVE session', async () => {
       await expect(resolution.resolveActiveSessionAuthority(USER)).rejects.toThrow(
         SessionAuthorityNotActiveException,

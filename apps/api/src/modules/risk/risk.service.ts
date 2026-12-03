@@ -330,7 +330,10 @@ export class RiskService {
     // calls findActiveConnectionForUser() to rediscover a connection.
     let authority: ActiveSessionAuthority;
     try {
-      authority = await this.sessionResolution.resolveActiveSessionAuthority(userId);
+      authority = await this.sessionResolution.resolveActiveSessionAuthority(userId, {
+        sessionId: trade.sessionId!,
+        brokerConnectionId: trade.brokerConnectionId!,
+      });
     } catch (err) {
       if (err instanceof SessionAuthorityNotActiveException) {
         appliedRules.push('SESSION_AUTHORITY');
@@ -2060,10 +2063,13 @@ export class RiskService {
    * Round 5 (#313/#317): EXACT decimals + the session opening-balance
    * baseline (same arithmetic as the pipeline's Step 3a).
    */
-  async hasDailyLossLimitBreached(userId: string): Promise<boolean> {
+  async hasDailyLossLimitBreached(userId: string, brokerConnectionId?: string): Promise<boolean> {
     try {
       const profile = await this.getOrCreateProfile(userId);
-      const authority = await this.sessionResolution.resolveActiveSessionAuthority(userId);
+      const authority = await this.sessionResolution.resolveActiveSessionAuthority(
+        userId,
+        brokerConnectionId ? { brokerConnectionId } : undefined,
+      );
       const session = await this.sessionRepo.findOne({
         where: { id: authority.sessionId, userId },
       });

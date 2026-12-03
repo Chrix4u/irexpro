@@ -498,6 +498,15 @@ describe('RiskService', () => {
       }
     });
 
+    it('passes the exact proposed account and session to risk authority resolution', async () => {
+      const trade = validTrade();
+      await service.validateProposedTrade('user-1', trade);
+      expect(sessionResolution.resolveActiveSessionAuthority).toHaveBeenCalledWith('user-1', {
+        sessionId: trade.sessionId,
+        brokerConnectionId: trade.brokerConnectionId,
+      });
+    });
+
     it('REJECTS with SESSION_NOT_ACTIVE when no ACTIVE session resolves (#295)', async () => {
       sessionResolution.resolveActiveSessionAuthority.mockRejectedValue(
         new SessionAuthorityNotActiveException('user-1'),
