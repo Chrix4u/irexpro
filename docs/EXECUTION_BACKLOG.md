@@ -619,3 +619,56 @@ activated automatically.
   release) remains an operator action under the protected workflow's
   authorization; the current production fence (revision 2) is untouched by
   this work.
+
+## 2026-12-04 — Hosted deployment integration completion (PR pending)
+
+- [x] Hosted runtime integration corrected for the ACTUAL packaged layout
+  (api/dist + api/node_modules + api/maintenance + web/apps/web +
+  admin/apps/admin + ai + release-evidence, not a repository checkout): the
+  exact tracked maintenance scripts now ship INSIDE the release as an
+  authenticated digest-inventoried bundle (api/maintenance/
+  MAINTENANCE_RUNTIME.json; eleven scripts), assembled and statically
+  verified by bundle-maintenance-runtime.cjs during candidate packaging and
+  re-verified inside the window by the deliver-runtime phase.
+- [x] Dual-layout module resolution (maintenance-runtime-paths.cjs) for the
+  orchestrator, both planners, the verifier and the drain audit; private
+  configuration via IREXPRO_PRIVATE_CONFIG or a checkout .env — secrets are
+  never packaged.
+- [x] Migration ledger discrepancy resolved legitimately: the applied
+  production record BackfillBrokerCloseBarrierReasons1793495100000 (source
+  never committed anywhere in the repository history; the record is the only
+  execution evidence and is never deleted or fabricated) now has a
+  documented no-op compatibility placeholder in the tree, making the
+  86-record production ledger an exact prefix of the 92 compiled migrations
+  with exactly the six reviewed pending migrations.
+- [x] New migrate-apply orchestrator phase: verified, fail-closed database
+  upgrade inside the fence (exact-prefix proof, reviewed pending-set
+  expectation, packaged DataSource execution, final ledger re-verification;
+  append-only).
+- [x] Activation evidence verification hardened to resolved exact runtime
+  identity (launch-plan-bound canonical working directories, mandatory live
+  process ids, exec path confined to the release tree).
+- [x] Predecessor runtime contract supports BOTH actual rollback shapes:
+  packaged-release and legacy-checkout (the currently deployed shape),
+  verified by exact git identity and build presence; no current-symlink
+  assumption.
+- [x] Operator deployment contract corrected: fresh backup with FULL ISOLATED
+  RESTORATION verification, private-config-derived database identity,
+  existing-fence ownership and adoption, explicit verified upgrade before
+  any disposition SQL, broker-native evidence planners, atomic 248/3/10
+  no-fill disposition accounting, measured (never synthetic) health and
+  ingress evidence via measure-service-probes.cjs, private configuration and
+  AI model compatibility preflight.
+- [x] Packaged deployment architecture regression (packaged-hosted-layout-
+  rehearsal.cjs, new CI job): the complete window executed from the packaged
+  api/maintenance bundle against disposable PostgreSQL 16, the
+  production-like 86-to-92 upgrade with the orphan record at its exact
+  ledger position, a packaged planner module-resolution proof, and nine
+  negative regressions (incomplete staged evidence, failed rollback
+  verification, measured degraded health, migration ledger mismatch, wrong
+  pending set, missing packaged dependency, and three hosted-layout
+  refusals). Verified end-to-end locally against a real production
+  dependency deploy before push.
+- [x] Documentation: docs/runbooks/hosted-deployment-integration-20261204.md
+  (corrections, evidence and honest limits) and the corrected executable
+  operator template.
