@@ -69,7 +69,12 @@ describe('historical native position settlement diagnostics', () => {
       closeTimeDeltaMs: 898000,
       missing: ['exitPrice', 'realisedPnl', 'commission', 'swap'],
       conflicting: [],
-      providerEconomics: { exitPrice: '1.2', realisedPnl: '2.00', commission: '-0.20', swap: '-0.10' },
+      providerEconomics: {
+        exitPrice: '1.2',
+        realisedPnl: '2.00',
+        commission: '-0.20',
+        swap: '-0.10',
+      },
       localCloseRequestAttribution: 'UNPROVEN',
       accountingWriteAuthorized: false,
     });

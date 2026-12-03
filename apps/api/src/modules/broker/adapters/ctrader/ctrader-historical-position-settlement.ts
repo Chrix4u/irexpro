@@ -27,10 +27,8 @@ const object = (value: unknown): Row | null =>
   value != null && typeof value === 'object' && !Array.isArray(value) ? (value as Row) : null;
 const positive = (n: unknown): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
-const price = (n: unknown): n is number =>
-  typeof n === 'number' && Number.isFinite(n) && n > 0;
-const integer = (n: unknown): n is number =>
-  typeof n === 'number' && Number.isSafeInteger(n);
+const price = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0;
+const integer = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n);
 
 function equalDecimal(a: string, b: string): boolean {
   const x = ExactDecimal.tryParse(a);
