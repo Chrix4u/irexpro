@@ -91,6 +91,7 @@ const MIGRATION_NAMES = [
   "1795628400000-HardenOrderFillEvidenceLedger",
   "1796241600000-AddMaintenanceAdmissionBarrier",
   "1796262000000-CreateHistoricalDemoSettlementReceipts",
+  "1796270002000-CreateHistoricalDemoClosureObservations",
 ];
 const MIGRATIONS = MIGRATION_NAMES.map((name) => {
   const module = require(

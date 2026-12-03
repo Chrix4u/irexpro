@@ -202,6 +202,114 @@ function validatePlan(plan, approved, now = Date.now()) {
   return candidates;
 }
 
+// Shared proof validation for factual historical closure evidence. This is
+// not proof of which local request caused the provider closure.
+async function verifyLockedPlan(m, plan, approved, candidates) {
+  await m.query("SET LOCAL lock_timeout='2s'");
+  await m.query("SET LOCAL statement_timeout='15s'");
+  const fence = await m.query(
+    "SELECT revision::text FROM trading.maintenance_admission WHERE id=1 AND revision=$1 AND operator_token=$2 FOR SHARE",
+    [approved.revision, approved.token],
+  );
+  assert.equal(fence.length, 1, "MAINTENANCE_OWNERSHIP_UNPROVEN");
+  // Freeze proof relations and fill ledger for the short offline transaction.
+  // No network call or application startup occurs under these locks.
+  await m.query(
+    "LOCK TABLE broker.broker_connections, trading.trading_sessions, trading.trades, trading.orders, trading.risk_grants, trading.execution_confirmations, trading.order_fill_evidence IN SHARE ROW EXCLUSIVE MODE",
+  );
+  const [drain] = await m.query(`SELECT
+    (SELECT count(*)::int FROM trading.trading_sessions WHERE status<>'ENDED') sessions,
+    (SELECT count(*)::int FROM trading.trades WHERE status IN ('PENDING','OPEN','RECONCILIATION_PENDING')) trades,
+    (SELECT count(*)::int FROM trading.orders WHERE status NOT IN ('FILLED','REJECTED','CANCELLED','EXPIRED','RECONCILIATION_PENDING')) inflight,
+    (SELECT count(*)::int FROM trading.risk_grants WHERE status='ACTIVE' AND expires_at>now()) grants,
+    (SELECT count(*)::int FROM trading.execution_confirmations WHERE status='PENDING' AND expires_at>now()) confirmations`);
+  assert.ok(
+    Object.values(drain).every((x) => x === 0),
+    "DATABASE_NOT_DRAINED",
+  );
+  const outstanding = await m.query(
+    "SELECT id::text FROM trading.orders WHERE status='RECONCILIATION_PENDING' ORDER BY id",
+  );
+  assert.deepEqual(
+    outstanding.map((x) => x.id).sort(),
+    plan.rows.map((x) => x.orderId).sort(),
+    "UNRESOLVED_COHORT_CHANGED",
+  );
+  const scopedAccounts = await m.query(
+    "SELECT " +
+      fields.join(",") +
+      " FROM broker.broker_connections WHERE user_id=$1 AND account_type='DEMO' AND broker_id IN ('ctrader','pepperstone-ctrader') AND status='CONNECTED' AND deleted_at IS NULL",
+    [approved.ownerId],
+  );
+  const currentIdentities = new Map(
+    scopedAccounts.map((a) => [a.id, identity(a)]),
+  );
+  assert.equal(
+    currentIdentities.size,
+    plan.accounts.length,
+    "ACCOUNT_SNAPSHOT_SET_CHANGED",
+  );
+  for (const account of plan.accounts) {
+    assert.equal(
+      currentIdentities.get(account.connectionId),
+      account.accountIdentitySha256,
+      "ACCOUNT_SNAPSHOT_IDENTITY_CHANGED",
+    );
+  }
+  for (const r of candidates) {
+    const s = r.scope,
+      p = r.proof;
+    const accounts = await m.query(
+      "SELECT " +
+        fields.join(",") +
+        " FROM broker.broker_connections WHERE id=$1 AND user_id=$2",
+      [r.connectionId, s.ownerId],
+    );
+    assert.equal(accounts.length, 1, "ACCOUNT_SCOPE");
+    const a = accounts[0];
+    assert.ok(
+      a.account_type === "DEMO" &&
+        ["ctrader", "pepperstone-ctrader"].includes(a.broker_id) &&
+        a.status === "CONNECTED" &&
+        a.deleted_at === null &&
+        a.account_id === s.accountId &&
+        a.account_currency === s.currency &&
+        a.credential_generation === s.credentialGeneration &&
+        identity(a) === s.accountIdentitySha256,
+      "ACCOUNT_IDENTITY_CHANGED",
+    );
+    const found = await m.query(
+      `SELECT o.id FROM trading.orders o JOIN trading.trades t ON t.id=o.trade_id AND t.user_id=o.user_id AND t.broker_connection_id=o.broker_connection_id
+     WHERE o.id=$1 AND t.id=$2 AND o.broker_connection_id=$3 AND o.user_id=$4 AND o.xmin::text=$5 AND t.xmin::text=$6
+       AND o.status='RECONCILIATION_PENDING' AND o.order_kind='MARKET' AND o.filled_quantity=0 AND o.avg_fill_price IS NULL
+       AND o.provider_order_id IS NULL AND o.provider_position_id IS NULL AND o.provider_deal_id IS NULL
+       AND t.status='CLOSED' AND t.account_currency=$7 AND t.instrument=o.instrument
+       AND ((t.direction='BUY' AND o.direction='SELL') OR (t.direction='SELL' AND o.direction='BUY'))
+       AND t.lot_size=$8::numeric AND o.requested_quantity=$8::numeric AND t.exit_price=$9::numeric
+       AND (t.external_position_id IS NULL OR t.external_position_id=$10)
+       AND t.realised_pnl IS NOT NULL AND t.commission IS NOT NULL AND t.swap IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM trading.order_fill_evidence f WHERE f.order_id=o.id OR (f.broker_connection_id=o.broker_connection_id AND f.provider_deal_id=$11))
+       AND NOT EXISTS (SELECT 1 FROM trading.orders x WHERE x.broker_connection_id=o.broker_connection_id AND x.id<>o.id AND (x.provider_order_id=$12 OR x.provider_deal_id=$11))`,
+      [
+        r.orderId,
+        r.tradeId,
+        r.connectionId,
+        s.ownerId,
+        s.orderVersion,
+        s.tradeVersion,
+        s.currency,
+        p.quantity,
+        p.price,
+        p.positionRef,
+        p.dealId,
+        p.orderId,
+      ],
+    );
+    assert.equal(found.length, 1, "ORDER_OR_TRADE_PREMISE_CHANGED");
+  }
+  validatePlan(plan, approved);
+}
+
 async function executeRepair(dataSource, Order, OrderService, plan, approved, outerRunner) {
   const candidates = validatePlan(plan, approved);
   const ownsTransaction = !outerRunner;
@@ -214,109 +322,7 @@ async function executeRepair(dataSource, Order, OrderService, plan, approved, ou
       assert.ok(managerRunner.isTransactionActive, "OUTER_TRANSACTION_REQUIRED");
     }
     const m = managerRunner.manager;
-    await m.query("SET LOCAL lock_timeout='2s'");
-    await m.query("SET LOCAL statement_timeout='15s'");
-    const fence = await m.query(
-      "SELECT revision::text FROM trading.maintenance_admission WHERE id=1 AND revision=$1 AND operator_token=$2 FOR SHARE",
-      [approved.revision, approved.token],
-    );
-    assert.equal(fence.length, 1, "MAINTENANCE_OWNERSHIP_UNPROVEN");
-    // Freeze proof relations and fill ledger for the short offline transaction.
-    // No network call or application startup occurs under these locks.
-    await m.query(
-      "LOCK TABLE broker.broker_connections, trading.trading_sessions, trading.trades, trading.orders, trading.risk_grants, trading.execution_confirmations, trading.order_fill_evidence IN SHARE ROW EXCLUSIVE MODE",
-    );
-    const [drain] = await m.query(`SELECT
-      (SELECT count(*)::int FROM trading.trading_sessions WHERE status<>'ENDED') sessions,
-      (SELECT count(*)::int FROM trading.trades WHERE status IN ('PENDING','OPEN','RECONCILIATION_PENDING')) trades,
-      (SELECT count(*)::int FROM trading.orders WHERE status NOT IN ('FILLED','REJECTED','CANCELLED','EXPIRED','RECONCILIATION_PENDING')) inflight,
-      (SELECT count(*)::int FROM trading.risk_grants WHERE status='ACTIVE' AND expires_at>now()) grants,
-      (SELECT count(*)::int FROM trading.execution_confirmations WHERE status='PENDING' AND expires_at>now()) confirmations`);
-    assert.ok(
-      Object.values(drain).every((x) => x === 0),
-      "DATABASE_NOT_DRAINED",
-    );
-    const outstanding = await m.query(
-      "SELECT id::text FROM trading.orders WHERE status='RECONCILIATION_PENDING' ORDER BY id",
-    );
-    assert.deepEqual(
-      outstanding.map((x) => x.id).sort(),
-      plan.rows.map((x) => x.orderId).sort(),
-      "UNRESOLVED_COHORT_CHANGED",
-    );
-    const scopedAccounts = await m.query(
-      "SELECT " +
-        fields.join(",") +
-        " FROM broker.broker_connections WHERE user_id=$1 AND account_type='DEMO' AND broker_id IN ('ctrader','pepperstone-ctrader') AND status='CONNECTED' AND deleted_at IS NULL",
-      [approved.ownerId],
-    );
-    const currentIdentities = new Map(
-      scopedAccounts.map((a) => [a.id, identity(a)]),
-    );
-    assert.equal(
-      currentIdentities.size,
-      plan.accounts.length,
-      "ACCOUNT_SNAPSHOT_SET_CHANGED",
-    );
-    for (const account of plan.accounts) {
-      assert.equal(
-        currentIdentities.get(account.connectionId),
-        account.accountIdentitySha256,
-        "ACCOUNT_SNAPSHOT_IDENTITY_CHANGED",
-      );
-    }
-    for (const r of candidates) {
-      const s = r.scope,
-        p = r.proof;
-      const accounts = await m.query(
-        "SELECT " +
-          fields.join(",") +
-          " FROM broker.broker_connections WHERE id=$1 AND user_id=$2",
-        [r.connectionId, s.ownerId],
-      );
-      assert.equal(accounts.length, 1, "ACCOUNT_SCOPE");
-      const a = accounts[0];
-      assert.ok(
-        a.account_type === "DEMO" &&
-          ["ctrader", "pepperstone-ctrader"].includes(a.broker_id) &&
-          a.status === "CONNECTED" &&
-          a.deleted_at === null &&
-          a.account_id === s.accountId &&
-          a.account_currency === s.currency &&
-          a.credential_generation === s.credentialGeneration &&
-          identity(a) === s.accountIdentitySha256,
-        "ACCOUNT_IDENTITY_CHANGED",
-      );
-      const found = await m.query(
-        `SELECT o.id FROM trading.orders o JOIN trading.trades t ON t.id=o.trade_id AND t.user_id=o.user_id AND t.broker_connection_id=o.broker_connection_id
-       WHERE o.id=$1 AND t.id=$2 AND o.broker_connection_id=$3 AND o.user_id=$4 AND o.xmin::text=$5 AND t.xmin::text=$6
-         AND o.status='RECONCILIATION_PENDING' AND o.order_kind='MARKET' AND o.filled_quantity=0 AND o.avg_fill_price IS NULL
-         AND o.provider_order_id IS NULL AND o.provider_position_id IS NULL AND o.provider_deal_id IS NULL
-         AND t.status='CLOSED' AND t.account_currency=$7 AND t.instrument=o.instrument
-         AND ((t.direction='BUY' AND o.direction='SELL') OR (t.direction='SELL' AND o.direction='BUY'))
-         AND t.lot_size=$8::numeric AND o.requested_quantity=$8::numeric AND t.exit_price=$9::numeric
-         AND (t.external_position_id IS NULL OR t.external_position_id=$10)
-         AND t.realised_pnl IS NOT NULL AND t.commission IS NOT NULL AND t.swap IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM trading.order_fill_evidence f WHERE f.order_id=o.id OR (f.broker_connection_id=o.broker_connection_id AND f.provider_deal_id=$11))
-         AND NOT EXISTS (SELECT 1 FROM trading.orders x WHERE x.broker_connection_id=o.broker_connection_id AND x.id<>o.id AND (x.provider_order_id=$12 OR x.provider_deal_id=$11))`,
-        [
-          r.orderId,
-          r.tradeId,
-          r.connectionId,
-          s.ownerId,
-          s.orderVersion,
-          s.tradeVersion,
-          s.currency,
-          p.quantity,
-          p.price,
-          p.positionRef,
-          p.dealId,
-          p.orderId,
-        ],
-      );
-      assert.equal(found.length, 1, "ORDER_OR_TRADE_PREMISE_CHANGED");
-    }
-    validatePlan(plan, approved);
+    await verifyLockedPlan(m, plan, approved, candidates);
     // Use the existing exact accounting service on the same query-runner
     // manager. Its transaction callbacks join this outer atomic transaction.
     const service = new OrderService(m.getRepository(Order), {
@@ -370,4 +376,4 @@ async function executeRepair(dataSource, Order, OrderService, plan, approved, ou
     if (ownsTransaction) await managerRunner.release();
   }
 }
-module.exports = { validatePlan, executeRepair };
+module.exports = { validatePlan, executeRepair, verifyLockedPlan };
