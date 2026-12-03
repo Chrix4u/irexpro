@@ -28,6 +28,7 @@
  *     imputed.
  */
 
+import { replayPairedDirection, type PairedDirectionOutcome } from './paired-direction-replay';
 import { buildCrossStrategySnapshot } from '../cross-strategy/cross-strategy-snapshot';
 import { evaluateAllStrategies, EVALUATOR_POLICY_V1 } from '../cross-strategy/strategy-evaluators';
 import {
@@ -223,6 +224,11 @@ export interface ComparativeReplayReport {
     profitFactorNet: number;
     profitFactorGross: number;
     comparability: 'NOT_MATCHED';
+  };
+  /** Optional offline comparison; never used by execution authority. */
+  pairedDirectionStudy?: {
+    quoteBasis: 'ASSUMED_MIDPOINT_FIXED_SPREAD';
+    groups: Record<string, PairedDirectionSummary>;
   };
   /** Why decision points were skipped (diagnostics; never silent). */
   skipCounts: Record<string, number>;
@@ -669,7 +675,71 @@ function simulate(input: SimulationInput): SimulatedTrade | null {
   };
 }
 
+interface PairedDirectionSummary {
+  attempted: number;
+  excluded: number;
+  matched: number;
+  originalBuys: number;
+  originalSells: number;
+  originalWins: number;
+  reversedWins: number;
+  originalNetUsd: number;
+  reversedNetUsd: number;
+  originalNetR: number;
+  reversedNetR: number;
+  originalWinningUsd: number;
+  originalLosingUsd: number;
+  reversedWinningUsd: number;
+  reversedLosingUsd: number;
+}
+
+function addPairedDirection(
+  groups: Record<string, PairedDirectionSummary>,
+  key: string,
+  pair: PairedDirectionOutcome | null,
+): void {
+  const g = (groups[key] ??= {
+    attempted: 0,
+    excluded: 0,
+    matched: 0,
+    originalBuys: 0,
+    originalSells: 0,
+    originalWins: 0,
+    reversedWins: 0,
+    originalNetUsd: 0,
+    reversedNetUsd: 0,
+    originalNetR: 0,
+    reversedNetR: 0,
+    originalWinningUsd: 0,
+    originalLosingUsd: 0,
+    reversedWinningUsd: 0,
+    reversedLosingUsd: 0,
+  });
+  g.attempted += 1;
+  if (!pair) {
+    g.excluded += 1;
+    return;
+  }
+  g.matched += 1;
+  if (pair.original.direction === 'BUY') g.originalBuys += 1;
+  else g.originalSells += 1;
+  g.originalNetUsd += pair.original.netUsd;
+  g.reversedNetUsd += pair.reversed.netUsd;
+  g.originalNetR += pair.original.netR;
+  g.reversedNetR += pair.reversed.netR;
+  if (pair.original.netUsd > 0) {
+    g.originalWins += 1;
+    g.originalWinningUsd += pair.original.netUsd;
+  } else g.originalLosingUsd += Math.max(0, -pair.original.netUsd);
+  if (pair.reversed.netUsd > 0) {
+    g.reversedWins += 1;
+    g.reversedWinningUsd += pair.reversed.netUsd;
+  } else g.reversedLosingUsd += Math.max(0, -pair.reversed.netUsd);
+}
+
 export interface ComparativeRunOptions {
+  /** Explicitly opt in to the independent, research-only matched inversion. */
+  pairedDirectionStudy?: boolean;
   /** Hard cap on decisions per instrument (runtime guard for research runs). */
   maxDecisionsPerInstrument?: number;
   onProgress?: (processed: number, total: number) => void;
@@ -684,6 +754,7 @@ export function runComparativeReplay(
   options: ComparativeRunOptions = {},
 ): ComparativeReplayReport {
   const trades: SimulatedTrade[] = [];
+  const pairedGroups: Record<string, PairedDirectionSummary> = {};
   const audits: DecisionAudit[] = [];
   const decisionCounts: Record<EngineId, Record<string, number>> = {
     V1_PRODUCTION_ROUTE: {},
@@ -896,6 +967,35 @@ export function runComparativeReplay(
           confidence,
         };
         trades.push(enriched);
+        if (options.pairedDirectionStudy && engine !== 'V2_TRAINED_MODEL_GATE') {
+          const stopDistance = Math.max(
+            snapshot.features!.atr14 * M1_TACTICAL_POLICY_V2.stopAtrMultiplier,
+            pipSize(instrument) * M1_TACTICAL_POLICY_V2.minStopPips,
+          );
+          const pair = replayPairedDirection({
+            instrument,
+            direction,
+            decisionIndex: index,
+            m1,
+            stopDistance,
+            targetDistance: stopDistance * M1_TACTICAL_POLICY_V2.targetR,
+            spreadPrice: series.spreadPrice,
+            horizonBars: input.horizonBars,
+            commissionPerLotRoundTurnUsd: input.commissionPerLotRoundTurnUsd,
+            slippagePips: input.slippagePips,
+            lots: input.lots,
+          });
+          for (const key of [
+            engine,
+            `${engine}|${placement.phase}`,
+            `${engine}|instrument|${instrument}`,
+            `${engine}|route|${family ?? 'UNKNOWN'}`,
+            `${engine}|side|${direction}`,
+            `${engine}|fold|${placement.fold}`,
+          ]) {
+            addPairedDirection(pairedGroups, key, pair);
+          }
+        }
         audits.push({
           engine,
           instrument,
@@ -1015,6 +1115,14 @@ export function runComparativeReplay(
     provenance: input.provenance,
     metrics,
     decisionCounts,
+    ...(options.pairedDirectionStudy
+      ? {
+          pairedDirectionStudy: {
+            quoteBasis: 'ASSUMED_MIDPOINT_FIXED_SPREAD' as const,
+            groups: pairedGroups,
+          },
+        }
+      : {}),
     observedDemoCohortReference: {
       source:
         'apps/api/scripts/fixtures/pepperstone-demo-deal-fingerprints.csv (verified statement deals, 2026-11-10..23)',
