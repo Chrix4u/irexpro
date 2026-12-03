@@ -80,15 +80,16 @@ itself.
   the proof relations, re-checks the outstanding cohort, re-checks account
   identity digests, and books through the existing `OrderService.applyFill` on
   the same transaction manager with a ledger readback before commit.
-- The dedicated PostgreSQL fixture exercises 258 synthetic orders (249 eligible,
-  nine exceptions), a wrong maintenance token, an injected mid-transaction
+- The dedicated PostgreSQL fixture exercises 258 synthetic orders (248 eligible,
+  ten exceptions), a wrong maintenance token, an injected mid-transaction
   failure with rollback, exact ledger readback, unchanged trade economics,
   exception preservation and stale replay refusal.
 
 **This PR does not resolve the 258 real historical cases.** Its fixture is
-explicitly synthetic. The operator audit recorded in the execution backlog
-reports 249 exact proof candidates across 142 complete native windows and nine
-remaining exceptions, with the private evidence retained on the VPS. Booking
+explicitly synthetic. The latest actual historical evidence records 248
+market-close candidates and 10 exceptions across 142 complete native windows,
+with the private evidence retained on the VPS. (An earlier revision of this
+report stated 249 and nine; that figure is superseded.) Booking
 those candidates requires an operator-run maintenance window on the VPS with
 the authenticated DEMO accounts, the private plan receipt and the maintenance
 fence. That cannot be executed from this review environment and is not
@@ -167,10 +168,9 @@ the declared-versus-observed environment check and by exact connection binding.
 
 1. **The 258 historical cases are not resolved by these PRs.** The machinery is
    qualified; the real booking is an operator maintenance task on the VPS. The
-   backlog records 249 exact proof candidates and nine exceptions (four
-   dispatch-time unproven, one missing or invalid exit price, two absent close
-   deals, two mismatched economics). The nine exceptions require separate exact
-   proof and must not be booked by inference.
+   latest actual historical evidence records 248 market-close candidates and 10
+   exceptions. The 10 exceptions require separate exact proof and must not be
+   booked by inference.
 2. **Same-user concurrent DEMO and LIVE trading is not supported by the current
    authority model.** A partial unique index permits at most one ACTIVE trading
    session per user, and schedulers resolve the single active session for the
