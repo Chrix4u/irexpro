@@ -43,7 +43,7 @@ const validAge = (value, now, max) => {
 };
 function validatePlan(plan, approved, now = Date.now()) {
   assert.ok(
-    plan?.schema === 4 && plan.readOnly === true,
+    plan?.schema === 5 && plan.readOnly === true,
     "PRIVATE_PLAN_SCHEMA",
   );
   assert.ok(
@@ -164,6 +164,26 @@ function validatePlan(plan, approved, now = Date.now()) {
         /^\d+(\.\d{1,8})?$/.test(p.price) &&
         Number(p.price) > 0,
       "INVALID_FILL",
+    );
+    const native = p.nativeMarketClose;
+    assert.ok(
+      native?.accountId === s?.accountId &&
+        native.orderId === p.orderId &&
+        native.dealId === p.dealId &&
+        native.positionRef === p.positionRef &&
+        native.orderType === 1 &&
+        native.orderStatus === 2 &&
+        native.closingOrder === true &&
+        native.dealStatus === 2 &&
+        Number.isSafeInteger(native.volume) &&
+        native.volume > 0 &&
+        native.volume === native.executedVolume &&
+        native.volume === native.closedVolume &&
+        native.price === p.price &&
+        Number.isSafeInteger(native.executedAt) &&
+        native.executedAt > 0 &&
+        native.executedAt <= Date.parse(plan.completedAt),
+      "NATIVE_MARKET_CLOSE_UNPROVEN",
     );
     assert.ok(
       s?.ownerId === approved.ownerId &&

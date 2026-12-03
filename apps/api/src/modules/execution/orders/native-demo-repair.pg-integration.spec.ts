@@ -64,6 +64,21 @@ suite('Native DEMO repair transaction — disposable synthetic PostgreSQL', () =
       dealId: string;
       orderId: string;
       positionRef: string;
+      nativeMarketClose: {
+        accountId: string;
+        orderId: string;
+        dealId: string;
+        positionRef: string;
+        orderType: number;
+        orderStatus: number;
+        closingOrder: boolean;
+        dealStatus: number;
+        volume: number;
+        executedVolume: number;
+        closedVolume: number;
+        price: string;
+        executedAt: number;
+      };
     };
     scope?: {
       ownerId: string;
@@ -153,7 +168,7 @@ suite('Native DEMO repair transaction — disposable synthetic PostgreSQL', () =
       );
       const row = { orderId, tradeId, connectionId: connection };
       rows.push(
-        n >= 249
+        n >= 248
           ? { ...row, reason: 'UNPROVEN' }
           : {
               ...row,
@@ -165,6 +180,21 @@ suite('Native DEMO repair transaction — disposable synthetic PostgreSQL', () =
                 dealId: String(200000 + n),
                 orderId: String(300000 + n),
                 positionRef: position,
+                nativeMarketClose: {
+                  accountId: '1234',
+                  orderId: String(300000 + n),
+                  dealId: String(200000 + n),
+                  positionRef: position,
+                  orderType: 1,
+                  orderStatus: 2,
+                  closingOrder: true,
+                  dealStatus: 2,
+                  volume: 1000000,
+                  executedVolume: 1000000,
+                  closedVolume: 1000000,
+                  price: '1.1',
+                  executedAt: Date.now() - 1000,
+                },
               },
               scope: {
                 ownerId: owner,
@@ -188,7 +218,7 @@ suite('Native DEMO repair transaction — disposable synthetic PostgreSQL', () =
       .filter((r) => r.proof)
       .sort((a, b) => a.orderId.localeCompare(b.orderId));
     const plan = {
-      schema: 4,
+      schema: 5,
       readOnly: true,
       cohort: rows.length,
       rows,
@@ -250,16 +280,16 @@ suite('Native DEMO repair transaction — disposable synthetic PostgreSQL', () =
     );
     expect(await counts()).toEqual({ pending: 258, filled: 0, ledger: 0 });
   }, 120000);
-  it('books the exact 249 synthetic fills atomically and leaves nine exceptions unchanged', async () => {
+  it('books the exact 248 synthetic fills atomically and leaves ten exceptions unchanged', async () => {
     const { plan, approval } = evidence();
     const pre = await ds.query(
       'SELECT id,realised_pnl,commission,swap,exit_price,status FROM trading.trades ORDER BY id',
     );
     expect(await executeRepair(ds, Order, OrderService, plan, approval)).toEqual({
-      booked: 249,
-      exceptions: 9,
+      booked: 248,
+      exceptions: 10,
     });
-    expect(await counts()).toEqual({ pending: 9, filled: 249, ledger: 249 });
+    expect(await counts()).toEqual({ pending: 10, filled: 248, ledger: 248 });
     expect(
       await ds.query(
         'SELECT id,realised_pnl,commission,swap,exit_price,status FROM trading.trades ORDER BY id',
@@ -277,6 +307,6 @@ suite('Native DEMO repair transaction — disposable synthetic PostgreSQL', () =
     await expect(executeRepair(ds, Order, OrderService, plan, approval)).rejects.toThrow(
       'UNRESOLVED_COHORT_CHANGED',
     );
-    expect(await counts()).toEqual({ pending: 9, filled: 249, ledger: 249 });
+    expect(await counts()).toEqual({ pending: 10, filled: 248, ledger: 248 });
   }, 120000);
 });

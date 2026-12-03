@@ -162,7 +162,7 @@ const code = (err) =>
     },
   });
   const receipt = {
-    schema: 4,
+    schema: 5,
     observedAt: new Date().toISOString(),
     readOnly: true,
     cohort: targets.length,
@@ -181,6 +181,7 @@ const code = (err) =>
       openPositions: null,
       workingOrders: null,
       requests: 0,
+      nativeOrderReads: 0,
       completeWindows: 0,
       incompleteWindows: 0,
       historyFailureCategories: {},
@@ -588,8 +589,81 @@ const code = (err) =>
           outcome(x, "NATIVE_IDS_UNPROVEN");
           continue;
         }
+        // A closing deal alone does not establish a MARKET-order fill:
+        // protective SL/TP executions have their own native orders.
+        let nativeOrder;
+        try {
+          if (++summary.nativeOrderReads > 1000)
+            throw Error("NATIVE_ORDER_READ_LIMIT");
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          const response = await client.request(
+            "DEMO",
+            CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_REQ,
+            {
+              ctidTraderAccountId: Number(a.account_id),
+              orderId: Number(proof.orderId),
+            },
+          );
+          const payload = response.payload || {};
+          const n = payload.order;
+          const ds = payload.deal;
+          if (
+            response.payloadType !== CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_RES ||
+            String(payload.ctidTraderAccountId) !== String(a.account_id) ||
+            !n ||
+            String(n.orderId) !== proof.orderId ||
+            String(n.positionId) !== proof.positionRef ||
+            n.orderStatus !== 2 ||
+            n.closingOrder !== true ||
+            !Array.isArray(ds) ||
+            ds.length !== 1
+          ) throw Error("NATIVE_ORDER_SCOPE");
+          const detail = ds[0];
+          if (
+            String(detail.dealId) !== proof.dealId ||
+            String(detail.orderId) !== proof.orderId ||
+            String(detail.positionId) !== proof.positionRef ||
+            detail.dealStatus !== 2 ||
+            detail.filledVolume !== d.filledVolume ||
+            detail.volume !== d.volume ||
+            detail.closePositionDetail?.closedVolume !== z.closedVolume ||
+            detail.executionPrice !== d.executionPrice ||
+            detail.executionTimestamp !== d.executionTimestamp ||
+            detail.symbolId !== d.symbolId ||
+            detail.tradeSide !== d.tradeSide ||
+            n.executedVolume !== d.filledVolume ||
+            n.executionPrice !== d.executionPrice ||
+            n.tradeData?.symbolId !== d.symbolId ||
+            n.tradeData?.tradeSide !== d.tradeSide
+          ) throw Error("NATIVE_ORDER_DEAL_MISMATCH");
+          if (n.orderType !== 1) {
+            outcome(x, "NATIVE_CLOSE_NOT_MARKET");
+            continue;
+          }
+          nativeOrder = {
+            accountId: String(payload.ctidTraderAccountId),
+            orderId: String(n.orderId),
+            dealId: String(detail.dealId),
+            positionRef: String(n.positionId),
+            orderType: n.orderType,
+            orderStatus: n.orderStatus,
+            closingOrder: n.closingOrder,
+            dealStatus: detail.dealStatus,
+            volume: detail.filledVolume,
+            executedVolume: n.executedVolume,
+            closedVolume: detail.closePositionDetail.closedVolume,
+            price: wirePriceToDecimalString(detail.executionPrice),
+            executedAt: detail.executionTimestamp,
+          };
+        } catch {
+          outcome(x, "NATIVE_MARKET_CLOSE_UNPROVEN");
+          continue;
+        }
         used.set(proof.dealId, (used.get(proof.dealId) || 0) + 1);
-        outcome(x, "EXACT_PROOF_CANDIDATE", proof);
+        outcome(x, "EXACT_PROOF_CANDIDATE", {
+          ...proof,
+          nativeMarketClose: nativeOrder,
+        });
       }
       const final = await adapter.fetchReconcile(session);
       if (final.positions.length || final.orders.length)
@@ -635,6 +709,42 @@ const code = (err) =>
     delete publicSummary.connectionId;
     delete publicSummary.accountIdentitySha256;
     console.log("COHORT_ACCOUNT_RESULT", JSON.stringify(publicSummary));
+  }
+  // The additional per-order checks can outlast the earlier account
+  // snapshots. Refresh every authenticated account immediately before the
+  // final DB version check; never extend the existing freshness windows.
+  for (const a of accounts) {
+    const summary = receipt.accounts.find((x) => x.connectionId === a.id);
+    if (!summary?.verified || summary.failure)
+      throw Error("ACCOUNT_HISTORY_INCOMPLETE");
+    let creds, client, adapter;
+    try {
+      creds = new CredentialEncryptionService(cfg).decrypt({
+        ciphertext: a.encrypted_credentials,
+        iv: a.credential_iv,
+        tag: a.credential_tag,
+        keyId: a.encryption_key_id || "env-key-v1",
+      });
+      if (String(creds.accountId) !== String(a.account_id))
+        throw Error("SCOPE");
+      client = new CTraderClientService(cfg);
+      adapter = new CTraderAdapter(client, a.broker_id);
+      adapter.setMode(BrokerMode.DEMO);
+      const acc = await adapter.connect(creds);
+      if (!acc.success || String(acc.accountId) !== String(a.account_id) || acc.accountType !== "DEMO")
+        throw Error("SCOPE");
+      const info = await adapter.getAccountInfo();
+      if (info.accountId !== a.account_id || info.currency !== a.account_currency)
+        throw Error("ACCOUNT_CURRENCY_UNPROVEN");
+      const final = await adapter.fetchReconcile(adapter.requireCurrentSession());
+      if (final.positions.length || final.orders.length)
+        throw Error("FINAL_DEMO_EXPOSURE_PRESENT");
+      summary.finalSnapshotAt = new Date().toISOString();
+    } finally {
+      if (creds) for (const k of Object.keys(creds)) creds[k] = null;
+      try { await adapter?.disconnect(); } catch {}
+      try { await client?.onModuleDestroy(); } catch {}
+    }
   }
   // Revalidate the exact private cohort after all provider reads, without
   // modifying or locking any production financial record.

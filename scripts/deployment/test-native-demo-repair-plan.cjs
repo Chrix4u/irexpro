@@ -20,6 +20,12 @@ const row = {
     dealId: "201",
     orderId: "301",
     positionRef: "401",
+    nativeMarketClose: {
+      accountId: "1234", orderId: "301", dealId: "201", positionRef: "401",
+      orderType: 1, orderStatus: 2, closingOrder: true, dealStatus: 2,
+      volume: 1000000, executedVolume: 1000000, closedVolume: 1000000,
+      price: "1.1", executedAt: now - 1000,
+    },
   },
   scope: {
     ownerId: id(4),
@@ -32,7 +38,7 @@ const row = {
   },
 };
 const plan = {
-  schema: 4,
+  schema: 5,
   readOnly: true,
   cohort: 2,
   rows: [
@@ -95,7 +101,12 @@ assert.throws(() =>
 count++;
 // Reapprove each altered receipt: a valid digest cannot cure invalid proof.
 for (const [name, change, expected] of [
-  ["old schema", (x) => (x.schema = 3), /PRIVATE_PLAN_SCHEMA/],
+  ["old schema", (x) => (x.schema = 4), /PRIVATE_PLAN_SCHEMA/],
+  ["protective execution", (x) => (x.rows[0].proof.nativeMarketClose.orderType = 4), /NATIVE_MARKET_CLOSE_UNPROVEN/],
+  ["native order omitted", (x) => delete x.rows[0].proof.nativeMarketClose, /NATIVE_MARKET_CLOSE_UNPROVEN/],
+  ["foreign native account", (x) => (x.rows[0].proof.nativeMarketClose.accountId = "999"), /NATIVE_MARKET_CLOSE_UNPROVEN/],
+  ["native deal mismatch", (x) => (x.rows[0].proof.nativeMarketClose.dealId = "999"), /NATIVE_MARKET_CLOSE_UNPROVEN/],
+  ["partial native execution", (x) => (x.rows[0].proof.nativeMarketClose.executedVolume = 1), /NATIVE_MARKET_CLOSE_UNPROVEN/],
   ["foreign snapshot", (x) => (x.accounts[0].connectionId = id(8)), /ACCOUNT_SNAPSHOT_MISSING/],
   ["wrong credentials", (x) => (x.accounts[0].accountIdentitySha256 = "b".repeat(64)), /INVALID_SCOPE/],
   ["wrong cohort", (x) => (x.accounts[0].cohort = 1), /ACCOUNT_COHORT_MISMATCH/],
