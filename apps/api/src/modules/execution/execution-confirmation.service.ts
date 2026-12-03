@@ -139,12 +139,15 @@ export class ExecutionConfirmationService {
     });
     if (confirmations.length === 0) return [];
 
-    const grants = await this.riskGrantRepo.find({
-      where: { userId, id: In(confirmations.map((c) => c.riskGrantId)) },
-    });
+    const grantIds = confirmations
+      .map((c) => c.riskGrantId)
+      .filter((id): id is string => id !== null);
+    const grants = grantIds.length
+      ? await this.riskGrantRepo.find({ where: { userId, id: In(grantIds) } })
+      : [];
     const grantById = new Map(grants.map((grant) => [grant.id, grant]));
     return confirmations.map((c) => {
-      const grant = grantById.get(c.riskGrantId);
+      const grant = c.riskGrantId ? grantById.get(c.riskGrantId) : undefined;
       const exact =
         grant?.userId === c.userId &&
         grant.signalId === c.signalId &&
