@@ -277,7 +277,11 @@ test("predecessor runtime contract verifies packaged releases and legacy checkou
     "{}",
   );
   const packagedCtx = {
-    runtime: { releasesRoot, predecessorSha: packagedSha, predecessorKind: "packaged-release" },
+    runtime: {
+      releasesRoot,
+      predecessorSha: packagedSha,
+      predecessorKind: "packaged-release",
+    },
   };
   assert.deepEqual(orchestrator.verifyPredecessorRuntime(packagedCtx), []);
   // Incomplete packaged predecessor fails closed.
@@ -494,7 +498,9 @@ test("production context requires hosted run, predecessor, migration plan and ac
       expectedExceptions: 10,
       expectedSettlements: 3,
     },
-    migration: { expectedPending: ["CreateHistoricalDemoSettlementReceipts1796262000000"] },
+    migration: {
+      expectedPending: ["CreateHistoricalDemoSettlementReceipts1796262000000"],
+    },
     runtime: {
       releasesRoot: "/tmp/releases",
       predecessorSha: "b".repeat(40),
@@ -507,7 +513,9 @@ test("production context requires hosted run, predecessor, migration plan and ac
   const noMigration = structuredClone(productionCtx);
   delete noMigration.migration;
   assert.ok(
-    orchestrator.validateContext(noMigration).includes("MIGRATION_EXPECTED_PENDING_INVALID"),
+    orchestrator
+      .validateContext(noMigration)
+      .includes("MIGRATION_EXPECTED_PENDING_INVALID"),
   );
   // Predecessor kind must be known; legacy checkouts need an absolute root.
   const badKind = structuredClone(productionCtx);

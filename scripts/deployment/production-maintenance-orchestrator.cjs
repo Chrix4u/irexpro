@@ -293,7 +293,8 @@ function validateContext(ctx) {
     !migration ||
     !Array.isArray(migration.expectedPending) ||
     migration.expectedPending.some(
-      (name) => typeof name !== "string" || !/^[A-Za-z0-9_-]+\d{13}$/.test(name),
+      (name) =>
+        typeof name !== "string" || !/^[A-Za-z0-9_-]+\d{13}$/.test(name),
     )
   )
     problems.push("MIGRATION_EXPECTED_PENDING_INVALID");
@@ -313,12 +314,18 @@ const maintenancePaths = require("./maintenance-runtime-paths.cjs");
 
 function resolveRoots(ctx) {
   const apiRoot = ctx.apiRoot
-    ? maintenancePaths.resolveApiRoot({ IREXPRO_API_ROOT: path.resolve(ctx.apiRoot) })
+    ? maintenancePaths.resolveApiRoot({
+        IREXPRO_API_ROOT: path.resolve(ctx.apiRoot),
+      })
     : maintenancePaths.resolveApiRoot(process.env);
   const distRoot = ctx.distRoot
     ? path.resolve(ctx.distRoot)
     : path.join(apiRoot, "dist");
-  for (const probe of ["main.js", "database/data-source.js", "database/migrations"])
+  for (const probe of [
+    "main.js",
+    "database/data-source.js",
+    "database/migrations",
+  ])
     if (!fs.existsSync(path.join(distRoot, probe)))
       throw new Error("API_DIST_ROOT_INVALID: missing " + probe);
   return {
@@ -736,13 +743,13 @@ function loadCompiledMigrationInventory(distRoot) {
 }
 
 const ledgerDigest = (rows) =>
-  crypto
-    .createHash("sha256")
-    .update(JSON.stringify(rows))
-    .digest("hex");
+  crypto.createHash("sha256").update(JSON.stringify(rows)).digest("hex");
 
 async function runMigrateApply(ctx, roots) {
-  const { planUpgrade, assertLedger } = require("./migration-ledger-contract.cjs");
+  const {
+    planUpgrade,
+    assertLedger,
+  } = require("./migration-ledger-contract.cjs");
   const inventory = loadCompiledMigrationInventory(roots.distRoot);
   const tokenRecord = readFenceToken(ctx.auditDir);
   // The fence must be held for the whole upgrade; migrations never run
@@ -788,7 +795,8 @@ async function runMigrateApply(ctx, roots) {
     // executable files are resolved back from the identity-bound inventory.
     const pendingFiles = pending.map((migration) => {
       const entry = inventory.find((item) => item.name === migration.name);
-      if (!entry) throw new Error("PENDING_MIGRATION_FILE_UNRESOLVED:" + migration.name);
+      if (!entry)
+        throw new Error("PENDING_MIGRATION_FILE_UNRESOLVED:" + migration.name);
       return entry.file;
     });
     const ds = new typeorm.DataSource({
@@ -844,7 +852,6 @@ async function runMigrateApply(ctx, roots) {
     note: "Ledger records are never deleted or fabricated; the upgrade only appends verified pending migrations.",
   };
 }
-
 
 async function runAdjudicatePreview(ctx, roots, phase) {
   const load = loadDist(roots.distRoot);
@@ -1122,7 +1129,9 @@ function verifyMaintenanceBundle(releaseDir) {
     if (!listed.includes(name))
       blockers.push("MAINTENANCE_SCRIPT_MISSING:" + name);
   const actual = fs.existsSync(dir)
-    ? fs.readdirSync(dir).filter((name) => name.endsWith(".cjs") || name.endsWith(".py"))
+    ? fs
+        .readdirSync(dir)
+        .filter((name) => name.endsWith(".cjs") || name.endsWith(".py"))
     : [];
   if (JSON.stringify([...actual].sort()) !== JSON.stringify([...listed].sort()))
     blockers.push("MAINTENANCE_BUNDLE_FILE_SET_MISMATCH");
@@ -1130,7 +1139,8 @@ function verifyMaintenanceBundle(releaseDir) {
     try {
       const file = path.join(dir, entry.name);
       const stat = fs.lstatSync(file);
-      if (stat.isSymbolicLink() || !stat.isFile()) throw new Error("NOT_REGULAR");
+      if (stat.isSymbolicLink() || !stat.isFile())
+        throw new Error("NOT_REGULAR");
       const digest = crypto
         .createHash("sha256")
         .update(fs.readFileSync(file))
@@ -1215,7 +1225,8 @@ function runDeliverRuntime(ctx, roots) {
     "launch-plan.json",
   ]) {
     const target = path.join(releaseDir, probe);
-    if (fs.existsSync(target) && !fs.lstatSync(target).isSymbolicLink()) continue;
+    if (fs.existsSync(target) && !fs.lstatSync(target).isSymbolicLink())
+      continue;
     blockers.push("STAGED_RELEASE_LAYOUT_INCOMPLETE:" + probe);
   }
   if (ctx.mode === "production" || ctx.runtime.predecessorSha)
@@ -1569,7 +1580,7 @@ function selfTest() {
     (c) => void (c.runtime.predecessorKind = "unknown"),
     (c) =>
       void ((c.runtime.predecessorKind = "legacy-checkout"),
-        delete c.runtime.predecessorRoot),
+      delete c.runtime.predecessorRoot),
     (c) => void (c.migration.expectedPending = "not-an-array"),
     (c) => void (c.migration.expectedPending = ["bad name"]),
   ])

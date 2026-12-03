@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-'use strict';
+"use strict";
 
 // End-to-end regression of the REAL hosted deployment architecture.
 //
@@ -54,12 +54,15 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--workdir") args.workdir = argv[++i];
     else if (argv[i] === "--api-root") args.apiRoot = argv[++i];
-    else if (argv[i] === "--hosted-run-id") args.hostedRunId = Number(argv[++i]);
+    else if (argv[i] === "--hosted-run-id")
+      args.hostedRunId = Number(argv[++i]);
     else if (argv[i] === "--skip-upgrade-window") args.skipUpgrade = true;
     else fail("unknown argument " + argv[i]);
   }
-  if (!args.workdir || !path.isAbsolute(args.workdir)) fail("--workdir absolute path required");
-  if (!args.apiRoot || !path.isAbsolute(args.apiRoot)) fail("--api-root absolute path required");
+  if (!args.workdir || !path.isAbsolute(args.workdir))
+    fail("--workdir absolute path required");
+  if (!args.apiRoot || !path.isAbsolute(args.apiRoot))
+    fail("--api-root absolute path required");
   args.hostedRunId = args.hostedRunId ?? fixture.HOSTED_RUN_ID;
   return args;
 }
@@ -85,7 +88,11 @@ function assembleReleaseApi(apiRoot, sha) {
   if (!fs.existsSync(distTarget)) {
     spawnSync("cp", ["-a", distSource, distTarget], { stdio: "inherit" });
   }
-  for (const probe of ["main.js", "database/data-source.js", "database/migrations"]) {
+  for (const probe of [
+    "main.js",
+    "database/data-source.js",
+    "database/migrations",
+  ]) {
     if (!fs.existsSync(path.join(distTarget, probe)))
       fail("materialized api dist incomplete: missing " + probe);
   }
@@ -96,11 +103,18 @@ function assembleReleaseApi(apiRoot, sha) {
     .readdirSync(path.join(distSource, "database", "migrations"))
     .filter((name) => /^\d{13}-[A-Za-z0-9_-]+\.js$/.test(name)).length;
   if (compiled !== source)
-    fail("materialized dist migration count " + compiled + " != built " + source);
+    fail(
+      "materialized dist migration count " + compiled + " != built " + source,
+    );
   maintenanceBundle.assemble(apiRoot, sha);
 }
 
-function buildReleaseLayout(releaseDir, sha, runId, { maintenance = true } = {}) {
+function buildReleaseLayout(
+  releaseDir,
+  sha,
+  runId,
+  { maintenance = true } = {},
+) {
   ensureDir(releaseDir);
   for (const dir of [
     "api/dist/database/migrations",
@@ -126,7 +140,10 @@ function buildReleaseLayout(releaseDir, sha, runId, { maintenance = true } = {})
     if (!fs.existsSync(target)) writePrivate(target, "fixture\n");
   }
   writePrivate(path.join(releaseDir, "SOURCE_SHA"), sha + "\n");
-  writePrivate(path.join(releaseDir, "STATUS"), "CANDIDATE_ONLY_NOT_DEPLOYABLE\n");
+  writePrivate(
+    path.join(releaseDir, "STATUS"),
+    "CANDIDATE_ONLY_NOT_DEPLOYABLE\n",
+  );
   writePrivate(
     path.join(releaseDir, "launch-plan.json"),
     JSON.stringify(
@@ -179,7 +196,10 @@ function buildReleaseLayout(releaseDir, sha, runId, { maintenance = true } = {})
         .digest("hex"),
     }));
     for (const entry of inventory) {
-      fs.copyFileSync(path.join(__dirname, entry.name), path.join(dir, entry.name));
+      fs.copyFileSync(
+        path.join(__dirname, entry.name),
+        path.join(dir, entry.name),
+      );
       fs.chmodSync(path.join(dir, entry.name), 0o600);
     }
     writePrivate(
@@ -203,7 +223,12 @@ function runPhase(releaseDir, contextFile, phase, env = {}) {
   const result = spawnSync(
     process.execPath,
     [
-      path.join(releaseDir, "api", "maintenance", "production-maintenance-orchestrator.cjs"),
+      path.join(
+        releaseDir,
+        "api",
+        "maintenance",
+        "production-maintenance-orchestrator.cjs",
+      ),
       "--context",
       contextFile,
       "--phase",
@@ -215,7 +240,11 @@ function runPhase(releaseDir, contextFile, phase, env = {}) {
   try {
     verdict = JSON.parse(result.stdout);
   } catch {
-    verdict = { status: "UNPARSED", stdout: result.stdout, stderr: result.stderr };
+    verdict = {
+      status: "UNPARSED",
+      stdout: result.stdout,
+      stderr: result.stderr,
+    };
   }
   return { code: result.status, verdict };
 }
@@ -237,7 +266,11 @@ function expectHold(releaseDir, contextFile, phase, env, blocker, label) {
   );
   assert(
     JSON.stringify(verdict.blockers ?? []).includes(blocker),
-    label + " expected blocker " + blocker + ", got " + JSON.stringify(verdict).slice(0, 1200),
+    label +
+      " expected blocker " +
+      blocker +
+      ", got " +
+      JSON.stringify(verdict).slice(0, 1200),
   );
   return verdict;
 }
@@ -266,18 +299,27 @@ async function startStubs(mode) {
 }
 
 function measureProbes(releaseDir, out, probes) {
-  const args = [path.join(releaseDir, "api", "maintenance", "measure-service-probes.cjs"), "--out", out];
-  for (const [name, url] of Object.entries(probes)) args.push("--probe", name + "=" + url);
+  const args = [
+    path.join(releaseDir, "api", "maintenance", "measure-service-probes.cjs"),
+    "--out",
+    out,
+  ];
+  for (const [name, url] of Object.entries(probes))
+    args.push("--probe", name + "=" + url);
   return new Promise((resolve, reject) => {
     // Async spawn: a synchronous spawnSync would freeze this process's event
     // loop and the local service stubs could never answer the probe requests.
-    const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "", stderr = "";
+    const child = spawn(process.execPath, args, {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "",
+      stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
     child.on("error", reject);
     child.on("close", (code) => {
-      if (code !== 0) return reject(new Error("probe measurement failed: " + stderr));
+      if (code !== 0)
+        return reject(new Error("probe measurement failed: " + stderr));
       try {
         resolve(JSON.parse(fs.readFileSync(out, "utf8")));
       } catch (error) {
@@ -321,7 +363,10 @@ async function seedPredecessorLedger(packagedApi, database, count) {
     .readdirSync(dir)
     .filter((name) => /^\d{13}-[A-Za-z0-9_-]+\.js$/.test(name))
     .sort();
-  assert(files.length > count, "compiled migrations fewer than predecessor count");
+  assert(
+    files.length > count,
+    "compiled migrations fewer than predecessor count",
+  );
   const ds = new typeorm.DataSource({
     type: "postgres",
     host: process.env.DB_HOST,
@@ -361,19 +406,29 @@ async function main() {
   ensureDir(releaseDir);
   // Copy the materialized runtime first, then canonicalize the COPY: the
   // materialized deployment stays pristine and reusable for repeated runs.
-  spawnSync("cp", ["-a", args.apiRoot, path.join(releaseDir, "api")], { stdio: "inherit" });
+  spawnSync("cp", ["-a", args.apiRoot, path.join(releaseDir, "api")], {
+    stdio: "inherit",
+  });
   spawnSync("rm", ["-rf", path.join(releaseDir, "api", "maintenance")]);
   assembleReleaseApi(path.join(releaseDir, "api"), sha);
   buildReleaseLayout(releaseDir, sha, args.hostedRunId, { maintenance: false });
   const predecessorDir = path.join(releases, fixture.PREDECESSOR_SHA);
-  buildReleaseLayout(predecessorDir, fixture.PREDECESSOR_SHA, args.hostedRunId, {
-    maintenance: false,
-  });
+  buildReleaseLayout(
+    predecessorDir,
+    fixture.PREDECESSOR_SHA,
+    args.hostedRunId,
+    {
+      maintenance: false,
+    },
+  );
   // Remove the api/node_modules marker dir in the marker-only predecessor;
   // a real predecessor ships a complete api tree (dist marker is enough for
   // the rollback contract checks).
   const bundleDir = path.join(releaseDir, "api", "maintenance");
-  assert(fs.existsSync(path.join(bundleDir, "MAINTENANCE_RUNTIME.json")), "bundle missing");
+  assert(
+    fs.existsSync(path.join(bundleDir, "MAINTENANCE_RUNTIME.json")),
+    "bundle missing",
+  );
   const packagedApi = path.join(releaseDir, "api");
   maintenanceBundle.verify(packagedApi, sha);
 
@@ -391,9 +446,15 @@ async function main() {
     ],
     { encoding: "utf8", timeout: 30000 },
   );
-  assert(layout.status === 0, "hosted layout verifier failed: " + layout.stdout + layout.stderr);
+  assert(
+    layout.status === 0,
+    "hosted layout verifier failed: " + layout.stdout + layout.stderr,
+  );
   const layoutVerdict = JSON.parse(layout.stdout);
-  assert(layoutVerdict.status === "PACKAGED_LAYOUT_PASS_NOT_DEPLOYMENT_APPROVAL", "layout verdict");
+  assert(
+    layoutVerdict.status === "PACKAGED_LAYOUT_PASS_NOT_DEPLOYMENT_APPROVAL",
+    "layout verdict",
+  );
 
   // --- 3. seed the disposable cohort fixture (synthetic 258 orders) ------
   process.env.DB_NAME = fixture.FIXTURE_DB;
@@ -401,7 +462,11 @@ async function main() {
   await fixture.seedDatabase(fixtureClient, true);
   const state = await fixture.seedCohort(fixtureClient, {});
   await fixtureClient.end();
-  fixture.backupManifest(args.workdir, path.join(args.workdir, "backup-manifests"), Date.now());
+  fixture.backupManifest(
+    args.workdir,
+    path.join(args.workdir, "backup-manifests"),
+    Date.now(),
+  );
   fixture.writeEnvironmentFiles(args.workdir);
 
   // Maintenance-mode ingress measured against real local stubs.
@@ -413,7 +478,10 @@ async function main() {
     admin: "http://127.0.0.1:" + maintenanceStubs.ports.admin + "/",
     ai: "http://127.0.0.1:" + maintenanceStubs.ports.ai + "/",
   });
-  assert(ingress.api.httpStatus === 503, "measured ingress must record the real 503");
+  assert(
+    ingress.api.httpStatus === 503,
+    "measured ingress must record the real 503",
+  );
   maintenanceStubs.stop();
 
   const planDir = fixture.writePlans(args.workdir, state);
@@ -438,7 +506,10 @@ async function main() {
       expectedSettlements: 3,
     },
     migration: { expectedPending: [] },
-    runtime: { releasesRoot: releases, predecessorSha: fixture.PREDECESSOR_SHA },
+    runtime: {
+      releasesRoot: releases,
+      predecessorSha: fixture.PREDECESSOR_SHA,
+    },
     health: { probeFile: path.join(args.workdir, "health-probes.json") },
     apiRoot: packagedApi,
   };
@@ -454,7 +525,13 @@ async function main() {
     "fence-acquire",
     "migrate-apply",
   ])
-    expectPass(releaseDir, contextAFile, phase, envFixture, "window A " + phase);
+    expectPass(
+      releaseDir,
+      contextAFile,
+      phase,
+      envFixture,
+      "window A " + phase,
+    );
 
   // Negative: missing rollback predecessor fails closed, then recovers.
   fs.renameSync(predecessorDir, predecessorDir + ".hidden");
@@ -467,14 +544,42 @@ async function main() {
     "window A rollback negative",
   );
   fs.renameSync(predecessorDir + ".hidden", predecessorDir);
-  expectPass(releaseDir, contextAFile, "rollback-verify", envFixture, "window A rollback-verify");
+  expectPass(
+    releaseDir,
+    contextAFile,
+    "rollback-verify",
+    envFixture,
+    "window A rollback-verify",
+  );
 
-  expectPass(releaseDir, contextAFile, "adjudicate-preview", envFixture, "window A preview");
-  expectPass(releaseDir, contextAFile, "adjudicate-apply", envFixture, "window A apply");
-  expectPass(releaseDir, contextAFile, "accounting-verify", envFixture, "window A accounting");
+  expectPass(
+    releaseDir,
+    contextAFile,
+    "adjudicate-preview",
+    envFixture,
+    "window A preview",
+  );
+  expectPass(
+    releaseDir,
+    contextAFile,
+    "adjudicate-apply",
+    envFixture,
+    "window A apply",
+  );
+  expectPass(
+    releaseDir,
+    contextAFile,
+    "accounting-verify",
+    envFixture,
+    "window A accounting",
+  );
 
   // Negative: incomplete staged release evidence fails closed, then recovers.
-  const installation = path.join(releaseDir, "release-evidence", "INSTALLATION.json");
+  const installation = path.join(
+    releaseDir,
+    "release-evidence",
+    "INSTALLATION.json",
+  );
   const installationBackup = fs.readFileSync(installation);
   fs.rmSync(installation);
   expectHold(
@@ -486,7 +591,13 @@ async function main() {
     "window A deliver negative",
   );
   fs.writeFileSync(installation, installationBackup, { mode: 0o600 });
-  expectPass(releaseDir, contextAFile, "deliver-runtime", envFixture, "window A deliver");
+  expectPass(
+    releaseDir,
+    contextAFile,
+    "deliver-runtime",
+    envFixture,
+    "window A deliver",
+  );
 
   // Healthy service stubs + MEASURED health probes (never synthetic).
   const healthyStubs = await startStubs("healthy");
@@ -500,9 +611,20 @@ async function main() {
   };
   const probes = await measureProbes(releaseDir, healthFile, healthyProbeMap);
   for (const name of ["apiLive", "apiReady", "web", "admin", "ai"])
-    assert(probes[name].status === "http" && probes[name].httpStatus === 200,
-      "measured probe " + name + " not healthy: " + JSON.stringify(probes[name]));
-  expectPass(releaseDir, contextAFile, "health-verify", envFixture, "window A health");
+    assert(
+      probes[name].status === "http" && probes[name].httpStatus === 200,
+      "measured probe " +
+        name +
+        " not healthy: " +
+        JSON.stringify(probes[name]),
+    );
+  expectPass(
+    releaseDir,
+    contextAFile,
+    "health-verify",
+    envFixture,
+    "window A health",
+  );
 
   // Negative: a MEASURED non-200 probe must refuse the release. The healthy
   // stubs stay up; the degraded evidence comes from separate 503 stubs.
@@ -527,17 +649,35 @@ async function main() {
   await measureProbes(releaseDir, healthFile, healthyProbeMap);
   healthyStubs.stop();
 
-  expectPass(releaseDir, contextAFile, "fence-release", envFixture, "window A fence-release");
+  expectPass(
+    releaseDir,
+    contextAFile,
+    "fence-release",
+    envFixture,
+    "window A fence-release",
+  );
 
   // Final state verification on the disposable fixture database.
   const finalClient = await connectTo(fixture.FIXTURE_DB);
   const counts = {};
   for (const [label, sql] of [
-    ["filled", "SELECT count(*)::int n FROM trading.orders WHERE status='FILLED'"],
-    ["pending", "SELECT count(*)::int n FROM trading.orders WHERE status='RECONCILIATION_PENDING'"],
+    [
+      "filled",
+      "SELECT count(*)::int n FROM trading.orders WHERE status='FILLED'",
+    ],
+    [
+      "pending",
+      "SELECT count(*)::int n FROM trading.orders WHERE status='RECONCILIATION_PENDING'",
+    ],
     ["fills", "SELECT count(*)::int n FROM trading.order_fill_evidence"],
-    ["receipts", "SELECT count(*)::int n FROM trading.historical_demo_settlement_receipts"],
-    ["fence", "SELECT count(*)::int n FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NOT NULL"],
+    [
+      "receipts",
+      "SELECT count(*)::int n FROM trading.historical_demo_settlement_receipts",
+    ],
+    [
+      "fence",
+      "SELECT count(*)::int n FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NOT NULL",
+    ],
   ])
     counts[label] = (await finalClient.query(sql)).rows[0].n;
   await finalClient.end();
@@ -549,10 +689,22 @@ async function main() {
 
   const audit = spawnSync(
     process.execPath,
-    [path.join(bundleDir, "production-maintenance-orchestrator.cjs"), "--context", contextAFile, "--verify-audit"],
-    { encoding: "utf8", env: { ...process.env, ...envFixture }, timeout: 30000 },
+    [
+      path.join(bundleDir, "production-maintenance-orchestrator.cjs"),
+      "--context",
+      contextAFile,
+      "--verify-audit",
+    ],
+    {
+      encoding: "utf8",
+      env: { ...process.env, ...envFixture },
+      timeout: 30000,
+    },
   );
-  assert(JSON.parse(audit.stdout).auditChain === "INTACT", "window A audit chain");
+  assert(
+    JSON.parse(audit.stdout).auditChain === "INTACT",
+    "window A audit chain",
+  );
 
   // --- 5. packaged planner smoke: module resolution from the package ----
   // The read-only settlement planner must fail with the honest empty-cohort
@@ -588,38 +740,57 @@ async function main() {
       },
     },
   );
-  assert(planner.status !== 0, "packaged planner must refuse the empty cohort, not succeed");
+  assert(
+    planner.status !== 0,
+    "packaged planner must refuse the empty cohort, not succeed",
+  );
   const plannerOutput = (planner.stdout || "") + (planner.stderr || "");
   assert(
     plannerOutput.includes("SETTLEMENT_COHORT_OUT_OF_RANGE"),
-    "packaged planner failed for the wrong reason: " + plannerOutput.slice(0, 800),
+    "packaged planner failed for the wrong reason: " +
+      plannerOutput.slice(0, 800),
   );
 
   if (!args.skipUpgrade) {
     // --- 6. production-like migration upgrade on disposable PostgreSQL ---
     const admin = await connectTo("postgres");
-    await admin.query('CREATE DATABASE ' + UPGRADE_DB).catch((error) => {
+    await admin.query("CREATE DATABASE " + UPGRADE_DB).catch((error) => {
       if (error.code !== "42P04") throw error;
     });
     await admin.end();
     const upgradeClient = await connectTo(UPGRADE_DB);
     await upgradeClient.query('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"');
-    const files = await seedPredecessorLedger(packagedApi, UPGRADE_DB, PREDECESSOR_COUNT);
+    const files = await seedPredecessorLedger(
+      packagedApi,
+      UPGRADE_DB,
+      PREDECESSOR_COUNT,
+    );
     const ledgerRows = await upgradeClient.query(
       "SELECT timestamp::text t, name FROM migrations ORDER BY timestamp",
     );
-    assert(ledgerRows.rows.length === PREDECESSOR_COUNT, "predecessor ledger size");
     assert(
-      ledgerRows.rows.some((row) => row.name === "BackfillBrokerCloseBarrierReasons1793495100000"),
+      ledgerRows.rows.length === PREDECESSOR_COUNT,
+      "predecessor ledger size",
+    );
+    assert(
+      ledgerRows.rows.some(
+        (row) => row.name === "BackfillBrokerCloseBarrierReasons1793495100000",
+      ),
       "predecessor ledger must contain the production orphan record",
     );
     const pendingNames = files
       .slice(PREDECESSOR_COUNT)
       .map((name) => name.slice(14, -3) + name.slice(0, 13));
-    assert(pendingNames.length === 6, "expected exactly six pending migrations");
+    assert(
+      pendingNames.length === 6,
+      "expected exactly six pending migrations",
+    );
     await upgradeClient.end();
 
-    const upgradeBackupDir = path.join(args.workdir, "backup-manifests-upgrade");
+    const upgradeBackupDir = path.join(
+      args.workdir,
+      "backup-manifests-upgrade",
+    );
     fixture.backupManifest(
       args.workdir,
       upgradeBackupDir,
@@ -647,7 +818,10 @@ async function main() {
         expectedSettlements: 0,
       },
       migration: { expectedPending },
-      runtime: { releasesRoot: releases, predecessorSha: fixture.PREDECESSOR_SHA },
+      runtime: {
+        releasesRoot: releases,
+        predecessorSha: fixture.PREDECESSOR_SHA,
+      },
       health: { probeFile: healthFile },
       apiRoot: packagedApi,
     });
@@ -658,7 +832,13 @@ async function main() {
       const file = path.join(args.workdir, auditSuffix + "-context.json");
       writePrivate(file, JSON.stringify(context, null, 2) + "\n");
       for (const phase of ["preverify", "backup", "drain", "fence-acquire"])
-        expectPass(releaseDir, file, phase, envUpgrade, auditSuffix + " " + phase);
+        expectPass(
+          releaseDir,
+          file,
+          phase,
+          envUpgrade,
+          auditSuffix + " " + phase,
+        );
       return { context, file };
     };
     const releaseFence = async () => {
@@ -689,14 +869,14 @@ async function main() {
     const tamper = await connectTo(UPGRADE_DB);
     await tamper.query("TRUNCATE migrations");
     for (let i = 0; i < PREDECESSOR_COUNT; i++)
-      await tamper.query("INSERT INTO migrations (timestamp, name) VALUES ($1, $2)", [
-        files[i].slice(0, 13),
-        files[i].slice(14, -3) + files[i].slice(0, 13),
-      ]);
-    await tamper.query("INSERT INTO migrations (timestamp, name) VALUES ($1, $2)", [
-      "1799999999999",
-      "ForeignOperatorMigration1799999999999",
-    ]);
+      await tamper.query(
+        "INSERT INTO migrations (timestamp, name) VALUES ($1, $2)",
+        [files[i].slice(0, 13), files[i].slice(14, -3) + files[i].slice(0, 13)],
+      );
+    await tamper.query(
+      "INSERT INTO migrations (timestamp, name) VALUES ($1, $2)",
+      ["1799999999999", "ForeignOperatorMigration1799999999999"],
+    );
     await tamper.end();
     const { file: contextB2File } = await windowB("audit-b2", pendingNames);
     expectHold(
@@ -713,10 +893,10 @@ async function main() {
     const reset = await connectTo(UPGRADE_DB);
     await reset.query("TRUNCATE migrations");
     for (let i = 0; i < PREDECESSOR_COUNT; i++)
-      await reset.query("INSERT INTO migrations (timestamp, name) VALUES ($1, $2)", [
-        files[i].slice(0, 13),
-        files[i].slice(14, -3) + files[i].slice(0, 13),
-      ]);
+      await reset.query(
+        "INSERT INTO migrations (timestamp, name) VALUES ($1, $2)",
+        [files[i].slice(0, 13), files[i].slice(14, -3) + files[i].slice(0, 13)],
+      );
     await reset.end();
     const flipped = [...pendingNames];
     flipped[flipped.length - 1] = "NotARealMigration" + "9".repeat(13);
@@ -734,7 +914,9 @@ async function main() {
 
   // --- 7. missing packaged dependency fails closed ------------------------
   const brokenRoot = path.join(args.workdir, "broken-release");
-  spawnSync("cp", ["-a", "--link", releaseDir, brokenRoot], { stdio: "inherit" });
+  spawnSync("cp", ["-a", "--link", releaseDir, brokenRoot], {
+    stdio: "inherit",
+  });
   const brokenApi = path.join(brokenRoot, "api");
   const pgPath = fs.realpathSync(path.join(brokenApi, "node_modules", "pg"));
   fs.rmSync(pgPath, { recursive: true, force: true });
@@ -744,7 +926,10 @@ async function main() {
   } catch {
     bundleRefused = true;
   }
-  assert(bundleRefused, "bundle verifier must refuse a missing packaged dependency");
+  assert(
+    bundleRefused,
+    "bundle verifier must refuse a missing packaged dependency",
+  );
   const contextC = {
     ...JSON.parse(fs.readFileSync(contextAFile, "utf8")),
     auditDir: path.join(args.workdir, "audit-c"),
@@ -752,12 +937,19 @@ async function main() {
   };
   const contextCFile = path.join(args.workdir, "context-c.json");
   writePrivate(contextCFile, JSON.stringify(contextC, null, 2) + "\n");
-  expectPass(releaseDir, contextCFile, "preverify", envFixture, "window C preverify");
+  expectPass(
+    releaseDir,
+    contextCFile,
+    "preverify",
+    envFixture,
+    "window C preverify",
+  );
   expectPass(releaseDir, contextCFile, "backup", envFixture, "window C backup");
   const brokenRun = runPhase(releaseDir, contextCFile, "drain", envFixture);
   assert(
     brokenRun.code === 12 && brokenRun.verdict.status === "HOLD",
-    "missing dependency must HOLD, got " + JSON.stringify(brokenRun.verdict).slice(0, 600),
+    "missing dependency must HOLD, got " +
+      JSON.stringify(brokenRun.verdict).slice(0, 600),
   );
   assert(
     JSON.stringify(brokenRun.verdict).includes("PHASE_EXECUTION_FAILED"),
@@ -811,7 +1003,8 @@ async function main() {
       { encoding: "utf8", timeout: 30000 },
     );
     assert(
-      verdict.status !== 0 && /HOLD: hosted maintenance layout/.test(verdict.stdout + verdict.stderr),
+      verdict.status !== 0 &&
+        /HOLD: hosted maintenance layout/.test(verdict.stdout + verdict.stderr),
       "layout negative " + label + " must HOLD",
     );
     fs.rmSync(broken, { recursive: true, force: true });
@@ -830,10 +1023,12 @@ async function main() {
           "STAGED_RELEASE_ABSENT",
           "PREDECESSOR_RELEASE_ABSENT_FOR_ROLLBACK",
           "HEALTH_PROBE_NOT_OK",
-          ...(args.skipUpgrade ? [] : [
-            "MIGRATION_LEDGER_NOT_EXACT_PREFIX",
-            "PENDING_MIGRATIONS_MISMATCH",
-          ]),
+          ...(args.skipUpgrade
+            ? []
+            : [
+                "MIGRATION_LEDGER_NOT_EXACT_PREFIX",
+                "PENDING_MIGRATIONS_MISMATCH",
+              ]),
           "MISSING_DEPENDENCY_PHASE_EXECUTION_FAILED",
           "LAYOUT_HOLD_missing-frontend-entrypoint",
           "LAYOUT_HOLD_tampered-maintenance-script",

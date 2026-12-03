@@ -347,7 +347,7 @@ const code = (err) =>
         }
       }
       for (const r of combined)
-        for (let from = r.from; from <= r.to;) {
+        for (let from = r.from; from <= r.to; ) {
           const to = Math.min(r.to, from + 6 * 3600000 - 1);
           await page(from, to);
           from = to + 1;

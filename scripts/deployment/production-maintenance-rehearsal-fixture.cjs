@@ -177,7 +177,9 @@ async function seedDatabase(client, reseed) {
   await client.query(
     "CREATE TABLE IF NOT EXISTS migrations (id serial PRIMARY KEY, timestamp bigint NOT NULL, name text NOT NULL)",
   );
-  const current = await client.query("SELECT count(*)::int AS n FROM migrations");
+  const current = await client.query(
+    "SELECT count(*)::int AS n FROM migrations",
+  );
   if (current.rows[0].n !== compiled.length) {
     await client.query("TRUNCATE migrations");
     for (const fileName of compiled)
@@ -925,7 +927,10 @@ function writeActivationEvidence(workdir, sha, hostedRunId) {
           status: "online",
           cwd: serviceCwd[name],
           pid: process.pid,
-          execPath: path.join(serviceCwd[name], name === "api" ? "dist/main.js" : "server.js"),
+          execPath: path.join(
+            serviceCwd[name],
+            name === "api" ? "dist/main.js" : "server.js",
+          ),
         },
       ]),
     ),

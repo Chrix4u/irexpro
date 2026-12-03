@@ -1,4 +1,4 @@
-'use strict';
+"use strict";
 
 // Shared source-of-truth for resolving the API runtime root and the private
 // configuration from BOTH supported maintenance layouts:
@@ -24,20 +24,20 @@
 // environment variables always win for the database connection, which is how
 // every disposable rehearsal provides its fixture database.
 
-const fs = require('node:fs');
-const path = require('node:path');
+const fs = require("node:fs");
+const path = require("node:path");
 
 const MODULE_DIR = __dirname;
 
 function isApiRoot(candidate) {
   try {
     const root = path.resolve(candidate);
-    const pkg = path.join(root, 'package.json');
-    const dist = path.join(root, 'dist', 'database', 'data-source.js');
+    const pkg = path.join(root, "package.json");
+    const dist = path.join(root, "dist", "database", "data-source.js");
     if (!fs.statSync(root).isDirectory()) return null;
     if (fs.statSync(pkg).isFile()) {
-      const name = JSON.parse(fs.readFileSync(pkg, 'utf8')).name;
-      if (name === '@irexpro/api' && fs.statSync(dist).isFile()) return root;
+      const name = JSON.parse(fs.readFileSync(pkg, "utf8")).name;
+      if (name === "@irexpro/api" && fs.statSync(dist).isFile()) return root;
     }
   } catch {
     return null;
@@ -48,38 +48,40 @@ function isApiRoot(candidate) {
 function resolveApiRoot(env) {
   if (env.IREXPRO_API_ROOT) {
     const explicit = isApiRoot(env.IREXPRO_API_ROOT);
-    if (!explicit) throw new Error('IREXPRO_API_ROOT_NOT_AN_API_RUNTIME');
+    if (!explicit) throw new Error("IREXPRO_API_ROOT_NOT_AN_API_RUNTIME");
     return explicit;
   }
   if (env.STAGING_ROOT) {
-    const staged = isApiRoot(path.join(path.resolve(env.STAGING_ROOT), 'apps/api'));
-    if (!staged) throw new Error('STAGING_ROOT_HAS_NO_APPS_API_RUNTIME');
+    const staged = isApiRoot(
+      path.join(path.resolve(env.STAGING_ROOT), "apps/api"),
+    );
+    if (!staged) throw new Error("STAGING_ROOT_HAS_NO_APPS_API_RUNTIME");
     return staged;
   }
   // Packaged hosted runtime: this module sits in <release>/api/maintenance.
-  const packaged = isApiRoot(path.join(MODULE_DIR, '..'));
+  const packaged = isApiRoot(path.join(MODULE_DIR, ".."));
   if (packaged) return packaged;
   // Repository checkout: this module sits in <repo>/scripts/deployment.
-  const checkout = isApiRoot(path.join(MODULE_DIR, '..', '..', 'apps', 'api'));
+  const checkout = isApiRoot(path.join(MODULE_DIR, "..", "..", "apps", "api"));
   if (checkout) return checkout;
-  throw new Error('API_RUNTIME_ROOT_NOT_RESOLVED');
+  throw new Error("API_RUNTIME_ROOT_NOT_RESOLVED");
 }
 
 function resolveLayout(apiRoot) {
   // <repo>/apps/api  -> repository-checkout
   // <release>/api    -> packaged-runtime
-  return path.basename(path.dirname(path.resolve(apiRoot))) === 'apps'
-    ? 'repository-checkout'
-    : 'packaged-runtime';
+  return path.basename(path.dirname(path.resolve(apiRoot))) === "apps"
+    ? "repository-checkout"
+    : "packaged-runtime";
 }
 
 function readPrivateEnvFile(file) {
   const resolved = path.resolve(file);
   const stat = fs.lstatSync(resolved);
   if (stat.isSymbolicLink() || !stat.isFile())
-    throw new Error('PRIVATE_CONFIG_NOT_REGULAR_FILE');
-  if (stat.mode & 0o077) throw new Error('PRIVATE_CONFIG_NOT_OWNER_ONLY');
-  return fs.readFileSync(resolved, 'utf8');
+    throw new Error("PRIVATE_CONFIG_NOT_REGULAR_FILE");
+  if (stat.mode & 0o077) throw new Error("PRIVATE_CONFIG_NOT_OWNER_ONLY");
+  return fs.readFileSync(resolved, "utf8");
 }
 
 /**
@@ -90,7 +92,7 @@ function parseDotenv(source) {
   const parsed = {};
   for (const rawLine of String(source).split(/\r?\n/)) {
     const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
+    if (!line || line.startsWith("#")) continue;
     const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
     if (!match) continue;
     let value = match[2].trim();
@@ -104,7 +106,14 @@ function parseDotenv(source) {
   return parsed;
 }
 
-const DB_KEYS = ['DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'DB_SSL'];
+const DB_KEYS = [
+  "DB_HOST",
+  "DB_PORT",
+  "DB_NAME",
+  "DB_USER",
+  "DB_PASSWORD",
+  "DB_SSL",
+];
 
 /**
  * Load the private configuration for maintenance execution. Precedence for
@@ -118,22 +127,23 @@ function loadPrivateEnvironment(apiRoot, env) {
   if (env.IREXPRO_PRIVATE_CONFIG) {
     fileEnv = parseDotenv(readPrivateEnvFile(env.IREXPRO_PRIVATE_CONFIG));
   } else {
-    const checkoutEnv = path.join(root, '.env');
+    const checkoutEnv = path.join(root, ".env");
     // Only a source checkout may carry a colocated .env; the packaged
     // runtime must be pointed at the operator-managed private file.
-    if (fs.existsSync(checkoutEnv)) fileEnv = parseDotenv(readPrivateEnvFile(checkoutEnv));
+    if (fs.existsSync(checkoutEnv))
+      fileEnv = parseDotenv(readPrivateEnvFile(checkoutEnv));
     else {
-      const missing = ['DB_HOST', 'DB_NAME', 'DB_USER'].filter((k) => !env[k]);
+      const missing = ["DB_HOST", "DB_NAME", "DB_USER"].filter((k) => !env[k]);
       if (missing.length)
         throw new Error(
-          'PRIVATE_CONFIGURATION_REQUIRED: set IREXPRO_PRIVATE_CONFIG or DB_* environment variables',
+          "PRIVATE_CONFIGURATION_REQUIRED: set IREXPRO_PRIVATE_CONFIG or DB_* environment variables",
         );
     }
   }
   const merged = { ...fileEnv };
   for (const key of DB_KEYS) if (env[key] !== undefined) merged[key] = env[key];
-  for (const key of ['DB_HOST', 'DB_NAME', 'DB_USER'])
-    if (!merged[key]) throw new Error('PRIVATE_CONFIG_MISSING_' + key);
+  for (const key of ["DB_HOST", "DB_NAME", "DB_USER"])
+    if (!merged[key]) throw new Error("PRIVATE_CONFIG_MISSING_" + key);
   return merged;
 }
 
@@ -146,29 +156,31 @@ function databaseConfig(apiRoot, env) {
     database: conf.DB_NAME,
     user: conf.DB_USER,
     password: conf.DB_PASSWORD,
-    ssl: conf.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
+    ssl: conf.DB_SSL === "true" ? { rejectUnauthorized: false } : false,
   };
 }
 
 function selfTest() {
-  const assert = require('node:assert/strict');
-  const os = require('node:os');
+  const assert = require("node:assert/strict");
+  const os = require("node:os");
   // parseDotenv semantics
-  const parsed = parseDotenv('A=1\nB="two words"\n# comment\nC=\'x\'\ninvalid\n');
-  assert.deepEqual(parsed, { A: '1', B: 'two words', C: 'x' });
+  const parsed = parseDotenv(
+    "A=1\nB=\"two words\"\n# comment\nC='x'\ninvalid\n",
+  );
+  assert.deepEqual(parsed, { A: "1", B: "two words", C: "x" });
   // packaged layout detection via a synthetic api root
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'irexpro-paths-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "irexpro-paths-"));
   try {
-    const release = path.join(tmp, 'release');
-    const api = path.join(release, 'api');
-    fs.mkdirSync(path.join(api, 'dist', 'database'), { recursive: true });
-    fs.mkdirSync(path.join(api, 'maintenance'));
+    const release = path.join(tmp, "release");
+    const api = path.join(release, "api");
+    fs.mkdirSync(path.join(api, "dist", "database"), { recursive: true });
+    fs.mkdirSync(path.join(api, "maintenance"));
     fs.writeFileSync(
-      path.join(api, 'package.json'),
-      JSON.stringify({ name: '@irexpro/api' }),
+      path.join(api, "package.json"),
+      JSON.stringify({ name: "@irexpro/api" }),
     );
-    fs.writeFileSync(path.join(api, 'dist', 'database', 'data-source.js'), '');
-    fs.writeFileSync(path.join(api, 'maintenance', 'x.cjs'), '');
+    fs.writeFileSync(path.join(api, "dist", "database", "data-source.js"), "");
+    fs.writeFileSync(path.join(api, "maintenance", "x.cjs"), "");
     const resolved = resolveApiRoot({ IREXPRO_API_ROOT: api });
     assert.equal(resolved, api);
     assert.throws(() => resolveApiRoot({ IREXPRO_API_ROOT: tmp }));
@@ -177,30 +189,37 @@ function selfTest() {
     process.env.IREXPRO_API_ROOT = api;
     delete process.env.IREXPRO_PRIVATE_CONFIG;
     const conf = databaseConfig(api, {
-      DB_HOST: 'localhost',
-      DB_PORT: '5433',
-      DB_NAME: 'fixture',
-      DB_USER: 'u',
-      DB_PASSWORD: 'p',
+      DB_HOST: "localhost",
+      DB_PORT: "5433",
+      DB_NAME: "fixture",
+      DB_USER: "u",
+      DB_PASSWORD: "p",
     });
     assert.deepEqual(
       { ...conf, ssl: Boolean(conf.ssl) },
-      { host: 'localhost', port: 5433, database: 'fixture', user: 'u', password: 'p', ssl: false },
+      {
+        host: "localhost",
+        port: 5433,
+        database: "fixture",
+        user: "u",
+        password: "p",
+        ssl: false,
+      },
     );
     // private file precedence and owner-only enforcement
-    const privateFile = path.join(tmp, 'private.env');
+    const privateFile = path.join(tmp, "private.env");
     fs.writeFileSync(
       privateFile,
-      'DB_HOST=db.example\nDB_NAME=prod\nDB_USER=op\nBROKER_ENCRYPTION_KEY=k\n',
+      "DB_HOST=db.example\nDB_NAME=prod\nDB_USER=op\nBROKER_ENCRYPTION_KEY=k\n",
       { mode: 0o600 },
     );
     const fromFile = loadPrivateEnvironment(api, {
       IREXPRO_PRIVATE_CONFIG: privateFile,
-      DB_PORT: '6543',
+      DB_PORT: "6543",
     });
-    assert.equal(fromFile.DB_HOST, 'db.example');
-    assert.equal(fromFile.DB_PORT, '6543');
-    assert.equal(fromFile.BROKER_ENCRYPTION_KEY, 'k');
+    assert.equal(fromFile.DB_HOST, "db.example");
+    assert.equal(fromFile.DB_PORT, "6543");
+    assert.equal(fromFile.BROKER_ENCRYPTION_KEY, "k");
     fs.chmodSync(privateFile, 0o644);
     assert.throws(() =>
       loadPrivateEnvironment(api, { IREXPRO_PRIVATE_CONFIG: privateFile }),
@@ -209,7 +228,7 @@ function selfTest() {
     fs.rmSync(tmp, { recursive: true, force: true });
     delete process.env.IREXPRO_API_ROOT;
   }
-  process.stdout.write('maintenance-runtime-paths self-test OK\n');
+  process.stdout.write("maintenance-runtime-paths self-test OK\n");
 }
 
 module.exports = {
