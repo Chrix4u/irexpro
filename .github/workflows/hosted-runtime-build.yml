@@ -12,6 +12,7 @@ on:
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - '.github/workflows/hosted-runtime-build.yml'
+      - '.github/workflows/production-maintenance-rehearsal.yml'
   push:
     branches: [main]
     paths:
@@ -23,6 +24,7 @@ on:
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - '.github/workflows/hosted-runtime-build.yml'
+      - '.github/workflows/production-maintenance-rehearsal.yml'
   workflow_dispatch:
 
 permissions:
