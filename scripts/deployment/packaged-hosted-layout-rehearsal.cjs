@@ -73,12 +73,9 @@ function ensureDir(dir) {
 }
 
 function moveOrCopy(from, to) {
-  try {
-    fs.renameSync(from, to);
-  } catch (error) {
-    if (error.code !== "EXDEV") throw error;
-    spawnSync("cp", ["-a", from, to], { stdio: "inherit" });
-  }
+  // Always copy, never consume: the materialized api root stays reusable and
+  // repeated rehearsals against one deployment remain possible.
+  spawnSync("cp", ["-a", from, to], { stdio: "inherit" });
 }
 
 /** Canonicalize the packaged api root: dist + maintenance bundle. */
