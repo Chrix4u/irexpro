@@ -49,6 +49,7 @@ function validatePlan(plan, approved, now = Date.now()) {
   assert.ok(
     approved &&
       hash.test(approved.hash ?? "") &&
+      hash.test(approved.receiptHash ?? "") &&
       integer.test(approved.revision ?? "") &&
       uuid.test(approved.token ?? "") &&
       uuid.test(approved.ownerId ?? "") &&
@@ -94,6 +95,7 @@ function validatePlan(plan, approved, now = Date.now()) {
   );
   assert.equal(digest(candidates), approved.hash, "APPROVED_DIGEST_CHANGED");
   assert.equal(plan.planSha256, approved.hash, "PLAN_DIGEST_CHANGED");
+  assert.equal(digest(plan), approved.receiptHash, "FULL_RECEIPT_CHANGED");
   assert.equal(
     new Set(plan.rows.map((r) => r.orderId)).size,
     plan.rows.length,
