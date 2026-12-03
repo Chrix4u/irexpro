@@ -317,11 +317,10 @@ jobs:
           with open(path, "w") as handle:
               json.dump(receipt, handle, indent=2)
           PY
+          # The real chain must remain intact; the tampered copy is separate.
           node scripts/deployment/production-maintenance-orchestrator.cjs \
-            --context "$WORK/context.json" --verify-audit > /dev/null 2>&1 && echo "REAL CHAIN UNEXPECTEDLY BROKEN" && exit 1 || true
-          # The real chain must still be intact; the tampered copy is separate.
-          node scripts/deployment/production-maintenance-orchestrator.cjs \
-            --context "$WORK/context.json" --verify-audit | grep -q '"auditChain": "INTACT"'
+            --context "$WORK/context.json" --verify-audit > /dev/null 2>&1 \
+            || { echo 'REAL CHAIN UNEXPECTEDLY BROKEN'; exit 1; }
           python3 - "$WORK" <<'PY'
           import json, pathlib, sys
           work = pathlib.Path(sys.argv[1])

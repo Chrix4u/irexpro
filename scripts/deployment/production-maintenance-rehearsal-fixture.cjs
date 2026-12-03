@@ -529,10 +529,11 @@ function backupManifest(workdir, dir, completedAt) {
     migrationCount: 86,
     migrationDigest: "d".repeat(64),
     operatorLabel: "rehearsal-operator",
-    recordedAt: new Date(completedAt + 5000).toISOString(),
+    // Recording happens after the dump completes: never in the future.
+    recordedAt: new Date(completedAt + 1000).toISOString(),
   };
   writePrivate(
-    path.join(dir, "backup-" + String(Date.now()).slice(-8) + ".json"),
+    path.join(dir, "backup-" + String(completedAt).slice(-8) + ".json"),
     JSON.stringify(manifest, null, 2) + "\n",
   );
 }
