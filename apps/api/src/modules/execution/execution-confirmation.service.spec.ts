@@ -135,7 +135,11 @@ describe('ExecutionConfirmationService (Round 7 SEMI_AUTO confirm-path)', () => 
         { ...other, id: 'grant-1', executionMode: ExecutionMode.SEMI_AUTO, orderPayload: {} },
       ]);
       const views = await service.listPending(USER);
-      expect(views.map((view) => view.executionMode)).toEqual([null, ExecutionMode.SEMI_AUTO, null]);
+      expect(views.map((view) => view.executionMode)).toEqual([
+        null,
+        ExecutionMode.SEMI_AUTO,
+        null,
+      ]);
       expect(riskGrantRepo.find.mock.calls[0][0].where.userId).toBe(USER);
     });
 

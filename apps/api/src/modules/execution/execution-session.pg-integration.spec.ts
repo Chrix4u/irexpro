@@ -421,14 +421,24 @@ describe('ExecutionService — session authority on real PostgreSQL (#295/#298)'
       providerVerificationRevision: null,
       credentialGeneration: null,
       orderPayloadDigest: DIGEST('b'),
-      orderPayload: { instrument: 'EURUSD', direction: 'BUY', quantity: '0.1', orderType: 'MARKET' },
+      orderPayload: {
+        instrument: 'EURUSD',
+        direction: 'BUY',
+        quantity: '0.1',
+        orderType: 'MARKET',
+      },
       quoteRef: null,
       issuedAt: new Date(),
     });
-    const [a, b] = await Promise.all([grants.issueGrant(input(demo)), grants.issueGrant(input(live))]);
+    const [a, b] = await Promise.all([
+      grants.issueGrant(input(demo)),
+      grants.issueGrant(input(live)),
+    ]);
     expect(a.grant.id).not.toBe(b.grant.id);
     expect(await riskGrantRepo.count({ where: { status: RiskGrantStatus.ACTIVE } })).toBe(2);
-    expect(await confirmationRepo.count({ where: { status: ExecutionConfirmationStatus.PENDING } })).toBe(2);
+    expect(
+      await confirmationRepo.count({ where: { status: ExecutionConfirmationStatus.PENDING } }),
+    ).toBe(2);
     await expect(resolver.resolveActiveSessionAuthority(USER)).rejects.toThrow();
     await expect(
       resolver.resolveActiveSessionAuthority(USER, {
@@ -440,11 +450,19 @@ describe('ExecutionService — session authority on real PostgreSQL (#295/#298)'
     await expect(
       grants.issueGrant({ ...input(live), rebindConfirmationId: confirmation.id }),
     ).rejects.toThrow('no longer PENDING');
-    expect((await confirmationRepo.findOneByOrFail({ id: confirmation.id })).riskGrantId).toBe(a.grant.id);
+    expect((await confirmationRepo.findOneByOrFail({ id: confirmation.id })).riskGrantId).toBe(
+      a.grant.id,
+    );
     await service.endSession(USER, TradingSessionStatus.ENDED, { expectedSessionId: demo.id });
-    expect((await riskGrantRepo.findOneByOrFail({ id: a.grant.id })).status).toBe(RiskGrantStatus.INVALIDATED);
-    expect((await riskGrantRepo.findOneByOrFail({ id: b.grant.id })).status).toBe(RiskGrantStatus.ACTIVE);
-    expect((await confirmationRepo.findOneByOrFail({ riskGrantId: b.grant.id })).status).toBe(ExecutionConfirmationStatus.PENDING);
+    expect((await riskGrantRepo.findOneByOrFail({ id: a.grant.id })).status).toBe(
+      RiskGrantStatus.INVALIDATED,
+    );
+    expect((await riskGrantRepo.findOneByOrFail({ id: b.grant.id })).status).toBe(
+      RiskGrantStatus.ACTIVE,
+    );
+    expect((await confirmationRepo.findOneByOrFail({ riskGrantId: b.grant.id })).status).toBe(
+      ExecutionConfirmationStatus.PENDING,
+    );
   });
 
   it('one logical account reached through TWO connection rows admits only ONE open session', async () => {
