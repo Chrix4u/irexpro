@@ -85,10 +85,21 @@ function moveOrCopy(from, to) {
 function assembleReleaseApi(apiRoot, sha) {
   const distSource = path.join(REPO_ROOT, "apps/api", "dist");
   const distTarget = path.join(apiRoot, "dist");
-  if (fs.existsSync(distTarget)) fail("materialized api already contains dist");
-  spawnSync("cp", ["-a", distSource, distTarget], { stdio: "inherit" });
-  if (!fs.existsSync(path.join(distTarget, "database", "data-source.js")))
-    fail("materialized api missing compiled data-source");
+  if (!fs.existsSync(distTarget)) {
+    spawnSync("cp", ["-a", distSource, distTarget], { stdio: "inherit" });
+  }
+  for (const probe of ["main.js", "database/data-source.js", "database/migrations"]) {
+    if (!fs.existsSync(path.join(distTarget, probe)))
+      fail("materialized api dist incomplete: missing " + probe);
+  }
+  const compiled = fs
+    .readdirSync(path.join(distTarget, "database", "migrations"))
+    .filter((name) => /^\d{13}-[A-Za-z0-9_-]+\.js$/.test(name)).length;
+  const source = fs
+    .readdirSync(path.join(distSource, "database", "migrations"))
+    .filter((name) => /^\d{13}-[A-Za-z0-9_-]+\.js$/.test(name)).length;
+  if (compiled !== source)
+    fail("materialized dist migration count " + compiled + " != built " + source);
   maintenanceBundle.assemble(apiRoot, sha);
 }
 
@@ -336,6 +347,7 @@ async function main() {
   ensureDir(releases);
   const releaseDir = path.join(releases, sha);
   if (fs.existsSync(releaseDir)) fail("release already staged in workdir");
+  ensureDir(releaseDir);
   assembleReleaseApi(args.apiRoot, sha);
   moveOrCopy(args.apiRoot, path.join(releaseDir, "api"));
   buildReleaseLayout(releaseDir, sha, args.hostedRunId, { maintenance: false });

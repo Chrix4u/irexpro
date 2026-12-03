@@ -131,7 +131,7 @@ function assemble(root, sha) {
   for (const [name, source] of files)
     fs.writeFileSync(path.join(dir, name), source, { flag: 'wx', mode: 0o600 });
   fs.writeFileSync(
-    path.join(root, 'MAINTENANCE_RUNTIME.json'),
+    path.join(dir, 'MAINTENANCE_RUNTIME.json'),
     JSON.stringify(inventory(sha, files), null, 2) + '\n',
     { flag: 'wx', mode: 0o600 },
   );
@@ -154,7 +154,7 @@ function verify(root, sha) {
     .sort();
   if (JSON.stringify(present) !== JSON.stringify([...files.keys()].sort()))
     throw Error('unexpected maintenance file');
-  const manifest = path.join(root, 'MAINTENANCE_RUNTIME.json');
+  const manifest = path.join(dir, 'MAINTENANCE_RUNTIME.json');
   regular(root, manifest);
   if (fs.readFileSync(manifest, 'utf8') !== JSON.stringify(inventory(sha, files), null, 2) + '\n')
     throw Error('maintenance manifest mismatch');

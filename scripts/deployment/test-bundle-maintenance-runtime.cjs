@@ -65,13 +65,16 @@ test('assemble from the exact tracked revision produces a digest inventory', () 
     const dir = path.join(api, 'maintenance');
     for (const entry of m.ENTRIES)
       assert.ok(fs.statSync(path.join(dir, entry)).isFile(), entry);
-    const manifest = JSON.parse(fs.readFileSync(path.join(api, 'MAINTENANCE_RUNTIME.json'), 'utf8'));
+    const manifest = JSON.parse(fs.readFileSync(path.join(api, 'maintenance', 'MAINTENANCE_RUNTIME.json'), 'utf8'));
     assert.equal(manifest.sourceSha, HEAD);
     assert.equal(manifest.status, 'MAINTENANCE_CODE_ONLY_NOT_ENABLED');
     assert.equal(manifest.entrypoints.length, m.ENTRIES.length);
     assert.deepEqual(
       manifest.files.map((f) => f.name).sort(),
-      fs.readdirSync(dir).sort(),
+      fs
+        .readdirSync(dir)
+        .filter((name) => name !== 'MAINTENANCE_RUNTIME.json')
+        .sort(),
     );
     // Re-assembly is refused: the bundle is written exactly once.
     assert.throws(() => m.assemble(api, HEAD), /already present/);
