@@ -354,6 +354,9 @@ function verifyAccountingIntegrity(evidence) {
     "appendOnlyTriggersMissing",
     "tradesClosedWithNullEconomics",
     "legacyFilledOrdersWithoutNativeEvidence",
+    "disposedOrders",
+    "dispositionLedgerMismatches",
+    "orphanClosureObservations",
   ];
   for (const field of required)
     if (!Number.isSafeInteger(evidence[field]) || evidence[field] < 0)
@@ -372,6 +375,13 @@ function verifyAccountingIntegrity(evidence) {
     blockers.push("SETTLEMENT_RECEIPT_TRADE_MISMATCH");
   if (evidence.appendOnlyTriggersMissing !== 0)
     blockers.push("APPEND_ONLY_TRIGGER_MISSING");
+  // Disposition ledger invariants: every terminally dispositioned order
+  // carries its authenticated closure observation with zero fill state, and
+  // every closure observation belongs to a dispositioned order.
+  if (evidence.dispositionLedgerMismatches !== 0)
+    blockers.push("DISPOSITION_LEDGER_MISMATCH");
+  if (evidence.orphanClosureObservations !== 0)
+    blockers.push("ORPHAN_CLOSURE_OBSERVATION");
   return {
     status: blockers.length ? "HOLD" : "PASS",
     blockers: [...new Set(blockers)],
@@ -381,6 +391,8 @@ function verifyAccountingIntegrity(evidence) {
       bookedOrders: evidence.bookedOrders,
       fillEvidenceRows: evidence.fillEvidenceRows,
       settlementReceipts: evidence.settlementReceipts,
+      disposedOrders: evidence.disposedOrders,
+      closureObservations: evidence.closureObservations,
       tradesClosedWithNullEconomics: evidence.tradesClosedWithNullEconomics,
       legacyFilledOrdersWithoutNativeEvidence:
         evidence.legacyFilledOrdersWithoutNativeEvidence,
@@ -422,11 +434,27 @@ function accountingEvidenceSql() {
          AND exit_price IS NULL AND realised_pnl IS NULL AND commission IS NULL AND swap IS NULL) AS "tradesClosedWithNullEconomics",
       (SELECT count(*)::int FROM (
          SELECT 'trading.order_fill_evidence' AS t UNION ALL
-         SELECT 'trading.historical_demo_settlement_receipts') expected(t)
+         SELECT 'trading.historical_demo_settlement_receipts' UNION ALL
+         SELECT 'trading.historical_demo_closure_observations' UNION ALL
+         SELECT 'trading.account_performance_reporting_periods') expected(t)
          WHERE NOT EXISTS (
            SELECT 1 FROM pg_trigger g JOIN pg_class c ON c.oid=g.tgrelid
            JOIN pg_namespace n ON n.oid=c.relnamespace
-           WHERE n.nspname||'.'||c.relname=t AND NOT g.tgisinternal AND g.tgenabled='O')) AS "appendOnlyTriggersMissing"
+           WHERE n.nspname||'.'||c.relname=t AND NOT g.tgisinternal AND g.tgenabled='O')) AS "appendOnlyTriggersMissing",
+      (SELECT count(*)::int FROM trading.orders WHERE status='PROVIDER_CLOSED_UNATTRIBUTED') AS "disposedOrders",
+      (SELECT count(*)::int FROM trading.historical_demo_closure_observations) AS "closureObservations",
+      (SELECT count(*)::int FROM trading.orders o
+         WHERE o.status='PROVIDER_CLOSED_UNATTRIBUTED'
+           AND (o.filled_quantity<>0 OR o.avg_fill_price IS NOT NULL
+                OR o.provider_order_id IS NOT NULL OR o.provider_position_id IS NOT NULL
+                OR o.provider_deal_id IS NOT NULL
+                OR o.finalized_at IS NULL
+                OR NOT EXISTS (SELECT 1 FROM trading.historical_demo_closure_observations r
+                   WHERE r.order_id=o.id AND r.classification='PROVIDER_CLOSURE_LOCAL_REQUEST_UNPROVEN')
+                OR EXISTS (SELECT 1 FROM trading.order_fill_evidence f WHERE f.order_id=o.id))) AS "dispositionLedgerMismatches",
+      (SELECT count(*)::int FROM trading.historical_demo_closure_observations r
+         WHERE NOT EXISTS (SELECT 1 FROM trading.orders o
+           WHERE o.id=r.order_id AND o.status='PROVIDER_CLOSED_UNATTRIBUTED')) AS "orphanClosureObservations"
   `;
 }
 
@@ -576,7 +604,7 @@ async function readFenceEvidence(client, expectedRevision) {
       SELECT
         (SELECT count(*)::int FROM trading.trading_sessions WHERE status <> 'ENDED') non_ended_sessions,
         (SELECT count(*)::int FROM trading.trades WHERE status IN ('PENDING','OPEN','RECONCILIATION_PENDING')) open_or_pending_trades,
-        (SELECT count(*)::int FROM trading.orders WHERE status NOT IN ('FILLED','REJECTED','CANCELLED','EXPIRED')) unresolved_orders,
+        (SELECT count(*)::int FROM trading.orders WHERE status NOT IN ('FILLED','REJECTED','CANCELLED','EXPIRED','PROVIDER_CLOSED_UNATTRIBUTED')) unresolved_orders,
         (SELECT count(*)::int FROM trading.risk_grants WHERE status='ACTIVE' AND expires_at>now()) unexpired_grants,
         (SELECT count(*)::int FROM trading.execution_confirmations WHERE status='PENDING' AND expires_at>now()) unexpired_confirmations
     `);
@@ -915,8 +943,35 @@ function selfTest() {
     duplicateFillEvidenceDealIds: 0,
     appendOnlyTriggersMissing: 0,
     tradesClosedWithNullEconomics: 0,
+    disposedOrders: 0,
+    closureObservations: 0,
+    dispositionLedgerMismatches: 0,
+    orphanClosureObservations: 0,
   };
   assert.equal(verifyAccountingIntegrity(goodAccounting).status, "PASS");
+  const productionDispositionAccounting = {
+    ...goodAccounting,
+    fillEvidenceRows: 0,
+    bookedOrders: 0,
+    disposedOrders: 248,
+    closureObservations: 248,
+  };
+  assert.equal(
+    verifyAccountingIntegrity(productionDispositionAccounting).status,
+    "PASS",
+  );
+  assert.ok(
+    verifyAccountingIntegrity({
+      ...productionDispositionAccounting,
+      dispositionLedgerMismatches: 1,
+    }).blockers.includes("DISPOSITION_LEDGER_MISMATCH"),
+  );
+  assert.ok(
+    verifyAccountingIntegrity({
+      ...productionDispositionAccounting,
+      orphanClosureObservations: 3,
+    }).blockers.includes("ORPHAN_CLOSURE_OBSERVATION"),
+  );
   assert.ok(
     verifyAccountingIntegrity({
       ...goodAccounting,
