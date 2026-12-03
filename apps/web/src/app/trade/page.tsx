@@ -1924,6 +1924,7 @@ export default function AiTradingPage() {
     brokerConnectionId: string;
     summary: ClosedTradeReportSummaryView;
     windowEnd: string;
+    refreshFailed: boolean;
   } | null>(null);
   const [livePositions, setLivePositions] = useState<LivePositionRowView[]>([]);
   const [positionFeedStatus, setPositionFeedStatus] = useState<PositionFeedStatus>("PENDING");
@@ -2495,7 +2496,12 @@ export default function AiTradingPage() {
             brokerConnectionId: brokerId,
             summary: realisedReport.summary,
             windowEnd: realisedWindowEnd.toISOString(),
+            refreshFailed: false,
           });
+        } else if (brokerId && selectedBrokerIdRef.current === brokerId) {
+          setRealised24hReport(previous => previous?.brokerConnectionId === brokerId
+            ? { ...previous, refreshFailed: true }
+            : previous);
         } else if (!brokerId) {
           setRealised24hReport(null);
         }
@@ -3658,6 +3664,7 @@ export default function AiTradingPage() {
                 brokerAuthorizationRequired={demoAutomationNeedsActivation}
                 allocation={allocationWarning ? null : allocation}
                 report={realised24hReport}
+                lastEngineEvaluationAt={vpsScannerStatus?.lastEvaluatedAt ?? null}
                 positions={aiOpenPositions}
                 positionFeedStatus={positionFeedStatus}
                 paperExecutionScope={executionScopedBrokerId}
