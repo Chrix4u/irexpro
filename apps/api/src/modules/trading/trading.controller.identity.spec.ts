@@ -39,9 +39,7 @@ describe('TradingController (Hotfix — UUID identity regression)', () => {
         id: SESSION_ID,
         userId: USER_ID,
       }),
-      listOpenSessions: jest.fn().mockResolvedValue([
-        { id: SESSION_ID, userId: USER_ID },
-      ]),
+      listOpenSessions: jest.fn().mockResolvedValue([{ id: SESSION_ID, userId: USER_ID }]),
       getSessionById: jest.fn().mockResolvedValue({
         id: SESSION_ID,
         userId: USER_ID,

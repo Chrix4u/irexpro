@@ -1144,7 +1144,9 @@ function phase2Harness(
     .mockResolvedValue(options.currentSession === undefined ? null : options.currentSession);
   // CONCURRENT ACCOUNT AUTHORITY: the scheduler resolves the session for the
   // exact connection it is evaluating, never a user-wide "current session".
-  const getActiveSessionForConnection = jest.fn().mockImplementation(async () => getActiveSession());
+  const getActiveSessionForConnection = jest
+    .fn()
+    .mockImplementation(async () => getActiveSession());
   const getOpenSessionForConnection = jest
     .fn()
     .mockImplementation(async (userId: string) => getActiveSessionForClient(userId));
