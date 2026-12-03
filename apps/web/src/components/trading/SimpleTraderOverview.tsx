@@ -24,7 +24,7 @@ export interface SimpleTraderOverviewProps {
   allocation: UserCapitalAllocationView | null;
   report: { brokerConnectionId: string; summary: ClosedTradeReportSummaryView; windowEnd: string; refreshFailed?: boolean } | null;
   lastEngineEvaluationAt?: string | null;
-  sessionRuntime?: Pick<AiAutomationRuntimeStatusView, "trading_session_id" | "registered" | "enabled" | "active" | "last_run_at" | "last_market_data_at" | "last_decision"> | null;
+  sessionRuntime?: Pick<AiAutomationRuntimeStatusView, "trading_session_id" | "registered" | "enabled" | "active" | "last_run_at" | "last_market_data_at" | "last_decision" | "last_publish_failed" | "research_uat"> | null;
   positions: readonly LivePositionRowView[];
   positionFeedStatus: PositionFeedStatus;
   paperExecutionScope: string | null;
@@ -72,9 +72,16 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
     ERROR: "Evaluation error",
     SIGNAL_PUBLISHED: "Signal published; execution not confirmed",
   };
-  const recordedDecision = sessionRuntime?.last_decision
-    ? decisionLabels[sessionRuntime.last_decision] ?? "Evaluation recorded"
-    : "No decision recorded";
+  const sessionStartedAt = scopedSession?.startedAt;
+  const lastRunAt = sessionRuntime?.last_run_at;
+  const cycleVerified = Boolean(sessionRuntime?.registered && sessionStartedAt && lastRunAt
+    && Number.isFinite(Date.parse(sessionStartedAt)) && Number.isFinite(Date.parse(lastRunAt))
+    && Date.parse(lastRunAt) >= Date.parse(sessionStartedAt));
+  const recordedDecision = !cycleVerified ? "Not verified"
+    : sessionRuntime?.last_publish_failed ? "Signal publication failed"
+    : sessionRuntime?.last_decision
+      ? decisionLabels[sessionRuntime.last_decision] ?? "Evaluation recorded"
+      : "No decision recorded";
   const rows = props.positions.filter((row) => id && row.brokerConnectionId === id);
   const paper = broker?.brokerId === "paper-broker";
   const feedStatus = !id || (paper && props.paperExecutionScope !== id)
@@ -134,9 +141,11 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
               ? "Runtime reports active" : "Runtime not active"}</strong></div>
           {sessionRuntime && (
             <>
-              <div><span>Last recorded cycle</span><strong>{formatTimestamp(sessionRuntime.last_run_at)}</strong></div>
-              <div><span>Market data through</span><strong>{formatTimestamp(sessionRuntime.last_market_data_at)}</strong></div>
+              <div><span>Session started</span><strong>{formatTimestamp(sessionStartedAt)}</strong></div>
+              <div><span>Last recorded cycle</span><strong>{cycleVerified ? formatTimestamp(lastRunAt) : "Not verified"}</strong></div>
+              <div><span>Market data through</span><strong>{cycleVerified ? formatTimestamp(sessionRuntime.last_market_data_at) : "Not verified"}</strong></div>
               <div><span>Last recorded decision</span><strong>{recordedDecision}</strong></div>
+              {cycleVerified && sessionRuntime.research_uat === true && <small>Research replay telemetry; not proof of live market activity.</small>}
             </>
           )}
           <small>Session-specific runtime evidence; an active engine is not a confirmed trade.</small>

@@ -56,10 +56,15 @@ describe("Simple Mode broker-scoped presentation",()=>{
     expect(screen.queryByText("Closed trade outcomes · 24h")).toBeNull();
   });
   it("shows only runtime evidence belonging to the selected active session",()=>{
-    const session={id:"session-a",brokerConnectionId:"demo-a",status:"ACTIVE"} as SimpleTraderOverviewProps["session"];
-    const sessionRuntime={trading_session_id:"session-a",enabled:true,registered:true,active:true,last_run_at:"2026-12-03T20:02:00Z",last_market_data_at:null,last_decision:"SIGNAL_PUBLISHED"};
+    const session={id:"session-a",brokerConnectionId:"demo-a",status:"ACTIVE",startedAt:"2026-12-03T19:00:00Z"} as SimpleTraderOverviewProps["session"];
+    const sessionRuntime={trading_session_id:"session-a",enabled:true,registered:true,active:true,last_run_at:"2026-12-03T20:02:00Z",last_market_data_at:null,last_decision:"SIGNAL_PUBLISHED",last_publish_failed:false};
     const {rerender}=render(<SimpleTraderOverview {...base} session={session} sessionRuntime={sessionRuntime}/>);
     expect(screen.getByText("Signal published; execution not confirmed")).toBeTruthy();
+    rerender(<SimpleTraderOverview {...base} session={session} sessionRuntime={{...sessionRuntime,last_run_at:"2026-12-03T18:59:00Z"}}/>);
+    expect(screen.queryByText("Signal published; execution not confirmed")).toBeNull();
+    expect(screen.getAllByText("Not verified").length).toBeGreaterThan(0);
+    rerender(<SimpleTraderOverview {...base} session={session} sessionRuntime={{...sessionRuntime,last_publish_failed:true}}/>);
+    expect(screen.getByText("Signal publication failed")).toBeTruthy();
     expect(screen.getByText("2026-12-03T20:02:00Z")).toBeTruthy();
     rerender(<SimpleTraderOverview {...base} session={session} sessionRuntime={{...sessionRuntime,trading_session_id:"other-session"}}/>);
     expect(screen.queryByText("Signal published; execution not confirmed")).toBeNull();

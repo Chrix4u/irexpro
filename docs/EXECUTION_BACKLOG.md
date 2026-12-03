@@ -646,3 +646,5 @@ activated automatically.
 - [x] Bind runtime display to exact selected active session ID; suppress stale failed reads and mismatched sessions.
 - [x] Restore broker-scoped capital commitment and complete-report profit-quality figures without a second controller.
 - [ ] Verify final web CI and visual acceptance; exact session settlement series still pending.
+
+- [x] Guard recorded runtime cycle and decision against missing/pre-session timestamps; distinguish publish failures and replay telemetry. Regression cases added, CI pending.

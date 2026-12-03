@@ -46,3 +46,5 @@ No production release while the maintenance cutover is being reviewed.
 - Display selected active session runtime evidence only when its session ID matches and refresh has not failed. Report the recorded cycle, market-data timestamp and bounded decision label; a published signal is not an execution.
 - Restore account-scoped allocated, committed and available capital and complete-report gross profit/loss, explicit costs and expectancy within Simple Mode. No synthetic returns or session P&L estimates.
 - Regression cases cover cross-session and failed-refresh suppression and server-reported amounts. CI and visual review remain pending.
+
+Selected-session cycle evidence additionally requires a registered runtime and a valid recorded cycle at or after session start. Publish failures and research replay are explicitly distinguished. Regression coverage added; CI pending.
