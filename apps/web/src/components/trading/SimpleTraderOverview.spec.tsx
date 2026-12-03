@@ -39,6 +39,18 @@ describe("Simple Mode broker-scoped presentation",()=>{
     expect(screen.queryByText("Session stopped")).toBeNull();
     expect(screen.queryByText("0 USD")).toBeNull();
   });
+  it("identifies retained results after a refresh failure and does not color them as current",()=>{
+    const {container}=render(<SimpleTraderOverview {...base} report={{...report!,refreshFailed:true}}/>);
+    expect(screen.getByText("Last known net P&L · 24h")).toBeTruthy();
+    expect(screen.getByText("Refresh failed · previous report only")).toBeTruthy();
+    expect(screen.getByTestId("simple-realised-pnl").textContent).toBe("-12.40 USD");
+    expect(container.querySelector(".simple-trader__dial")?.getAttribute("data-tone")).toBe("neutral");
+  });
+  it("labels engine evidence as shared and not an account-specific execution signal",()=>{
+    render(<SimpleTraderOverview {...base} lastEngineEvaluationAt="2026-12-03T20:01:00Z"/>);
+    expect(screen.getByText("2026-12-03T20:01:00Z")).toBeTruthy();
+    expect(screen.getByText(/shared engine observation/i)).toBeTruthy();
+  });
   it("does not chart inconsistent broker outcome counts",()=>{
     render(<SimpleTraderOverview {...base} report={{...report!,summary:{...report!.summary,wins:8}}}/>);
     expect(screen.queryByText("Closed trade outcomes · 24h")).toBeNull();
