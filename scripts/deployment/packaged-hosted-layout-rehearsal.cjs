@@ -830,13 +830,16 @@ async function main() {
           "STAGED_RELEASE_ABSENT",
           "PREDECESSOR_RELEASE_ABSENT_FOR_ROLLBACK",
           "HEALTH_PROBE_NOT_OK",
-          "MIGRATION_LEDGER_NOT_EXACT_PREFIX",
-          "PENDING_MIGRATIONS_MISMATCH",
+          ...(args.skipUpgrade ? [] : [
+            "MIGRATION_LEDGER_NOT_EXACT_PREFIX",
+            "PENDING_MIGRATIONS_MISMATCH",
+          ]),
           "MISSING_DEPENDENCY_PHASE_EXECUTION_FAILED",
           "LAYOUT_HOLD_missing-frontend-entrypoint",
           "LAYOUT_HOLD_tampered-maintenance-script",
           "LAYOUT_HOLD_missing-compatibility-migration",
         ],
+        upgradeWindow: !args.skipUpgrade,
       }) +
       "\n",
   );
