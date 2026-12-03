@@ -59,3 +59,13 @@
   .simple-trader-nav a { display:grid; place-items:center; min-height:44px; color:#e7f0ff; font-size:12px; text-align:center; text-decoration:none; border-radius:8px; }
   .simple-trader-nav a:focus-visible { outline:2px solid #60b8ff; outline-offset:-2px; }
 }
+
+/* Keep secondary navigation above the existing fixed shell navigation. */
+@media(max-width:700px) {
+  .simple-trader-nav { bottom:calc(64px + env(safe-area-inset-bottom,0px)); padding-bottom:6px; }
+}
+.simple-trader__engine { display:grid; gap:6px; padding:12px; background:#111d2d; border:1px solid #34465e; border-radius:13px; min-width:0; }
+.simple-trader__engine>div { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.simple-trader__engine span,.simple-trader__engine small { color:var(--simple-muted); font-size:12px; }
+.simple-trader__engine strong { font-size:13px; overflow-wrap:anywhere; }
+@media(min-width:860px) { .simple-trader__engine { grid-column:1/-1; } }
