@@ -166,6 +166,7 @@ describe('historical DEMO settlement repair plan', () => {
     const { plan, approval, now } = fixture();
     const row = plan.rows[0];
     const page = row.dealPage.payload;
+    if (!page || !Array.isArray(page.deal)) throw Error('invalid fixture');
     const deals = page.deal as Array<Record<string, unknown>>;
     const modified: HistoricalSettlementPlan = {
       ...plan,
