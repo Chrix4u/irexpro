@@ -43,7 +43,7 @@ const validAge = (value, now, max) => {
 };
 function validatePlan(plan, approved, now = Date.now()) {
   assert.ok(
-    plan?.schema === 3 && plan.readOnly === true,
+    plan?.schema === 4 && plan.readOnly === true,
     "PRIVATE_PLAN_SCHEMA",
   );
   assert.ok(
@@ -84,6 +84,37 @@ function validatePlan(plan, approved, now = Date.now()) {
       ),
     "INCOMPLETE_NATIVE_SNAPSHOT",
   );
+  const snapshots = new Map();
+  const verifiedAt = Date.parse(plan.currentIdentityAndVersionsVerifiedAt);
+  assert.ok(
+    verifiedAt <= Date.parse(plan.completedAt),
+    "RECEIPT_CHRONOLOGY",
+  );
+  for (const account of plan.accounts) {
+    assert.ok(
+      typeof account.connectionId === "string" &&
+        uuid.test(account.connectionId) &&
+        account.connectionId === account.connectionId.toLowerCase() &&
+        typeof account.accountIdentitySha256 === "string" &&
+        hash.test(account.accountIdentitySha256) &&
+        Number.isSafeInteger(account.cohort) &&
+        account.cohort >= 0 &&
+        Date.parse(account.finalSnapshotAt) <= verifiedAt &&
+        !snapshots.has(account.connectionId),
+      "ACCOUNT_SNAPSHOT_SCOPE",
+    );
+    snapshots.set(account.connectionId, account);
+  }
+  for (const row of plan.rows) {
+    assert.ok(snapshots.has(row.connectionId), "ACCOUNT_SNAPSHOT_MISSING");
+  }
+  for (const account of snapshots.values()) {
+    assert.equal(
+      plan.rows.filter((r) => r.connectionId === account.connectionId).length,
+      account.cohort,
+      "ACCOUNT_COHORT_MISMATCH",
+    );
+  }
   const candidates = plan.rows
     .filter((r) => r.reason === "EXACT_PROOF_CANDIDATE")
     .sort((a, b) => a.orderId.localeCompare(b.orderId));
@@ -137,6 +168,8 @@ function validatePlan(plan, approved, now = Date.now()) {
     assert.ok(
       s?.ownerId === approved.ownerId &&
         hash.test(s.accountIdentitySha256 ?? "") &&
+        s.accountIdentitySha256 ===
+          snapshots.get(r.connectionId).accountIdentitySha256 &&
         integer.test(s.orderVersion ?? "") &&
         integer.test(s.tradeVersion ?? "") &&
         integer.test(s.accountId ?? "") &&
@@ -186,6 +219,27 @@ async function executeRepair(dataSource, Order, OrderService, plan, approved) {
       plan.rows.map((x) => x.orderId).sort(),
       "UNRESOLVED_COHORT_CHANGED",
     );
+    const scopedAccounts = await m.query(
+      "SELECT " +
+        fields.join(",") +
+        " FROM broker.broker_connections WHERE user_id=$1 AND account_type='DEMO' AND broker_id IN ('ctrader','pepperstone-ctrader') AND status='CONNECTED' AND deleted_at IS NULL",
+      [approved.ownerId],
+    );
+    const currentIdentities = new Map(
+      scopedAccounts.map((a) => [a.id, identity(a)]),
+    );
+    assert.equal(
+      currentIdentities.size,
+      plan.accounts.length,
+      "ACCOUNT_SNAPSHOT_SET_CHANGED",
+    );
+    for (const account of plan.accounts) {
+      assert.equal(
+        currentIdentities.get(account.connectionId),
+        account.accountIdentitySha256,
+        "ACCOUNT_SNAPSHOT_IDENTITY_CHANGED",
+      );
+    }
     for (const r of candidates) {
       const s = r.scope,
         p = r.proof;

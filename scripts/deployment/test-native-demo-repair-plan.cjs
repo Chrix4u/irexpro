@@ -32,7 +32,7 @@ const row = {
   },
 };
 const plan = {
-  schema: 3,
+  schema: 4,
   readOnly: true,
   cohort: 2,
   rows: [
@@ -41,6 +41,9 @@ const plan = {
   ],
   accounts: [
     {
+      connectionId: id(3),
+      accountIdentitySha256: "a".repeat(64),
+      cohort: 2,
       verified: true,
       openPositions: 0,
       workingOrders: 0,
@@ -90,4 +93,29 @@ assert.throws(() =>
   validatePlan(plan, { ...approved, receiptHash: undefined }, now),
 );
 count++;
+// Reapprove each altered receipt: a valid digest cannot cure invalid proof.
+for (const [name, change, expected] of [
+  ["old schema", (x) => (x.schema = 3), /PRIVATE_PLAN_SCHEMA/],
+  ["foreign snapshot", (x) => (x.accounts[0].connectionId = id(8)), /ACCOUNT_SNAPSHOT_MISSING/],
+  ["wrong credentials", (x) => (x.accounts[0].accountIdentitySha256 = "b".repeat(64)), /INVALID_SCOPE/],
+  ["wrong cohort", (x) => (x.accounts[0].cohort = 1), /ACCOUNT_COHORT_MISMATCH/],
+  ["duplicate snapshot", (x) => x.accounts.push(structuredClone(x.accounts[0])), /ACCOUNT_SNAPSHOT_SCOPE/],
+  ["uncovered exception", (x) => (x.rows[1].connectionId = id(9)), /ACCOUNT_SNAPSHOT_MISSING/],
+  ["snapshot after verification", (x) => (x.currentIdentityAndVersionsVerifiedAt = new Date(now - 1).toISOString()), /ACCOUNT_SNAPSHOT_SCOPE/],
+  ["completion before verification", (x) => (x.completedAt = new Date(now - 1).toISOString()), /RECEIPT_CHRONOLOGY/],
+]) {
+  const altered = structuredClone(plan);
+  change(altered);
+  const candidates = altered.rows
+    .filter((r) => r.reason === "EXACT_PROOF_CANDIDATE")
+    .sort((a, b) => a.orderId.localeCompare(b.orderId));
+  altered.planSha256 = hash(candidates);
+  const reapproved = {
+    ...approved,
+    hash: altered.planSha256,
+    receiptHash: hash(altered),
+  };
+  assert.throws(() => validatePlan(altered, reapproved, now), expected, name);
+  count++;
+}
 console.log("Pure synthetic receipt assertions passed:", count);

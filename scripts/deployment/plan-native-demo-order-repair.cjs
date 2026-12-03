@@ -162,7 +162,7 @@ const code = (err) =>
     },
   });
   const receipt = {
-    schema: 3,
+    schema: 4,
     observedAt: new Date().toISOString(),
     readOnly: true,
     cohort: targets.length,
@@ -174,6 +174,8 @@ const code = (err) =>
     const cohort = targets.filter((x) => x.t.broker_connection_id === a.id);
     const summary = {
       broker: a.broker_id,
+      connectionId: a.id,
+      accountIdentitySha256: accountIdentityDigest(a),
       cohort: cohort.length,
       verified: false,
       openPositions: null,
@@ -629,7 +631,10 @@ const code = (err) =>
       } catch {}
     }
     receipt.accounts.push(summary);
-    console.log("COHORT_ACCOUNT_RESULT", JSON.stringify(summary));
+    const publicSummary = { ...summary };
+    delete publicSummary.connectionId;
+    delete publicSummary.accountIdentitySha256;
+    console.log("COHORT_ACCOUNT_RESULT", JSON.stringify(publicSummary));
   }
   // Revalidate the exact private cohort after all provider reads, without
   // modifying or locking any production financial record.
@@ -666,6 +671,13 @@ const code = (err) =>
     const identities = new Map(
       currentAccounts.map((a) => [a.id, accountIdentityDigest(a)]),
     );
+    if (
+      identities.size !== receipt.accounts.length ||
+      receipt.accounts.some(
+        (a) => identities.get(a.connectionId) !== a.accountIdentitySha256,
+      )
+    )
+      throw Error("ACCOUNT_SNAPSHOT_SET_OR_IDENTITY_CHANGED");
     const stale = proofRows.filter((r) => {
       const v = byId.get(r.orderId);
       return (

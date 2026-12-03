@@ -188,12 +188,15 @@ suite('Native DEMO repair transaction — disposable synthetic PostgreSQL', () =
       .filter((r) => r.proof)
       .sort((a, b) => a.orderId.localeCompare(b.orderId));
     const plan = {
-      schema: 3,
+      schema: 4,
       readOnly: true,
       cohort: rows.length,
       rows,
       accounts: [
         {
+          connectionId: connection,
+          accountIdentitySha256: hash(Object.values(account)),
+          cohort: rows.length,
           verified: true,
           openPositions: 0,
           workingOrders: 0,
