@@ -791,7 +791,7 @@ jobs:
       - name: Verify the upgraded disposable ledger state
         run: |
           set -Eeuo pipefail
-          psql() { PGPASSWORD="$DB_PASSWORD" command psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -At -v ON_ERROR_STOP=1 -c "$1"; }
+          psql() { PGPASSWORD="$DB_PASSWORD" command psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d irexpro_maintenance_rehearsal_upgrade -At -v ON_ERROR_STOP=1 -c "$1"; }
           # The upgrade window ended on the pending-mismatch negative, which
           # leaves the representative predecessor ledger (86 records, orphan
           # record included) untouched; window B proved 86 -> 92 first.
