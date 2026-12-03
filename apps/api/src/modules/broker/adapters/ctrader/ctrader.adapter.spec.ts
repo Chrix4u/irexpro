@@ -1740,6 +1740,8 @@ describe('CTraderAdapter', () => {
       const result = await adapter.closeOrder('7654321');
       expect(result.success).toBe(true);
       expect(result.status).toBe('FILLED');
+      expect(result.brokerNativeOrderId).toBe('7654398');
+      expect(result.externalOrderId).toBe('7654321');
       expect(findRequest(server, CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ)!.payload).toMatchObject({
         ctidTraderAccountId: 1234567,
         positionId: 7654321,
@@ -1842,6 +1844,49 @@ describe('CTraderAdapter', () => {
         server.requests.filter((r) => r.payloadType === CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ),
       ).toHaveLength(1);
     }, 15000);
+
+    it.each(['partial-event', 'short-volume', 'missing-deal', 'wrong-order', 'server-event'])(
+      'keeps incomplete native close evidence unresolved: %s',
+      async (fault) => {
+        scriptReconcile([SAMPLE_POSITION], []);
+        server.on(CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ, (payload, envelope) =>
+          echo(
+            CTRADER_PAYLOAD_TYPE.EXECUTION_EVENT,
+            {
+              ctidTraderAccountId: payload.ctidTraderAccountId,
+              executionType: fault === 'partial-event' ? 11 : 3,
+              isServerEvent: fault === 'server-event',
+              order: fault === 'wrong-order' ? { orderId: 7654397 } : undefined,
+              deal:
+                fault === 'missing-deal'
+                  ? undefined
+                  : {
+                      dealId: 7654399,
+                      orderId: 7654398,
+                      positionId: payload.positionId,
+                      symbolId: 101,
+                      tradeSide: 2,
+                      dealStatus: 2,
+                      volume: payload.volume,
+                      filledVolume: fault === 'short-volume' ? 500_000 : payload.volume,
+                      executionPrice: 1.087,
+                      executionTimestamp: 1757000000456,
+                    },
+            },
+            envelope,
+          ),
+        );
+        await connectDemo();
+        await expect(adapter.closeOrder('7654321')).rejects.toMatchObject({
+          code: BrokerErrorCode.BROKER_SERVER_ERROR,
+          dispatchCertainty: ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+          isRetryable: false,
+        });
+        expect(
+          server.requests.filter((r) => r.payloadType === CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ),
+        ).toHaveLength(1);
+      },
+    );
 
     it('converts partial close lot sizes into cents', async () => {
       scriptReconcile([SAMPLE_POSITION], []);

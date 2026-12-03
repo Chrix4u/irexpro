@@ -2910,24 +2910,51 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
       );
     }
-    const filled =
-      event.executionType === CtraderExecutionType.ORDER_FILLED ||
-      event.executionType === CtraderExecutionType.ORDER_PARTIAL_FILL;
-    const filledCents = event.deal?.filledVolume;
+    const deal = event.deal;
+    // Only a correlated, complete native deal proves this requested close.
+    // A partial or malformed response may have reduced exposure but must not
+    // close the local trade or imply that the request can be sent again.
+    if (
+      event.executionType !== CtraderExecutionType.ORDER_FILLED ||
+      event.isServerEvent === true ||
+      !deal ||
+      deal.positionId !== position.positionId ||
+      !Number.isSafeInteger(deal.orderId) ||
+      deal.orderId <= 0 ||
+      !Number.isSafeInteger(deal.dealId) ||
+      deal.dealId <= 0 ||
+      (event.order != null && event.order.orderId !== deal.orderId) ||
+      deal.symbolId !== position.tradeData.symbolId ||
+      deal.tradeSide !==
+        (position.tradeData.tradeSide === CtraderTradeSide.BUY
+          ? CtraderTradeSide.SELL
+          : CtraderTradeSide.BUY) ||
+      deal.dealStatus !== CtraderDealStatus.FILLED ||
+      deal.filledVolume !== volumeCents ||
+      deal.volume !== volumeCents ||
+      typeof deal.executionPrice !== 'number' ||
+      !Number.isFinite(deal.executionPrice) ||
+      deal.executionPrice <= 0 ||
+      !Number.isSafeInteger(deal.executionTimestamp) ||
+      deal.executionTimestamp <= 0 ||
+      symbolLotSizeCents === undefined
+    ) {
+      throw new BrokerAdapterError(
+        BrokerErrorCode.BROKER_SERVER_ERROR,
+        'Complete native close evidence unavailable; provider outcome unresolved',
+        undefined,
+        false,
+        ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+      );
+    }
     return {
-      success: filled,
+      success: true,
       externalOrderId: String(position.positionId),
-      filledPrice: filled ? wirePriceToDecimalString(event.deal?.executionPrice) : undefined,
-      // Sprint 50 PR-3: partial closes report the actually-filled quantity.
-      filledQuantity:
-        filled && filledCents !== undefined && filledCents > 0 && symbolLotSizeCents !== undefined
-          ? volumeCentsToLotString(filledCents, symbolLotSizeCents)
-          : undefined,
-      filledAt:
-        filled && event.deal?.executionTimestamp
-          ? new Date(event.deal.executionTimestamp)
-          : undefined,
-      status: filled ? 'FILLED' : 'FAILED',
+      brokerNativeOrderId: String(deal.orderId),
+      filledPrice: wirePriceToDecimalString(deal.executionPrice),
+      filledQuantity: volumeCentsToLotString(deal.filledVolume, symbolLotSizeCents),
+      filledAt: new Date(deal.executionTimestamp),
+      status: 'FILLED',
       brokerMessage: `Close executionType ${event.executionType}`,
       rawResponse: response.payload,
     };
