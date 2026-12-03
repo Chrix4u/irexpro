@@ -1784,6 +1784,41 @@ describe('CTraderAdapter', () => {
       ).toHaveLength(2);
     });
 
+    it.each(['account', 'missing-account', 'position', 'order', 'deal'])(
+      'refuses to attribute a mismatched close response: %s',
+      async (fault) => {
+        scriptReconcile([SAMPLE_POSITION], []);
+        server.on(CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ, (payload, envelope) =>
+          echo(
+            CTRADER_PAYLOAD_TYPE.EXECUTION_EVENT,
+            {
+              ctidTraderAccountId:
+                fault === 'missing-account'
+                  ? undefined
+                  : fault === 'account'
+                    ? Number(payload.ctidTraderAccountId) + 1
+                    : payload.ctidTraderAccountId,
+              executionType: 3,
+              position:
+                fault === 'position' ? { positionId: Number(payload.positionId) + 1 } : undefined,
+              order: fault === 'order' ? { positionId: Number(payload.positionId) + 1 } : undefined,
+              deal: fault === 'deal' ? { positionId: Number(payload.positionId) + 1 } : undefined,
+            },
+            envelope,
+          ),
+        );
+        await connectDemo();
+        await expect(adapter.closeOrder('7654321')).rejects.toMatchObject({
+          code: BrokerErrorCode.BROKER_SERVER_ERROR,
+          dispatchCertainty: ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+          isRetryable: false,
+        });
+        expect(
+          server.requests.filter((r) => r.payloadType === CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ),
+        ).toHaveLength(1);
+      },
+    );
+
     it('converts partial close lot sizes into cents', async () => {
       scriptReconcile([SAMPLE_POSITION], []);
       await connectDemo();

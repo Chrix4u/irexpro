@@ -2847,6 +2847,22 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       response,
       CTRADER_PAYLOAD_TYPE.EXECUTION_EVENT,
     );
+    // A correlated envelope does not by itself establish account/position
+    // identity. Never report a foreign execution as this close's outcome.
+    if (
+      event.ctidTraderAccountId !== parseCtraderId(session.accountId, 'ctidTraderAccountId') ||
+      (event.position?.positionId != null && event.position.positionId !== position.positionId) ||
+      (event.order?.positionId != null && event.order.positionId !== position.positionId) ||
+      (event.deal?.positionId != null && event.deal.positionId !== position.positionId)
+    ) {
+      throw new BrokerAdapterError(
+        BrokerErrorCode.BROKER_SERVER_ERROR,
+        'Close response identity is inconsistent; provider outcome unresolved',
+        undefined,
+        false,
+        ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+      );
+    }
     if (event.executionType === CtraderExecutionType.ORDER_REJECTED) {
       return {
         success: false,
@@ -2884,15 +2900,15 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         await new Promise<void>((resolve) => setTimeout(resolve, 100));
       }
 
-      return {
-        success: false,
-        externalOrderId: String(position.positionId),
-        status: 'FAILED',
-        brokerMessage:
-          `Close was accepted but provider reconciliation did not confirm the requested volume reduction ` +
-          `within 5000ms (remainingVolume=${remainingVolume}, expected<=${expectedRemainingVolume})`,
-        rawResponse: response.payload,
-      };
+      // Acceptance is not a definitive rejection. If the subsequent
+      // observation is inconclusive, do not invite another close attempt.
+      throw new BrokerAdapterError(
+        BrokerErrorCode.BROKER_SERVER_ERROR,
+        'Close accepted; requested volume reduction remains unverified',
+        undefined,
+        false,
+        ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+      );
     }
     const filled =
       event.executionType === CtraderExecutionType.ORDER_FILLED ||
