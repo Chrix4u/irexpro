@@ -477,7 +477,7 @@ interface OpenAiTradeRow {
   external_order_id: string | null;
   external_position_id: string | null;
   verified_stored_position_id: string | null;
-  instrument:
+  instrument: string;
   direction: 'BUY' | 'SELL';
   max_favorable_pnl: string | number | null;
   max_adverse_pnl: string | number | null;
