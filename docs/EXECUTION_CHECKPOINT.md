@@ -3,7 +3,7 @@
 ## Repository and verified V1 identity
 
 - Canonical repository: `Chrix4u/irexpro`.
-- Main baseline at checkpoint creation: `fe33079bd5da2abbd1b8f8566c5957d8a79bd083`.
+- Main baseline at latest checkpoint refresh: `5f51d617ec8050c7561eac8bc3e095e2f481fb3c` (PR #961 merged).
 - V1 trading intelligence is the existing NestJS Plan-B/M1 engine in `apps/api`, identified by persisted versions `external-provider/irexpro-multimodel-ensemble-v1/demo-v1` and `external-provider/irexpro-m1-tactical/m1-tactical-v2-m5-lifecycle`.
 - The Python `baseline-xgboost-v0.1.0` registry fallback is a separate heuristic scaffold, not V1. V4/V85 are separate shadow-only challengers with no execution authority.
 - The authenticated staged candidate `5828054df88a6f5a308977fcbfdc68dd8e1f117e` remains staged, not activated; its runtime manifest still says `CANDIDATE_ONLY_NOT_DEPLOYABLE`.
@@ -51,6 +51,17 @@
 7. Deploy only a verified immutable candidate after exact-head CI, migration compatibility, rollback and measured health evidence pass.
 
 No production DB mutation, broker order, LIVE/DEMO session start, trading configuration change, PM2 restart or runtime activation was performed by this checkpoint.
+
+
+## 2026-12-04 session continuation — current read-only evidence
+
+- Rechecked the staging maintenance drain: 258 unresolved historical orders; zero non-ended sessions, open/pending trades, unexpired grants or pending confirmations. The staging fence remains held at revision 2. This does not certify broker/worker drain.
+- Paper terminal allocation dry run: 435 eligible exact terminal allocations; 2,964 orphan allocations excluded. No rows changed.
+- Completed a fresh authenticated, read-only native DEMO history plan for all 258 unresolved orders across two exact owner-scoped cTrader accounts. Both accounts had zero open positions and zero working orders; all 142 history windows completed. The private owner-only receipt verified all 248 candidate identity/version snapshots after provider reads and passed its digest/scope integrity check.
+- Current classification: 248 exact native-market-close candidates and 10 exceptions: 1 invalid local exit price, 4 unproven close-dispatch timestamps, 1 non-market native close, 2 absent closing deals, and 2 native/local economics mismatches. Exceptions remain pending. The receipt is stored under the restricted iRexPro secure-artifacts root; no account IDs, credentials or receipt payload were committed.
+- No repair transaction was executed. The accounting apply path still requires independent approval bound to the exact receipt, owner, held maintenance revision/token and fresh locked cohort. No production or staging financial rows changed.
+- PR #961 merged as `5767c26218c2de94723e6c39f57bd0e66957388f`; PR #965 merged as `5f51d617ec8050c7561eac8bc3e095e2f481fb3c`. The 256 MiB PM2 ceiling is applied to the isolated read-only loss-pattern watcher only; post-reload stability monitoring is in progress. No core API/web/admin/AI service was restarted.
+- Next: independently review the 10 exceptions; obtain separately approved exact-receipt accounting authorization before booking the 248 candidates; maintain the staging/production maintenance hold; continue owner-scoped broker/session binding and prospective V1/Plan-B model evaluation. No production activation, broker order, LIVE/DEMO session start, PM2 restart or runtime switch occurred.
 
 ### Verified native position fallback geometry guard — 2026-12-04
 - [x] Independently reviewed the verified stored order-to-position telemetry fallback. Added a fail-closed requirement that the current broker snapshot independently matches the stored trade's instrument, direction, filled lot size and opening fill price before recovered identity can update path telemetry. Existing explicit `external_position_id` resolution is unchanged.
