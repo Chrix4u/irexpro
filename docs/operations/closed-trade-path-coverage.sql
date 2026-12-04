@@ -1,9 +1,14 @@
 -- Read-only operator diagnostic. No broker calls, order actions, or financial writes.
--- Run on the authorized database with psql -X -v ON_ERROR_STOP=1.
+-- Run on the authorized database with psql -X -v ON_ERROR_STOP=1 -v owner_user_id=<authorized-user>.
 -- Output is aggregate only; no user/account/position identifiers.
--- Scope: Pepperstone cTrader DEMO, AI-origin trades opened in the last 48 hours.
+-- Scope: one explicitly supplied owner_user_id; Pepperstone cTrader DEMO AI-origin trades opened in the last 48 hours.
 -- An exact stored order/position link establishes an identity discrepancy;
 -- it does not by itself prove that a live broker snapshot contained the position.
+\if :{?owner_user_id}
+\else
+  \echo Refusing diagnostic: owner_user_id is required for tenant scope.
+  \quit 3
+\endif
 BEGIN TRANSACTION READ ONLY;
 SET LOCAL statement_timeout = '15s';
 SET LOCAL lock_timeout = '2s';
@@ -15,6 +20,7 @@ WITH cohort AS (
     AND b.user_id = t.user_id
   WHERE b.broker_id = 'pepperstone-ctrader'
     AND b.account_type = 'DEMO'
+    AND t.user_id = :'owner_user_id'
     AND t.signal_id IS NOT NULL
     AND t.opened_at >= now() - interval '48 hours'
     AND t.status IN ('OPEN', 'CLOSED', 'RECONCILIATION_PENDING')
@@ -92,6 +98,7 @@ WITH cohort AS (
     AND b.user_id = t.user_id
   WHERE b.broker_id = 'pepperstone-ctrader'
     AND b.account_type = 'DEMO'
+    AND t.user_id = :'owner_user_id'
     AND t.signal_id IS NOT NULL
     AND t.status = 'CLOSED'
     AND t.opened_at >= now() - interval '48 hours'
