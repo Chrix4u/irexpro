@@ -207,7 +207,7 @@ module.exports={ROOT,REPORT,ARTIFACT,SOURCE,groupStatus,groupRouteAndObservedPat
  readJournal,writeSummary};
 if(require.main===module){
  try{
-  const r=writeSummary();
+  const r=writeSummary(ROOT);
   console.log('PROSPECTIVE_ENTRY_OBSERVATIONAL_SUMMARY',
    JSON.stringify({at:r.generatedAt,enrolled:r.capturedEntries,
     settled:r.settledTrades,net:r.settledNetUsd,
