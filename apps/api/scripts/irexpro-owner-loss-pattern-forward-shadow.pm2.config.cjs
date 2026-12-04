@@ -9,7 +9,7 @@ module.exports={apps:[{
  interpreter:'/home/lightworld/runtime/node24/bin/node',
  exec_mode:'fork',instances:1,watch:false,autorestart:true,
  // Node 24 watcher RSS was observed above 140 MiB with the bounded journal/baseline loaded;
- // avoid a minute-by-minute PM2 recycle while retaining a conservative memory ceiling.
+ // avoid a minute-by-minute PM2 recycle while retaining headroom above observed peaks.
  restart_delay:12000,max_memory_restart:'256M',
  min_uptime:'10s',max_restarts:8,
 }]};
