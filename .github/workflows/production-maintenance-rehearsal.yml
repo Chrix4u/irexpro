@@ -89,7 +89,6 @@ concurrency:
 env:
   NODE_VERSION: "22"
   PNPM_VERSION: "10.34.5"
-  POSTGRES_CONTAINER_IMAGE: postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55 # Docker Official Image
   POSTGRES_PASSWORD: ci_disposable_password
   CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
   DB_HOST: localhost
@@ -753,6 +752,83 @@ jobs:
     services:
       postgres:
         image: postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55 # Docker Official Image
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_disposable_password
+          POSTGRES_DB: irexpro_maintenance_rehearsal
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d irexpro_maintenance_rehearsal"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Verify exact candidate checkout
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies from frozen lockfile
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the certified API dist
+        working-directory: apps/api
+        run: pnpm exec nest build
+
+      - name: Materialize the packaged api runtime (production dependencies)
+        run: |
+          set -Eeuo pipefail
+          pnpm --filter @irexpro/api --prod deploy --legacy "$RUNNER_TEMP/packaged-api"
+          test -f "$RUNNER_TEMP/packaged-api/package.json"
+          test -d "$RUNNER_TEMP/packaged-api/node_modules"
+
+      - name: Run the packaged hosted-layout rehearsal (windows, upgrade, negatives)
+        run: |
+          set -Eeuo pipefail
+          node scripts/deployment/packaged-hosted-layout-rehearsal.cjs \
+            --workdir "$RUNNER_TEMP/packaged-rehearsal" \
+            --api-root "$RUNNER_TEMP/packaged-api" | tee "$RUNNER_TEMP/packaged-rehearsal.out"
+          grep -q 'PACKAGED_REHEARSAL_PASS' "$RUNNER_TEMP/packaged-rehearsal.out"
+          grep -q '"upgradeWindow":true' "$RUNNER_TEMP/packaged-rehearsal.out"
+
+      - name: Verify the upgraded disposable ledger state
+        run: |
+          set -Eeuo pipefail
+          psql() { PGPASSWORD="$DB_PASSWORD" command psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d irexpro_maintenance_rehearsal_upgrade -At -v ON_ERROR_STOP=1 -c "$1"; }
+          # The upgrade window ended on the pending-mismatch negative, which
+          # leaves the representative predecessor ledger (86 records, orphan
+          # record included) untouched; window B proved 86 -> 92 first.
+          test "$(psql "SELECT count(*) FROM migrations")" -eq 86
+          test "$(psql "SELECT count(*) FROM migrations WHERE name='BackfillBrokerCloseBarrierReasons1793495100000'")" -eq 1
+
+
+  postgres18-packaged-compatibility:
+    name: Packaged hosted layout compatibility on PostgreSQL 18.1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:18.1-bookworm@sha256:99c4aa9886879ca26fb9fb99185a087ace6299b14fc23f96c2f07033653e04ed # Docker Official Image
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: ci_disposable_password
