@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const fs=require('node:fs'),path=require('node:path');
-const {FIRST_PROSPECTIVE,q,eligibleRow,sessionAttributionKey,groupBySession,episodes,summary,audit}=
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {FIRST_PROSPECTIVE,q,eligibleRow,sessionAttributionKey,groupBySession,episodes,summary,audit,resolveAuditWindow,writePrivateReport}=
  require('./audit-planb-reversal-continuation-prospective.cjs');
 const USER='11111111-1111-4111-8111-111111111111';
 const row=(at='2026-11-13T01:00:00.000Z',patch={})=>({
@@ -81,6 +81,39 @@ test('outcome summaries do not equate missing quotes with trades or allow automa
  assert.equal(x.brokerOrderAuthority,'NONE');
  assert.equal(x.autoPromotionAllowed,false);
 });
+test('default audit window is rolling, prospective and never exceeds the 48-hour query bound',()=>{
+ const now=Date.parse('2026-12-04T12:00:00.000Z');
+ const window=resolveAuditWindow({},now);
+ assert.equal(window.to,'2026-12-04T12:00:00.000Z');
+ assert.equal(Date.parse(window.to)-Date.parse(window.from),48*60*60*1000);
+ assert.equal(window.from,'2026-12-02T12:00:00.000Z');
+ const beforeActivation=resolveAuditWindow({},Date.parse('2026-11-13T12:00:00.000Z'));
+ assert.equal(beforeActivation.from,FIRST_PROSPECTIVE);
+ assert.equal(beforeActivation.to,'2026-11-13T12:00:00.000Z');
+});
+test('explicit audit window overrides remain unchanged for caller-controlled folds',()=>{
+ const env={IREXPRO_REVERSAL_SHADOW_START:'2026-12-03T00:00:00Z',
+  IREXPRO_REVERSAL_SHADOW_END:'2026-12-04T00:00:00Z'};
+ assert.deepEqual(resolveAuditWindow(env,Date.parse('2026-12-05T00:00:00Z')),
+  {from:env.IREXPRO_REVERSAL_SHADOW_START,to:env.IREXPRO_REVERSAL_SHADOW_END});
+});
+
+test('private report replacement is atomic and enforces owner-only directory and file modes',()=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'irexpro-private-report-'));
+ const filename=path.join(directory,'latest.json');
+ try{
+  fs.chmodSync(directory,0o755);
+  fs.writeFileSync(filename,'old report',{mode:0o660});
+  fs.chmodSync(filename,0o660);
+  writePrivateReport(filename,{artifact:'test-only',value:7});
+  assert.equal(fs.statSync(directory).mode&0o777,0o700);
+  assert.equal(fs.statSync(filename).mode&0o777,0o600);
+  assert.deepEqual(JSON.parse(fs.readFileSync(filename,'utf8')),
+   {artifact:'test-only',value:7});
+  assert.deepEqual(fs.readdirSync(directory),['latest.json']);
+ }finally{fs.rmSync(directory,{recursive:true,force:true})}
+});
+
 test('rejects pre-freeze, overlong or malformed windows before querying',async()=>{
  const db={query(){throw Error('query should not run')}};
  await assert.rejects(audit(db,USER,'2026-11-12T23:00:00Z','2026-11-13T01:00:00Z'),/INVALID_OWNER/);

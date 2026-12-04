@@ -141,6 +141,27 @@ function summary(rows){
   minimumSampleMature:observed>=60&&days.size>=10,
   brokerOrderAuthority:'NONE',autoPromotionAllowed:false};
 }
+function resolveAuditWindow(env=process.env,now=Date.now()){
+ const to=env.IREXPRO_REVERSAL_SHADOW_END||new Date(now).toISOString();
+ const end=at(to);
+ const defaultFrom=end===null?FIRST_PROSPECTIVE:
+  new Date(Math.max(at(FIRST_PROSPECTIVE),end-48*3600000)).toISOString();
+ return {from:env.IREXPRO_REVERSAL_SHADOW_START||defaultFrom,to};
+}
+function writePrivateReport(filename,report){
+ const directory=path.dirname(filename);
+ fs.mkdirSync(directory,{recursive:true,mode:0o700});
+ fs.chmodSync(directory,0o700);
+ const temporary=filename+'.'+process.pid+'.'+Date.now()+'.tmp';
+ try{
+  fs.writeFileSync(temporary,JSON.stringify(report,null,2),{mode:0o600,flag:'wx'});
+  fs.chmodSync(temporary,0o600);
+  fs.renameSync(temporary,filename);
+  fs.chmodSync(filename,0o600);
+ }finally{
+  if(fs.existsSync(temporary))fs.unlinkSync(temporary);
+ }
+}
 async function audit(db,user,from,to,now=Date.now()){
  const start=at(from),end=at(to);
  if(!/^[0-9a-f-]{36}$/i.test(user||'')||start===null||end===null||
@@ -222,12 +243,10 @@ async function main(){
   connectionTimeoutMillis:6000,statement_timeout:22000});
  try{
   await db.connect();
-  const to=process.env.IREXPRO_REVERSAL_SHADOW_END||new Date().toISOString();
-  const from=process.env.IREXPRO_REVERSAL_SHADOW_START||FIRST_PROSPECTIVE;
+  const {from,to}=resolveAuditWindow();
   const r=await audit(db,process.env.VPS_FOREX_SCANNER_USER_ID,from,to);
   const out='/home/lightworld/webapps/irexpro-research/reversal-continuation-prospective/latest.json';
-  fs.mkdirSync(path.dirname(out),{recursive:true,mode:0o700});
-  fs.writeFileSync(out,JSON.stringify(r,null,2),{mode:0o600});
+  writePrivateReport(out,r);
   console.log('REVERSAL_CONTINUATION_PROSPECTIVE '+JSON.stringify({
    from:r.from,to:r.to,observerCoverage:r.observerCoverage,
    rawMismatchDecisions:r.rawMismatchDecisions,
@@ -236,7 +255,7 @@ async function main(){
    comparisonExcluded:r.comparisonExcluded}));
  }finally{await db.end()}
 }
-module.exports={ARTIFACT,FIRST_PROSPECTIVE,q,eligibleRow,sessionAttributionKey,groupBySession,episodes,summary,audit,quoteEligible};
+module.exports={ARTIFACT,FIRST_PROSPECTIVE,q,eligibleRow,sessionAttributionKey,groupBySession,episodes,summary,audit,quoteEligible,resolveAuditWindow,writePrivateReport};
 if(require.main===module)main().catch(e=>{
  console.error('REVERSAL_CONTINUATION_PROSPECTIVE_FAILED',e.code||'',
   String(e.message||'UNKNOWN').slice(0,200));process.exitCode=1;
