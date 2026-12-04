@@ -476,6 +476,7 @@ interface OpenAiTradeRow {
   broker_connection_id: string;
   external_order_id: string | null;
   external_position_id: string | null;
+  verified_stored_position_id: string | null;
   instrument: string;
   direction: 'BUY' | 'SELL';
   max_favorable_pnl: string | number | null;
@@ -648,15 +649,36 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
           ) {
             continue;
           }
-          const positions = new Map(
-            snapshot.positions.map((position) => [position.externalOrderId, position] as const),
-          );
-
           for (const trade of trades) {
-            const providerPositionId = trade.external_position_id ?? trade.external_order_id;
+            const verifiedStoredPositionId = trade.verified_stored_position_id;
+            const telemetryOnlyPositionResolution =
+              !trade.external_position_id &&
+              !!verifiedStoredPositionId &&
+              verifiedStoredPositionId !== trade.external_order_id;
+            const providerPositionId =
+              trade.external_position_id ?? verifiedStoredPositionId ?? trade.external_order_id;
             if (!providerPositionId) continue;
-            const position = positions.get(providerPositionId);
+            const matchingPositions = snapshot.positions.filter(
+              (position) => position.externalOrderId === providerPositionId,
+            );
+            if (matchingPositions.length !== 1) continue;
+            const position = matchingPositions[0];
             if (!position || position.markIsStale === true) continue;
+            // The recovered stored identity may restore telemetry only after
+            // the live broker snapshot independently agrees with the trade's
+            // instrument, side, filled size and opening price.
+            if (
+              telemetryOnlyPositionResolution &&
+              (!sameLiveFxInstrument(position.instrument, trade.instrument) ||
+                position.direction !== trade.direction ||
+                finite(position.lotSize) === null ||
+                finite(trade.lot_size) === null ||
+                finite(position.lotSize) !== finite(trade.lot_size) ||
+                finite(position.openPrice) === null ||
+                finite(trade.fill_price) === null ||
+                finite(position.openPrice) !== finite(trade.fill_price))
+            )
+              continue;
             // LIVE observations require a fresh, matching provider position.
             // This cannot confer exit authority or change provider orders.
             if (
@@ -697,6 +719,12 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
               peakObservedAt,
               observedAt: markTime,
             });
+
+            // A stored order-to-position proof may restore telemetry identity,
+            // but it must never widen the existing trade/exit authority. Keep
+            // every LIVE/DEMO exit and amendment path on the trade's own
+            // external_position_id/external_order_id identity.
+            if (telemetryOnlyPositionResolution) continue;
 
             // Observation is shared; existing DEMO-only execution pilots stay fenced.
             if (accountMode === 'LIVE') {
@@ -3316,6 +3344,13 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
         t.broker_connection_id,
         t.external_order_id,
         t.external_position_id,
+        CASE
+          WHEN t.external_position_id IS NULL
+            AND verified_order_position.candidate_count = 1
+            AND verified_order_position.valid_count = 1
+          THEN verified_order_position.provider_position_id
+          ELSE NULL
+        END AS verified_stored_position_id,
         t.instrument,
         t.direction,
         t.lot_size,
@@ -3355,6 +3390,42 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
       FROM trading.trades t
       LEFT JOIN trading.trade_intents ti ON ti.id = t.trade_intent_id
         AND ti.user_id = t.user_id AND ti.broker_connection_id = t.broker_connection_id
+      -- Resolve only a unique, ownership-bound FILLED market entry. This
+      -- native reference is eligible for telemetry; it does not confer exit authority.
+      LEFT JOIN LATERAL (
+        SELECT
+          count(*) AS candidate_count,
+          count(*) FILTER (WHERE valid_proof) AS valid_count,
+          max(provider_position_id) FILTER (WHERE valid_proof) AS provider_position_id
+        FROM (
+          SELECT
+            o.provider_position_id,
+            (
+              o.provider_order_id ~ '^[1-9][0-9]*$'
+              AND o.provider_position_id ~ '^[1-9][0-9]*$'
+              AND o.instrument = t.instrument
+              AND o.direction = t.direction
+              AND o.filled_quantity IS NOT NULL
+              AND o.avg_fill_price IS NOT NULL
+              AND t.lot_size IS NOT NULL
+              AND t.fill_price IS NOT NULL
+              AND o.filled_quantity > 0
+              AND o.avg_fill_price > 0
+              AND t.lot_size > 0
+              AND t.fill_price > 0
+              AND o.filled_quantity = t.lot_size
+              AND o.avg_fill_price = t.fill_price
+            ) AS valid_proof
+          FROM trading.orders o
+          WHERE t.external_position_id IS NULL
+            AND o.trade_id = t.id
+            AND o.user_id = t.user_id
+            AND o.broker_connection_id = t.broker_connection_id
+            AND o.order_kind = 'MARKET'
+            AND o.status = 'FILLED'
+            AND o.provider_order_id = t.external_order_id
+        ) proof
+      ) verified_order_position ON true
       LEFT JOIN LATERAL (
         SELECT sizing_inputs
         FROM trading.capital_allocations ca0
