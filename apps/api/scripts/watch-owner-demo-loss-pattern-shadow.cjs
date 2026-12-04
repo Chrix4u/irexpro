@@ -25,10 +25,14 @@ const SQL=[
  't.opened_at,t.closed_at,t.status,t.instrument,t.direction,',
  't.lot_size,t.realised_pnl,t.commission,t.swap,t.close_reason,',
  't.max_favorable_pnl,t.max_adverse_pnl,t.path_observation_count,',
- 'ti.id::text intent_id,ti.metadata,ti.created_at intent_at,',
- 'd.id::text decision_id,d.evaluated_at decision_at,d.candidate,d.governance,',
- "ca.sizing_inputs->>'finalRiskAtStop' initial_risk,",
- "ca.sizing_inputs->>'riskAmount' fallback_risk",
+ 'ti.id::text intent_id,',
+ "CASE WHEN t.status='OPEN' AND NOT (t.id::text = ANY($4::text[])) THEN ti.metadata ELSE '{}'::jsonb END AS metadata,",
+ 'ti.created_at intent_at,',
+ 'd.id::text decision_id,d.evaluated_at decision_at,',
+ "CASE WHEN t.status='OPEN' AND NOT (t.id::text = ANY($4::text[])) THEN d.candidate ELSE '{}'::jsonb END AS candidate,",
+ "CASE WHEN t.status='OPEN' AND NOT (t.id::text = ANY($4::text[])) THEN d.governance ELSE '{}'::jsonb END AS governance,",
+ "CASE WHEN t.status='OPEN' AND NOT (t.id::text = ANY($4::text[])) THEN ca.sizing_inputs->>'finalRiskAtStop' ELSE NULL END AS initial_risk,",
+ "CASE WHEN t.status='OPEN' AND NOT (t.id::text = ANY($4::text[])) THEN ca.sizing_inputs->>'riskAmount' ELSE NULL END AS fallback_risk",
  'FROM trading.trades t',
  'JOIN broker.broker_connections b ON b.id=t.broker_connection_id AND b.user_id=t.user_id',
  'JOIN trading.trade_intents ti ON ti.id=t.trade_intent_id',
@@ -36,10 +40,10 @@ const SQL=[
  'LEFT JOIN LATERAL (SELECT d.id,d.evaluated_at,d.candidate,d.governance',
  'FROM trading.m1_tactical_decisions d WHERE d.user_id=t.user_id',
  'AND d.broker_connection_id=t.broker_connection_id AND d.trade_intent_id=ti.id',
- 'AND d.evaluated_at<=t.opened_at ORDER BY d.evaluated_at DESC,d.id DESC LIMIT 1) d ON TRUE',
+ "AND d.evaluated_at<=t.opened_at ORDER BY d.evaluated_at DESC,d.id DESC LIMIT 1) d ON t.status='OPEN' AND NOT (t.id::text = ANY($4::text[]))",
  'LEFT JOIN LATERAL (SELECT ca.sizing_inputs FROM trading.capital_allocations ca',
  'WHERE ca.user_id=t.user_id AND ca.trade_intent_id=ti.id',
- 'AND ca.created_at<=t.opened_at ORDER BY ca.created_at DESC,ca.id DESC LIMIT 1) ca ON TRUE',
+ "AND ca.created_at<=t.opened_at ORDER BY ca.created_at DESC,ca.id DESC LIMIT 1) ca ON t.status='OPEN' AND NOT (t.id::text = ANY($4::text[]))",
  'WHERE t.user_id=$1 AND b.user_id=$1 AND b.broker_id=$2',
  "AND b.account_type='DEMO' AND b.account_currency='USD'",
  "AND b.deleted_at IS NULL AND t.account_currency='USD'",
@@ -435,18 +439,21 @@ function writeSummary(root,marker,baseline,events){
  fs.renameSync(temp,p);
  return report;
 }
-async function readTrades(client,owner,activation){
+async function readTrades(client,owner,activation,stages=new Map()){
+ const alreadyCaptured=[...stages.entries()]
+  .filter(([,m])=>m?.has('ENTRY')||m?.has('ENTRY_MISSED'))
+  .map(([key])=>String(key)).sort();
  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
  try{
   await client.query("SET LOCAL statement_timeout='12000ms'");
-  const rows=(await client.query(SQL,[owner,'pepperstone-ctrader',activation])).rows;
+  const rows=(await client.query(SQL,[owner,'pepperstone-ctrader',activation,alreadyCaptured])).rows;
   if(rows.length>MAX_ROWS)throw Error('SHADOW_DB_SCAN_TOO_LARGE');
   await client.query('COMMIT');return rows;
  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e}
 }
 async function tick({client,owner,marker,baseline,root,now=Date.now()}){
- const rows=await readTrades(client,owner,marker.activatedAt);
  const events=readJournal(root,now),stages=setStages(events);
+ const rows=await readTrades(client,owner,marker.activatedAt,stages);
  let added=0;
  for(const row of rows){
   const stagesForTrade=stages.get(String(row.trade_key));

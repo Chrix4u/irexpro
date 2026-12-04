@@ -41,6 +41,14 @@ test('SQL strictly DEMO USD Pepperstone owner scoped and read-only',()=>{
  assert.match(m.SQL,/t\.opened_at >= \$3::timestamptz/);
  assert.doesNotMatch(m.SQL,/\b(?:UPDATE|DELETE|INSERT)\b/i);
 });
+test('closed trades do not transfer large pre-entry JSONB payloads or execute their lateral lookups',()=>{
+ assert.match(m.SQL,/CASE WHEN t\.status='OPEN' AND NOT \(t\.id::text = ANY\(\$4::text\[\]\)\) THEN ti\.metadata ELSE '\{\}'::jsonb END AS metadata/);
+ assert.match(m.SQL,/CASE WHEN t\.status='OPEN' AND NOT \(t\.id::text = ANY\(\$4::text\[\]\)\) THEN d\.candidate ELSE '\{\}'::jsonb END AS candidate/);
+ assert.match(m.SQL,/CASE WHEN t\.status='OPEN' AND NOT \(t\.id::text = ANY\(\$4::text\[\]\)\) THEN d\.governance ELSE '\{\}'::jsonb END AS governance/);
+ assert.match(m.SQL,/d ON t\.status='OPEN' AND NOT \(t\.id::text = ANY\(\$4::text\[\]\)\)/);
+ assert.match(m.SQL,/ca ON t\.status='OPEN' AND NOT \(t\.id::text = ANY\(\$4::text\[\]\)\)/);
+});
+
 test('only OPEN, on-time and pre-existing decision data form a frozen entry',()=>{
  assert.equal(m.frozenEntry(row(),when+15000).route,'CONFIRMED_REVERSAL');
  assert.equal(m.frozenEntry(row(),when+90001),null);
@@ -155,6 +163,18 @@ test('settlement cannot be graded when broker closed before frozen entry timesta
   realised_pnl:'-55',commission:'-12',swap:'0'}),m.setStages([e]),when+160000,baseline);
  assert.equal(closed.some(x=>x.stage==='SETTLED'),false);
 });
+test('already enrolled open trades omit repeated entry-time JSONB lookups',async()=>{
+ const calls=[];
+ const stages=new Map([
+  [key,new Map([['ENTRY',{}]])],
+  ['c1a0e628-09cb-4d89-868c-cbb88d6cb7b4',new Map([['ENTRY_MISSED',{}]])],
+ ]);
+ const db={query:async(sql,params)=>{calls.push({sql,params});return {rows:[]}}};
+ await m.readTrades(db,owner,new Date(when-1000).toISOString(),stages);
+ const query=calls.find(x=>x.sql===m.SQL);
+ assert.deepEqual(query.params[3],[key,'c1a0e628-09cb-4d89-868c-cbb88d6cb7b4'].sort());
+});
+
 test('worker tick fetches and persists frozen candle fingerprints once',async()=>{
  const {QUERY}=require('./owner-demo-entry-candlestick-context.cjs');
  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'irexpro-entry-wick-'));
