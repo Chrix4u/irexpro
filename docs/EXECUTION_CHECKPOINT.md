@@ -25,3 +25,12 @@
 4. Re-establish PR-backed main provenance, run exact-head CI, then prepare a guarded staging candidate only after runtime identity and quiescence are proven.
 
 No deployment, PM2 restart, order replay, broker risk change or production data mutation was performed.
+
+
+## Owner rollout direction — 2026-12-04
+- Target: production-ready controlled pilot with a small invited customer cohort before broad rollout.
+- Do not disable existing LIVE flag, broker connections, models, strategies or trading capabilities as a precautionary shortcut; no trading configuration change is authorized by this instruction.
+- Build once and verify/deploy the same immutable release (source commit, image/build digest, model artifacts, API contract and migrations) to pilot. Only environment secrets, tenant/account credentials, entitlements and explicit account risk profiles vary.
+- Preserve broker certification, final-dispatch, risk, reconciliation and tenant-isolation safeguards. Improve them; do not bypass them. Certification remains provider-route-specific.
+- Pilot readiness requires exact-head CI/provenance, runtime identity, migration compatibility, atomic maintenance admission/drain, broker-native uncertain-order reconciliation, per-tenant isolation, security/privacy, monitoring/alerts, backups/restore, rollback and support runbooks.
+- No LIVE flag or other configuration was changed in response to this direction.
