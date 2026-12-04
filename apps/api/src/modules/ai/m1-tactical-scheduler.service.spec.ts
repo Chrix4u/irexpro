@@ -242,6 +242,11 @@ describe('M1 tactical aligned-currency exposure guard', () => {
   function guardHarness(
     allocatedCapital: number,
     positions: Array<{ instrument: string; direction: 'BUY' | 'SELL'; riskAtStop: number | null }>,
+    approvedLiveExecutionPolicy?: {
+      maxTradeRiskPercent: string;
+      currencyExposureReducePercent: number;
+      currencyExposureBlockPercent: number;
+    },
   ) {
     const evidence = {
       loadOpenPaperRiskPositions: jest.fn().mockResolvedValue(positions),
@@ -250,6 +255,7 @@ describe('M1 tactical aligned-currency exposure guard', () => {
       getUserCapitalAllocationState: jest.fn().mockResolvedValue({
         hasAllocation: true,
         allocatedCapital: String(allocatedCapital),
+        ...(approvedLiveExecutionPolicy ? { approvedLiveExecutionPolicy } : {}),
       }),
     } as unknown as AllocationService;
     const service = new M1TacticalSchedulerService(
@@ -318,6 +324,95 @@ describe('M1 tactical aligned-currency exposure guard', () => {
     expect(normal.volumeCap).toBe(4);
     expect(pilot.allowed).toBe(true);
     expect(pilot.volumeCap).toBe(2);
+  });
+
+  it('uses the approved connection-specific LIVE trade-risk ceiling for pre-screen volume', async () => {
+    const { service, allocation } = guardHarness(40000, [], {
+      maxTradeRiskPercent: '0.5',
+      currencyExposureReducePercent: 1,
+      currencyExposureBlockPercent: 1.25,
+    });
+    const result = await (service as any).resolveM1CurrencyExposureGuard(
+      'user-1',
+      'live-conn-1',
+      {
+        instrument: 'EURUSD',
+        direction: 'SELL',
+        entry: 1.11535,
+        stopLoss: 1.11585,
+      },
+      8,
+      false,
+    );
+
+    expect(allocation.getUserCapitalAllocationState).toHaveBeenCalledWith('user-1', 'live-conn-1');
+    expect(result).toMatchObject({
+      allowed: true,
+      volumeCap: 4,
+      decision: { capacity: 'CLEAR' },
+      productFloorBlocked: false,
+    });
+  });
+
+  it('uses approved LIVE aligned-exposure thresholds for the exact broker connection', async () => {
+    const { service, allocation } = guardHarness(
+      40000,
+      [
+        { instrument: 'EURUSD', direction: 'SELL', riskAtStop: 100 },
+        { instrument: 'GBPUSD', direction: 'SELL', riskAtStop: 100 },
+        { instrument: 'USDJPY', direction: 'BUY', riskAtStop: 100 },
+      ],
+      {
+        maxTradeRiskPercent: '0.5',
+        currencyExposureReducePercent: 0.5,
+        currencyExposureBlockPercent: 1,
+      },
+    );
+    const result = await (service as any).resolveM1CurrencyExposureGuard(
+      'user-1',
+      'live-conn-2',
+      {
+        instrument: 'AUDUSD',
+        direction: 'SELL',
+        entry: 0.68712,
+        stopLoss: 0.68762,
+      },
+      8,
+      false,
+    );
+
+    expect(allocation.getUserCapitalAllocationState).toHaveBeenCalledWith('user-1', 'live-conn-2');
+    expect(result.allowed).toBe(true);
+    expect(result.volumeCap).toBeGreaterThan(0);
+    expect(result.volumeCap).toBeLessThan(4);
+    expect(result.decision.capacity).toBe('REDUCED');
+    expect(result.decision.projectedAlignedRiskPercent).toBeLessThan(1);
+  });
+
+  it('fails closed when the approved LIVE trade-risk policy is invalid', async () => {
+    const { service } = guardHarness(40000, [], {
+      maxTradeRiskPercent: '0',
+      currencyExposureReducePercent: 1,
+      currencyExposureBlockPercent: 1.25,
+    });
+    const result = await (service as any).resolveM1CurrencyExposureGuard(
+      'user-1',
+      'live-conn-3',
+      {
+        instrument: 'EURUSD',
+        direction: 'SELL',
+        entry: 1.11535,
+        stopLoss: 1.11585,
+      },
+      4,
+      false,
+    );
+
+    expect(result).toMatchObject({
+      allowed: false,
+      volumeCap: 0,
+      productFloorBlocked: false,
+    });
   });
 
   it('sizes down a fourth same-USD position rather than blocking unrelated pairs', async () => {
