@@ -243,7 +243,7 @@ describe('M1 tactical aligned-currency exposure guard', () => {
     allocatedCapital: number,
     positions: Array<{ instrument: string; direction: 'BUY' | 'SELL'; riskAtStop: number | null }>,
     approvedLiveExecutionPolicy?: {
-      maxTradeRiskPercent: number;
+      maxTradeRiskPercent: string;
       currencyExposureReducePercent: number;
       currencyExposureBlockPercent: number;
     },
@@ -328,7 +328,7 @@ describe('M1 tactical aligned-currency exposure guard', () => {
 
   it('uses the approved connection-specific LIVE trade-risk ceiling for pre-screen volume', async () => {
     const { service, allocation } = guardHarness(40000, [], {
-      maxTradeRiskPercent: 0.25,
+      maxTradeRiskPercent: '0.5',
       currencyExposureReducePercent: 1,
       currencyExposureBlockPercent: 1.25,
     });
@@ -341,14 +341,14 @@ describe('M1 tactical aligned-currency exposure guard', () => {
         entry: 1.11535,
         stopLoss: 1.11585,
       },
-      4,
+      8,
       false,
     );
 
     expect(allocation.getUserCapitalAllocationState).toHaveBeenCalledWith('user-1', 'live-conn-1');
     expect(result).toMatchObject({
       allowed: true,
-      volumeCap: 2,
+      volumeCap: 4,
       decision: { capacity: 'CLEAR' },
       productFloorBlocked: false,
     });
@@ -363,7 +363,7 @@ describe('M1 tactical aligned-currency exposure guard', () => {
         { instrument: 'USDJPY', direction: 'BUY', riskAtStop: 100 },
       ],
       {
-        maxTradeRiskPercent: 0.25,
+        maxTradeRiskPercent: '0.5',
         currencyExposureReducePercent: 0.5,
         currencyExposureBlockPercent: 1,
       },
@@ -377,21 +377,21 @@ describe('M1 tactical aligned-currency exposure guard', () => {
         entry: 0.68712,
         stopLoss: 0.68762,
       },
-      4,
+      8,
       false,
     );
 
     expect(allocation.getUserCapitalAllocationState).toHaveBeenCalledWith('user-1', 'live-conn-2');
     expect(result.allowed).toBe(true);
     expect(result.volumeCap).toBeGreaterThan(0);
-    expect(result.volumeCap).toBeLessThan(2);
+    expect(result.volumeCap).toBeLessThan(4);
     expect(result.decision.capacity).toBe('REDUCED');
     expect(result.decision.projectedAlignedRiskPercent).toBeLessThan(1);
   });
 
   it('fails closed when the approved LIVE trade-risk policy is invalid', async () => {
     const { service } = guardHarness(40000, [], {
-      maxTradeRiskPercent: 0,
+      maxTradeRiskPercent: '0',
       currencyExposureReducePercent: 1,
       currencyExposureBlockPercent: 1.25,
     });
