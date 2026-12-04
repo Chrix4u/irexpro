@@ -286,6 +286,9 @@ describe('Pepperstone DEMO acknowledged entry on a fully closed position', () =>
       [{ ...historicalDeal, openPrice: '1.43799' }],
       [{ ...historicalDeal, realisedPnl: '0' }],
       [{ ...historicalDeal, commission: '0' }],
+      [{ ...historicalDeal, commission: '-8.41' }],
+      [{ ...historicalDeal, swap: '0.01' }],
+      [{ ...historicalDeal, closePrice: '1.43768' }],
       [{ ...historicalDeal, direction: trade.direction }],
     ]) {
       expect(verify({ providerClosedDeals }).matched).toBe(false);
@@ -295,10 +298,21 @@ describe('Pepperstone DEMO acknowledged entry on a fully closed position', () =>
   it('rejects another owner, LIVE, missing position identity and competing terminal entries', () => {
     expect(verify({ accountType: 'LIVE' }).matched).toBe(false);
     expect(verify({ accountUserId: 'other' }).matched).toBe(false);
+    expect(verify({ accountConnectionId: 'another-connection' }).matched).toBe(false);
     expect(verify({ trade: { ...settled, externalPositionId: null } }).matched).toBe(false);
+    expect(verify({ trade: { ...settled, externalPositionId: '0' } }).matched).toBe(false);
+    expect(verify({ trade: { ...settled, externalPositionId: '0008422910' } }).matched).toBe(false);
     expect(
       verify({
         linkedOrders: [entry, { ...entry, id: 'another', status: OrderStatus.FILLED }],
+      }).matched,
+    ).toBe(false);
+    expect(
+      verify({
+        linkedOrders: [
+          entry,
+          { ...entry, id: 'foreign', brokerConnectionId: 'another-connection' },
+        ],
       }).matched,
     ).toBe(false);
     expect(verify({ order: { ...entry, filledQuantity: '0.1' } }).matched).toBe(false);
