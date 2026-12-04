@@ -1,7 +1,7 @@
 # iRexPro Module Acceptance Matrix
 
-Last refreshed: 2026-12-04 UTC  
-Baseline source: `main` at `1e7e684bbf831ee9599ce2b957105ddbbccf4526`  
+Last refreshed: 2026-12-04 UTC
+Baseline source: `main` at `1e7e684bbf831ee9599ce2b957105ddbbccf4526`
 Purpose: separate source implementation, CI evidence, non-production/runtime evidence and production activation. A green source check is never a deployment or settlement approval.
 
 ## Status legend
