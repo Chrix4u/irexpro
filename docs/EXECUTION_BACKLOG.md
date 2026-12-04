@@ -895,3 +895,10 @@ activated automatically.
 - [x] Committed as eda164b9f7e7cd22a6b9e5cf9c04a6bf341cf88b, pushed, and opened PR #974. Exact-head API CI, Required CI Gate, Release Security, Risk Execution Concurrency, Production Maintenance Rehearsal, Hosted Runtime Build Candidate and protected-runner regression workflows all passed.
 - [x] Preserved all 10 native DEMO evidence exceptions as unresolved. Statement-level economic corroboration was not used as native order attribution or proof that a particular local close request caused a deal.
 - [ ] Obtain independent review of PR #974 before merge. This source correction remains undeployed; no historical financial repair or runtime activation is authorized by CI.
+
+
+### Provider close-proof acceptance matrix — 2026-12-04
+- [x] Converted merged PR #974's provider-close guard into a repository-backed acceptance matrix at `docs/reconciliation/PROVIDER_CLOSE_PROOF_ACCEPTANCE_MATRIX.md`, covering missing closing deal, malformed/zero close price, missing P&L/commission/swap, invalid/chronologically impossible timestamps, idempotent pending state, conditional-update race, audit/event semantics, suppression of terminal side effects, positive complete-evidence close, strict LIVE native proof, and separate legacy DEMO backfill.
+- [x] Bound every acceptance row to source-level/unit evidence; explicitly distinguished unit/CI evidence from live provider contract and production runtime certification.
+- [x] Preserved the ten historical reconciliation exceptions as unresolved; no ledger repair, provider request, session start, migration, service restart, or deployment was performed.
+- [ ] Run the matrix against any future close-path/provider-adapter changes and separately obtain authorized non-mutating provider-native identity/economics/dispatch evidence before adjudicating historical exceptions.
