@@ -166,7 +166,6 @@ import {
 } from './ctrader-message-types';
 
 /** Cap on deal-list pagination (infinite-loop guard, documented). */
-const MAX_DEAL_LIST_PAGES = 100;
 /** Page size for deal-list requests (within the 5 req/s historical budget). */
 const DEAL_LIST_MAX_ROWS = 200;
 /** Trendbar lookback multiplier (headroom so `count` bars are returned). */
@@ -1595,43 +1594,63 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
   // ─── Trade history ────────────────────────────────────────────────────────
 
   async getClosedTrades(from: Date, to: Date): Promise<BrokerClosedTrade[]> {
+    const startMs = from instanceof Date ? from.getTime() : Number.NaN;
+    const toMs = to instanceof Date ? to.getTime() : Number.NaN;
+    if (
+      !Number.isSafeInteger(startMs) ||
+      !Number.isSafeInteger(toMs) ||
+      startMs < 0 ||
+      toMs < startMs
+    ) {
+      throw new BrokerAdapterError(
+        BrokerErrorCode.INVALID_REQUEST,
+        'Closed-trade history requires a valid, ordered time interval.',
+      );
+    }
     const session = this.requireCurrentSession();
     try {
       await this.fetchSymbolsList(session);
       const ctid = parseCtraderId(session.accountId, 'ctidTraderAccountId');
-      const trades: BrokerClosedTrade[] = [];
-      let pageFrom = from.getTime();
-      const toMs = to.getTime();
-
-      for (let page = 0; page < MAX_DEAL_LIST_PAGES; page++) {
-        const response = await this.client.request(
-          session.env,
-          CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ,
-          {
-            ctidTraderAccountId: ctid,
-            fromTimestamp: pageFrom,
-            toTimestamp: toMs,
-            maxRows: DEAL_LIST_MAX_ROWS,
-          },
+      const response = await this.client.request(session.env, CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ, {
+        ctidTraderAccountId: ctid,
+        fromTimestamp: startMs,
+        toTimestamp: toMs,
+        maxRows: DEAL_LIST_MAX_ROWS,
+      });
+      const payload = expectCtraderPayload<{
+        deal?: CtraderDeal[];
+        hasMore?: boolean;
+      }>(response, CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES);
+      const deals = Array.isArray(payload.deal) ? payload.deal : [];
+      // The public Open API contract exposes `hasMore` and a row ceiling, but
+      // does not define an offset cursor or enough timestamp-boundary/order
+      // semantics to safely continue after the last execution timestamp.
+      // Never convert a multi-chunk response into an apparently complete
+      // settlement history by incrementing a timestamp and hoping no rows
+      // share that millisecond.
+      if (payload.hasMore !== false || deals.length >= DEAL_LIST_MAX_ROWS) {
+        throw new BrokerAdapterError(
+          BrokerErrorCode.BROKER_SERVER_ERROR,
+          'cTrader closed-trade history is incomplete or lacks an explicit completion proof; refusing to return a partial result.',
         );
-        const payload = expectCtraderPayload<{
-          deal?: CtraderDeal[];
-          hasMore?: boolean;
-        }>(response, CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES);
-        const deals = Array.isArray(payload.deal) ? payload.deal : [];
-        const closingDeals = deals.filter((deal) => deal?.closePositionDetail !== undefined);
-
-        for (const deal of closingDeals) {
-          trades.push(await this.mapClosedDeal(session, deal));
-        }
-
-        if (payload.hasMore !== true || deals.length === 0) {
-          break;
-        }
-        // Advance past the last returned deal (ascending-order assumption;
-        // chunk semantics are not officially documented — hard page cap above).
-        const lastTimestamp = deals[deals.length - 1].executionTimestamp;
-        pageFrom = lastTimestamp + 1;
+      }
+      if (
+        deals.some(
+          (deal) =>
+            !Number.isSafeInteger(deal?.executionTimestamp) ||
+            deal.executionTimestamp < startMs ||
+            deal.executionTimestamp > toMs,
+        )
+      ) {
+        throw new BrokerAdapterError(
+          BrokerErrorCode.BROKER_SERVER_ERROR,
+          'cTrader closed-trade history contains an invalid or out-of-range execution timestamp.',
+        );
+      }
+      const closingDeals = deals.filter((deal) => deal?.closePositionDetail !== undefined);
+      const trades: BrokerClosedTrade[] = [];
+      for (const deal of closingDeals) {
+        trades.push(await this.mapClosedDeal(session, deal));
       }
       return trades;
     } catch (err) {
