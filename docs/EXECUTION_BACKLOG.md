@@ -859,6 +859,13 @@ activated automatically.
 - [x] Verification on the updated branch: 31/31 targeted Node tests, 8/8 M1 causal-outcome Jest tests and `git diff --check` passed. API build had already passed on this branch; exact-head CI must rerun after this follow-up commit.
 - [ ] Fresh prospective model evaluation remains blocked until the owner-controlled staging maintenance/session admission process is separately completed. Preserve the held fence and do not start DEMO/LIVE sessions or promote a model from an empty sample.
 
+### Verified native position fallback geometry guard — 2026-12-04
+- [x] Independently reviewed the verified stored order-to-position telemetry fallback. Added a fail-closed requirement that the current broker snapshot independently matches the stored trade's instrument, direction, filled lot size and opening fill price before recovered identity can update path telemetry. Existing explicit `external_position_id` resolution is unchanged.
+- [x] Expanded service regressions with realistic numeric cTrader order/position IDs and mismatch cases for instrument, direction, lot size and opening price. Every mismatch abstains from telemetry persistence; no close/amend path is entered.
+- [x] Targeted `LiveDemoProfitProtectionService` Jest suite: 110/110 passed. API ESLint: zero errors (nine pre-existing `no-explicit-any` warnings); API build passed; `git diff --check` passed.
+- [x] The recovered identity remains telemetry-only; no new DEMO/LIVE exit authority, broker order, stop/TP amendment, DB migration or runtime deployment was added.
+- [ ] Re-run exact-head CI after commit and keep PR review/merge separate from runtime activation.
+
 ### Owner loss-pattern shadow watcher memory-ceiling deployment and follow-up — 2026-12-04
 - [x] PR #965's 256 MiB PM2 ceiling was applied only to the isolated read-only `irexpro-owner-loss-pattern-forward-shadow` staging worker. The initial post-reload sample exceeded eight minutes with restart counter 4516 unchanged and RSS around 242–250 MiB; core staging services and public health probes remained healthy. The initial repeatable-read, read-only aggregate covered 274 trades and about 4.0 MiB selected JSONB (metadata 896,966 bytes; candidate 388,092; governance 2,763,204). This was a bounded historical observation, not proof that the memory issue was resolved.
 - [x] Later PM2 logs showed the 256 MiB threshold exceeded again at 03:57:46, 04:17:46 and 04:27:47 UTC (269,160,448; 278,847,488; 269,312,000 bytes); the restart counter advanced to 4519. No additional reload or memory-limit increase was performed during this review.

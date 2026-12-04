@@ -54,6 +54,7 @@ describe('LiveDemoProfitProtectionService', () => {
     brokerId = 'ctrader',
     existingRescueAuditRows: Array<Record<string, unknown>> = [],
     fxFamilyFeeRows: Array<Record<string, unknown>> = [],
+    positionOverrides: Record<string, unknown> = {},
   ) {
     const query = jest.fn().mockImplementation(async (sql: string) => {
       if (sql.includes('fx_family_fees')) return fxFamilyFeeRows;
@@ -88,6 +89,7 @@ describe('LiveDemoProfitProtectionService', () => {
             openedAt: new Date('2026-10-28T08:55:00.000Z'),
             commission: '0',
             swap: '0',
+            ...positionOverrides,
           },
         ],
       }),
@@ -995,6 +997,149 @@ describe('LiveDemoProfitProtectionService', () => {
     );
     // Even if the old cTrader profit lock might close at this profit, the
     // newly supported Pepperstone provider remains observation-only.
+    expect(h.executionService.closeTrade).not.toHaveBeenCalled();
+  });
+
+  it('uses a unique verified stored native position id for telemetry only when it differs from the trade order id', async () => {
+    const previousNetProfitLock = process.env.IREXPRO_PEPPERSTONE_DEMO_NET_PROFIT_LOCK;
+    process.env.IREXPRO_PEPPERSTONE_DEMO_NET_PROFIT_LOCK = 'enabled';
+    try {
+      const h = harness(
+        [
+          candidate({
+            external_position_id: null,
+            external_order_id: '7001',
+            verified_stored_position_id: '9001',
+            lot_size: '0.20',
+            fill_price: '1.11300',
+            account_currency: 'USD',
+            initial_risk_pnl: '10.00',
+            max_favorable_pnl: '4.00',
+            max_adverse_pnl: '-2.00',
+            profit_giveback: '1.00',
+            path_observation_count: 5,
+          }),
+        ],
+        '2.00',
+        'DEMO',
+        [],
+        '1.11340',
+        [],
+        undefined,
+        [],
+        [],
+        [],
+        'pepperstone-ctrader',
+        [],
+        [],
+        { externalOrderId: '9001' },
+      );
+
+      await h.service.runOnce(new Date('2026-10-28T09:05:00.000Z'));
+
+      const openTradesQueryCall = h.query.mock.calls.find(([sql]) =>
+        String(sql).includes('FROM trading.trades t'),
+      );
+      const openTradesQuery = String(openTradesQueryCall?.[0] ?? '');
+      expect(openTradesQuery).toContain('t.external_position_id IS NULL');
+      expect(openTradesQuery).toContain('o.trade_id = t.id');
+      expect(openTradesQuery).toContain('o.user_id = t.user_id');
+      expect(openTradesQuery).toContain('o.broker_connection_id = t.broker_connection_id');
+      expect(openTradesQuery).toContain("o.order_kind = 'MARKET'");
+      expect(openTradesQuery).toContain("o.status = 'FILLED'");
+      expect(openTradesQuery).toContain('o.provider_order_id = t.external_order_id');
+      expect(openTradesQuery).toContain('o.filled_quantity = t.lot_size');
+      expect(openTradesQuery).toContain('o.avg_fill_price = t.fill_price');
+      expect(openTradesQuery).toContain('verified_order_position.candidate_count = 1');
+      expect(openTradesQuery).toContain('verified_order_position.valid_count = 1');
+      expect(h.query).toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE trading.trades'),
+        expect.arrayContaining(['trade-1', '4.00000000', '-2.00000000', '2.00000000', 6]),
+      );
+      // The enabled net-profit-lock route would normally inspect fees for this
+      // profitable give-back candidate. A distinct stored position link may
+      // restore telemetry only; it must not enter any exit/amendment path.
+      expect(
+        h.query.mock.calls.some(
+          ([sql]) => String(sql).includes('past_fees') || String(sql).includes('fx_family_fees'),
+        ),
+      ).toBe(false);
+      expect(h.executionService.closeTrade).not.toHaveBeenCalled();
+    } finally {
+      if (previousNetProfitLock === undefined)
+        delete process.env.IREXPRO_PEPPERSTONE_DEMO_NET_PROFIT_LOCK;
+      else process.env.IREXPRO_PEPPERSTONE_DEMO_NET_PROFIT_LOCK = previousNetProfitLock;
+    }
+  });
+
+  it.each([
+    ['instrument', { instrument: 'GBPUSD' }],
+    ['direction', { direction: 'SELL' }],
+    ['filled size', { lotSize: '0.30' }],
+    ['opening price', { openPrice: '1.11400' }],
+  ])(
+    'does not persist recovered telemetry when broker position %s disagrees with the trade',
+    async (_field, positionOverrides) => {
+      const h = harness(
+        [
+          candidate({
+            external_position_id: null,
+            external_order_id: '7001',
+            verified_stored_position_id: '9001',
+            lot_size: '0.20',
+            fill_price: '1.11300',
+          }),
+        ],
+        '2.00',
+        'DEMO',
+        [],
+        '1.11340',
+        [],
+        undefined,
+        [],
+        [],
+        [],
+        'pepperstone-ctrader',
+        [],
+        [],
+        positionOverrides,
+      );
+
+      await h.service.runOnce(new Date('2026-10-28T09:05:00.000Z'));
+
+      expect(
+        h.query.mock.calls.some(([sql]) => String(sql).includes('UPDATE trading.trades')),
+      ).toBe(false);
+      expect(h.executionService.closeTrade).not.toHaveBeenCalled();
+    },
+  );
+
+  it('fails closed when a distinct native position has no unique verified stored entry-order proof', async () => {
+    const h = harness(
+      [
+        candidate({
+          external_position_id: null,
+          external_order_id: 'order-7001',
+          verified_stored_position_id: null,
+        }),
+      ],
+      '7.00',
+      'DEMO',
+      [],
+      '1.11340',
+      [],
+      undefined,
+      [],
+      [],
+      [],
+      'pepperstone-ctrader',
+    );
+
+    await h.service.runOnce(new Date('2026-10-28T09:05:00.000Z'));
+
+    expect(h.query.mock.calls.some(([sql]) => String(sql).includes('UPDATE trading.trades'))).toBe(
+      false,
+    );
     expect(h.executionService.closeTrade).not.toHaveBeenCalled();
   });
 
