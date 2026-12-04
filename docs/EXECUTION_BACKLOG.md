@@ -12,9 +12,9 @@ Public-safe engineering checkpoint. Do not commit broker statements, customer in
 
 ## P0 — Broker accounting and execution integrity
 
-- [ ] ACC-01 Review merged #822 identity correction against existing reconciliation and partial-fill contracts; verify unique durable entry identity, opposite side, native position, account scope, exact decimals and ambiguity refusal.
+- [ ] ACC-01 Review merged #822 identity correction against existing reconciliation and partial-fill contracts; verify unique durable entry identity, opposite side, native position, account scope, exact decimals and ambiguity refusal. Source hardening candidate is on #979; local tests and exact-head hosted CI pass, independent review/merge pending.
 - [ ] ACC-02 Diagnose closed-trade statement discrepancies using authorized read-only comparison of economic fields and timestamp precision; classify price, quantity, identity, time or P&L mismatch; record sanitized findings. Do not rewrite ledger from statement alone.
-- [ ] ACC-03 Review #803 and #805 for overlap with #822; integrate only compatible evidence-backed corrections after independent review; cover idempotency, partial fills, reconnect, duplicate/out-of-order events, crash recovery and cross-account isolation.
+- [ ] ACC-03 Review #803 and #805 for overlap with #822; integrate only compatible evidence-backed corrections after independent review; cover idempotency, partial fills, reconnect, duplicate/out-of-order events, crash recovery and cross-account isolation. Empty/malformed provider ID hardening candidate is on #981; local 349/349 tests and API build pass, hosted CI/review pending.
 - [ ] ACC-04 Reconcile outstanding orders only with authentic provider evidence; unresolved/ambiguous evidence remains pending. Prove settlement totals, fees, swaps and realized P&L across API/database/UI.
 - [ ] ACC-05 Test migrations on representative non-production PostgreSQL, rollback and recovery; require CI, operator review, deployment guard and post-release reconciliation checks.
 - [x] ACC-06 Enforce provider-evidenced close completeness: missing/incomplete close deals remain RECONCILIATION_PENDING, do not emit TRADE_CLOSED or release allocations, and do not converge linked orders. Verified by #974 merge `d1c37b8e` plus post-merge 81/81 reconciliation tests, 79/79 caller tests and API build; historical evidence exceptions and deployment remain separate open gates.
@@ -47,7 +47,7 @@ Public-safe engineering checkpoint. Do not commit broker statements, customer in
 - [ ] OPS-02 Validate CI required checks, secret scanning, dependency lock integrity, SBOM, static analysis, build reproducibility, migrations and automated smoke tests.
 - [ ] OPS-03 Verify immutable versioned artifacts, staging rehearsal, backup/rollback, guarded release approval, runtime revision and health checks; retain minimal runtime-only VPS footprint.
 - [ ] SEC-01 Review authorization boundaries, encryption, token redaction, dependency remediation, audit retention and least privilege.
-- [x] SEC-02 Sanitize the current public source tree: remove owner-specific broker/research reports and the transaction-level statement fixture, replace matcher/model test data with fabricated synthetic equivalents, update CI and runbook references, and preserve the removed source in a root-only VPS archive. Verified with 21/21 Node tests, 16/16 model Jest tests, matcher CLI self-test, workflow YAML parse and `git diff --check`; exact-head GitHub review/CI remains pending.
+- [x] SEC-02 Sanitize the current public source tree: remove owner-specific broker/research reports and the transaction-level statement fixture, replace matcher/model test data with fabricated synthetic equivalents, update CI and runbook references, and preserve the removed source in a root-only VPS archive. Verified locally with 21/21 Node tests, 16/16 model Jest tests, matcher CLI self-test, workflow YAML parse and `git diff --check`; exact-head hosted CI passed 18 checks with 3 skips and zero failures; independent review/merge remains pending.
 - [ ] SEC-03 Assess and, only with separately approved destructive change control, rewrite public Git history and coordinate GitHub cached-view/fork remediation. Current-tree cleanup does not erase earlier public commits or copies.
 - [ ] QA-01 Maintain regression matrix across backend, database, web, mobile and desktop as applicable; include accessibility, load, fault injection and recovery.
 - [ ] DOC-01 Maintain architecture, setup, support guides, data dictionary, operational runbooks, release notes and this checkpoint.
@@ -57,7 +57,7 @@ Public-safe engineering checkpoint. Do not commit broker statements, customer in
 - Source baseline: main merge commit dd9fe50e41e1af79bab88a72aad90e84b84a42bb; #822 merged and required CI succeeded. Runtime deployment and reconciliation completion are not established by merge status.
 - #821 is a draft with successful reported CI checks; diagnostic runtime evidence remains outstanding.
 - #803 and #805 are closed without GitHub merge; their head commits are already ancestors of current `main`. Review their effects from current-main code and tests; do not merge or cherry-pick their stale branches. #809/#810/#811/#812/#813/#818/#819 remain review candidates.
-- Current active task: ACC-02, then ACC-01/ACC-03 and TEL-01; proceed with independent documentation, tests and review while runtime work is blocked.
+- Current active task: complete independent review for #979/#980 and hosted CI/review for #981; continue ACC-03 caller/replay acceptance and TEL-01 synthetic diagnostic coverage. ACC-02 and BRK-03 remain evidence-gated; runtime work remains blocked by maintenance closeout.
 - Completion gate: exact evidence-based reconciliation, passing tests, appropriate authorization and verified runtime state. No production changes from this documentation.
 
 ### Integration checkpoint — after #823
