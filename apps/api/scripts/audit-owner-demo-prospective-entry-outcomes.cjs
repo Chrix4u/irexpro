@@ -77,6 +77,26 @@ function groupRouteAndObservedPath(records){
  }
  return report;
 }
+function groupSettledRecords(records,keyOf){
+ const groups={};
+ for(const r of records){
+  const key=keyOf(r);
+  const b=groups[key]??={enrolled:0,settled:0,bookedNetUsd:0,
+   netWinners:0,netLosers:0};
+  b.enrolled++;
+  if(!r.settled)continue;
+  const net=num(r.settled.settledNetUsd);
+  if(net===null)continue;
+  b.settled++;b.bookedNetUsd+=net;
+  if(net>0)b.netWinners++;
+  if(net<0)b.netLosers++;
+ }
+ for(const b of Object.values(groups)){
+  b.bookedNetUsd=round(b.bookedNetUsd,2);
+  b.settledWinRate=b.settled?round(b.netWinners/b.settled,4):null;
+ }
+ return groups;
+}
 function summarize(events,marker,now=Date.now()){
  const ids=new Map(),errors=[];
  let ignored=0,dup=0;
@@ -154,6 +174,10 @@ function summarize(events,marker,now=Date.now()){
   separatelyCapturedTradingDates:days.size,settledTradingDates:settledDays.size,
   settledTrades:settled.length,settledNetUsd:round(outcome,2),
   byOriginalEntryRoute:byRoute,byFrozen60sDecision:byGroup,
+  byInstrumentSide:groupSettledRecords(records,r=>
+   String(r.entry.instrument||'UNVERIFIED')+'/'+String(r.entry.direction||'UNVERIFIED')),
+  byUtcDay:groupSettledRecords(records,r=>new Date(r.entry.openedAt).toISOString().slice(0,10)),
+  sessionAttribution:{available:false,reason:'Original entry journal does not record a stable session identifier or boundary; no nearest-time attribution is inferred.'},
   byMarketObservationHorizon:horizons,
   byOriginalRouteAndObservedPath:groupRouteAndObservedPath(records),
   observedPathIsPostEntryOnly:true,
@@ -203,7 +227,7 @@ function writeSummary(root,now=Date.now()){
  fs.renameSync(temp,filename);
  return report;
 }
-module.exports={ROOT,REPORT,ARTIFACT,SOURCE,groupStatus,groupRouteAndObservedPath,summarize,
+module.exports={ROOT,REPORT,ARTIFACT,SOURCE,groupStatus,groupSettledRecords,groupRouteAndObservedPath,summarize,
  readJournal,writeSummary};
 if(require.main===module){
  try{
