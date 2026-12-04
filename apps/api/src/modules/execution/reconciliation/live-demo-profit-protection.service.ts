@@ -3402,7 +3402,8 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
               AND o.avg_fill_price = t.fill_price
             ) AS valid_proof
           FROM trading.orders o
-          WHERE o.trade_id = t.id
+          WHERE t.external_position_id IS NULL
+            AND o.trade_id = t.id
             AND o.user_id = t.user_id
             AND o.broker_connection_id = t.broker_connection_id
             AND o.order_kind = 'MARKET'
