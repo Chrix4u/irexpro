@@ -1590,6 +1590,42 @@ describe('ReconciliationResolutionService', () => {
       },
     );
 
+    it.each([undefined, null, 'not-a-date', new Date('invalid')])(
+      'does not write, audit or publish when the reconciliation clock is malformed (%s)',
+      async (observedAt) => {
+        expect(
+          await service.backfillClosedDemoSettlement({
+            ...request(),
+            observedAt: observedAt as Date,
+          }),
+        ).toBe(false);
+        expect(tradeRepo.update).not.toHaveBeenCalled();
+        expect(auditService.log).not.toHaveBeenCalled();
+        expect(eventBus.publish).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      { openedAt: undefined },
+      { openedAt: null },
+      { openedAt: 'not-a-date' },
+      { closedAt: undefined },
+      { closedAt: null },
+      { closedAt: 'not-a-date' },
+    ])(
+      'does not write, audit or publish when internal trade dates are malformed (%s)',
+      async (dates) => {
+        expect(
+          await service.backfillClosedDemoSettlement(
+            request(baseTrade({ ...missing(), ...dates } as unknown as Partial<Trade>)),
+          ),
+        ).toBe(false);
+        expect(tradeRepo.update).not.toHaveBeenCalled();
+        expect(auditService.log).not.toHaveBeenCalled();
+        expect(eventBus.publish).not.toHaveBeenCalled();
+      },
+    );
+
     it('reports a missing provider match without booking or publishing anything', async () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       try {

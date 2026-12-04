@@ -82,14 +82,16 @@ export function proveUniqueCtraderDemoSettlement(
   if (
     !ref ||
     !/^\d+$/.test(ref) ||
-    !trade.openedAt ||
-    !trade.closedAt ||
+    !(trade.openedAt instanceof Date) ||
     !Number.isFinite(trade.openedAt.getTime()) ||
+    !(trade.closedAt instanceof Date) ||
     !Number.isFinite(trade.closedAt.getTime()) ||
-    !Number.isFinite(now.getTime()) ||
     !trade.fillPrice
   ) {
     return { matched: false, reason: 'MISSING_POSITION_FINGERPRINT' };
+  }
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime())) {
+    return { matched: false, reason: 'INVALID_RECONCILIATION_TIME' };
   }
   const samePosition = candidates.filter((c) => c.externalOrderId === ref);
   // Partial-close deals or duplicate provider events must never be booked as
