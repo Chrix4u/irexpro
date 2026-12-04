@@ -6,7 +6,6 @@ on:
     paths:
       - 'apps/api/scripts/research/replay-held-entry-quality-shadow.cjs'
       - 'apps/api/src/modules/ai/held-entry-quality-shadow-research.spec.ts'
-      - 'docs/research/pepperstone-demo-held-entry-2026-11-23.md'
   workflow_dispatch:
 permissions:
   contents: read

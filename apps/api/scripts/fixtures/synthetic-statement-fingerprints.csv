@@ -1,0 +1,6 @@
+seq,symbol,opening_direction,closing_order_direction,closing_time_utc,entry_price,closing_price,closing_quantity_lots,net_usd,running_balance_usd,computed_gross_usd,residual_usd,residual_per_lot_usd
+1,EURUSD,Buy,Sell,2026-02-10T10:00:00.100Z,1.1000,1.1001,0.01,0.05,1000.05,0.06,-0.01,-1
+2,EURUSD,Buy,Sell,2026-02-10T10:00:00.800Z,1.1000,1.1001,0.01,0.05,1000.10,0.06,-0.01,-1
+3,USDJPY,Buy,Sell,2026-02-10T10:10:00.000Z,150.10,150.12,0.10,2.00,1002.10,2.10,-0.10,-1
+4,AUDUSD,Sell,Buy,2026-02-10T10:20:00.000Z,0.6500,0.6490,0.20,3.00,1005.10,3.20,-0.20,-1
+5,GBPUSD,Buy,Sell,2026-02-10T10:30:00.000Z,1.2500,1.2499,0.50,-5.00,1000.10,-4.50,-0.50,-1

@@ -107,9 +107,7 @@ Properties that bound any remediation:
 
 None of the following may be deleted or rewritten by any rollback step:
 
-- The operator statement fixtures: `apps/api/scripts/fixtures/pepperstone-demo-deal-fingerprints.csv`
-  (424 statement deals; line endings normalized 2026-11-25, values byte-identical)
-  and `pepperstone-demo-statement-verification.json`.
+- Genuine operator statements, broker exports and verification outputs remain in the owner-controlled private evidence store; they are not committed to this public repository. Public CI uses only `apps/api/scripts/fixtures/synthetic-statement-fingerprints.csv`, which contains fabricated test data.
 - The `audit_log` entries written by the convergence/recovery paths
   (artifacts such as `PROVIDER_CLOSED_DEAL_EXACT_QUANTITY_AND_PRICE`,
   `stranded-convergence-ambiguity-surfaced-v1`, and the reconciliation
@@ -124,7 +122,7 @@ touching NULL rows.
 ## 5. Operational release approval (operator-gated)
 
 - The deploy hold `DEPLOY-HOLD-ACTIVE-BROKER-20261122.txt` (documented in
-  `docs/brokers/pepperstone-live-readiness-evidence-report.md`) stays in
+  the generic staged-release safeguards in `docs/brokers/staging-trading-release-safeguard.md`) stay in
   place through this release candidate. It is removed only through the
   operator review step, never by this branch's tooling.
 - Release sequence for the independent reviewer: GitHub CI green on the

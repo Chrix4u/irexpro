@@ -61,7 +61,7 @@
 ### Task 3: Real-data research run and documentation
 
 **Files:**
-- Create: `docs/research/2026-11-02-side-selection-three-class-v1.md`
+- Create: an owner-private research report outside Git; publish only synthetic methodology and acceptance criteria under `docs/research/`.
 
 **Interfaces:**
 - Uses Task 1 exporter and Task 2 evaluator against staging read-only data.

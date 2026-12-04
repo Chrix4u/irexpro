@@ -12,13 +12,13 @@ Public-safe engineering checkpoint. Do not commit broker statements, customer in
 
 ## P0 — Broker accounting and execution integrity
 
-- [ ] ACC-01 Review merged #822 identity correction against existing reconciliation and partial-fill contracts; verify unique durable entry identity, opposite side, native position, account scope, exact decimals and ambiguity refusal.
+- [ ] ACC-01 Review merged #822 identity correction against existing reconciliation and partial-fill contracts; verify unique durable entry identity, opposite side, native position, account scope, exact decimals and ambiguity refusal. Source hardening candidate is on #979; seven suites / 245 tests, API build and exact-head hosted CI (23 success, 3 skip) pass; independent review/merge pending.
 - [ ] ACC-02 Diagnose closed-trade statement discrepancies using authorized read-only comparison of economic fields and timestamp precision; classify price, quantity, identity, time or P&L mismatch; record sanitized findings. Do not rewrite ledger from statement alone.
-- [ ] ACC-03 Review #803 and #805 for overlap with #822; integrate only compatible evidence-backed corrections after independent review; cover idempotency, partial fills, reconnect, duplicate/out-of-order events, crash recovery and cross-account isolation.
-- [ ] ACC-04 Reconcile outstanding orders only with authentic provider evidence; unresolved/ambiguous evidence remains pending. Prove settlement totals, fees, swaps and realized P&L across API/database/UI.
+- [ ] ACC-03 Review #803 and #805 for overlap with #822; integrate only compatible evidence-backed corrections after independent review; cover idempotency, partial fills, reconnect, duplicate/out-of-order events, crash recovery and cross-account isolation. Empty/malformed provider ID hardening is on #981; nine suites / 349 tests, full API build, and real PostgreSQL 18 ledger suite (24/24) pass locally. Hosted CI and independent review are pending.
+- [ ] ACC-04 Reconcile outstanding orders only with authentic provider evidence; unresolved/ambiguous evidence remains pending. Prove settlement totals, fees, swaps and realized P&L across API/database/UI. Malformed provider close timestamps now fail closed in source candidate #984; 19/19 settlement tests and API build pass locally; hosted CI/review pending.
 - [ ] ACC-05 Test migrations on representative non-production PostgreSQL, rollback and recovery; require CI, operator review, deployment guard and post-release reconciliation checks.
 - [x] ACC-06 Enforce provider-evidenced close completeness: missing/incomplete close deals remain RECONCILIATION_PENDING, do not emit TRADE_CLOSED or release allocations, and do not converge linked orders. Verified by #974 merge `d1c37b8e` plus post-merge 81/81 reconciliation tests, 79/79 caller tests and API build; historical evidence exceptions and deployment remain separate open gates.
-- [ ] TEL-01 Review #821 read-only diagnostic; validate closure/path evidence coverage in authorized non-production environment; distinguish missing telemetry from missing settlement. Add regression fixtures, including partial/absent paths and native ID mismatch.
+- [ ] TEL-01 Review #821 read-only diagnostic; validate closure/path evidence coverage in authorized non-production environment; distinguish missing telemetry from missing settlement. Add regression fixtures, including partial/absent paths and native ID mismatch. Owner-scoped aggregate diagnostic candidate is on #978; disposable PostgreSQL 18 owner/blank-owner/canonical-ID fixture passed locally; independent review/hosted CI remain pending.
 - [ ] EXEC-01 Review order lifecycle, retries, timeouts, duplicate prevention, provider disconnect and stale quotes. Validate independent DEMO/LIVE session isolation without expanding execution authority.
 
 ## P1 — Research and model governance
@@ -47,6 +47,8 @@ Public-safe engineering checkpoint. Do not commit broker statements, customer in
 - [ ] OPS-02 Validate CI required checks, secret scanning, dependency lock integrity, SBOM, static analysis, build reproducibility, migrations and automated smoke tests.
 - [ ] OPS-03 Verify immutable versioned artifacts, staging rehearsal, backup/rollback, guarded release approval, runtime revision and health checks; retain minimal runtime-only VPS footprint.
 - [ ] SEC-01 Review authorization boundaries, encryption, token redaction, dependency remediation, audit retention and least privilege.
+- [x] SEC-02 Sanitize the current public source tree: remove owner-specific broker/research reports and the transaction-level statement fixture, replace matcher/model test data with fabricated synthetic equivalents, update CI and runbook references, and preserve the removed source in a root-only VPS archive. Verified locally with 21/21 Node tests, 16/16 model Jest tests, matcher CLI self-test, workflow YAML parse and `git diff --check`; exact-head hosted CI passed 18 checks with 3 skips and zero failures; independent review/merge remains pending.
+- [ ] SEC-03 Assess and, only with separately approved destructive change control, rewrite public Git history and coordinate GitHub cached-view/fork remediation. Current-tree cleanup does not erase earlier public commits or copies.
 - [ ] QA-01 Maintain regression matrix across backend, database, web, mobile and desktop as applicable; include accessibility, load, fault injection and recovery.
 - [ ] DOC-01 Maintain architecture, setup, support guides, data dictionary, operational runbooks, release notes and this checkpoint.
 
@@ -54,14 +56,14 @@ Public-safe engineering checkpoint. Do not commit broker statements, customer in
 
 - Source baseline: main merge commit dd9fe50e41e1af79bab88a72aad90e84b84a42bb; #822 merged and required CI succeeded. Runtime deployment and reconciliation completion are not established by merge status.
 - #821 is a draft with successful reported CI checks; diagnostic runtime evidence remains outstanding.
-- #803/#805/#809/#810/#811/#812/#813/#818/#819 remain review candidates, not deployed changes.
-- Current active task: ACC-02, then ACC-01/ACC-03 and TEL-01; proceed with independent documentation, tests and review while runtime work is blocked.
+- #803 and #805 are closed without GitHub merge; their head commits are already ancestors of current `main`. Review their effects from current-main code and tests; do not merge or cherry-pick their stale branches. #809/#810/#811/#812/#813/#818/#819 remain review candidates.
+- Current active task: complete independent review/hosted CI for #977–#981 and #983–#984; continue source-only settlement, replay and diagnostic acceptance. #983/#984 have green local verification and hosted CI is still running. ACC-02 and cTrader boundary semantics remain evidence-gated; runtime work remains blocked by maintenance closeout.
 - Completion gate: exact evidence-based reconciliation, passing tests, appropriate authorization and verified runtime state. No production changes from this documentation.
 
 ### Integration checkpoint — after #823
 
 - #823 merged after seven successful reported CI checks; backlog now on main (`ed5749fd`).
-- ACC-01/ACC-03 source comparison: #803 and #805 predate the ownership-bound FILLED entry proof reused by #822. Review requirements recorded in [#803](https://github.com/Chrix4u/irexpro/pull/803#issuecomment-7192471120) and [#805](https://github.com/Chrix4u/irexpro/pull/805#issuecomment-7192471816). Integration and regression validation remain open.
+- ACC-01/ACC-03 source comparison: #803 and #805 predate the ownership-bound FILLED entry proof reused by #822. Their head commits are ancestors of current `main`, despite the PRs being closed without merge. Review current-main behaviour and regression coverage; do not merge or cherry-pick those old heads. Review requirements recorded in [#803](https://github.com/Chrix4u/irexpro/pull/803#issuecomment-7192471120) and [#805](https://github.com/Chrix4u/irexpro/pull/805#issuecomment-7192471816). Integration acceptance remains open.
 - TEL-01: #821 SQL reviewed statically; runtime verification and tenant-scope review remain open.
 - Next: build an independently reviewed integration candidate against main, preserving #822, then validate with synthetic and non-production fixtures. ACC-02 remains unresolved; do not infer missing financial evidence or bypass release gates.
 
@@ -81,7 +83,7 @@ All items below are open engineering work unless explicitly supported by a linke
 
 - [ ] P0 BRK-01: Inventory supported broker adapters and capability matrix; test direct OAuth token lifecycle, callback validation, account selection and separate DEMO/LIVE mapping against sandbox fixtures.
 - [ ] P0 BRK-02: Verify connection ownership, currency, account-mode, provider identity and precision handling; add fixtures for reconnects and multiple connections without cross-account state leakage.
-- [ ] P0 BRK-03: Validate read-only position/order/deal synchronization, pagination, stale snapshots, duplicate provider events, and missing or ambiguous evidence; retain pending states where proof is insufficient. cTrader `getClosedTrades()` still has an ascending-timestamp cursor assumption; draft #841 is 184 commits behind main and its proposed subdivision depends on unverified inclusive time-bound semantics. Rework from current main only after authorized non-mutating DEMO contract verification.
+- [ ] P0 BRK-03: Validate read-only position/order/deal synchronization, pagination, stale snapshots, duplicate provider events, and missing or ambiguous evidence; retain pending states where proof is insufficient. Current-main candidate #983 now rejects missing completion metadata, empty/out-of-order/non-advancing pages, invalid intervals and page-budget exhaustion instead of returning partial history; five focused pagination tests, full cTrader adapter suite, ESLint/Prettier and API build passed locally. The existing `lastTimestamp + 1` cursor semantics remain unproven; #841 is stale and must not be merged. Complete-history correctness remains blocked on authorized non-mutating DEMO verification of cTrader inclusive/exclusive time bounds.
 - [ ] P0 BRK-04: Review administrative account controls and authorization with negative tests; verify that the web/mobile account view accurately reflects the selected connection and actual provider state.
 - [ ] P1 BRK-05: Document broker prerequisites, account selection, provider limits, supported features and sandbox verification evidence; no new paid infrastructure or live execution authority implied.
 

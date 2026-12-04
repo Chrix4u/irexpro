@@ -14,27 +14,27 @@ const {
   economicKey,
 } = require('./verify-closed-demo-statement-match.cjs');
 
-const FIXTURE = path.join(__dirname, 'fixtures', 'pepperstone-demo-deal-fingerprints.csv');
+const FIXTURE = path.join(__dirname, 'fixtures', 'synthetic-statement-fingerprints.csv');
 
-test('parses the owner-exported statement fingerprints exactly (424 deals, 423 distinct keys)', () => {
+test('parses synthetic statement fingerprints exactly (5 rows, 4 distinct economic keys)', () => {
   const rows = parseFingerprints(fs.readFileSync(FIXTURE, 'utf-8'));
-  assert.equal(rows.length, 424);
-  assert.equal(new Set(rows.map(economicKey)).size, 423);
+  assert.equal(rows.length, 5);
+  assert.equal(new Set(rows.map(economicKey)).size, 4);
   // The single duplicated economics: two EURUSD 0.01-lot closes 0.7s apart.
-  const dupes = rows.filter((r) => economicKey(r) === 'EURUSD|BUY|2026-11-10|1.12194|1.12193|0.01');
+  const dupes = rows.filter((r) => economicKey(r) === 'EURUSD|BUY|2026-02-10|1.1|1.1001|0.01');
   assert.equal(dupes.length, 2);
   assert.equal(rows[0].symbol, 'EURUSD');
   assert.equal(rows[0].openingDirection, 'BUY');
   assert.equal(rows[0].closingDirection, 'SELL');
-  assert.equal(rows[0].entry, '1.12194');
-  assert.equal(rows[0].exit, '1.12193');
+  assert.equal(rows[0].entry, '1.1');
+  assert.equal(rows[0].exit, '1.1001');
   assert.equal(rows[0].lots, '0.01');
 });
 
 test('exact decimal comparison has no float drift', () => {
   assert.equal(compareDecimal('2.8000', '2.8'), 0);
   assert.equal(compareDecimal('0.01', '0.0100'), 0);
-  assert.equal(compareDecimal('158.053', '158.011'), 1);
+  assert.equal(compareDecimal('91.23', '91.22'), 1);
   assert.equal(compareDecimal('-0.07', '-0.0700'), 0);
   assert.equal(compareDecimal('not-a-number', '1') , null);
   assert.equal(normalizeDecimals('2.8000'), '2.8');
@@ -43,16 +43,15 @@ test('exact decimal comparison has no float drift', () => {
 });
 
 test('stranded close orders match the statement on the exact economic dimensions', () => {
-  // Slice rows 2-4 (USDCHF/USDJPY/GBPUSD first batch) — distinct economics;
-  // the first two rows are the duplicated EURUSD pair handled separately.
+  // Select synthetic USDJPY and AUDUSD rows; duplicated EURUSD rows are tested separately.
   const statement = parseFingerprints(fs.readFileSync(FIXTURE, 'utf-8')).slice(0, 5);
   const db = [
     { order_id: 'o-1', instrument: 'USDJPY', trade_direction: 'BUY', order_direction: 'SELL',
-      fill_price: '158.053', exit_price: '158.011', lot_size: '4',
-      closed_at: '2026-11-10T00:32:11.061Z' },
-    { order_id: 'o-2', instrument: 'AUDUSD', trade_direction: 'BUY', order_direction: 'SELL',
-      fill_price: '0.69213', exit_price: '0.69206', lot_size: '4',
-      closed_at: '2026-11-10T02:13:14.389Z' },
+      fill_price: '150.10', exit_price: '150.12', lot_size: '0.10',
+      closed_at: '2026-02-10T10:10:00.000Z' },
+    { order_id: 'o-2', instrument: 'AUDUSD', trade_direction: 'SELL', order_direction: 'BUY',
+      fill_price: '0.6500', exit_price: '0.6490', lot_size: '0.20',
+      closed_at: '2026-02-10T10:20:00.000Z' },
   ];
   const m = matchStranded(db, statement);
   assert.equal(m.matched.length, 2);
@@ -63,13 +62,13 @@ test('stranded close orders match the statement on the exact economic dimensions
 test('ambiguous duplicate-economics deals are reported, never silently matched', () => {
   const statement = parseFingerprints(
     'seq,symbol,opening_direction,closing_order_direction,closing_time_utc,entry_price,closing_price,closing_quantity_lots,net_usd\n' +
-      '1,EURUSD,Buy,Sell,2026-11-10T00:24:41.249Z,1.12194,1.12193,0.01,-0.07\n' +
-      '2,EURUSD,Buy,Sell,2026-11-10T00:24:41.950Z,1.12194,1.12193,0.01,-0.07\n',
+      '1,EURUSD,Buy,Sell,2026-02-10T10:00:00.100Z,1.1000,1.1001,0.01,0.05\n' +
+      '2,EURUSD,Buy,Sell,2026-02-10T10:00:00.800Z,1.1000,1.1001,0.01,0.05\n',
   );
   const db = [
     { order_id: 'o-1', instrument: 'EURUSD', trade_direction: 'BUY', order_direction: 'SELL',
-      fill_price: '1.12194', exit_price: '1.12193', lot_size: '0.01',
-      closed_at: '2026-11-10T00:24:41.500Z' },
+      fill_price: '1.1000', exit_price: '1.1001', lot_size: '0.01',
+      closed_at: '2026-02-10T10:00:00.500Z' },
   ];
   const m = matchStranded(db, statement);
   assert.equal(m.ambiguous.length, 1);
@@ -79,15 +78,15 @@ test('ambiguous duplicate-economics deals are reported, never silently matched',
 test('mismatched exit price or lot size never matches (fail-closed, no nearest-guess)', () => {
   const statement = parseFingerprints(
     'seq,symbol,opening_direction,closing_order_direction,closing_time_utc,entry_price,closing_price,closing_quantity_lots,net_usd\n' +
-      '1,USDJPY,Buy,Sell,2026-11-10T00:32:11.061Z,158.053,158.011,4,-130.32\n',
+      '1,USDJPY,Buy,Sell,2026-02-10T10:10:00.000Z,150.10,150.12,0.10,2.00\n',
   );
   const wrongPrice = [
     { order_id: 'o-price', instrument: 'USDJPY', trade_direction: 'BUY', order_direction: 'SELL',
-      fill_price: '158.053', exit_price: '158.111', lot_size: '4', closed_at: '2026-11-10T00:32:11.061Z' },
+      fill_price: '150.10', exit_price: '150.13', lot_size: '0.10', closed_at: '2026-02-10T10:10:00.000Z' },
   ];
   const wrongLots = [
     { order_id: 'o-lots', instrument: 'USDJPY', trade_direction: 'BUY', order_direction: 'SELL',
-      fill_price: '158.053', exit_price: '158.011', lot_size: '3.9', closed_at: '2026-11-10T00:32:11.061Z' },
+      fill_price: '150.10', exit_price: '150.12', lot_size: '0.11', closed_at: '2026-02-10T10:10:00.000Z' },
   ];
   assert.equal(matchStranded(wrongPrice, statement).unmatched.length, 1);
   assert.equal(matchStranded(wrongLots, statement).unmatched.length, 1);
@@ -96,17 +95,17 @@ test('mismatched exit price or lot size never matches (fail-closed, no nearest-g
 test('net P&L composition check is exact: realised + commission + swap == statement net', () => {
   const statement = parseFingerprints(
     'seq,symbol,opening_direction,closing_order_direction,closing_time_utc,entry_price,closing_price,closing_quantity_lots,net_usd\n' +
-      '1,USDJPY,Buy,Sell,2026-11-10T00:32:11.061Z,158.053,158.011,4,-130.32\n',
+      '1,USDJPY,Buy,Sell,2026-02-10T10:10:00.000Z,150.10,150.12,0.10,2.00\n',
   );
   const exact = [
-    { id: 't-ok', instrument: 'USDJPY', direction: 'BUY', lot_size: '4', fill_price: '158.053',
-      exit_price: '158.011', realised_pnl: '-106.32', commission: '-24.00', swap: '0',
-      closed_at: '2026-11-10T00:32:11.061Z' },
+    { id: 't-ok', instrument: 'USDJPY', direction: 'BUY', lot_size: '0.10', fill_price: '150.10',
+      exit_price: '150.12', realised_pnl: '2.10', commission: '-0.10', swap: '0',
+      closed_at: '2026-02-10T10:10:00.000Z' },
   ];
   const offByCent = [
-    { id: 't-bad', instrument: 'USDJPY', direction: 'BUY', lot_size: '4', fill_price: '158.053',
-      exit_price: '158.011', realised_pnl: '-106.31', commission: '-24.00', swap: '0',
-      closed_at: '2026-11-10T00:32:11.061Z' },
+    { id: 't-bad', instrument: 'USDJPY', direction: 'BUY', lot_size: '0.10', fill_price: '150.10',
+      exit_price: '150.12', realised_pnl: '2.11', commission: '-0.10', swap: '0',
+      closed_at: '2026-02-10T10:10:00.000Z' },
   ];
   assert.equal(checkPnlComposition(exact, statement).mismatches.length, 0);
   assert.equal(checkPnlComposition(offByCent, statement).mismatches.length, 1);
@@ -115,16 +114,16 @@ test('net P&L composition check is exact: realised + commission + swap == statem
 test('summary reports FULLY_MATCHED only when both directions and P&L composition reconcile', () => {
   const statement = parseFingerprints(
     'seq,symbol,opening_direction,closing_order_direction,closing_time_utc,entry_price,closing_price,closing_quantity_lots,net_usd\n' +
-      '1,USDJPY,Buy,Sell,2026-11-10T00:32:11.061Z,158.053,158.011,4,-130.32\n',
+      '1,USDJPY,Buy,Sell,2026-02-10T10:10:00.000Z,150.10,150.12,0.10,2.00\n',
   );
   const dbTrades = [
-    { id: 't-1', instrument: 'USDJPY', direction: 'BUY', lot_size: '4', fill_price: '158.053',
-      exit_price: '158.011', realised_pnl: '-106.32', commission: '-24.00', swap: '0',
-      closed_at: '2026-11-10T00:32:11.061Z' },
+    { id: 't-1', instrument: 'USDJPY', direction: 'BUY', lot_size: '0.10', fill_price: '150.10',
+      exit_price: '150.12', realised_pnl: '2.10', commission: '-0.10', swap: '0',
+      closed_at: '2026-02-10T10:10:00.000Z' },
   ];
   const stranded = [
     { order_id: 'o-1', instrument: 'USDJPY', trade_direction: 'BUY', order_direction: 'SELL',
-      fill_price: '158.053', exit_price: '158.011', lot_size: '4', closed_at: '2026-11-10T00:32:11.061Z' },
+      fill_price: '150.10', exit_price: '150.12', lot_size: '0.10', closed_at: '2026-02-10T10:10:00.000Z' },
   ];
   const allGood = summarize({
     strandedMatch: matchStranded(stranded, statement),
@@ -182,11 +181,11 @@ test('missing or invalid monetary evidence never produces a fully matched report
 
 test('P&L composition retains sub-eight-decimal differences instead of rounding them away', () => {
   const s = parseFingerprints(fs.readFileSync(FIXTURE, 'utf-8'))[2];
-  const trade = { id: 't1', instrument: s.symbol, direction: s.openingDirection, fill_price: s.entry, exit_price: s.exit, lot_size: s.lots, closed_at: `${s.day}T00:32:11Z`, realised_pnl: '-106.320000001', commission: '-24', swap: '0' };
+  const trade = { id: 't1', instrument: s.symbol, direction: s.openingDirection, fill_price: s.entry, exit_price: s.exit, lot_size: s.lots, closed_at: `${s.day}T00:32:11Z`, realised_pnl: '1.700000001', commission: '-0.1', swap: '0.4' };
   const pnl = checkPnlComposition([trade], [s]);
   assert.equal(pnl.checked, 1);
   assert.equal(pnl.mismatches.length, 1);
-  assert.equal(checkPnlComposition([{ ...trade, swap: '0.000000001' }], [s]).mismatches.length, 0);
+  assert.equal(checkPnlComposition([{ ...trade, swap: '0.399999999' }], [s]).mismatches.length, 0);
 });
 
 test('scientific notation from the statement is expanded exactly, with bounded exponent', () => {
@@ -201,17 +200,17 @@ test('scientific notation from the statement is expanded exactly, with bounded e
 
 test('UTC date window does not depend on database timezone', async () => {
   const { utcDayBoundary, inspect } = require('./verify-closed-demo-statement-match.cjs');
-  assert.equal(utcDayBoundary('2026-11-10'), '2026-11-10T00:00:00.000Z');
+  assert.equal(utcDayBoundary('2026-02-10'), '2026-02-10T00:00:00.000Z');
   assert.equal(utcDayBoundary(null), null);
   assert.throws(() => utcDayBoundary('2026-02-30'), /INVALID_UTC_DAY/);
-  assert.throws(() => utcDayBoundary('2026-11-10T05:00:00'), /INVALID_UTC_DAY/);
+  assert.throws(() => utcDayBoundary('2026-02-10T05:00:00'), /INVALID_UTC_DAY/);
   const calls = [];
   const db = { query: async (sql, params) => { calls.push({ sql, params }); return { rows: [] }; } };
   const connectionId = '00000000-0000-4000-8000-000000000001';
-  await inspect(db, { connectionId, broker: 'pepperstone-ctrader', from: '2026-11-10', to: '2026-11-24', fingerprints: FIXTURE });
+  await inspect(db, { connectionId, broker: 'pepperstone-ctrader', from: '2026-02-10', to: '2026-02-11', fingerprints: FIXTURE });
   assert.equal(calls[0].sql, 'BEGIN READ ONLY');
   for (const call of calls.slice(1, 3)) {
-    assert.deepEqual(call.params, [connectionId, 'pepperstone-ctrader', '2026-11-10T00:00:00.000Z', '2026-11-24T00:00:00.000Z']);
+    assert.deepEqual(call.params, [connectionId, 'pepperstone-ctrader', '2026-02-10T00:00:00.000Z', '2026-02-11T00:00:00.000Z']);
     assert.match(call.sql, /b\.id = \$1::uuid/);
     assert.match(call.sql, /t\.closed_at >= \$3::timestamptz/);
     assert.match(call.sql, /t\.closed_at < \$4::timestamptz/);

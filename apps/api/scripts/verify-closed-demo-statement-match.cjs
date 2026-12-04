@@ -295,35 +295,35 @@ async function inspect(db, options) {
 function selfTest() {
   const csv = [
     'seq,symbol,opening_direction,closing_order_direction,closing_time_utc,entry_price,closing_price,closing_quantity_lots,net_usd,running_balance_usd',
-    '1,EURUSD,Buy,Sell,2026-11-10T00:24:41.249Z,1.12194,1.12193,0.01,-0.07,49999.93',
-    '2,EURUSD,Buy,Sell,2026-11-10T00:24:41.950Z,1.12194,1.12193,0.01,-0.07,49999.86',
-    '3,USDJPY,Buy,Sell,2026-11-10T00:32:11.061Z,158.053,158.011,4,-130.32,49869.54',
-    '4,GBPUSD,Sell,Buy,2026-11-10T08:41:30.794Z,1.34564,1.34547,4,-92.00,49324.29',
+    '1,EURUSD,Buy,Sell,2026-02-10T10:00:00.100Z,1.1000,1.1001,0.01,0.05,1000.05',
+    '2,EURUSD,Buy,Sell,2026-02-10T10:00:00.800Z,1.1000,1.1001,0.01,0.05,1000.10',
+    '3,USDJPY,Buy,Sell,2026-02-10T10:10:00.000Z,150.10,150.12,0.10,2.00,1002.10',
+    '4,GBPUSD,Sell,Buy,2026-02-10T10:30:00.000Z,1.2500,1.2499,0.50,-5.00,997.10',
   ].join('\n');
   const statementRows = parseFingerprints(csv);
   if (new Set(statementRows.map(economicKey)).size !== 3) throw new Error('SELFTEST_KEY_COUNT');
   if (statementRows[0].closingDirection !== 'SELL') throw new Error('SELFTEST_CLOSING_DIR');
-  if (statementRows[2].lots !== '4') throw new Error('SELFTEST_LOTS');
+  if (statementRows[2].lots !== '0.1') throw new Error('SELFTEST_LOTS');
 
   const strandedDb = [
     { order_id: 'o-1', instrument: 'EURUSD', trade_direction: 'BUY', order_direction: 'SELL',
-      fill_price: '1.12194', exit_price: '1.12193', lot_size: '0.01',
-      closed_at: '2026-11-10T00:24:41.500Z', fill: null },
+      fill_price: '1.1000', exit_price: '1.1001', lot_size: '0.01',
+      closed_at: '2026-02-10T10:00:00.500Z', fill: null },
     { order_id: 'o-2', instrument: 'USDJPY', trade_direction: 'BUY', order_direction: 'SELL',
-      fill_price: '158.053', exit_price: '158.111', lot_size: '4',
-      closed_at: '2026-11-10T00:32:11.061Z' },
+      fill_price: '150.10', exit_price: '150.13', lot_size: '0.10',
+      closed_at: '2026-02-10T10:10:00.000Z' },
   ];
   const m = matchStranded(strandedDb, statementRows);
   if (m.ambiguous.length !== 1 || m.ambiguous[0].db.order_id !== 'o-1') throw new Error('SELFTEST_AMBIGUOUS');
   if (m.unmatched.length !== 1 || m.unmatched[0].db.order_id !== 'o-2') throw new Error('SELFTEST_UNMATCHED');
 
   const closedDb = [
-    { id: 't-1', instrument: 'EURUSD', direction: 'BUY', lot_size: '0.01', fill_price: '1.12194',
-      exit_price: '1.12193', realised_pnl: '-0.01', commission: '-0.06', swap: '0',
-      closed_at: '2026-11-10T00:24:41.249Z' },
-    { id: 't-3', instrument: 'USDJPY', direction: 'BUY', lot_size: '4', fill_price: '158.053',
-      exit_price: '158.011', realised_pnl: '-106.32', commission: '-24.00', swap: '0',
-      closed_at: '2026-11-10T00:32:11.061Z' },
+    { id: 't-1', instrument: 'EURUSD', direction: 'BUY', lot_size: '0.01', fill_price: '1.1000',
+      exit_price: '1.1001', realised_pnl: '0.06', commission: '-0.01', swap: '0',
+      closed_at: '2026-02-10T10:00:00.100Z' },
+    { id: 't-3', instrument: 'USDJPY', direction: 'BUY', lot_size: '0.10', fill_price: '150.10',
+      exit_price: '150.12', realised_pnl: '2.10', commission: '-0.10', swap: '0',
+      closed_at: '2026-02-10T10:10:00.000Z' },
   ];
   const b = matchClosedTrades(closedDb, statementRows);
   // Duplicate EURUSD economics remain ambiguous; only USDJPY matches.
@@ -361,7 +361,7 @@ async function main() {
   options.fingerprints =
     options.fingerprints || process.env.IREXPRO_STATEMENT_FINGERPRINTS || null;
   if (!options.fingerprints || !options.connectionId) {
-    console.error('Usage: node verify-closed-demo-statement-match.cjs <fingerprints.csv> --connection-id <broker-connection-uuid> [--broker pepperstone-ctrader] [--from 2026-11-10] [--to 2026-11-24] [--self-test]');
+    console.error('Usage: node verify-closed-demo-statement-match.cjs <fingerprints.csv> --connection-id <broker-connection-uuid> [--broker pepperstone-ctrader] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--self-test]');
     process.exitCode = 2;
     return;
   }
@@ -387,4 +387,4 @@ async function main() {
 if (require.main === module) {
   main().catch(() => { console.error('Statement match verification failed'); process.exitCode = 1; });
 }
-module.exports = { parseFingerprints, parseStatementInput, matchStranded, matchClosedTrades, checkPnlComposition, summarize, compareDecimal, normalizeDecimals, economicKey, utcDayBoundary, inspect, summarizeUnmatchedEconomics };
+module.exports = { selfTest, parseFingerprints, parseStatementInput, matchStranded, matchClosedTrades, checkPnlComposition, summarize, compareDecimal, normalizeDecimals, economicKey, utcDayBoundary, inspect, summarizeUnmatchedEconomics };
