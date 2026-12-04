@@ -268,3 +268,12 @@ No production DB mutation, broker order, LIVE/DEMO session start, trading config
 - [ ] Exact-head GitHub workflows for this new commit are pending. After completion, reconcile the known #987 security prerequisite and rerun the dependent security gate.
 - [ ] Real child-process SIGTERM/SIGINT integration and per-process watermark/output verification remain outstanding; do not stop/restart the 19 live PM2 processes until separately qualified.
 - [ ] Independent review remains required. No self-approval or merge.
+
+
+### 2026-12-04 — child-process collector shutdown test
+
+- [x] Added an actual child-process integration test for `collect-pepperstone-native-quote-snapshots.cjs`: a controlled PostgreSQL client stalls startup, the test sends SIGTERM after connection begins, and the child proves it completes initialization, closes the database connection and emits the final `QUOTE_SHADOW_DRAINED` watermark with the received signal. No real database or PM2 worker is touched.
+- [x] Full API research-script suite rerun after the integration test: **984/984 passed**, 0 failed. The focused drain contract suite is 6/6 passed.
+- [x] Pushed exact source/test head `f90b2b0f584b87d7f1c05bb5d48c9a8f350eb48c` to PR #986; PR description updated.
+- [ ] Exact-head GitHub workflows for this latest commit remain pending; await and inspect each required job.
+- [ ] Expand real child-process integration to active-query drain and remaining collector-specific child/DB shutdown paths. Do not stop/restart live PM2 workers until per-process watermark/output qualification is complete.
