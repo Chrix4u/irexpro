@@ -895,3 +895,9 @@ activated automatically.
 - [x] Committed as eda164b9f7e7cd22a6b9e5cf9c04a6bf341cf88b, pushed, and opened PR #974. Exact-head API CI, Required CI Gate, Release Security, Risk Execution Concurrency, Production Maintenance Rehearsal, Hosted Runtime Build Candidate and protected-runner regression workflows all passed.
 - [x] Preserved all 10 native DEMO evidence exceptions as unresolved. Statement-level economic corroboration was not used as native order attribution or proof that a particular local close request caused a deal.
 - [ ] Obtain independent review of PR #974 before merge. This source correction remains undeployed; no historical financial repair or runtime activation is authorized by CI.
+
+### Pilot account-snapshot consistency guard — 2026-12-04
+- [x] On isolated branch `fix/pilot-portfolio-truth-ui-20261204`, make the Positions & Activity view fail closed when any part of its combined account refresh fails: clear overview, financial snapshot, positions, orders and activity together rather than retaining stale values that appear current.
+- [x] Add regression coverage asserting the all-or-nothing failure boundary and selected-connection scoping for positions/orders.
+- [ ] Complete web typecheck/build and exact-head CI; obtain independent review before merge.
+- [ ] Validate the read-only account view in staging after a separately authorized runtime release. No broker orders, session changes, database writes, PM2 restarts or production deployment are part of this slice.
