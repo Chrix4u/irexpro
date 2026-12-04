@@ -345,10 +345,7 @@ describe('M1 tactical aligned-currency exposure guard', () => {
       false,
     );
 
-    expect(allocation.getUserCapitalAllocationState).toHaveBeenCalledWith(
-      'user-1',
-      'live-conn-1',
-    );
+    expect(allocation.getUserCapitalAllocationState).toHaveBeenCalledWith('user-1', 'live-conn-1');
     expect(result).toMatchObject({
       allowed: true,
       volumeCap: 2,
@@ -384,10 +381,7 @@ describe('M1 tactical aligned-currency exposure guard', () => {
       false,
     );
 
-    expect(allocation.getUserCapitalAllocationState).toHaveBeenCalledWith(
-      'user-1',
-      'live-conn-2',
-    );
+    expect(allocation.getUserCapitalAllocationState).toHaveBeenCalledWith('user-1', 'live-conn-2');
     expect(result.allowed).toBe(true);
     expect(result.volumeCap).toBeGreaterThan(0);
     expect(result.volumeCap).toBeLessThan(2);
