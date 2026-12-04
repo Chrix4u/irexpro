@@ -865,3 +865,11 @@ activated automatically.
 - [x] Targeted `LiveDemoProfitProtectionService` Jest suite: 110/110 passed. API ESLint: zero errors (nine pre-existing `no-explicit-any` warnings); API build passed; `git diff --check` passed.
 - [x] The recovered identity remains telemetry-only; no new DEMO/LIVE exit authority, broker order, stop/TP amendment, DB migration or runtime deployment was added.
 - [ ] Re-run exact-head CI after commit and keep PR review/merge separate from runtime activation.
+
+### Owner loss-pattern watcher memory allocation reduction — 2026-12-04
+- [x] Fresh PM2 log review disproved a durable stabilization claim: after the earlier eight-minute observation at restart counter 4516, the 256 MiB worker ceiling was exceeded again at 03:57:46, 04:17:46 and 04:27:47 UTC (observed RSS 269,160,448; 278,847,488; 269,312,000 bytes). Current worker remained online, but the restart counter had advanced to 4519. No reload or limit increase was performed during this review.
+- [x] Reproduced allocation pressure with 40 repeatable-read, read-only watcher cycles against staging. The old query transferred 7,319,567 bytes of metadata/candidate/governance JSONB for 274 CLOSED trades and zero OPEN trades; the process reached 280,576,000 bytes RSS.
+- [x] Changed the watcher query to return entry-time JSONB and execute decision/allocation lateral lookups only for OPEN trades not already enrolled in immutable `ENTRY` or `ENTRY_MISSED` journal stages. Closed or already-enrolled trades receive empty JSON objects and do not reload large decision payloads; new OPEN entries still receive full pre-entry evidence.
+- [x] Repeated the same 40-cycle read-only profile on the patched branch: selected JSONB payload fell to 1,644 bytes for the same 274 CLOSED / 0 OPEN cohort, and peak sampled RSS was 147,800,064 bytes. This is a branch-only diagnostic, not a production/staging deployment claim.
+- [x] Watcher regression suite: 23/23 passed, including owner scope, read-only transaction, frozen entry, idempotent capture, and the new closed/already-enrolled payload guards. `node -c` and `git diff --check` passed.
+- [ ] Merge and run exact-head CI, then separately authorize a staging-only reload of this one read-only research worker and observe memory/restart counters over a sustained interval. Do not raise the memory ceiling or restart core services.
