@@ -895,3 +895,9 @@ activated automatically.
 - [x] Committed as eda164b9f7e7cd22a6b9e5cf9c04a6bf341cf88b, pushed, and opened PR #974. Exact-head API CI, Required CI Gate, Release Security, Risk Execution Concurrency, Production Maintenance Rehearsal, Hosted Runtime Build Candidate and protected-runner regression workflows all passed.
 - [x] Preserved all 10 native DEMO evidence exceptions as unresolved. Statement-level economic corroboration was not used as native order attribution or proof that a particular local close request caused a deal.
 - [ ] Obtain independent review of PR #974 before merge. This source correction remains undeployed; no historical financial repair or runtime activation is authorized by CI.
+
+
+### BRK-03 cTrader closed-history completeness boundary — 2026-12-04
+- [x] Removed the unverified timestamp-cursor continuation from the generic `getClosedTrades` path. It now accepts only one page with explicit `hasMore=false` and fewer than the 200-row cap; missing `hasMore`, `hasMore=true`, a full-size chunk, malformed interval or out-of-range execution timestamp fails closed. It never returns an apparently complete partial list.
+- [x] Added adapter regressions for a complete one-page response, omitted completion flag, `hasMore=true`, full-size response, empty/descending/equal-timestamp cases, and invalid intervals. Existing strict position-history and historical-settlement helper coverage also passed. Focused ESLint passed; the three targeted Jest suites and `git diff --check` passed.
+- [ ] Provider time-bound inclusion/order/continuation semantics remain unverified. Do not reintroduce pagination or use a multi-page generic history response to settle trades until the exact cTrader contract is independently established with authorized non-mutating DEMO evidence or an officially documented continuation token. The current change intentionally trades availability for completeness.

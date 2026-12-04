@@ -2917,45 +2917,32 @@ describe('CTraderAdapter', () => {
       };
     }
 
-    it('paginates through hasMore pages and maps closing deals to BrokerClosedTrade', async () => {
-      let call = 0;
-      server.on(CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ, (payload, envelope) => {
-        call += 1;
-        if (call === 1) {
-          return echo(
-            CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES,
-            {
-              ctidTraderAccountId: payload.ctidTraderAccountId,
-              // A non-closing (opening) deal must be filtered out.
-              deal: [
-                {
-                  dealId: 9,
-                  orderId: 10,
-                  positionId: 99,
-                  volume: 1_000_000,
-                  filledVolume: 1_000_000,
-                  symbolId: 101,
-                  executionTimestamp: 1757000000000,
-                  tradeSide: 1,
-                  dealStatus: 2,
-                },
-                closingDeal(7654321, 1757000100000),
-              ],
-              hasMore: true,
-            },
-            envelope,
-          );
-        }
-        return echo(
+    it('maps an explicitly complete single page to BrokerClosedTrade and filters opening deals', async () => {
+      server.on(CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ, (payload, envelope) =>
+        echo(
           CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES,
           {
             ctidTraderAccountId: payload.ctidTraderAccountId,
-            deal: [closingDeal(7654399, 1757000200000)],
+            // A non-closing (opening) deal must be filtered out.
+            deal: [
+              {
+                dealId: 9,
+                orderId: 10,
+                positionId: 99,
+                volume: 1_000_000,
+                filledVolume: 1_000_000,
+                symbolId: 101,
+                executionTimestamp: 1757000000000,
+                tradeSide: 1,
+                dealStatus: 2,
+              },
+              closingDeal(7654321, 1757000100000),
+            ],
             hasMore: false,
           },
           envelope,
-        );
-      });
+        ),
+      );
       await connectDemo();
 
       const trades = await adapter.getClosedTrades(
@@ -2963,8 +2950,7 @@ describe('CTraderAdapter', () => {
         new Date(1757000300000),
       );
 
-      expect(call).toBe(2);
-      expect(trades).toHaveLength(2);
+      expect(trades).toHaveLength(1);
       expect(trades[0]).toMatchObject({
         externalOrderId: '7654321',
         instrument: 'EUR/USD',
@@ -2978,15 +2964,18 @@ describe('CTraderAdapter', () => {
         closedAt: new Date(1757000100000),
         closeReason: 'UNKNOWN', // honest: cTrader deals carry no close reason
       });
-      expect(trades[1].externalOrderId).toBe('7654399');
-      // The second page advanced fromTimestamp past the last first-page deal.
       const pages = server.requests.filter(
         (r) => r.payloadType === CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ,
       );
-      expect(pages[1].payload).toMatchObject({ fromTimestamp: 1757000100001 });
+      expect(pages).toHaveLength(1);
+      expect(pages[0].payload).toMatchObject({
+        fromTimestamp: 1757000000000,
+        toTimestamp: 1757000300000,
+        maxRows: 200,
+      });
     });
 
-    it('fails closed rather than returning partial history when the 100-page budget is exhausted', async () => {
+    it('fails closed on hasMore=true without attempting unverified timestamp continuation', async () => {
       let call = 0;
       server.on(CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ, (payload, envelope) => {
         call += 1;
@@ -2994,27 +2983,18 @@ describe('CTraderAdapter', () => {
           CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES,
           {
             ctidTraderAccountId: payload.ctidTraderAccountId,
-            deal: [closingDeal(7_654_320 + call, 1_757_000_000_000 + call * 1_000)],
+            deal: [closingDeal(7_654_321, 1_757_000_001_000)],
             hasMore: true,
           },
           envelope,
         );
       });
       await connectDemo();
-      // Isolate pagination from the independently tested 5 req/s client
-      // history limiter so the adapter can exercise its full 100-page cap.
-      const demoConnection = (
-        client as unknown as {
-          connections: Map<BrokerMode, { historicalBucket: { tryAcquire: () => boolean } }>;
-        }
-      ).connections.get(BrokerMode.DEMO);
-      if (!demoConnection) throw new Error('DEMO cTrader connection was not established');
-      jest.spyOn(demoConnection.historicalBucket, 'tryAcquire').mockReturnValue(true);
 
       await expect(
-        adapter.getClosedTrades(new Date(1_757_000_000_000), new Date(1_757_000_200_000)),
+        adapter.getClosedTrades(new Date(1_757_000_000_000), new Date(1_757_000_010_000)),
       ).rejects.toMatchObject({ code: BrokerErrorCode.BROKER_SERVER_ERROR });
-      expect(call).toBe(100);
+      expect(call).toBe(1);
     });
 
     it('requires an explicit hasMore=false completion flag', async () => {
@@ -3035,19 +3015,17 @@ describe('CTraderAdapter', () => {
       ).rejects.toMatchObject({ code: BrokerErrorCode.BROKER_SERVER_ERROR });
     });
 
-    it('fails closed when a page claims more history but is empty or cannot advance in order', async () => {
-      const base = 1_757_000_000_000;
-      for (const scenario of ['empty', 'descending', 'before-cursor'] as const) {
+    it.each(['empty', 'descending', 'same-timestamp-boundary'] as const)(
+      'rejects incomplete history without interpreting %s as a safe continuation',
+      async (scenario) => {
+        const base = 1_757_000_000_000;
         server.on(CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ, (payload, envelope) => {
-          const page = server.requests.filter(
-            (request) => request.payloadType === CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ,
-          ).length;
           const deals =
             scenario === 'empty'
               ? []
               : scenario === 'descending'
                 ? [closingDeal(7_654_321, base + 2_000), closingDeal(7_654_322, base + 1_000)]
-                : [closingDeal(7_654_321 + page, base + (page === 1 ? 2_000 : 1_500))];
+                : [closingDeal(7_654_321, base + 1_000), closingDeal(7_654_322, base + 1_000)];
           return echo(
             CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES,
             { ctidTraderAccountId: payload.ctidTraderAccountId, deal: deals, hasMore: true },
@@ -3058,9 +3036,40 @@ describe('CTraderAdapter', () => {
         await expect(
           adapter.getClosedTrades(new Date(base), new Date(base + 10_000)),
         ).rejects.toMatchObject({ code: BrokerErrorCode.BROKER_SERVER_ERROR });
+        expect(
+          server.requests.filter(
+            (request) => request.payloadType === CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ,
+          ),
+        ).toHaveLength(1);
         await adapter.disconnect();
         server.requests.length = 0;
-      }
+      },
+    );
+
+    it('rejects a full maxRows chunk even when the provider reports hasMore=false', async () => {
+      server.on(CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ, (payload, envelope) =>
+        echo(
+          CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES,
+          {
+            ctidTraderAccountId: payload.ctidTraderAccountId,
+            deal: Array.from({ length: 200 }, (_, i) =>
+              closingDeal(7_654_321 + i, 1_757_000_001_000 + i),
+            ),
+            hasMore: false,
+          },
+          envelope,
+        ),
+      );
+      await connectDemo();
+
+      await expect(
+        adapter.getClosedTrades(new Date(1_757_000_000_000), new Date(1_757_000_010_000)),
+      ).rejects.toMatchObject({ code: BrokerErrorCode.BROKER_SERVER_ERROR });
+      expect(
+        server.requests.filter(
+          (request) => request.payloadType === CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ,
+        ),
+      ).toHaveLength(1);
     });
 
     it('rejects invalid closed-trade history intervals before a provider request', async () => {
