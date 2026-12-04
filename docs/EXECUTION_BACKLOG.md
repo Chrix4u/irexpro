@@ -873,3 +873,7 @@ activated automatically.
 - [x] Repeated the same 40-cycle read-only profile on the patched branch: selected JSONB payload fell to 1,644 bytes for the same 274 CLOSED / 0 OPEN cohort, and peak sampled RSS was 147,800,064 bytes. This is a branch-only diagnostic, not a production/staging deployment claim.
 - [x] Watcher regression suite: 23/23 passed, including owner scope, read-only transaction, frozen entry, idempotent capture, and the new closed/already-enrolled payload guards. `node -c` and `git diff --check` passed.
 - [ ] Merge and run exact-head CI, then separately authorize a staging-only reload of this one read-only research worker and observe memory/restart counters over a sustained interval. Do not raise the memory ceiling or restart core services.
+
+### Initial isolated owner-loss watcher memory-ceiling rollout — 2026-12-04
+- [x] PR #965's 256 MiB PM2 limit was applied only to `irexpro-owner-loss-pattern-forward-shadow`; no core API/web/admin/AI process was restarted. The initial post-reload sample ran for more than eight minutes with restart counter 4516 unchanged, RSS around 242–250 MiB, and public health probes returning 200.
+- [x] This was a bounded historical sample, not durable resolution: the later threshold exceedances and source-only fix are recorded in the merged watcher memory allocation section. PR #970 is merged as `f57f18187cab400ac2bf470e0f27862b0c9bbb62` but has not been deployed or reloaded.
