@@ -136,3 +136,10 @@ test('different original routes group independently without changing lots',()=>{
  assert.equal(r.byFrozen60sDecision.WAIT_M5_OPPOSES.netWinners,1);
  assert.equal(r.modifiesLotSize,false);
 });
+
+
+test('CLI uses the canonical prospective research root when invoked without arguments',()=>{
+ const source=fs.readFileSync(path.join(__dirname,
+  'audit-owner-demo-prospective-entry-outcomes.cjs'),'utf8');
+ assert.match(source,/const r=writeSummary\\(ROOT\\)/);
+});
