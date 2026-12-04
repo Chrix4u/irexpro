@@ -1576,6 +1576,20 @@ describe('ReconciliationResolutionService', () => {
       ).toBe(false);
       expect(tradeRepo.update).not.toHaveBeenCalled();
     });
+    it.each([undefined, null, 'not-a-date', new Date('invalid')])(
+      'does not write, audit or publish when provider close time is malformed (%s)',
+      async (closedAt) => {
+        expect(
+          await service.backfillClosedDemoSettlement(
+            request(missing(), [{ ...broker(), closedAt: closedAt as Date }]),
+          ),
+        ).toBe(false);
+        expect(tradeRepo.update).not.toHaveBeenCalled();
+        expect(auditService.log).not.toHaveBeenCalled();
+        expect(eventBus.publish).not.toHaveBeenCalled();
+      },
+    );
+
     it('reports a missing provider match without booking or publishing anything', async () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       try {
