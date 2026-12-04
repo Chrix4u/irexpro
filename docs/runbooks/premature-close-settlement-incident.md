@@ -20,3 +20,16 @@ Operator-provided broker and internal history views show two economically corres
 6. Require authenticated read-only DEMO verification and guarded release review before declaring incident resolved. This PR only reproduces the refusal in source tests; it changes neither runtime behavior nor accounting records.
 
 Related: #841 history completeness, #848 offline position history comparison, #847 deployed failure categories.
+
+
+## Source correction candidate — 2026-12-04
+
+A review-only source correction now changes the null/incomplete-provider-close branch:
+
+- closeTradeFromProvider() requires a positive provider close price, valid realised P&L, commission and swap, and valid provider open/close timestamps in chronological order before any terminal CLOSED mutation.
+- If the provider close record is absent or any core economic/time field is missing or invalid, an OPEN trade is conditionally moved to RECONCILIATION_PENDING. An already-pending trade remains unchanged. No local observation timestamp is written to closedAt.
+- The correction emits the dedicated TRADE_CLOSE_UNCONFIRMED audit action and the existing TRADE_RECONCILIATION_PENDING event. It does not emit TRADE_CLOSED, converge linked orders, release an execution allocation or create a fill.
+- A complete provider closing deal retains the established close path. Strict LIVE native-terminal proof still additionally requires the existing account/position/side/quantity/open-price/order-chain and row-version proof.
+- Historical backfillClosedDemoSettlement() remains separate: it only fills NULL economics on legacy CLOSED DEMO rows after unique provider-deal proof and exact agreement. It does not turn a local observation into provider execution time.
+
+Review branch: fix/closed-demo-close-economics-guard-20261204 (based on 42c68315db02d0cb398fefb56a508d9d32d61e6a). Targeted service tests passed 81/81, adjacent state-reconciliation caller tests passed 79/79, the full API build passed, and ESLint/Prettier checks passed. This candidate is not deployed; exact-head CI and independent review remain required. The historical 10-case exception cohort remains unresolved and no ledger repair was applied.

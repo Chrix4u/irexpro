@@ -10,6 +10,7 @@ import { AuditService } from '../../audit/audit.service';
 import { DomainEventBus } from '../../events/event-bus.service';
 import { DomainEventType } from '../../events/enums/domain-event-type.enum';
 import {
+  BrokerClosedTrade,
   BrokerOrderState,
   VerifiedLiveTerminalClose,
 } from '../../broker/interfaces/broker-adapter.interface';
@@ -79,6 +80,24 @@ const baseOrder = (overrides: Partial<Order> = {}): Order =>
     updatedAt: new Date(),
     ...overrides,
   }) as Order;
+
+const providerClosedTrade = (overrides: Partial<BrokerClosedTrade> = {}): BrokerClosedTrade => ({
+  externalOrderId: 'pos-1',
+  instrument: 'EURUSD',
+  direction: 'BUY',
+  lotSize: '1.0000',
+  openPrice: '1.10000',
+  closePrice: '1.12000',
+  stopLoss: '0',
+  takeProfit: '0',
+  realisedPnl: '20.00',
+  openedAt: new Date('2025-01-01T00:00:00Z'),
+  closedAt: new Date('2025-01-02T00:00:00Z'),
+  commission: '0.00',
+  swap: '0.00',
+  closeReason: 'UNKNOWN',
+  ...overrides,
+});
 
 const providerOrder = (overrides: Partial<BrokerOrderState> = {}): BrokerOrderState => ({
   providerOrderId: 'ticket-1',
@@ -510,22 +529,97 @@ describe('ReconciliationResolutionService', () => {
       );
     });
 
-    it('closes with NULL economics when the provider close is unknown', async () => {
-      await service.closeTradeFromProvider(baseTrade(), null);
+    it('keeps a trade RECONCILIATION_PENDING when the provider close record is absent', async () => {
+      const closed = await service.closeTradeFromProvider(baseTrade(), null);
+
+      expect(closed).toBe(false);
       expect(tradeRepo.update).toHaveBeenCalledWith(
-        { id: 'trade-1', status: TradeStatus.OPEN },
-        expect.objectContaining({ exitPrice: null, realisedPnl: null }),
+        expect.objectContaining({
+          id: 'trade-1',
+          status: TradeStatus.OPEN,
+          userId: 'user-1',
+          brokerConnectionId: 'conn-1',
+        }),
+        { status: TradeStatus.RECONCILIATION_PENDING },
       );
       expect(auditService.log).toHaveBeenCalledWith(
         expect.objectContaining({
-          action: AuditAction.TRADE_CLOSED,
+          action: AuditAction.TRADE_CLOSE_UNCONFIRMED,
+          severity: 'CRITICAL',
           metadata: expect.objectContaining({
-            providerClosedAt: null,
-            internalClosedAt: expect.any(String),
-            closeTimeSource: 'LOCAL_RECONCILIATION_OBSERVATION',
+            status: TradeStatus.RECONCILIATION_PENDING,
+            reason: 'PROVIDER_CLOSE_ECONOMICS_UNAVAILABLE',
+            providerCloseRecordAvailable: false,
+            missingProviderFields: ['closingDeal'],
           }),
         }),
       );
+      expect(eventBus.publish).toHaveBeenCalledWith(
+        DomainEventType.TRADE_RECONCILIATION_PENDING,
+        'user-1',
+        expect.objectContaining({
+          tradeId: 'trade-1',
+          status: TradeStatus.RECONCILIATION_PENDING,
+        }),
+      );
+      expect(eventBus.publish).not.toHaveBeenCalledWith(
+        DomainEventType.TRADE_CLOSED,
+        expect.anything(),
+        expect.anything(),
+      );
+      expect(orderService.applyFill).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['closePrice', { closePrice: '0' }],
+      ['realisedPnl', { realisedPnl: '' }],
+      ['commission', { commission: '' }],
+      ['swap', { swap: '' }],
+      ['closedAt', { closedAt: new Date(Number.NaN) }],
+      [
+        'closedAtBeforeOpenedAt',
+        {
+          openedAt: new Date('2025-01-03T00:00:00Z'),
+          closedAt: new Date('2025-01-02T00:00:00Z'),
+        },
+      ],
+    ] as const)(
+      'does not close when provider economics or execution time are invalid (%s)',
+      async (field, overrides) => {
+        const closed = await service.closeTradeFromProvider(
+          baseTrade(),
+          providerClosedTrade(overrides as Partial<BrokerClosedTrade>),
+        );
+
+        expect(closed).toBe(false);
+        expect(tradeRepo.update).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 'trade-1', status: TradeStatus.OPEN }),
+          { status: TradeStatus.RECONCILIATION_PENDING },
+        );
+        expect(auditService.log).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: AuditAction.TRADE_CLOSE_UNCONFIRMED,
+            metadata: expect.objectContaining({
+              missingProviderFields: expect.arrayContaining([field]),
+            }),
+          }),
+        );
+        expect(eventBus.publish).not.toHaveBeenCalledWith(
+          DomainEventType.TRADE_CLOSED,
+          expect.anything(),
+          expect.anything(),
+        );
+      },
+    );
+
+    it('does not rewrite or re-audit a trade already awaiting close reconciliation', async () => {
+      const pending = baseTrade({ status: TradeStatus.RECONCILIATION_PENDING });
+      const closed = await service.closeTradeFromProvider(pending, null);
+
+      expect(closed).toBe(false);
+      expect(tradeRepo.update).not.toHaveBeenCalled();
+      expect(auditService.log).not.toHaveBeenCalled();
+      expect(eventBus.publish).not.toHaveBeenCalled();
     });
 
     it('returns false (no double mutation) when the guarded update loses the race', async () => {
@@ -546,7 +640,7 @@ describe('ReconciliationResolutionService', () => {
     });
 
     it('audits TRADE_CLOSED with source state-reconciliation and emits trade.closed', async () => {
-      await service.closeTradeFromProvider(baseTrade(), null);
+      await service.closeTradeFromProvider(baseTrade(), providerClosedTrade());
       expect(auditService.log).toHaveBeenCalledWith(
         expect.objectContaining({ action: AuditAction.TRADE_CLOSED }),
       );
@@ -566,7 +660,7 @@ describe('ReconciliationResolutionService', () => {
           tradeId: 'trade-1',
         }),
       ]);
-      await service.closeTradeFromProvider(baseTrade(), null);
+      await service.closeTradeFromProvider(baseTrade(), providerClosedTrade());
       expect(orderService.applyFill).toHaveBeenCalledWith(
         'order-1',
         expect.objectContaining({ quantity: '1.0000', price: '1.10000' }),
@@ -713,9 +807,9 @@ describe('ReconciliationResolutionService', () => {
       expect(orderService.applyFill).not.toHaveBeenCalled();
     });
 
-    it('does not break the trade close when the stranded-order lookup throws', async () => {
+    it('does not break the evidenced trade close when the stranded-order lookup throws', async () => {
       orderService.findReconcilableByTradeId.mockRejectedValue(new Error('db read failed'));
-      const closed = await service.closeTradeFromProvider(baseTrade(), null);
+      const closed = await service.closeTradeFromProvider(baseTrade(), providerClosedTrade());
       expect(closed).toBe(true);
     });
 
@@ -961,7 +1055,7 @@ describe('ReconciliationResolutionService', () => {
           requestedQuantity: '1.0000',
         }),
       ]);
-      await service.closeTradeFromProvider(baseTrade(), null);
+      await service.closeTradeFromProvider(baseTrade(), providerClosedTrade());
       expect(orderService.applyFill).not.toHaveBeenCalled();
       expect(auditService.log).toHaveBeenCalledWith(
         expect.objectContaining({

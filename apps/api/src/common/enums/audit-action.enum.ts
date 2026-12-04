@@ -131,6 +131,9 @@ export enum AuditAction {
   // Pre-broker dispatch record; not proof of a fill. Survives deferred
   // reconciliation when cTrader provides no specific close reason.
   TRADE_CLOSE_REQUESTED = 'TRADE_CLOSE_REQUESTED',
+  // The provider snapshot omitted a complete closing deal; the trade remains
+  // uncertain and must not be exposed as financially closed.
+  TRADE_CLOSE_UNCONFIRMED = 'TRADE_CLOSE_UNCONFIRMED',
   TRADE_CLOSED = 'TRADE_CLOSED',
   // Read-only DEMO profit-lock trend check, evaluated as of the close decision.
   // A shadow HOLD recommendation never overrides an existing protective close.
