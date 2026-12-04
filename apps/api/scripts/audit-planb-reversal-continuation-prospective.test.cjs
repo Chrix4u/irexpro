@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
-const {FIRST_PROSPECTIVE,q,eligibleRow,episodes,summary,audit}=
+const {FIRST_PROSPECTIVE,q,eligibleRow,sessionAttributionKey,groupBySession,episodes,summary,audit}=
  require('./audit-planb-reversal-continuation-prospective.cjs');
 const USER='11111111-1111-4111-8111-111111111111';
 const row=(at='2026-11-13T01:00:00.000Z',patch={})=>({
@@ -37,6 +37,33 @@ test('uses first chronological independent 30-minute pair/side episode without h
   '2026-11-13T01:01:00Z','2026-11-13T01:31:00Z','2026-11-13T01:31:30Z']);
  assert.equal(x[0].shadow.eligibleForProspectiveStudy,false);
 });
+
+test('resets independent episode spacing at each uniquely attributed trading session',()=>{
+ const rows=[
+  row('2026-11-13T01:00:00Z',{sessionMatchCount:1,sessionStartedAt:'2026-11-13T00:00:00Z',sessionEndedAt:'2026-11-13T01:05:00Z'}),
+  row('2026-11-13T01:10:00Z',{sessionMatchCount:1,sessionStartedAt:'2026-11-13T01:08:00Z',sessionEndedAt:'2026-11-13T02:00:00Z'}),
+  row('2026-11-13T01:20:00Z',{sessionMatchCount:0}),
+ ];
+ assert.equal(episodes(rows).length,3);
+ assert.equal(sessionAttributionKey(rows[0]),'MATCHED_SESSION|2026-11-13T00:00:00.000Z');
+ assert.equal(sessionAttributionKey({...rows[0],sessionMatchCount:2}),'AMBIGUOUS_SESSION_MATCH');
+ assert.equal(sessionAttributionKey({...rows[0],sessionMatchCount:0}),'NO_SESSION_MATCH');
+});
+test('session summaries expose only time-bound labels and retain ambiguous/unmatched groups',()=>{
+ const obs={state:'OBSERVED_M1_MIDPOINT_PROXY',outcome:'MTM',netR:0.1};
+ const rows=[
+  {...row('2026-11-13T01:00:00Z'),sessionMatchCount:1,sessionStartedAt:'2026-11-13T00:00:00Z',sessionEndedAt:'2026-11-13T02:00:00Z',observation:obs},
+  {...row('2026-11-13T01:01:00Z'),sessionMatchCount:2,observation:obs},
+  {...row('2026-11-13T01:02:00Z'),sessionMatchCount:0,observation:obs},
+ ];
+ const groups=groupBySession(rows);
+ assert.equal(groups.length,3);
+ assert.ok(groups.some(x=>x.attribution==='AMBIGUOUS_SESSION_MATCH'));
+ assert.ok(groups.some(x=>x.attribution==='NO_SESSION_MATCH'));
+ assert.ok(groups.some(x=>x.sessionStartedAt==='2026-11-13T00:00:00.000Z'));
+ assert.equal(JSON.stringify(groups).includes('sessionId'),false);
+});
+
 test('outcome summaries do not equate missing quotes with trades or allow automatic promotion',()=>{
  const cases=[
   {...row('2026-11-13T01:01:00Z'),observation:{state:'OBSERVED_M1_MIDPOINT_PROXY',outcome:'TP',netR:1.3}},
@@ -73,12 +100,16 @@ test('read-only query is strictly owner + broker-connection scoped and produces 
  assert.equal(x.brokerOrderAuthority,'NONE');
  assert.equal(x.autoPromotionAllowed,false);
  assert.equal(x.rawMismatchDecisions,0);
+ assert.deepEqual(x.sessionAttribution,{matchedDecisionRows:0,ambiguousDecisionRows:0,unmatchedDecisionRows:0,unverifiedSessionTimeDecisionRows:0});
+ assert.deepEqual(x.bySession,[]);
  assert.deepEqual(x.observerCoverage,{scans:480,fieldSeen:0,validShadowRows:0,
   state:'OBSERVER_NOT_PERSISTED',readyForOutcomeEvaluation:false});
  assert.match(queries[0][0],/^BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY/);
  assert.deepEqual(queries.find(v=>v[0]===q.decisions)[1],[USER,'owner-broker',FIRST_PROSPECTIVE,'2026-11-13T01:10:00Z']);
  assert.deepEqual(queries.find(v=>v[0]===q.coverage)[1],[USER,'owner-broker',FIRST_PROSPECTIVE,'2026-11-13T01:10:00Z']);
  assert.ok(queries.find(v=>v[0]===q.fees)[1][0]===USER);
+ assert.match(q.decisions,/LEFT JOIN LATERAL[\s\S]*trading\.trading_sessions/);
+ assert.match(q.decisions,/session\.match_count AS \"sessionMatchCount\"/);
  assert.ok(queries.find(v=>v[0]==='COMMIT'));
  assert.ok(!queries.some(v=>/\b(INSERT|UPDATE|DELETE)\b|\bALTER\s+TABLE\b/i.test(v[0])));
 });
