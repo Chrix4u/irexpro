@@ -677,17 +677,17 @@ activated automatically.
 - [x] Diagnose main hosted runtime run 47211292153: rebuilt legacy fixture lacks the exact no-op compatibility migration that production already records.
 - [x] Add dedicated disposable legacy upgrade and rollback verifier allowing only the reviewed placeholder omission; production prefix checks unchanged. Run the full exact-predecessor hosted rehearsal on the corrective PR, not only after merge.
 - [x] Verify corrective PR #944 exact legacy-source hosted rehearsal: 82→92 migrations, fresh-install parity, upgraded backup/restore, and rebuilt legacy rollback all PASS.
-- [ ] Verify exact-main signed runtime, exact-main full maintenance rehearsal and release gate; then protected maintenance authorization and operator deployment.
+- [x] Verify exact-main signed runtime, exact-main full maintenance rehearsal and release gate; protected maintenance authorization completed for the exact certified SHA. Operator deployment remains a separate gated action.
 
 
 ### Exact-main maintenance rehearsal trigger coverage — 2026-12-03
 - [x] Ensure changes to the migration-ledger contract, its tests, the packaged-schema rehearsal and legacy-source contract trigger the full production-maintenance rehearsal on both PR and main push. This is required because protected production authorization checks the full rehearsal against the exact main SHA, not an earlier PR or predecessor commit.
 - [x] Add hosted runtime build trigger coverage for changes to the production-maintenance rehearsal workflow itself; this closes the paired exact-main dependency (the protected approval requires both exact-SHA workflows).
-- [ ] Verify the exact-main maintenance rehearsal, hosted signed candidate and staging release gate for the certified SHA before requesting protected production approval.
+- [x] Verify exact-main maintenance rehearsal, hosted signed candidate and staging release gate for certified SHA `5828054df88a6f5a308977fcbfdc68dd8e1f117e`; protected production approval completed for that exact SHA.
 
 ### Paired exact-main production certification triggers — 2026-12-03
 - [x] Ensure changes to `.github/workflows/production-maintenance-rehearsal.yml` trigger the hosted runtime candidate workflow on both PR and main push. The protected authorization requires a successful exact-main hosted build as well as the full maintenance rehearsal; both must run for the same SHA.
-- [ ] Verify both exact-main workflows, release security and main staging release gate after the trigger correction merges.
+- [x] Verify both exact-main workflows, release security and main staging release gate after the trigger correction merged: hosted runtime build #47221214486, full maintenance rehearsal #47221214780, release security #47221214477, and main staging release gate #47221214523 all succeeded for `5828054df88a6f5a308977fcbfdc68dd8e1f117e`.
 
 
 ### VPS runtime identity and exact-main certification — 2026-12-03
@@ -699,3 +699,10 @@ activated automatically.
 - [x] Re-ran maintenance runtime path, maintenance verifier, orchestrator and drain-audit self-tests; all passed. Packaged release layout verification remains `PACKAGED_LAYOUT_PASS_NOT_DEPLOYMENT_APPROVAL`.
 - [ ] Production maintenance remains HOLD: identify and independently authorize the actual production database/configuration, prove the predecessor runtime and ingress/worker ownership, and locate/adopt the exact existing maintenance-fence token with ownership proof. Do not source the staging configuration, apply migrations, adjudicate the 248/10/3 historical cohort, switch runtime or release the fence until every runbook precondition is satisfied.
 - [ ] Keep the signed candidate `5828054df88a6f5a308977fcbfdc68dd8e1f117e` staged and inactive; preserve the current staging runtime and maintenance fence. No broker orders or live trading activation were performed.
+
+
+### PR #947 documentation and certification closure — 2026-12-04
+- [x] Record public ingress/runtime identity findings and private-config/fence-token search scope without publishing secrets.
+- [x] PR #947 merged as `82be090f2044929f6b6b95b18d62c9438fdc07d1`; CodeQL, CodeQL static analysis, CycloneDX SBOM, VPS dependency audit, Python lock audit, tracked-source secret scan and Required CI Gate all succeeded.
+- [x] Preserve production HOLD: no approved production DB configuration, exact predecessor supervisor ownership or adoptable fence token has been established. Public domains still serve the staging checkout; do not treat this as proof of production runtime activation.
+- [ ] Next operator prerequisite: provide/identify the approved production private config and retained fence-owner evidence, then independently prove production predecessor runtime and ingress/worker drain before running the authorized maintenance runbook.
