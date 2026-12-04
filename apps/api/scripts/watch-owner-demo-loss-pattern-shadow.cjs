@@ -502,7 +502,12 @@ async function main(){
   ssl:getDatabaseSslOptions(process.env.DB_SSL==='true'),
   connectionTimeoutMillis:8000,query_timeout:15000,
   application_name:'irexpro-owner-loss-memory-readonly'});
- await c.connect();
+ let startupSignal=null,stopNow=null,connected=false;
+ const requestStop=signal=>{if(startupSignal)return;startupSignal=signal;if(stopNow)void stopNow().catch(e=>{console.error('LOSS_PATTERN_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;});};
+ process.once('SIGTERM',()=>requestStop('SIGTERM'));process.once('SIGINT',()=>requestStop('SIGINT'));
+ const connecting=c.connect().then(()=>{connected=true;});
+ await connecting;
+ if(startupSignal){if(connected)await c.end().catch(()=>{});console.log('LOSS_PATTERN_SHADOW_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedScan:true,brokerOrders:0,executionAuthority:'NONE',signal:startupSignal}));return;}
  let busy=false,stopped=false,busySince=null,consecutiveFailures=0,timer=null,stopPromise=null;
  // Install watchdog before FIRST tick: otherwise a hung initial read may
  // leave PM2 reporting 'online' while no future entries are frozen.
@@ -537,8 +542,7 @@ async function main(){
  };
  if(!process.argv.includes('--watch')){await step();clearInterval(watchdog);await c.end();if(consecutiveFailures)process.exitCode=1;return;}
  const stop=()=>{if(stopPromise)return stopPromise;stopped=true;if(timer)clearInterval(timer);clearInterval(watchdog);stopPromise=(async()=>{while(busy)await new Promise(r=>setTimeout(r,50));await c.end().catch(()=>{});console.log('LOSS_PATTERN_SHADOW_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedScan:!busy,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
- process.once('SIGTERM',()=>void stop().catch(e=>{console.error('LOSS_PATTERN_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
- process.once('SIGINT',()=>void stop().catch(e=>{console.error('LOSS_PATTERN_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ stopNow=stop;if(startupSignal){await stop();return;}
  await step();if(!stopped)timer=setInterval(step,CADENCE);
 }
 module.exports={ROOT,JOURNAL_SOURCE,BASELINE_SOURCE,HYPOTHESES,SQL,

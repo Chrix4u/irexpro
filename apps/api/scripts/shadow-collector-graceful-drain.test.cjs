@@ -51,3 +51,22 @@ test('forming-candle scorer drains active stage before terminating scorer and cl
  const close=stop.indexOf('await db.end()');
  assert.ok(wait>=0&&scorer>wait&&close>scorer,'must finish active stage, then stop scorer, then close DB');
 });
+
+test('startup signals are installed before the first database connection on collectors with asynchronous startup',()=>{
+ const files=[
+  'collect-pepperstone-native-quote-snapshots.cjs',
+  'owner-demo-forming-candle-forward-shadow.cjs',
+  'collect-owner-demo-prospective-entry-timing.cjs',
+  'watch-owner-demo-loss-pattern-shadow.cjs',
+ ];
+ for(const file of files){
+  const source=fs.readFileSync(path.join(__dirname,file),'utf8');
+  const signal=source.indexOf("process.once('SIGTERM'");
+  const connect=source.indexOf('const connecting=');
+  assert.ok(signal>=0,`${file}: early SIGTERM handler missing`);
+  assert.ok(connect>=0,`${file}: connection promise missing`);
+  assert.ok(signal<connect,`${file}: termination handler must precede the initial database connection`);
+  assert.match(source,/if\(startupSignal\)\{[\s\S]{0,360}?(?:db|c)\.end\(\)/,`${file}: early startup drain must close its database connection`);
+  assert.match(source,/stopNow=stop;if\(startupSignal\)/,`${file}: queued startup signal must be handed to the completed stop routine`);
+ }
+});

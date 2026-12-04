@@ -157,8 +157,13 @@ async function main(){
   ssl:getDatabaseSslOptions(process.env.DB_SSL==='true'),
   application_name:'irexpro-native-quote-shadow-readonly',
   connectionTimeoutMillis:10000,query_timeout:6000});
- await db.connect();
  let busy=false,requests=0,written=0,lastStatus='',stopped=false;
+ let interval=null,stopPromise=null,startupSignal=null,stopNow=null,connected=false;
+ const requestStop=signal=>{if(startupSignal)return;startupSignal=signal;if(stopNow)void stopNow().catch(e=>{console.error('QUOTE_SHADOW_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;});};
+ process.once('SIGINT',()=>requestStop('SIGINT'));process.once('SIGTERM',()=>requestStop('SIGTERM'));
+ const connecting=db.connect().then(()=>{connected=true;});
+ await connecting;
+ if(startupSignal){if(connected)await db.end();console.log('QUOTE_SHADOW_DRAINED '+JSON.stringify({at:new Date().toISOString(),requests,written,brokerOrders:0,executionAuthority:'NONE',signal:startupSignal}));return;}
  async function step(){
   if(busy||stopped)return;
   busy=true;
@@ -182,10 +187,8 @@ async function main(){
  }
  const watch=process.argv.includes('--watch');
  if(!watch){await step();await db.end();return;}
- let interval=null,stopPromise=null;
  const stop=()=>{if(stopPromise)return stopPromise;stopped=true;if(interval)clearInterval(interval);stopPromise=(async()=>{while(busy)await new Promise(resolve=>setTimeout(resolve,50));await db.end();console.log('QUOTE_SHADOW_DRAINED '+JSON.stringify({at:new Date().toISOString(),requests,written,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
- process.once('SIGINT',()=>void stop().catch(e=>{console.error('QUOTE_SHADOW_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
- process.once('SIGTERM',()=>void stop().catch(e=>{console.error('QUOTE_SHADOW_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ stopNow=stop;if(startupSignal){await stop();return;}
  await step();if(!stopped)interval=setInterval(()=>void step(),POLL_MS);
 }
 module.exports={QUERY,ROOT,MAX_DAY_BYTES,RETAIN_DAYS,POLL_MS,MAX_AGE_MS,

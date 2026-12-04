@@ -221,8 +221,14 @@ async function main(){
     user:process.env.DB_USER,password:process.env.DB_PASSWORD,
     ssl:process.env.DB_SSL==='true'?{rejectUnauthorized:false}:false,
     statement_timeout:6500});
-  await db.connect();
+  let startupSignal=null,stopNow=null,connected=false;
+  const requestStop=signal=>{if(startupSignal)return;startupSignal=signal;if(stopNow)void stopNow().catch(e=>{console.error('PROSPECTIVE_FORMING_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;});};
+  process.once('SIGINT',()=>requestStop('SIGINT'));process.once('SIGTERM',()=>requestStop('SIGTERM'));
+  const connecting=db.connect().then(()=>{connected=true;});
+  await connecting;
+  if(startupSignal){if(connected)await db.end().catch(()=>{});console.log('PROSPECTIVE_FORMING_CANDLE_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedStage:true,count:0,written:0,brokerOrders:0,executionAuthority:'NONE',signal:startupSignal}));return;}
   const connection=await getConnection(db,owner),seen=restoreSeen();
+  if(startupSignal){await db.end().catch(()=>{});console.log('PROSPECTIVE_FORMING_CANDLE_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedStage:true,count:0,written:0,brokerOrders:0,executionAuthority:'NONE',signal:startupSignal}));return;}
   const scorer=createWarmScorer();
   let last=null,busy=false,count=0,written=0,stopping=false,interval=null,stopPromise=null;
   const step=async()=>{
@@ -246,8 +252,7 @@ async function main(){
     }finally{busy=false;}
   };
   const stop=()=>{if(stopPromise)return stopPromise;stopping=true;if(interval)clearInterval(interval);stopPromise=(async()=>{while(busy)await new Promise(r=>setTimeout(r,50));await scorer.stop();await db.end().catch(()=>{});console.log('PROSPECTIVE_FORMING_CANDLE_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedStage:!busy,count,written,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
-  process.once('SIGINT',()=>void stop().catch(e=>{console.error('PROSPECTIVE_FORMING_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
-  process.once('SIGTERM',()=>void stop().catch(e=>{console.error('PROSPECTIVE_FORMING_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+  stopNow=stop;if(startupSignal){await stop();return;}
   await step();if(!stopping)interval=setInterval(()=>void step(),1000);
 }
 module.exports={ARTIFACT,ROOT,resolveResearchRuntime,scoreSlot,stageTimeframes,predictionKey,
