@@ -10,7 +10,7 @@ const time='2026-11-18T14:00:00Z';
 const key='d4178321-0a9a-4c31-9ad7-ff8de2a12eef';
 const entry=(id=key)=>({artifact:SOURCE,tradeKey:id,stage:'ENTRY',
  capturedAt:'2026-11-18T14:00:20Z',openedAt:time,intentAt:'2026-11-18T13:59:58Z',
- route:'EARLY_TRANSITION',expectedNetR:0.28,capitalAllocationRiskUsd:100,
+ route:'EARLY_TRANSITION',instrument:'EURUSD',direction:'BUY',expectedNetR:0.28,capitalAllocationRiskUsd:100,
  originalPlannedEntry:1.1,causalPreIntentQuote:{status:'FRESH_ASOF_BROKER_QUOTE'},
 });
 const checkpoint=(state='DEFERRED_ENTRY_RESEARCH_CANDIDATE',id=key)=>({
@@ -59,6 +59,25 @@ test('frozen pre-entry checkpoint groups only ACTUAL original settled P&L',()=>{
  assert.equal(r.byMarketObservationHorizon['20m'].stagesObserved,0);
  assert.equal(r.byMarketObservationHorizon['30m'].stagesObserved,0);
 });
+
+test('settled P&L is grouped by instrument/side and UTC day without inferring a session',()=>{
+ const second='a617d643-4d4c-4ad7-a467-11f517d11e37';
+ const secondEntry={...entry(second),instrument:'GBPUSD',direction:'SELL',
+  openedAt:'2026-11-19T14:00:00Z',capturedAt:'2026-11-19T14:00:20Z',
+  intentAt:'2026-11-19T13:59:58Z'};
+ const secondCheckpoint={...checkpoint('WAIT_AVOID_PRICE_CHASE',second),
+  capturedAt:'2026-11-19T14:01:13Z'};
+ const secondSettled={...settled(30,second),capturedAt:'2026-11-19T14:08:00Z'};
+ const r=summarize([entry(),checkpoint(),settled(-80),secondEntry,
+  secondCheckpoint,secondSettled],marker,Date.parse('2026-11-19T14:09:00Z'));
+ assert.equal(r.byInstrumentSide['EURUSD/BUY'].bookedNetUsd,-80);
+ assert.equal(r.byInstrumentSide['GBPUSD/SELL'].bookedNetUsd,30);
+ assert.equal(r.byUtcDay['2026-11-18'].bookedNetUsd,-80);
+ assert.equal(r.byUtcDay['2026-11-19'].bookedNetUsd,30);
+ assert.equal(r.sessionAttribution.available,false);
+ assert.match(r.sessionAttribution.reason,/does not record/);
+});
+
 test('strategy-specific early adverse paths compare actual settled outcomes, never future entry features',()=>{
  const id='a617d643-4d4c-4ad7-a467-11f517d11e37';
  const adverse={...mark(false,id),observation:{
