@@ -792,3 +792,10 @@ activated automatically.
 
 - [x] Inspected the correct PM2 daemon log path from live process metadata (`/root/.pm2/pm2.log`). It contains repeated explicit notices: `Process 24 restarted because it exceeds --max-memory-restart value`, with sampled RSS values 148,627,456–174,309,376 bytes against a 146,800,640-byte (140 MiB) limit, followed by graceful SIGINT and immediate restart. This definitively confirms PM2 memory-ceiling recycling, rather than a cron/systemd schedule or application crash, as the observed restart mechanism.
 - [x] Checked bounded research-file inventory without reading sensitive contents: the loss-pattern research root totals approximately 1.3 MiB; frozen baseline is approximately 327 KiB; largest journal file approximately 368 KiB. This does not indicate an oversized journal as the obvious sole cause. Current watcher anonymous private memory sample was approximately 61 MiB, RSS approximately 111 MiB.
+
+
+### Exact-main verification after PostgreSQL 18.1 and prospective CLI merges — 2026-12-04
+- [x] PR #957 merged as `f82fd508ed6a17de581ccb9c1e9faf14dbd52be9`, recording PostgreSQL 18.1 production-target inventory and exact-main verification evidence.
+- [x] PR #958 merged as `fe33079bd5da2abbd1b8f8566c5957d8a79bd083`, repairing the prospective outcome summary CLI and adding its entrypoint regression test.
+- [x] Exact-main push workflows for `fe33079bd5da2abbd1b8f8566c5957d8a79bd083` all completed successfully: API CI `47297093093`, Risk Execution Concurrency `47297093017`, Release Security `47297092998`, Main Staging Release Gate `47297092992`, and Hosted Runtime Build Candidate `47297093026`. Hosted candidate remains non-deployable until the operator-side production prerequisites are met.
+- [ ] Production V1 activation remains HOLD for the already documented missing approved production private configuration/database identity, retained fence ownership, and predecessor runtime/ingress/drain proof. No production migration, runtime cutover, fence release, broker action or LIVE session start is authorized by successful CI.
