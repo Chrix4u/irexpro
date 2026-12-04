@@ -55,7 +55,7 @@ Public-safe engineering checkpoint. Do not commit broker statements, customer in
 - Source baseline: main merge commit dd9fe50e41e1af79bab88a72aad90e84b84a42bb; #822 merged and required CI succeeded. Runtime deployment and reconciliation completion are not established by merge status.
 - #821 is a draft with successful reported CI checks; diagnostic runtime evidence remains outstanding.
 - #803/#805/#809/#810/#811/#812/#813/#818/#819 remain review candidates, not deployed changes.
-- Current active task: ACC-02, then ACC-01/ACC-03 and TEL-01; proceed with independent documentation, tests and review while runtime work is blocked.
+- Current active task (2026-12-04 post-merge): ACC-03 independent review of the consolidated fill-evidence ledger and current-main race/partial-fill contracts; TEL-01 authorized non-production schema/tenant-scope validation. ACC-01 and ACC-02 diagnostic acceptance are complete. ACC-04/ACC-05 and all historical settlement/deployment actions remain gated.
 - Completion gate: exact evidence-based reconciliation, passing tests, appropriate authorization and verified runtime state. No production changes from this documentation.
 
 ### Integration checkpoint — after #823
@@ -895,3 +895,15 @@ activated automatically.
 - [x] Committed as eda164b9f7e7cd22a6b9e5cf9c04a6bf341cf88b, pushed, and opened PR #974. Exact-head API CI, Required CI Gate, Release Security, Risk Execution Concurrency, Production Maintenance Rehearsal, Hosted Runtime Build Candidate and protected-runner regression workflows all passed.
 - [x] Preserved all 10 native DEMO evidence exceptions as unresolved. Statement-level economic corroboration was not used as native order attribution or proof that a particular local close request caused a deal.
 - [x] Independent review obtained from `agbotah`; PR #974 merged into `main` at `d1c37b8e187fc3e848fd28a586b7098a511996fa` on 2026-12-04 16:46:51 UTC. The merged source correction remains source-only: no VPS runtime deployment, historical financial repair, broker action, or maintenance-fence change occurred.
+
+
+## 2026-12-04 post-merge execution status
+
+- Mainline after PR #976: `1e7e684bbf831ee9599ce2b957105ddbbccf4526`. PR #974 is merged and source-only.
+- ACC-01 complete: #822 unique ownership-bound stored entry identity and exact Pepperstone/cTrader DEMO close-proof contract reviewed; identity and close-proof regressions passed.
+- ACC-02 complete as a read-only diagnosis only: statement arithmetic passed; 478/480 internal rows uniquely matched with exact P&L/fee/swap composition; four statement rows remain unmatched (two duplicate-fingerprint ambiguity, two internal CLOSED rows missing exit economics). The separate ten-row native evidence exception cohort remains unresolved.
+- ACC-03 remains OPEN: #803/#805 source lineage is already in main via #806, and current main preserves the #822 identity bridge. #806 was merged by its author and has no independent human approval; request independent review of the consolidated ledger, replay, partial-fill, reconnect, concurrency and cross-account contracts before declaring acceptance. Do not cherry-pick stale branch heads.
+- ACC-06 close-economics guard merged in #974. Additional malformed-economics and no-allocation-release regression hardening is in PR #977; local targeted suites passed 166/166, API build, changed-file ESLint and Prettier passed. PR #977 GitHub checks completed 18 successful, 3 skipped, zero failures; independent review is requested.
+- TEL-01 #821 SQL/fixture review and exact-head CI are complete (8/8). The synthetic PostgreSQL fixture proves query classifications, but staging schema/tenant-scope verification remains OPEN; do not run against production.
+- PR #975 carries the sanitized backlog/checkpoint updates. Its documentation CI and independent review are pending.
+- No runtime activation, database migration/write, historical settlement, broker order, session start or maintenance-fence change occurred.
