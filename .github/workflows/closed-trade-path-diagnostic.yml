@@ -42,7 +42,10 @@ jobs:
             echo 'Diagnostic unexpectedly ran without owner_user_id'
             exit 1
           fi
-          grep -q 'owner_user_id' missing-owner.txt
+          if grep -qE '^(OPEN|CLOSED|RECONCILIATION_PENDING)\|' missing-owner.txt; then
+            echo 'Diagnostic emitted cohort rows without an owner scope'
+            exit 1
+          fi
           psql -X -qAt -v ON_ERROR_STOP=1 -v owner_user_id=u -f docs/operations/closed-trade-path-coverage.sql > actual.txt
           cat > expected.txt <<'EOF'
           CLOSED|NATIVE_POSITION_STORED|NO_MEASURED_PATH|2|1|1|1|0
