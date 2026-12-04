@@ -46,6 +46,14 @@ jobs:
             echo 'Diagnostic emitted cohort rows without an owner scope'
             exit 1
           fi
+          if psql -X -qAt -v ON_ERROR_STOP=1 -v owner_user_id= -f docs/operations/closed-trade-path-coverage.sql > blank-owner.txt 2>&1; then
+            echo 'Diagnostic unexpectedly ran with a blank owner_user_id'
+            exit 1
+          fi
+          if grep -qE '^(OPEN|CLOSED|RECONCILIATION_PENDING)\|' blank-owner.txt; then
+            echo 'Diagnostic emitted cohort rows with a blank owner scope'
+            exit 1
+          fi
           psql -X -qAt -v ON_ERROR_STOP=1 -v owner_user_id=u -f docs/operations/closed-trade-path-coverage.sql > actual.txt
           cat > expected.txt <<'EOF'
           CLOSED|NATIVE_POSITION_STORED|NO_MEASURED_PATH|2|1|1|1|0
@@ -53,7 +61,8 @@ jobs:
           CLOSED|NATIVE_POSITION_STORED|SAMPLES_AND_ALL_METRICS|1|0|0|0|0
           OPEN|AMBIGUOUS_LINK|NO_MEASURED_PATH|1|0|0|0|0
           OPEN|EXACT_LINK_DISTINCT_FROM_ORDER|NO_MEASURED_PATH|1|0|0|0|0
-          OPEN|INVALID_LINK|NO_MEASURED_PATH|1|0|0|0|0
+          OPEN|INVALID_LINK|NO_MEASURED_PATH|2|0|0|0|0
+          OPEN|INVALID_STORED_POSITION_REF|NO_MEASURED_PATH|2|0|0|0|0
           OPEN|ORDER_ONLY_NO_EXACT_LINK|NO_MEASURED_PATH|1|0|0|0|0
           NO_CLOSURE_AUDIT|UNSPECIFIED|1|0|0|0|0|0|0|0
           SYNTHETIC|AUDIT_ONLY|1|1|0|1|1|1|1|1

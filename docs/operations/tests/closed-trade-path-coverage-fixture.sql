@@ -38,14 +38,20 @@ VALUES
 ('valid','u','c','s',now(),'OPEN','12','EURUSD','BUY',1,1.1),
 ('invalid','u','c','s',now(),'OPEN','13','EURUSD','BUY',1,1.1),
 ('cross-owner','other','c','s',now(),'OPEN','14','EURUSD','BUY',1,1.1),
-('foreign-order','u','c','s',now(),'OPEN','15','EURUSD','BUY',1,1.1);
+('foreign-order','u','c','s',now(),'OPEN','15','EURUSD','BUY',1,1.1),
+('invalid-order-ref','u','c','s',now(),'OPEN','016','EURUSD','BUY',1,1.1),
+('stored-zero','u','c','s',now(),'OPEN',NULL,'EURUSD','BUY',1,1.1),
+('stored-leading-zero','u','c','s',now(),'OPEN',NULL,'EURUSD','BUY',1,1.1);
+UPDATE trading.trades SET external_position_id = '0' WHERE id = 'stored-zero';
+UPDATE trading.trades SET external_position_id = '023' WHERE id = 'stored-leading-zero';
 INSERT INTO trading.orders VALUES
 ('ambiguous','u','c','MARKET','FILLED','11','21','EURUSD','BUY',1,1.1),
 ('ambiguous','u','c','MARKET','FILLED','11','22','EURUSD','SELL',1,1.1),
 ('valid','u','c','MARKET','FILLED','12','23','EURUSD','BUY',1,1.1),
 ('invalid','u','c','MARKET','FILLED','13','0','EURUSD','BUY',1,1.1),
 ('cross-owner','other','c','MARKET','FILLED','14','24','EURUSD','BUY',1,1.1),
-('foreign-order','other','c','MARKET','FILLED','15','25','EURUSD','BUY',1,1.1);
+('foreign-order','other','c','MARKET','FILLED','15','25','EURUSD','BUY',1,1.1),
+('invalid-order-ref','u','c','MARKET','FILLED','016','26','EURUSD','BUY',1,1.1);
 
 -- Closed-trade telemetry and settlement are independent evidence dimensions.
 INSERT INTO trading.trades

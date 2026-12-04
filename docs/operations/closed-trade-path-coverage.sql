@@ -27,7 +27,8 @@ WITH cohort AS (
   SELECT t.*,
          o.candidate_count, o.valid_count, o.native_ref,
          CASE
-           WHEN t.external_position_id IS NOT NULL THEN 'NATIVE_POSITION_STORED'
+           WHEN t.external_position_id ~ '^[1-9][0-9]*$' THEN 'NATIVE_POSITION_STORED'
+           WHEN t.external_position_id IS NOT NULL THEN 'INVALID_STORED_POSITION_REF'
            WHEN o.candidate_count > 1 THEN 'AMBIGUOUS_LINK'
            WHEN o.candidate_count = 1 AND o.valid_count = 0 THEN 'INVALID_LINK'
            WHEN o.candidate_count = 1 AND o.valid_count = 1 AND o.native_ref <> t.external_order_id
@@ -54,9 +55,8 @@ WITH cohort AS (
            min(provider_position_id) FILTER (WHERE valid_proof) AS native_ref
     FROM (
       SELECT o.provider_position_id,
-             (o.provider_order_id ~ '^[0-9]+$'
-              AND o.provider_position_id ~ '^[0-9]+$'
-              AND o.provider_position_id <> '0'
+             (o.provider_order_id ~ '^[1-9][0-9]*$'
+              AND o.provider_position_id ~ '^[1-9][0-9]*$'
               AND o.instrument = t.instrument AND o.direction = t.direction
               AND o.filled_quantity = t.lot_size AND o.avg_fill_price = t.fill_price) AS valid_proof
       FROM trading.orders o
