@@ -834,3 +834,11 @@ activated automatically.
 - [x] Every frozen 60-second decision group's submitted mean net-R forecast was positive, while actual mean net-R was negative in eight of nine groups. This is a material calibration/selection gap; actual original trade P&L is not a simulated delayed-entry result.
 - [x] The journal began 2026-11-18 and currently covers only 16 calendar days and 10 settled trading dates, not a completed 30-day sample. Qualification remains NOT_QUALIFIED. Combined targeted research tests: 28/28 passed.
 - [ ] Preserve the no-promotion/no-risk-change decision; continue the full 30-day prospective sample and broker-settled evaluation by instrument, side, session where recorded, and independent time fold. Do not use post-entry price paths as pre-entry features or alter execution from this immature evidence.
+
+
+### V1/Plan-B, M5 and USDJPY V4 readiness snapshot — 2026-12-04 00:17Z
+- [x] The latest consolidated read-only model-evaluation report records the same 278-entry/276-settled owner DEMO cohort at -$6,956.49; prospective entry qualification remains NOT_QUALIFIED.
+- [x] M5 training remains HOLD: 12/20 required independent UTC days; 1,194/1,000 distinct market slots; per-instrument matured rows EURUSD 127/200, AUDUSD 1,054/200, USDJPY 1,139/200 and USDCAD 1,083/200. EURUSD and the independent-day gate remain insufficient. The 180-minute native M1 quote-quality snapshot had zero verified minutes for all four instruments. No model training or automatic promotion.
+- [x] USDJPY V4 frozen future holdout (2026-09-22 onward; excluded from training) failed its final gate: balanced accuracy 0.4947 versus 0.52 minimum; opportunity balanced accuracy 0.5549; profit factor and Sharpe unavailable; no executable trades. Not approved for paper or LIVE.
+- [x] Recovery-risk probability model remains uncalibrated and unqualified. Consolidated verification at report time: 159 AI test suites / 1,755 tests passed and 98 research-script tests passed, zero failures; Python training tests were NOT_RUN because pytest was absent (no packages installed into the running environment).
+- [ ] Re-run native M1 freshness and maturity checks when new owner-authorized data is available; retain all no-promotion and execution gates until independent history, after-cost outcomes and broker-settled validation pass.
