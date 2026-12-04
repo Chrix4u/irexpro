@@ -174,3 +174,10 @@ No production DB mutation, broker order, LIVE/DEMO session start, trading config
 - **TEL-01 partial acceptance:** #821 merge `ee8d6479` is in main and all 8 exact-head CI checks passed. Its SQL uses `BEGIN READ ONLY`, bounded timeouts, aggregate-only output and rollback. The synthetic PostgreSQL 16 fixture covers ambiguous/invalid/cross-owner references, complete/partial/absent path telemetry and separate missing-settlement dimensions. Staging schema and tenant-scope validation remain open; no live staging query was run.
 - **PR #975** carries the public-safe backlog/checkpoint corrections and is rebased onto main `1e7e684bbf831ee9599ce2b957105ddbbccf4526`; its CI and independent review remain pending.
 - No runtime activation, migration/write, historical settlement, broker request/order, session start, PM2 restart or maintenance-fence change was performed. Keep all ten native evidence exceptions unresolved and preserve the revision-2 maintenance hold until separately authorized closeout, worker/ingress drain and full restore certification are evidenced.
+
+
+## 2026-12-04 — QA-02 acceptance matrix started
+
+- Added `docs/qa/ACCEPTANCE_MATRIX.md` with separate source, CI, runtime and production evidence for the merged close-economics guard, pending regression-hardening PR #977, #822 identity proof, #806 fill ledger, read-only statement diagnosis, #821 path telemetry diagnostic, API and hosted delivery.
+- The matrix explicitly records unresolved items and avoids presenting CI candidates or synthetic fixtures as runtime/production evidence. Web/Admin, native Mobile/Desktop and broader platform acceptance remain unassessed and are tracked in the module backlog.
+- QA-02 remains OPEN until every supported module has test IDs, exact source revision, environment/runtime evidence and blockers recorded.

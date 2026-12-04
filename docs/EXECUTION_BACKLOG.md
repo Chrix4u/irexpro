@@ -163,7 +163,7 @@ All items below are open engineering work unless explicitly supported by a linke
 - [ ] P0 REL-03: Verify versioned release artifact manifest, checksums, migration compatibility, staging rehearsal, operator review and deployment guard before any runtime change.
 - [ ] P0 REL-04: Inventory authorized VPS runtime directories and rollback references read-only; preserve uncommitted work in the correct repository after secret review, and remove obsolete artifacts only after explicit safety verification.
 - [ ] P1 REL-05: Verify service health, runtime commit identity, logs/alerts, backup checks, rollback and non-trading smoke tests; document actual verification evidence.
-- [ ] P1 QA-02: Maintain a module-by-module acceptance matrix with test IDs, PR/commit, artifact digest, environment, runtime evidence and open blockers. Mark source implementation, CI and deployment separately.
+- [ ] P1 QA-02 (in progress): Maintain the module-by-module acceptance matrix in `docs/qa/ACCEPTANCE_MATRIX.md` with test IDs, PR/commit, environment, runtime evidence and blockers. Initial accounting/broker/reconciliation rows are recorded; Web/Admin, native Mobile/Desktop and remaining platform modules still require independent acceptance. Mark source implementation, CI and deployment separately.
 - [ ] P1 DOC-02: Maintain architecture, installation, operator runbooks, API documentation, customer help, accessibility and incident recovery; update checkpoint before ending each active work session.
 
 ### Checkpoint — source update after #825
