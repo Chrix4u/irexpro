@@ -271,10 +271,19 @@ async function main(){
     }catch(e){console.error('FORMING_CANDLE_SHADOW_FAILURE',String(e.message).slice(0,170));}
     finally{active=false;}
   }
+  let interval=null,stopPromise=null,stopping=false;
+  const stop=()=>{
+    if(stopPromise)return stopPromise;
+    stopping=true;if(interval)clearInterval(interval);
+    stopPromise=(async()=>{
+      while(active)await new Promise(resolve=>setImmediate(resolve));
+      console.log('FORMING_CANDLE_SNAPSHOT_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedCycle:!active,cycles,stored,brokerOrders:0,executionAuthority:'NONE'}));
+    })();
+    return stopPromise;
+  };
+  process.once('SIGINT',()=>void stop());process.once('SIGTERM',()=>void stop());
   await step();
-  const interval=setInterval(()=>void step(),2000);
-  const stop=()=>{clearInterval(interval);console.log('FORMING_CANDLE_SNAPSHOT_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedCycle:!active,cycles,stored,brokerOrders:0,executionAuthority:'NONE'}));};
-  process.once('SIGINT',stop);process.once('SIGTERM',stop);
+  if(!stopping)interval=setInterval(()=>void step(),2000);
 }
 module.exports={ARTIFACT,FOCUS,ROOT,SOURCE,STAGE_MS,RETAIN_DAYS,
   validQuote,candleFromQuotes,snapshotsAt,archiveRows,latestTail,

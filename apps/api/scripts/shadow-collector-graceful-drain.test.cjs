@@ -70,3 +70,13 @@ test('startup signals are installed before the first database connection on coll
   assert.match(source,/stopNow=stop;if\(startupSignal\)/,`${file}: queued startup signal must be handed to the completed stop routine`);
  }
 });
+
+
+test('forming-candle collector installs signal handlers before yielding from its initial cycle',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'collect-owner-demo-forming-candle-snapshots.cjs'),'utf8');
+ const handler=source.indexOf("process.once('SIGINT',()=>void stop())");
+ const initial=source.indexOf('await step();');
+ assert.ok(handler>=0&&initial>handler,'signal handlers must be registered before the initial awaited step yields to the event loop');
+ assert.match(source,/while\(active\)[\s\S]{0,120}setImmediate/,'drain watermark must wait for any active synchronous cycle to finish');
+ assert.match(source,/if\(!stopping\)interval=setInterval/,'a signal during initial startup must prevent the watch timer from being created');
+});
