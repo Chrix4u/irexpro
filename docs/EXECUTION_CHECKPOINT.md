@@ -51,3 +51,10 @@
 7. Deploy only a verified immutable candidate after exact-head CI, migration compatibility, rollback and measured health evidence pass.
 
 No production DB mutation, broker order, LIVE/DEMO session start, trading configuration change, PM2 restart or runtime activation was performed by this checkpoint.
+
+### Verified native position fallback geometry guard — 2026-12-04
+- [x] Independently reviewed the verified stored order-to-position telemetry fallback. Added a fail-closed requirement that the current broker snapshot independently matches the stored trade's instrument, direction, filled lot size and opening fill price before recovered identity can update path telemetry. Existing explicit `external_position_id` resolution is unchanged.
+- [x] Expanded service regressions with realistic numeric cTrader order/position IDs and mismatch cases for instrument, direction, lot size and opening price. Every mismatch abstains from telemetry persistence; no close/amend path is entered.
+- [x] Targeted `LiveDemoProfitProtectionService` Jest suite: 110/110 passed. API ESLint: zero errors (nine pre-existing `no-explicit-any` warnings); API build passed; `git diff --check` passed.
+- [x] The recovered identity remains telemetry-only; no new DEMO/LIVE exit authority, broker order, stop/TP amendment, DB migration or runtime deployment was added.
+- [ ] Re-run exact-head CI after commit and keep PR review/merge separate from runtime activation.

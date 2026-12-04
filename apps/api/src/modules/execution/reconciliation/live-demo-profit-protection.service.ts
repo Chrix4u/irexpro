@@ -664,6 +664,21 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
             if (matchingPositions.length !== 1) continue;
             const position = matchingPositions[0];
             if (!position || position.markIsStale === true) continue;
+            // The recovered stored identity may restore telemetry only after
+            // the live broker snapshot independently agrees with the trade's
+            // instrument, side, filled size and opening price.
+            if (
+              telemetryOnlyPositionResolution &&
+              (!sameLiveFxInstrument(position.instrument, trade.instrument) ||
+                position.direction !== trade.direction ||
+                finite(position.lotSize) === null ||
+                finite(trade.lot_size) === null ||
+                finite(position.lotSize) !== finite(trade.lot_size) ||
+                finite(position.openPrice) === null ||
+                finite(trade.fill_price) === null ||
+                finite(position.openPrice) !== finite(trade.fill_price))
+            )
+              continue;
             // LIVE observations require a fresh, matching provider position.
             // This cannot confer exit authority or change provider orders.
             if (

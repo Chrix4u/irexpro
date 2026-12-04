@@ -54,6 +54,7 @@ describe('LiveDemoProfitProtectionService', () => {
     brokerId = 'ctrader',
     existingRescueAuditRows: Array<Record<string, unknown>> = [],
     fxFamilyFeeRows: Array<Record<string, unknown>> = [],
+    positionOverrides: Record<string, unknown> = {},
   ) {
     const query = jest.fn().mockImplementation(async (sql: string) => {
       if (sql.includes('fx_family_fees')) return fxFamilyFeeRows;
@@ -88,6 +89,7 @@ describe('LiveDemoProfitProtectionService', () => {
             openedAt: new Date('2026-10-28T08:55:00.000Z'),
             commission: '0',
             swap: '0',
+            ...positionOverrides,
           },
         ],
       }),
@@ -1006,8 +1008,10 @@ describe('LiveDemoProfitProtectionService', () => {
         [
           candidate({
             external_position_id: null,
-            external_order_id: 'order-7001',
-            verified_stored_position_id: 'position-7001',
+            external_order_id: '7001',
+            verified_stored_position_id: '9001',
+            lot_size: '0.20',
+            fill_price: '1.11300',
             account_currency: 'USD',
             initial_risk_pnl: '10.00',
             max_favorable_pnl: '4.00',
@@ -1026,6 +1030,9 @@ describe('LiveDemoProfitProtectionService', () => {
         [],
         [],
         'pepperstone-ctrader',
+        [],
+        [],
+        { externalOrderId: '9001' },
       );
 
       await h.service.runOnce(new Date('2026-10-28T09:05:00.000Z'));
@@ -1064,6 +1071,48 @@ describe('LiveDemoProfitProtectionService', () => {
       else process.env.IREXPRO_PEPPERSTONE_DEMO_NET_PROFIT_LOCK = previousNetProfitLock;
     }
   });
+
+  it.each([
+    ['instrument', { instrument: 'GBPUSD' }],
+    ['direction', { direction: 'SELL' }],
+    ['filled size', { lotSize: '0.30' }],
+    ['opening price', { openPrice: '1.11400' }],
+  ])(
+    'does not persist recovered telemetry when broker position %s disagrees with the trade',
+    async (_field, positionOverrides) => {
+      const h = harness(
+        [
+          candidate({
+            external_position_id: null,
+            external_order_id: '7001',
+            verified_stored_position_id: '9001',
+            lot_size: '0.20',
+            fill_price: '1.11300',
+          }),
+        ],
+        '2.00',
+        'DEMO',
+        [],
+        '1.11340',
+        [],
+        undefined,
+        [],
+        [],
+        [],
+        'pepperstone-ctrader',
+        [],
+        [],
+        positionOverrides,
+      );
+
+      await h.service.runOnce(new Date('2026-10-28T09:05:00.000Z'));
+
+      expect(
+        h.query.mock.calls.some(([sql]) => String(sql).includes('UPDATE trading.trades')),
+      ).toBe(false);
+      expect(h.executionService.closeTrade).not.toHaveBeenCalled();
+    },
+  );
 
   it('fails closed when a distinct native position has no unique verified stored entry-order proof', async () => {
     const h = harness(
