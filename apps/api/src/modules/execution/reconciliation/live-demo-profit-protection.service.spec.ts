@@ -1030,7 +1030,9 @@ describe('LiveDemoProfitProtectionService', () => {
       await h.service.runOnce(new Date('2026-10-28T09:05:00.000Z'));
 
       const openTradesQuery = String(
-        h.query.mock.calls.find(([sql]) => String(sql).includes('FROM trading.trades t'))?.[0] ?? '',
+        h.query.mock.calls.find(
+          ([sql]) => String(sql).includes('FROM trading.trades t'),
+        )?.[0] ?? '',
       );
       expect(openTradesQuery).toContain('o.trade_id = t.id');
       expect(openTradesQuery).toContain('o.user_id = t.user_id');
@@ -1044,20 +1046,14 @@ describe('LiveDemoProfitProtectionService', () => {
       expect(openTradesQuery).toContain('verified_order_position.valid_count = 1');
       expect(h.query).toHaveBeenCalledWith(
         expect.stringContaining('UPDATE trading.trades'),
-        expect.arrayContaining([
-          'trade-1',
-          '4.00000000',
-          '-2.00000000',
-          '2.00000000',
-          6,
-        ]),
+        expect.arrayContaining(['trade-1', '4.00000000', '-2.00000000', '2.00000000', 6]),
       );
       // The enabled net-profit-lock route would normally inspect fees for this
       // profitable give-back candidate. A distinct stored position link may
       // restore telemetry only; it must not enter any exit/amendment path.
       expect(
-        h.query.mock.calls.some(([sql]) =>
-          String(sql).includes('past_fees') || String(sql).includes('fx_family_fees'),
+        h.query.mock.calls.some(
+          ([sql]) => String(sql).includes('past_fees') || String(sql).includes('fx_family_fees'),
         ),
       ).toBe(false);
       expect(h.executionService.closeTrade).not.toHaveBeenCalled();
@@ -1093,7 +1089,9 @@ describe('LiveDemoProfitProtectionService', () => {
 
     expect(
       h.query.mock.calls.some(([sql]) => String(sql).includes('UPDATE trading.trades')),
-    ).toBe(false);
+    ).toBe(
+      false,
+    );
     expect(h.executionService.closeTrade).not.toHaveBeenCalled();
   });
 
