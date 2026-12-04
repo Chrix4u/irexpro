@@ -1595,13 +1595,25 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
   // ─── Trade history ────────────────────────────────────────────────────────
 
   async getClosedTrades(from: Date, to: Date): Promise<BrokerClosedTrade[]> {
+    const startMs = from instanceof Date ? from.getTime() : Number.NaN;
+    const toMs = to instanceof Date ? to.getTime() : Number.NaN;
+    if (
+      !Number.isSafeInteger(startMs) ||
+      !Number.isSafeInteger(toMs) ||
+      startMs < 0 ||
+      toMs < startMs
+    ) {
+      throw new BrokerAdapterError(
+        BrokerErrorCode.INVALID_REQUEST,
+        'Closed-trade history requires a valid, ordered time interval.',
+      );
+    }
     const session = this.requireCurrentSession();
     try {
       await this.fetchSymbolsList(session);
       const ctid = parseCtraderId(session.accountId, 'ctidTraderAccountId');
       const trades: BrokerClosedTrade[] = [];
-      let pageFrom = from.getTime();
-      const toMs = to.getTime();
+      let pageFrom = startMs;
 
       for (let page = 0; page < MAX_DEAL_LIST_PAGES; page++) {
         const response = await this.client.request(
@@ -1625,13 +1637,51 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
           trades.push(await this.mapClosedDeal(session, deal));
         }
 
-        if (payload.hasMore !== true || deals.length === 0) {
+        if (payload.hasMore === false) {
           break;
         }
-        // Advance past the last returned deal (ascending-order assumption;
-        // chunk semantics are not officially documented — hard page cap above).
+        if (payload.hasMore !== true) {
+          throw new BrokerAdapterError(
+            BrokerErrorCode.BROKER_SERVER_ERROR,
+            'cTrader closed-trade history omitted its completion flag; refusing to infer completeness.',
+          );
+        }
+        // Never turn an empty or malformed page into a successful partial
+        // history result. The next cursor is based on the final returned row,
+        // so the rows must be safe, in-range and ascending before advancing.
+        if (
+          deals.length === 0 ||
+          deals.some(
+            (deal, index) =>
+              !Number.isSafeInteger(deal?.executionTimestamp) ||
+              deal.executionTimestamp < pageFrom ||
+              deal.executionTimestamp > toMs ||
+              (index > 0 && deal.executionTimestamp < deals[index - 1].executionTimestamp),
+          )
+        ) {
+          throw new BrokerAdapterError(
+            BrokerErrorCode.BROKER_SERVER_ERROR,
+            'cTrader closed-trade history page cannot prove a safe ascending continuation.',
+          );
+        }
+        // The provider time-bound semantics still require independent
+        // verification; preserve the existing cursor and fail closed whenever
+        // it cannot make safe progress. Never return a truncated page-budget
+        // result as though the requested history were complete.
         const lastTimestamp = deals[deals.length - 1].executionTimestamp;
-        pageFrom = lastTimestamp + 1;
+        const nextPageFrom = lastTimestamp + 1;
+        if (
+          !Number.isSafeInteger(nextPageFrom) ||
+          nextPageFrom <= pageFrom ||
+          nextPageFrom > toMs ||
+          page === MAX_DEAL_LIST_PAGES - 1
+        ) {
+          throw new BrokerAdapterError(
+            BrokerErrorCode.BROKER_SERVER_ERROR,
+            'cTrader closed-trade history remains incomplete; refusing to return a truncated result.',
+          );
+        }
+        pageFrom = nextPageFrom;
       }
       return trades;
     } catch (err) {

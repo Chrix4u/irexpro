@@ -2986,6 +2986,94 @@ describe('CTraderAdapter', () => {
       expect(pages[1].payload).toMatchObject({ fromTimestamp: 1757000100001 });
     });
 
+    it('fails closed rather than returning partial history when the 100-page budget is exhausted', async () => {
+      let call = 0;
+      server.on(CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ, (payload, envelope) => {
+        call += 1;
+        return echo(
+          CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES,
+          {
+            ctidTraderAccountId: payload.ctidTraderAccountId,
+            deal: [closingDeal(7_654_320 + call, 1_757_000_000_000 + call * 1_000)],
+            hasMore: true,
+          },
+          envelope,
+        );
+      });
+      await connectDemo();
+      // Isolate pagination from the independently tested 5 req/s client
+      // history limiter so the adapter can exercise its full 100-page cap.
+      const demoConnection = (
+        client as unknown as {
+          connections: Map<BrokerMode, { historicalBucket: { tryAcquire: () => boolean } }>;
+        }
+      ).connections.get(BrokerMode.DEMO);
+      if (!demoConnection) throw new Error('DEMO cTrader connection was not established');
+      jest.spyOn(demoConnection.historicalBucket, 'tryAcquire').mockReturnValue(true);
+
+      await expect(
+        adapter.getClosedTrades(new Date(1_757_000_000_000), new Date(1_757_000_200_000)),
+      ).rejects.toMatchObject({ code: BrokerErrorCode.BROKER_SERVER_ERROR });
+      expect(call).toBe(100);
+    });
+
+    it('requires an explicit hasMore=false completion flag', async () => {
+      server.on(CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ, (payload, envelope) =>
+        echo(
+          CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES,
+          {
+            ctidTraderAccountId: payload.ctidTraderAccountId,
+            deal: [closingDeal(7_654_321, 1_757_000_001_000)],
+          },
+          envelope,
+        ),
+      );
+      await connectDemo();
+
+      await expect(
+        adapter.getClosedTrades(new Date(1_757_000_000_000), new Date(1_757_000_010_000)),
+      ).rejects.toMatchObject({ code: BrokerErrorCode.BROKER_SERVER_ERROR });
+    });
+
+    it('fails closed when a page claims more history but is empty or cannot advance in order', async () => {
+      const base = 1_757_000_000_000;
+      for (const scenario of ['empty', 'descending', 'before-cursor'] as const) {
+        server.on(CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ, (payload, envelope) => {
+          const page = server.requests.filter(
+            (request) => request.payloadType === CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ,
+          ).length;
+          const deals =
+            scenario === 'empty'
+              ? []
+              : scenario === 'descending'
+                ? [closingDeal(7_654_321, base + 2_000), closingDeal(7_654_322, base + 1_000)]
+                : [closingDeal(7_654_321 + page, base + (page === 1 ? 2_000 : 1_500))];
+          return echo(
+            CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES,
+            { ctidTraderAccountId: payload.ctidTraderAccountId, deal: deals, hasMore: true },
+            envelope,
+          );
+        });
+        await connectDemo();
+        await expect(
+          adapter.getClosedTrades(new Date(base), new Date(base + 10_000)),
+        ).rejects.toMatchObject({ code: BrokerErrorCode.BROKER_SERVER_ERROR });
+        await adapter.disconnect();
+        server.requests.length = 0;
+      }
+    });
+
+    it('rejects invalid closed-trade history intervals before a provider request', async () => {
+      await connectDemo();
+      await expect(
+        adapter.getClosedTrades(new Date(Number.NaN), new Date(1_757_000_000_000)),
+      ).rejects.toMatchObject({ code: BrokerErrorCode.INVALID_REQUEST });
+      await expect(
+        adapter.getClosedTrades(new Date(1_757_000_000_001), new Date(1_757_000_000_000)),
+      ).rejects.toMatchObject({ code: BrokerErrorCode.INVALID_REQUEST });
+      expect(findRequest(server, CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ)).toBeUndefined();
+    });
+
     it.each([true, false, undefined])(
       'strict history accepts only an explicit complete page (hasMore=%s)',
       async (hasMore) => {
