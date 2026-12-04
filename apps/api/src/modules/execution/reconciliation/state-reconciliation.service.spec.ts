@@ -1774,6 +1774,36 @@ describe('StateReconciliationService', () => {
       );
     });
 
+    it('does not release allocation or resolve a closed-position discrepancy when provider close evidence is incomplete', async () => {
+      tradeRepo.find.mockResolvedValue([openTrade()]);
+      adapter.getPositionById.mockResolvedValue(null);
+      adapter.getClosedTrades.mockResolvedValue([
+        {
+          externalOrderId: 'pos-1',
+          closePrice: '1.12000',
+          realisedPnl: '20.00',
+        },
+      ]);
+      resolution.closeTradeFromProvider.mockResolvedValue(false);
+
+      const outcome = await service.runForConnection(connection());
+
+      expect(resolution.closeTradeFromProvider).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'trade-1' }),
+        expect.objectContaining({ closePrice: '1.12000' }),
+      );
+      expect(allocationService.releaseAllocationForIntent).not.toHaveBeenCalled();
+      // The reconciliation cycle may still persist an empty resolution batch;
+      // it must not resolve the detected close discrepancy itself.
+      expect(persistence.resolveDiscrepanciesByRef).toHaveBeenCalledWith('conn-1', []);
+      expect(outcome.discrepanciesAutoResolved).toBe(0);
+      expect(eventBus.publish).not.toHaveBeenCalledWith(
+        DomainEventType.RECONCILIATION_DISCREPANCY_RESOLVED,
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
     it('queries full durable close history for paper broker clocks', async () => {
       adapter.brokerId = 'paper-broker';
       tradeRepo.find.mockResolvedValue([openTrade()]);
