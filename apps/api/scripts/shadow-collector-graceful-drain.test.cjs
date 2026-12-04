@@ -40,3 +40,14 @@ test('collector inventory is unique and covers the documented 19-process scope',
  assert.equal(COLLECTORS.length,19);
  assert.equal(new Set(COLLECTORS).size,19);
 });
+
+test('forming-candle scorer drains active stage before terminating scorer and closing database',()=>{
+ const source=fs.readFileSync(path.join(__dirname,'owner-demo-forming-candle-forward-shadow.cjs'),'utf8');
+ const start=source.indexOf('const stop=()=>{if(stopPromise)');
+ assert.notEqual(start,-1,'idempotent stop function missing');
+ const stop=source.slice(start,source.indexOf("process.once('SIGINT'",start));
+ const wait=stop.indexOf('while(busy)');
+ const scorer=stop.indexOf('await scorer.stop()');
+ const close=stop.indexOf('await db.end()');
+ assert.ok(wait>=0&&scorer>wait&&close>scorer,'must finish active stage, then stop scorer, then close DB');
+});

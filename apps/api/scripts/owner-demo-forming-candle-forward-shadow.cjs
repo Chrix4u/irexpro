@@ -245,7 +245,7 @@ async function main(){
         error:String(e.message).slice(0,280),tradingUnchanged:true}));
     }finally{busy=false;}
   };
-  const stop=()=>{if(stopPromise)return stopPromise;stopping=true;if(interval)clearInterval(interval);stopPromise=(async()=>{await scorer.stop();while(busy)await new Promise(r=>setTimeout(r,50));await db.end().catch(()=>{});console.log('PROSPECTIVE_FORMING_CANDLE_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedStage:!busy,count,written,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
+  const stop=()=>{if(stopPromise)return stopPromise;stopping=true;if(interval)clearInterval(interval);stopPromise=(async()=>{while(busy)await new Promise(r=>setTimeout(r,50));await scorer.stop();await db.end().catch(()=>{});console.log('PROSPECTIVE_FORMING_CANDLE_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedStage:!busy,count,written,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
   process.once('SIGINT',()=>void stop().catch(e=>{console.error('PROSPECTIVE_FORMING_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
   process.once('SIGTERM',()=>void stop().catch(e=>{console.error('PROSPECTIVE_FORMING_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
   await step();if(!stopping)interval=setInterval(()=>void step(),1000);
