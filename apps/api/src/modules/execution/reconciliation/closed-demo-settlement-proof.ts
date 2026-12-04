@@ -4,6 +4,11 @@ import type {
 } from '../../broker/interfaces/broker-adapter.interface';
 import { compareDecimal } from './reconciliation-comparator';
 
+/** cTrader identifiers are canonical positive integer strings at this boundary. */
+export function isPositiveCtraderId(value: unknown): value is string {
+  return typeof value === 'string' && /^[1-9]\d*$/.test(value);
+}
+
 /**
  * A provider position disappearing is not proof of its exit price or net P&L.
  * This independent DEMO-only proof gates late settlement for a trade already
@@ -30,13 +35,11 @@ export function proveCtraderEntryOrderPositionRef(
   providerOrder: BrokerOrderState | null,
 ): string | null {
   if (
-    !trade.externalOrderId ||
-    !/^\d+$/.test(trade.externalOrderId) ||
+    !isPositiveCtraderId(trade.externalOrderId) ||
     !providerOrder ||
     providerOrder.providerOrderId !== trade.externalOrderId ||
     providerOrder.status !== 'FILLED' ||
-    !providerOrder.providerPositionId ||
-    !/^\d+$/.test(providerOrder.providerPositionId) ||
+    !isPositiveCtraderId(providerOrder.providerPositionId) ||
     providerOrder.direction !== trade.direction ||
     providerOrder.instrument.replace(/[^a-z]/gi, '').toUpperCase() !==
       trade.instrument.replace(/[^a-z]/gi, '').toUpperCase()
@@ -80,8 +83,7 @@ export function proveUniqueCtraderDemoSettlement(
     return { matched: false, reason: 'NOT_CTRADER_DEMO' };
   const ref = trade.externalPositionId || trade.externalOrderId;
   if (
-    !ref ||
-    !/^\d+$/.test(ref) ||
+    !isPositiveCtraderId(ref) ||
     !trade.openedAt ||
     !trade.closedAt ||
     !Number.isFinite(trade.openedAt.getTime()) ||

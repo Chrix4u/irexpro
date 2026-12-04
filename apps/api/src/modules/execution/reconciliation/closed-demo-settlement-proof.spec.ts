@@ -50,6 +50,16 @@ describe('closed Pepperstone DEMO broker-native settlement proof', () => {
     expect(result.matched).toBe(true);
     if (result.matched) expect(result.provider).toBe(deal);
   });
+  it('requires a canonical positive native position reference', () => {
+    expect(verify([deal], { externalOrderId: '0' })).toEqual({
+      matched: false,
+      reason: 'MISSING_POSITION_FINGERPRINT',
+    });
+    expect(verify([deal], { externalOrderId: '000261975747' })).toEqual({
+      matched: false,
+      reason: 'MISSING_POSITION_FINGERPRINT',
+    });
+  });
   it('does not match order IDs inferred by price or instrument', () => {
     expect(verify([{ ...deal, externalOrderId: 'other' }])).toEqual({
       matched: false,
@@ -142,6 +152,13 @@ describe('verified cTrader entry-order to position-ID correlation', () => {
   it('recovers different order and position IDs only from complete provider FILLED entry proof', () => {
     expect(proveCtraderEntryOrderPositionRef(trade, order)).toBe('28202855');
     expect(proveCtraderEntryOrderPositionRef(trade, null)).toBeNull();
+    expect(
+      proveCtraderEntryOrderPositionRef(trade, { ...order, providerPositionId: '0' }),
+    ).toBeNull();
+    expect(
+      proveCtraderEntryOrderPositionRef(trade, { ...order, providerPositionId: '028202855' }),
+    ).toBeNull();
+    expect(proveCtraderEntryOrderPositionRef({ ...trade, externalOrderId: '0' }, order)).toBeNull();
   });
   it('never guesses broker position ID from stale/partial/opposite/ambiguous entry orders', () => {
     for (const patch of [

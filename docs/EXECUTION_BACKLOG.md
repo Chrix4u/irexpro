@@ -12,7 +12,7 @@ Public-safe engineering checkpoint. Do not commit broker statements, customer in
 
 ## P0 — Broker accounting and execution integrity
 
-- [ ] ACC-01 Review merged #822 identity correction against existing reconciliation and partial-fill contracts; verify unique durable entry identity, opposite side, native position, account scope, exact decimals and ambiguity refusal.
+- [x] ACC-01 Review merged #822 identity correction against reconciliation and partial-fill contracts; harden native cTrader position references to canonical positive IDs (reject zero/leading-zero values), and verify unique durable entry identity, opposite close side, owner/connection scope, exact-decimal entry/exit/P&L/fee/swap evidence and ambiguity refusal. Seven related Jest suites passed 245/245; focused ESLint, full API build and diff-check passed on `audit/acc01-position-identity-acceptance-20261204`. PR review/merge and runtime verification remain separate gates.
 - [ ] ACC-02 Diagnose closed-trade statement discrepancies using authorized read-only comparison of economic fields and timestamp precision; classify price, quantity, identity, time or P&L mismatch; record sanitized findings. Do not rewrite ledger from statement alone.
 - [ ] ACC-03 Review #803 and #805 for overlap with #822; integrate only compatible evidence-backed corrections after independent review; cover idempotency, partial fills, reconnect, duplicate/out-of-order events, crash recovery and cross-account isolation.
 - [ ] ACC-04 Reconcile outstanding orders only with authentic provider evidence; unresolved/ambiguous evidence remains pending. Prove settlement totals, fees, swaps and realized P&L across API/database/UI.
@@ -55,7 +55,7 @@ Public-safe engineering checkpoint. Do not commit broker statements, customer in
 - Source baseline: main merge commit dd9fe50e41e1af79bab88a72aad90e84b84a42bb; #822 merged and required CI succeeded. Runtime deployment and reconciliation completion are not established by merge status.
 - #821 is a draft with successful reported CI checks; diagnostic runtime evidence remains outstanding.
 - #803/#805/#809/#810/#811/#812/#813/#818/#819 remain review candidates, not deployed changes.
-- Current active task: ACC-02, then ACC-01/ACC-03 and TEL-01; proceed with independent documentation, tests and review while runtime work is blocked.
+- Current active task: ACC-02 remains evidence-gated; proceed with ACC-03/TEL-01 and independent API/platform acceptance on current main. ACC-01 source acceptance is now recorded in the 2026-12-04 checkpoint; its review PR remains separate from runtime activation.
 - Completion gate: exact evidence-based reconciliation, passing tests, appropriate authorization and verified runtime state. No production changes from this documentation.
 
 ### Integration checkpoint — after #823

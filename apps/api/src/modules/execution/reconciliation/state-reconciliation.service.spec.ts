@@ -588,7 +588,7 @@ describe('StateReconciliationService', () => {
     },
   );
 
-  it.each(['verified', 'missing-deal', 'competing-entry', 'still-open'] as const)(
+  it.each(['verified', 'missing-deal', 'competing-entry', 'still-open', 'zero-position'] as const)(
     'acknowledged DEMO entry recovery uses full position evidence (%s)',
     async (scenario) => {
       const previous = process.env.VPS_FOREX_SCANNER_USER_ID;
@@ -600,7 +600,7 @@ describe('StateReconciliationService', () => {
           ...openTrade(),
           status: TradeStatus.CLOSED,
           externalOrderId: null,
-          externalPositionId: '123456',
+          externalPositionId: scenario === 'zero-position' ? '0' : '123456',
           openedAt: opened,
           closedAt: closed,
           fillPrice: '1.10000',
