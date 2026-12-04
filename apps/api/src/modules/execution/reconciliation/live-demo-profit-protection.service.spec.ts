@@ -1031,9 +1031,7 @@ describe('LiveDemoProfitProtectionService', () => {
       await h.service.runOnce(new Date('2026-10-28T09:05:00.000Z'));
 
       const openTradesQuery = String(
-        h.query.mock.calls.find(
-          ([sql]) => String(sql).includes('FROM trading.trades t'),
-        )?.[0] ?? '',
+        h.query.mock.calls.find(([sql]) => String(sql).includes('FROM trading.trades t'))?.[0] ?? '',
       );
       expect(openTradesQuery).toContain('o.trade_id = t.id');
       expect(openTradesQuery).toContain('o.user_id = t.user_id');
