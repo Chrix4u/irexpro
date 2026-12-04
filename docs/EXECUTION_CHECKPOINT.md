@@ -3,7 +3,7 @@
 ## Repository and verified V1 identity
 
 - Canonical repository: `Chrix4u/irexpro`.
-- Main baseline at latest checkpoint refresh: `5767c26218c2de94723e6c39f57bd0e66957388f` (PR #961 merged).
+- Main baseline at latest checkpoint refresh: `5f51d617ec8050c7561eac8bc3e095e2f481fb3c` (PR #961 merged).
 - V1 trading intelligence is the existing NestJS Plan-B/M1 engine in `apps/api`, identified by persisted versions `external-provider/irexpro-multimodel-ensemble-v1/demo-v1` and `external-provider/irexpro-m1-tactical/m1-tactical-v2-m5-lifecycle`.
 - The Python `baseline-xgboost-v0.1.0` registry fallback is a separate heuristic scaffold, not V1. V4/V85 are separate shadow-only challengers with no execution authority.
 - The authenticated staged candidate `5828054df88a6f5a308977fcbfdc68dd8e1f117e` remains staged, not activated; its runtime manifest still says `CANDIDATE_ONLY_NOT_DEPLOYABLE`.
@@ -60,5 +60,5 @@ No production DB mutation, broker order, LIVE/DEMO session start, trading config
 - Completed a fresh authenticated, read-only native DEMO history plan for all 258 unresolved orders across two exact owner-scoped cTrader accounts. Both accounts had zero open positions and zero working orders; all 142 history windows completed. The private owner-only receipt verified all 248 candidate identity/version snapshots after provider reads and passed its digest/scope integrity check.
 - Current classification: 248 exact native-market-close candidates and 10 exceptions: 1 invalid local exit price, 4 unproven close-dispatch timestamps, 1 non-market native close, 2 absent closing deals, and 2 native/local economics mismatches. Exceptions remain pending. The receipt is stored under the restricted iRexPro secure-artifacts root; no account IDs, credentials or receipt payload were committed.
 - No repair transaction was executed. The accounting apply path still requires independent approval bound to the exact receipt, owner, held maintenance revision/token and fresh locked cohort. No production or staging financial rows changed.
-- PR #961 merged as `5767c26218c2de94723e6c39f57bd0e66957388f`. PR #960's memory-ceiling candidate was closed unmerged by the owner; its proposed source change is not applied to the running watcher. Do not reopen the candidate or reload/restart the watcher without an owner-directed review.
+- PR #961 merged as `5767c26218c2de94723e6c39f57bd0e66957388f`; PR #965 merged as `5f51d617ec8050c7561eac8bc3e095e2f481fb3c`. The 256 MiB PM2 ceiling is applied to the isolated read-only loss-pattern watcher only; post-reload stability monitoring is in progress. No core API/web/admin/AI service was restarted.
 - Next: independently review the 10 exceptions; obtain separately approved exact-receipt accounting authorization before booking the 248 candidates; maintain the staging/production maintenance hold; continue owner-scoped broker/session binding and prospective V1/Plan-B model evaluation. No production activation, broker order, LIVE/DEMO session start, PM2 restart or runtime switch occurred.
