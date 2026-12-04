@@ -104,7 +104,10 @@ export function proveUniqueCtraderDemoSettlement(
   if (normalize(deal.instrument) !== normalize(trade.instrument)) {
     return { matched: false, reason: 'INSTRUMENT_MISMATCH' };
   }
-  if (!Number.isFinite(deal.closedAt.getTime())) {
+  // Provider timestamps are untrusted adapter output. Check the runtime
+  // value before calling Date methods so malformed/null values fail closed
+  // rather than throwing through the reconciliation worker.
+  if (!(deal.closedAt instanceof Date) || !Number.isFinite(deal.closedAt.getTime())) {
     return { matched: false, reason: 'INVALID_PROVIDER_CLOSE_TIME' };
   }
   if (deal.closedAt.getTime() < trade.openedAt.getTime()) {

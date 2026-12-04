@@ -78,6 +78,16 @@ describe('closed Pepperstone DEMO broker-native settlement proof', () => {
     expect(verify([{ ...deal, closedAt: new Date('2026-11-12T06:37:04Z') }]).matched).toBe(false);
     expect(verify([{ ...deal, openPrice: '0.83320' }]).matched).toBe(false);
   });
+  it.each([undefined, null, 'not-a-date', new Date('invalid')])(
+    'returns a fail-closed result instead of throwing for malformed provider close dates (%s)',
+    (closedAt) => {
+      expect(verify([{ ...deal, closedAt: closedAt as Date }])).toEqual({
+        matched: false,
+        reason: 'INVALID_PROVIDER_CLOSE_TIME',
+      });
+    },
+  );
+
   it.each([
     [{ instrument: 'EURUSD' }, 'INSTRUMENT_MISMATCH'],
     [{ closedAt: new Date('invalid') }, 'INVALID_PROVIDER_CLOSE_TIME'],
