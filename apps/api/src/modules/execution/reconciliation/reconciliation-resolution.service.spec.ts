@@ -571,12 +571,18 @@ describe('ReconciliationResolutionService', () => {
     });
 
     it.each([
-      ['closePrice', { closePrice: '0' }],
-      ['realisedPnl', { realisedPnl: '' }],
-      ['commission', { commission: '' }],
-      ['swap', { swap: '' }],
-      ['closedAt', { closedAt: new Date(Number.NaN) }],
+      ['zeroClosePrice', 'closePrice', { closePrice: '0' }],
+      ['malformedClosePrice', 'closePrice', { closePrice: 'not-a-decimal' }],
+      ['missingRealisedPnl', 'realisedPnl', { realisedPnl: '' }],
+      ['malformedRealisedPnl', 'realisedPnl', { realisedPnl: 'not-a-decimal' }],
+      ['missingCommission', 'commission', { commission: '' }],
+      ['malformedCommission', 'commission', { commission: 'not-a-decimal' }],
+      ['missingSwap', 'swap', { swap: '' }],
+      ['malformedSwap', 'swap', { swap: 'not-a-decimal' }],
+      ['invalidOpenedAt', 'openedAt', { openedAt: new Date(Number.NaN) }],
+      ['invalidClosedAt', 'closedAt', { closedAt: new Date(Number.NaN) }],
       [
+        'closedAtBeforeOpenedAt',
         'closedAtBeforeOpenedAt',
         {
           openedAt: new Date('2025-01-03T00:00:00Z'),
@@ -585,7 +591,7 @@ describe('ReconciliationResolutionService', () => {
       ],
     ] as const)(
       'does not close when provider economics or execution time are invalid (%s)',
-      async (field, overrides) => {
+      async (scenario, field, overrides) => {
         const closed = await service.closeTradeFromProvider(
           baseTrade(),
           providerClosedTrade(overrides as Partial<BrokerClosedTrade>),
