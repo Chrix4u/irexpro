@@ -1033,6 +1033,7 @@ describe('LiveDemoProfitProtectionService', () => {
       const openTradesQuery = String(
         h.query.mock.calls.find(([sql]) => String(sql).includes('FROM trading.trades t'))?.[0] ?? '',
       );
+      expect(openTradesQuery).toContain('t.external_position_id IS NULL');
       expect(openTradesQuery).toContain('o.trade_id = t.id');
       expect(openTradesQuery).toContain('o.user_id = t.user_id');
       expect(openTradesQuery).toContain('o.broker_connection_id = t.broker_connection_id');
