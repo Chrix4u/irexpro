@@ -1087,9 +1087,7 @@ describe('LiveDemoProfitProtectionService', () => {
 
     await h.service.runOnce(new Date('2026-10-28T09:05:00.000Z'));
 
-    expect(
-      h.query.mock.calls.some(([sql]) => String(sql).includes('UPDATE trading.trades')),
-    ).toBe(
+    expect(h.query.mock.calls.some(([sql]) => String(sql).includes('UPDATE trading.trades'))).toBe(
       false,
     );
     expect(h.executionService.closeTrade).not.toHaveBeenCalled();
