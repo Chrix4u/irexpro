@@ -63,7 +63,8 @@ export function reconcileDurableProfitPathAtClose<
  *
  * AUTO-RESOLVES (provider truth is unambiguous):
  * - POSITION_CLOSED_EXTERNALLY (full close): trade OPEN/RECONCILIATION_PENDING
- *   → CLOSED with best-effort provider exit economics; linked order resolved.
+ *   → CLOSED only with complete provider exit economics and execution time.
+ *   A missing/incomplete close record remains RECONCILIATION_PENDING.
  * - RECONCILIATION_PENDING trade with provider position present → OPEN.
  * - STALE_ORDER_STATE / UNRESOLVED_EXECUTION_RESULT where the provider
  *   reports a TERMINAL order state (FILLED/PARTIAL/CANCELLED/REJECTED/
@@ -341,13 +342,25 @@ export class ReconciliationResolutionService {
     closedTrade: BrokerClosedTrade | null,
     strictLiveTerminal: string | null,
   ): Promise<boolean> {
+    const missingProviderFields = this.missingProviderCloseFields(closedTrade);
+    if (missingProviderFields.length > 0) {
+      return this.keepTradeReconciliationPending(
+        trade,
+        closedTrade !== null,
+        missingProviderFields,
+      );
+    }
+
     TradeStateMachine.assertTransition(trade.status, TradeStatus.CLOSED);
 
-    const exitPrice = closedTrade?.closePrice ?? null;
-    const realisedPnl = closedTrade?.realisedPnl ?? null;
-    const commission = closedTrade?.commission ?? null;
-    const swap = closedTrade?.swap ?? null;
-    const closedAt = closedTrade?.closedAt ?? new Date();
+    // The completeness guard above is the only route into this method's
+    // terminal close mutation. These values are therefore provider economics,
+    // never local observation defaults or invented zeroes.
+    const exitPrice = closedTrade!.closePrice;
+    const realisedPnl = closedTrade!.realisedPnl;
+    const commission = closedTrade!.commission;
+    const swap = closedTrade!.swap;
+    const closedAt = closedTrade!.closedAt;
     const providerCloseReason = closedTrade?.closeReason;
     const providerReasonSpecific =
       providerCloseReason === 'TP' ||
@@ -521,6 +534,99 @@ export class ReconciliationResolutionService {
       await this.convergeStrandedOrdersAfterProviderClose(trade, closedTrade);
 
     return true;
+  }
+
+  /**
+   * A provider position disappearing from the open-position snapshot is not
+   * a closing deal. Require every core economic component and a real provider
+   * execution timestamp before a trade can enter CLOSED.
+   */
+  private missingProviderCloseFields(closedTrade: BrokerClosedTrade | null): string[] {
+    if (!closedTrade) return ['closingDeal'];
+
+    const missing: string[] = [];
+    if (!ExactDecimal.tryParse(closedTrade.closePrice ?? '')?.isPositive())
+      missing.push('closePrice');
+    if (ExactDecimal.tryParse(closedTrade.realisedPnl ?? '') === null) missing.push('realisedPnl');
+    if (ExactDecimal.tryParse(closedTrade.commission ?? '') === null) missing.push('commission');
+    if (ExactDecimal.tryParse(closedTrade.swap ?? '') === null) missing.push('swap');
+
+    const openedAt = closedTrade.openedAt;
+    const closedAt = closedTrade.closedAt;
+    if (!(openedAt instanceof Date) || !Number.isFinite(openedAt.getTime()))
+      missing.push('openedAt');
+    if (!(closedAt instanceof Date) || !Number.isFinite(closedAt.getTime())) {
+      missing.push('closedAt');
+    } else if (
+      openedAt instanceof Date &&
+      Number.isFinite(openedAt.getTime()) &&
+      closedAt.getTime() < openedAt.getTime()
+    ) {
+      missing.push('closedAtBeforeOpenedAt');
+    }
+    return missing;
+  }
+
+  /**
+   * Preserve the uncertain position when the provider cannot supply a
+   * complete close deal. This transition intentionally returns false:
+   * callers must not release exposure allocations, resolve position
+   * discrepancies, emit TRADE_CLOSED, or converge orders from an observation.
+   */
+  private async keepTradeReconciliationPending(
+    trade: Trade,
+    providerCloseRecordAvailable: boolean,
+    missingProviderFields: string[],
+  ): Promise<boolean> {
+    if (trade.status === TradeStatus.RECONCILIATION_PENDING) return false;
+
+    TradeStateMachine.assertTransition(trade.status, TradeStatus.RECONCILIATION_PENDING);
+    const result = await this.tradeRepo.update(
+      {
+        id: trade.id,
+        status: trade.status,
+        userId: trade.userId,
+        brokerConnectionId: trade.brokerConnectionId,
+        exitPrice: IsNull(),
+        realisedPnl: IsNull(),
+        closedAt: IsNull(),
+      },
+      { status: TradeStatus.RECONCILIATION_PENDING },
+    );
+
+    if (!result.affected) {
+      this.logger.log(
+        `Trade ${trade.id} close remains unresolved — reconciliation state changed concurrently`,
+      );
+      return false;
+    }
+
+    const reason = 'Provider close economics are unavailable or incomplete';
+    await this.auditService.log({
+      actorUserId: trade.userId,
+      action: AuditAction.TRADE_CLOSE_UNCONFIRMED,
+      resourceType: 'Trade',
+      resourceId: trade.id,
+      severity: AuditSeverity.CRITICAL,
+      metadata: {
+        status: TradeStatus.RECONCILIATION_PENDING,
+        reason: 'PROVIDER_CLOSE_ECONOMICS_UNAVAILABLE',
+        providerCloseRecordAvailable,
+        missingProviderFields,
+        closeIntent: trade.closeReason ?? null,
+        source: 'state-reconciliation',
+      },
+    });
+    this.eventBus.publish(DomainEventType.TRADE_RECONCILIATION_PENDING, trade.userId, {
+      tradeId: trade.id,
+      userId: trade.userId,
+      instrument: trade.instrument,
+      direction: trade.direction,
+      volume: trade.lotSize,
+      status: TradeStatus.RECONCILIATION_PENDING,
+      reason,
+    });
+    return false;
   }
 
   private mapProviderCloseReason(
