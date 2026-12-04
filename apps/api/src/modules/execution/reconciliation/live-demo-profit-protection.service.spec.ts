@@ -1011,6 +1011,7 @@ describe('LiveDemoProfitProtectionService', () => {
             account_currency: 'USD',
             initial_risk_pnl: '10.00',
             max_favorable_pnl: '4.00',
+            max_adverse_pnl: '-2.00',
             profit_giveback: '1.00',
             path_observation_count: 5,
           }),
