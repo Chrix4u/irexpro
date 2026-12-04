@@ -8,6 +8,8 @@ module.exports={apps:[{
  args:['--watch'],
  interpreter:'/home/lightworld/runtime/node24/bin/node',
  exec_mode:'fork',instances:1,watch:false,autorestart:true,
- restart_delay:12000,max_memory_restart:'140M',
+ // Node 24 watcher RSS exceeded the former 140 MiB PM2 ceiling.
+ // Keep headroom above observed peaks while preserving the isolated read-only worker.
+ restart_delay:12000,max_memory_restart:'256M',
  min_uptime:'10s',max_restarts:8,
 }]};
