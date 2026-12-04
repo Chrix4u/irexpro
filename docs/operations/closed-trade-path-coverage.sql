@@ -4,11 +4,10 @@
 -- Scope: one explicitly supplied owner_user_id; Pepperstone cTrader DEMO AI-origin trades opened in the last 48 hours.
 -- An exact stored order/position link establishes an identity discrepancy;
 -- it does not by itself prove that a live broker snapshot contained the position.
-\if :{?owner_user_id}
-\else
-  \echo Refusing diagnostic: owner_user_id is required for tenant scope.
-  \quit 3
-\endif
+-- Fail before opening a transaction if the required owner variable is
+-- missing or blank. With ON_ERROR_STOP, psql exits non-zero on either error.
+SELECT CASE WHEN btrim(:'owner_user_id') <> '' THEN 1 ELSE 1 / 0 END
+  AS owner_scope_guard \gset
 BEGIN TRANSACTION READ ONLY;
 SET LOCAL statement_timeout = '15s';
 SET LOCAL lock_timeout = '2s';
