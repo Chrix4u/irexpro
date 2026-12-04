@@ -181,3 +181,8 @@ No production DB mutation, broker order, LIVE/DEMO session start, trading config
 - Added `docs/qa/ACCEPTANCE_MATRIX.md` with separate source, CI, runtime and production evidence for the merged close-economics guard, pending regression-hardening PR #977, #822 identity proof, #806 fill ledger, read-only statement diagnosis, #821 path telemetry diagnostic, API and hosted delivery.
 - The matrix explicitly records unresolved items and avoids presenting CI candidates or synthetic fixtures as runtime/production evidence. Web/Admin, native Mobile/Desktop and broader platform acceptance remain unassessed and are tracked in the module backlog.
 - QA-02 remains OPEN until every supported module has test IDs, exact source revision, environment/runtime evidence and blockers recorded.
+
+
+### TEL-01 tenant-scope finding — 2026-12-04
+
+- Static review of #821 SQL found that both aggregate queries select all matching Pepperstone cTrader DEMO connections where `broker_connections.user_id = trades.user_id`; neither query binds to one owner/user. Although output omits identifiers and is aggregate-only, this is a cross-tenant operator query. Do not run it against staging until the operator's cross-tenant authority is explicit or the SQL is amended with a mandatory owner parameter and corresponding fixture tests. Schema compatibility remains unverified.
