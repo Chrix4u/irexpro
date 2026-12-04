@@ -688,3 +688,14 @@ activated automatically.
 ### Paired exact-main production certification triggers — 2026-12-03
 - [x] Ensure changes to `.github/workflows/production-maintenance-rehearsal.yml` trigger the hosted runtime candidate workflow on both PR and main push. The protected authorization requires a successful exact-main hosted build as well as the full maintenance rehearsal; both must run for the same SHA.
 - [ ] Verify both exact-main workflows, release security and main staging release gate after the trigger correction merges.
+
+
+### VPS runtime identity and exact-main certification — 2026-12-03
+
+- [x] Re-verified exact-main GitHub runs on `5828054df88a6f5a308977fcbfdc68dd8e1f117e`: hosted runtime build #47221214486, production-maintenance rehearsal #47221214780, release security #47221214477, main staging release gate #47221214523, and protected production-maintenance authorization #47226137237 all completed successfully.
+- [x] Re-verified protected authorization jobs: exact revision, retained hosted artifacts, exact-main release gate, green required CI and exact-main maintenance rehearsal all passed; the second job explicitly renders an operator package with **no VPS access**. Approval is not evidence that production maintenance commands ran.
+- [x] Read-only VPS identity audit: public `irexpro.lightworldtech.com` routes API traffic to port 3010 and web traffic to 3005; `irexproadmin.lightworldtech.com` routes to 3006. Those listeners and the corresponding PM2 processes run from `/home/lightworld/webapps/irexpro-staging` and its staging subdirectories. Current public application health probes returned API 200, web login 200 and admin redirect 307.
+- [x] Read-only private-config inventory of the known iRexPro staging, delivery, release and private-inventory roots found the candidate staging API config with `DB_NAME=irexpro_staging`; no approved production private config or retained `fence-token.json` was found in those scoped roots. No iRexPro production systemd unit was present. Secret values were not read into output or published.
+- [x] Re-ran maintenance runtime path, maintenance verifier, orchestrator and drain-audit self-tests; all passed. Packaged release layout verification remains `PACKAGED_LAYOUT_PASS_NOT_DEPLOYMENT_APPROVAL`.
+- [ ] Production maintenance remains HOLD: identify and independently authorize the actual production database/configuration, prove the predecessor runtime and ingress/worker ownership, and locate/adopt the exact existing maintenance-fence token with ownership proof. Do not source the staging configuration, apply migrations, adjudicate the 248/10/3 historical cohort, switch runtime or release the fence until every runbook precondition is satisfied.
+- [ ] Keep the signed candidate `5828054df88a6f5a308977fcbfdc68dd8e1f117e` staged and inactive; preserve the current staging runtime and maintenance fence. No broker orders or live trading activation were performed.
