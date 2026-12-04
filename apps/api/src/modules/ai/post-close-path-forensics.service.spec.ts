@@ -6,10 +6,10 @@ import {
   type PostCloseQuoteCandle,
 } from './post-close-path-forensics.service';
 
-const closedAt = new Date('2026-11-10T02:38:28.223Z');
-const startMs = Date.parse('2026-11-10T02:39:00.000Z');
+const closedAt = new Date('2026-02-10T10:00:28.223Z');
+const startMs = Date.parse('2026-02-10T10:01:00.000Z');
 
-function minute(index: number, high = 158.08, low = 158.05, close = 158.065): PostCloseQuoteCandle {
+function minute(index: number, high = 150.08, low = 150.05, close = 150.065): PostCloseQuoteCandle {
   const at = new Date(startMs + index * 60_000);
   return {
     bucket_time: at,
@@ -28,9 +28,9 @@ const sell = (candles: PostCloseQuoteCandle[]) =>
     closedAt,
     instrument: 'USDJPY',
     direction: 'SELL',
-    entryPrice: 158.053,
-    stopLoss: 158.102,
-    takeProfit: 157.972,
+    entryPrice: 150.053,
+    stopLoss: 150.102,
+    takeProfit: 149.972,
     horizonMinutes: 15,
     candles,
   });
@@ -38,12 +38,12 @@ const sell = (candles: PostCloseQuoteCandle[]) =>
 describe('post-close direction/stop timing, read-only quote research', () => {
   it('recognises a later SELL target without claiming the stopped trade would have survived', () => {
     const candles = Array.from({ length: 15 }, (_, i) => minute(i));
-    candles[0] = minute(0, 158.11, 158.06, 158.07);
-    candles[2] = minute(2, 158.08, 157.96, 157.98);
+    candles[0] = minute(0, 150.11, 150.06, 150.07);
+    candles[2] = minute(2, 150.08, 149.96, 149.98);
     const result = sell(candles);
     expect(result).toMatchObject({
       state: 'TARGET_REACHED',
-      firstTargetMinute: '2026-11-10T02:41:00.000Z',
+      firstTargetMinute: '2026-02-10T10:03:00.000Z',
       observedMinutesBeforeDecision: 3,
       adverseBeyondOriginalStopPipsBeforeTarget: 0.8,
       targetMinuteSequenceUnknown: true,
@@ -53,11 +53,11 @@ describe('post-close direction/stop timing, read-only quote research', () => {
 
   it('does not call a target touch verified when an earlier minute of quote history is missing', () => {
     const candles = Array.from({ length: 15 }, (_, i) => minute(i));
-    candles[2] = minute(2, 158.08, 157.96, 157.98);
+    candles[2] = minute(2, 150.08, 149.96, 149.98);
     expect(sell(candles.filter((_, i) => i !== 1))).toMatchObject({
       state: 'DATA_GAP',
       firstTargetMinute: null,
-      firstMissingMinute: '2026-11-10T02:40:00.000Z',
+      firstMissingMinute: '2026-02-10T10:02:00.000Z',
       observedMinutesBeforeDecision: 1,
     });
     candles[1] = { ...minute(1), source: 'synthetic-backfill' };
@@ -75,15 +75,15 @@ describe('post-close direction/stop timing, read-only quote research', () => {
   });
 
   it('handles BUY and JPY stop geometry without assuming a SELL recovery', () => {
-    const candles = Array.from({ length: 15 }, (_, i) => minute(i, 158.1, 157.99, 158.05));
-    candles[3] = minute(3, 158.16, 158.02, 158.13);
+    const candles = Array.from({ length: 15 }, (_, i) => minute(i, 150.1, 149.99, 150.05));
+    candles[3] = minute(3, 150.16, 150.02, 150.13);
     const result = evaluatePostClosePath({
       closedAt,
       instrument: 'USDJPY',
       direction: 'BUY',
-      entryPrice: 158.053,
-      stopLoss: 158.011,
-      takeProfit: 158.141,
+      entryPrice: 150.053,
+      stopLoss: 150.011,
+      takeProfit: 150.141,
       horizonMinutes: 15,
       candles,
     });
@@ -98,9 +98,9 @@ describe('post-close direction/stop timing, read-only quote research', () => {
         closedAt,
         instrument: 'USDJPY',
         direction: 'SELL',
-        entryPrice: 158.053,
-        stopLoss: 157.99,
-        takeProfit: 157.972,
+        entryPrice: 150.053,
+        stopLoss: 149.99,
+        takeProfit: 149.972,
         horizonMinutes: 15,
         candles,
       }).state,
@@ -128,15 +128,15 @@ describe('post-close direction/stop timing, read-only quote research', () => {
       account_currency: 'USD',
       direction: 'SELL',
       closed_at: closedAt,
-      opened_at: new Date('2026-11-10T01:58:22Z'),
-      fill_price: '158.053',
-      requested_entry_price: '158.052',
-      stop_loss: '158.102',
-      take_profit: '157.972',
-      exit_price: '158.099',
+      opened_at: new Date('2026-02-10T09:58:22Z'),
+      fill_price: '150.053',
+      requested_entry_price: '150.052',
+      stop_loss: '150.102',
+      take_profit: '149.972',
+      exit_price: '150.099',
       close_reason: 'BROKER_CLOSE',
-      realised_pnl: '-116.38',
-      commission: '-24',
+      realised_pnl: '-100.00',
+      commission: '-20',
       swap: '0',
       entry_timeframe: 'M1',
       strategy_route: 'CONFIRMED_REVERSAL',
@@ -153,7 +153,7 @@ describe('post-close direction/stop timing, read-only quote research', () => {
       throw new Error('Unexpected database query');
     });
     const svc = new PostClosePathForensicsService({ query } as unknown as DataSource);
-    await svc.runOnce(new Date('2026-11-10T08:00:00.000Z'));
+    await svc.runOnce(new Date('2026-02-10T08:00:00.000Z'));
     const inserts = query.mock.calls.filter(([sql]) =>
       String(sql).includes('INSERT INTO trading.post_entry_shadow_observations'),
     );

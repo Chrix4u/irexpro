@@ -2,8 +2,8 @@ import { DataSource } from 'typeorm';
 import { M1DelayedEntryParityService } from './m1-delayed-entry-parity.service';
 import { DELAY_ENTRY_PARITY_SHADOW_ARTIFACT } from './m1-delayed-entry-parity-shadow';
 
-const opened = new Date('2026-11-10T02:38:28.223Z');
-const startMs = Date.parse('2026-11-10T02:39:00.000Z');
+const opened = new Date('2026-02-10T10:00:28.223Z');
+const startMs = Date.parse('2026-02-10T10:01:00.000Z');
 const trade = {
   id: 'trade-12',
   user_id: 'user-12',
@@ -14,24 +14,24 @@ const trade = {
   instrument: 'USDJPY',
   direction: 'SELL',
   opened_at: opened,
-  closed_at: new Date('2026-11-10T02:48:28Z'),
-  fill_price: '158.053',
-  stop_loss: '158.102',
-  take_profit: '157.972',
-  exit_price: '158.099',
-  realised_pnl: '-116.38',
-  commission: '-24.00',
+  closed_at: new Date('2026-02-10T10:10:28Z'),
+  fill_price: '150.053',
+  stop_loss: '150.102',
+  take_profit: '149.972',
+  exit_price: '150.099',
+  realised_pnl: '-100.00',
+  commission: '-20.00',
   swap: '0',
-  lot_size: '4.0000',
+  lot_size: '0.5000',
   close_reason: 'BROKER_CLOSE',
-  original_risk_account_currency: '69.88120195',
+  original_risk_account_currency: '61.2345',
   timeframe: 'M1',
   route: 'EARLY_TRANSITION',
   pretrade_features: { confidence: 0.72 },
 };
 const quote = (i: number) => {
   const at = startMs + i * 60000;
-  const close = i === 0 ? 158.08 : i === 1 ? 158.07 : 158.06;
+  const close = i === 0 ? 150.08 : i === 1 ? 150.07 : 150.06;
   return {
     bucket_time: new Date(at),
     open: close,
@@ -62,7 +62,7 @@ describe('M1DelayedEntryParityService persistence / authority', () => {
       throw new Error('Unexpected database action');
     });
     const service = new M1DelayedEntryParityService({ query } as unknown as DataSource);
-    await service.runOnce(new Date('2026-11-10T10:00:00Z'));
+    await service.runOnce(new Date('2026-02-10T10:00:00Z'));
     const selects = query.mock.calls.filter(([sql]) =>
       String(sql).includes('FROM trading.trades t'),
     );
@@ -91,13 +91,13 @@ describe('M1DelayedEntryParityService persistence / authority', () => {
       expect(result.pretradeFeatures).toEqual({ confidence: 0.72 });
       expect(result.scenarios).toHaveLength(2);
       expect(result.scenarios[1].riskParityLotMultiplier).toBeCloseTo(1 / 1.4, 4);
-      expect(result.verifiedOriginalRiskAccountCurrency).toBe('69.88120195');
+      expect(result.verifiedOriginalRiskAccountCurrency).toBe('61.2345');
       expect(result.sameExitComparison).toMatchObject({
         artifact: 'm1-same-exit-entry-timing-research-v2-verified-risk',
         noTradeAuthority: true,
         modifiesExecution: false,
         modelTrainingStatus: 'RESEARCH_ONLY_NOT_TRAINED',
-        actualCloseAt: '2026-11-10T02:48:28.000Z',
+        actualCloseAt: '2026-02-10T10:10:28.000Z',
       });
     }
     expect(
@@ -119,8 +119,8 @@ describe('M1DelayedEntryParityService persistence / authority', () => {
       });
     });
     const service = new M1DelayedEntryParityService({ query } as unknown as DataSource);
-    const one = service.runOnce(new Date('2026-11-10T10:00:00Z'));
-    const two = service.runOnce(new Date('2026-11-10T10:00:00Z'));
+    const one = service.runOnce(new Date('2026-02-10T10:00:00Z'));
+    const two = service.runOnce(new Date('2026-02-10T10:00:00Z'));
     await two;
     expect(query).toHaveBeenCalledTimes(1);
     release?.();

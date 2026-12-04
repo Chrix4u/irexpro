@@ -47,6 +47,8 @@ Public-safe engineering checkpoint. Do not commit broker statements, customer in
 - [ ] OPS-02 Validate CI required checks, secret scanning, dependency lock integrity, SBOM, static analysis, build reproducibility, migrations and automated smoke tests.
 - [ ] OPS-03 Verify immutable versioned artifacts, staging rehearsal, backup/rollback, guarded release approval, runtime revision and health checks; retain minimal runtime-only VPS footprint.
 - [ ] SEC-01 Review authorization boundaries, encryption, token redaction, dependency remediation, audit retention and least privilege.
+- [x] SEC-02 Sanitize the current public source tree: remove owner-specific broker/research reports and the transaction-level statement fixture, replace matcher/model test data with fabricated synthetic equivalents, update CI and runbook references, and preserve the removed source in a root-only VPS archive. Verified with 21/21 Node tests, 16/16 model Jest tests, matcher CLI self-test, workflow YAML parse and `git diff --check`; exact-head GitHub review/CI remains pending.
+- [ ] SEC-03 Assess and, only with separately approved destructive change control, rewrite public Git history and coordinate GitHub cached-view/fork remediation. Current-tree cleanup does not erase earlier public commits or copies.
 - [ ] QA-01 Maintain regression matrix across backend, database, web, mobile and desktop as applicable; include accessibility, load, fault injection and recovery.
 - [ ] DOC-01 Maintain architecture, setup, support guides, data dictionary, operational runbooks, release notes and this checkpoint.
 
@@ -54,14 +56,14 @@ Public-safe engineering checkpoint. Do not commit broker statements, customer in
 
 - Source baseline: main merge commit dd9fe50e41e1af79bab88a72aad90e84b84a42bb; #822 merged and required CI succeeded. Runtime deployment and reconciliation completion are not established by merge status.
 - #821 is a draft with successful reported CI checks; diagnostic runtime evidence remains outstanding.
-- #803/#805/#809/#810/#811/#812/#813/#818/#819 remain review candidates, not deployed changes.
+- #803 and #805 are closed without GitHub merge; their head commits are already ancestors of current `main`. Review their effects from current-main code and tests; do not merge or cherry-pick their stale branches. #809/#810/#811/#812/#813/#818/#819 remain review candidates.
 - Current active task: ACC-02, then ACC-01/ACC-03 and TEL-01; proceed with independent documentation, tests and review while runtime work is blocked.
 - Completion gate: exact evidence-based reconciliation, passing tests, appropriate authorization and verified runtime state. No production changes from this documentation.
 
 ### Integration checkpoint — after #823
 
 - #823 merged after seven successful reported CI checks; backlog now on main (`ed5749fd`).
-- ACC-01/ACC-03 source comparison: #803 and #805 predate the ownership-bound FILLED entry proof reused by #822. Review requirements recorded in [#803](https://github.com/Chrix4u/irexpro/pull/803#issuecomment-7192471120) and [#805](https://github.com/Chrix4u/irexpro/pull/805#issuecomment-7192471816). Integration and regression validation remain open.
+- ACC-01/ACC-03 source comparison: #803 and #805 predate the ownership-bound FILLED entry proof reused by #822. Their head commits are ancestors of current `main`, despite the PRs being closed without merge. Review current-main behaviour and regression coverage; do not merge or cherry-pick those old heads. Review requirements recorded in [#803](https://github.com/Chrix4u/irexpro/pull/803#issuecomment-7192471120) and [#805](https://github.com/Chrix4u/irexpro/pull/805#issuecomment-7192471816). Integration acceptance remains open.
 - TEL-01: #821 SQL reviewed statically; runtime verification and tenant-scope review remain open.
 - Next: build an independently reviewed integration candidate against main, preserving #822, then validate with synthetic and non-production fixtures. ACC-02 remains unresolved; do not infer missing financial evidence or bypass release gates.
 

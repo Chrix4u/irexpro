@@ -5,14 +5,14 @@ import {
   type VerifiedNativeMinute,
 } from './m1-delayed-entry-parity-shadow';
 
-const openedAt = new Date('2026-11-10T02:38:28.223Z');
-const firstMs = Date.parse('2026-11-10T02:39:00.000Z');
+const openedAt = new Date('2026-02-10T10:00:28.223Z');
+const firstMs = Date.parse('2026-02-10T10:01:00.000Z');
 const makeBar = (
   index: number,
-  open = 158.075,
-  high = 158.085,
-  low = 158.065,
-  close = 158.07,
+  open = 150.075,
+  high = 150.085,
+  low = 150.065,
+  close = 150.07,
 ): VerifiedNativeMinute => {
   const time = firstMs + index * 60000;
   return {
@@ -32,11 +32,11 @@ const makeBar = (
 
 const candles = (count = 250) => {
   const rows = Array.from({ length: count }, (_, i) => makeBar(i));
-  rows[0] = makeBar(0, 158.085, 158.095, 158.075, 158.08);
-  rows[1] = makeBar(1, 158.08, 158.088, 158.065, 158.07);
-  rows[2] = makeBar(2, 158.07, 158.078, 158.05, 158.06);
-  rows[3] = makeBar(3, 158.065, 158.12, 158.04, 158.07);
-  rows[4] = makeBar(4, 158.07, 158.08, 157.95, 157.97);
+  rows[0] = makeBar(0, 150.085, 150.095, 150.075, 150.08);
+  rows[1] = makeBar(1, 150.08, 150.088, 150.065, 150.07);
+  rows[2] = makeBar(2, 150.07, 150.078, 150.05, 150.06);
+  rows[3] = makeBar(3, 150.065, 150.12, 150.04, 150.07);
+  rows[4] = makeBar(4, 150.07, 150.08, 149.95, 149.97);
   return rows;
 };
 
@@ -48,12 +48,12 @@ const score = (
     instrument: 'USDJPY',
     direction: 'SELL',
     openedAt,
-    originalFill: 158.053,
-    originalStop: 158.102,
-    originalTarget: 157.972,
-    originalExit: 158.099,
-    actualGrossPnl: -116.38,
-    actualCommission: -24,
+    originalFill: 150.053,
+    originalStop: 150.102,
+    originalTarget: 149.972,
+    originalExit: 150.099,
+    actualGrossPnl: -100,
+    actualCommission: -20,
     horizonMinutes: 60,
     candles: rows,
     ...overrides,
@@ -64,14 +64,14 @@ describe('M1 delayed-entry risk parity quote research', () => {
     const first = score(candles());
     expect(first.state).toBe('CONFIRMED');
     expect(first.artifact).toBe(DELAY_ENTRY_PARITY_SHADOW_ARTIFACT);
-    expect(first.simulatedEntryAt).toBe('2026-11-10T02:42:00.000Z');
-    expect(first.confirmationM1Closes).toEqual([158.08, 158.07, 158.06]);
-    expect(first.indicativeQuoteEntry).toBe(158.065);
+    expect(first.simulatedEntryAt).toBe('2026-02-10T10:04:00.000Z');
+    expect(first.confirmationM1Closes).toEqual([150.08, 150.07, 150.06]);
+    expect(first.indicativeQuoteEntry).toBe(150.065);
     expect(first.delayMinutesFromOriginalFill).toBeCloseTo(3.53, 2);
     expect(first.noTradeAuthority).toBe(true);
     expect(first.modifiesExecution).toBe(false);
     const revised = candles();
-    revised[7] = makeBar(7, 157.1, 157.3, 156.9, 157.0);
+    revised[7] = makeBar(7, 149.1, 149.3, 148.9, 149.0);
     expect(score(revised).simulatedEntryAt).toBe(first.simulatedEntryAt);
     expect(score(revised).indicativeQuoteEntry).toBe(first.indicativeQuoteEntry);
   });
@@ -109,7 +109,7 @@ describe('M1 delayed-entry risk parity quote research', () => {
   it('rejects missing and untrusted confirmation candles before selection', () => {
     expect(score(candles().filter((_, i) => i !== 1))).toMatchObject({
       state: 'DATA_GAP',
-      firstMissingMinute: '2026-11-10T02:40:00.000Z',
+      firstMissingMinute: '2026-02-10T10:02:00.000Z',
       scenarios: [],
     });
     const untrusted = candles();
@@ -121,8 +121,8 @@ describe('M1 delayed-entry risk parity quote research', () => {
 
   it('marks future gaps and does not convert a missing quote into a win or loss', () => {
     const rows = candles();
-    rows[3] = makeBar(3, 158.065, 158.09, 158.04, 158.07);
-    rows[4] = makeBar(4, 158.07, 158.08, 158.025, 158.05);
+    rows[3] = makeBar(3, 150.065, 150.09, 150.04, 150.07);
+    rows[4] = makeBar(4, 150.07, 150.08, 150.025, 150.05);
     rows[5] = { ...makeBar(5), last_quote_sample_at: new Date(firstMs + 6 * 60000 + 1000) };
     const result = score(rows);
     expect(result.state).toBe('CONFIRMED');
@@ -130,13 +130,13 @@ describe('M1 delayed-entry risk parity quote research', () => {
       expect(item.outcome).toBe('DATA_GAP');
       expect(item.indicativeGrossR).toBeNull();
       expect(item.indicativeNetAfterCommissionR).toBeNull();
-      expect(item.firstMissingMinute).toBe('2026-11-10T02:44:00.000Z');
+      expect(item.firstMissingMinute).toBe('2026-02-10T10:06:00.000Z');
     }
   });
 
   it('refuses to order stop and target touches inside the same OHLC minute', () => {
     const rows = candles();
-    rows[3] = makeBar(3, 158.065, 158.18, 157.93, 158.07);
+    rows[3] = makeBar(3, 150.065, 150.18, 149.93, 150.07);
     const result = score(rows);
     for (const item of result.scenarios) {
       expect(item.outcome).toBe('BOTH_IN_BAR');
@@ -148,12 +148,12 @@ describe('M1 delayed-entry risk parity quote research', () => {
   it('does not guess an FX pip value or fee ratio from inconsistent ledger economics', () => {
     const rows = candles();
     const result = score(rows, {
-      actualGrossPnl: 116.38, // impossible positive gross with adverse actual exit
+      actualGrossPnl: 100, // impossible positive gross with adverse actual exit
     });
     expect(result.estimatedOriginalRiskAccountCurrency).toBeNull();
     expect(result.scenarios[0].estimatedCommissionR).toBeNull();
     expect(result.scenarios[0].indicativeNetAfterCommissionR).toBeNull();
-    expect(score(rows, { originalStop: 157.9 }).state).toBe('INVALID_GEOMETRY');
+    expect(score(rows, { originalStop: 149.9 }).state).toBe('INVALID_GEOMETRY');
     expect(score(rows, { originalFill: 0 }).state).toBe('INVALID_GEOMETRY');
   });
 
@@ -161,7 +161,7 @@ describe('M1 delayed-entry risk parity quote research', () => {
     const rows = candles(260);
     const result = score(rows, { horizonMinutes: 240 });
     expect(result.horizonMinutes).toBe(240);
-    expect(result.simulatedEntryAt).toBe('2026-11-10T02:42:00.000Z');
+    expect(result.simulatedEntryAt).toBe('2026-02-10T10:04:00.000Z');
     expect(result.scenarios[0].outcome).toBe('STOP_QUOTE_TOUCH');
   });
 });
