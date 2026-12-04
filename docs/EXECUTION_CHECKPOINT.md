@@ -1,0 +1,53 @@
+# iRexPro execution checkpoint — 2026-12-04
+
+## Repository and verified V1 identity
+
+- Canonical repository: `Chrix4u/irexpro`.
+- Main baseline at checkpoint creation: `fe33079bd5da2abbd1b8f8566c5957d8a79bd083`.
+- V1 trading intelligence is the existing NestJS Plan-B/M1 engine in `apps/api`, identified by persisted versions `external-provider/irexpro-multimodel-ensemble-v1/demo-v1` and `external-provider/irexpro-m1-tactical/m1-tactical-v2-m5-lifecycle`.
+- The Python `baseline-xgboost-v0.1.0` registry fallback is a separate heuristic scaffold, not V1. V4/V85 are separate shadow-only challengers with no execution authority.
+- The authenticated staged candidate `5828054df88a6f5a308977fcbfdc68dd8e1f117e` remains staged, not activated; its runtime manifest still says `CANDIDATE_ONLY_NOT_DEPLOYABLE`.
+
+## Recent verified delivery
+
+- PR #953 recorded exact V1 lineage and exact-main source comparison.
+- PR #954 added digest-pinned PostgreSQL 18.1 packaged-layout rehearsal; PostgreSQL 16 and 18.1 full maintenance/package rehearsals passed.
+- PR #956 added connection-scoped approved LIVE M1 risk-policy regression coverage; API lint/tests/build, PostgreSQL concurrency, CodeQL, security, hosted runtime candidate and required CI passed. Merged as `b0a72a03ae01a4ad96cd3e25a8e8fee45fbda9d0`.
+- PR #957 updated the persistent backlog with PostgreSQL 18.1 and exact-main evidence.
+- PR #958 fixed the prospective outcome summary CLI's missing canonical-root argument and added a regression; all required checks passed.
+- Current-main exact checks for `fe33079bd5da2abbd1b8f8566c5957d8a79bd083` were still running when this checkpoint was prepared. Re-query before using this SHA as a release identity.
+
+## Model validation status
+
+- The V1 Plan-B/M1 engine remains implemented and present in the staging runtime; do not confuse it with the Python scaffold.
+- Owner-scoped DEMO research shows negative realized net expectancy after broker commission/swap despite a positive raw forecast mean. Reversal routes remain negative; Trend Continuation is small and near-flat. Shadow calibration improves forecast error modestly but does not prove profitability.
+- Weak-reversal advisory has false positives on actual winners; do not turn it into a hard entry veto.
+- V4 broker scoring previously returned `WAITING_FOR_BROKER_DATA` and the configured scanner OHLCV probe returned HTTP 403. Do not guess a different connection or alter broker/session authority.
+- Targeted Node research regressions reported 23/23 passing. Python AI-engine pytest was unavailable on the VPS because pytest is not installed; no runtime packages were installed.
+
+## Runtime and operational state
+
+- Public staging API live/ready and login endpoints returned HTTP 200.
+- API, web, admin and AI staging PM2 processes were online with zero restarts during the latest health check. No core service was restarted.
+- A read-only owner loss-pattern shadow watcher showed repeated graceful restart history and an observed RSS snapshot above its 140 MiB PM2 ceiling. A 256 MiB source config change is proposed in PR #960; it has not been applied to the running process. Do not restart/reload this watcher as part of the current investigation.
+- The staging maintenance admission fence remains held at revision 2; all recorded sessions were ENDED at the last read-only audit. The public host currently serves the staging checkout, not a proven production runtime.
+- The catalog-visible `lightworld_irexpro_db` is an unverified candidate only. Do not connect to it or treat it as production without approved private configuration and owner proof.
+
+## Owner rollout direction
+
+- Prepare a production-ready release for a small invited customer pilot before broad rollout.
+- Do not disable existing broker connections, strategies, models, trading capabilities or the current LIVE configuration as a precautionary shortcut.
+- Internal verification and pilot must use the same immutable source/build/runtime/model/API/migration release. Only environment secrets, tenant/account credentials, entitlements and explicit account risk profiles may vary.
+- Preserve route-specific broker certification, tenant isolation, consent/authorization, risk grants, final-dispatch controls, broker-native reconciliation, monitoring, incident response, backups, rollback and support runbooks.
+
+## Blocking prerequisites and next actions
+
+1. Establish approved production private configuration and exact production database identity/purpose.
+2. Establish retained maintenance-fence owner token and independently prove predecessor supervisor/ingress ownership and worker/ingress drain.
+3. Complete fresh backup plus isolated restore verification, then use the protected maintenance workflow in exact phase order.
+4. Complete exact account-scoped broker-native uncertain-order and position reconciliation; preserve unresolved evidence as pending.
+5. Complete atomic maintenance admission/final-dispatch drain, tenant-isolation and operational pilot gates.
+6. Run prospective model evaluation by instrument, side, session and independent time fold; keep V4/V85 shadow-only until their own evidence gates pass.
+7. Deploy only a verified immutable candidate after exact-head CI, migration compatibility, rollback and measured health evidence pass.
+
+No production DB mutation, broker order, LIVE/DEMO session start, trading configuration change, PM2 restart or runtime activation was performed by this checkpoint.
