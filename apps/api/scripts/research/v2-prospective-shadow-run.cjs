@@ -122,6 +122,7 @@ async function run({env,stateDir,Client,shouldStop=()=>false,stopReason=()=>null
             if(stopping()){deferredSettlementWork+=selected.work.length-i;break;}
             const {decision:d,connection:c,start,finish}=selected.work[i];
             const rows=(await db.query("SELECT bucket_time,source,bid_close,ask_close,last_quote_sample_at,last_positive_bid,last_positive_ask,last_positive_sample_at FROM market_data.provider_quote_candles WHERE connection_id=$1 AND instrument=$2 AND timeframe='M1' AND bucket_time=ANY($3::timestamptz[])",[c.id,d.instrument,[new Date(start).toISOString(),new Date(finish).toISOString()]])).rows;
+            if(stopping()){deferredSettlementWork+=selected.work.length-i;break;}
             const first=rows.find(r=>new Date(r.bucket_time).getTime()===start),last=rows.find(r=>new Date(r.bucket_time).getTime()===finish);
             const parallelMark=settleParallel(d,first,last);
             append({kind:'SETTLEMENT',key:d.key,scopeHash:d.scopeHash,accountType:d.accountType,settledAt:now(),
@@ -140,12 +141,14 @@ async function run({env,stateDir,Client,shouldStop=()=>false,stopReason=()=>null
           if(stopping()){deferredInstruments+=PAIRS.length-i;break;}
           const pair=PAIRS[i];
           const bars=(await db.query("SELECT bucket_time,open,high,low,close,source FROM market_data.provider_quote_candles WHERE connection_id=$1 AND instrument=$2 AND timeframe='M5' AND bucket_time+INTERVAL '5 minutes'<=$3::timestamptz ORDER BY bucket_time DESC LIMIT 150",[c.id,pair,new Date(observedAt).toISOString()])).rows.reverse();
+          if(stopping()){deferredInstruments+=PAIRS.length-i;break;}
           const d=evaluate(bars,pair,now());statuses[pair]=d.status;
           if(d.status!=='READY')continue;
           const key=hash([scopeHash,pair,d.barEnd]);
           if(keys.has('DECISION:'+key))continue;
           if(stopping()){deferredInstruments+=PAIRS.length-i;break;}
           const actual=(await db.query("SELECT COUNT(*)::int AS n,COUNT(*) FILTER(WHERE execution_authority='BROKER_NATIVE')::int AS authorized FROM trading.m1_tactical_decisions WHERE user_id=$1 AND broker_connection_id=$2 AND instrument=$3 AND evaluated_at>=$4 AND evaluated_at<$5",[env.VPS_FOREX_SCANNER_USER_ID,c.id,pair,new Date(d.barEnd-M5).toISOString(),new Date(d.barEnd).toISOString()])).rows[0];
+          if(stopping()){deferredInstruments+=PAIRS.length-i;break;}
           append({kind:'DECISION',key,scopeHash,accountType,instrument:pair,registeredAt:now(),actualV1Decisions:actual.n,actualV1Authorized:actual.authorized,parallelMarkPolicy:PARALLEL_MARK_POLICY,...d});
         }
       }else if(scope.length>1){sourceStatus='AMBIGUOUS_ACTIVE_SOURCE';}

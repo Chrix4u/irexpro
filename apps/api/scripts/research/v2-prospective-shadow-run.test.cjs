@@ -93,3 +93,52 @@ test('a drain already requested before startup prevents new database admission',
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'report.json'),'utf8')).shutdownRequested,true);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('SIGINT during the final decision-count query does not append a new decision',async()=>{
+ const dir=privateTempDir();
+ const runner=path.join(__dirname,'v2-prospective-shadow-run.cjs');
+ const childCode=`
+  const {main}=require(${JSON.stringify(runner)});
+  const fixedNow=Math.floor(Date.now()/300000)*300000+60000,last=Math.floor(fixedNow/300000)*300000-300000;
+  const bars=Array.from({length:150},(_,i)=>({bucket_time:new Date(last-(149-i)*300000).toISOString(),open:'1.1000',high:'1.1010',low:'1.0990',close:'1.1000',source:'ctrader-broker-native'}));
+  class FakeClient{
+   async connect(){}
+   async query(sql){
+    if(sql.startsWith('BEGIN')||sql.startsWith('ROLLBACK'))return {rows:[]};
+    if(sql.includes('SELECT DISTINCT'))return {rows:[{id:'connection-1',account_type:'DEMO'}]};
+    if(sql.includes('SELECT id,account_type FROM broker.broker_connections'))return {rows:[{id:'connection-1',account_type:'DEMO'}]};
+    if(sql.includes("timeframe='M1'"))return {rows:[]};
+    if(sql.includes("timeframe='M5'"))return {rows:bars.slice().reverse()};
+    if(sql.includes('FROM trading.m1_tactical_decisions')){
+     process.stdout.write('ACTUAL_COUNT_STARTED\\n');
+     await new Promise(resolve=>setTimeout(resolve,250));
+     process.stdout.write('ACTUAL_COUNT_FINISHED\\n');
+     return {rows:[{n:0,authorized:0}]};
+    }
+    throw new Error('UNEXPECTED_QUERY '+sql.slice(0,80));
+   }
+   async end(){process.stdout.write('FAKE_DB_END\\n');}
+  }
+  main({stateDir:process.env.TEST_STATE_DIR,env:{VPS_FOREX_SCANNER_USER_ID:'test-owner',DB_HOST:'127.0.0.1',DB_PORT:'5432',DB_NAME:'test',DB_USER:'test',DB_PASSWORD:'',DB_SSL:'false'},Client:FakeClient,deadlineMs:5000,now:()=>fixedNow})
+   .catch(error=>{process.stderr.write('CHILD_ERROR '+String(error&&error.message||error)+'\\n');process.exitCode=1;});
+ `;
+ const child=spawn(process.execPath,['-e',childCode],{env:{...process.env,TEST_STATE_DIR:dir},stdio:['ignore','pipe','pipe']});
+ let output='',signalled=false;
+ child.stdout.setEncoding('utf8');child.stderr.setEncoding('utf8');
+ child.stdout.on('data',chunk=>{output+=chunk;if(!signalled&&output.includes('ACTUAL_COUNT_STARTED')){signalled=true;child.kill('SIGINT');}});
+ child.stderr.on('data',chunk=>{output+=chunk;});
+ const exit=await new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>{child.kill('SIGKILL');reject(new Error('V2 decision query did not drain within 8 seconds'));},8000);
+  child.once('error',error=>{clearTimeout(timer);reject(error);});
+  child.once('exit',(code,signal)=>{clearTimeout(timer);resolve({code,signal});});
+ });
+ try{
+  assert.equal(signalled,true,output);assert.equal(exit.code,0,output);
+  assert.ok(output.indexOf('ACTUAL_COUNT_FINISHED')>output.indexOf('ACTUAL_COUNT_STARTED'),output);
+  assert.ok(output.indexOf('FAKE_DB_END')>output.indexOf('ACTUAL_COUNT_FINISHED'),output);
+  assert.ok(output.includes('V2_SHADOW_DRAINED'),output);
+  assert.equal(fs.existsSync(path.join(dir,'observations.jsonl')),false,'must not register decision after drain request');
+  const report=JSON.parse(fs.readFileSync(path.join(dir,'report.json'),'utf8'));
+  assert.equal(report.stopReason,'SIGINT');assert.equal(report.deferredInstruments,4);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
