@@ -89,7 +89,6 @@ concurrency:
 env:
   NODE_VERSION: "22"
   PNPM_VERSION: "10.34.5"
-  POSTGRES_CONTAINER_IMAGE: postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55 # Docker Official Image
   POSTGRES_PASSWORD: ci_disposable_password
   CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
   DB_HOST: localhost
@@ -133,12 +132,20 @@ jobs:
         run: node --test scripts/deployment/test-production-maintenance-rehearsal.cjs
 
   full-disposable-postgres-rehearsal:
-    name: Full rehearsal on disposable PostgreSQL
+    name: Full rehearsal on PostgreSQL ${{ matrix.postgres_version }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - postgres_version: "16"
+            postgres_image: postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55
+          - postgres_version: "18.1"
+            postgres_image: postgres:18.1-bookworm@sha256:99c4aa9886879ca26fb9fb99185a087ace6299b14fc23f96c2f07033653e04ed
     services:
       postgres:
-        image: postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55 # Docker Official Image
+        image: ${{ matrix.postgres_image }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: ci_disposable_password
@@ -747,12 +754,20 @@ jobs:
         run: git diff --check origin/main...HEAD
 
   packaged-hosted-layout-rehearsal:
-    name: Packaged hosted layout end-to-end regression
+    name: Packaged hosted layout rehearsal on PostgreSQL ${{ matrix.postgres_version }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - postgres_version: "16"
+            postgres_image: postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55
+          - postgres_version: "18.1"
+            postgres_image: postgres:18.1-bookworm@sha256:99c4aa9886879ca26fb9fb99185a087ace6299b14fc23f96c2f07033653e04ed
     services:
       postgres:
-        image: postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55 # Docker Official Image
+        image: ${{ matrix.postgres_image }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: ci_disposable_password
