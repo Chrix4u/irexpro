@@ -32,6 +32,13 @@ on:
       - "packages/types/src/**"
       - "apps/web/src/lib/**"
       - ".github/workflows/production-maintenance-rehearsal.yml"
+      - ".github/workflows/main-staging-release-gate.yml"
+      - ".github/workflows/production-maintenance.yml"
+      - "docs/runbooks/hosted-deployment-integration-20261204.md"
+      - "docs/runbooks/production-maintenance-phase-commands.template"
+      - "docs/runbooks/production-maintenance-release-20261203.md"
+      - "docs/V1_PRODUCTION_RELEASE_COMPLETION_20261203.md"
+      - "docs/EXECUTION_BACKLOG.md"
   push:
     branches: [main]
     paths:
@@ -64,6 +71,13 @@ on:
       - "packages/types/src/**"
       - "apps/web/src/lib/**"
       - ".github/workflows/production-maintenance-rehearsal.yml"
+      - ".github/workflows/main-staging-release-gate.yml"
+      - ".github/workflows/production-maintenance.yml"
+      - "docs/runbooks/hosted-deployment-integration-20261204.md"
+      - "docs/runbooks/production-maintenance-phase-commands.template"
+      - "docs/runbooks/production-maintenance-release-20261203.md"
+      - "docs/V1_PRODUCTION_RELEASE_COMPLETION_20261203.md"
+      - "docs/EXECUTION_BACKLOG.md"
 
 permissions:
   contents: read
