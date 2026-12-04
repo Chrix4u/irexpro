@@ -147,7 +147,8 @@ function createWarmScorer(){
     ...runtime.prefix,'-m','scripts.research_forming_candle_forward_score',
     '--serve','--models',MODEL_ROOT,'--training-report',REPORT,
   ],{cwd:runtime.engine,stdio:['pipe','pipe','pipe'],env:childEnv});
-  let ready=false,buf='',serial=0;
+  let ready=false,buf='',serial=0,stopping=false,resolveExit;
+  const exitPromise=new Promise(resolve=>{resolveExit=resolve});
   const pending=new Map();
   child.stdout.on('data',chunk=>{
     buf+=chunk.toString();
@@ -176,9 +177,9 @@ function createWarmScorer(){
       clearTimeout(task.timer);task.reject(Error('SCORER_PROCESS_EXITED'));
     }
     pending.clear();
-    console.error('PROSPECTIVE_SCORER_STOPPED',JSON.stringify({code,signal}));
-    process.exitCode=1;
-    process.exit(1);
+    console.error('PROSPECTIVE_SCORER_STOPPED',JSON.stringify({code,signal,requestedDrain:stopping}));
+    resolveExit({code,signal,requestedDrain:stopping});
+    if(!stopping){process.exitCode=1;process.exit(1);}
   });
   return {
     isReady:()=>ready,
@@ -192,7 +193,7 @@ function createWarmScorer(){
           brokerOrderAuthority:false,decisionAt,snapshots:snaps,priorBars:bars}})+'\n');
       });
     },
-    stop(){child.kill('SIGTERM');},
+    async stop(){if(!stopping){stopping=true;child.kill('SIGTERM');}return exitPromise;},
   };
 }
 async function runStage(db,connection,slot,seen,scorer){
@@ -223,9 +224,9 @@ async function main(){
   await db.connect();
   const connection=await getConnection(db,owner),seen=restoreSeen();
   const scorer=createWarmScorer();
-  let last=null,busy=false,count=0,written=0;
+  let last=null,busy=false,count=0,written=0,stopping=false,interval=null,stopPromise=null;
   const step=async()=>{
-    if(busy)return;
+    if(busy||stopping)return;
     const slot=scoreSlot(Date.now());
     if(slot===null||slot===last)return;
     busy=true;last=slot;
@@ -244,9 +245,10 @@ async function main(){
         error:String(e.message).slice(0,280),tradingUnchanged:true}));
     }finally{busy=false;}
   };
-  await step();const timer=setInterval(()=>void step(),1000);
-  const stop=()=>{clearInterval(timer);scorer.stop();db.end().catch(()=>{});process.exit(0)};
-  process.on('SIGINT',stop);process.on('SIGTERM',stop);
+  const stop=()=>{if(stopPromise)return stopPromise;stopping=true;if(interval)clearInterval(interval);stopPromise=(async()=>{await scorer.stop();while(busy)await new Promise(r=>setTimeout(r,50));await db.end().catch(()=>{});console.log('PROSPECTIVE_FORMING_CANDLE_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedStage:!busy,count,written,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
+  process.once('SIGINT',()=>void stop().catch(e=>{console.error('PROSPECTIVE_FORMING_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+  process.once('SIGTERM',()=>void stop().catch(e=>{console.error('PROSPECTIVE_FORMING_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+  await step();if(!stopping)interval=setInterval(()=>void step(),1000);
 }
 module.exports={ARTIFACT,ROOT,resolveResearchRuntime,scoreSlot,stageTimeframes,predictionKey,
   loadStageSnapshots,restoreSeen,appendPredictions,readPriorBars,runStage};

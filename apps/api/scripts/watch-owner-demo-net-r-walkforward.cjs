@@ -62,25 +62,21 @@ function runOnce({node=process.execPath,script=BIN,timeoutMs=45000}={}){
  });
 }
 async function main(){
- let running=false,stopped=false;
+ let running=false,stopped=false,timer=null,active=Promise.resolve(),stopPromise=null;
  const tick=async()=>{
   if(stopped||running)return;
-  running=true;try{
+  running=true;const task=(async()=>{try{
    const r=await runOnce();
    console.log('OWNER_DEMO_DAY_PURGED_NET_R_SHADOW',JSON.stringify(r));
   }catch(e){
-   console.error('OWNER_DEMO_DAY_PURGED_NET_R_DEFERRED',
-    String(e.message).slice(0,160));
-  }finally{running=false}
+   console.error('OWNER_DEMO_DAY_PURGED_NET_R_DEFERRED',String(e.message).slice(0,160));
+  }})();active=task;try{await task;}finally{running=false}
  };
+ const end=()=>{if(stopPromise)return stopPromise;stopped=true;if(timer)clearInterval(timer);stopPromise=(async()=>{await active;console.log('OWNER_DEMO_NET_R_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedAudit:!running,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
+ process.once('SIGTERM',()=>void end().catch(e=>{console.error('NET_R_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ process.once('SIGINT',()=>void end().catch(e=>{console.error('NET_R_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
  await tick();
- if(!process.argv.includes('--watch'))return;
- const timer=setInterval(tick,CADENCE);
- const end=()=>{
-  stopped=true;clearInterval(timer);
-  // Research child, if still running, will finish within its own bounded timeout.
- };
- process.once('SIGTERM',end);process.once('SIGINT',end);
+ if(!stopped&&process.argv.includes('--watch'))timer=setInterval(()=>void tick(),CADENCE);
 }
 module.exports={CADENCE,MAX_OUTPUT,summarizeSuccess,runOnce};
 if(require.main===module)main().catch(e=>{

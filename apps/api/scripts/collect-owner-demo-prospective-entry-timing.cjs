@@ -327,16 +327,12 @@ async function main(){
  console.log('PROSPECTIVE_ENTRY_STUDY_ACTIVATED',
   JSON.stringify({activatedAt:marker.activatedAt,previousSeen:seen.size,
    researchOnly:true,modifiesExecution:false,brokerOrders:0}));
- await step();
- if(!process.argv.includes('--watch')){await c.end();return}
- const timer=setInterval(step,12000);
- const stop=async()=>{
-  stopped=true;clearInterval(timer);
-  while(busy)await new Promise(r=>setTimeout(r,100));
-  await c.end().catch(()=>{});process.exit(0);
- };
- process.once('SIGTERM',()=>void stop());
- process.once('SIGINT',()=>void stop());
+ if(!process.argv.includes('--watch')){await step();await c.end();return}
+ let timer=null,stopPromise=null;
+ const stop=()=>{if(stopPromise)return stopPromise;stopped=true;if(timer)clearInterval(timer);stopPromise=(async()=>{while(busy)await new Promise(r=>setTimeout(r,50));await c.end().catch(()=>{});console.log('PROSPECTIVE_ENTRY_TRACKER_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedCycle:!busy,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
+ process.once('SIGTERM',()=>void stop().catch(e=>{console.error('PROSPECTIVE_ENTRY_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ process.once('SIGINT',()=>void stop().catch(e=>{console.error('PROSPECTIVE_ENTRY_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ await step();if(!stopped)timer=setInterval(()=>void step(),12000);
 }
 module.exports={ARTIFACT,SQL,STAGES,normalize,readQuotesAt,stageKey,event,
  plan,derive,loadActivation,recover,append,prune,readCandidates,tick};

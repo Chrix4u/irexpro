@@ -269,7 +269,7 @@ async function audit(report,root=ROOT,now=new Date()){
 }
 async function main(){
  const input='/home/lightworld/webapps/irexpro-research/forward-direction-calibration/latest-report.json';
- const watch=process.argv.includes('--watch'),once=async()=>{
+ const watch=process.argv.includes('--watch');let busy=false,stopping=false,active=Promise.resolve(),timer=null,stopPromise=null;const once=async()=>{
   const report=JSON.parse(fs.readFileSync(input,'utf8'));
   const result=await audit(report);
   fs.mkdirSync(path.dirname(OUTPUT),{recursive:true,mode:0o700});
@@ -283,12 +283,11 @@ async function main(){
    byHorizon:result.byHorizon,
   }));
  };
- await once();
- if(watch){let busy=false;setInterval(async()=>{
-  if(busy)return;busy=true;
-  try{await once()}catch(e){console.error('SAMPLED_PATH_FAILED',e.message)}
-  finally{busy=false;}
- },REPLAY_WATCH_INTERVAL_MS)}
+ const cycle=async()=>{if(busy||stopping)return;busy=true;const task=(async()=>{try{await once()}catch(e){console.error('SAMPLED_PATH_FAILED',e.message)}})();active=task;try{await task;}finally{busy=false;}};
+ const stop=()=>{if(stopPromise)return stopPromise;stopping=true;if(timer)clearInterval(timer);stopPromise=(async()=>{await active;console.log('SAMPLED_PATH_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedAudit:!busy,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
+ process.once('SIGTERM',()=>void stop().catch(e=>{console.error('SAMPLED_PATH_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ process.once('SIGINT',()=>void stop().catch(e=>{console.error('SAMPLED_PATH_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ await cycle();if(watch&&!stopping)timer=setInterval(()=>void cycle(),REPLAY_WATCH_INTERVAL_MS);
 }
 module.exports={validRecord,prepareIndex,addRecord,loadSamples,
  sampledSide,summarize,groupSummary,archiveFinalizedSampled,audit,HORIZONS,

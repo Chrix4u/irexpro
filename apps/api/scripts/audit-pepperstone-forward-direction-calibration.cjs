@@ -337,10 +337,10 @@ function enrichCachedReport(file=REPORT,now=new Date()){
    requiresFreshBrokerQuery:true,modifiesExecution:false};
 }
 async function main(){
- const watch=process.argv.includes('--watch');let busy=false,lastSignature='';
+ const watch=process.argv.includes('--watch');let busy=false,stopping=false,active=Promise.resolve(),timer=null,stopPromise=null,lastSignature='';
  async function cycle(){
-  if(busy)return;busy=true;
-  try{
+  if(busy||stopping)return;busy=true;
+  const task=(async()=>{try{
    const r=await collect();
    const signature=JSON.stringify({
     episodes:r.selectedEpisodes,summary:r.byHorizon,
@@ -369,9 +369,13 @@ async function main(){
     console.warn('DIRECTION_RESEARCH_CACHE_NOT_AVAILABLE',
       String(error?.message).slice(0,110));
    }
-  }finally{busy=false;}
+  }finally{}})();
+  active=task;try{await task;}finally{busy=false;}
  }
- await cycle();if(watch)setInterval(()=>void cycle(),RESEARCH_CADENCE_MS);
+ const stop=()=>{if(stopPromise)return stopPromise;stopping=true;if(timer)clearInterval(timer);stopPromise=(async()=>{await active;console.log('FORWARD_DIRECTION_CALIBRATION_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedCycle:!busy,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
+ process.once('SIGTERM',()=>void stop().catch(e=>{console.error('CALIBRATION_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ process.once('SIGINT',()=>void stop().catch(e=>{console.error('CALIBRATION_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ await cycle();if(watch&&!stopping)timer=setInterval(()=>void cycle(),RESEARCH_CADENCE_MS);
 }
 module.exports={START,ARTIFACT,SQL_SESSION,SQL_SIGNALS,SQL_PROGRESS,SQL_QUOTES,
  selectEpisodes,evaluateEpisode,bucket,qualityBand,summary,

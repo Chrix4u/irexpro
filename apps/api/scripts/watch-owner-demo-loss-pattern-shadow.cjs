@@ -503,7 +503,7 @@ async function main(){
   connectionTimeoutMillis:8000,query_timeout:15000,
   application_name:'irexpro-owner-loss-memory-readonly'});
  await c.connect();
- let busy=false,stopped=false,busySince=null,consecutiveFailures=0;
+ let busy=false,stopped=false,busySince=null,consecutiveFailures=0,timer=null,stopPromise=null;
  // Install watchdog before FIRST tick: otherwise a hung initial read may
  // leave PM2 reporting 'online' while no future entries are frozen.
  const watchdog=setInterval(()=>{
@@ -535,18 +535,11 @@ async function main(){
    }
   }finally{busy=false;busySince=null}
  };
- await step();
- if(!process.argv.includes('--watch')){
-  clearInterval(watchdog);await c.end();
-  if(consecutiveFailures)process.exitCode=1;
-  return;
- }
- const timer=setInterval(step,CADENCE);
- const stop=async()=>{stopped=true;clearInterval(timer);clearInterval(watchdog);
-  while(busy)await new Promise(r=>setTimeout(r,100));
-  await c.end().catch(()=>{});process.exit(0)};
- process.once('SIGTERM',()=>void stop());
- process.once('SIGINT',()=>void stop());
+ if(!process.argv.includes('--watch')){await step();clearInterval(watchdog);await c.end();if(consecutiveFailures)process.exitCode=1;return;}
+ const stop=()=>{if(stopPromise)return stopPromise;stopped=true;if(timer)clearInterval(timer);clearInterval(watchdog);stopPromise=(async()=>{while(busy)await new Promise(r=>setTimeout(r,50));await c.end().catch(()=>{});console.log('LOSS_PATTERN_SHADOW_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedScan:!busy,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
+ process.once('SIGTERM',()=>void stop().catch(e=>{console.error('LOSS_PATTERN_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ process.once('SIGINT',()=>void stop().catch(e=>{console.error('LOSS_PATTERN_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ await step();if(!stopped)timer=setInterval(step,CADENCE);
 }
 module.exports={ROOT,JOURNAL_SOURCE,BASELINE_SOURCE,HYPOTHESES,SQL,
  frozenEntry,scoreEntry,evaluateEntry,plan,summarize,loadActivation,

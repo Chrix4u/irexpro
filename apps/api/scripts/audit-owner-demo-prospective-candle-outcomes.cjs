@@ -266,11 +266,11 @@ async function audit({asOf=new Date(),dir=ROOT}={}){
 }
 async function main(){
  const watch=process.argv.includes('--watch');
- let busy=false;
+ let busy=false,stopping=false,active=Promise.resolve(),timer=null,stopPromise=null;
  const attempt=async()=>{
-  if(busy)return;
+  if(busy||stopping)return;
   busy=true;
-  try{
+  const task=(async()=>{try{
    const report=await audit();
    const dst=path.join('/home/lightworld/webapps/irexpro-research/forming-candle-predictions',
      'latest-outcome-audit.json');
@@ -287,14 +287,14 @@ async function main(){
   }catch(e){
    if(!watch)throw e;
    console.error('FORWARD_CANDLE_OUTCOME_AUDIT_REJECTED',String(e.message).slice(0,220));
-  }finally{busy=false;}
+  }finally{}})();
+  active=task;try{await task;}finally{busy=false;}
  };
+ const stop=()=>{if(stopPromise)return stopPromise;stopping=true;if(timer)clearInterval(timer);stopPromise=(async()=>{await active;console.log('FORWARD_CANDLE_OUTCOME_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedAudit:!busy,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
+ process.once('SIGINT',()=>void stop().catch(e=>{console.error('FORWARD_CANDLE_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ process.once('SIGTERM',()=>void stop().catch(e=>{console.error('FORWARD_CANDLE_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
  await attempt();
- if(watch){
-  const timer=setInterval(()=>void attempt(),300000);
-  const stop=()=>{clearInterval(timer);process.exit(0)};
-  process.on('SIGINT',stop);process.on('SIGTERM',stop);
- }
+ if(watch&&!stopping)timer=setInterval(()=>void attempt(),300000);
 }
 module.exports={ARTIFACT,safePrediction,key,expectedNextBucket,previousContinuationBaseline,outcome,summarize,loadPredictions,audit};
 if(require.main===module)main().catch(e=>{console.error('FORWARD_CANDLE_AUDIT_FAILED',String(e.message).slice(0,240));process.exitCode=1});

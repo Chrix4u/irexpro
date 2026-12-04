@@ -273,8 +273,8 @@ async function main(){
   }
   await step();
   const interval=setInterval(()=>void step(),2000);
-  const stop=()=>{clearInterval(interval);process.exit(0);};
-  process.on('SIGINT',stop);process.on('SIGTERM',stop);
+  const stop=()=>{clearInterval(interval);console.log('FORMING_CANDLE_SNAPSHOT_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedCycle:!active,cycles,stored,brokerOrders:0,executionAuthority:'NONE'}));};
+  process.once('SIGINT',stop);process.once('SIGTERM',stop);
 }
 module.exports={ARTIFACT,FOCUS,ROOT,SOURCE,STAGE_MS,RETAIN_DAYS,
   validQuote,candleFromQuotes,snapshotsAt,archiveRows,latestTail,
