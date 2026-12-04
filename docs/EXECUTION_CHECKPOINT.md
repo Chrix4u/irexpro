@@ -3,10 +3,10 @@
 ## Repository and verified V1 identity
 
 - Canonical repository: `Chrix4u/irexpro`.
-- Main baseline at latest checkpoint refresh: `5f51d617ec8050c7561eac8bc3e095e2f481fb3c` (PR #961 merged).
+- Main baseline at latest checkpoint refresh: `f57f18187cab400ac2bf470e0f27862b0c9bbb62` (PR #970 merged).
 - V1 trading intelligence is the existing NestJS Plan-B/M1 engine in `apps/api`, identified by persisted versions `external-provider/irexpro-multimodel-ensemble-v1/demo-v1` and `external-provider/irexpro-m1-tactical/m1-tactical-v2-m5-lifecycle`.
 - The Python `baseline-xgboost-v0.1.0` registry fallback is a separate heuristic scaffold, not V1. V4/V85 are separate shadow-only challengers with no execution authority.
-- The authenticated staged candidate `5828054df88a6f5a308977fcbfdc68dd8e1f117e` remains staged, not activated; its runtime manifest still says `CANDIDATE_ONLY_NOT_DEPLOYABLE`.
+- The authenticated staged candidate `f57f18187cab400ac2bf470e0f27862b0c9bbb62` remains staged, not activated; its runtime manifest still says `CANDIDATE_ONLY_NOT_DEPLOYABLE`.
 
 ## Recent verified delivery
 
@@ -118,3 +118,15 @@ No production DB mutation, broker order, LIVE/DEMO session start, trading config
 - [x] Repeated the same 40-cycle read-only profile on the patched branch: selected JSONB payload fell to 1,644 bytes for the same 274 CLOSED / 0 OPEN cohort, and peak sampled RSS was 147,800,064 bytes. This is a branch-only diagnostic, not a production/staging deployment claim.
 - [x] Watcher regression suite: 23/23 passed, including owner scope, read-only transaction, frozen entry, idempotent capture, and the new closed/already-enrolled payload guards. `node -c` and `git diff --check` passed.
 - [ ] Merge and run exact-head CI, then separately authorize a staging-only reload of this one read-only research worker and observe memory/restart counters over a sustained interval. Do not raise the memory ceiling or restart core services.
+
+
+## 2026-12-04 hosted staging delivery continuation
+
+- The owner confirmed the repository variables `STAGING_CD_ENABLED=true`, `STAGING_SSH_PORT=22` and `STAGING_SSH_USER=root` are already configured. The staging deploy job is skipped because the checked-in workflow condition starts with hard-coded `false &&`; the old path is held because it builds on the VPS. This is not a missing-variable problem.
+- Exact main SHA: `f57f18187cab400ac2bf470e0f27862b0c9bbb62`. Hosted runtime build run `47310489192` and release gate run `47310489265` passed. The three exact-revision artifacts were authenticated, digests verified, and signed provenance checked.
+- Inactive immutable candidate installed at `/home/lightworld/releases/irexpro-hosted/f57f18187cab400ac2bf470e0f27862b0c9bbb62`; receipt status `AUTHENTICATED_STAGED_NOT_ACTIVATED`. Target ABI preflight passed (AlmaLinux 9, x86_64, glibc 2.34, Node 22.23.5, Python 3.11.13). Manifest still says `CANDIDATE_ONLY_NOT_DEPLOYABLE`.
+- Read-only staging DB inspection: `irexpro_staging`, PostgreSQL 18.1, ~6.8 GB, 86 applied migrations and six pending migrations. Migration preflight found no duplicate non-ended sessions, active risk grants or pending confirmations. No migration was applied.
+- Read-only quiescence check passed; API live/ready and AI health returned 200, public login 200, admin 307. This is not worker/ingress drain evidence.
+- Critical admission hold: `trading.maintenance_admission` remains held at revision 2 under `owner-authorized V1 maintenance`. The original owner token file was not found. Do not read the DB token, reconstruct it, or release the fence. The previous checkpoint explicitly requires the retained token and maintenance closeout evidence.
+- No PM2 service was restarted, no runtime was activated, no broker request/order was sent, and no DEMO/LIVE session was started. Existing Plan-B/M1 and shadow workers remain untouched.
+- Next: recover the original owner-only fence token file and closeout evidence through the authorized operator; then complete restore-verified backup, exact migration, runtime activation/rollback and measured health sequence. Keep the candidate inactive and staging admission fenced until then.
