@@ -476,6 +476,7 @@ interface OpenAiTradeRow {
   broker_connection_id: string;
   external_order_id: string | null;
   external_position_id: string | null;
+  verified_stored_position_id: string | null;
   instrument: string;
   direction: 'BUY' | 'SELL';
   max_favorable_pnl: string | number | null;
@@ -648,14 +649,20 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
           ) {
             continue;
           }
-          const positions = new Map(
-            snapshot.positions.map((position) => [position.externalOrderId, position] as const),
-          );
-
           for (const trade of trades) {
-            const providerPositionId = trade.external_position_id ?? trade.external_order_id;
+            const verifiedStoredPositionId = trade.verified_stored_position_id;
+            const telemetryOnlyPositionResolution =
+              !trade.external_position_id &&
+              !!verifiedStoredPositionId &&
+              verifiedStoredPositionId !== trade.external_order_id;
+            const providerPositionId =
+              trade.external_position_id ?? verifiedStoredPositionId ?? trade.external_order_id;
             if (!providerPositionId) continue;
-            const position = positions.get(providerPositionId);
+            const matchingPositions = snapshot.positions.filter(
+              (position) => position.externalOrderId === providerPositionId,
+            );
+            if (matchingPositions.length !== 1) continue;
+            const position = matchingPositions[0];
             if (!position || position.markIsStale === true) continue;
             // LIVE observations require a fresh, matching provider position.
             // This cannot confer exit authority or change provider orders.
@@ -697,6 +704,12 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
               peakObservedAt,
               observedAt: markTime,
             });
+
+            // A stored order-to-position proof may restore telemetry identity,
+            // but it must never widen the existing trade/exit authority. Keep
+            // every LIVE/DEMO exit and amendment path on the trade's own
+            // external_position_id/external_order_id identity.
+            if (telemetryOnlyPositionResolution) continue;
 
             // Observation is shared; existing DEMO-only execution pilots stay fenced.
             if (accountMode === 'LIVE') {
@@ -3316,6 +3329,13 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
         t.broker_connection_id,
         t.external_order_id,
         t.external_position_id,
+        CASE
+          WHEN t.external_position_id IS NULL
+            AND verified_order_position.candidate_count = 1
+            AND verified_order_position.valid_count = 1
+          THEN verified_order_position.provider_position_id
+          ELSE NULL
+        END AS verified_stored_position_id,
         t.instrument,
         t.direction,
         t.lot_size,
@@ -3355,6 +3375,763 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
       FROM trading.trades t
       LEFT JOIN trading.trade_intents ti ON ti.id = t.trade_intent_id
         AND ti.user_id = t.user_id AND ti.broker_connection_id = t.broker_connection_id
+      LEFT JOIN LATERAL (
+        SELECT
+          count(*) AS candidate_count,
+          count(*) FILTER (WHERE valid_proof) AS valid_count,
+          max(provider_position_id) FILTER (WHERE valid_proof) AS provider_position_id
+        FROM (
+          SELECT
+            o.provider_position_id,
+            (
+              o.provider_order_id ~ '^[1-9][0-9]*
+        AND t.signal_id IS NOT NULL
+        AND (t.external_position_id IS NOT NULL OR t.external_order_id IS NOT NULL)
+      ORDER BY t.opened_at ASC
+    `)) as OpenAiTradeRow[];
+  }
+
+  private async loadLatestAiThesis(
+    trade: OpenAiTradeRow,
+    observedAt: Date,
+  ): Promise<LiveDemoAuthoritativeThesis | null> {
+    const rows = (await this.dataSource.query(
+      `
+        SELECT
+          direction,
+          evaluated_at,
+          execution_authority,
+          blockers,
+          governance,
+          COALESCE(
+            NULLIF(governance->'multimodelEnsemble'->>'strategyRoute', ''),
+            CASE route
+              WHEN 'M1_TREND_CONTINUATION' THEN 'TREND_CONTINUATION'
+              WHEN 'M1_CONFIRMED_REVERSAL' THEN 'CONFIRMED_REVERSAL'
+              WHEN 'M1_EARLY_TRANSITION' THEN 'EARLY_TRANSITION'
+              ELSE NULL
+            END
+          ) AS plan_b_strategy_route,
+          COALESCE(
+            NULLIF(governance->'multimodelAuthority'->>'executable', '')::boolean,
+            false
+          ) AS authority_executable,
+          NULLIF(governance->'multimodelTrainedExpert'->>'direction', '') AS expert_direction,
+          COALESCE(
+            NULLIF(governance->'multimodelTrainedExpert'->>'allBrokerNative', '')::boolean,
+            false
+          ) AS expert_all_broker_native,
+          COALESCE(
+            NULLIF(governance->'multimodelTrainedExpert'->>'longVotes', '')::int,
+            0
+          ) AS expert_long_votes,
+          COALESCE(
+            NULLIF(governance->'multimodelTrainedExpert'->>'shortVotes', '')::int,
+            0
+          ) AS expert_short_votes,
+          NULLIF(
+            governance->'multimodelTrainedExpert'->>'ensembleConfidence',
+            ''
+          )::numeric AS expert_ensemble_confidence,
+          NULLIF(
+            governance->'multimodelTrainedExpert'->>'freshnessSeconds',
+            ''
+          )::numeric AS expert_freshness_seconds
+        FROM trading.m1_tactical_decisions
+        WHERE user_id = $1
+          AND broker_connection_id = $2
+          AND instrument = $3
+          AND evaluated_at <= $4::timestamptz
+          AND evaluated_at >= $4::timestamptz - interval '150 seconds'
+        ORDER BY
+          evaluated_at DESC,
+          CASE WHEN execution_authority = 'BROKER_NATIVE' THEN 0 ELSE 1 END,
+          CASE WHEN COALESCE(governance->'routeDecision'->>'eligible', 'false') = 'true' THEN 0 ELSE 1 END,
+          CASE WHEN route <> 'ABSTAIN' THEN 0 ELSE 1 END,
+          created_at DESC
+        LIMIT 1
+      `,
+      [
+        trade.user_id,
+        trade.broker_connection_id,
+        trade.instrument.toUpperCase(),
+        observedAt.toISOString(),
+      ],
+    )) as Array<{
+      direction: string;
+      evaluated_at: Date | string;
+      execution_authority: string;
+      blockers: unknown;
+      governance: unknown;
+      plan_b_strategy_route: string | null;
+      authority_executable: boolean | string | number | null;
+      expert_direction: string | null;
+      expert_all_broker_native: boolean | string | number | null;
+      expert_long_votes: number | string | null;
+      expert_short_votes: number | string | null;
+      expert_ensemble_confidence: number | string | null;
+      expert_freshness_seconds: number | string | null;
+    }>;
+    const row = rows[0];
+    if (!row || (row.direction !== 'BUY' && row.direction !== 'SELL')) return null;
+    const evaluatedAt = new Date(row.evaluated_at);
+    if (!Number.isFinite(evaluatedAt.getTime())) return null;
+
+    let blockers: string[] = [];
+    if (Array.isArray(row.blockers)) {
+      blockers = row.blockers.filter((value): value is string => typeof value === 'string');
+    } else if (typeof row.blockers === 'string') {
+      try {
+        const parsed = JSON.parse(row.blockers) as unknown;
+        if (Array.isArray(parsed)) {
+          blockers = parsed.filter((value): value is string => typeof value === 'string');
+        }
+      } catch {
+        blockers = [];
+      }
+    }
+
+    let governance: Record<string, unknown> = {};
+    if (row.governance && typeof row.governance === 'object' && !Array.isArray(row.governance)) {
+      governance = row.governance as Record<string, unknown>;
+    } else if (typeof row.governance === 'string') {
+      try {
+        const parsed = JSON.parse(row.governance) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          governance = parsed as Record<string, unknown>;
+        }
+      } catch {
+        governance = {};
+      }
+    }
+    const record = (value: unknown): Record<string, unknown> =>
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : {};
+    const ensemble = record(governance.multimodelEnsemble);
+    const authority = record(governance.multimodelAuthority);
+    const expertJson = record(governance.multimodelTrainedExpert);
+    const routeValue = row.plan_b_strategy_route ?? ensemble.strategyRoute;
+    const route =
+      routeValue === 'TREND_CONTINUATION' ||
+      routeValue === 'CONFIRMED_REVERSAL' ||
+      routeValue === 'EARLY_TRANSITION'
+        ? routeValue
+        : null;
+    const expertDirectionValue = row.expert_direction ?? expertJson.direction;
+    const expertDirection =
+      expertDirectionValue === 'BUY' || expertDirectionValue === 'SELL'
+        ? expertDirectionValue
+        : null;
+    const expertConfidence = finite(
+      row.expert_ensemble_confidence ?? expertJson.ensembleConfidence,
+    );
+    const expertFreshness = finite(row.expert_freshness_seconds ?? expertJson.freshnessSeconds);
+    const longVotes = finite(row.expert_long_votes ?? expertJson.longVotes) ?? 0;
+    const shortVotes = finite(row.expert_short_votes ?? expertJson.shortVotes) ?? 0;
+    const bool = (value: unknown): boolean =>
+      value === true || value === 'true' || value === 1 || value === '1';
+
+    return {
+      direction: row.direction,
+      evaluatedAt,
+      executionAuthority: String(row.execution_authority ?? ''),
+      blockers,
+      planBStrategyRoute: route,
+      authorityExecutable: bool(row.authority_executable ?? authority.executable),
+      trainedExpert: expertDirection
+        ? {
+            direction: expertDirection,
+            allBrokerNative: bool(row.expert_all_broker_native ?? expertJson.allBrokerNative),
+            longVotes,
+            shortVotes,
+            ensembleConfidence: expertConfidence,
+            freshnessSeconds: expertFreshness,
+          }
+        : null,
+    };
+  }
+
+  private async loadPositionSideAlignmentWithinDeadline(
+    trade: OpenAiTradeRow,
+    observedAt: Date,
+  ): Promise<{ m5Aligned: number | null; m15Aligned: number | null; observedAt: Date } | null> {
+    // A broken/slow diagnostic query must never postpone the original
+    // protective broker close for an indefinite period.
+    let deadline: NodeJS.Timeout | null = null;
+    try {
+      const timeout = new Promise<null>((resolve) => {
+        deadline = setTimeout(() => resolve(null), 500);
+      });
+      return await Promise.race([this.loadRecentPositionSideAlignment(trade, observedAt), timeout]);
+    } finally {
+      if (deadline) clearTimeout(deadline);
+    }
+  }
+
+  private async loadRecentPositionSideAlignment(
+    trade: OpenAiTradeRow,
+    observedAt: Date,
+  ): Promise<{ m5Aligned: number | null; m15Aligned: number | null; observedAt: Date } | null> {
+    // Same-side existing-trade trend context is NOT a new entry authority.
+    // Use only decisions actually persisted before this close checkpoint.
+    const rows = (await this.dataSource.query(
+      `
+        SELECT created_at, candidate->>'alignedM5' AS aligned_m5,
+          candidate->>'alignedM15' AS aligned_m15
+        FROM trading.m1_tactical_decisions
+        WHERE user_id = $1 AND broker_connection_id = $2
+          AND instrument = $3 AND direction = $4
+          AND created_at <= $5::timestamptz
+          AND created_at >= $5::timestamptz - interval '150 seconds'
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+      `,
+      [
+        trade.user_id,
+        trade.broker_connection_id,
+        trade.instrument.toUpperCase(),
+        trade.direction,
+        observedAt.toISOString(),
+      ],
+    )) as Array<{
+      created_at: Date | string;
+      aligned_m5: string | number | null;
+      aligned_m15: string | number | null;
+    }>;
+    const row = rows[0];
+    if (!row) return null;
+    const timestamp = new Date(row.created_at);
+    if (!Number.isFinite(timestamp.getTime())) return null;
+    return {
+      m5Aligned: row.aligned_m5 === null ? null : finite(row.aligned_m5),
+      m15Aligned: row.aligned_m15 === null ? null : finite(row.aligned_m15),
+      observedAt: timestamp,
+    };
+  }
+
+  private async loadCausalM1Evidence(
+    trade: OpenAiTradeRow,
+    observedAt: Date,
+  ): Promise<LiveDemoM1AdverseEvidence | null> {
+    const rows = (await this.dataSource.query(
+      `
+        SELECT bucket_time, open, high, low, close, spread_close, sample_count, positive_quote_sample_count, last_quote_sample_at, source
+        FROM market_data.provider_quote_candles
+        WHERE connection_id = $1
+          AND instrument = $2
+          AND timeframe = 'M1'
+          AND source = 'ctrader-broker-native'
+          AND bucket_time + interval '1 minute' <= $3::timestamptz
+        ORDER BY bucket_time DESC
+        LIMIT 3
+      `,
+      [trade.broker_connection_id, trade.instrument.toUpperCase(), observedAt.toISOString()],
+    )) as Array<{
+      bucket_time: Date | string;
+      open: string | number;
+      high: string | number;
+      low: string | number;
+      close: string | number;
+      sample_count: string | number;
+      positive_quote_sample_count?: string | number;
+      last_quote_sample_at?: Date | string | null;
+      spread_close?: string | number | null;
+      source: string;
+    }>;
+    if (!rows.length) return null;
+    const sign = trade.direction === 'BUY' ? 1 : -1;
+    const parsed = rows.flatMap((row) => {
+      const open = finite(row.open);
+      const high = finite(row.high);
+      const low = finite(row.low);
+      const close = finite(row.close);
+      const samples = finite(row.sample_count);
+      const bucketTime = new Date(row.bucket_time);
+      const liveQuoteAt = row.last_quote_sample_at ? new Date(row.last_quote_sample_at) : null;
+      const hasLiveQuote = Boolean(
+        (finite(row.positive_quote_sample_count) ?? 0) > 0 &&
+        liveQuoteAt &&
+        Number.isFinite(liveQuoteAt.getTime()) &&
+        liveQuoteAt.getTime() >= bucketTime.getTime() &&
+        liveQuoteAt.getTime() < bucketTime.getTime() + 60_000 &&
+        liveQuoteAt.getTime() <= observedAt.getTime(),
+      );
+      if (
+        open === null ||
+        high === null ||
+        low === null ||
+        close === null ||
+        samples === null ||
+        samples <= 0 ||
+        row.source !== 'ctrader-broker-native' ||
+        !Number.isFinite(bucketTime.getTime())
+      ) {
+        return [];
+      }
+      const range = Math.max(high - low, Number.EPSILON);
+      return [
+        {
+          open,
+          high,
+          low,
+          close,
+          bucketTime,
+          alignedBodyPressure: sign * ((close - open) / range),
+          hasLiveQuote,
+          spreadPrice: row.spread_close == null ? null : finite(row.spread_close),
+          range,
+        },
+      ];
+    });
+    if (!parsed.length) return null;
+    const latest = parsed[0]!;
+    const oldest = parsed[parsed.length - 1]!;
+    const totalRange = parsed.reduce((sum, row) => sum + row.range, 0);
+    const alignedMomentum3 =
+      totalRange > 0 ? sign * ((latest.close - oldest.open) / totalRange) : 0;
+    const latestCloseAt = latest.bucketTime.getTime() + 60_000;
+    let consecutiveLiveQuoteBars = 0;
+    for (const row of parsed) {
+      if (
+        !row.hasLiveQuote ||
+        row.bucketTime.getTime() !== latest.bucketTime.getTime() - consecutiveLiveQuoteBars * 60_000
+      )
+        break;
+      consecutiveLiveQuoteBars++;
+    }
+    return {
+      completedBars: parsed.length,
+      adverseBars: parsed.filter((row) => row.alignedBodyPressure <= -0.15).length,
+      liveQuoteBars: parsed.filter((row) => row.hasLiveQuote).length,
+      consecutiveLiveQuoteBars,
+      latestLiveSpreadPrice: latest.hasLiveQuote ? latest.spreadPrice : null,
+      alignedLatestBodyPressure: latest.alignedBodyPressure,
+      alignedMomentum3,
+      latestAgeSeconds: (observedAt.getTime() - latestCloseAt) / 1000,
+    };
+  }
+
+  private async persistTelemetry(input: {
+    tradeId: string;
+    maxFavorablePnl: number;
+    maxAdversePnl: number;
+    profitGiveback: number;
+    observationCount: number;
+    peakObservedAt: Date;
+    observedAt: Date;
+  }): Promise<void> {
+    await this.dataSource.query(
+      `
+        UPDATE trading.trades
+        SET max_favorable_pnl = $2,
+            max_adverse_pnl = $3,
+            profit_giveback = $4,
+            path_observation_count = $5,
+            path_peak_observed_at = $6,
+            path_last_observed_at = $7,
+            updated_at = now()
+        WHERE id = $1
+          AND status = 'OPEN'
+      `,
+      [
+        input.tradeId,
+        money(input.maxFavorablePnl),
+        money(input.maxAdversePnl),
+        money(input.profitGiveback),
+        input.observationCount,
+        input.peakObservedAt,
+        input.observedAt,
+      ],
+    );
+  }
+}
+
+              AND o.provider_position_id ~ '^[1-9][0-9]*
+        AND t.signal_id IS NOT NULL
+        AND (t.external_position_id IS NOT NULL OR t.external_order_id IS NOT NULL)
+      ORDER BY t.opened_at ASC
+    `)) as OpenAiTradeRow[];
+  }
+
+  private async loadLatestAiThesis(
+    trade: OpenAiTradeRow,
+    observedAt: Date,
+  ): Promise<LiveDemoAuthoritativeThesis | null> {
+    const rows = (await this.dataSource.query(
+      `
+        SELECT
+          direction,
+          evaluated_at,
+          execution_authority,
+          blockers,
+          governance,
+          COALESCE(
+            NULLIF(governance->'multimodelEnsemble'->>'strategyRoute', ''),
+            CASE route
+              WHEN 'M1_TREND_CONTINUATION' THEN 'TREND_CONTINUATION'
+              WHEN 'M1_CONFIRMED_REVERSAL' THEN 'CONFIRMED_REVERSAL'
+              WHEN 'M1_EARLY_TRANSITION' THEN 'EARLY_TRANSITION'
+              ELSE NULL
+            END
+          ) AS plan_b_strategy_route,
+          COALESCE(
+            NULLIF(governance->'multimodelAuthority'->>'executable', '')::boolean,
+            false
+          ) AS authority_executable,
+          NULLIF(governance->'multimodelTrainedExpert'->>'direction', '') AS expert_direction,
+          COALESCE(
+            NULLIF(governance->'multimodelTrainedExpert'->>'allBrokerNative', '')::boolean,
+            false
+          ) AS expert_all_broker_native,
+          COALESCE(
+            NULLIF(governance->'multimodelTrainedExpert'->>'longVotes', '')::int,
+            0
+          ) AS expert_long_votes,
+          COALESCE(
+            NULLIF(governance->'multimodelTrainedExpert'->>'shortVotes', '')::int,
+            0
+          ) AS expert_short_votes,
+          NULLIF(
+            governance->'multimodelTrainedExpert'->>'ensembleConfidence',
+            ''
+          )::numeric AS expert_ensemble_confidence,
+          NULLIF(
+            governance->'multimodelTrainedExpert'->>'freshnessSeconds',
+            ''
+          )::numeric AS expert_freshness_seconds
+        FROM trading.m1_tactical_decisions
+        WHERE user_id = $1
+          AND broker_connection_id = $2
+          AND instrument = $3
+          AND evaluated_at <= $4::timestamptz
+          AND evaluated_at >= $4::timestamptz - interval '150 seconds'
+        ORDER BY
+          evaluated_at DESC,
+          CASE WHEN execution_authority = 'BROKER_NATIVE' THEN 0 ELSE 1 END,
+          CASE WHEN COALESCE(governance->'routeDecision'->>'eligible', 'false') = 'true' THEN 0 ELSE 1 END,
+          CASE WHEN route <> 'ABSTAIN' THEN 0 ELSE 1 END,
+          created_at DESC
+        LIMIT 1
+      `,
+      [
+        trade.user_id,
+        trade.broker_connection_id,
+        trade.instrument.toUpperCase(),
+        observedAt.toISOString(),
+      ],
+    )) as Array<{
+      direction: string;
+      evaluated_at: Date | string;
+      execution_authority: string;
+      blockers: unknown;
+      governance: unknown;
+      plan_b_strategy_route: string | null;
+      authority_executable: boolean | string | number | null;
+      expert_direction: string | null;
+      expert_all_broker_native: boolean | string | number | null;
+      expert_long_votes: number | string | null;
+      expert_short_votes: number | string | null;
+      expert_ensemble_confidence: number | string | null;
+      expert_freshness_seconds: number | string | null;
+    }>;
+    const row = rows[0];
+    if (!row || (row.direction !== 'BUY' && row.direction !== 'SELL')) return null;
+    const evaluatedAt = new Date(row.evaluated_at);
+    if (!Number.isFinite(evaluatedAt.getTime())) return null;
+
+    let blockers: string[] = [];
+    if (Array.isArray(row.blockers)) {
+      blockers = row.blockers.filter((value): value is string => typeof value === 'string');
+    } else if (typeof row.blockers === 'string') {
+      try {
+        const parsed = JSON.parse(row.blockers) as unknown;
+        if (Array.isArray(parsed)) {
+          blockers = parsed.filter((value): value is string => typeof value === 'string');
+        }
+      } catch {
+        blockers = [];
+      }
+    }
+
+    let governance: Record<string, unknown> = {};
+    if (row.governance && typeof row.governance === 'object' && !Array.isArray(row.governance)) {
+      governance = row.governance as Record<string, unknown>;
+    } else if (typeof row.governance === 'string') {
+      try {
+        const parsed = JSON.parse(row.governance) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          governance = parsed as Record<string, unknown>;
+        }
+      } catch {
+        governance = {};
+      }
+    }
+    const record = (value: unknown): Record<string, unknown> =>
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : {};
+    const ensemble = record(governance.multimodelEnsemble);
+    const authority = record(governance.multimodelAuthority);
+    const expertJson = record(governance.multimodelTrainedExpert);
+    const routeValue = row.plan_b_strategy_route ?? ensemble.strategyRoute;
+    const route =
+      routeValue === 'TREND_CONTINUATION' ||
+      routeValue === 'CONFIRMED_REVERSAL' ||
+      routeValue === 'EARLY_TRANSITION'
+        ? routeValue
+        : null;
+    const expertDirectionValue = row.expert_direction ?? expertJson.direction;
+    const expertDirection =
+      expertDirectionValue === 'BUY' || expertDirectionValue === 'SELL'
+        ? expertDirectionValue
+        : null;
+    const expertConfidence = finite(
+      row.expert_ensemble_confidence ?? expertJson.ensembleConfidence,
+    );
+    const expertFreshness = finite(row.expert_freshness_seconds ?? expertJson.freshnessSeconds);
+    const longVotes = finite(row.expert_long_votes ?? expertJson.longVotes) ?? 0;
+    const shortVotes = finite(row.expert_short_votes ?? expertJson.shortVotes) ?? 0;
+    const bool = (value: unknown): boolean =>
+      value === true || value === 'true' || value === 1 || value === '1';
+
+    return {
+      direction: row.direction,
+      evaluatedAt,
+      executionAuthority: String(row.execution_authority ?? ''),
+      blockers,
+      planBStrategyRoute: route,
+      authorityExecutable: bool(row.authority_executable ?? authority.executable),
+      trainedExpert: expertDirection
+        ? {
+            direction: expertDirection,
+            allBrokerNative: bool(row.expert_all_broker_native ?? expertJson.allBrokerNative),
+            longVotes,
+            shortVotes,
+            ensembleConfidence: expertConfidence,
+            freshnessSeconds: expertFreshness,
+          }
+        : null,
+    };
+  }
+
+  private async loadPositionSideAlignmentWithinDeadline(
+    trade: OpenAiTradeRow,
+    observedAt: Date,
+  ): Promise<{ m5Aligned: number | null; m15Aligned: number | null; observedAt: Date } | null> {
+    // A broken/slow diagnostic query must never postpone the original
+    // protective broker close for an indefinite period.
+    let deadline: NodeJS.Timeout | null = null;
+    try {
+      const timeout = new Promise<null>((resolve) => {
+        deadline = setTimeout(() => resolve(null), 500);
+      });
+      return await Promise.race([this.loadRecentPositionSideAlignment(trade, observedAt), timeout]);
+    } finally {
+      if (deadline) clearTimeout(deadline);
+    }
+  }
+
+  private async loadRecentPositionSideAlignment(
+    trade: OpenAiTradeRow,
+    observedAt: Date,
+  ): Promise<{ m5Aligned: number | null; m15Aligned: number | null; observedAt: Date } | null> {
+    // Same-side existing-trade trend context is NOT a new entry authority.
+    // Use only decisions actually persisted before this close checkpoint.
+    const rows = (await this.dataSource.query(
+      `
+        SELECT created_at, candidate->>'alignedM5' AS aligned_m5,
+          candidate->>'alignedM15' AS aligned_m15
+        FROM trading.m1_tactical_decisions
+        WHERE user_id = $1 AND broker_connection_id = $2
+          AND instrument = $3 AND direction = $4
+          AND created_at <= $5::timestamptz
+          AND created_at >= $5::timestamptz - interval '150 seconds'
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+      `,
+      [
+        trade.user_id,
+        trade.broker_connection_id,
+        trade.instrument.toUpperCase(),
+        trade.direction,
+        observedAt.toISOString(),
+      ],
+    )) as Array<{
+      created_at: Date | string;
+      aligned_m5: string | number | null;
+      aligned_m15: string | number | null;
+    }>;
+    const row = rows[0];
+    if (!row) return null;
+    const timestamp = new Date(row.created_at);
+    if (!Number.isFinite(timestamp.getTime())) return null;
+    return {
+      m5Aligned: row.aligned_m5 === null ? null : finite(row.aligned_m5),
+      m15Aligned: row.aligned_m15 === null ? null : finite(row.aligned_m15),
+      observedAt: timestamp,
+    };
+  }
+
+  private async loadCausalM1Evidence(
+    trade: OpenAiTradeRow,
+    observedAt: Date,
+  ): Promise<LiveDemoM1AdverseEvidence | null> {
+    const rows = (await this.dataSource.query(
+      `
+        SELECT bucket_time, open, high, low, close, spread_close, sample_count, positive_quote_sample_count, last_quote_sample_at, source
+        FROM market_data.provider_quote_candles
+        WHERE connection_id = $1
+          AND instrument = $2
+          AND timeframe = 'M1'
+          AND source = 'ctrader-broker-native'
+          AND bucket_time + interval '1 minute' <= $3::timestamptz
+        ORDER BY bucket_time DESC
+        LIMIT 3
+      `,
+      [trade.broker_connection_id, trade.instrument.toUpperCase(), observedAt.toISOString()],
+    )) as Array<{
+      bucket_time: Date | string;
+      open: string | number;
+      high: string | number;
+      low: string | number;
+      close: string | number;
+      sample_count: string | number;
+      positive_quote_sample_count?: string | number;
+      last_quote_sample_at?: Date | string | null;
+      spread_close?: string | number | null;
+      source: string;
+    }>;
+    if (!rows.length) return null;
+    const sign = trade.direction === 'BUY' ? 1 : -1;
+    const parsed = rows.flatMap((row) => {
+      const open = finite(row.open);
+      const high = finite(row.high);
+      const low = finite(row.low);
+      const close = finite(row.close);
+      const samples = finite(row.sample_count);
+      const bucketTime = new Date(row.bucket_time);
+      const liveQuoteAt = row.last_quote_sample_at ? new Date(row.last_quote_sample_at) : null;
+      const hasLiveQuote = Boolean(
+        (finite(row.positive_quote_sample_count) ?? 0) > 0 &&
+        liveQuoteAt &&
+        Number.isFinite(liveQuoteAt.getTime()) &&
+        liveQuoteAt.getTime() >= bucketTime.getTime() &&
+        liveQuoteAt.getTime() < bucketTime.getTime() + 60_000 &&
+        liveQuoteAt.getTime() <= observedAt.getTime(),
+      );
+      if (
+        open === null ||
+        high === null ||
+        low === null ||
+        close === null ||
+        samples === null ||
+        samples <= 0 ||
+        row.source !== 'ctrader-broker-native' ||
+        !Number.isFinite(bucketTime.getTime())
+      ) {
+        return [];
+      }
+      const range = Math.max(high - low, Number.EPSILON);
+      return [
+        {
+          open,
+          high,
+          low,
+          close,
+          bucketTime,
+          alignedBodyPressure: sign * ((close - open) / range),
+          hasLiveQuote,
+          spreadPrice: row.spread_close == null ? null : finite(row.spread_close),
+          range,
+        },
+      ];
+    });
+    if (!parsed.length) return null;
+    const latest = parsed[0]!;
+    const oldest = parsed[parsed.length - 1]!;
+    const totalRange = parsed.reduce((sum, row) => sum + row.range, 0);
+    const alignedMomentum3 =
+      totalRange > 0 ? sign * ((latest.close - oldest.open) / totalRange) : 0;
+    const latestCloseAt = latest.bucketTime.getTime() + 60_000;
+    let consecutiveLiveQuoteBars = 0;
+    for (const row of parsed) {
+      if (
+        !row.hasLiveQuote ||
+        row.bucketTime.getTime() !== latest.bucketTime.getTime() - consecutiveLiveQuoteBars * 60_000
+      )
+        break;
+      consecutiveLiveQuoteBars++;
+    }
+    return {
+      completedBars: parsed.length,
+      adverseBars: parsed.filter((row) => row.alignedBodyPressure <= -0.15).length,
+      liveQuoteBars: parsed.filter((row) => row.hasLiveQuote).length,
+      consecutiveLiveQuoteBars,
+      latestLiveSpreadPrice: latest.hasLiveQuote ? latest.spreadPrice : null,
+      alignedLatestBodyPressure: latest.alignedBodyPressure,
+      alignedMomentum3,
+      latestAgeSeconds: (observedAt.getTime() - latestCloseAt) / 1000,
+    };
+  }
+
+  private async persistTelemetry(input: {
+    tradeId: string;
+    maxFavorablePnl: number;
+    maxAdversePnl: number;
+    profitGiveback: number;
+    observationCount: number;
+    peakObservedAt: Date;
+    observedAt: Date;
+  }): Promise<void> {
+    await this.dataSource.query(
+      `
+        UPDATE trading.trades
+        SET max_favorable_pnl = $2,
+            max_adverse_pnl = $3,
+            profit_giveback = $4,
+            path_observation_count = $5,
+            path_peak_observed_at = $6,
+            path_last_observed_at = $7,
+            updated_at = now()
+        WHERE id = $1
+          AND status = 'OPEN'
+      `,
+      [
+        input.tradeId,
+        money(input.maxFavorablePnl),
+        money(input.maxAdversePnl),
+        money(input.profitGiveback),
+        input.observationCount,
+        input.peakObservedAt,
+        input.observedAt,
+      ],
+    );
+  }
+}
+
+              AND o.instrument = t.instrument
+              AND o.direction = t.direction
+              AND o.filled_quantity IS NOT NULL
+              AND o.avg_fill_price IS NOT NULL
+              AND t.lot_size IS NOT NULL
+              AND t.fill_price IS NOT NULL
+              AND o.filled_quantity > 0
+              AND o.avg_fill_price > 0
+              AND t.lot_size > 0
+              AND t.fill_price > 0
+              AND o.filled_quantity = t.lot_size
+              AND o.avg_fill_price = t.fill_price
+            ) AS valid_proof
+          FROM trading.orders o
+          WHERE o.trade_id = t.id
+            AND o.user_id = t.user_id
+            AND o.broker_connection_id = t.broker_connection_id
+            AND o.order_kind = 'MARKET'
+            AND o.status = 'FILLED'
+            AND o.provider_order_id = t.external_order_id
+        ) proof
+      ) verified_order_position ON true
       LEFT JOIN LATERAL (
         SELECT sizing_inputs
         FROM trading.capital_allocations ca0
