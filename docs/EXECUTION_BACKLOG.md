@@ -17,7 +17,7 @@ Public-safe engineering checkpoint. Do not commit broker statements, customer in
 - [ ] ACC-03 Review #803 and #805 for overlap with #822; integrate only compatible evidence-backed corrections after independent review; cover idempotency, partial fills, reconnect, duplicate/out-of-order events, crash recovery and cross-account isolation.
 - [ ] ACC-04 Reconcile outstanding orders only with authentic provider evidence; unresolved/ambiguous evidence remains pending. Prove settlement totals, fees, swaps and realized P&L across API/database/UI.
 - [ ] ACC-05 Test migrations on representative non-production PostgreSQL, rollback and recovery; require CI, operator review, deployment guard and post-release reconciliation checks.
-- [ ] ACC-06 Enforce provider-evidenced close completeness: missing/incomplete close deals must remain RECONCILIATION_PENDING, must not emit TRADE_CLOSED or release allocations, and must not converge linked orders; prove null/malformed economics and delayed-history recovery across reconciliation regressions.
+- [x] ACC-06 Enforce provider-evidenced close completeness: missing/incomplete close deals remain RECONCILIATION_PENDING, do not emit TRADE_CLOSED or release allocations, and do not converge linked orders. Verified by #974 merge `d1c37b8e` plus post-merge 81/81 reconciliation tests, 79/79 caller tests and API build; historical evidence exceptions and deployment remain separate open gates.
 - [ ] TEL-01 Review #821 read-only diagnostic; validate closure/path evidence coverage in authorized non-production environment; distinguish missing telemetry from missing settlement. Add regression fixtures, including partial/absent paths and native ID mismatch.
 - [ ] EXEC-01 Review order lifecycle, retries, timeouts, duplicate prevention, provider disconnect and stale quotes. Validate independent DEMO/LIVE session isolation without expanding execution authority.
 
@@ -81,7 +81,7 @@ All items below are open engineering work unless explicitly supported by a linke
 
 - [ ] P0 BRK-01: Inventory supported broker adapters and capability matrix; test direct OAuth token lifecycle, callback validation, account selection and separate DEMO/LIVE mapping against sandbox fixtures.
 - [ ] P0 BRK-02: Verify connection ownership, currency, account-mode, provider identity and precision handling; add fixtures for reconnects and multiple connections without cross-account state leakage.
-- [ ] P0 BRK-03: Validate read-only position/order/deal synchronization, pagination, stale snapshots, duplicate provider events, and missing or ambiguous evidence; retain pending states where proof is insufficient.
+- [ ] P0 BRK-03: Validate read-only position/order/deal synchronization, pagination, stale snapshots, duplicate provider events, and missing or ambiguous evidence; retain pending states where proof is insufficient. cTrader `getClosedTrades()` still has an ascending-timestamp cursor assumption; draft #841 is 184 commits behind main and its proposed subdivision depends on unverified inclusive time-bound semantics. Rework from current main only after authorized non-mutating DEMO contract verification.
 - [ ] P0 BRK-04: Review administrative account controls and authorization with negative tests; verify that the web/mobile account view accurately reflects the selected connection and actual provider state.
 - [ ] P1 BRK-05: Document broker prerequisites, account selection, provider limits, supported features and sandbox verification evidence; no new paid infrastructure or live execution authority implied.
 
