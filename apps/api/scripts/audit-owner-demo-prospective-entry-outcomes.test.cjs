@@ -141,5 +141,5 @@ test('different original routes group independently without changing lots',()=>{
 test('CLI uses the canonical prospective research root when invoked without arguments',()=>{
  const source=fs.readFileSync(path.join(__dirname,
   'audit-owner-demo-prospective-entry-outcomes.cjs'),'utf8');
- assert.match(source,/const r=writeSummary\\(ROOT\\)/);
+ assert.ok(source.includes('const r=writeSummary(ROOT);'));
 });
