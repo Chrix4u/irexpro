@@ -901,6 +901,12 @@ activated automatically.
 - [x] Verify only `cross-spawn@7.1.1` resolves, filtered VPS production audit reports zero high/critical deployable advisories, API build passes, and concurrent-session migration regression passes 4/4.
 - [ ] Complete exact-head CI and obtain independent review for the security PR; rerun the production dependency audit on merged main before producing a new hosted release candidate. Full workspace `pnpm audit` still reports non-VPS-scope advisories; keep the scope distinction explicit.
 
+### Engine.IO high-severity advisory remediation — 2026-12-05
+- [x] Exact-head Release Security on the synchronized PR branches exposed a second high VPS-deployable advisory: `engine.io` GHSA-c8pq-854x-25q2 / CVE-2026-144306, affecting versions before 6.6.13. The currently resolved runtime graph used 6.6.12.
+- [x] Created isolated branch `fix/engine-io-6.6.13-security-20261205`; raised the existing `engine.io@6.6.9` pnpm override to 6.6.13 and updated the lockfile package resolution, npm integrity and all snapshot references to 6.6.13.
+- [ ] Complete exact-head install/lock integrity, API/Web/Admin builds and realtime/socket.io regression tests; confirm no affected `engine.io` version remains in deployable graphs and rerun the filtered VPS production dependency audit.
+- [ ] Obtain independent review and merge only after all required CI gates pass. No staging installation, service restart, Nginx reload, production deployment or trading action is authorized by this dependency patch.
+
 
 ### Public ingress / staging-runtime isolation and guarded drain — 2026-12-04
 - [x] Read-only ownership audit identified Apps Nginx as the public HTTPS ingress owner for `irexpro.lightworldtech.com`; the active custom include routes web/API traffic to ports 3005/3010, whose processes run from `/home/lightworld/webapps/irexpro-staging`. Nginx syntax test passed; no reload or edit was made.
