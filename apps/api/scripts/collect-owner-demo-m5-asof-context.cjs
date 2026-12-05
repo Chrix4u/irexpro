@@ -163,8 +163,8 @@ async function main(){
  };
  step();
  const timer=setInterval(step,950);
- const stop=()=>{clearInterval(timer);process.exit(0);};
- process.on('SIGTERM',stop);process.on('SIGINT',stop);
+ const stop=()=>{clearInterval(timer);console.log('ASOF_M5_CONTEXT_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedCycle:!busy,brokerOrders:0,executionAuthority:'NONE'}));};
+ process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }
 module.exports={ARTIFACT,SOURCE,ROOT,STAGE,MAX_AGE,chooseStage,sourceForStage,
   createSnapshots,snapshotKey,restoreSeen,persist,prune};

@@ -5,10 +5,10 @@
  */
 const audit=require('./audit-owner-demo-weak-reversal-ceiling-forward.cjs');
 const PERIOD_MS=45000;
-let stopping=false,timeout=null,failures=0,last=null;
+let stopping=false,timeout=null,failures=0,last=null,active=Promise.resolve(),stopPromise=null;
 async function tick() {
  if(stopping)return;
- try{
+ const task=(async()=>{try{
   const report=await audit.run();
   failures=0;
   const snapshot={
@@ -40,11 +40,13 @@ async function tick() {
   // Fail clearly rather than writing a false blank report.
   if(failures>=10){process.exitCode=1;return;}
  }
- if(!stopping) timeout=setTimeout(tick,PERIOD_MS);
+ if(!stopping) timeout=setTimeout(()=>void tick(),PERIOD_MS);
+ })();active=task;await task;
 }
 function start(){
- process.on('SIGTERM',()=>{stopping=true;if(timeout)clearTimeout(timeout)});
- process.on('SIGINT',()=>{stopping=true;if(timeout)clearTimeout(timeout)});
+ const stop=()=>{if(stopPromise)return stopPromise;stopping=true;if(timeout)clearTimeout(timeout);stopPromise=(async()=>{await active;console.log('WEAK_REVERSAL_CEILING_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedAudit:true,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
+ process.once('SIGTERM',()=>void stop().catch(e=>{console.error('WEAK_REVERSAL_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ process.once('SIGINT',()=>void stop().catch(e=>{console.error('WEAK_REVERSAL_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
  void tick();
 }
 if(require.main===module)start();

@@ -221,10 +221,10 @@ async function main(){
   password:process.env.DB_PASSWORD,ssl:getDatabaseSslOptions(process.env.DB_SSL==='true'),
   connectionTimeoutMillis:8000,query_timeout:22000,
   application_name:'irexpro-main-counter-virtual-readonly'};
- let busy=false,lastLogSignature=null;
+ let busy=false,stopping=false,active=Promise.resolve(),timer=null,stopPromise=null,lastLogSignature=null;
  async function step(){
-  if(busy)return;busy=true;const c=new Client(dbOpts);
-  try{
+  if(busy||stopping)return;busy=true;
+  const task=(async()=>{const c=new Client(dbOpts);try{
    await c.connect();const report=await run(c,process.env.VPS_FOREX_SCANNER_USER_ID);
    fs.mkdirSync(path.dirname(OUTPUT),{recursive:true,mode:0o700});
    const temp=OUTPUT+'.tmp';
@@ -248,10 +248,14 @@ async function main(){
     lastLogSignature=signature;
    }
   }catch(e){console.error('COUNTER_SHADOW_ERROR',String(e.message).slice(0,200))}
-  finally{await c.end().catch(()=>{});busy=false;}
+  finally{await c.end().catch(()=>{});}})();
+  active=task;try{await task;}finally{busy=false;}
  }
+ const stop=()=>{if(stopPromise)return stopPromise;stopping=true;if(timer)clearInterval(timer);stopPromise=(async()=>{await active;console.log('COUNTER_SHADOW_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedScan:!busy,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
+ process.once('SIGTERM',()=>void stop().catch(e=>{console.error('COUNTER_SHADOW_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ process.once('SIGINT',()=>void stop().catch(e=>{console.error('COUNTER_SHADOW_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
  await step();
- if(process.argv.includes('--watch'))setInterval(step,120000);
+ if(process.argv.includes('--watch')&&!stopping)timer=setInterval(()=>void step(),120000);
 }
 module.exports={evaluatePair,reportFor,run,SQL,validQuote};
 if(require.main===module)main().catch(e=>{

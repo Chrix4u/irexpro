@@ -87,11 +87,11 @@ function runAudit({script=SCRIPT,timeout=MAX_RUNTIME}={}){
  });
 }
 async function main(){
- let running=false,stopped=false,previous='',lastLogged=0;
+ let running=false,stopped=false,previous='',lastLogged=0,timer=null,stopPromise=null,active=Promise.resolve();
  const check=async()=>{
   if(stopped||running)return;
   running=true;
-  try{
+  const task=(async()=>{try{
    await runAudit();
    const report=inspectSnapshot(REPORT);
    if(report.state!==previous||Date.now()-lastLogged>=20*60000){
@@ -101,13 +101,15 @@ async function main(){
   }catch(e){
    console.error('OWNER_DEMO_ENTRY_BLOCKADE_RESEARCH_DEFERRED',
     String(e.message).slice(0,170));
-  }finally{running=false}
+  }finally{}})();
+  active=task;try{await task;}finally{running=false}
  };
+ const stop=()=>{if(stopPromise)return stopPromise;stopped=true;if(timer)clearInterval(timer);stopPromise=(async()=>{await active;console.log('OWNER_DEMO_ENTRY_BLOCKADE_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedAudit:!running,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
+ process.once('SIGTERM',()=>void stop().catch(e=>{console.error('ENTRY_BLOCKADE_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ process.once('SIGINT',()=>void stop().catch(e=>{console.error('ENTRY_BLOCKADE_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
  await check();
  if(!process.argv.includes('--watch'))return;
- const timer=setInterval(check,CYCLE);
- const stop=()=>{stopped=true;clearInterval(timer)};
- process.once('SIGTERM',stop);process.once('SIGINT',stop);
+ if(!stopped)timer=setInterval(()=>void check(),CYCLE);
 }
 module.exports={MONITOR_ARTIFACT,CYCLE,MAX_RUNTIME,MAX_OUTPUT,
  classify,compact,inspectSnapshot,runAudit};

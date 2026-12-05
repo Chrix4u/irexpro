@@ -432,14 +432,16 @@ async function main(){
  return report;
 }
 async function watch(){
- let busy=false;
+ let busy=false,stopping=false,timer=null,active=Promise.resolve(),stopPromise=null;
  const run=async()=>{
-  if(busy)return;busy=true;
-  try{await main()}catch(e){console.error('GUARD_SHADOW_REFRESH_FAILED',String(e.message).slice(0,200))}
-  finally{busy=false}
+  if(busy||stopping)return;busy=true;
+  const task=(async()=>{try{await main()}catch(e){console.error('GUARD_SHADOW_REFRESH_FAILED',String(e.message).slice(0,200))}})();
+  active=task;try{await task;}finally{busy=false}
  };
- await run();
- setInterval(()=>void run(),30*60*1000);
+ const stop=()=>{if(stopPromise)return stopPromise;stopping=true;if(timer)clearInterval(timer);stopPromise=(async()=>{await active;console.log('GUARD_SHADOW_DRAWDOWN_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedAudit:!busy,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
+ process.once('SIGTERM',()=>void stop().catch(e=>{console.error('GUARD_SHADOW_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ process.once('SIGINT',()=>void stop().catch(e=>{console.error('GUARD_SHADOW_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ await run();if(!stopping)timer=setInterval(()=>void run(),30*60*1000);
 }
 module.exports={ARTIFACT,SQL,HORIZONS,windowStart,validQuote,outcome,summarize,loadQuotes,
  loadGuardForecasts,alignPreExitExpert,verifyPreExitGuardScore};
