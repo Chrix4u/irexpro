@@ -901,6 +901,12 @@ activated automatically.
 - [x] Verify only `cross-spawn@7.1.1` resolves, filtered VPS production audit reports zero high/critical deployable advisories, API build passes, and concurrent-session migration regression passes 4/4.
 - [ ] Complete exact-head CI and obtain independent review for the security PR; rerun the production dependency audit on merged main before producing a new hosted release candidate. Full workspace `pnpm audit` still reports non-VPS-scope advisories; keep the scope distinction explicit.
 
+### Engine.IO high-severity advisory remediation — 2026-12-05
+- [x] Exact-head Release Security on the synchronized PR branches exposed a second high VPS-deployable advisory: `engine.io` GHSA-c8pq-854x-25q2 / CVE-2026-144306, affecting versions before 6.6.13. The currently resolved runtime graph used 6.6.12.
+- [x] Created isolated branch `fix/engine-io-6.6.13-security-20261205`; raised the existing `engine.io@6.6.9` pnpm override to 6.6.13 and updated the lockfile package resolution, npm integrity and all snapshot references to 6.6.13.
+- [ ] Complete exact-head install/lock integrity, API/Web/Admin builds and realtime/socket.io regression tests; confirm no affected `engine.io` version remains in deployable graphs and rerun the filtered VPS production dependency audit.
+- [ ] Obtain independent review and merge only after all required CI gates pass. No staging installation, service restart, Nginx reload, production deployment or trading action is authorized by this dependency patch.
+
 ### Shadow collector graceful-drain hardening (2026-12-04)
 
 - [x] Implement graceful SIGTERM/SIGINT admission stop and in-flight scan drain for `watch-owner-demo-low-peak-profit-shadow.cjs`, `watch-owner-demo-usd-crosspair-forward.cjs`, and `watch-owner-demo-usd-trade-alignment.cjs`, `audit-pepperstone-main-counter-virtual.cjs`, `audit-pepperstone-forward-direction-calibration.cjs`, `collect-pepperstone-native-quote-snapshots.cjs`, `audit-owner-demo-prospective-candle-outcomes.cjs`, `run-owner-demo-m5-quote-context-readiness.cjs`, `audit-pepperstone-sampled-exit-path.cjs`, `watch-owner-demo-loss-pattern-shadow.cjs`, and `watch-owner-demo-recovery-risk-shadow.cjs` on isolated branch `fix/shadow-collector-graceful-drain-20261204`.

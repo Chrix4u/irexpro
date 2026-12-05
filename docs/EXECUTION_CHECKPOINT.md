@@ -173,6 +173,11 @@ No production DB mutation, broker order, LIVE/DEMO session start, trading config
 - `pnpm --filter @irexpro/api build` passed. Targeted migration regression `1796270000000-ConcurrentAccountSessionAuthority.spec.ts`: 4/4 passed. `git diff --check` passed. No staging install, runtime restart, or deployment occurred.
 - Remaining: exact-head CI and independent review for the security PR; then re-run the production dependency audit on merged main and regenerate a fresh exact-main hosted runtime candidate. This patch does not authorize production activation.
 
+### 2026-12-05 — Engine.IO security finding and remediation candidate
+- Exact-head Release Security on synchronized PR branches now reports one remaining high advisory: `engine.io` GHSA-c8pq-854x-25q2 / CVE-2026-144306, fixed in 6.6.13. The advisory concerns unbounded chunk buffering on polling POST requests; the repository's current resolved version was 6.6.12.
+- Created isolated branch `fix/engine-io-6.6.13-security-20261205`; package override now targets 6.6.13 and lockfile package/integrity/snapshot references were updated using the published npm 6.6.13 integrity value. This is a source candidate only; lock integrity and CI still need independent verification.
+- Next: complete install/lock validation, builds, socket.io/realtime tests and filtered VPS audit; open/merge the security PR only after independent review and all required checks. No runtime deployment or service operation occurred.
+
 ## 2026-12-04 — isolated shadow collector drain implementation
 
 - Created clean worktree from `origin/main` at `1e7e684bbf831ee9599ce2b957105ddbbccf4526`; branch `fix/shadow-collector-graceful-drain-20261204`.
