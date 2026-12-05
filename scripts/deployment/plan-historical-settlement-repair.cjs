@@ -58,7 +58,11 @@ const { CTRADER_PAYLOAD_TYPE, wirePriceToDecimalString } = dist(
 const { readDemoPositionHistory } = dist(
   "modules/broker/adapters/ctrader/ctrader-position-history",
 );
-const { validateHistoricalSettlementPlan, historicalSettlementHash } = dist(
+const {
+  validateHistoricalSettlementPlan,
+  historicalSettlementHash,
+  resolveHistoricalSettlementPositionIdentity,
+} = dist(
   "modules/broker/adapters/ctrader/ctrader-historical-settlement-repair",
 );
 const { ExactDecimal } = dist("common/utils/exact-decimal");
@@ -100,7 +104,8 @@ function code(error) {
     const targets = (
       await db.query(`
         SELECT t.id::text trade_id, t.user_id::text, t.broker_connection_id::text,
-               t.account_currency, t.instrument, t.lot_size::text, t.fill_price::text,
+               t.account_currency, t.instrument, t.direction, t.lot_size::text,
+               t.fill_price::text,
                floor(extract(epoch FROM t.opened_at)*1000)::bigint local_opened_at,
                floor(extract(epoch FROM t.closed_at)*1000)::bigint local_closed_at,
                t.external_position_id, t.external_order_id,
@@ -114,7 +119,8 @@ function code(error) {
          AND b.status='CONNECTED' AND b.deleted_at IS NULL
         WHERE t.status='CLOSED' AND t.exit_price IS NULL AND t.realised_pnl IS NULL
           AND t.commission IS NULL AND t.swap IS NULL
-          AND t.external_position_id ~ '^[1-9][0-9]*$'
+          AND (t.external_position_id ~ '^[1-9][0-9]*$'
+                OR t.external_position_id IS NULL)
           AND t.external_order_id ~ '^[1-9][0-9]*$'
           AND EXISTS (SELECT 1 FROM trading.orders o
                 WHERE o.trade_id=t.id AND o.user_id=t.user_id
@@ -166,9 +172,35 @@ function code(error) {
         if (reconcile.positions.length || reconcile.orders.length)
           throw Error("FINAL_DEMO_EXPOSURE_PRESENT");
         const now = Date.now();
+        // Missing local position id (2026-12 historical exceptions): the
+        // broker position identity must be independently proven from the
+        // authenticated complete native opening-deal page before any
+        // position-scoped read. A reference that proves nothing fails the
+        // target; a position id is never guessed or operator-asserted.
+        const localPositionId =
+          target.external_position_id &&
+          /^[1-9][0-9]*$/.test(target.external_position_id)
+            ? target.external_position_id
+            : null;
+        let provenPositionId = null;
+        if (!localPositionId) {
+          const recovered = await state.adapter.getDemoOpeningPositionRef({
+            reference: String(target.external_order_id),
+            instrument: target.instrument,
+            direction: target.direction === "BUY" ? "BUY" : "SELL",
+            lotSize: String(target.lot_size),
+            fillPrice: String(target.fill_price),
+            openedAt: new Date(Number(target.local_opened_at)),
+          });
+          if (!recovered || !/^[1-9][0-9]*$/.test(recovered))
+            throw Error("OPENING_POSITION_ID_UNPROVEN");
+          provenPositionId = Number(recovered);
+        }
         const scope = {
           accountId: Number(target.account_id),
-          positionId: Number(target.external_position_id),
+          positionId: localPositionId
+            ? Number(localPositionId)
+            : provenPositionId,
           fromTimestamp: Number(target.local_opened_at) - 60000,
           toTimestamp: now,
         };
@@ -178,16 +210,25 @@ function code(error) {
           scope,
         );
         const entry = history.deals.find((d) => d.closePositionDetail == null);
-        const openingOrder = history.orders.find(
-          (o) => Number(o.orderId) === Number(target.external_order_id),
-        );
+        const openingOrder = entry
+          ? history.orders.find(
+              (o) => Number(o.orderId) === Number(entry.orderId),
+            )
+          : null;
         if (!entry || !openingOrder) throw Error("OPENING_EVIDENCE_INCOMPLETE");
+        const identity = resolveHistoricalSettlementPositionIdentity({
+          localPositionId,
+          localOpeningReference: target.external_order_id,
+          provenPositionId,
+          nativeEntryOrderId: Number(entry.orderId),
+        });
+        if (!identity.resolved) throw Error(identity.reason);
         const entryPrice = wirePriceToDecimalString(entry.executionPrice);
         if (!eq(entryPrice, target.fill_price))
           throw Error("ENTRY_PRICE_UNPROVEN");
         const anchor = {
-          positionId: Number(target.external_position_id),
-          openingOrderId: Number(target.external_order_id),
+          positionId: identity.positionId,
+          openingOrderId: identity.openingOrderId,
           symbolId: Number(openingOrder.tradeData?.symbolId),
           openingSide: Number(entry.tradeSide),
           volumeCents: Number(entry.volume),

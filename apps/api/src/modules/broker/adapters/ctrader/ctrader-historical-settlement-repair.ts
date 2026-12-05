@@ -53,6 +53,71 @@ const normalize = (s: string) => s.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 export const historicalSettlementHash = (plan: HistoricalSettlementPlan): string =>
   createHash('sha256').update(JSON.stringify(plan)).digest('hex');
 
+const strictPositiveId = /^[1-9][0-9]*$/;
+
+/**
+ * Resolve the broker position identity for a NULL-only settlement target
+ * whose LOCAL position id may be missing.
+ *
+ * Inputs are independently proven by the caller before this pure decision:
+ * - `localPositionId` / `localOpeningReference` come from the read-only
+ *   cohort snapshot of the local trade row;
+ * - `provenPositionId` may only be supplied when it was recovered from the
+ *   broker's own authenticated complete opening-deal page (the adapter's
+ *   getDemoOpeningPositionRef proof), never guessed or operator-asserted;
+ * - `nativeEntryOrderId` is the native opening ORDER id carried by the
+ *   position-scoped entry deal.
+ *
+ * The local opening reference must equal the broker position id OR the
+ * native opening order id — exactly the premise the correction transaction
+ * itself enforces (`t.external_order_id IN (positionId, openingOrderId)`).
+ * Nothing here authorizes an accounting write or weakens the anchor proof.
+ */
+export function resolveHistoricalSettlementPositionIdentity(input: {
+  localPositionId: string | null;
+  localOpeningReference: string | null;
+  provenPositionId: number | null;
+  nativeEntryOrderId: number | null;
+}):
+  | { resolved: true; positionId: number; openingOrderId: number }
+  | {
+      resolved: false;
+      reason:
+        | 'OPENING_POSITION_ID_UNPROVEN'
+        | 'OPENING_EVIDENCE_INCOMPLETE'
+        | 'OPENING_REFERENCE_UNPROVEN';
+    } {
+  const localPositionId =
+    input.localPositionId != null && strictPositiveId.test(input.localPositionId)
+      ? Number(input.localPositionId)
+      : null;
+  const proven =
+    input.provenPositionId != null &&
+    Number.isSafeInteger(input.provenPositionId) &&
+    input.provenPositionId > 0
+      ? input.provenPositionId
+      : null;
+  const positionId = localPositionId ?? proven;
+  if (positionId == null) {
+    return { resolved: false, reason: 'OPENING_POSITION_ID_UNPROVEN' };
+  }
+  if (
+    input.nativeEntryOrderId == null ||
+    !Number.isSafeInteger(input.nativeEntryOrderId) ||
+    input.nativeEntryOrderId <= 0
+  ) {
+    return { resolved: false, reason: 'OPENING_EVIDENCE_INCOMPLETE' };
+  }
+  const reference =
+    input.localOpeningReference != null && strictPositiveId.test(input.localOpeningReference)
+      ? Number(input.localOpeningReference)
+      : null;
+  if (reference !== positionId && reference !== input.nativeEntryOrderId) {
+    return { resolved: false, reason: 'OPENING_REFERENCE_UNPROVEN' };
+  }
+  return { resolved: true, positionId, openingOrderId: input.nativeEntryOrderId };
+}
+
 function requireProof(condition: unknown, code: string): asserts condition {
   if (!condition) throw new Error(code);
 }
