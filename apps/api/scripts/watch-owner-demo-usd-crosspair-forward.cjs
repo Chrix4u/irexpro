@@ -197,10 +197,10 @@ async function main(){
  require('dotenv').config({path:path.resolve(__dirname,'../.env'),quiet:true});
  const {Client}=require('pg'),owner=process.env.VPS_FOREX_SCANNER_USER_ID;
  if(!idPattern.test(owner||''))throw Error('MISSING_CONFIGURED_OWNER');
- let busy=false;
+ let busy=false,stopping=false,activeRun=Promise.resolve(),timer=null,stopPromise=null;
  async function run(){
-  if(busy)return;busy=true;
-  let db=null;
+  if(busy||stopping)return;busy=true;
+  const task=(async()=>{let db=null;
   try{
    db=new Client({host:process.env.DB_HOST,port:Number(process.env.DB_PORT||5432),
     database:process.env.DB_NAME,user:process.env.DB_USER,
@@ -218,10 +218,21 @@ async function main(){
   }catch(error){
    console.error('USD_FACTOR_SHADOW_DEFERRED',
     String(error?.message||error).slice(0,220));
-  }finally{await db?.end().catch(()=>{});busy=false;}
+  }finally{await db?.end().catch(()=>{});}
+  })();
+  activeRun=task;
+  try{await task;}finally{busy=false;}
  }
+ const stop=()=>{
+  if(stopPromise)return stopPromise;
+  stopping=true;if(timer)clearInterval(timer);
+  stopPromise=(async()=>{await activeRun;console.log('USD_FACTOR_SHADOW_DRAINED ' + JSON.stringify({at:new Date().toISOString(),lastCompletedScan:!busy,brokerOrders:0,executionAuthority:'NONE'}));})();
+  return stopPromise;
+ };
+ process.once('SIGTERM',()=>void stop().catch(e=>{console.error('USD_FACTOR_SHADOW_DRAIN_FAILED',String(e?.message||e).slice(0,180));process.exitCode=1;}));
+ process.once('SIGINT',()=>void stop().catch(e=>{console.error('USD_FACTOR_SHADOW_DRAIN_FAILED',String(e?.message||e).slice(0,180));process.exitCode=1;}));
  await run();
- setInterval(()=>void run(),45000);
+ if(!stopping)timer=setInterval(()=>void run(),45000);
  console.log('USD_FACTOR_SHADOW_READ_ONLY_READY');
 }
 module.exports={ARTIFACT,ROOT,freeze,signalAt,scoreSlot,summarize,snapshot,plan,step};
