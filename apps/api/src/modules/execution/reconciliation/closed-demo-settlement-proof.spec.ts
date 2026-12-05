@@ -78,6 +78,16 @@ describe('closed Pepperstone DEMO broker-native settlement proof', () => {
     expect(verify([{ ...deal, closedAt: new Date('2026-11-12T06:37:04Z') }]).matched).toBe(false);
     expect(verify([{ ...deal, openPrice: '0.83320' }]).matched).toBe(false);
   });
+  it.each([undefined, null, 'not-a-date', new Date('invalid')])(
+    'returns a fail-closed result instead of throwing for malformed provider close dates (%s)',
+    (closedAt) => {
+      expect(verify([{ ...deal, closedAt: closedAt as Date }])).toEqual({
+        matched: false,
+        reason: 'INVALID_PROVIDER_CLOSE_TIME',
+      });
+    },
+  );
+
   it.each([
     [{ instrument: 'EURUSD' }, 'INSTRUMENT_MISMATCH'],
     [{ closedAt: new Date('invalid') }, 'INVALID_PROVIDER_CLOSE_TIME'],
@@ -115,10 +125,34 @@ describe('closed Pepperstone DEMO broker-native settlement proof', () => {
       expect(result.matched).toBe(false);
     }
   });
-  it('fails closed if the provider reference is available but timestamps are absent', () => {
-    expect(verify([deal], { closedAt: null }).matched).toBe(false);
-    expect(verify([deal], { openedAt: null }).matched).toBe(false);
+  it.each([
+    { openedAt: undefined },
+    { openedAt: null },
+    { openedAt: 'not-a-date' },
+    { closedAt: undefined },
+    { closedAt: null },
+    { closedAt: 'not-a-date' },
+  ])('fails closed when internal trade timestamps are malformed (%s)', (changes) => {
+    expect(verify([deal], changes as Partial<typeof trade>)).toEqual({
+      matched: false,
+      reason: 'MISSING_POSITION_FINGERPRINT',
+    });
   });
+
+  it.each([undefined, null, 'not-a-date', new Date('invalid')])(
+    'fails closed when the reconciliation clock is malformed (%s)',
+    (reconciliationTime) => {
+      expect(
+        proveUniqueCtraderDemoSettlement(
+          trade,
+          [deal],
+          'pepperstone-ctrader',
+          'DEMO',
+          reconciliationTime as Date,
+        ),
+      ).toEqual({ matched: false, reason: 'INVALID_RECONCILIATION_TIME' });
+    },
+  );
 });
 
 describe('verified cTrader entry-order to position-ID correlation', () => {

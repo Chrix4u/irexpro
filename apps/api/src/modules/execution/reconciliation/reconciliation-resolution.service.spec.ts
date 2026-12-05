@@ -571,12 +571,18 @@ describe('ReconciliationResolutionService', () => {
     });
 
     it.each([
-      ['closePrice', { closePrice: '0' }],
-      ['realisedPnl', { realisedPnl: '' }],
-      ['commission', { commission: '' }],
-      ['swap', { swap: '' }],
-      ['closedAt', { closedAt: new Date(Number.NaN) }],
+      ['zeroClosePrice', 'closePrice', { closePrice: '0' }],
+      ['malformedClosePrice', 'closePrice', { closePrice: 'not-a-decimal' }],
+      ['missingRealisedPnl', 'realisedPnl', { realisedPnl: '' }],
+      ['malformedRealisedPnl', 'realisedPnl', { realisedPnl: 'not-a-decimal' }],
+      ['missingCommission', 'commission', { commission: '' }],
+      ['malformedCommission', 'commission', { commission: 'not-a-decimal' }],
+      ['missingSwap', 'swap', { swap: '' }],
+      ['malformedSwap', 'swap', { swap: 'not-a-decimal' }],
+      ['invalidOpenedAt', 'openedAt', { openedAt: new Date(Number.NaN) }],
+      ['invalidClosedAt', 'closedAt', { closedAt: new Date(Number.NaN) }],
       [
+        'closedAtBeforeOpenedAt',
         'closedAtBeforeOpenedAt',
         {
           openedAt: new Date('2025-01-03T00:00:00Z'),
@@ -585,7 +591,7 @@ describe('ReconciliationResolutionService', () => {
       ],
     ] as const)(
       'does not close when provider economics or execution time are invalid (%s)',
-      async (field, overrides) => {
+      async (scenario, field, overrides) => {
         const closed = await service.closeTradeFromProvider(
           baseTrade(),
           providerClosedTrade(overrides as Partial<BrokerClosedTrade>),
@@ -1576,6 +1582,56 @@ describe('ReconciliationResolutionService', () => {
       ).toBe(false);
       expect(tradeRepo.update).not.toHaveBeenCalled();
     });
+    it.each([undefined, null, 'not-a-date', new Date('invalid')])(
+      'does not write, audit or publish when provider close time is malformed (%s)',
+      async (closedAt) => {
+        expect(
+          await service.backfillClosedDemoSettlement(
+            request(missing(), [{ ...broker(), closedAt: closedAt as Date }]),
+          ),
+        ).toBe(false);
+        expect(tradeRepo.update).not.toHaveBeenCalled();
+        expect(auditService.log).not.toHaveBeenCalled();
+        expect(eventBus.publish).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([undefined, null, 'not-a-date', new Date('invalid')])(
+      'does not write, audit or publish when the reconciliation clock is malformed (%s)',
+      async (observedAt) => {
+        expect(
+          await service.backfillClosedDemoSettlement({
+            ...request(),
+            observedAt: observedAt as Date,
+          }),
+        ).toBe(false);
+        expect(tradeRepo.update).not.toHaveBeenCalled();
+        expect(auditService.log).not.toHaveBeenCalled();
+        expect(eventBus.publish).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      { openedAt: undefined },
+      { openedAt: null },
+      { openedAt: 'not-a-date' },
+      { closedAt: undefined },
+      { closedAt: null },
+      { closedAt: 'not-a-date' },
+    ])(
+      'does not write, audit or publish when internal trade dates are malformed (%s)',
+      async (dates) => {
+        expect(
+          await service.backfillClosedDemoSettlement(
+            request(baseTrade({ ...missing(), ...dates } as unknown as Partial<Trade>)),
+          ),
+        ).toBe(false);
+        expect(tradeRepo.update).not.toHaveBeenCalled();
+        expect(auditService.log).not.toHaveBeenCalled();
+        expect(eventBus.publish).not.toHaveBeenCalled();
+      },
+    );
+
     it('reports a missing provider match without booking or publishing anything', async () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       try {
