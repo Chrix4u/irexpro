@@ -1,0 +1,659 @@
+{
+ "scenario": "USDJPY_FRESH_UNSEEN_DIAGNOSTIC",
+ "runDate": "2026-11-29",
+ "question": "Does the RH-phase USDJPY advantage replicate on the fresh 2026-11 segment the campaign never trains or tunes on?",
+ "trainingPool": "all rows with outcome availability <= 2026-11-01 (the already-evaluated test partition is never optimized against)",
+ "rhPhaseReference": {
+  "testAuc": 0.5185,
+  "testAucNote": "RH phase (2026-09..2026-10 test partition, 12-month corpus)"
+ },
+ "cells": [
+  {
+   "horizonMinutes": 15,
+   "models": {
+    "prior": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.5,
+      "baseline": {
+       "nTrades": 240,
+       "meanR": -0.12497183715942572,
+       "ci95": [
+        -0.19031657237181349,
+        -0.050656983148170985
+       ],
+       "degenerate": false,
+       "hitRate": 0.425,
+       "lag1": -0.028438185417292646,
+       "blockLength": 8
+      }
+     },
+     "test": {
+      "auc": 0.5,
+      "baseline": {
+       "nTrades": 3133,
+       "meanR": -0.1234039995294104,
+       "ci95": [
+        -0.14473958218504349,
+        -0.09986677988787404
+       ],
+       "degenerate": false,
+       "hitRate": 0.36865624002553465,
+       "lag1": -0.0157213584238588,
+       "blockLength": 16
+      }
+     }
+    },
+    "logistic-l2": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.5245913043478261,
+      "baseline": {
+       "nTrades": 240,
+       "meanR": -0.16188300713343795,
+       "ci95": [
+        -0.236321141158198,
+        -0.08456627302508933
+       ],
+       "degenerate": false,
+       "hitRate": 0.42083333333333334,
+       "lag1": 0.11503853626641632,
+       "blockLength": 8
+      }
+     },
+     "test": {
+      "auc": 0.5432413051565366,
+      "baseline": {
+       "nTrades": 3133,
+       "meanR": -0.11304297040055236,
+       "ci95": [
+        -0.13365702876041455,
+        -0.08898552854729591
+       ],
+       "degenerate": false,
+       "hitRate": 0.3654644111075646,
+       "lag1": 0.007320105163028135,
+       "blockLength": 16
+      }
+     }
+    },
+    "recency-logistic": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.5063652173913044,
+      "baseline": {
+       "nTrades": 240,
+       "meanR": -0.14970291356228477,
+       "ci95": [
+        -0.20683524358053937,
+        -0.08061513567214199
+       ],
+       "degenerate": false,
+       "hitRate": 0.4083333333333333,
+       "lag1": 0.003580096619874257,
+       "blockLength": 8
+      }
+     },
+     "test": {
+      "auc": 0.5191934304902005,
+      "baseline": {
+       "nTrades": 3133,
+       "meanR": -0.1081813274328217,
+       "ci95": [
+        -0.12828970238998919,
+        -0.0830283393575976
+       ],
+       "degenerate": false,
+       "hitRate": 0.3651452282157676,
+       "lag1": -0.0004264690984144946,
+       "blockLength": 16
+      }
+     }
+    },
+    "logistic-vol": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.5373913043478261,
+      "baseline": {
+       "nTrades": 240,
+       "meanR": -0.134315858542715,
+       "ci95": [
+        -0.20212241776900874,
+        -0.0638216322961537
+       ],
+       "degenerate": false,
+       "hitRate": 0.43333333333333335,
+       "lag1": 0.05976283129527357,
+       "blockLength": 8
+      }
+     },
+     "test": {
+      "auc": 0.5432323313079629,
+      "baseline": {
+       "nTrades": 3133,
+       "meanR": -0.11648945372112544,
+       "ci95": [
+        -0.13605054322536136,
+        -0.09426977497635931
+       ],
+       "degenerate": false,
+       "hitRate": 0.36929460580912865,
+       "lag1": 0.0013865091211351433,
+       "blockLength": 16
+      }
+     }
+    }
+   }
+  },
+  {
+   "horizonMinutes": 30,
+   "models": {
+    "prior": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.5,
+      "baseline": {
+       "nTrades": 240,
+       "meanR": -0.0671510234059422,
+       "ci95": [
+        -0.15298301550792293,
+        0.01394928346324084
+       ],
+       "degenerate": false,
+       "hitRate": 0.44583333333333336,
+       "lag1": 0.1303866244755319,
+       "blockLength": 8
+      }
+     },
+     "test": {
+      "auc": 0.5,
+      "baseline": {
+       "nTrades": 3108,
+       "meanR": -0.07584111974536004,
+       "ci95": [
+        -0.10046260519589441,
+        -0.05312865199937014
+       ],
+       "degenerate": false,
+       "hitRate": 0.4240669240669241,
+       "lag1": 0.027679071760089866,
+       "blockLength": 16
+      }
+     }
+    },
+    "logistic-l2": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.47999161952650327,
+      "baseline": {
+       "nTrades": 0,
+       "meanR": null,
+       "ci95": null,
+       "hitRate": null,
+       "lag1": null,
+       "blockLength": null
+      }
+     },
+     "test": {
+      "auc": 0.5386233086467455,
+      "baseline": {
+       "nTrades": 0,
+       "meanR": null,
+       "ci95": null,
+       "hitRate": null,
+       "lag1": null,
+       "blockLength": null
+      }
+     }
+    },
+    "recency-logistic": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.4869055101613241,
+      "baseline": {
+       "nTrades": 240,
+       "meanR": -0.11666020321997905,
+       "ci95": [
+        -0.1970692590282589,
+        -0.042590668412077835
+       ],
+       "degenerate": false,
+       "hitRate": 0.3875,
+       "lag1": 0.058202437703126726,
+       "blockLength": 8
+      }
+     },
+     "test": {
+      "auc": 0.5168732159390167,
+      "baseline": {
+       "nTrades": 3108,
+       "meanR": -0.0941669595848364,
+       "ci95": [
+        -0.11767779992530984,
+        -0.06753588025696651
+       ],
+       "degenerate": false,
+       "hitRate": 0.4137709137709138,
+       "lag1": -0.004891445731506711,
+       "blockLength": 16
+      }
+     }
+    },
+    "logistic-vol": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.4582023884349466,
+      "baseline": {
+       "nTrades": 0,
+       "meanR": null,
+       "ci95": null,
+       "hitRate": null,
+       "lag1": null,
+       "blockLength": null
+      }
+     },
+     "test": {
+      "auc": 0.5386339505935341,
+      "baseline": {
+       "nTrades": 1,
+       "meanR": -0.7837360842131058,
+       "ci95": null,
+       "degenerate": true,
+       "hitRate": 0,
+       "lag1": 0,
+       "blockLength": null
+      }
+     }
+    }
+   }
+  },
+  {
+   "horizonMinutes": 60,
+   "models": {
+    "prior": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.5,
+      "baseline": {
+       "nTrades": 238,
+       "meanR": -0.019823330773626413,
+       "ci95": [
+        -0.0987651458889917,
+        0.054127870789194656
+       ],
+       "degenerate": false,
+       "hitRate": 0.49159663865546216,
+       "lag1": 0.08005295860335597,
+       "blockLength": 8
+      }
+     },
+     "test": {
+      "auc": 0.5,
+      "baseline": {
+       "nTrades": 3109,
+       "meanR": -0.06363191196510229,
+       "ci95": [
+        -0.0903068631259714,
+        -0.03958060279966183
+       ],
+       "degenerate": false,
+       "hitRate": 0.44773238983596014,
+       "lag1": -0.014754870252121124,
+       "blockLength": 16
+      }
+     }
+    },
+    "logistic-l2": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.5207647594369353,
+      "baseline": {
+       "nTrades": 0,
+       "meanR": null,
+       "ci95": null,
+       "hitRate": null,
+       "lag1": null,
+       "blockLength": null
+      }
+     },
+     "test": {
+      "auc": 0.5317875048521205,
+      "baseline": {
+       "nTrades": 0,
+       "meanR": null,
+       "ci95": null,
+       "hitRate": null,
+       "lag1": null,
+       "blockLength": null
+      }
+     }
+    },
+    "recency-logistic": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.5517893409902654,
+      "baseline": {
+       "nTrades": 45,
+       "meanR": -0.09848769036440569,
+       "ci95": [
+        -0.2092607510222676,
+        0.020801799437226754
+       ],
+       "degenerate": false,
+       "hitRate": 0.5111111111111111,
+       "lag1": -0.16046941202737994,
+       "blockLength": 5
+      }
+     },
+     "test": {
+      "auc": 0.5146688978265762,
+      "baseline": {
+       "nTrades": 607,
+       "meanR": -0.12417620754475144,
+       "ci95": [
+        -0.2341110196185166,
+        -0.037518438121288085
+       ],
+       "degenerate": false,
+       "hitRate": 0.4382207578253707,
+       "lag1": -0.04227927853132943,
+       "blockLength": 10
+      }
+     }
+    },
+    "logistic-vol": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.5257370964353246,
+      "baseline": {
+       "nTrades": 238,
+       "meanR": -0.029943799592322417,
+       "ci95": [
+        -0.10848289482561517,
+        0.04462937669315472
+       ],
+       "degenerate": false,
+       "hitRate": 0.4831932773109244,
+       "lag1": 0.05278154786876566,
+       "blockLength": 8
+      }
+     },
+     "test": {
+      "auc": 0.5345740082918253,
+      "baseline": {
+       "nTrades": 3109,
+       "meanR": -0.06419878498311764,
+       "ci95": [
+        -0.0911109189962077,
+        -0.040226352254601964
+       ],
+       "degenerate": false,
+       "hitRate": 0.44934062399485364,
+       "lag1": -0.004849776843163677,
+       "blockLength": 16
+      }
+     }
+    }
+   }
+  },
+  {
+   "horizonMinutes": 120,
+   "models": {
+    "prior": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.5,
+      "baseline": {
+       "nTrades": 236,
+       "meanR": 0.01773436894512534,
+       "ci95": [
+        -0.07894318449478131,
+        0.11763817820577102
+       ],
+       "degenerate": false,
+       "hitRate": 0.5254237288135594,
+       "lag1": 0.5579081090758555,
+       "blockLength": 11
+      }
+     },
+     "test": {
+      "auc": 0.5,
+      "baseline": {
+       "nTrades": 3083,
+       "meanR": -0.04286326444077329,
+       "ci95": [
+        -0.0786455950571272,
+        -0.011028073633594811
+       ],
+       "degenerate": false,
+       "hitRate": 0.48945831981835874,
+       "lag1": 0.4752954817890972,
+       "blockLength": 23
+      }
+     }
+    },
+    "logistic-l2": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.5089593141732837,
+      "baseline": {
+       "nTrades": 236,
+       "meanR": 0.012160809148005708,
+       "ci95": [
+        -0.07279709564397722,
+        0.08745648651389268
+       ],
+       "degenerate": false,
+       "hitRate": 0.5211864406779662,
+       "lag1": 0.3169905289112913,
+       "blockLength": 10
+      }
+     },
+     "test": {
+      "auc": 0.5416296938714031,
+      "baseline": {
+       "nTrades": 3083,
+       "meanR": -0.0384701810281402,
+       "ci95": [
+        -0.07402129835225324,
+        -0.00273345146706016
+       ],
+       "degenerate": false,
+       "hitRate": 0.4982160233538761,
+       "lag1": 0.334317078128922,
+       "blockLength": 21
+      }
+     }
+    },
+    "recency-logistic": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.540229077366313,
+      "baseline": {
+       "nTrades": 236,
+       "meanR": 0.02957936413282232,
+       "ci95": [
+        -0.040905941531828596,
+        0.0907429289043708
+       ],
+       "degenerate": false,
+       "hitRate": 0.5211864406779662,
+       "lag1": 0.13907489349553678,
+       "blockLength": 8
+      }
+     },
+     "test": {
+      "auc": 0.5180016697699906,
+      "baseline": {
+       "nTrades": 3083,
+       "meanR": -0.061259584703458006,
+       "ci95": [
+        -0.09130613360462676,
+        -0.030527204049631513
+       ],
+       "degenerate": false,
+       "hitRate": 0.4703211157963023,
+       "lag1": 0.2601032576159422,
+       "blockLength": 19
+      }
+     }
+    },
+    "logistic-vol": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.49364064366523785,
+      "baseline": {
+       "nTrades": 0,
+       "meanR": null,
+       "ci95": null,
+       "hitRate": null,
+       "lag1": null,
+       "blockLength": null
+      }
+     },
+     "test": {
+      "auc": 0.5335845502420838,
+      "baseline": {
+       "nTrades": 0,
+       "meanR": null,
+       "ci95": null,
+       "hitRate": null,
+       "lag1": null,
+       "blockLength": null
+      }
+     }
+    }
+   }
+  },
+  {
+   "horizonMinutes": 240,
+   "models": {
+    "prior": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.5,
+      "baseline": {
+       "nTrades": 232,
+       "meanR": 0.05697065379831918,
+       "ci95": [
+        -0.06576574902210867,
+        0.19432113129153697
+       ],
+       "degenerate": false,
+       "hitRate": 0.5431034482758621,
+       "lag1": 0.7765582577569308,
+       "blockLength": 13
+      }
+     },
+     "test": {
+      "auc": 0.5,
+      "baseline": {
+       "nTrades": 3032,
+       "meanR": -0.02687768658343445,
+       "ci95": [
+        -0.07811385802256327,
+        0.0171627628770046
+       ],
+       "degenerate": false,
+       "hitRate": 0.5253957783641161,
+       "lag1": 0.7733112634588898,
+       "blockLength": 27
+      }
+     }
+    },
+    "logistic-l2": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.5082720588235294,
+      "baseline": {
+       "nTrades": 18,
+       "meanR": -0.05816211991483641,
+       "ci95": [
+        -0.2750621710445466,
+        0.17195474269369815
+       ],
+       "degenerate": false,
+       "hitRate": 0.3888888888888889,
+       "lag1": 0.010834982991391367,
+       "blockLength": 2
+      }
+     },
+     "test": {
+      "auc": 0.5417884186641689,
+      "baseline": {
+       "nTrades": 51,
+       "meanR": 0.05524759639403475,
+       "ci95": [
+        -0.2173784581538941,
+        0.25812534415425736
+       ],
+       "degenerate": false,
+       "hitRate": 0.6078431372549019,
+       "lag1": -0.0827416010014655,
+       "blockLength": 5
+      }
+     }
+    },
+    "recency-logistic": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.5713376696832579,
+      "baseline": {
+       "nTrades": 64,
+       "meanR": 0.17332026038049606,
+       "ci95": [
+        0.03367628662251568,
+        0.359650391743772
+       ],
+       "degenerate": false,
+       "hitRate": 0.609375,
+       "lag1": 0.3616368529609651,
+       "blockLength": 6
+      }
+     },
+     "test": {
+      "auc": 0.5045669366647758,
+      "baseline": {
+       "nTrades": 1094,
+       "meanR": -0.03980577544963209,
+       "ci95": [
+        -0.09408639786198303,
+        0.012333838597272637
+       ],
+       "degenerate": false,
+       "hitRate": 0.5255941499085923,
+       "lag1": 0.23792614324452704,
+       "blockLength": 14
+      }
+     }
+    },
+    "logistic-vol": {
+     "fresh": {
+      "n": 240,
+      "auc": 0.5074236425339367,
+      "baseline": {
+       "nTrades": 0,
+       "meanR": null,
+       "ci95": null,
+       "hitRate": null,
+       "lag1": null,
+       "blockLength": null
+      }
+     },
+     "test": {
+      "auc": 0.5228017030988219,
+      "baseline": {
+       "nTrades": 1,
+       "meanR": -0.6804974100710006,
+       "ci95": null,
+       "degenerate": true,
+       "hitRate": 0,
+       "lag1": 0,
+       "blockLength": null
+      }
+     }
+    }
+   }
+  }
+ ]
+}

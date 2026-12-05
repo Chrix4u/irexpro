@@ -1,0 +1,3343 @@
+{
+ "corpus": "iRexPro HX five-year six-pair HistData corpus (restored 2026-11-29)",
+ "months": [
+  {
+   "bars": 31468,
+   "clock_repair_applied": false,
+   "dataset_sha256": "a4c8183e53d2796eb67e15022c08d9b5cccd47e61fd3b2cd27f0540eda57b220",
+   "month": "202111",
+   "pair": "EURUSD",
+   "source_zip_sha256": null,
+   "ticks": 1496361
+  },
+  {
+   "bars": 32446,
+   "clock_repair_applied": false,
+   "dataset_sha256": "52912383620e3d2ba06b2488c44164b15571a914fefcc10ac313b782e37af3f7",
+   "month": "202112",
+   "pair": "EURUSD",
+   "source_zip_sha256": "963b8889790e8ad03c13a0b9de199d1575dd9a57ce23a0854399f14d9ccb93a3",
+   "ticks": 1395340
+  },
+  {
+   "bars": 30472,
+   "clock_repair_applied": false,
+   "dataset_sha256": "4dba614072c62c7fad7c7c0b96b63db753810f28081d6fcb9834654a39951ef9",
+   "month": "202201",
+   "pair": "EURUSD",
+   "source_zip_sha256": null,
+   "ticks": 1405943
+  },
+  {
+   "bars": 28689,
+   "clock_repair_applied": false,
+   "dataset_sha256": "01d3b9e43c0fa1494151c39b34fadf01b170f059ec68f13e3505022a0272aced",
+   "month": "202202",
+   "pair": "EURUSD",
+   "source_zip_sha256": "92a3344ea34d91d4e355ae3af1b626ed703ff63a77ff0ab1f43a37625c9bb3d9",
+   "ticks": 1738863
+  },
+  {
+   "bars": 32975,
+   "clock_repair_applied": false,
+   "dataset_sha256": "ee44cac882c767164de9e19d8571b8cdc6f65844ea346f4c393dd98fdbe4ac41",
+   "month": "202203",
+   "pair": "EURUSD",
+   "source_zip_sha256": "9cf30ffc788091902d55129cf99ab0ec73b4dc416cf69f5e7c91d53fb9c65981",
+   "ticks": 2703982
+  },
+  {
+   "bars": 29708,
+   "clock_repair_applied": false,
+   "dataset_sha256": "8b6664cb9a7fa712be2f770827b053166cc321ede61162172a2a9c9e4fd5eb5c",
+   "month": "202204",
+   "pair": "EURUSD",
+   "source_zip_sha256": "f54f1960f47d5ff2c2b6138b1d45c49d1fe1b9f1106a9440aebfb8e0beae3250",
+   "ticks": 2072552
+  },
+  {
+   "bars": 31930,
+   "clock_repair_applied": false,
+   "dataset_sha256": "9bea2610c45aee0539c44f3c82025e0a04c7e22e6039f29c1c00d6905cd78e83",
+   "month": "202205",
+   "pair": "EURUSD",
+   "source_zip_sha256": "364cbd54e23b22498ddd0b9ead15bab204c9ae2ddaec080e7630a0aec14cc9da",
+   "ticks": 2644082
+  },
+  {
+   "bars": 31528,
+   "clock_repair_applied": false,
+   "dataset_sha256": "2987669c06c0d592fbe8615f40ecf1d269ac8f34ef7a0ae85bef47b0d9638f23",
+   "month": "202206",
+   "pair": "EURUSD",
+   "source_zip_sha256": "5ef746676d4aa98047f24485866cf3d55e02068864297eaf47fe0198bc4df014",
+   "ticks": 2535438
+  },
+  {
+   "bars": 30124,
+   "clock_repair_applied": false,
+   "dataset_sha256": "b383aa0f373d243b7f1708450985a6705b7429e703111cb90e3e38751a3faf5d",
+   "month": "202207",
+   "pair": "EURUSD",
+   "source_zip_sha256": "05ccb8702cde4a4774d92e61f497b4b499a734e94c50431af2627bd18a3579e9",
+   "ticks": 2993113
+  },
+  {
+   "bars": 33036,
+   "clock_repair_applied": false,
+   "dataset_sha256": "b7c6af8106c76d309f63a492d93743b23e0264b111b9e11e1aaf2e1fe19aec76",
+   "month": "202208",
+   "pair": "EURUSD",
+   "source_zip_sha256": "03d84b8be634958c20872e853836595551a2115d1705769ca6a0759325d6c3a2",
+   "ticks": 3539349
+  },
+  {
+   "bars": 31178,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f557ec0fd34dbf7b7785ec3a2701d59e7c18d96758ec830393e258e180c140f6",
+   "month": "202209",
+   "pair": "EURUSD",
+   "source_zip_sha256": "c5dc3a175fb51a5d5fde9ffd3b6b165270aa4139d365d7d4000bac022dc5c4a5",
+   "ticks": 4494304
+  },
+  {
+   "bars": 30621,
+   "clock_repair_applied": false,
+   "dataset_sha256": "b0ba22119ac0b01234b9b0ee37157282ab2665add2b4314f66cbebdb6f81bc08",
+   "month": "202210",
+   "pair": "EURUSD",
+   "source_zip_sha256": "f24320a299097b4dd4dbc4bc1ed1e83c2ac46978defc03809fb646d94d0ee3d9",
+   "ticks": 4890316
+  },
+  {
+   "bars": 31537,
+   "clock_repair_applied": false,
+   "dataset_sha256": "549fd0a1c12379dc0042e9db392c361601b9c88309c931b1f566b403b0331c82",
+   "month": "202211",
+   "pair": "EURUSD",
+   "source_zip_sha256": "0cb90aacbf0ec748a615055a230db9208d72d75615fea0900251d8ae1f3d76c1",
+   "ticks": 4438606
+  },
+  {
+   "bars": 31068,
+   "clock_repair_applied": false,
+   "dataset_sha256": "02a1b25c0c1cf0f176a0328808caae057f9154a694ad0a4e73cbddecfd17291a",
+   "month": "202212",
+   "pair": "EURUSD",
+   "source_zip_sha256": "1235c4ae4b4d7f3562243379671caed2a3a15a31a1a840bbbc1c7fee90f2da8a",
+   "ticks": 3493032
+  },
+  {
+   "bars": 31822,
+   "clock_repair_applied": false,
+   "dataset_sha256": "2f85f0a961224e711d457302e7cd80f6abbd8edfada30eb9e003dfb75f7b9011",
+   "month": "202301",
+   "pair": "EURUSD",
+   "source_zip_sha256": "bfb50fba61cfe310e164d81bff01d7ed70a02eec05647f6a0f7d4aee30509bff",
+   "ticks": 2977382
+  },
+  {
+   "bars": 25671,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d5050f0b910253d9be47502069b0c24501bd000ef0a6d1d3769774718bf91253",
+   "month": "202302",
+   "pair": "EURUSD",
+   "source_zip_sha256": "05eee0b585d3fdbe4c783302a8cbcb7dd54ceb477a35fa1050ee7a1e9d7a222b",
+   "ticks": 2401122
+  },
+  {
+   "bars": 22906,
+   "clock_repair_applied": false,
+   "dataset_sha256": "cd5dc9178cb5da3ad68652cec00ef179557b6c89ec0f88346e27a1047765a16e",
+   "month": "202303",
+   "pair": "EURUSD",
+   "source_zip_sha256": "66900d380916b69780f47f35fbcca15998e7823d804d7553334daa9f2757f1bb",
+   "ticks": 2269166
+  },
+  {
+   "bars": 20173,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e4bacf4d3a8fccdcff1aa2f9f5209992c76ac026b0e26722027df76eb731999a",
+   "month": "202304",
+   "pair": "EURUSD",
+   "source_zip_sha256": "30221e61e43d42a15d8926db0c754d2df5dbe0239b06984ae5a44c588f5389af",
+   "ticks": 1303430
+  },
+  {
+   "bars": 23354,
+   "clock_repair_applied": false,
+   "dataset_sha256": "80ac002a19a0649ea2773672e3ef5bbd8367d9182ab4e94f5d94ecf4c6ee3c42",
+   "month": "202305",
+   "pair": "EURUSD",
+   "source_zip_sha256": "b269e9bbfea4885fb99527992817f499d9749383a4237d1d16d4ad922e941218",
+   "ticks": 1566300
+  },
+  {
+   "bars": 21833,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f709033a063eddf4acd0c521cc3d1ac21b6d4dffbd260a1d351b0fc51cc44eb8",
+   "month": "202306",
+   "pair": "EURUSD",
+   "source_zip_sha256": "8087c437518e04bbef580c89d541915ee3bfa52b60a24b0e1f3a1b77eb9f1ad1",
+   "ticks": 1413820
+  },
+  {
+   "bars": 22104,
+   "clock_repair_applied": false,
+   "dataset_sha256": "06db8675476e773e54b8e5bc8ae8a168e679dfe9fbcd2dc3db6daee9f399e84f",
+   "month": "202307",
+   "pair": "EURUSD",
+   "source_zip_sha256": "de909a66392dcc5909d4a191e5026710de43549b36bee7829e88a4ba82f5c3ff",
+   "ticks": 1535263
+  },
+  {
+   "bars": 32987,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d6da1061cddb16a65db43007b2f35bfd0c4284789538fe758da054e591dd6417",
+   "month": "202308",
+   "pair": "EURUSD",
+   "source_zip_sha256": "531e72d3a19fe3026f53ceb50326751465164a85763030b049481885aad86534",
+   "ticks": 2237719
+  },
+  {
+   "bars": 29534,
+   "clock_repair_applied": false,
+   "dataset_sha256": "ee0fd9dedd5aaadb8ab085ee3509db11f762a92ff252914656b55e702455de2e",
+   "month": "202309",
+   "pair": "EURUSD",
+   "source_zip_sha256": "a0518551a59f2e5a45e6ffde9d2e6ff00003fb9782aaff5c43593cbe15a92c00",
+   "ticks": 1721099
+  },
+  {
+   "bars": 32122,
+   "clock_repair_applied": false,
+   "dataset_sha256": "29ef88e4a6767ca8530965f14ad17a92764f40a60883b7ac109e90696d50b98a",
+   "month": "202310",
+   "pair": "EURUSD",
+   "source_zip_sha256": "eb4c0a7275e8f2ee84b4a08144cf5fa4e1d7316c0e8877c3865e7d1add257a96",
+   "ticks": 2212747
+  },
+  {
+   "bars": 31501,
+   "clock_repair_applied": false,
+   "dataset_sha256": "9efba4eb19e5df25dbc23d97073bee56d447db6882fb25851a6619081425d2b5",
+   "month": "202311",
+   "pair": "EURUSD",
+   "source_zip_sha256": "b7c746b9b14526143d80c49cbdbcf6005e20bacbd83dbde72e16ed1efcb52b9c",
+   "ticks": 1940836
+  },
+  {
+   "bars": 28632,
+   "clock_repair_applied": false,
+   "dataset_sha256": "0a523f54a14f25fc54cc3a6150bf02503ac290e9974db3d480bb1a2f4384bdfe",
+   "month": "202312",
+   "pair": "EURUSD",
+   "source_zip_sha256": "08d34ed7521cb80b92574953e57134709228b2c62fe5276086fe80b905e3b67e",
+   "ticks": 2102540
+  },
+  {
+   "bars": 31703,
+   "clock_repair_applied": false,
+   "dataset_sha256": "bf6c42e103f4aeadaf862b6ff974d42ed437c0bfce617f70946350eb34e2cc68",
+   "month": "202401",
+   "pair": "EURUSD",
+   "source_zip_sha256": "ddf6665bb163cd5505bb7c52f604430a77f2f376eb685b7a90ce27dacd040bb7",
+   "ticks": 2176113
+  },
+  {
+   "bars": 30142,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e8c15b482a6184ef61c1bcd2cf52b952f139b941f7dcd00d13f687be2e69318d",
+   "month": "202402",
+   "pair": "EURUSD",
+   "source_zip_sha256": "bb7558140e6da70440d5bc8932de36543df1451e924f08218e3212dd78b606bb",
+   "ticks": 1702058
+  },
+  {
+   "bars": 30026,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e816d30a8b8f80d343cbc871b98b4016dd81d796fc8b4bd84015996fd3b38638",
+   "month": "202403",
+   "pair": "EURUSD",
+   "source_zip_sha256": "5b7b2ef98b2fe1c859e64d0fa9c2cfd48aa51df68803f3cdaac31ee20c8eade8",
+   "ticks": 1476727
+  },
+  {
+   "bars": 31509,
+   "clock_repair_applied": false,
+   "dataset_sha256": "7bcf89954c060e3845bb8ff12c58c5be12ad9e6309ccfe3049aee611f6953268",
+   "month": "202404",
+   "pair": "EURUSD",
+   "source_zip_sha256": "e61b5ea2393fc0b1b82572f14e834c0ad156b54fdf8476e75924eb6d6751c098",
+   "ticks": 1560509
+  },
+  {
+   "bars": 32420,
+   "clock_repair_applied": false,
+   "dataset_sha256": "2b88038e946b8eefc9f68eb6abbc02efaf399610ee4845748c21c3be710f3f2b",
+   "month": "202405",
+   "pair": "EURUSD",
+   "source_zip_sha256": "27b3dc1d52ca64a98d94e992f6bf8a268281f9c0960d284f80ab3d637afd32d7",
+   "ticks": 1240628
+  },
+  {
+   "bars": 28954,
+   "clock_repair_applied": false,
+   "dataset_sha256": "eae31346a3ba74f0ae11957d5cf51e6002d0bef749cbfa733b820ea8bd2f372f",
+   "month": "202406",
+   "pair": "EURUSD",
+   "source_zip_sha256": "c7fda5faa697efd1005c9137a8def79d5f8e00be80b397013b77703b7508a553",
+   "ticks": 1344506
+  },
+  {
+   "bars": 32843,
+   "clock_repair_applied": false,
+   "dataset_sha256": "fb9a0feb96db1138731eb6a44d43a79a03eba0830eb5d9067bc8460299d18450",
+   "month": "202407",
+   "pair": "EURUSD",
+   "source_zip_sha256": "06bd478f0ae6f8aecc94d277ab5cf7f2c7eefbac6b50ebfc8728307f40245be0",
+   "ticks": 1463751
+  },
+  {
+   "bars": 31156,
+   "clock_repair_applied": false,
+   "dataset_sha256": "570b6b1949693be2dcd6f245636e9ab5d326cf8bc1bd14356b09b85f60fb566a",
+   "month": "202408",
+   "pair": "EURUSD",
+   "source_zip_sha256": "eae13a7245119cf2782ef383d0ba380f3649959404313d8cdad149e66b106b98",
+   "ticks": 1840228
+  },
+  {
+   "bars": 30488,
+   "clock_repair_applied": false,
+   "dataset_sha256": "addbabf1118056aae1e4e074b7b0b65cef278f7c815675df2cc33dc8384d229a",
+   "month": "202409",
+   "pair": "EURUSD",
+   "source_zip_sha256": "8bf856cd3187b6cd2e73868aca760b32b2e8cb0937ab54a6ffe726476ed497a0",
+   "ticks": 1805004
+  },
+  {
+   "bars": 33008,
+   "clock_repair_applied": false,
+   "dataset_sha256": "688e63304953fdeee3e3ef8e2ec10ab1ad8fb31a81cad4ac9fa70e77f64a5623",
+   "month": "202410",
+   "pair": "EURUSD",
+   "source_zip_sha256": "68462537e9028b7b9ae8370c6dea6fd93a959437f666ef99f6dc18eedf20350c",
+   "ticks": 1772075
+  },
+  {
+   "bars": 29716,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d0dceb3ef24781b55899f53aefc726f5c5f36508a90a40fe4ae3c8a659338985",
+   "month": "202411",
+   "pair": "EURUSD",
+   "source_zip_sha256": "2ca378fffe3fcaee698ef2486e6407d72afd8f292002983463c338f329838f17",
+   "ticks": 2312773
+  },
+  {
+   "bars": 30415,
+   "clock_repair_applied": false,
+   "dataset_sha256": "bf90266ab31dc18ccf2cbb1588c86b64b2e0235fcdca9c364f5a22b4f725f8f4",
+   "month": "202412",
+   "pair": "EURUSD",
+   "source_zip_sha256": "a4dd430ed823a7671dd012faff1eda56f46a7cc54dd7bdb5cd5dc19db3eda3c5",
+   "ticks": 1979900
+  },
+  {
+   "bars": 31604,
+   "clock_repair_applied": false,
+   "dataset_sha256": "88c3f9473bec2584dfb92230854615e2b8d767b8544d7ca44e094569f8ef4a98",
+   "month": "202501",
+   "pair": "EURUSD",
+   "source_zip_sha256": "159f906f8055f6ee835d95806cf7fdf4023b6e3ef098aa308d2ab6ce53ac964a",
+   "ticks": 2283239
+  },
+  {
+   "bars": 28731,
+   "clock_repair_applied": false,
+   "dataset_sha256": "4f89cdfb98de17379c9c3ef76878fe128c3d4b3197fa06d605b657a7b61ab51b",
+   "month": "202502",
+   "pair": "EURUSD",
+   "source_zip_sha256": "63c3b2717c024f7aada8642b38e7a944646dbe2440303632918e5c594db2313e",
+   "ticks": 2053257
+  },
+  {
+   "bars": 30527,
+   "clock_repair_applied": false,
+   "dataset_sha256": "836224ec9164c1c8ec049bac41e5209b8a2e1cb66cb269d093142f63f677430b",
+   "month": "202503",
+   "pair": "EURUSD",
+   "source_zip_sha256": "0e374fb47e6f31aeb5fd09128f0b87546038e1867d19d80aa4488b4bdcd9bd8d",
+   "ticks": 2353340
+  },
+  {
+   "bars": 31613,
+   "clock_repair_applied": false,
+   "dataset_sha256": "587cf2b155a9b4b39c59a2cad16e97b60edb8f5db0c7b3cdcb2e476b6f4efa11",
+   "month": "202504",
+   "pair": "EURUSD",
+   "source_zip_sha256": "f9492164b05ab9b7e2a2250374aeb90749616dac3728d7a2af85f1b8511a8c57",
+   "ticks": 3916978
+  },
+  {
+   "bars": 31216,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d0e104e8c4b9820304ea1f83550506daaabcaf1318cedbc87f280a10672fa33c",
+   "month": "202505",
+   "pair": "EURUSD",
+   "source_zip_sha256": "657fc3511c32c37b57f08d5899c507f2874a871231430e19ee5aa0eb900f2249",
+   "ticks": 2412228
+  },
+  {
+   "bars": 30587,
+   "clock_repair_applied": false,
+   "dataset_sha256": "043fd35f48e757041098466f3156f7be2e33b711e38200b096a017f5e9454595",
+   "month": "202506",
+   "pair": "EURUSD",
+   "source_zip_sha256": "9136d1b2bce02e2d41152c7e1118180532e4a2db9d55bb4960507bb37cf68676",
+   "ticks": 2044343
+  },
+  {
+   "bars": 33040,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e794728cdf7143b8762d70441bb51b87ca8d56cf4e62d40c085c245d4fd5b5bb",
+   "month": "202507",
+   "pair": "EURUSD",
+   "source_zip_sha256": "6ef5809c8ab3e6f4813bd3fb272fcf60d62e9faacaa17427ea722ac8f30cda4d",
+   "ticks": 1555775
+  },
+  {
+   "bars": 30138,
+   "clock_repair_applied": false,
+   "dataset_sha256": "7e981a9cb97d069bd94877fff4faf8d266dd12d408bd48636a73bc857ba59248",
+   "month": "202508",
+   "pair": "EURUSD",
+   "source_zip_sha256": "4b38c958387ddee33ad54e3eb5baabb6052bb47d30236dd8b1e8e6a609c6977b",
+   "ticks": 1338471
+  },
+  {
+   "bars": 31542,
+   "clock_repair_applied": false,
+   "dataset_sha256": "6a725c498eeb757fd4af0fba53e71d800336b2bdb42b08cbf30632ed2781c14b",
+   "month": "202509",
+   "pair": "EURUSD",
+   "source_zip_sha256": "6ec987252aeef0318db1aa0e273456a7d6f4535b2e6604d3e21009177347a53f",
+   "ticks": 1493622
+  },
+  {
+   "bars": 32592,
+   "clock_repair_applied": false,
+   "dataset_sha256": "807a43c22be976ebd55b9bad4a35e9f8b48b4700490d39a28d2adbca0a8f01f2",
+   "month": "202510",
+   "pair": "EURUSD",
+   "source_zip_sha256": "6a6a44849fa5f0dc476720d092c33f8eec041bc339e28a2f3532801be57e8013",
+   "ticks": 1481682
+  },
+  {
+   "bars": 29087,
+   "clock_repair_applied": false,
+   "dataset_sha256": "400232d5aaa0a5e57ba43536f5a30428f8edea49840350e09f426f193225fd29",
+   "month": "202511",
+   "pair": "EURUSD",
+   "source_zip_sha256": "3e2b099ea6e94657b27c03ae64f4238d13ece34748289148b3675c250b0e65ae",
+   "ticks": 1242212
+  },
+  {
+   "bars": 31348,
+   "clock_repair_applied": false,
+   "dataset_sha256": "228ba26494df1ef84e69a318ca1fca5abcecd6933859b8d8c7e47cd97f6fe533",
+   "month": "202512",
+   "pair": "EURUSD",
+   "source_zip_sha256": "05a79fad8637861c997e7ab5e9854aa8a5d6030aee4d6b448f9fa52b915911a5",
+   "ticks": 1283104
+  },
+  {
+   "bars": 30150,
+   "clock_repair_applied": false,
+   "dataset_sha256": "0b661155ed80981408d499a06dc3466cb88db35a5fcadc989f634030c9db0767",
+   "month": "202601",
+   "pair": "EURUSD",
+   "source_zip_sha256": "45d65cc5f4282f472919111480fe6bcf8df3354eb199d08f267434d8ddec83d3",
+   "ticks": 1506296
+  },
+  {
+   "bars": 28704,
+   "clock_repair_applied": false,
+   "dataset_sha256": "4b1c7fecba676f4302e4a570a8fc34a5687ebc33e53f6466bc0217d04e54f6b2",
+   "month": "202602",
+   "pair": "EURUSD",
+   "source_zip_sha256": "b5fc20a90f4ecc91d72671392710a152d9fd9e2bbd7f362a8ec0d8d36d6cac9d",
+   "ticks": 1330124
+  },
+  {
+   "bars": 31980,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f19f533bc6c899f9918221ce8ac058aaf4e7c43d448fbf944217a71d7697b212",
+   "month": "202603",
+   "pair": "EURUSD",
+   "source_zip_sha256": "62ad646ff28de590b7dbec669b00a07fc8d5eb30dbbb2d39e2c3f33ef2923b76",
+   "ticks": 2639808
+  },
+  {
+   "bars": 31532,
+   "clock_repair_applied": false,
+   "dataset_sha256": "90a5c498de397987fec36669481a1562d261ab813bdb929df061551537e6a580",
+   "month": "202604",
+   "pair": "EURUSD",
+   "source_zip_sha256": "f809bca5b61652092e8930bf4dc6b868b6f15cee4af614d1adb2da89e934621b",
+   "ticks": 1913533
+  },
+  {
+   "bars": 29546,
+   "clock_repair_applied": false,
+   "dataset_sha256": "3762491d1a105603e8ec8a0d6ee05a3fd26c7ef1c74f6810f76cee34a3a3a082",
+   "month": "202605",
+   "pair": "EURUSD",
+   "source_zip_sha256": "e5160bc3b7580e0c0f15599233f49173fd3bed0eba16ff6f83a8fc120a958e0d",
+   "ticks": 1443885
+  },
+  {
+   "bars": 31521,
+   "clock_repair_applied": false,
+   "dataset_sha256": "84bb3a145614794f776bb9f95dbcc7d4528518954efbce15c68a6c58d95e20b3",
+   "month": "202606",
+   "pair": "EURUSD",
+   "source_zip_sha256": "14ffffb6caee1776892eab154639961ef0a8e85bde74ddc283197b091901f708",
+   "ticks": 1420993
+  },
+  {
+   "bars": 32534,
+   "clock_repair_applied": false,
+   "dataset_sha256": "b423a10ca696597f8c87310135313e289a63c6e37f6b1a957bccee6faccdbb81",
+   "month": "202607",
+   "pair": "EURUSD",
+   "source_zip_sha256": "25caa278676f5404066ac21eeaf1adf169c9c88fc7aa19cf57370e85880b2dfe",
+   "ticks": 1380788
+  },
+  {
+   "bars": 30497,
+   "clock_repair_applied": false,
+   "dataset_sha256": "a3219144e1a1d34797443cefabe48847e3a4d384dce6bed7d9ad27294309145c",
+   "month": "202608",
+   "pair": "EURUSD",
+   "source_zip_sha256": "c3db221f9fdff5c930f07af01d9eb70e3485c3d6fe2c0f45b8b4e801dc6066c3",
+   "ticks": 1052845
+  },
+  {
+   "bars": 31505,
+   "clock_repair_applied": false,
+   "dataset_sha256": "23af16f7b896a3b649854f146405f944288d031f84d52521d58f5f52e5c3d9c0",
+   "month": "202609",
+   "pair": "EURUSD",
+   "source_zip_sha256": "73ce2fec935eca4290f696518f5ff0519f0abf751738ee20fffe8303ed338ebf",
+   "ticks": 1389506
+  },
+  {
+   "bars": 31169,
+   "clock_repair_applied": false,
+   "dataset_sha256": "2502c787ea0fc4605296572b305e56b456e2ed7cd2c0c1fcbcd953c4d53e43b4",
+   "month": "202610",
+   "pair": "EURUSD",
+   "source_zip_sha256": "1db5e70090f94f8c5902bbafae741e5418470f1574a2cf3aaa454f24a3c7a1d6",
+   "ticks": 1805682
+  },
+  {
+   "bars": 14362,
+   "clock_repair_applied": false,
+   "dataset_sha256": "57f378b9b11d12b5a052262a437ad1c5a8fb1bab3382b944e831391288e02a09",
+   "month": "202611",
+   "pair": "EURUSD",
+   "source_zip_sha256": null,
+   "ticks": 920616
+  },
+  {
+   "bars": 31419,
+   "clock_repair_applied": false,
+   "dataset_sha256": "09d9ec3f38fb0621c1ba00e0647155772f9e14c105e7dabb83863b19682c8633",
+   "month": "202111",
+   "pair": "GBPUSD",
+   "source_zip_sha256": null,
+   "ticks": 1906378
+  },
+  {
+   "bars": 32476,
+   "clock_repair_applied": false,
+   "dataset_sha256": "6518010de197fe71ad11f38c310bbd38bbdf183949b2da7ad7a9bd3b3c505879",
+   "month": "202112",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "c60bee6496995d6ea972dcb4a163e4324c554e6a46b7d433043cadbc23337e03",
+   "ticks": 1827681
+  },
+  {
+   "bars": 30453,
+   "clock_repair_applied": false,
+   "dataset_sha256": "8d9784cbc23d242544af20827ed73cc845d7a02e033df6ff3c8d1f9616baa362",
+   "month": "202201",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "b1439adf495082ec90a8fa556b1def1bd0c4b9256da99c40b6dde56b78b1127c",
+   "ticks": 1668277
+  },
+  {
+   "bars": 28684,
+   "clock_repair_applied": false,
+   "dataset_sha256": "3f0cd70778858140abeeabcb631a400c9763e1d3c172b575039fee76b1f09463",
+   "month": "202202",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "c3477d6502ea5d9807310d5d215a4e4f8e4ccbef9840d146735176d64b470424",
+   "ticks": 2067812
+  },
+  {
+   "bars": 32922,
+   "clock_repair_applied": false,
+   "dataset_sha256": "235ef5bc0e014c39d6f3ae9931869e742b786d5447a238a6e052fc164a8d3495",
+   "month": "202203",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "5f2f5fd05660c372d5178db935cf1ac85a4a30ed5ea12724fbf090591743a35a",
+   "ticks": 2832613
+  },
+  {
+   "bars": 29674,
+   "clock_repair_applied": false,
+   "dataset_sha256": "58552b1ee2846380391ce1d722224bb6b305a1ccc4a0a8f3e0c6c5915b969bd0",
+   "month": "202204",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "57cd6033fb7a104eadfed598ee6fbb3a5fb91c7a2a79e40fadac31ec76664933",
+   "ticks": 2264785
+  },
+  {
+   "bars": 31971,
+   "clock_repair_applied": false,
+   "dataset_sha256": "051409f6f35efdcd55167754404e3ab695e2dd9001cc5e981db028979521f189",
+   "month": "202205",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "69e31b45e41257c5eb96ca94fba7adcd2124b4e277a01ad7ab817ecb8dccca93",
+   "ticks": 2926954
+  },
+  {
+   "bars": 31484,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e3fdf6b7c48668b88a3ef6a4614abe46f0af8c28504cf0e51312c9a5b830867c",
+   "month": "202206",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "6c91c09f1baab7c691cde576836f8a44dc7cc2f8b97942b230cce90d8994b8d3",
+   "ticks": 3376110
+  },
+  {
+   "bars": 30146,
+   "clock_repair_applied": false,
+   "dataset_sha256": "75319b65a07dd3ebff678d726e6a9d36661484e0c20df927a2f2e18c36a2a334",
+   "month": "202207",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "2b3d08d0f547e38bc50f9cbfdb12309debdd2336599b99f878631dc3c342ec88",
+   "ticks": 3854085
+  },
+  {
+   "bars": 32937,
+   "clock_repair_applied": false,
+   "dataset_sha256": "7835c450b844a7bd5be0a971aa5173109bafa82a871a6ad4f25055bb08d9ff26",
+   "month": "202208",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "1d4d3473006cc3938f399675b927359d2be91c6ed83d896a7efdd7365f475d65",
+   "ticks": 3569248
+  },
+  {
+   "bars": 31149,
+   "clock_repair_applied": false,
+   "dataset_sha256": "843e3d307fdd3464dc5889956174b26866f40aa5e6ec0d72d2362eac36d2615a",
+   "month": "202209",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "3c0eb2358382a690bc452a70b1437b5e64615e7dca442bbcfbf64f853f82ca46",
+   "ticks": 4834358
+  },
+  {
+   "bars": 30630,
+   "clock_repair_applied": false,
+   "dataset_sha256": "3fdd348b359803c1328074bcf6462c98aa8b8db458d890ab265944f968541dac",
+   "month": "202210",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "d9f682a06ddde390d678c43f52ea5e09f65ebfd49f6523cac19f87f17df93d78",
+   "ticks": 6326252
+  },
+  {
+   "bars": 31565,
+   "clock_repair_applied": false,
+   "dataset_sha256": "facb24ecb4502e2382dc91ecb8f7c06e980fbbe8e3d21d7a09ab5d332c96b67f",
+   "month": "202211",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "52400c968297cb1edb2e04da4df8e160bbc40c8f6ffa96dddaf4b8198aadabc5",
+   "ticks": 5690692
+  },
+  {
+   "bars": 30880,
+   "clock_repair_applied": false,
+   "dataset_sha256": "0663c83c67a38af4813bf8b0c3cebc6c2c1fc6c8b424ef54398414130ae4bda2",
+   "month": "202212",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "083f472285d6781d986b1082cfc1ef77fe169259428aec97a96eddc82135f29e",
+   "ticks": 4311650
+  },
+  {
+   "bars": 31877,
+   "clock_repair_applied": false,
+   "dataset_sha256": "7ad7f81e47e7784ed7e403c0858c87039df48f5b0640290576794161f574df88",
+   "month": "202301",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "fb9c2deb9530475583f31fa591a011ed540575c2aa373ce33d87d37b8d21c1e7",
+   "ticks": 3569528
+  },
+  {
+   "bars": 25685,
+   "clock_repair_applied": false,
+   "dataset_sha256": "ae1c503f466ca7c2e413735c2431dbe5a791e0e5de923cc8f3096269be70d55d",
+   "month": "202302",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "fc49f3cb790bcdf20ce294fd8db083fde6bf16e15330f5901f52158dd9e54751",
+   "ticks": 2606271
+  },
+  {
+   "bars": 22947,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d2fd4b9e0d0ac92a03717e996e25f3e0db0112b4e236477f9720d6d67d1e59d5",
+   "month": "202303",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "950890b223b511ab91ce8ca7db42a6b328ad1a91e24d7e44c222a13ce305ccd8",
+   "ticks": 2488123
+  },
+  {
+   "bars": 19795,
+   "clock_repair_applied": false,
+   "dataset_sha256": "8b8aedac7ac7f735007c981569928c7fb1ecbd8e536b43a4e27e65fec5e5a964",
+   "month": "202304",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "729511430a2dedac0ce07a6fdd0e7a63a545575f4622b67033b56f265c9b5f4b",
+   "ticks": 1359824
+  },
+  {
+   "bars": 23310,
+   "clock_repair_applied": false,
+   "dataset_sha256": "5f14a4d5b8b55efb134634b93bcb8128cff9ef0397728a048e15b652de42fd23",
+   "month": "202305",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "a82d9f1eb874f07061a4e3c809a6183334b6c41d0dc3466074645a6c4dde70b6",
+   "ticks": 1477960
+  },
+  {
+   "bars": 21909,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c763e8cf96d2f58bbfff00878bf2f61c1209888512897966e6839846f7b97ce7",
+   "month": "202306",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "9661d7eb26196c7abedd9af1f56b8dc1334337956db7ed35f796242af65a2770",
+   "ticks": 1521918
+  },
+  {
+   "bars": 22091,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f5e0434dfcb852cd480bf6cff146c312df1377eb4a323b97baab54191b623c17",
+   "month": "202307",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "6a1f6c07c17d84977f66ef504d6b198ce7302810227ffaa3ff837f08a089792f",
+   "ticks": 1541196
+  },
+  {
+   "bars": 33037,
+   "clock_repair_applied": false,
+   "dataset_sha256": "46705be581f88629b832b9b77d008b5a0278c25a211630a0a02985640d723f75",
+   "month": "202308",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "445ee7abd179c38f06c70a57f7686f595e844bc8fc5148006b69c55e45ae810f",
+   "ticks": 2393897
+  },
+  {
+   "bars": 29596,
+   "clock_repair_applied": false,
+   "dataset_sha256": "dc08818d51cbe9aff8c7555b8fa0fa6e4c0ea24c87fdce77f128344b593d0e25",
+   "month": "202309",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "09b221d6245385fc420fbe328e0b9a0d99bb45dcb355c6f9905a4ea9a5fa8c59",
+   "ticks": 1944829
+  },
+  {
+   "bars": 32138,
+   "clock_repair_applied": false,
+   "dataset_sha256": "fb1cec0e1a2bf2c1ea5ac4b0541b4211d227bbe5c5ee9bc2ee0dcdf2b6f33477",
+   "month": "202310",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "94538d4a93927eb5368895e5a8c9d86144e4db3c4ad97c0b117d9d4c9407c437",
+   "ticks": 2105144
+  },
+  {
+   "bars": 31515,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f0d15580c8d5c8aaa3915ce0fa44995393afb28a3c9204ae0c27ff8980d95885",
+   "month": "202311",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "2261026bdabcafe94131616c50f3ef39c821be495b2aabf9bf4a202f23975641",
+   "ticks": 1946597
+  },
+  {
+   "bars": 28568,
+   "clock_repair_applied": false,
+   "dataset_sha256": "6126fc1157d1a6bd6660f28fb48bb60e4d138001e5ee8a6cb3d209b346ee0efc",
+   "month": "202312",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "19c5a40f4837d8d22311d4c040ae8a1ac0e13a7debb545a85abf3f4c05645a11",
+   "ticks": 2053529
+  },
+  {
+   "bars": 31938,
+   "clock_repair_applied": false,
+   "dataset_sha256": "353352624e284124b633baa5e14da1b78d1c3568d1c1ee46ea299fbddd0a9417",
+   "month": "202401",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "7b1f85196f65756b0f2fc02d6947bfb64c63674f1d5ddab76e29e5bd8ebb16b0",
+   "ticks": 2146970
+  },
+  {
+   "bars": 30124,
+   "clock_repair_applied": false,
+   "dataset_sha256": "b3fe88b8c89aa429393027bd9aa70c3f870d8376d7d757f96433d8146ca11cb9",
+   "month": "202402",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "a76a1e052d6712b5cf9496976c7071610bb7bf2d33fc9cf2147bc2faa21b2b6c",
+   "ticks": 1577446
+  },
+  {
+   "bars": 30022,
+   "clock_repair_applied": false,
+   "dataset_sha256": "988b606ad58df65a8e62324ee1a2746215b5d7bbde56fe648636922a3f107063",
+   "month": "202403",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "4371766467f291ebcf2b4988e1dee9c1a0f209345b9ac3f0b46e470eb0f16305",
+   "ticks": 1441689
+  },
+  {
+   "bars": 31540,
+   "clock_repair_applied": false,
+   "dataset_sha256": "6022c865aae41481d8a82e2aaffdb4e55374c7fc369ed288e62bb9cad9969789",
+   "month": "202404",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "5911434e85cd0c2c51728c364620141f12d70525a463bc62d1235e17b3b277c5",
+   "ticks": 1640965
+  },
+  {
+   "bars": 32327,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c29b1cbe323c3f149cc5423bfcdd905d3b73b938756d5b8e505bbc7a10d199d9",
+   "month": "202405",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "f3d8fc573314faff4f843ef7552cfe52c66e50470d75491a6c4815a2d7a3c932",
+   "ticks": 1438772
+  },
+  {
+   "bars": 28954,
+   "clock_repair_applied": false,
+   "dataset_sha256": "3640ced29bb69711d78192a69c7c0c40a4e5ac0cb34155bc9eaa571c58d67e80",
+   "month": "202406",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "231005bd03dde3e86bf2776a41c11c9a8a746f3c0bbc80c2ca547a29270bb7d4",
+   "ticks": 1247414
+  },
+  {
+   "bars": 32852,
+   "clock_repair_applied": false,
+   "dataset_sha256": "42a055aa94aa9969828c0217c4a925a5b98bfb5e682085ab797f27f39515df91",
+   "month": "202407",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "f6793a651a853ccea96566fb3d3c12279bfb43dac822df053aae23c01168cf14",
+   "ticks": 1668925
+  },
+  {
+   "bars": 31111,
+   "clock_repair_applied": false,
+   "dataset_sha256": "682fd7bff4d7f003d017522a7581335bcd40923698e812f7753c299b5e2bd5e9",
+   "month": "202408",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "6a64e0bff675dc7a5c266a9ebfa3e0d0ee77b15587f6d68f6a389335dbf14078",
+   "ticks": 1739640
+  },
+  {
+   "bars": 30401,
+   "clock_repair_applied": false,
+   "dataset_sha256": "01772778d62d1416dbd6369801e927f38c675be7251413b212c4055dbb9c0504",
+   "month": "202409",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "5a7366283daf56b33be6d2d8eec92265f2b05346cfb18d8bd422c0e5be2cb847",
+   "ticks": 1937063
+  },
+  {
+   "bars": 33054,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d952d82af6909c0c464dd125ef08dab2f1f6a9a73ae3941011820aab6faf7f50",
+   "month": "202410",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "9854be0fce7be1f93d356f7e055fad196d7c621ba0d48efa9bd0d426698d0c81",
+   "ticks": 2212830
+  },
+  {
+   "bars": 29387,
+   "clock_repair_applied": false,
+   "dataset_sha256": "4951e154a0e6f7b455eacddb419b08200c291774ba729928e6722c63ad2ccc24",
+   "month": "202411",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "444dd370c5867aacbbd2e35bfe5859f169fe2e10892ccdb3e8633e3fc3938f1a",
+   "ticks": 2745142
+  },
+  {
+   "bars": 30338,
+   "clock_repair_applied": false,
+   "dataset_sha256": "08acf8f835c74c7fa0c0aacd574f3d035683c7400fd1ef53a374a8a42cb969e0",
+   "month": "202412",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "11293d447fac7bf6172d35da2617988bd8422b17ed456c26dc6092e31003481c",
+   "ticks": 2152123
+  },
+  {
+   "bars": 31585,
+   "clock_repair_applied": false,
+   "dataset_sha256": "33ee737243a168058b4dff2fee700f65c4a9e4132a869024d1079fb748244b05",
+   "month": "202501",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "665455f96f31328ee663d1fe9088098c700fcbba8d85352cbc6fdb4f17cdaee1",
+   "ticks": 2660109
+  },
+  {
+   "bars": 28685,
+   "clock_repair_applied": false,
+   "dataset_sha256": "eb8131b54658c548a0b8ae79c07e16571009b942954eaa0e405df34923812a94",
+   "month": "202502",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "d26d6dc30825449f8702e624b86c1ed4f99818c68079e55332443ac42020ba85",
+   "ticks": 2193261
+  },
+  {
+   "bars": 30445,
+   "clock_repair_applied": false,
+   "dataset_sha256": "96f21a6e16fd90e5f21a4d5547ce623df4d712e7e62534d48ac39b3fca742c3e",
+   "month": "202503",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "a9c6f5fb61893b5401a311e087e4c58b35bcd46355ff5975d8fe994b4b23a842",
+   "ticks": 2078885
+  },
+  {
+   "bars": 31483,
+   "clock_repair_applied": true,
+   "dataset_sha256": "ea82947a4fec3518f8b5a2e31b63e5a8d0819e082435ed445bff98a2f7cf630e",
+   "month": "202504",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "26992f5f52916ebad920c6b0418c11617d0162788b605ba29e8c91d83d51678a",
+   "ticks": 3629551
+  },
+  {
+   "bars": 31068,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e52f9cb0e48e77693017482cfce1621a905ce119f2ce11ee73adbdd9bf42345e",
+   "month": "202505",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "5f2f52c3369d8c2b9b6cf0d96d79d873411790ca6cfc4d925b65fc41b2fca514",
+   "ticks": 1963424
+  },
+  {
+   "bars": 30479,
+   "clock_repair_applied": false,
+   "dataset_sha256": "4f919ceaf0663746e7b8fa2cafea2e6c395320dbb70e8dc6c7600e1d47c6d12c",
+   "month": "202506",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "5df15c03efe38568b70fe36190b05ad8823c508792200ace49f777237ac77374",
+   "ticks": 1831134
+  },
+  {
+   "bars": 32991,
+   "clock_repair_applied": false,
+   "dataset_sha256": "236757829f622ebcad696bcc8d9aa21db5b02e10a7ea0e9acd06ca9807257e23",
+   "month": "202507",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "fc66f83f9053f34712d2364a0b0117e35a91bb75728b3ec73d8d31d05ce7e408",
+   "ticks": 1820380
+  },
+  {
+   "bars": 30025,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f8adaf4b3234b7274d53edff14f000d729b589a5c9dc864c1ea78c728a06fb35",
+   "month": "202508",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "8de344ee735a29de667373a9a953458a10f126a5aeaded352f68fff2206f10d4",
+   "ticks": 1454417
+  },
+  {
+   "bars": 31442,
+   "clock_repair_applied": false,
+   "dataset_sha256": "a33d17b290cf422cbcf68bd8c7db26719fac40c77ba212fdf2edcdc160cec517",
+   "month": "202509",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "0db16580ae5f6e88c4c34471c67d85c65b8de01ca846fc57315a16c88080a115",
+   "ticks": 1686674
+  },
+  {
+   "bars": 32495,
+   "clock_repair_applied": false,
+   "dataset_sha256": "ff2717fc13b8ba0adde6d3934de921bf71df018c63b07ee7581149428007f02d",
+   "month": "202510",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "dac39820b1d49bbf90cb7be06c1f3fe8f18f024c81e29dfb7bfea9f73f0d8be8",
+   "ticks": 1788866
+  },
+  {
+   "bars": 29039,
+   "clock_repair_applied": false,
+   "dataset_sha256": "dfd6b4981fe9525083afe6107e2298793778fe49ba419a8fd1957e9773d23990",
+   "month": "202511",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "960aff134df0a9e5cc0a774c8e0951364f6772c4ab69f55ebd125024db3422ab",
+   "ticks": 1675253
+  },
+  {
+   "bars": 31295,
+   "clock_repair_applied": false,
+   "dataset_sha256": "10ce41a30d1770f56225302489f10f96e354c086c1836089157049b92a15988f",
+   "month": "202512",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "2e4babc75c0749ad617bf89ea73475705761ff9b1b6620c64ece375e38c83910",
+   "ticks": 1623208
+  },
+  {
+   "bars": 30108,
+   "clock_repair_applied": false,
+   "dataset_sha256": "3c75c09a06898cf31ac1c2abf37f27d04b71753500e168726a8da4eb059e9dde",
+   "month": "202601",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "e6d9381768da14a72cb1d40511954e9df8c465330ef3e39b815236540ec6eae8",
+   "ticks": 1808163
+  },
+  {
+   "bars": 28669,
+   "clock_repair_applied": false,
+   "dataset_sha256": "67ec04e80bcf4cb2287b60da3c64992f151dca10d87b6128eed902fb16fa6398",
+   "month": "202602",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "02505c92d460de9dab12bea54beec99203d55540794097196b8ec50fcac7a21b",
+   "ticks": 1631274
+  },
+  {
+   "bars": 31946,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c480b7af09599da46b84a5d5f99856919b0c6b51a517145f5395ea01d0d81499",
+   "month": "202603",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "2ef2c940b8bfff05ff7a06392bd710038ccf5db05ee54ede8780fddebd21c36e",
+   "ticks": 3206939
+  },
+  {
+   "bars": 31477,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f0134345b5e1916de5bc59503c16e404a891ca9489c27f379cdf1011b7cd1a04",
+   "month": "202604",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "52b1cf34b4f0d38af3ccfa1e01b14175b1538d912a1e87d72618167d10f5081b",
+   "ticks": 2377655
+  },
+  {
+   "bars": 29385,
+   "clock_repair_applied": false,
+   "dataset_sha256": "fcba2d987c7957540e96dc19ddf78a61eb44613519485101b712e0722015ed0c",
+   "month": "202605",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "8387d93d6751f761e0cb5ae92a518e84c72701e4a5acf3b605c696184d69e288",
+   "ticks": 1907551
+  },
+  {
+   "bars": 31533,
+   "clock_repair_applied": false,
+   "dataset_sha256": "8bef8726be07648909e07a7b7ef0576c1ff3962a61a253e660db217c5b5c6d8b",
+   "month": "202606",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "ada9f83d1c976f43392bceeda297b4650fb87690cf7b8a38880e1a415e80bc6e",
+   "ticks": 1995283
+  },
+  {
+   "bars": 32533,
+   "clock_repair_applied": false,
+   "dataset_sha256": "717b808242a3b529a84efdcde8829a99d1dee07bf3776eb0dffb799e79ccc2a2",
+   "month": "202607",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "3cf649ed7a5c0b8e33dbf8076e8a685114b4dffbb04e7ce1cbfef7e24d6d8303",
+   "ticks": 2214539
+  },
+  {
+   "bars": 30522,
+   "clock_repair_applied": false,
+   "dataset_sha256": "4d394ad96675ea1b5b1cdedeae53d4cd37b28c6eca744bdc3b6ac552dc892361",
+   "month": "202608",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "9188241e07d4dc8a002b972a64924054474598fee54947df1968c7fb238e9353",
+   "ticks": 1616415
+  },
+  {
+   "bars": 31522,
+   "clock_repair_applied": false,
+   "dataset_sha256": "6d3ac4d36b7fe610b93e3e8a7080d0f67ed339eb62e616023b6b4d15363b3ec2",
+   "month": "202609",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "6e0c98368fe1753ea18d39af9d5a2b660fb4bce5a1aeac00e757a8c7018c42f6",
+   "ticks": 1942965
+  },
+  {
+   "bars": 31165,
+   "clock_repair_applied": false,
+   "dataset_sha256": "0cd7394b426ef8f6e198f6869196d4030a62b3e253fa8ea78e9487b0b9462507",
+   "month": "202610",
+   "pair": "GBPUSD",
+   "source_zip_sha256": "1962f429dcfceb6cb721be5d02371bc4406450e2b7debf66070ab8dd218efd56",
+   "ticks": 2077198
+  },
+  {
+   "bars": 14357,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f57822b6905246117da40d1266d39d5fd40c0cc56b18b3000235ee6b530ebe44",
+   "month": "202611",
+   "pair": "GBPUSD",
+   "source_zip_sha256": null,
+   "ticks": 973006
+  },
+  {
+   "bars": 31526,
+   "clock_repair_applied": false,
+   "dataset_sha256": "07990c157e640847b5881e04afbf430d0fa8dae81dbb6d043e46dc5f724f99de",
+   "month": "202111",
+   "pair": "USDJPY",
+   "source_zip_sha256": "c4812da92dbb735f16cc6c1bb0d97963e75cb0fdf4b408e1532ed0cde057ace4",
+   "ticks": 1789049
+  },
+  {
+   "bars": 32437,
+   "clock_repair_applied": false,
+   "dataset_sha256": "6a8cd72d73391f808221eaefa9c22564aa0a335e466efcaa6e2d52b0bf2336b0",
+   "month": "202112",
+   "pair": "USDJPY",
+   "source_zip_sha256": "01b34b00ca2aa88f38a922f1a892a8689c3f68d2b034943948787d328431e0ff",
+   "ticks": 1496113
+  },
+  {
+   "bars": 30459,
+   "clock_repair_applied": false,
+   "dataset_sha256": "de2636284fb201d45e854db32a1c99a7776e2ab544da96102558dce83d4ffbee",
+   "month": "202201",
+   "pair": "USDJPY",
+   "source_zip_sha256": "c83a8c6b0b6a4d17d5f1a0e9e4b7ef30c68763eb048a7091efba95e89b6e703f",
+   "ticks": 1471188
+  },
+  {
+   "bars": 28685,
+   "clock_repair_applied": false,
+   "dataset_sha256": "2adc34d72cde6b17e71afdaf868954263f0b628db640240745c94feb10b08f96",
+   "month": "202202",
+   "pair": "USDJPY",
+   "source_zip_sha256": "6cfb325eec094ff427a6c8e7a8bf1ac18a9ed5ceaa19a106c6d106cdaf9124c7",
+   "ticks": 1643783
+  },
+  {
+   "bars": 32916,
+   "clock_repair_applied": false,
+   "dataset_sha256": "09aa237413d3e7e030a995cb525042102df4808d47bbbb2b4e6660421f6ce5c8",
+   "month": "202203",
+   "pair": "USDJPY",
+   "source_zip_sha256": "1eb49a26edca3e7eb51854dcf9aea2f03a68bd88efa9db8f29d12358d4d24b49",
+   "ticks": 2176050
+  },
+  {
+   "bars": 29675,
+   "clock_repair_applied": false,
+   "dataset_sha256": "261c54a0cde13906b47e0ed50f3aa7ec02ce5f3d8d87d2ce44318f77e1e96945",
+   "month": "202204",
+   "pair": "USDJPY",
+   "source_zip_sha256": "42a317c274fc5c1a4e4a6b8e4e8ca7ebb9d6bee10d736956a1ed5e2d5823446e",
+   "ticks": 2670711
+  },
+  {
+   "bars": 31974,
+   "clock_repair_applied": false,
+   "dataset_sha256": "8b99f48494d97457f9470293ffb074f7acc6dd505728c3927f393ac57a6e7f30",
+   "month": "202205",
+   "pair": "USDJPY",
+   "source_zip_sha256": "a128cd0183d75b4286b81340f7aedbcdfee6222333ae2602f7b840ab395c49a6",
+   "ticks": 2998335
+  },
+  {
+   "bars": 31563,
+   "clock_repair_applied": false,
+   "dataset_sha256": "734fec5b34886a141a07beb9528318f467f40f18e905889b407b4240f13f97cb",
+   "month": "202206",
+   "pair": "USDJPY",
+   "source_zip_sha256": "676af911cc7dafcb88722860e539f9ecd48fa56a89633e1719b24b5933ea1e79",
+   "ticks": 3382448
+  },
+  {
+   "bars": 30120,
+   "clock_repair_applied": false,
+   "dataset_sha256": "37e32e6a2824a1a0cc7ec5bf2d66c673bffe217561763ca35586c59c341c2338",
+   "month": "202207",
+   "pair": "USDJPY",
+   "source_zip_sha256": "7db42eb39b6ad199203662b128e9cfe19e172a08054fe5a8f2332b0350d78413",
+   "ticks": 3112941
+  },
+  {
+   "bars": 32903,
+   "clock_repair_applied": false,
+   "dataset_sha256": "b036c4c026a285b2eea3e178449aae4e5daa9c626758e0433f960fadebddbe15",
+   "month": "202208",
+   "pair": "USDJPY",
+   "source_zip_sha256": "9bb9292fbdb2d08b7869f5397a0c05ff091450490cfa80ff16ec8cd1a2dfd77d",
+   "ticks": 3523268
+  },
+  {
+   "bars": 31104,
+   "clock_repair_applied": false,
+   "dataset_sha256": "65a84750e50f3c81e1577c5b273a48bc8ec5ac5f3327ce81a4e8a10004cc14fc",
+   "month": "202209",
+   "pair": "USDJPY",
+   "source_zip_sha256": "477be0b15b541c46d0c39a77229f24cef4df941a4def565ad64661269b1408f3",
+   "ticks": 4667504
+  },
+  {
+   "bars": 30608,
+   "clock_repair_applied": false,
+   "dataset_sha256": "19448032dee320f41efe59d17605c2d7cfdafad1c6580e683548550589d0f904",
+   "month": "202210",
+   "pair": "USDJPY",
+   "source_zip_sha256": "5730ece3d8e76f2b262e007a606c079cf0267879bd303fa435f3a766884cbde8",
+   "ticks": 4256317
+  },
+  {
+   "bars": 31527,
+   "clock_repair_applied": false,
+   "dataset_sha256": "7c9f62e108a4a6ea4430eac40ebe866a24f76000442d8033ca9435172285cb5c",
+   "month": "202211",
+   "pair": "USDJPY",
+   "source_zip_sha256": "badf87b331af4dcb10f806cf613e1bf70c01796b8a84bf86c212ba0d035911c0",
+   "ticks": 5087406
+  },
+  {
+   "bars": 31063,
+   "clock_repair_applied": false,
+   "dataset_sha256": "dceab8bd834717f1c26be1089cbfc1a17862ba0d2d3d55ba5a8fe1d55f412acc",
+   "month": "202212",
+   "pair": "USDJPY",
+   "source_zip_sha256": "5c1f2e939e2f981c0874bb1e862b57cb09fe14c98d19ebce5ec883a2b239e515",
+   "ticks": 4599123
+  },
+  {
+   "bars": 31883,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c402f38bd50198aa91f46254fe8001314c5c665009df2502e3c61fa2531bb442",
+   "month": "202301",
+   "pair": "USDJPY",
+   "source_zip_sha256": "7e26bc16fee2b69af4eaa71e5eac0f52c4f0a437cc6bd72c9816209a449d2d3d",
+   "ticks": 4708874
+  },
+  {
+   "bars": 25606,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d315a6fdbb14dd7417466fadb74e91cda339ccb6e51756514ad85aa09d12d1c1",
+   "month": "202302",
+   "pair": "USDJPY",
+   "source_zip_sha256": "0fe1a6da2044ca60bed4a94f9c92f96bd59abb21d130597feb70918d645b14d1",
+   "ticks": 3699387
+  },
+  {
+   "bars": 22987,
+   "clock_repair_applied": false,
+   "dataset_sha256": "aecaf8f83b7f096bc841f2a4652812c2b8309a442ce31205e3bbf4035711ee1f",
+   "month": "202303",
+   "pair": "USDJPY",
+   "source_zip_sha256": "6ef90c621e3d2d1cbfb654318a5bc67a701059d5bd08aea769fb6013b58adf7f",
+   "ticks": 3929823
+  },
+  {
+   "bars": 19952,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c1b1e39a6a7cf4c7a98753f7f6f6dc88ca709cef372f46a051547b59a57aef42",
+   "month": "202304",
+   "pair": "USDJPY",
+   "source_zip_sha256": "7642610fc10452e6e5c4d3395fadd48d25519a8d579d75f686fc6dbb4d565d89",
+   "ticks": 2593062
+  },
+  {
+   "bars": 23229,
+   "clock_repair_applied": false,
+   "dataset_sha256": "fe7fdf9457fff1aab6b20aeaae7d488c16f0a1b6dd81712c6af05348eda38a08",
+   "month": "202305",
+   "pair": "USDJPY",
+   "source_zip_sha256": "a611e6d949c81ef6f67e50a46e16698d39256c108b11668427580707664e5690",
+   "ticks": 2900534
+  },
+  {
+   "bars": 22033,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e87ec6702de80763757621203437f14e02c1bd1bed6aeef36f677307f56be163",
+   "month": "202306",
+   "pair": "USDJPY",
+   "source_zip_sha256": "41b2a133e93543a42d6d62f707e4575c1b79f031fec203445f4185860f32e0e5",
+   "ticks": 2359994
+  },
+  {
+   "bars": 22213,
+   "clock_repair_applied": true,
+   "dataset_sha256": "4a9a357452e6e1bf5477450c8c7f1a381201fec2f55ac21cc59d24bfe6072037",
+   "month": "202307",
+   "pair": "USDJPY",
+   "source_zip_sha256": "90e9503704693d5263678cce86a4b589c64adfebf9ff5f756f55c2ab08aaa522",
+   "ticks": 2508474
+  },
+  {
+   "bars": 33036,
+   "clock_repair_applied": false,
+   "dataset_sha256": "4999ffe9373e3619ee5a8b553560a7a68c611f14a8b0a0aecf0e2a61f43699b7",
+   "month": "202308",
+   "pair": "USDJPY",
+   "source_zip_sha256": "e9b1a60f96f0ad9e1e629f8ea3b3851e340cc6ee72bf668c6ca411c2539e13aa",
+   "ticks": 3486327
+  },
+  {
+   "bars": 29645,
+   "clock_repair_applied": false,
+   "dataset_sha256": "bbf030d35993c00c0d2ee7d48ffaef0b673917233551e82a5ea9b0866673b3e0",
+   "month": "202309",
+   "pair": "USDJPY",
+   "source_zip_sha256": "f57d09f8de978d940369ce43431bc527f41f36a114c1a92e5988b84e10137139",
+   "ticks": 2540598
+  },
+  {
+   "bars": 32135,
+   "clock_repair_applied": false,
+   "dataset_sha256": "877dd4780d47adb40df2afd390b912fc40aa5a1df5c165b745219a9bff43bf8d",
+   "month": "202310",
+   "pair": "USDJPY",
+   "source_zip_sha256": "af6b1feb48a1110199a51a12665dc1fc64816b5ecb5d4185b79ff30ceb34a7be",
+   "ticks": 2463383
+  },
+  {
+   "bars": 31535,
+   "clock_repair_applied": false,
+   "dataset_sha256": "8aba887d6eebc0be798cc128ddfa5f5d88f4a7cd89ab724b2037b26bef51471c",
+   "month": "202311",
+   "pair": "USDJPY",
+   "source_zip_sha256": "328cda0669d3cd1e87014b4a0b553a69938b5a02c72d39ee97c046adf0973db0",
+   "ticks": 2492773
+  },
+  {
+   "bars": 28703,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e12444b6712341bc8e56c38b36f284e406bd4a3423345eb36a3e8d8cae1a39f5",
+   "month": "202312",
+   "pair": "USDJPY",
+   "source_zip_sha256": "08b9c22001c4276dc06cf0069db8f4d7b88af54000fa82f1442862f4a92be30e",
+   "ticks": 3807556
+  },
+  {
+   "bars": 32048,
+   "clock_repair_applied": false,
+   "dataset_sha256": "31282b10aa83cc854cd7c06ab1f9b397150d287cb6ceeac1ef6b6c45a4c0d8e0",
+   "month": "202401",
+   "pair": "USDJPY",
+   "source_zip_sha256": "14e0b15744f22182a5c3fe7e7f0ce37cfc8bb7873e4f8db2e2855df3fed3193e",
+   "ticks": 3758424
+  },
+  {
+   "bars": 30159,
+   "clock_repair_applied": false,
+   "dataset_sha256": "71b2b31156cc331b76e1669cf294ed80f075b6f31721848b31ffbe76fb2eb660",
+   "month": "202402",
+   "pair": "USDJPY",
+   "source_zip_sha256": "645545e5512e6e2d4e75a63b2dd033058ff8f3a6e0eb18b1068190c63bbb01c1",
+   "ticks": 3129182
+  },
+  {
+   "bars": 30082,
+   "clock_repair_applied": false,
+   "dataset_sha256": "dfe0814b4f246fbac602dabbdc114814594a3f276f9282608e74fc321e90f3db",
+   "month": "202403",
+   "pair": "USDJPY",
+   "source_zip_sha256": "0f519261560d111e9e11c0b744426551b065b90c0b4fa5b91524702e74f68e1c",
+   "ticks": 2721622
+  },
+  {
+   "bars": 31604,
+   "clock_repair_applied": false,
+   "dataset_sha256": "fed47f7fc4592af47acaf105670be25d0ab801df0d91e73d9c48814591d23518",
+   "month": "202404",
+   "pair": "USDJPY",
+   "source_zip_sha256": "a4f0271c3c4875beb3c2c81fffe6a0c4a81524fcb466c7ddc145e548554555d9",
+   "ticks": 2371006
+  },
+  {
+   "bars": 32549,
+   "clock_repair_applied": false,
+   "dataset_sha256": "663f0e8961cdd382ca61a98710a04a090cabe4d34b0d30d194b960a15ff4627b",
+   "month": "202405",
+   "pair": "USDJPY",
+   "source_zip_sha256": "c7b8f95af72962d9f0ce25c84a52a4fc2311a7ca39a1033a9a9c876a33dc78ed",
+   "ticks": 2199453
+  },
+  {
+   "bars": 29093,
+   "clock_repair_applied": false,
+   "dataset_sha256": "7a907fe434eb807141983e47ef555501e9308e203b6f67de3c840a4b5a4047dd",
+   "month": "202406",
+   "pair": "USDJPY",
+   "source_zip_sha256": "4f5c7d018a201c20b32d701f900df1db5145bd06f4c2ae0522cd2a88c3a39097",
+   "ticks": 2232517
+  },
+  {
+   "bars": 33008,
+   "clock_repair_applied": false,
+   "dataset_sha256": "5d2cc59e669c6bf1d7020b6e0e691bfa8642a2a10c93193869b413e1aeb9d631",
+   "month": "202407",
+   "pair": "USDJPY",
+   "source_zip_sha256": "697377a6aa0162e258aee8c64dc0934e54dad47fac0a4cea5db49f30a2ed54c3",
+   "ticks": 3457023
+  },
+  {
+   "bars": 30959,
+   "clock_repair_applied": false,
+   "dataset_sha256": "bc405bdccde72189e12acb26d63ff44510d9fcc4fc31834f589ae4135ee2942b",
+   "month": "202408",
+   "pair": "USDJPY",
+   "source_zip_sha256": "a053a6f5579a136429b7af69acc61a9ab8d41be375e32e1ec4282f87f6b5ade9",
+   "ticks": 4990001
+  },
+  {
+   "bars": 30444,
+   "clock_repair_applied": false,
+   "dataset_sha256": "ef4d826318bcaf82863bf6a9e2c4fd6197356b944cccf32eb824b4178951c98f",
+   "month": "202409",
+   "pair": "USDJPY",
+   "source_zip_sha256": "f401f72a9850e6d99346f0f798913d44dae3a218b22fb011eef71614967def6e",
+   "ticks": 4580404
+  },
+  {
+   "bars": 32065,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d98644939ad77a5a8ecdcdd23ea4e4778881fae0ee27b64d80e0495909af3bc2",
+   "month": "202410",
+   "pair": "USDJPY",
+   "source_zip_sha256": "72b84a2fceeeed31ec97779d5d6e8cac36094ad2bdad8bbef3638aad3d9866d5",
+   "ticks": 3499022
+  },
+  {
+   "bars": 29541,
+   "clock_repair_applied": false,
+   "dataset_sha256": "8e7e4077d495116ccab632f1e8eafb8cf7ac764395cf4bc46843b6ecb991d483",
+   "month": "202411",
+   "pair": "USDJPY",
+   "source_zip_sha256": "eba53fbf4eceab7c752d9ee28b3d7a2ac4a9e0237d43d2b3edc40c2694cb935f",
+   "ticks": 4379881
+  },
+  {
+   "bars": 30472,
+   "clock_repair_applied": false,
+   "dataset_sha256": "a893901fdfb8330b7c1717baa0aa456a5bf850f0166cbcc02f74bd076af4ae88",
+   "month": "202412",
+   "pair": "USDJPY",
+   "source_zip_sha256": "183cf8de616041210f57f0792a7b365c3478b75c54643b1cf6711ddf0d60c526",
+   "ticks": 3519331
+  },
+  {
+   "bars": 31539,
+   "clock_repair_applied": false,
+   "dataset_sha256": "1c2195c85a0c2ebbbb73816e884846c9d40bdd6b4d58531c9e814cb7d29cb3c1",
+   "month": "202501",
+   "pair": "USDJPY",
+   "source_zip_sha256": "72834b8a2d3c553e76018a8a3724af64ac30de4ec7211875378887b73232a896",
+   "ticks": 3467097
+  },
+  {
+   "bars": 28680,
+   "clock_repair_applied": false,
+   "dataset_sha256": "10e24cd998e79e4cf1cadf60f078cbadd9228968113026c229a24f4e3f227d4b",
+   "month": "202502",
+   "pair": "USDJPY",
+   "source_zip_sha256": "88f3e3da7aee1f11a878695b01788a6846d71c01726b5042c6b3bfb4d672f0d3",
+   "ticks": 3260155
+  },
+  {
+   "bars": 30402,
+   "clock_repair_applied": false,
+   "dataset_sha256": "cef165c48b443426199fd7b17dd664d6011def31fe6f989a6eb40f2ad56285b5",
+   "month": "202503",
+   "pair": "USDJPY",
+   "source_zip_sha256": "10aa0b18aa03f5ad4c71d055ed76ec5675ef25a55c6fac5c2f4df81ba8b90ce5",
+   "ticks": 3915365
+  },
+  {
+   "bars": 31477,
+   "clock_repair_applied": false,
+   "dataset_sha256": "9edaacc98ab1385202d56847b9fe02e03e18490cccc3da3e8f5c024c6ce8d2d4",
+   "month": "202504",
+   "pair": "USDJPY",
+   "source_zip_sha256": "7808382767f7da6177ac45aa3f2e0d1f99df8773c73c7a21d0efedb5fa89476c",
+   "ticks": 5539888
+  },
+  {
+   "bars": 31156,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c94bdc0d277d8049371985b67134303493bd4767642773a24440a64eb377ad72",
+   "month": "202505",
+   "pair": "USDJPY",
+   "source_zip_sha256": "c426c0fe2b83f37b81ab8fa25d44f357d097fceee97bbbf15792dc5d50ae3301",
+   "ticks": 3132356
+  },
+  {
+   "bars": 30544,
+   "clock_repair_applied": false,
+   "dataset_sha256": "bd798900b4f2f2b9b0d443c1b4af2d4a0ea2e634486160b15ff80ca19f0364e6",
+   "month": "202506",
+   "pair": "USDJPY",
+   "source_zip_sha256": "6706803e22650ab4cab4a6a93048f1ea9064cb2dd5ab3e7c82c880c3eb6b4bdf",
+   "ticks": 2433957
+  },
+  {
+   "bars": 32941,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e41515a203b97af7ce094ca0d99f6622e279495d2df7f90abd879a401bbb56bf",
+   "month": "202507",
+   "pair": "USDJPY",
+   "source_zip_sha256": "edee5fd7945c2462fe8bd906b9e9fd1bab73e2bfdf2d3722decea3f5fdeb3a17",
+   "ticks": 2171870
+  },
+  {
+   "bars": 30089,
+   "clock_repair_applied": false,
+   "dataset_sha256": "abe2939e8ab7dc05d5a64e5435482dacfc4ffbcadc03a09e68c91872ac6f2dda",
+   "month": "202508",
+   "pair": "USDJPY",
+   "source_zip_sha256": "a4dbeb61d3b0874478fa19828e018521d7b2c8a1f71809a553433ceff48eed4a",
+   "ticks": 1801595
+  },
+  {
+   "bars": 31552,
+   "clock_repair_applied": false,
+   "dataset_sha256": "5aa855133407e8b59061c4260b7346a997fdd224b489c6507e3b603b847e6a2c",
+   "month": "202509",
+   "pair": "USDJPY",
+   "source_zip_sha256": "9e75151249f44e6583aa09e179966ad92ac125caf6d4671ffc8c05045f7ba671",
+   "ticks": 2032079
+  },
+  {
+   "bars": 32579,
+   "clock_repair_applied": false,
+   "dataset_sha256": "4ca2628099503fdf55a51f5009ccaa8fc62d3c2197298730b0393aeb44d1d52e",
+   "month": "202510",
+   "pair": "USDJPY",
+   "source_zip_sha256": "1d0d6b29397afaab6f8052d96c5a63d091d34b3d2c2394514c176f00f6ab9e30",
+   "ticks": 2369017
+  },
+  {
+   "bars": 29120,
+   "clock_repair_applied": false,
+   "dataset_sha256": "19a6003ff37806f2baccfdff14dd9be62853b28edf11582667af148d7b659a1f",
+   "month": "202511",
+   "pair": "USDJPY",
+   "source_zip_sha256": "50bff6aef8ba685e732d377ae9037066f3f39ae4666388822cb0d9fbd72d5915",
+   "ticks": 2025470
+  },
+  {
+   "bars": 31565,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e38acf1cb92418736bbe15367e41b12e932b4807d26e5a14b10ae93b65593c17",
+   "month": "202512",
+   "pair": "USDJPY",
+   "source_zip_sha256": "6e6dd578d2433bfbc078b34ba9f6cb1c4cc2bff629deed795e4239cda525a662",
+   "ticks": 1891720
+  },
+  {
+   "bars": 30129,
+   "clock_repair_applied": false,
+   "dataset_sha256": "320ad365e0992a34a70116beeb726682290d03e82d812e4a40c5d8d55c202333",
+   "month": "202601",
+   "pair": "USDJPY",
+   "source_zip_sha256": "b2d97c5027652ba06c30fa2d3bdd3f4f3ef46a12c4394f77f250cbb29f56a67e",
+   "ticks": 2201188
+  },
+  {
+   "bars": 28732,
+   "clock_repair_applied": false,
+   "dataset_sha256": "bf2488bb86c2cdf971c11cf3dc49c494f61e7ab255cb4ad41d9d6bed4f21e4c8",
+   "month": "202602",
+   "pair": "USDJPY",
+   "source_zip_sha256": "f122bf2ad821fe92c5f66ac8786a6fdd6572cbc427f8f218321026fb00a4d000",
+   "ticks": 1994068
+  },
+  {
+   "bars": 31932,
+   "clock_repair_applied": false,
+   "dataset_sha256": "0bc74c4df62be110f3df1ca87a86459b564196a3449ab6c515e0a4aad6384f1c",
+   "month": "202603",
+   "pair": "USDJPY",
+   "source_zip_sha256": "8398e33139eac5556f2f3236f5ada56cb89b819c856d34979075ba793be5b555",
+   "ticks": 2711717
+  },
+  {
+   "bars": 31472,
+   "clock_repair_applied": false,
+   "dataset_sha256": "79f86cacfedab270b488e780790cd0050c20d2e5bc52e96181f6a99494751d43",
+   "month": "202604",
+   "pair": "USDJPY",
+   "source_zip_sha256": "c6138a2dc8603eafa8114ae94d06e0269ba30647c97994856bd75c197c935cbc",
+   "ticks": 1963455
+  },
+  {
+   "bars": 30055,
+   "clock_repair_applied": false,
+   "dataset_sha256": "64dcae47155fbce5209a6a566c721afd009fbb7568b6f9330f02969efd830dbb",
+   "month": "202605",
+   "pair": "USDJPY",
+   "source_zip_sha256": "b79c8f4195f7d48208c1be2f91afb04018ebcc0c2149cc11688eb4e1905324a6",
+   "ticks": 1509937
+  },
+  {
+   "bars": 31249,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f94e0267ab9f27f524387d259fe75d950dde838fc4a574e59e7561a0ea1cf560",
+   "month": "202606",
+   "pair": "USDJPY",
+   "source_zip_sha256": "fd3d070fa363814f9241eaa63da18cb4d1d8ad33c2a4915ca70aa4d9fe8ebce3",
+   "ticks": 1335286
+  },
+  {
+   "bars": 32584,
+   "clock_repair_applied": false,
+   "dataset_sha256": "81dbe4aafbb05d8ab73a5509ba3b7db0f6f323178f2f4739ab06c6827d794bc2",
+   "month": "202607",
+   "pair": "USDJPY",
+   "source_zip_sha256": "922733d7f8ac42ab26e0570f5f3b9e7ed7ff98bf45c4b5eec5f0f18b9077c986",
+   "ticks": 2155282
+  },
+  {
+   "bars": 30564,
+   "clock_repair_applied": false,
+   "dataset_sha256": "8b099dd4f4692b972012174b64e78833c43d75f86b7da5216ac9f0a5b138e0f2",
+   "month": "202608",
+   "pair": "USDJPY",
+   "source_zip_sha256": "a553865aff5886c131a29edb4bdfc05943bd13c05597f286cba0d6c528a2cd7d",
+   "ticks": 2079298
+  },
+  {
+   "bars": 31588,
+   "clock_repair_applied": false,
+   "dataset_sha256": "8ddd93d519d8ac43933005ee0793ba555e31cb714372b955582a30fed130e85a",
+   "month": "202609",
+   "pair": "USDJPY",
+   "source_zip_sha256": "b0af73ccf7d757be9de4a47a346da2e1d83b27e6bec7b5e44474e99d94ebccf4",
+   "ticks": 3482154
+  },
+  {
+   "bars": 31188,
+   "clock_repair_applied": false,
+   "dataset_sha256": "73f9e747b509170ccf3784491960868b6803240ec9aff89022ca4385566fe247",
+   "month": "202610",
+   "pair": "USDJPY",
+   "source_zip_sha256": "b684bd45ae91208f907d8e78668b67b1093da7169a71397a2eaee9c44957d4bb",
+   "ticks": 2503031
+  },
+  {
+   "bars": 14361,
+   "clock_repair_applied": false,
+   "dataset_sha256": "96b18ae09c26df99292e042d7813354cd0f1251e13cb76d37c51f4127ec83970",
+   "month": "202611",
+   "pair": "USDJPY",
+   "source_zip_sha256": null,
+   "ticks": 1381732
+  },
+  {
+   "bars": 31461,
+   "clock_repair_applied": false,
+   "dataset_sha256": "874468a8dfc95e45d4a3d011c1a1f4cab9b63537214f0f886c2693230d1a20b4",
+   "month": "202111",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "aa7237b580f3afb1965855168c7142b3009bb2d31754fde9a24c5d8098c304ba",
+   "ticks": 1461424
+  },
+  {
+   "bars": 32425,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d63387324ca37eebe9f9881f782a9a3c6988e9c9d761e9106fb6aea5dfd7390f",
+   "month": "202112",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "89b5a94c1c656407647e1f76e0a2c219ddff8c6649fb39c3bc562f1cbae96465",
+   "ticks": 1301973
+  },
+  {
+   "bars": 30415,
+   "clock_repair_applied": false,
+   "dataset_sha256": "713284c98b3284ef896ee9bfa5d96a2a2f6d890c4f6e17f49a1e95a868425813",
+   "month": "202201",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "ca40b4230850d2f020b73b0c22cd253c72b9e79bd2290f6487c2f568b936de95",
+   "ticks": 1473171
+  },
+  {
+   "bars": 28686,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c5cca6c09e84033fe2711dd74da7d438901d27127fe8ce5e42a8ff2f646db613",
+   "month": "202202",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "5296261e63dfca2bb470507cc29c06932127de1f3b3d1110f95aed1c9ab5fe48",
+   "ticks": 1881899
+  },
+  {
+   "bars": 32897,
+   "clock_repair_applied": false,
+   "dataset_sha256": "07b9d9c80089ecbf8f96a73bc7fe5a8e5644459e67c14f95f8ff885d17b566e3",
+   "month": "202203",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "68cd97ae60eade1c8b4ab852cdb320f695c390f9fb7cab7951ffda5f24ffbb11",
+   "ticks": 2119829
+  },
+  {
+   "bars": 29651,
+   "clock_repair_applied": false,
+   "dataset_sha256": "a2ec6d32d7688ddf946f85458afe199de444b14fd4eb123ddc3ddf5e61cc7b81",
+   "month": "202204",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "84bf09ff3689c24743839293b228796729cab36e95efcb584075c39bf4a2baac",
+   "ticks": 1554334
+  },
+  {
+   "bars": 31869,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f6f123bb0237a260fc193a21b4d7cc7fd4fcf6e81c44f2d8f548e797fb9fd1bf",
+   "month": "202205",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "7703b289635d7295b3ef9080f5196c42667288b98263789e8ae4f818c9b8d9d1",
+   "ticks": 2528457
+  },
+  {
+   "bars": 31358,
+   "clock_repair_applied": false,
+   "dataset_sha256": "26f24c6440c6663337102c6104b360f58fd47e9872f8b19a9d70ead179fd63ba",
+   "month": "202206",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "b92f3bf4c2d2a5189dd7d11010aad0a105e8877f88bc49816313f3ef8d6650f4",
+   "ticks": 2493429
+  },
+  {
+   "bars": 30090,
+   "clock_repair_applied": false,
+   "dataset_sha256": "4f629a1e773e8984b1f25420d6c92e5c9fba9ce9aca18897e4976591b90c9b75",
+   "month": "202207",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "36c7b0153d3bd2f60c566e88f00977fa9d51d12e112a3ef271524577fc880b9c",
+   "ticks": 2659902
+  },
+  {
+   "bars": 32913,
+   "clock_repair_applied": false,
+   "dataset_sha256": "9a2ad76aaeb3514b63336a06a5a4fa8c27b6e35703702d6e6d45a758e7ca3eff",
+   "month": "202208",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "fcc5e3541f641eeb1e230fceb52a716c808f46cd98f04df2d7d8e22448d9c49b",
+   "ticks": 2445725
+  },
+  {
+   "bars": 31040,
+   "clock_repair_applied": false,
+   "dataset_sha256": "31e377a1942bdd943f4f82c264564df13e8d7f524dd45e99352eb92363365113",
+   "month": "202209",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "11c2cb9c26db1278723d1061d28f0477e446cf5f331f130b0df68fb3163f0d5c",
+   "ticks": 3305824
+  },
+  {
+   "bars": 30541,
+   "clock_repair_applied": false,
+   "dataset_sha256": "46785d17c71f86af8846582638fbde93633e177e572193d500c7dfe3297fb5d1",
+   "month": "202210",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "89b445c7f96581d193f1a20f496ffe2dc52b9c86aa0975fa0e1825c919dcdb1c",
+   "ticks": 3724331
+  },
+  {
+   "bars": 31359,
+   "clock_repair_applied": false,
+   "dataset_sha256": "1865fda7ebad3a0f1fde8c2a29be9d73f2d64fb1d7e473a16e019b34cd3df182",
+   "month": "202211",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "87c4868b30509227979be35372e4e1e40e834cbc756bf483624ae35d197bd5cf",
+   "ticks": 3427736
+  },
+  {
+   "bars": 30737,
+   "clock_repair_applied": false,
+   "dataset_sha256": "eeb4769c7dbbe67e0144a9609272155f1796789b17a1b5e5568f9fdf24c9ebac",
+   "month": "202212",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "d36b6cbc40597591dec5f91093b1ae2ebb9cc7156fdc80ba360230b3a7ca3e6b",
+   "ticks": 2713295
+  },
+  {
+   "bars": 31658,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c63f6abc51af06cf1fa39c3eca797922d255eae0334fe424246b103b8972f12a",
+   "month": "202301",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "9a3b94040609bed4424e7dbe382a74393d8bc69ad77864fff572f6d7d75a00e2",
+   "ticks": 2696862
+  },
+  {
+   "bars": 25710,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e33506de7f5401cf38b7c6bb59b0fcca64c9e5eca587867290dbb71cdb934bb6",
+   "month": "202302",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "ee25b2e6ab84cc78932597eb037abdaa00ee0e36f8a8682917abcefa21d046e5",
+   "ticks": 2065628
+  },
+  {
+   "bars": 23080,
+   "clock_repair_applied": false,
+   "dataset_sha256": "dae0ed0717be0b1d44f9843ff85fb8ca709340bfe8f1e2fce28def44325abfae",
+   "month": "202303",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "c5175f0dc1fd4f2908d8658573e4259d999f57ac4dbffcd9777c14ab96526506",
+   "ticks": 1772249
+  },
+  {
+   "bars": 19618,
+   "clock_repair_applied": false,
+   "dataset_sha256": "97c83f50f40194a797ff064ca01ef7313d669ac93cb7acd4c800ee1f354a6b51",
+   "month": "202304",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "acc55c07fa0958832d355bd49010ce3489378ca04b728dd37bbb0ae6b46c710e",
+   "ticks": 880239
+  },
+  {
+   "bars": 23264,
+   "clock_repair_applied": false,
+   "dataset_sha256": "92996198bb79bda168f726fb509c8e5f82b3e226262f25c1d1ce3e903cb4b1d7",
+   "month": "202305",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "490d8e4f682f29e447e1fc1e69bbb3f02ecaa62f57bc856593ac8a724d99ee81",
+   "ticks": 894822
+  },
+  {
+   "bars": 21959,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c5a2258858ec3bf03a264712b8280c736cd56e6ffc175f15659fe876d1cc101d",
+   "month": "202306",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "4e57a80bdee1801775145449a887c2c2867258d9db1f720acec8ee090498f70c",
+   "ticks": 894753
+  },
+  {
+   "bars": 22225,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f0e6c885a43880aff88e25ec5d9416cf9005ec485e063bc0cd125788cc9945e0",
+   "month": "202307",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "14c1bb731ef98248b6d1443a4dc9a18239f6d91f49771fa4bafdfa3be4257c98",
+   "ticks": 1068544
+  },
+  {
+   "bars": 32956,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d432d0069ba4f8f341640868ba005cdd6a4f4a854078b9ef125d6449f71516d8",
+   "month": "202308",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "67b46ada3d1b9f3fa84bb1ec9ec426343ad92e6b258bf3a9f74833e387f29eda",
+   "ticks": 1665639
+  },
+  {
+   "bars": 29497,
+   "clock_repair_applied": false,
+   "dataset_sha256": "23ccd26874557712db6b8ca791182f32e170b936bd3bd75b5041ae0cb1ed6f07",
+   "month": "202309",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "3a9b921df134eec57f00729147343b4ebfdc43e1a88676d7543b4150e65fd5a3",
+   "ticks": 1326025
+  },
+  {
+   "bars": 32104,
+   "clock_repair_applied": false,
+   "dataset_sha256": "48783957cead14998bb652b1877eb43e07acbc8e8535dc6b50023dfbaaf7616e",
+   "month": "202310",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "b3b8b38ef795fc5b46ca8773df69f83b444700e3849c7083c8e1e88f8fe2de72",
+   "ticks": 1574846
+  },
+  {
+   "bars": 31464,
+   "clock_repair_applied": false,
+   "dataset_sha256": "45880f4a6148b0307b0bbf27882602d98257405e04098de2643dd2c38907a0fd",
+   "month": "202311",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "6d9decfb3437c7df2adac9d38fc38c611dc4f13198f76cae88e97e6101608b12",
+   "ticks": 1332213
+  },
+  {
+   "bars": 28615,
+   "clock_repair_applied": false,
+   "dataset_sha256": "8cf69eaae9ca8d12382b1454268b37d792b7143ee7614a896b2d2bd412b303e3",
+   "month": "202312",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "bef83cafd534e50374bec5aac3a91ae1e21b00f1dcfeadf04a4c54884336d503",
+   "ticks": 1395460
+  },
+  {
+   "bars": 31910,
+   "clock_repair_applied": false,
+   "dataset_sha256": "1708bc09d47e0697bd8c3654ffc044d7b6cc6e70b8c0424721cfc53c2db37a6f",
+   "month": "202401",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "54057b67bb8fd6e485e3c7b54ef235b22158e3d2c0af08520b151e35107d1823",
+   "ticks": 1477644
+  },
+  {
+   "bars": 30054,
+   "clock_repair_applied": false,
+   "dataset_sha256": "2ac5fc70a54e31a001174153d7ee6ae63419ba68718d2c5f8e6f4ca2e1cef58c",
+   "month": "202402",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "51526e2b8fddd34e41f61b72d797e30e8d766f80f119c03d8274b006e8103e3f",
+   "ticks": 1069845
+  },
+  {
+   "bars": 29875,
+   "clock_repair_applied": false,
+   "dataset_sha256": "830ef55d43bff1a98bc031d42adff3dde962ffefa92e917a0274be7d8f895457",
+   "month": "202403",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "2a9645a1f80991307fe02d9acff57bd499f632b73b7aa1d689644305c1a76e9b",
+   "ticks": 986375
+  },
+  {
+   "bars": 31477,
+   "clock_repair_applied": false,
+   "dataset_sha256": "23e52f76bff2f64a429b80b128a75cd3e3de3dddc001eed70ce7de0d469c33ed",
+   "month": "202404",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "c0ab56583581e7927f2db6f54107d6c7880b2bfb8713f636aaa3dd8850c84298",
+   "ticks": 1278486
+  },
+  {
+   "bars": 32356,
+   "clock_repair_applied": false,
+   "dataset_sha256": "fe5bbd67ffa1b38aa7f06b850b87459f4517f43c91433e41ae28f23b6705c846",
+   "month": "202405",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "2923bb34747d60f97b1bc8c188090664635b3c5dbcc606a288c7f0ffe7b87377",
+   "ticks": 1061918
+  },
+  {
+   "bars": 28887,
+   "clock_repair_applied": false,
+   "dataset_sha256": "5da35a535c4da84197b8f4e531dfcb2bf797de44b1191922e110f0e4676fc1f4",
+   "month": "202406",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "51efec7c9ae9e18d7f5d4a5442c7f99c660b661a5f74d5c0522185f757ec5e5e",
+   "ticks": 1009048
+  },
+  {
+   "bars": 32677,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e48fe2c47057f405f612fea091853f616ba804de2f39496d30bbcd29da83e1c6",
+   "month": "202407",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "6bbba11679f8c7cba31855a8c3de25e49b9c133ef370aba204f2c0eeb945d8cb",
+   "ticks": 1162723
+  },
+  {
+   "bars": 31111,
+   "clock_repair_applied": false,
+   "dataset_sha256": "5b655538100b96c624c601f81753d7437cfb536357d092ae8467c135368dd385",
+   "month": "202408",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "faa6d32b9e4b05f4d1c7fb842a517027187cbfed4927ba877279d8dc07cd2a6f",
+   "ticks": 1398292
+  },
+  {
+   "bars": 30386,
+   "clock_repair_applied": false,
+   "dataset_sha256": "2fcca982374a2098b87b982d84bccb92c0b8a4b558b2d3c64389e5fdd81e5341",
+   "month": "202409",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "c47e910fdb5f9b9e01f9f9f059f4fb24c56c02bd86a8bf16055131c2e2b73f55",
+   "ticks": 1106414
+  },
+  {
+   "bars": 32048,
+   "clock_repair_applied": false,
+   "dataset_sha256": "80adaaff38520a4c065d2235861647d3dc97e05157c6cc862cd35ea43deeefc6",
+   "month": "202410",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "fc648a139ba59900cb0c08e72a4a3847ee514ec28fcd85a73b5fee1d750efba3",
+   "ticks": 1192730
+  },
+  {
+   "bars": 29659,
+   "clock_repair_applied": false,
+   "dataset_sha256": "40dfbceabb8831b7f8f8f72bedc65912b7d32ace4e5adb7fc24b6484837babb7",
+   "month": "202411",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "e411dcb2c50877d129c7e248812395a43c09b4c6be9a719cfebba5df8e53072b",
+   "ticks": 1906022
+  },
+  {
+   "bars": 30251,
+   "clock_repair_applied": false,
+   "dataset_sha256": "53528383b668b38d8323275616a08d44d76fefa242c7bd5cf0c883002b04fb1c",
+   "month": "202412",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "a325845b44051702bc49d7cbd724aad77fe1df0f4dfddf4bb9a82885ad7cab68",
+   "ticks": 1495312
+  },
+  {
+   "bars": 31563,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c949ba8a0e879b7fa486b5cb2987d1efd9a013013a4cf0b0468cf60470899d9f",
+   "month": "202501",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "bcb94bfa9d2da041e2a4ba28f2c18efcf32cfad1e92a37dfe3c3abeac633b8d9",
+   "ticks": 1668426
+  },
+  {
+   "bars": 28643,
+   "clock_repair_applied": false,
+   "dataset_sha256": "70888f412ca7ca4b3c2fd2223d71f95799c7ae56751b8395966026271230771f",
+   "month": "202502",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "797d08c07a9f3335ae442cc47fd94f8253a8fcbd7a5f7c47701344ea1b46f0ca",
+   "ticks": 1277691
+  },
+  {
+   "bars": 30447,
+   "clock_repair_applied": false,
+   "dataset_sha256": "b8c5ae46011e4d0b1e8152801910205e03cefc8f8b7abdc09cef79e2dda47edf",
+   "month": "202503",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "036011936ed85ea1dce8d5f163a0877c79e668ac1e1903d42c0126b2741346c6",
+   "ticks": 1450674
+  },
+  {
+   "bars": 31493,
+   "clock_repair_applied": false,
+   "dataset_sha256": "09d11a8c492e822c71874c829c07e98c6cf21b8dad3eee9dd6075aeffe185d3f",
+   "month": "202504",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "ef5a292994eaf88cbd8cfda8b21d4de1bd11524716041e8934fceaa466d7f2d6",
+   "ticks": 3059690
+  },
+  {
+   "bars": 31090,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e557a27daa21e4aeb64913d1fcc482c8313186126701a90131e849aaa798721d",
+   "month": "202505",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "07b4995eb59650ca8d8d11183fcc4cf138996f28b649571b2dcc4ffdbb8efd16",
+   "ticks": 1322803
+  },
+  {
+   "bars": 30487,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d86797ff45f70dba3559ea2d03f603e95ee59438f462f0be75e85693daa60599",
+   "month": "202506",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "732e546b43f30c94d888fb80e347307fb1e3533ec7da7c7028b549a7b8b7a433",
+   "ticks": 1248131
+  },
+  {
+   "bars": 32942,
+   "clock_repair_applied": false,
+   "dataset_sha256": "42c345f55c9e6e308fcb20825e895abb44d86231d8a2db366400c407d8133530",
+   "month": "202507",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "6c09bb3a199a592526227044ba102d8659e69bd7494a4cbed5a38dc8ade45ddb",
+   "ticks": 1253279
+  },
+  {
+   "bars": 30026,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c200bdbef625645fae1699f590a73d10931ea3ff82ba1d45ad606681e3ad24ae",
+   "month": "202508",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "e604ee24875f8c65256468077edd0fc013c417aa1ff8ac472df37f3074393acb",
+   "ticks": 986439
+  },
+  {
+   "bars": 31456,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e3d5f28c292f7455c53ed858580c0e8069496fee76a74dd594da963db3929809",
+   "month": "202509",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "0e561bfb0d4cd1ede30101f0d2549333535723f755ad03289e5178cbce84b67c",
+   "ticks": 1072396
+  },
+  {
+   "bars": 32537,
+   "clock_repair_applied": false,
+   "dataset_sha256": "fd9ec3b9522eebf57345f15a2ea86b7bb753cdf275774074d9148540dad865d0",
+   "month": "202510",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "bbca39535ceea3c391bf3bad7e7b10fb784cb89bac8eb7f686b8f6d0451a6bda",
+   "ticks": 1264642
+  },
+  {
+   "bars": 29099,
+   "clock_repair_applied": false,
+   "dataset_sha256": "22186fc5877c6f394cda38257e0ebfe1042025027d309c99a87044f0c5811cd4",
+   "month": "202511",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "9606f0d92433680b93ed71e41359c42a04d7eea5f5669babfd92b85255f46fa4",
+   "ticks": 1156395
+  },
+  {
+   "bars": 31379,
+   "clock_repair_applied": false,
+   "dataset_sha256": "8f73477cff467f261adf8f024cdba6c5b0737aa3407567253ae6fabb8ac77a84",
+   "month": "202512",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "a7e4564a99e2c45effda0c0536831b1aed4cc5eedbf0b45b87c29f4c6ef1f531",
+   "ticks": 1085337
+  },
+  {
+   "bars": 30103,
+   "clock_repair_applied": false,
+   "dataset_sha256": "274f7a9dd03cfff346f0947571a7a71b60994b6a9178c7658884334052477911",
+   "month": "202601",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "817b1441ef5a34394ee5be60a535b48a43662705f3a5eec77886ee890d7f2935",
+   "ticks": 1343132
+  },
+  {
+   "bars": 28695,
+   "clock_repair_applied": false,
+   "dataset_sha256": "7c3ad5fe2e81fc79811050513ce4621247b3b24781597d7b89e63373932459d3",
+   "month": "202602",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "8eafed1d899fb7df2d692f6bf60bb0f991aac4ca7c5e1069f8229c8746675312",
+   "ticks": 1647663
+  },
+  {
+   "bars": 31970,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f0e1127033f1cc19506e20eae5ba9f65a6d5f6f6dc388ae61a8c0b16201dca74",
+   "month": "202603",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "21623aad84f083507dcc1e59e8ba808513ae70066120ffc73c0885b01d85ccbe",
+   "ticks": 3308308
+  },
+  {
+   "bars": 31506,
+   "clock_repair_applied": false,
+   "dataset_sha256": "b2fa6f373170ec299165a6edd22a46cf1489c6fff6ecf12c508e1eeaac7e3e4f",
+   "month": "202604",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "d20513f94f3476b1884474620ddcb9001d594cb06eea35320b698fe4ccecb81d",
+   "ticks": 1905798
+  },
+  {
+   "bars": 29587,
+   "clock_repair_applied": false,
+   "dataset_sha256": "47594bb0b951954656e4ec000b8cefc2b3cb55b04febb41cca2f208469a59652",
+   "month": "202605",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "4cfc7122f0f9072150dd6f9157db784d34dfdb3be22ba14373659a10552d648e",
+   "ticks": 1536863
+  },
+  {
+   "bars": 31529,
+   "clock_repair_applied": false,
+   "dataset_sha256": "233029a38409594ba4a98bff7ccffe9dc899499e0596bd5c55800199be88786e",
+   "month": "202606",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "be5778239155bc8f055c37a0fc865ee10fa4ecc2b4f0de13f8377d9fd0850f3d",
+   "ticks": 1723025
+  },
+  {
+   "bars": 32509,
+   "clock_repair_applied": false,
+   "dataset_sha256": "a8a902f952b73f0197d4ca74a6dbc6273286f5c5419f3f7b5ef15ceb51447b94",
+   "month": "202607",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "292cf284fc6d72c7b44697f1db59c841cd86fc8310941f320c746c4f1751b9ea",
+   "ticks": 1418964
+  },
+  {
+   "bars": 30423,
+   "clock_repair_applied": false,
+   "dataset_sha256": "56e1842783618f3b6a5c38b9d39f374cee2b898efe010f69209610b87a4fed98",
+   "month": "202608",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "b46d2e8a53f2218645d70c7c1cadf3925358405502621733235ea76674cf03df",
+   "ticks": 916382
+  },
+  {
+   "bars": 31403,
+   "clock_repair_applied": false,
+   "dataset_sha256": "64b9ef0a7d07f3b7456803cc55d53b41d4f22d7e43ee603178c4e1dc8a987ad4",
+   "month": "202609",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "bf572f4d98190252cf713cbe0e81d4699ebc03f71c95543bc337c53c7fb06ee8",
+   "ticks": 1165450
+  },
+  {
+   "bars": 31124,
+   "clock_repair_applied": false,
+   "dataset_sha256": "9e0544f64588b82a0d2df8b3c273e8c21ef97e41035e3171dce491d249f27847",
+   "month": "202610",
+   "pair": "AUDUSD",
+   "source_zip_sha256": "cd8fe5207593849ff7ef741a1935e4b5d9350ebb0124539b7e7c072c6ee7fed7",
+   "ticks": 1687348
+  },
+  {
+   "bars": 14374,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f95c328a5c743bcf7734673b9cfe5436bcf416c471d5138d0214892d56fa74fa",
+   "month": "202611",
+   "pair": "AUDUSD",
+   "source_zip_sha256": null,
+   "ticks": 996593
+  },
+  {
+   "bars": 31369,
+   "clock_repair_applied": false,
+   "dataset_sha256": "26958bc33fd6e060d912e944a1e45499d8860b23d55b7ee1239151541fd8edd5",
+   "month": "202111",
+   "pair": "USDCAD",
+   "source_zip_sha256": null,
+   "ticks": 1573745
+  },
+  {
+   "bars": 32467,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d80a314370bb3bc8586bd7dd13a030b2b2b76aae8eabf8e8ce30c0b1e4febe6e",
+   "month": "202112",
+   "pair": "USDCAD",
+   "source_zip_sha256": "fec916746e57f0218636f6fb667d35dc28a2ea62fcdb004ddb76362121a8d2e0",
+   "ticks": 1809819
+  },
+  {
+   "bars": 30553,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e4b630bb25804df97f438611a861a66728f3b63d310243931e17bb391dd16e20",
+   "month": "202201",
+   "pair": "USDCAD",
+   "source_zip_sha256": "278bdab3ed3aabcf0c7a59beecacd3a813e28bd3cea36e53a45abad915bebb5a",
+   "ticks": 1983577
+  },
+  {
+   "bars": 28724,
+   "clock_repair_applied": false,
+   "dataset_sha256": "97615361909d7ccae8e07148ffb36d1b493b9a274185e25bd7ccd4363610d92f",
+   "month": "202202",
+   "pair": "USDCAD",
+   "source_zip_sha256": "a6673e1d3e17c8a2fbe64dda921439bdecc0ad0e7427f6c339aac32d2499b026",
+   "ticks": 2102561
+  },
+  {
+   "bars": 32857,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d155833ec1803b5c66a548cf1b716266652537d035fa5eba35100a24b84e7301",
+   "month": "202203",
+   "pair": "USDCAD",
+   "source_zip_sha256": "636d4178fd93c9917dc64c959ad123807bb04be8adcd11405883169474ac910c",
+   "ticks": 2336144
+  },
+  {
+   "bars": 29557,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d80d788fd43754d55354aeb5abb0d3c1d99fa860943b78e9af9efad883e8f64c",
+   "month": "202204",
+   "pair": "USDCAD",
+   "source_zip_sha256": "cf35d8ea056746223e6b0e2ba54bae710d97dbd0fb929ee70cfabdee3823f273",
+   "ticks": 1640721
+  },
+  {
+   "bars": 31838,
+   "clock_repair_applied": false,
+   "dataset_sha256": "832f7633f78fd3557ace9b86a3b09862a72e59f87bf55108b6860bfa7ec1f6bf",
+   "month": "202205",
+   "pair": "USDCAD",
+   "source_zip_sha256": "60db5b9a15b0c957ba82506835875c986dd71acdb0a96e19886e2ec04444a9b7",
+   "ticks": 2425086
+  },
+  {
+   "bars": 31427,
+   "clock_repair_applied": false,
+   "dataset_sha256": "6870b79493f5a74a510a62767873ccb8307cf23adf5a008a0bac043a27b3ab11",
+   "month": "202206",
+   "pair": "USDCAD",
+   "source_zip_sha256": "e42811cdf5a823eb8a43737d5371cc46d471df548b1301b50f574712c0103bde",
+   "ticks": 2379123
+  },
+  {
+   "bars": 30024,
+   "clock_repair_applied": false,
+   "dataset_sha256": "4593268c0a7429bdba87ed74b4b31983f0e87b154e1a134bb065e8dd4572c4d0",
+   "month": "202207",
+   "pair": "USDCAD",
+   "source_zip_sha256": "5aa8efea66f0ea47ab2ab795c9b020c6bd6b039fac748920264ea572bef74b7c",
+   "ticks": 2362611
+  },
+  {
+   "bars": 32962,
+   "clock_repair_applied": false,
+   "dataset_sha256": "8099a5924b0bddf1a792e5a812cb6b2b4b88f34191f56f00cf86323a4804bbfd",
+   "month": "202208",
+   "pair": "USDCAD",
+   "source_zip_sha256": "9e59cbd6ccb4e5a584dc820d9fe05775d36e958f8e1ba2e9a60be857f258d9af",
+   "ticks": 2417012
+  },
+  {
+   "bars": 31062,
+   "clock_repair_applied": false,
+   "dataset_sha256": "547b171e8a1f45a946c7387e7c95e2fbfc42b8c952a2697c8726b96aab9697be",
+   "month": "202209",
+   "pair": "USDCAD",
+   "source_zip_sha256": "e6fe0305baec1a05820a96a854027d7fb0266c569b4a8a925ea18b5d09ac8dff",
+   "ticks": 3668584
+  },
+  {
+   "bars": 30454,
+   "clock_repair_applied": false,
+   "dataset_sha256": "0835d6b3bc820ee52c9c3f2458ee28fdf6510257346cec51a66f0e74c0b902bf",
+   "month": "202210",
+   "pair": "USDCAD",
+   "source_zip_sha256": "55776656ebeb901373a9937b6d3d3713dcee76ede5d2c172e16260b77b6b2f5f",
+   "ticks": 4121705
+  },
+  {
+   "bars": 31184,
+   "clock_repair_applied": false,
+   "dataset_sha256": "4c2544fdb6c6a01b71b85c0247f12714caa16bf911a372be8356a5a50a19bd86",
+   "month": "202211",
+   "pair": "USDCAD",
+   "source_zip_sha256": "2cb8998c1e95614dfa325c8e12424fdee0f442777b95d30a57db3a4a0fbaa402",
+   "ticks": 3295031
+  },
+  {
+   "bars": 30759,
+   "clock_repair_applied": false,
+   "dataset_sha256": "3a7af53007a4f9176b8909b3aa2f62bee5c5fe4fe1d0e4a9cd5dda484069695f",
+   "month": "202212",
+   "pair": "USDCAD",
+   "source_zip_sha256": "cafea1e60336c60481a25649b3abc6a7464e8035383382701511dfc83e5c8cf0",
+   "ticks": 2675843
+  },
+  {
+   "bars": 31342,
+   "clock_repair_applied": false,
+   "dataset_sha256": "a7a2145da15daf0adbb73da5451f3d19b3881f1af716a22b26fa23c155840d9c",
+   "month": "202301",
+   "pair": "USDCAD",
+   "source_zip_sha256": "a19a6d32068a48c47566ad4c02ab4fc0d517c476c4c03336c0d2fd9d782ad643",
+   "ticks": 2407891
+  },
+  {
+   "bars": 25583,
+   "clock_repair_applied": false,
+   "dataset_sha256": "409a9406ed24a36a31cf9b858dd68638db02158556a63fdb7e9b062ec6c01e49",
+   "month": "202302",
+   "pair": "USDCAD",
+   "source_zip_sha256": "24cecc3e69c28da6ac34dedc6360e039aa4271ca7102589bbc700088940ed9ee",
+   "ticks": 1822365
+  },
+  {
+   "bars": 23039,
+   "clock_repair_applied": false,
+   "dataset_sha256": "aff739689ef7c033f8f2dacb69a7ca42d4c9fe4f19c6eee1acdd46932ed8df4d",
+   "month": "202303",
+   "pair": "USDCAD",
+   "source_zip_sha256": "c7af48d31e69d32d31de84ed75ce7a4b991ed80bbc6f9bbc59c797c3c7f47dd2",
+   "ticks": 1803160
+  },
+  {
+   "bars": 20100,
+   "clock_repair_applied": false,
+   "dataset_sha256": "689eb16f1c713e0dada7af40aa5f92b805b6cca33e6fcca98cd1527642c4bcb1",
+   "month": "202304",
+   "pair": "USDCAD",
+   "source_zip_sha256": "3ceb6db5fd74720d1563e953b9be988bd73098f4a14ec08908f23ed8571a33af",
+   "ticks": 862937
+  },
+  {
+   "bars": 23203,
+   "clock_repair_applied": false,
+   "dataset_sha256": "40931ae2ff0592f30f5bf822c1f23d9cf895df0427297cfc00b5b02789cb4f20",
+   "month": "202305",
+   "pair": "USDCAD",
+   "source_zip_sha256": "46aff77e22feadfc3cd0cbcef998df00e7ba83e4c709d7d4c815e1aa5ece055b",
+   "ticks": 883508
+  },
+  {
+   "bars": 21987,
+   "clock_repair_applied": false,
+   "dataset_sha256": "ad4fbe0d90f64b807f915ee557e538b774f6f377b06215ee4ac36a7ee94732ee",
+   "month": "202306",
+   "pair": "USDCAD",
+   "source_zip_sha256": "623a4df2e7a1a7d5fb91637e0db02ab52314717dcb4c6f53b47b597cbc42f561",
+   "ticks": 861415
+  },
+  {
+   "bars": 21970,
+   "clock_repair_applied": false,
+   "dataset_sha256": "66b7a2dcb29a5010cdcfac34dac6aff834b972ddc02163865b78159ea1e04ec5",
+   "month": "202307",
+   "pair": "USDCAD",
+   "source_zip_sha256": "bdf85e5ab8a6bed7ab519b14435c5b34975ead3224b45554687680c109c04905",
+   "ticks": 935036
+  },
+  {
+   "bars": 32820,
+   "clock_repair_applied": false,
+   "dataset_sha256": "eca4c1b9162b147dee983947fb755b2d9cbda342eb1e1dabfe5e637cd713962e",
+   "month": "202308",
+   "pair": "USDCAD",
+   "source_zip_sha256": "2ca2d31d53e1ed9bdba88453780ef7f201598f0be998e3f5477d547e488f2e45",
+   "ticks": 1806050
+  },
+  {
+   "bars": 29407,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f3bfebdf19bda50ab0c09983606621742fb03b48833dbc90d90f7632e069a564",
+   "month": "202309",
+   "pair": "USDCAD",
+   "source_zip_sha256": "8e2f35a9a519052c7ec99fa8d88c2fc3dc0673996a720f18c2eb23cf7c20ac54",
+   "ticks": 1507974
+  },
+  {
+   "bars": 32030,
+   "clock_repair_applied": false,
+   "dataset_sha256": "32a82fc3632cef784b1b0bcb2671edb53d28abb0c09788e829c1b748da4def2e",
+   "month": "202310",
+   "pair": "USDCAD",
+   "source_zip_sha256": "153c0cc75bcba66bff1a602d615c8f1877e7798c1b2f06bba5d4f38b341e5411",
+   "ticks": 1907576
+  },
+  {
+   "bars": 31401,
+   "clock_repair_applied": false,
+   "dataset_sha256": "0a942470c083f761f4055a632d95e61d273cd7fd134a4359acd1fca8dcd7ecc9",
+   "month": "202311",
+   "pair": "USDCAD",
+   "source_zip_sha256": "248880c11999d683333d86546724113e88785c568bb94962a05bf317935bd332",
+   "ticks": 1589768
+  },
+  {
+   "bars": 28457,
+   "clock_repair_applied": false,
+   "dataset_sha256": "720267e29e467b792d1fdbe6af8842ce8cef84a68b1578ff23e980fe985c2541",
+   "month": "202312",
+   "pair": "USDCAD",
+   "source_zip_sha256": "b0c176501e02de39f58a2ec53ecf4f4c5ac6c0c7afb7c7b9d4498c5e46da7500",
+   "ticks": 1506125
+  },
+  {
+   "bars": 31922,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e1bf0a4ef28ca20b01f42fceef1bf733dc708b55885f9ddf4922fd3bd0e3dd35",
+   "month": "202401",
+   "pair": "USDCAD",
+   "source_zip_sha256": "dd7edff8d836eacaa4e2e5378f76dacd85b9534d6884f0190ac83d7e814c80b3",
+   "ticks": 1475935
+  },
+  {
+   "bars": 30043,
+   "clock_repair_applied": false,
+   "dataset_sha256": "ea52b64698ddc95019a9e4f2053b05b9f82c61fe96908ed1ba376b6ab81264c5",
+   "month": "202402",
+   "pair": "USDCAD",
+   "source_zip_sha256": "c531f26ad73c546cef9843547b0b031cbb07d9a9e7cca6b869c8b86f0f3d8879",
+   "ticks": 1353087
+  },
+  {
+   "bars": 29742,
+   "clock_repair_applied": false,
+   "dataset_sha256": "58a8498323df3d95fe325fba521ecc6f013b2a5fc1dcd4ba979ff1f96613937d",
+   "month": "202403",
+   "pair": "USDCAD",
+   "source_zip_sha256": "11de6f79af1cd4935a9126bb088c822928f9b4b62c0c06ad2d53efb1b80d62b5",
+   "ticks": 1191732
+  },
+  {
+   "bars": 31506,
+   "clock_repair_applied": false,
+   "dataset_sha256": "01ca854824dac2f6b02c71fde4ac3bd727772b0989013154a111971e1a0bab5e",
+   "month": "202404",
+   "pair": "USDCAD",
+   "source_zip_sha256": "b413cc88e61e053edf73ceb8e8de8159d95a7120991e700f994493cab6161865",
+   "ticks": 1574518
+  },
+  {
+   "bars": 32428,
+   "clock_repair_applied": false,
+   "dataset_sha256": "6d241875788d4595b07afb5de0fbdd907176072dd854835188f42756feae9b76",
+   "month": "202405",
+   "pair": "USDCAD",
+   "source_zip_sha256": "93359b0505df892bbb7034c29d0a0f037dc8b8870e889229977bcae6993dd0cb",
+   "ticks": 1395547
+  },
+  {
+   "bars": 28937,
+   "clock_repair_applied": false,
+   "dataset_sha256": "4bbe2ee4044bea62b184a0a762cdf0a7d4e6b42842c42a9ad3275fe4b682cf4f",
+   "month": "202406",
+   "pair": "USDCAD",
+   "source_zip_sha256": "d0bcb0519e26176dffb2b00e9b1f2ab96ecf51cd0069993f035892e6bb6e4f15",
+   "ticks": 1319846
+  },
+  {
+   "bars": 32854,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f53e99ac1d1af730f1f1c5742a03320ffff35998e5a73eb2f008e58d149aecfb",
+   "month": "202407",
+   "pair": "USDCAD",
+   "source_zip_sha256": "9e42067dfe4f9e0cbcb8e9e51a035d5df445d769c55db8ece3065e8a3816b994",
+   "ticks": 1513840
+  },
+  {
+   "bars": 31088,
+   "clock_repair_applied": false,
+   "dataset_sha256": "cf51155cad706f511adb84f4c27186c3d033a2be2d46a53cf723673c9e9b5bb3",
+   "month": "202408",
+   "pair": "USDCAD",
+   "source_zip_sha256": "72561b623d315e976f02ff6cc8ba908a9c7e4180ad5137cd040d2479bdbc65c4",
+   "ticks": 1738559
+  },
+  {
+   "bars": 30417,
+   "clock_repair_applied": false,
+   "dataset_sha256": "60238ef1f5d69ffd546323315ce3f43827faee0f16ba40729cd9390bf1491905",
+   "month": "202409",
+   "pair": "USDCAD",
+   "source_zip_sha256": "931a8426cd28f9d36cc6ab72220ec015cfa04bb73efb89396601c399d0307395",
+   "ticks": 1940690
+  },
+  {
+   "bars": 32970,
+   "clock_repair_applied": false,
+   "dataset_sha256": "8848b1a922b7594c25426d2fcc51d80ea19ee30249b4e2a7d665589660328dce",
+   "month": "202410",
+   "pair": "USDCAD",
+   "source_zip_sha256": "b56de010c65073867ff61b5878f3f486a1d05482a75ac3dfc369eb4cbecbefea",
+   "ticks": 1944015
+  },
+  {
+   "bars": 28674,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c1208ae07cb799d27eff371e486877a374da42013dab0e6474aa69db04186062",
+   "month": "202411",
+   "pair": "USDCAD",
+   "source_zip_sha256": "4983c3b307597667280c815ced0df196014b2e09e32ec746a1ec78035ec59880",
+   "ticks": 1899734
+  },
+  {
+   "bars": 30304,
+   "clock_repair_applied": false,
+   "dataset_sha256": "260870f5ab94e8e1f1326c79dfb900254d15e8bfe54508bde07af26ce0c0c621",
+   "month": "202412",
+   "pair": "USDCAD",
+   "source_zip_sha256": "f2f1f3a3728316a721f0a22005aece0f29a33d05dc9e6a35e85000b3943810f7",
+   "ticks": 1942975
+  },
+  {
+   "bars": 31593,
+   "clock_repair_applied": false,
+   "dataset_sha256": "b79b99f835d929f904f199f7523eccb04dad9102908b24bfdc4db2928ff2f2b6",
+   "month": "202501",
+   "pair": "USDCAD",
+   "source_zip_sha256": "45ae9034b12d0fb5ff16aad8fde01118827d097903ce2491dd3050b666964dd8",
+   "ticks": 2494413
+  },
+  {
+   "bars": 28699,
+   "clock_repair_applied": false,
+   "dataset_sha256": "cf08a26762c226d581da71665a969a4df563508db638c137448e463c4eb3e152",
+   "month": "202502",
+   "pair": "USDCAD",
+   "source_zip_sha256": "53a690275847965b5bb92e843d30650f3f3bdc0ca5553b3fe4d67e94e45e3d4b",
+   "ticks": 2259514
+  },
+  {
+   "bars": 30484,
+   "clock_repair_applied": false,
+   "dataset_sha256": "dfa445d3c2ede215c7a3c723d1438adcf77853058a5a19442479a1adf37936b8",
+   "month": "202503",
+   "pair": "USDCAD",
+   "source_zip_sha256": "db69086881f1ebb793e1a0739f94d5f75ec52b7ffc851fb55f46378877b095d8",
+   "ticks": 2694707
+  },
+  {
+   "bars": 31576,
+   "clock_repair_applied": false,
+   "dataset_sha256": "4f71240a33ae0692168583033741f07e835dbc69e688f3b60a887f3c66f983c8",
+   "month": "202504",
+   "pair": "USDCAD",
+   "source_zip_sha256": "f92f79315a67e75f1f9da3591a27b96fa6869f349d4b8d20077326fd93a427a0",
+   "ticks": 3374015
+  },
+  {
+   "bars": 31121,
+   "clock_repair_applied": false,
+   "dataset_sha256": "cc783b09f70c649571cca5e0f536a475d6233b206a399dc4a9af3c21c2473fa8",
+   "month": "202505",
+   "pair": "USDCAD",
+   "source_zip_sha256": "fc35d824dc9cfc2c974551348f31378a2bb5868776eeafeaec3fc0449332010a",
+   "ticks": 1514327
+  },
+  {
+   "bars": 30537,
+   "clock_repair_applied": false,
+   "dataset_sha256": "849acc56bfd1dab96d2720b5b5621582918463aa95ee1a260219a15a3c3e2e60",
+   "month": "202506",
+   "pair": "USDCAD",
+   "source_zip_sha256": "0b56c5eb8afe2aedefb415f70bcb1b55deb52f46eccd9b307fd46d30399c6f9d",
+   "ticks": 1541432
+  },
+  {
+   "bars": 32999,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c82963add50093b68f37cb2cfc51fb3ee17b625b6d27b521ee0d657f3466f9ac",
+   "month": "202507",
+   "pair": "USDCAD",
+   "source_zip_sha256": "f99f9b4585558a332cc1bfb513e4036cc2dc98864b968fe195713274d6d696cc",
+   "ticks": 1573334
+  },
+  {
+   "bars": 30176,
+   "clock_repair_applied": false,
+   "dataset_sha256": "5fd70f2f6dbae9d2caa5a49c9484baeaeedeef1debf6c2ab325ed789d71a607b",
+   "month": "202508",
+   "pair": "USDCAD",
+   "source_zip_sha256": "e38e2974004c21d780c10e38fbecccf67df2cda81f9bf335189c54fc7675da57",
+   "ticks": 1370753
+  },
+  {
+   "bars": 31607,
+   "clock_repair_applied": false,
+   "dataset_sha256": "ca218233f28ed38ad7c47fca1d97c1f1abc954bb9d84ceeec2f21574b08689c5",
+   "month": "202509",
+   "pair": "USDCAD",
+   "source_zip_sha256": "5f709cb7567fa2bc920aa38ee257bde023f5e7963ef610cc23d76cff8d874da0",
+   "ticks": 1457532
+  },
+  {
+   "bars": 32642,
+   "clock_repair_applied": false,
+   "dataset_sha256": "a311838575caea20d6af83e634ba76662624a142a47026ac6557badb198dbeae",
+   "month": "202510",
+   "pair": "USDCAD",
+   "source_zip_sha256": "55408bf583d86efa405782b959a5ff3e29f7c3bfefbed8339e240e0fea3cc086",
+   "ticks": 1591920
+  },
+  {
+   "bars": 29153,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e7ff18735d38af4fdaa8cf5d474591e6cbf3e6a83b3b92f9b55f8aa9b1a39121",
+   "month": "202511",
+   "pair": "USDCAD",
+   "source_zip_sha256": "4245bcaf6cbbbf2d29e30f32043aacac7b40a1a2a5d9cfbacb4e88be1e5b9f93",
+   "ticks": 1635536
+  },
+  {
+   "bars": 31406,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e30110798d8ecfaba761aed3610fb566a92b583b7303ce41fda2b1bc4ca4eabd",
+   "month": "202512",
+   "pair": "USDCAD",
+   "source_zip_sha256": "ba0448725c2911b586a32df1ca7cb94887672a0b9643973c74e1fade6cdf588a",
+   "ticks": 1643345
+  },
+  {
+   "bars": 30182,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d606f67d1b88f1ef944ca43e5080ed19779f85dbb1e2c02afedfc2a780b6ceb0",
+   "month": "202601",
+   "pair": "USDCAD",
+   "source_zip_sha256": "f2d11fe2f78c3d04207c4ea46074961060d514fe4c21768cefd692f946c72bba",
+   "ticks": 1799947
+  },
+  {
+   "bars": 28667,
+   "clock_repair_applied": false,
+   "dataset_sha256": "502b18ed4577bd02689e14cae827858c2940679c8b63b0e34e31f3748538f242",
+   "month": "202602",
+   "pair": "USDCAD",
+   "source_zip_sha256": "861c314d023f4e91cc06837f68021e21666d57f73ef7161afc1408e101aa2437",
+   "ticks": 1604357
+  },
+  {
+   "bars": 31941,
+   "clock_repair_applied": false,
+   "dataset_sha256": "bc4770d87e1b6ace6bd289eac55cb1ff0cbf2e4bc5c1ab7e1cafa410ed9ff218",
+   "month": "202603",
+   "pair": "USDCAD",
+   "source_zip_sha256": "38a5ff896635bec41f72bfbd243c5d8a6774f0479d39481333d262e7aba0f9c5",
+   "ticks": 2492708
+  },
+  {
+   "bars": 31450,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c470bdb548024f84ff9af2ba0c9a898d4554cff5054872e976bff35c23d57705",
+   "month": "202604",
+   "pair": "USDCAD",
+   "source_zip_sha256": "300e5cd0b46d24912073696feb3268e6e76850126fb3661fc43055d6b020cd85",
+   "ticks": 1660291
+  },
+  {
+   "bars": 30054,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d97fe620c2171147178a2f1055a2b324e482fc5f961fa3fb2d3fcbe32c470fe6",
+   "month": "202605",
+   "pair": "USDCAD",
+   "source_zip_sha256": "62e674d9b00e44ee12dc66249544ae6917825af791880de674747f9ce5651ae8",
+   "ticks": 1749375
+  },
+  {
+   "bars": 31540,
+   "clock_repair_applied": false,
+   "dataset_sha256": "0a44bbd0a91af9fed508d758f3ea784b339156e23c9bda03595c56116f4cb53e",
+   "month": "202606",
+   "pair": "USDCAD",
+   "source_zip_sha256": "f585f5383cc1896307bdac1a035b68352d025de294026db79965ed149d36f239",
+   "ticks": 2003374
+  },
+  {
+   "bars": 32428,
+   "clock_repair_applied": false,
+   "dataset_sha256": "3865c6eda084a022cfd4383de101af1ed5ca95bceadc0a8b6aed2ef90ff3527b",
+   "month": "202607",
+   "pair": "USDCAD",
+   "source_zip_sha256": "a1811287243edaf78571abf2709dd32c6b2769a29534a984cbdd966ba8af1e90",
+   "ticks": 1226059
+  },
+  {
+   "bars": 30446,
+   "clock_repair_applied": false,
+   "dataset_sha256": "9a2f4ecca3c378908cb6afe1e475b6e8770d363e4534bd06a56734a138dae96f",
+   "month": "202608",
+   "pair": "USDCAD",
+   "source_zip_sha256": "2957ea48fea37e64ec36e710cf8dce09a3e138c93aa953d4dd3414c2e1e4a5da",
+   "ticks": 1083460
+  },
+  {
+   "bars": 31361,
+   "clock_repair_applied": false,
+   "dataset_sha256": "ceedcd63bc2a2d452b7a6b1db8e1a86dbc00471b6bfd28332c066b5adfef87b3",
+   "month": "202609",
+   "pair": "USDCAD",
+   "source_zip_sha256": "3b5b1401e389d0e33d3190e1a240e41834ec6ab1ab0af3ed3f2e285c2a008c3d",
+   "ticks": 1344385
+  },
+  {
+   "bars": 31102,
+   "clock_repair_applied": false,
+   "dataset_sha256": "b126542fd4f6456db2e33e40d6261ebf46d5f3e880e336b3c1024d2e6ecc9fe3",
+   "month": "202610",
+   "pair": "USDCAD",
+   "source_zip_sha256": "9b452266a77b0c287194a58b0f62289c90bd8fd713f108337e079e05afb28ff0",
+   "ticks": 2079931
+  },
+  {
+   "bars": 14355,
+   "clock_repair_applied": false,
+   "dataset_sha256": "cad80a35b08d82e5c4c0a99f4c5f000aaeb92449c914b3b5beb0412546688ab3",
+   "month": "202611",
+   "pair": "USDCAD",
+   "source_zip_sha256": null,
+   "ticks": 1272717
+  },
+  {
+   "bars": 31152,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e6fd5300ff32c42df45cecf27dfb48ee35d14ae0c166f36499af0237fc3fcc5f",
+   "month": "202111",
+   "pair": "USDCHF",
+   "source_zip_sha256": null,
+   "ticks": 1294712
+  },
+  {
+   "bars": 31849,
+   "clock_repair_applied": false,
+   "dataset_sha256": "0b9dc21a8eb6ae5cd1edb9f53137a9cf1c950ce30d131a96287a482cf316dc66",
+   "month": "202112",
+   "pair": "USDCHF",
+   "source_zip_sha256": "f9bd70ef341211760db03882b529a9e9d5cbc19efd50dfbdc27264038af3668f",
+   "ticks": 1103314
+  },
+  {
+   "bars": 30259,
+   "clock_repair_applied": false,
+   "dataset_sha256": "0c0cbd99d012411f5a26a45790a25dabcad0042b7eedbd0741c9767e5a4031d5",
+   "month": "202201",
+   "pair": "USDCHF",
+   "source_zip_sha256": "26fd58123405330bb41cda5c9bf84c45556cbb6cfcbc3ad92014de9f2218339f",
+   "ticks": 1105999
+  },
+  {
+   "bars": 28514,
+   "clock_repair_applied": false,
+   "dataset_sha256": "31525dea9c922b3a72e36eb6b73f72abdbf68e28e1303857781cb7ac91563994",
+   "month": "202202",
+   "pair": "USDCHF",
+   "source_zip_sha256": "9bca68b0104dc1fc420e14b6fadea99e0a640940ca2cef191343cf8406e73a54",
+   "ticks": 1497040
+  },
+  {
+   "bars": 32687,
+   "clock_repair_applied": false,
+   "dataset_sha256": "8bb50dd62be1749bc13c11d09dec7f8e5d7abdb891fa1ae4d5b10c73a8f6cbf5",
+   "month": "202203",
+   "pair": "USDCHF",
+   "source_zip_sha256": "bd582c1d42b4a6850917d840501b7f03fa12f8a45b5695be6ce53ff56828f27b",
+   "ticks": 1815698
+  },
+  {
+   "bars": 29378,
+   "clock_repair_applied": false,
+   "dataset_sha256": "3c88e10f9ff44b295ec3dfbe57cf2f70ac6782327983e17a34907e643a620acc",
+   "month": "202204",
+   "pair": "USDCHF",
+   "source_zip_sha256": "4f8d65f96d956db8aa69a2e83b4ba8bed4d3131f854a2f1f7a95ca8e95640d7f",
+   "ticks": 1460779
+  },
+  {
+   "bars": 31440,
+   "clock_repair_applied": false,
+   "dataset_sha256": "be024acdb84bfa43fe90eb33c721b1b4a0032eb8f5c9eae0670d8e7f4a81b39d",
+   "month": "202205",
+   "pair": "USDCHF",
+   "source_zip_sha256": "2614bc4e7b24d423678b95db563154a8909101f16f4bbdbc29553b418dacc1c7",
+   "ticks": 1462891
+  },
+  {
+   "bars": 31312,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e6a01015f885159a980c895615e8bab810443bcb28ca23ad72b38aaa66e3e035",
+   "month": "202206",
+   "pair": "USDCHF",
+   "source_zip_sha256": "ccdf6ed1d754a80e7d4d5c51794aa07dc65df1153c36e43103400a0dfb3169d2",
+   "ticks": 2276950
+  },
+  {
+   "bars": 29794,
+   "clock_repair_applied": false,
+   "dataset_sha256": "08b3a7dba8902c8623f33eb010c52fdcf5321645110e80629614e541bf2c118b",
+   "month": "202207",
+   "pair": "USDCHF",
+   "source_zip_sha256": "4e134b3fb7f104f9776b6f8213ed4ec884d91e88b367a745c87f248654fc42f8",
+   "ticks": 2464551
+  },
+  {
+   "bars": 32823,
+   "clock_repair_applied": false,
+   "dataset_sha256": "a10da6b64969a8721f18d3e85f24fdc1fd36e8c1816b5a6559cda69a0be5d6fb",
+   "month": "202208",
+   "pair": "USDCHF",
+   "source_zip_sha256": "d617ce4401393a4c1405e50ba1c0a11d9f8b17a7e5c931c38e358c654c4a2a9f",
+   "ticks": 2367069
+  },
+  {
+   "bars": 30980,
+   "clock_repair_applied": false,
+   "dataset_sha256": "609a86a828781600ea69960803d2452b6360873f0419ae3a1f489839f956938a",
+   "month": "202209",
+   "pair": "USDCHF",
+   "source_zip_sha256": "82c124a3d3d61239d831a751a48176a300e487399a73d68a1fb9d0a585f4bd9a",
+   "ticks": 3602411
+  },
+  {
+   "bars": 30216,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d1bd4fa96bade983bd97413b185c480558c14a2a897afb1201e02fa4a9df9dce",
+   "month": "202210",
+   "pair": "USDCHF",
+   "source_zip_sha256": "1ee2b373aef5cfe476cd17894819d583a247f01f0df989d83943dc31e41d755d",
+   "ticks": 3408247
+  },
+  {
+   "bars": 31252,
+   "clock_repair_applied": false,
+   "dataset_sha256": "cc3255e58c26a902e1304f3777564af1c336868c6353ebb58ce043121e2db787",
+   "month": "202211",
+   "pair": "USDCHF",
+   "source_zip_sha256": "a43af9e66c59230db41132c613f161d3ca316c49be7b94b24e2b584792adfc00",
+   "ticks": 2823728
+  },
+  {
+   "bars": 30754,
+   "clock_repair_applied": false,
+   "dataset_sha256": "533fb46e74db615a444a15d1114fd2e7820f27cdd3872e6024900d9052302f62",
+   "month": "202212",
+   "pair": "USDCHF",
+   "source_zip_sha256": "9c2c8ff2a96f267f5ba002d5cd8d24cc692ebd112cb98a3d25d07d188a8bfd2f",
+   "ticks": 2191313
+  },
+  {
+   "bars": 31629,
+   "clock_repair_applied": false,
+   "dataset_sha256": "1d5680f80be84c4f7d20e5594c0bb1adb1970305437868f6ae71b85640301ab3",
+   "month": "202301",
+   "pair": "USDCHF",
+   "source_zip_sha256": "b262f8d95074313d62ac7c4368ba704754314e498e088270c41d79fbcf0b05ac",
+   "ticks": 1994217
+  },
+  {
+   "bars": 25772,
+   "clock_repair_applied": false,
+   "dataset_sha256": "e2f95c52ac6fe04fea70d2fbe94843742df1e3a2ce7892ee324df5644529ec96",
+   "month": "202302",
+   "pair": "USDCHF",
+   "source_zip_sha256": "8033953214f7cdd19148f36f1698f28d836dc61e508ddfbbfc7e8f302692f86b",
+   "ticks": 1473940
+  },
+  {
+   "bars": 22970,
+   "clock_repair_applied": false,
+   "dataset_sha256": "fc7e1bedf58a2904dda929b683d8067ca54d99db568b9cc6940edbd7082dd698",
+   "month": "202303",
+   "pair": "USDCHF",
+   "source_zip_sha256": "2a8f07fdcbe7727448086bb9fe35aa99cf25130a2e81e3374e5bd0b9071059df",
+   "ticks": 1627695
+  },
+  {
+   "bars": 19477,
+   "clock_repair_applied": false,
+   "dataset_sha256": "ef257575a0186c92885347a6837a306bca36506cd47948c2e0654187d85f2567",
+   "month": "202304",
+   "pair": "USDCHF",
+   "source_zip_sha256": "fbad7eeb582096e5120d34363d7e3b5598f6b30c01ea79f90f90f684ef0dc9ba",
+   "ticks": 780223
+  },
+  {
+   "bars": 23400,
+   "clock_repair_applied": false,
+   "dataset_sha256": "a52bce86ac7da6516e2a28433b0ab7fcb5a1c9db808f962f5434e67e3e9cdb3d",
+   "month": "202305",
+   "pair": "USDCHF",
+   "source_zip_sha256": "85c2b57ffd522004b15331eccbf337aa262db5d1ac53ad42f2085b9ad1c56f0d",
+   "ticks": 833487
+  },
+  {
+   "bars": 21823,
+   "clock_repair_applied": false,
+   "dataset_sha256": "9d1581853d48ae5a7fa774dc0ce3b287f86640305a7cf14f42b9044915ecfea6",
+   "month": "202306",
+   "pair": "USDCHF",
+   "source_zip_sha256": "c9d5331f18cdd28f3ff8e02e0b3f561477b03725abb36b903525f4a02bcf325d",
+   "ticks": 830653
+  },
+  {
+   "bars": 22044,
+   "clock_repair_applied": false,
+   "dataset_sha256": "6944976fee28666c79340878ab84b02b3bfcc2e8bcf21bebad6afcd12fb814fb",
+   "month": "202307",
+   "pair": "USDCHF",
+   "source_zip_sha256": "b025b96acf8ba5eccaf64c0dca43b1034588cb0a53b92bebaccec452b802a8ac",
+   "ticks": 907216
+  },
+  {
+   "bars": 32743,
+   "clock_repair_applied": false,
+   "dataset_sha256": "311c63a7355cd8cc01d9857192e4cf9da25d155bde0939dbac905505a3d876b7",
+   "month": "202308",
+   "pair": "USDCHF",
+   "source_zip_sha256": "4978ac4b6b865c4f1f266381bd72ccea376f737661f74163db3530e4c1d1f043",
+   "ticks": 1406779
+  },
+  {
+   "bars": 29448,
+   "clock_repair_applied": false,
+   "dataset_sha256": "77e9d9f6333f14d36310d3cc595fedbde424af8dbaf92d8b0c786655fc85324f",
+   "month": "202309",
+   "pair": "USDCHF",
+   "source_zip_sha256": "2e7d47d0c9bd7bbee804f4a7311e4f425bb748b18fbf46e5e81c9c463a0e06a9",
+   "ticks": 1114581
+  },
+  {
+   "bars": 32004,
+   "clock_repair_applied": false,
+   "dataset_sha256": "639aff937eca346f869a20efff7ac1c98cbe99f8c3200855b99ac3b505e6c52a",
+   "month": "202310",
+   "pair": "USDCHF",
+   "source_zip_sha256": "c2e4752b93e1ba6fbe1299ca01c1b94adb3b24e0bebe930cc23978706411fff9",
+   "ticks": 1461393
+  },
+  {
+   "bars": 31239,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c45cc7035ab90ebc48a36e430ef4dd7a7ea871576d8e7caae34389e89c2a7cca",
+   "month": "202311",
+   "pair": "USDCHF",
+   "source_zip_sha256": "53f73c619eb964c17bb45d584a1fdbbde5deafd78ca3c0bfef52cf9f64797d18",
+   "ticks": 1101553
+  },
+  {
+   "bars": 28245,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c588ffbaabe7dd30ffdbf0e310206ddf2a0a8618c4ab548123f64b59590dd0d8",
+   "month": "202312",
+   "pair": "USDCHF",
+   "source_zip_sha256": "fb3dc01285974ea8e942835e967e7af18fb1f422e08f8a8b1ca9dc19c982cf7d",
+   "ticks": 1333675
+  },
+  {
+   "bars": 31915,
+   "clock_repair_applied": false,
+   "dataset_sha256": "ed38ec85ac1ec16055c95cda3e3bd5af7a0aa6c6ef6ebe1c68fb02b7bbf54848",
+   "month": "202401",
+   "pair": "USDCHF",
+   "source_zip_sha256": "eeafe19e97482ed0b9b96a71c892bc0b7df6081768a12d52dc9f2e402c623bd2",
+   "ticks": 1516303
+  },
+  {
+   "bars": 30024,
+   "clock_repair_applied": false,
+   "dataset_sha256": "b8442f82d923e616fccc26e207e811d8f9174d9e32351c6f55748f0641863f32",
+   "month": "202402",
+   "pair": "USDCHF",
+   "source_zip_sha256": "e9c4872db77307cce0032bf46c50d922725097d8e303629faeac47a9a2801d74",
+   "ticks": 1124418
+  },
+  {
+   "bars": 29962,
+   "clock_repair_applied": false,
+   "dataset_sha256": "be6a97a3ccd72d438ea55fa00c71d9910fa3c1968930c18f50f5a75941eac662",
+   "month": "202403",
+   "pair": "USDCHF",
+   "source_zip_sha256": "3c5eff729ed76e8d76e8653ebf721fc26602b6d1f22e5bbb737acda12bc29d05",
+   "ticks": 1217321
+  },
+  {
+   "bars": 31481,
+   "clock_repair_applied": false,
+   "dataset_sha256": "62138986eb4c38a2580f77b96cd5fe44e121e2b9e5a5a66cbf8a797870f604f1",
+   "month": "202404",
+   "pair": "USDCHF",
+   "source_zip_sha256": "7d3d819485630ed975f56439218ae0cded7cb3e9b86f4fb80988a7cb2874304a",
+   "ticks": 1304392
+  },
+  {
+   "bars": 32281,
+   "clock_repair_applied": false,
+   "dataset_sha256": "29646f2aa714fc905a22564e746403eaee4a42fef3fc33e1004f840a148eb5cd",
+   "month": "202405",
+   "pair": "USDCHF",
+   "source_zip_sha256": "960863f8eb7352e00a99693726a54c4077d6bbe73c95d4119de7a3282538a17b",
+   "ticks": 962976
+  },
+  {
+   "bars": 28831,
+   "clock_repair_applied": false,
+   "dataset_sha256": "207bb8e5fca725c28b276adc3c7d1639918eddda2debd1295c23285d90eb2a6f",
+   "month": "202406",
+   "pair": "USDCHF",
+   "source_zip_sha256": "0145e734cfdbb7b915850c712027f228184ab3e2bf535d899fe170500a046576",
+   "ticks": 927355
+  },
+  {
+   "bars": 32691,
+   "clock_repair_applied": false,
+   "dataset_sha256": "4a1c73f8924ffedaa017409d351b0093cfe8c3bee5046aaa0c7aca9c3b59666f",
+   "month": "202407",
+   "pair": "USDCHF",
+   "source_zip_sha256": "69430f8dbe6577d1198e6d9ae7f091cec54f1736438e344f94bc1f089c37880a",
+   "ticks": 1146351
+  },
+  {
+   "bars": 31114,
+   "clock_repair_applied": false,
+   "dataset_sha256": "36ce2f6c106daa2d76807f264bdbc63b67e54022e7fa3485d00148781a647cd5",
+   "month": "202408",
+   "pair": "USDCHF",
+   "source_zip_sha256": "f209fd9dbf9733df8fbca13389ab4ef5c3f8b417d5ed074bc9cd7b10c69145f1",
+   "ticks": 1665418
+  },
+  {
+   "bars": 30424,
+   "clock_repair_applied": false,
+   "dataset_sha256": "435d267489cbea95ce6ecd6b4a77c38dff2cc7f14142aaeff429c7d8ddaa7790",
+   "month": "202409",
+   "pair": "USDCHF",
+   "source_zip_sha256": "9ac6ea503359791b87e6d6ee35ecf643c9a16b7316c43aad5a7e4d70a09dddb1",
+   "ticks": 1624707
+  },
+  {
+   "bars": 32526,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f79feea836e5fb3909099751406288ad2cab916787e632eeae013c8c408c64ff",
+   "month": "202410",
+   "pair": "USDCHF",
+   "source_zip_sha256": "ad2df7a228dbc73b94b659a04524f1371a743547a067e6cc4dfe4aeeac88bd45",
+   "ticks": 1351305
+  },
+  {
+   "bars": 29556,
+   "clock_repair_applied": false,
+   "dataset_sha256": "196dc491b1289c029b4ed284ef7de5963851452a9b853c783d7f03e100755ab8",
+   "month": "202411",
+   "pair": "USDCHF",
+   "source_zip_sha256": "7ee52bc3648ab7064162fc5e149ffd7a910101be980040df4eeb216e46eba100",
+   "ticks": 1731195
+  },
+  {
+   "bars": 30230,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f85853db9d719aebe43873243753c45bb241a1695612c6a8de337cb3963b94fe",
+   "month": "202412",
+   "pair": "USDCHF",
+   "source_zip_sha256": "8796f6a33a493b10d6d69d4cd9cba02b2c829b54c2b5d401c5717c51c3f15858",
+   "ticks": 1422660
+  },
+  {
+   "bars": 31555,
+   "clock_repair_applied": false,
+   "dataset_sha256": "1811bbf84f3e299378a69b787332bf845eed51266e35977d0c4b5e4a2a084ad2",
+   "month": "202501",
+   "pair": "USDCHF",
+   "source_zip_sha256": "ac8cfb5e93ed40588198b2c80faf0dfaa4003d2e2f03cafc5e097b734d58fc79",
+   "ticks": 1627731
+  },
+  {
+   "bars": 28677,
+   "clock_repair_applied": false,
+   "dataset_sha256": "dd65075a3dcb007da1ed49e500945302206e93a491f8f9b17a72b3e73b8170e4",
+   "month": "202502",
+   "pair": "USDCHF",
+   "source_zip_sha256": "a280e46da76d41a07717f0c1451be31d2f52c75b424444eb3e8cb68bfa32d0e9",
+   "ticks": 1366996
+  },
+  {
+   "bars": 30378,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d7ac0cf25d05785a68287ed931446d876f15208c972e247b4326198c1f34dbc2",
+   "month": "202503",
+   "pair": "USDCHF",
+   "source_zip_sha256": "c38c9840641e4360d393c6ff4c7101649cb4385e549b3e751a6cf3e7c5376954",
+   "ticks": 1344878
+  },
+  {
+   "bars": 31459,
+   "clock_repair_applied": false,
+   "dataset_sha256": "038af49b297e37268e3046d0a6683a82d1f5ce876802fcdad350ef50bb765acc",
+   "month": "202504",
+   "pair": "USDCHF",
+   "source_zip_sha256": "d758bdaf7e4431e00471695c649b4b0f4cfa152c905e451b2e0385995279f7ac",
+   "ticks": 3053558
+  },
+  {
+   "bars": 31090,
+   "clock_repair_applied": false,
+   "dataset_sha256": "c4e3751ba663b4da7f51d9535103a3b87e134e4022c8ad4ee4997a1b3733f8ea",
+   "month": "202505",
+   "pair": "USDCHF",
+   "source_zip_sha256": "2e728ba5cc76505d384901148cf4e6019edd936bd4a66e12d5f58db7c9314917",
+   "ticks": 1903153
+  },
+  {
+   "bars": 30512,
+   "clock_repair_applied": false,
+   "dataset_sha256": "411236ac137971a136279e0e1f2ac8ab2954013da11bdbe7cd2e4ab86bdda7f7",
+   "month": "202506",
+   "pair": "USDCHF",
+   "source_zip_sha256": "95a17a097d31fba9dfa6517785a1b47a21668040596c63c825066b1c360ee19e",
+   "ticks": 1534169
+  },
+  {
+   "bars": 32986,
+   "clock_repair_applied": false,
+   "dataset_sha256": "aeca58d774a8d4622c8b7165b7bd940fc06ebd0ff40da904782ee9df191c7431",
+   "month": "202507",
+   "pair": "USDCHF",
+   "source_zip_sha256": "b02873fe7718dbe05d1097655fac00d7a232c51e8c7b9a50574078583fe058be",
+   "ticks": 1293599
+  },
+  {
+   "bars": 30090,
+   "clock_repair_applied": false,
+   "dataset_sha256": "33aa40b187c0e38392a163907dad27f9c574948c358ed78cdbb2f183df55c16b",
+   "month": "202508",
+   "pair": "USDCHF",
+   "source_zip_sha256": "ca0b67c44ffbd9763b590cf1b62f8553368bfdc21bd34bd06ddb3346a757e43b",
+   "ticks": 1112257
+  },
+  {
+   "bars": 31478,
+   "clock_repair_applied": false,
+   "dataset_sha256": "179cf848ccd5b63ea17cd5a495866c9fe67b278b6861f03c377d3ce39384a6f7",
+   "month": "202509",
+   "pair": "USDCHF",
+   "source_zip_sha256": "51ff7f2f333deffe9b7c5dd2191edde7e72d836fb7dd3395fc55f38fb2477137",
+   "ticks": 1102823
+  },
+  {
+   "bars": 32539,
+   "clock_repair_applied": false,
+   "dataset_sha256": "4899086df2f3b0e1497b725448f207c09427eeb44ffaa982bb65d6e9ffadcb21",
+   "month": "202510",
+   "pair": "USDCHF",
+   "source_zip_sha256": "5554678728608b4f8df0b3a2c93ef46bc2495c365692d82457e8dde513899235",
+   "ticks": 1230771
+  },
+  {
+   "bars": 29028,
+   "clock_repair_applied": false,
+   "dataset_sha256": "68afe0437d0ffcd8a081c0c4bdc4abc141a8ffa0045022a4687097b8a0b3ead1",
+   "month": "202511",
+   "pair": "USDCHF",
+   "source_zip_sha256": "d4eee1cee8607b00695e280cff3b7fb09a248d228b38801a9fbba4bfe8152ea6",
+   "ticks": 936374
+  },
+  {
+   "bars": 31414,
+   "clock_repair_applied": false,
+   "dataset_sha256": "b49fd42167adfb534f0ff163e8d45f55b0187cfbf3e2e460a5869fde1f5c8b6f",
+   "month": "202512",
+   "pair": "USDCHF",
+   "source_zip_sha256": "e2ebf6a55205c79acd91427820eb18b43d0d935d375f4ec61109aaa443f06a2c",
+   "ticks": 974357
+  },
+  {
+   "bars": 30074,
+   "clock_repair_applied": false,
+   "dataset_sha256": "0bbc20c76c445398fa438faeb304933fc394be6cff5f05a6437143ea59b98642",
+   "month": "202601",
+   "pair": "USDCHF",
+   "source_zip_sha256": "d7305369943011bc6e5d51750d523201fc9338b25ad628f9e8c2bc7a2a752df3",
+   "ticks": 1285495
+  },
+  {
+   "bars": 28650,
+   "clock_repair_applied": false,
+   "dataset_sha256": "9ae600d165edd67e8007e629bafe8a7c6034c4c34c056b9d8c3924e0eb7e8d8b",
+   "month": "202602",
+   "pair": "USDCHF",
+   "source_zip_sha256": "afdee899d016fe9fa7201e0e3c7fa5b0f07adb32d0465325c08e5a748cd900b4",
+   "ticks": 1112371
+  },
+  {
+   "bars": 31942,
+   "clock_repair_applied": false,
+   "dataset_sha256": "2bccec82aed2c0cb123a4e91773cb61dfd0b75bfbd24cd69060fb0fb4492986b",
+   "month": "202603",
+   "pair": "USDCHF",
+   "source_zip_sha256": "bab0f2690c8b6ccab41d9fba4bb9574d012ff9a37ae0c32240b0825967eb727f",
+   "ticks": 1783269
+  },
+  {
+   "bars": 31423,
+   "clock_repair_applied": false,
+   "dataset_sha256": "7dd71132c49d4c094092d62002bbb2ae4cc77f9ab4610764eef90648e25c37d7",
+   "month": "202604",
+   "pair": "USDCHF",
+   "source_zip_sha256": "416cb7b5236e91124af81af3c4560871a9ff761184ba8ff5af574063b6b1a446",
+   "ticks": 1383382
+  },
+  {
+   "bars": 29998,
+   "clock_repair_applied": false,
+   "dataset_sha256": "83c36822493d140f9b708e32a3e78bcf79aab9b49471c4237078f682e8b6060e",
+   "month": "202605",
+   "pair": "USDCHF",
+   "source_zip_sha256": "a712e3ce9511d0fa97d4686b01b4a79a4c9e5d936267b0dcf25f4bee7d1864de",
+   "ticks": 1146013
+  },
+  {
+   "bars": 31511,
+   "clock_repair_applied": false,
+   "dataset_sha256": "201aa321f0ac16f7a22b97eb410c65e414e75872769821d052b264918ada737e",
+   "month": "202606",
+   "pair": "USDCHF",
+   "source_zip_sha256": "f6bcf2567807f9da281cf7b45284e7a7dd00dec2d5fc96aa9e928a171b350e16",
+   "ticks": 1392178
+  },
+  {
+   "bars": 32444,
+   "clock_repair_applied": false,
+   "dataset_sha256": "f26fee4d31fe831e524dc612666faf3ecb696b03a761043ff2e1a04dce016e2c",
+   "month": "202607",
+   "pair": "USDCHF",
+   "source_zip_sha256": "a46cf11832359b70358c7d6e4d4ebb8deaf82e35365d8d803c1a80c8a74621e8",
+   "ticks": 1340852
+  },
+  {
+   "bars": 30436,
+   "clock_repair_applied": false,
+   "dataset_sha256": "a4e430a722972bfbaf4837c4393ebe38a5cf5acac1fe53311d6e0c31fc73c18c",
+   "month": "202608",
+   "pair": "USDCHF",
+   "source_zip_sha256": "32345c7953fe0c13942e334ee1c1775ef9b6fa76550b89d36353f30b76475b40",
+   "ticks": 1091557
+  },
+  {
+   "bars": 31533,
+   "clock_repair_applied": false,
+   "dataset_sha256": "d348ca9f66843b6358d2713330e0dd4f026ead1f65bb529733d61e50ff4aa283",
+   "month": "202609",
+   "pair": "USDCHF",
+   "source_zip_sha256": "90684a3bd779fb5f9d84b983ae1f94f0a73a8145dbfdae5468e754cb40df02ef",
+   "ticks": 1664486
+  },
+  {
+   "bars": 31167,
+   "clock_repair_applied": false,
+   "dataset_sha256": "259775faa9c394dfa4bf630b735ce84c42b6ec374d5a2a03a762422b7d986125",
+   "month": "202610",
+   "pair": "USDCHF",
+   "source_zip_sha256": "f96decc54bef1f6573dc682a7c70a8494fde11d5af3c2082490ee33ec80225a3",
+   "ticks": 2017659
+  },
+  {
+   "bars": 14344,
+   "clock_repair_applied": false,
+   "dataset_sha256": "2fd26564655aa1f596fc2d886dbed4bb921ff4daea39bac8b37dcef800b8f12f",
+   "month": "202611",
+   "pair": "USDCHF",
+   "source_zip_sha256": null,
+   "ticks": 1214604
+  }
+ ],
+ "pair_months": 366,
+ "per_pair": {
+  "AUDUSD": {
+   "bars": 1822668,
+   "months": 61,
+   "ticks": 100298847
+  },
+  "EURUSD": {
+   "bars": 1827324,
+   "months": 61,
+   "ticks": 124459304
+  },
+  "GBPUSD": {
+   "bars": 1825155,
+   "months": 61,
+   "ticks": 140570840
+  },
+  "USDCAD": {
+   "bars": 1822980,
+   "months": 61,
+   "ticks": 113443277
+  },
+  "USDCHF": {
+   "bars": 1818967,
+   "months": 61,
+   "ticks": 92647047
+  },
+  "USDJPY": {
+   "bars": 1827039,
+   "months": 61,
+   "ticks": 178560604
+  }
+ },
+ "provenance": [
+  "Source: HistData Generic ASCII Tick Data (free monthly archives), re-fetched 2026-11-29 for the 59 pair-months lost to sandbox recycles; imported via the fail-closed import_histdata_ticks (label-clock verify/repair).",
+  "All 366 months verified row-for-row (row_count + start/end timestamps) against the surviving D1-import manifests (data/m1-orphaned-manifests-d1).",
+  "Zip-level SHA-256 differs between downloads (HistData regenerates zips); content-level identity is verified by the row_count/span match and the deterministic importer.",
+  "11 manifests were reconstructed during the 2026-11-29 recovery (source_zip_sha256 null there); their dataset_sha256 values are the surviving D1 values.",
+  "2023-03..2023-07 vintages carry provider raw-file data holes (~90-120 missing hours per pair-month); disclosed in AI_ENGINE_V2_HX_CLOCK_VALIDATION_20261129.md.",
+  "Ticks are quote ticks per minute summed over the volume column; M1 bars are midpoint OHLC aggregations of bid/ask ticks."
+ ],
+ "span": "202111..202610 (60 historical months per pair) + fresh 202611 segment (through 2026-11-13)",
+ "total_bars": 10944133,
+ "total_ticks": 749979919
+}
