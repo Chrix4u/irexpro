@@ -1,4 +1,5 @@
 import { inspectHistoricalPositionSettlement } from './ctrader-historical-position-settlement';
+import { ExactDecimal } from '../../../../common/utils/exact-decimal';
 
 const anchor = {
   positionId: 10,
@@ -150,5 +151,126 @@ describe('historical native position settlement diagnostics', () => {
         [openOrder, { ...closeOrder, orderStatus: 1 }],
       ).matched,
     ).toBe(false);
+  });
+
+  // -------------------------------------------------------------------------
+  // Historical settlement exception — EURUSD retained-id regression.
+  //
+  // SYNTHETIC EQUIVALENTS of the private exceptions review: the real native
+  // identity and reported economics stay in the private review record only;
+  // public fixtures never carry them. The per-deal commission split, opening
+  // order id, symbol id, volume and prices below are synthetic placeholders
+  // — the validator reads them from the native page at run time and only the
+  // split's exact SUM is pinned here.
+  // -------------------------------------------------------------------------
+  it('accepts the EURUSD retained-id native cohort with exact reported economics', () => {
+    const eurusdAnchor = {
+      ...anchor,
+      positionId: 300200101,
+      openingOrderId: 5001,
+    };
+    const eurusdEntry = {
+      ...entry,
+      positionId: 300200101,
+      orderId: 5001,
+      dealId: 341200201,
+      commission: -160,
+    };
+    const eurusdClose = {
+      ...close,
+      positionId: 300200101,
+      orderId: 325800301,
+      dealId: 341200202,
+      commission: -160,
+      moneyDigits: 2,
+      executionTimestamp: 900000,
+      closePositionDetail: {
+        closedVolume: 1000000,
+        entryPrice: 1.1,
+        grossProfit: 2541,
+        commission: -320,
+        swap: 0,
+        moneyDigits: 2,
+        pnlConversionFee: 0,
+      },
+    };
+    const eurusdOpenOrder = { ...openOrder, positionId: 300200101, orderId: 5001 };
+    const eurusdCloseOrder = {
+      ...closeOrder,
+      positionId: 300200101,
+      orderId: 325800301,
+      orderType: 1,
+    };
+    const proof = inspectHistoricalPositionSettlement(
+      eurusdAnchor,
+      [eurusdEntry, eurusdClose],
+      [eurusdOpenOrder, eurusdCloseOrder],
+    );
+    expect(proof).toMatchObject({
+      matched: true,
+      closeKind: 'MARKET',
+      providerOrderId: '325800301',
+      providerDealId: '341200202',
+      providerEconomics: {
+        realisedPnl: '25.41',
+        commission: '-3.20',
+        swap: '0.00',
+      },
+      commissionEvidence: {
+        openingCommission: '-1.60',
+        closingCommission: '-1.60',
+        totalCommission: '-3.20',
+      },
+    });
+    if (!proof.matched) throw new Error('unreachable');
+    // Net = gross + commission + swap must reproduce the synthetic reported
+    // net exactly (no binary floating point for money).
+    expect(
+      ExactDecimal.parse(proof.providerEconomics.realisedPnl)
+        .add(ExactDecimal.parse(proof.providerEconomics.commission))
+        .add(ExactDecimal.parse(proof.providerEconomics.swap))
+        .toString(),
+    ).toBe('22.21');
+  });
+
+  it('refuses the EURUSD native cohort when the per-deal commission split does not sum exactly', () => {
+    const eurusdAnchor = { ...anchor, positionId: 300200101, openingOrderId: 5001 };
+    const eurusdEntry = {
+      ...entry,
+      positionId: 300200101,
+      orderId: 5001,
+      dealId: 341200201,
+      commission: -159,
+    };
+    const eurusdClose = {
+      ...close,
+      positionId: 300200101,
+      orderId: 325800301,
+      dealId: 341200202,
+      commission: -160,
+      closePositionDetail: {
+        closedVolume: 1000000,
+        entryPrice: 1.1,
+        grossProfit: 2541,
+        commission: -320,
+        swap: 0,
+        moneyDigits: 2,
+        pnlConversionFee: 0,
+      },
+    };
+    const eurusdOpenOrder = { ...openOrder, positionId: 300200101, orderId: 5001 };
+    const eurusdCloseOrder = {
+      ...closeOrder,
+      positionId: 300200101,
+      orderId: 325800301,
+      orderType: 1,
+    };
+    expect(
+      inspectHistoricalPositionSettlement(
+        eurusdAnchor,
+        [eurusdEntry, eurusdClose],
+        [eurusdOpenOrder, eurusdCloseOrder],
+      ),
+    ).toMatchObject({ matched: false, reason: 'NATIVE_COMMISSION_TOTAL_MISMATCH' });
   });
 });
