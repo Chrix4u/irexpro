@@ -896,6 +896,11 @@ activated automatically.
 - [x] Preserved all 10 native DEMO evidence exceptions as unresolved. Statement-level economic corroboration was not used as native order attribution or proof that a particular local close request caused a deal.
 - [ ] Obtain independent review of PR #974 before merge. This source correction remains undeployed; no historical financial repair or runtime activation is authorized by CI.
 
+### New release security blocker — cross-spawn GHSA-w3gc-668g-rf8f (2026-12-04)
+- [x] Remediate the API deployable path `typeorm > glob > foreground-child > cross-spawn`: update targeted pnpm override to patched `7.1.1` and regenerate lockfile on isolated branch `fix/cross-spawn-7.1.1-security-20261204`.
+- [x] Verify only `cross-spawn@7.1.1` resolves, filtered VPS production audit reports zero high/critical deployable advisories, API build passes, and concurrent-session migration regression passes 4/4.
+- [ ] Complete exact-head CI and obtain independent review for the security PR; rerun the production dependency audit on merged main before producing a new hosted release candidate. Full workspace `pnpm audit` still reports non-VPS-scope advisories; keep the scope distinction explicit.
+
 ### Shadow collector graceful-drain hardening (2026-12-04)
 
 - [x] Implement graceful SIGTERM/SIGINT admission stop and in-flight scan drain for `watch-owner-demo-low-peak-profit-shadow.cjs`, `watch-owner-demo-usd-crosspair-forward.cjs`, and `watch-owner-demo-usd-trade-alignment.cjs`, `audit-pepperstone-main-counter-virtual.cjs`, `audit-pepperstone-forward-direction-calibration.cjs`, `collect-pepperstone-native-quote-snapshots.cjs`, `audit-owner-demo-prospective-candle-outcomes.cjs`, `run-owner-demo-m5-quote-context-readiness.cjs`, `audit-pepperstone-sampled-exit-path.cjs`, `watch-owner-demo-loss-pattern-shadow.cjs`, and `watch-owner-demo-recovery-risk-shadow.cjs` on isolated branch `fix/shadow-collector-graceful-drain-20261204`.
