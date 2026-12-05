@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { DataSource, Repository } from 'typeorm';
 import type { QueryRunner } from 'typeorm';
 import { Order } from './order.entity';
@@ -54,7 +54,9 @@ import { HardenOrderFillEvidenceLedger1795628400000 } from '../../../database/mi
  *      is an idempotent no-op (final AND earlier partials, via the
  *      ledger), contradictory redelivery is refused, and a genuinely new
  *      deal on a terminal order fails closed.
- *  14. State-premise fence (2026-11-25 continuation): concurrent
+ *  14. Provider-ID boundary: empty legacy sentinels become SQL NULL while
+ *      retained native pointers survive; malformed IDs fail before writes.
+ *  15. State-premise fence (2026-11-25 continuation): concurrent
  *      reconciliation deliveries of the same UNIDENTIFIED state-derived
  *      fill book exactly once (no fabricated identifier); sequential
  *      stale-premise redelivery no-ops; fresh-premise delivery books;
@@ -443,6 +445,74 @@ describe('OrderService.applyFill — real PostgreSQL ledger proof', () => {
     expect(invariant[0]!.ledger_sum).toEqual(invariant[0]!.filled);
     // Exact decimal addition on real numeric columns: 0.1000 + 0.1234.
     expect(invariant[0]!.filled).toBe('0.2234');
+  });
+
+  it('normalizes empty provider ID sentinels to NULL without overwriting retained provider pointers', async () => {
+    const orderId = await seedLegacyOrder({
+      filledQuantity: '0.2500',
+      avgFillPrice: '1.10000000',
+      providerDealId: 'deal-legacy',
+      requestedQuantity: '0.5000',
+    });
+    await dataSource.query(
+      `UPDATE trading.orders SET provider_order_id = $2, provider_position_id = $3 WHERE id = $1`,
+      [orderId, '1001', '2001'],
+    );
+
+    const after = await service.applyFill(orderId, {
+      quantity: '0.1000',
+      price: '1.20000000',
+      providerDealId: '',
+      providerOrderId: '',
+      providerPositionId: '',
+    });
+
+    expect(after.filledQuantity).toBe('0.3500');
+    expect(after.providerDealId).toBe('deal-legacy');
+    expect(after.providerOrderId).toBe('1001');
+    expect(after.providerPositionId).toBe('2001');
+
+    const evidence = await dataSource.query(
+      `SELECT evidence_class, provider_deal_id, provider_order_id, provider_position_id
+       FROM trading.order_fill_evidence WHERE order_id = $1 ORDER BY recorded_at, id`,
+      [orderId],
+    );
+    expect(evidence).toEqual([
+      {
+        evidence_class: 'LEGACY_BASELINE',
+        provider_deal_id: 'deal-legacy',
+        provider_order_id: '1001',
+        provider_position_id: '2001',
+      },
+      {
+        evidence_class: 'PROVIDER_ORDER_STATE',
+        provider_deal_id: null,
+        provider_order_id: null,
+        provider_position_id: null,
+      },
+    ]);
+    expect(await ledgerCount(orderId)).toBe(2);
+  });
+
+  it('rejects malformed provider identifiers before any order or ledger state changes', async () => {
+    const orderId = await seedOrder({ requested_quantity: '0.5000' });
+    const malformed: Array<Parameters<OrderService['applyFill']>[1]> = [
+      { quantity: '0.1000', price: '1.10000000', providerDealId: '   ' },
+      { quantity: '0.1000', price: '1.10000000', providerOrderId: ' order-1' },
+      { quantity: '0.1000', price: '1.10000000', providerPositionId: 'position-1\t' },
+      { quantity: '0.1000', price: '1.10000000', providerDealId: 'deal-1\ncontinued' },
+      { quantity: '0.1000', price: '1.10000000', providerOrderId: 'x'.repeat(256) },
+    ];
+
+    for (const fill of malformed) {
+      await expect(service.applyFill(orderId, fill)).rejects.toBeInstanceOf(BadRequestException);
+    }
+
+    expect(await ledgerCount(orderId)).toBe(0);
+    const unchanged = await orderRow(orderId);
+    expect(String(unchanged.filled_quantity)).toBe('0.0000');
+    expect(unchanged.provider_deal_id).toBeNull();
+    expect(unchanged.status).toBe(OrderStatus.ACKNOWLEDGED);
   });
 
   it('keeps the pre-ledger (legacy pointer) population replay-protected', async () => {

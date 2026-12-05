@@ -647,9 +647,9 @@ export class OrderService {
               [
                 orderId,
                 locked.brokerConnectionId,
-                locked.providerDealId ?? null,
-                locked.providerOrderId ?? null,
-                locked.providerPositionId ?? null,
+                this.normalizeProviderIdentifier(locked.providerDealId),
+                this.normalizeProviderIdentifier(locked.providerOrderId),
+                this.normalizeProviderIdentifier(locked.providerPositionId),
                 locked.filledQuantity,
                 locked.avgFillPrice,
               ],
@@ -682,9 +682,9 @@ export class OrderService {
           [
             orderId,
             locked.brokerConnectionId,
-            fill.providerDealId ?? null,
-            fill.providerOrderId ?? null,
-            fill.providerPositionId ?? null,
+            this.normalizeProviderIdentifier(fill.providerDealId),
+            this.normalizeProviderIdentifier(fill.providerOrderId),
+            this.normalizeProviderIdentifier(fill.providerPositionId),
             fill.quantity,
             fill.price,
             this.deriveEvidenceClass(fill),
@@ -737,10 +737,10 @@ export class OrderService {
             orderId,
             fill.quantity,
             fill.price,
-            fill.providerOrderId ?? null,
+            this.normalizeProviderIdentifier(fill.providerOrderId),
             locked.status,
-            fill.providerPositionId ?? null,
-            fill.providerDealId ?? null,
+            this.normalizeProviderIdentifier(fill.providerPositionId),
+            this.normalizeProviderIdentifier(fill.providerDealId),
           ],
         );
       } catch (err) {
@@ -1117,6 +1117,36 @@ export class OrderService {
     if (!PRICE_PATTERN.test(fill.price ?? '') || parseFloat(fill.price) <= 0) {
       throw new BadRequestException('fill price must be a positive decimal string (scale ≤ 8)');
     }
+    this.validateProviderIdentifier('providerDealId', fill.providerDealId);
+    this.validateProviderIdentifier('providerOrderId', fill.providerOrderId);
+    this.validateProviderIdentifier('providerPositionId', fill.providerPositionId);
+  }
+
+  /**
+   * Provider identifiers are opaque, but must be real bounded identifiers
+   * before they can become replay evidence or be written to varchar(255).
+   * Null and the historical empty-string sentinel both mean "not supplied";
+   * whitespace-only, padded, control-character and oversized values fail
+   * closed instead of being promoted to PROVIDER_DEAL/POSITION_FACTS evidence.
+   */
+  private validateProviderIdentifier(name: string, value?: string | null): void {
+    if (value == null || value === '') return;
+    if (
+      typeof value !== 'string' ||
+      value.trim().length === 0 ||
+      value.trim() !== value ||
+      value.length > 255 ||
+      /[\u0000-\u001f\u007f]/.test(value)
+    ) {
+      throw new BadRequestException(
+        `${name} must be a non-empty, unpadded provider identifier of at most 255 characters`,
+      );
+    }
+  }
+
+  /** Empty provider strings are legacy "not supplied" sentinels, not IDs. */
+  private normalizeProviderIdentifier(value?: string | null): string | null {
+    return value == null || value.trim().length === 0 ? null : value;
   }
 
   /**

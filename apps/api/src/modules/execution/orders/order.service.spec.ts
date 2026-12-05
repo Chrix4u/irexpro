@@ -539,6 +539,23 @@ describe('OrderService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
+    it('rejects blank, padded, control-character and oversized provider identifiers before SQL', async () => {
+      const invalidIdentifiers = [
+        { providerDealId: '   ' },
+        { providerOrderId: ' order-1' },
+        { providerPositionId: 'position-1\t' },
+        { providerDealId: 'deal-1\ncontinued' },
+        { providerOrderId: 'x'.repeat(256) },
+      ];
+      for (const identifiers of invalidIdentifiers) {
+        await expect(
+          service.applyFill('order-1', { quantity: '0.1', price: '1.1', ...identifiers }),
+        ).rejects.toThrow(BadRequestException);
+      }
+      expect(orderRepo.findOne).not.toHaveBeenCalled();
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+    });
+
     it('throws NotFound for an unknown order', async () => {
       orderRepo.findOne.mockResolvedValueOnce(null);
       await expect(service.applyFill('missing', { quantity: '0.1', price: '1.1' })).rejects.toThrow(
@@ -664,6 +681,63 @@ describe('OrderService', () => {
       );
       expect(updated.providerPositionId).toBe('pos-77');
       expect(updated.providerDealId).toBe('deal-951');
+    });
+
+    it('normalizes empty provider identifier sentinels to NULL and preserves existing order pointers', async () => {
+      orderRepo.findOne.mockResolvedValueOnce(
+        entity({
+          status: OrderStatus.ACKNOWLEDGED,
+          providerOrderId: 'retained-order',
+          providerPositionId: 'retained-position',
+          providerDealId: 'retained-deal',
+        }),
+      );
+      const query = jest.fn(async (sql: string, _params?: unknown[]) => {
+        if (sql.includes('FOR UPDATE')) {
+          return [
+            rawRow({
+              status: OrderStatus.ACKNOWLEDGED,
+              provider_order_id: 'retained-order',
+              provider_position_id: 'retained-position',
+              provider_deal_id: 'retained-deal',
+            }),
+          ];
+        }
+        if (sql.startsWith('INSERT INTO trading.order_fill_evidence')) return [];
+        return [
+          rawRow({
+            status: OrderStatus.PARTIALLY_FILLED,
+            filled_quantity: '0.1000',
+            avg_fill_price: '1.10000000',
+            provider_order_id: 'retained-order',
+            provider_position_id: 'retained-position',
+            provider_deal_id: 'retained-deal',
+          }),
+        ];
+      });
+      (dataSource as unknown as { query: jest.Mock }).query = query;
+
+      const updated = await service.applyFill('order-1', {
+        quantity: '0.1000',
+        price: '1.10000000',
+        providerOrderId: '',
+        providerPositionId: '',
+        providerDealId: '',
+      });
+
+      const insert = callsMatching(query, 'INSERT INTO trading.order_fill_evidence')[0]!;
+      const insertParams = insert[1] as unknown[];
+      expect(insertParams.slice(2, 5)).toEqual([null, null, null]);
+      expect(insertParams[7]).toBe('PROVIDER_ORDER_STATE');
+
+      const update = callsMatching(query, 'UPDATE trading.orders')[0]!;
+      const updateParams = update[1] as unknown[];
+      expect(updateParams[3]).toBeNull();
+      expect(updateParams[5]).toBeNull();
+      expect(updateParams[6]).toBeNull();
+      expect(updated.providerOrderId).toBe('retained-order');
+      expect(updated.providerPositionId).toBe('retained-position');
+      expect(updated.providerDealId).toBe('retained-deal');
     });
 
     it("unwraps TypeORM's [rows, rowCount] UPDATE shape (real-PG driver contract)", async () => {
