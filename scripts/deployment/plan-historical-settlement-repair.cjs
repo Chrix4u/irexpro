@@ -23,6 +23,10 @@ const { createRequire } = require("node:module");
 // authenticated hosted runtime (api/maintenance). Private configuration is
 // never packaged; it comes from IREXPRO_PRIVATE_CONFIG or the checkout .env.
 const maintenancePaths = require("./maintenance-runtime-paths.cjs");
+const {
+  credentialDecryptBundle,
+  requiresCompleteOpeningDealProof,
+} = require("./historical-settlement-planner-contract.cjs");
 
 const apiRoot = maintenancePaths.resolveApiRoot(process.env);
 const req = createRequire(path.join(apiRoot, "package.json"));
@@ -150,12 +154,11 @@ function code(error) {
             },
           });
           const encryption = new CredentialEncryptionService(cfg);
-          state.creds = encryption.decrypt({
-            encryptedCredentials: target.encrypted_credentials,
-            iv: target.credential_iv,
-            authTag: target.credential_tag,
-            keyId: target.encryption_key_id,
-          });
+          // EncryptedCredentialBundle contract (ciphertext/iv/tag/keyId),
+          // exactly as the working native DEMO reconciliation planner maps
+          // it — the inherited encryptedCredentials/authTag mapping failed
+          // closed with DECRYPTION_FAILED for every target.
+          state.creds = encryption.decrypt(credentialDecryptBundle(target));
           state.client = new CTraderClientService(cfg);
           state.adapter = new CTraderAdapter(state.client, target.broker_id);
           state.adapter.setMode(BrokerMode.DEMO);
@@ -177,13 +180,19 @@ function code(error) {
         // authenticated complete native opening-deal page before any
         // position-scoped read. A reference that proves nothing fails the
         // target; a position id is never guessed or operator-asserted.
+        // A retained local position id NEVER issues that complete
+        // opening-deal history request (see
+        // requiresCompleteOpeningDealProof): its opening evidence comes from
+        // the strictly position-scoped authenticated pages below, so a
+        // refused complete opening-deal page can neither block nor weaken
+        // the retained-id recovery path.
         const localPositionId =
           target.external_position_id &&
           /^[1-9][0-9]*$/.test(target.external_position_id)
             ? target.external_position_id
             : null;
         let provenPositionId = null;
-        if (!localPositionId) {
+        if (requiresCompleteOpeningDealProof(localPositionId)) {
           const recovered = await state.adapter.getDemoOpeningPositionRef({
             reference: String(target.external_order_id),
             instrument: target.instrument,

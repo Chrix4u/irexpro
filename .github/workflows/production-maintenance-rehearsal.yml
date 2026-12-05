@@ -13,6 +13,8 @@ on:
       - "scripts/deployment/production-maintenance-orchestrator.cjs"
       - "scripts/deployment/production-maintenance-rehearsal-fixture.cjs"
       - "scripts/deployment/plan-historical-settlement-repair.cjs"
+      - "scripts/deployment/historical-settlement-planner-contract.cjs"
+      - "scripts/deployment/test-plan-historical-settlement-repair.cjs"
       - "scripts/deployment/plan-native-demo-order-repair.cjs"
       - "scripts/deployment/native-demo-repair-transaction.cjs"
       - "scripts/deployment/historical-demo-closure-observations.cjs"
@@ -52,6 +54,8 @@ on:
       - "scripts/deployment/production-maintenance-orchestrator.cjs"
       - "scripts/deployment/production-maintenance-rehearsal-fixture.cjs"
       - "scripts/deployment/plan-historical-settlement-repair.cjs"
+      - "scripts/deployment/historical-settlement-planner-contract.cjs"
+      - "scripts/deployment/test-plan-historical-settlement-repair.cjs"
       - "scripts/deployment/plan-native-demo-order-repair.cjs"
       - "scripts/deployment/native-demo-repair-transaction.cjs"
       - "scripts/deployment/historical-demo-closure-observations.cjs"
@@ -129,7 +133,9 @@ jobs:
           node scripts/deployment/maintenance-verify.cjs --self-test
           node scripts/deployment/production-maintenance-orchestrator.cjs --self-test
       - name: Plan and phase-machine unit tests against real validators
-        run: node --test scripts/deployment/test-production-maintenance-rehearsal.cjs
+        run: |
+          node --test scripts/deployment/test-production-maintenance-rehearsal.cjs
+          node --test scripts/deployment/test-plan-historical-settlement-repair.cjs
 
   full-disposable-postgres-rehearsal:
     name: Full rehearsal on disposable PostgreSQL
