@@ -20,7 +20,7 @@ overrides:
   brace-expansion@1.1.15: 1.1.21
   brace-expansion@2.1.4: 2.1.7
   brace-expansion@5.0.6: 5.0.12
-  engine.io@6.6.9: 6.6.12
+  engine.io@6.6.9: 6.6.13
   joi@17.13.4: 17.13.7
   proxy-addr@2.0.7: 2.0.8
   compression@1.8.1: 1.8.2
@@ -3517,8 +3517,8 @@ packages:
     resolution: {integrity: sha512-HqD3yTBfnBxIrbnM1DoD6Pcq8NECnh8d4As1Qgh0z5Gg3jRRIqijury0CL3ghu/edArpUYiYqQiDUQBIs4np3Q==}
     engines: {node: '>=10.0.0'}
 
-  engine.io@6.6.12:
-    resolution: {integrity: sha512-o6WqrYV9WuxuGxpaPLibbqnvgO7YUpVf2Z6hYJNpizzNYCxQbAEu5w9Cm0aW8u4FIefnWCdGM1uZwor6iDRERg==}
+  engine.io@6.6.13:
+    resolution: {integrity: sha512-KoGsH77uceU1N1dyTEYgHTsEk9aEpwraBlzGtgph/OiCX5v3S27h/uwqKi8K2QLxWNoHDKWE/jW0bWbQrwwSmQ==}
     engines: {node: '>=10.2.0'}
 
   enhanced-resolve@5.24.1:
@@ -11104,7 +11104,7 @@ snapshots:
 
   engine.io-parser@5.2.3: {}
 
-  engine.io@6.6.12(bufferutil@4.0.9)(utf-8-validate@5.0.10):
+  engine.io@6.6.13(bufferutil@4.0.9)(utf-8-validate@5.0.10):
     dependencies:
       '@types/cors': 2.8.19
       '@types/node': 22.20.0
@@ -14804,7 +14804,7 @@ snapshots:
       base64id: 2.0.0
       cors: 2.8.5
       debug: 4.4.3
-      engine.io: 6.6.12(bufferutil@4.0.9)(utf-8-validate@5.0.10)
+      engine.io: 6.6.13(bufferutil@4.0.9)(utf-8-validate@5.0.10)
       socket.io-adapter: 2.5.8(bufferutil@4.0.9)(utf-8-validate@5.0.10)
       socket.io-parser: 4.2.7
     transitivePeerDependencies:
