@@ -895,3 +895,8 @@ activated automatically.
 - [x] Committed as eda164b9f7e7cd22a6b9e5cf9c04a6bf341cf88b, pushed, and opened PR #974. Exact-head API CI, Required CI Gate, Release Security, Risk Execution Concurrency, Production Maintenance Rehearsal, Hosted Runtime Build Candidate and protected-runner regression workflows all passed.
 - [x] Preserved all 10 native DEMO evidence exceptions as unresolved. Statement-level economic corroboration was not used as native order attribution or proof that a particular local close request caused a deal.
 - [ ] Obtain independent review of PR #974 before merge. This source correction remains undeployed; no historical financial repair or runtime activation is authorized by CI.
+
+### New release security blocker — cross-spawn GHSA-w3gc-668g-rf8f (2026-12-04)
+- [x] Remediate the API deployable path `typeorm > glob > foreground-child > cross-spawn`: update targeted pnpm override to patched `7.1.1` and regenerate lockfile on isolated branch `fix/cross-spawn-7.1.1-security-20261204`.
+- [x] Verify only `cross-spawn@7.1.1` resolves, filtered VPS production audit reports zero high/critical deployable advisories, API build passes, and concurrent-session migration regression passes 4/4.
+- [ ] Complete exact-head CI and obtain independent review for the security PR; rerun the production dependency audit on merged main before producing a new hosted release candidate. Full workspace `pnpm audit` still reports non-VPS-scope advisories; keep the scope distinction explicit.
