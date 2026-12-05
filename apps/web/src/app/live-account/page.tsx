@@ -151,6 +151,13 @@ export default function TradingActivityPage() {
       setActivity(nextActivity);
     } catch (requestError) {
       if (requestId !== lastRequest.current) return;
+      // The overview, positions, orders and activity form one account-scoped
+      // snapshot. If any part fails, clear the whole snapshot rather than
+      // leaving previously fetched money or exposure looking current.
+      setOverview(null);
+      setPositions(null);
+      setOrders(null);
+      setActivity(null);
       const message = mapApiError(requestError).message;
       setError(message);
       if (!initial) notify.error(message);

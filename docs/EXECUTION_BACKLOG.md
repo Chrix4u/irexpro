@@ -900,3 +900,9 @@ activated automatically.
 - [x] Remediate the API deployable path `typeorm > glob > foreground-child > cross-spawn`: update targeted pnpm override to patched `7.1.1` and regenerate lockfile on isolated branch `fix/cross-spawn-7.1.1-security-20261204`.
 - [x] Verify only `cross-spawn@7.1.1` resolves, filtered VPS production audit reports zero high/critical deployable advisories, API build passes, and concurrent-session migration regression passes 4/4.
 - [ ] Complete exact-head CI and obtain independent review for the security PR; rerun the production dependency audit on merged main before producing a new hosted release candidate. Full workspace `pnpm audit` still reports non-VPS-scope advisories; keep the scope distinction explicit.
+
+### Pilot account-snapshot consistency guard — 2026-12-04
+- [x] On isolated branch `fix/pilot-portfolio-truth-ui-20261204`, make the Positions & Activity view fail closed when any part of its combined account refresh fails: clear overview, financial snapshot, positions, orders and activity together rather than retaining stale values that appear current.
+- [x] Add regression coverage asserting the all-or-nothing failure boundary and selected-connection scoping for positions/orders.
+- [ ] Complete web typecheck/build and exact-head CI; obtain independent review before merge.
+- [ ] Validate the read-only account view in staging after a separately authorized runtime release. No broker orders, session changes, database writes, PM2 restarts or production deployment are part of this slice.
