@@ -1,9 +1,13 @@
 -- Read-only operator diagnostic. No broker calls, order actions, or financial writes.
--- Run on the authorized database with psql -X -v ON_ERROR_STOP=1.
+-- Run on the authorized database with psql -X -v ON_ERROR_STOP=1 -v owner_user_id=<authorized-user>.
 -- Output is aggregate only; no user/account/position identifiers.
--- Scope: Pepperstone cTrader DEMO, AI-origin trades opened in the last 48 hours.
+-- Scope: one explicitly supplied owner_user_id; Pepperstone cTrader DEMO AI-origin trades opened in the last 48 hours.
 -- An exact stored order/position link establishes an identity discrepancy;
 -- it does not by itself prove that a live broker snapshot contained the position.
+-- Fail before opening a transaction if the required owner variable is
+-- missing or blank. With ON_ERROR_STOP, psql exits non-zero on either error.
+SELECT CASE WHEN btrim(:'owner_user_id') <> '' THEN 1 ELSE 1 / 0 END
+  AS owner_scope_guard \gset
 BEGIN TRANSACTION READ ONLY;
 SET LOCAL statement_timeout = '15s';
 SET LOCAL lock_timeout = '2s';
@@ -15,6 +19,7 @@ WITH cohort AS (
     AND b.user_id = t.user_id
   WHERE b.broker_id = 'pepperstone-ctrader'
     AND b.account_type = 'DEMO'
+    AND t.user_id = :'owner_user_id'
     AND t.signal_id IS NOT NULL
     AND t.opened_at >= now() - interval '48 hours'
     AND t.status IN ('OPEN', 'CLOSED', 'RECONCILIATION_PENDING')
@@ -22,7 +27,8 @@ WITH cohort AS (
   SELECT t.*,
          o.candidate_count, o.valid_count, o.native_ref,
          CASE
-           WHEN t.external_position_id IS NOT NULL THEN 'NATIVE_POSITION_STORED'
+           WHEN t.external_position_id ~ '^[1-9][0-9]*$' THEN 'NATIVE_POSITION_STORED'
+           WHEN t.external_position_id IS NOT NULL THEN 'INVALID_STORED_POSITION_REF'
            WHEN o.candidate_count > 1 THEN 'AMBIGUOUS_LINK'
            WHEN o.candidate_count = 1 AND o.valid_count = 0 THEN 'INVALID_LINK'
            WHEN o.candidate_count = 1 AND o.valid_count = 1 AND o.native_ref <> t.external_order_id
@@ -49,9 +55,8 @@ WITH cohort AS (
            min(provider_position_id) FILTER (WHERE valid_proof) AS native_ref
     FROM (
       SELECT o.provider_position_id,
-             (o.provider_order_id ~ '^[0-9]+$'
-              AND o.provider_position_id ~ '^[0-9]+$'
-              AND o.provider_position_id <> '0'
+             (o.provider_order_id ~ '^[1-9][0-9]*$'
+              AND o.provider_position_id ~ '^[1-9][0-9]*$'
               AND o.instrument = t.instrument AND o.direction = t.direction
               AND o.filled_quantity = t.lot_size AND o.avg_fill_price = t.fill_price) AS valid_proof
       FROM trading.orders o
@@ -92,6 +97,7 @@ WITH cohort AS (
     AND b.user_id = t.user_id
   WHERE b.broker_id = 'pepperstone-ctrader'
     AND b.account_type = 'DEMO'
+    AND t.user_id = :'owner_user_id'
     AND t.signal_id IS NOT NULL
     AND t.status = 'CLOSED'
     AND t.opened_at >= now() - interval '48 hours'

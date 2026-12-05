@@ -28,7 +28,9 @@ CREATE TABLE audit.audit_logs (
  id text PRIMARY KEY, resource_type text, resource_id text, action text,
  metadata jsonb, created_at timestamptz
 );
-INSERT INTO broker.broker_connections VALUES ('c','u','pepperstone-ctrader','DEMO');
+INSERT INTO broker.broker_connections VALUES
+ ('c','u','pepperstone-ctrader','DEMO'),
+ ('c2','other','pepperstone-ctrader','DEMO');
 INSERT INTO trading.trades
 (id,user_id,broker_connection_id,signal_id,opened_at,status,external_order_id,instrument,direction,lot_size,fill_price)
 VALUES
@@ -36,14 +38,20 @@ VALUES
 ('valid','u','c','s',now(),'OPEN','12','EURUSD','BUY',1,1.1),
 ('invalid','u','c','s',now(),'OPEN','13','EURUSD','BUY',1,1.1),
 ('cross-owner','other','c','s',now(),'OPEN','14','EURUSD','BUY',1,1.1),
-('foreign-order','u','c','s',now(),'OPEN','15','EURUSD','BUY',1,1.1);
+('foreign-order','u','c','s',now(),'OPEN','15','EURUSD','BUY',1,1.1),
+('invalid-order-ref','u','c','s',now(),'OPEN','016','EURUSD','BUY',1,1.1),
+('stored-zero','u','c','s',now(),'OPEN',NULL,'EURUSD','BUY',1,1.1),
+('stored-leading-zero','u','c','s',now(),'OPEN',NULL,'EURUSD','BUY',1,1.1);
+UPDATE trading.trades SET external_position_id = '0' WHERE id = 'stored-zero';
+UPDATE trading.trades SET external_position_id = '023' WHERE id = 'stored-leading-zero';
 INSERT INTO trading.orders VALUES
 ('ambiguous','u','c','MARKET','FILLED','11','21','EURUSD','BUY',1,1.1),
 ('ambiguous','u','c','MARKET','FILLED','11','22','EURUSD','SELL',1,1.1),
 ('valid','u','c','MARKET','FILLED','12','23','EURUSD','BUY',1,1.1),
 ('invalid','u','c','MARKET','FILLED','13','0','EURUSD','BUY',1,1.1),
 ('cross-owner','other','c','MARKET','FILLED','14','24','EURUSD','BUY',1,1.1),
-('foreign-order','other','c','MARKET','FILLED','15','25','EURUSD','BUY',1,1.1);
+('foreign-order','other','c','MARKET','FILLED','15','25','EURUSD','BUY',1,1.1),
+('invalid-order-ref','u','c','MARKET','FILLED','016','26','EURUSD','BUY',1,1.1);
 
 -- Closed-trade telemetry and settlement are independent evidence dimensions.
 INSERT INTO trading.trades
@@ -66,3 +74,22 @@ INSERT INTO audit.audit_logs VALUES
 ('a-only','Trade','audit-only','TRADE_CLOSED',
  '{"source":"SYNTHETIC","pathDiagnosticsSource":"AUDIT_ONLY","pathDiagnostics":{}}',now()),
 ('a-partial','Trade','partial','TRADE_CLOSED','{"source":"SYNTHETIC"}',now());
+
+
+-- A second tenant with matching broker identity and complete rows must not
+-- appear when owner_user_id=u. This proves both aggregate queries are scoped.
+INSERT INTO trading.trades
+(id,user_id,broker_connection_id,signal_id,opened_at,status,external_order_id,instrument,direction,lot_size,fill_price)
+VALUES ('other-open','other','c2','s',now(),'OPEN','61','EURUSD','BUY',1,1.1);
+INSERT INTO trading.orders VALUES
+('other-open','other','c2','MARKET','FILLED','61','71','EURUSD','BUY',1,1.1);
+INSERT INTO trading.trades
+(id,user_id,broker_connection_id,signal_id,opened_at,closed_at,status,
+ external_position_id,instrument,direction,lot_size,fill_price,
+ path_observation_count,max_favorable_pnl,max_adverse_pnl,profit_giveback,
+ path_last_observed_at,exit_price,realised_pnl,commission,swap)
+VALUES ('other-closed','other','c2','s',now()-interval '1 hour',now()-interval '30 minutes','CLOSED',
+ '72','EURUSD','BUY',1,1.1,5,20,-5,2,now()-interval '31 minutes',1.2,18,0,0);
+INSERT INTO audit.audit_logs VALUES
+('a-other','Trade','other-closed','TRADE_CLOSED',
+ '{"source":"OTHER_TENANT","pathDiagnosticsSource":"DURABLE","pathDiagnostics":{}}',now());
