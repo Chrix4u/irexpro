@@ -172,3 +172,10 @@ No production DB mutation, broker order, LIVE/DEMO session start, trading config
 - Full `pnpm audit --prod` still exits 1 because the complete workspace has other advisory entries outside the VPS API/Web/Admin high/critical policy scope; the filtered deployable report is clean. Do not describe the entire workspace as vulnerability-free.
 - `pnpm --filter @irexpro/api build` passed. Targeted migration regression `1796270000000-ConcurrentAccountSessionAuthority.spec.ts`: 4/4 passed. `git diff --check` passed. No staging install, runtime restart, or deployment occurred.
 - Remaining: exact-head CI and independent review for the security PR; then re-run the production dependency audit on merged main and regenerate a fresh exact-main hosted runtime candidate. This patch does not authorize production activation.
+
+
+### Provider close-proof acceptance matrix — 2026-12-04
+- [x] Converted merged PR #974's provider-close guard into a repository-backed acceptance matrix at `docs/reconciliation/PROVIDER_CLOSE_PROOF_ACCEPTANCE_MATRIX.md`, covering missing closing deal, malformed/zero close price, missing P&L/commission/swap, invalid/chronologically impossible timestamps, idempotent pending state, conditional-update race, audit/event semantics, suppression of terminal side effects, positive complete-evidence close, strict LIVE native proof, and separate legacy DEMO backfill.
+- [x] Bound every acceptance row to source-level/unit evidence; explicitly distinguished unit/CI evidence from live provider contract and production runtime certification.
+- [x] Preserved the ten historical reconciliation exceptions as unresolved; no ledger repair, provider request, session start, migration, service restart, or deployment was performed.
+- [ ] Run the matrix against any future close-path/provider-adapter changes and separately obtain authorized non-mutating provider-native identity/economics/dispatch evidence before adjudicating historical exceptions.

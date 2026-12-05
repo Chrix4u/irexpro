@@ -900,3 +900,10 @@ activated automatically.
 - [x] Remediate the API deployable path `typeorm > glob > foreground-child > cross-spawn`: update targeted pnpm override to patched `7.1.1` and regenerate lockfile on isolated branch `fix/cross-spawn-7.1.1-security-20261204`.
 - [x] Verify only `cross-spawn@7.1.1` resolves, filtered VPS production audit reports zero high/critical deployable advisories, API build passes, and concurrent-session migration regression passes 4/4.
 - [ ] Complete exact-head CI and obtain independent review for the security PR; rerun the production dependency audit on merged main before producing a new hosted release candidate. Full workspace `pnpm audit` still reports non-VPS-scope advisories; keep the scope distinction explicit.
+
+
+### Provider close-proof acceptance matrix — 2026-12-04
+- [x] Converted merged PR #974's provider-close guard into a repository-backed acceptance matrix at `docs/reconciliation/PROVIDER_CLOSE_PROOF_ACCEPTANCE_MATRIX.md`, covering missing closing deal, malformed/zero close price, missing P&L/commission/swap, invalid/chronologically impossible timestamps, idempotent pending state, conditional-update race, audit/event semantics, suppression of terminal side effects, positive complete-evidence close, strict LIVE native proof, and separate legacy DEMO backfill.
+- [x] Bound every acceptance row to source-level/unit evidence; explicitly distinguished unit/CI evidence from live provider contract and production runtime certification.
+- [x] Preserved the ten historical reconciliation exceptions as unresolved; no ledger repair, provider request, session start, migration, service restart, or deployment was performed.
+- [ ] Run the matrix against any future close-path/provider-adapter changes and separately obtain authorized non-mutating provider-native identity/economics/dispatch evidence before adjudicating historical exceptions.
