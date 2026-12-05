@@ -107,9 +107,7 @@ Properties that bound any remediation:
 
 None of the following may be deleted or rewritten by any rollback step:
 
-- The operator statement fixtures: `apps/api/scripts/fixtures/pepperstone-demo-deal-fingerprints.csv`
-  (424 statement deals; line endings normalized 2026-11-25, values byte-identical)
-  and `pepperstone-demo-statement-verification.json`.
+- Repository broker statement fixtures are synthetic-only; preserve actual operator evidence privately outside the checkout.
 - The `audit_log` entries written by the convergence/recovery paths
   (artifacts such as `PROVIDER_CLOSED_DEAL_EXACT_QUANTITY_AND_PRICE`,
   `stranded-convergence-ambiguity-surfaced-v1`, and the reconciliation
