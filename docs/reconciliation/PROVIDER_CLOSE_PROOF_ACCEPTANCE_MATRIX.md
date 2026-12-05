@@ -1,6 +1,6 @@
 # Provider Close-Proof Acceptance Matrix
 
-**Baseline:** `main` at `c4d2e6764c731e949bd1194788a7511954e6f2d0` (includes independently approved and merged PR #974, merge commit `d1c37b8e187fc3e848fd28a586b7098a511996fa`).  
+**Baseline:** `main` at `c4d2e6764c731e949bd1194788a7511954e6f2d0` (includes independently approved and merged PR #974, merge commit `d1c37b8e187fc3e848fd28a586b7098a511996fa`).
 **Scope:** source-level acceptance of provider-originated trade closure. This document does not certify a live broker integration, staging deployment, historical ledger repair, or production release.
 
 ## Acceptance rules
