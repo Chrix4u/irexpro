@@ -185,18 +185,18 @@ async function main(){
  if(!process.argv.includes('--watch')){
    await writeOnce();return;
  }
- let running=false,last=0;
+ let running=false,stopping=false,active=Promise.resolve(),timer=null,stopPromise=null,last=0;
  const step=async()=>{
-   if(running||Date.now()-last<14*60000)return;
+   if(running||stopping||Date.now()-last<14*60000)return;
    running=true;last=Date.now();
-   try{await writeOnce();}
-   catch(e){console.error('M5_READINESS_READ_ONLY_FAILURE',String(e.message).slice(0,185));}
-   finally{running=false;}
+   const task=(async()=>{try{await writeOnce();}
+   catch(e){console.error('M5_READINESS_READ_ONLY_FAILURE',String(e.message).slice(0,185));}})();
+   active=task;try{await task;}finally{running=false;}
  };
- await step();
- const ticker=setInterval(()=>void step(),60000);
- const stop=()=>{clearInterval(ticker);process.exit(0);};
- process.on('SIGTERM',stop);process.on('SIGINT',stop);
+ const stop=()=>{if(stopPromise)return stopPromise;stopping=true;if(timer)clearInterval(timer);stopPromise=(async()=>{await active;console.log('M5_READINESS_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedAudit:!running,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
+ process.once('SIGTERM',()=>void stop().catch(e=>{console.error('M5_READINESS_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ process.once('SIGINT',()=>void stop().catch(e=>{console.error('M5_READINESS_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ await step();if(!stopping)timer=setInterval(()=>void step(),60000);
 }
 module.exports={SOURCE,DEST,MAX_DAYS,QUALITY_WINDOW_MINUTES,INSTRUMENTS,readCaptures,summarizeNativeM1QuoteQuality,audit,writeOnce};
 if(require.main===module)main().catch(e=>{

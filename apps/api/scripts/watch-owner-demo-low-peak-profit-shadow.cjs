@@ -206,9 +206,10 @@ async function main(){
  const owner=process.env.VPS_FOREX_SCANNER_USER_ID;
  const {marker,state}=setup(ROOT,owner);
  const {Client}=require('pg');
- let busy=false;
+ let busy=false,stopping=false,activeScan=Promise.resolve(),timer=null,stopPromise=null;
  async function scan(){
-  if(busy)return;busy=true;let db;
+  if(busy||stopping)return;busy=true;
+  const task=(async()=>{let db;
   try{
    db=new Client({host:process.env.DB_HOST,port:Number(process.env.DB_PORT||5432),
     database:process.env.DB_NAME,user:process.env.DB_USER,password:process.env.DB_PASSWORD,
@@ -222,9 +223,31 @@ async function main(){
     crossing:result.observedCrossings,settled:result.settled}));
   }catch(e){console.error('LOW_PEAK_RESEARCH_DEFERRED',
     String(e?.message||e).slice(0,180))}
-  finally{await db?.end().catch(()=>{});busy=false;}
+  finally{await db?.end().catch(()=>{});}
+  })();
+  activeScan=task;
+  try{await task;}finally{busy=false;}
  }
- await scan();setInterval(()=>void scan(),8000);
+ const stop=()=>{
+  if(stopPromise)return stopPromise;
+  stopping=true;
+  if(timer)clearInterval(timer);
+  stopPromise=(async()=>{
+   await activeScan;
+   console.log('LOW_PEAK_RESEARCH_ONLY_DRAINED '+JSON.stringify({
+    at:new Date().toISOString(),lastCompletedScan:!busy,brokerOrders:0,
+    executionAuthority:'NONE'}));
+  })();
+  return stopPromise;
+ };
+ process.once('SIGTERM',()=>void stop().catch(e=>{
+  console.error('LOW_PEAK_DRAIN_FAILED',String(e?.message||e).slice(0,180));process.exitCode=1;
+ }));
+ process.once('SIGINT',()=>void stop().catch(e=>{
+  console.error('LOW_PEAK_DRAIN_FAILED',String(e?.message||e).slice(0,180));process.exitCode=1;
+ }));
+ await scan();
+ if(!stopping)timer=setInterval(()=>void scan(),8000);
  console.log('LOW_PEAK_RESEARCH_ONLY_READY '+marker.activatedAt);
 }
 module.exports={ARTIFACT,SQL,evaluateCrossing,frozenEntry,observed,setup,plan,summary,read,tick};

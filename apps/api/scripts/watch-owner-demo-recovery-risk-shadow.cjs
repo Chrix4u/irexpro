@@ -407,15 +407,15 @@ async function main(){
  const frozenRapid=setupRapid(ROOT,owner,conn);
  marker.rapidActivatedAt=frozenRapid.activatedAt;
  const {Client}=require('pg');
- let busy=false,started=0,failures=0;
- setInterval(()=>{
-  if(busy&&Date.now()-started>90000){
+ let busy=false,started=0,failures=0,stopping=false,scanTimer=null,watchdog=null,stopPromise=null;
+ watchdog=setInterval(()=>{
+  if(!stopping&&busy&&Date.now()-started>90000){
    console.error('RECOVERY_SHADOW_WATCHDOG_TIMEOUT_EXIT_RESEARCH_ONLY');
    process.exit(31);
   }
- },15000).unref();
+ },15000);watchdog.unref();
  async function scan(){
-  if(busy)return;
+  if(busy||stopping)return;
   busy=true;started=Date.now();let db;
   try{
    db=new Client({host:process.env.DB_HOST||'localhost',
@@ -440,9 +440,12 @@ async function main(){
    if(process.exitCode===32)process.exit(32);
   }
  }
+ const stop=()=>{if(stopPromise)return stopPromise;stopping=true;if(scanTimer)clearInterval(scanTimer);clearInterval(watchdog);stopPromise=(async()=>{while(busy)await new Promise(r=>setTimeout(r,50));console.log('OWNER_RECOVERY_SHADOW_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedScan:!busy,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
+ process.once('SIGTERM',()=>void stop().catch(e=>{console.error('OWNER_RECOVERY_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
+ process.once('SIGINT',()=>void stop().catch(e=>{console.error('OWNER_RECOVERY_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;}));
  await scan();
  console.log('OWNER_RECOVERY_SHADOW_ACTIVE '+marker.activatedAt+' noOrders=true');
- setInterval(()=>void scan(),12000);
+ if(!stopping)scanTimer=setInterval(()=>void scan(),12000);
 }
 module.exports={ROOT,TRADES_SQL,QUOTES_SQL,RAPID_QUOTES_SQL,FEES_SQL,
  setup,setupEarlyCaution,setupRapid,feeEvidence,feeReserve,enroll,plan,summary,query,tick};

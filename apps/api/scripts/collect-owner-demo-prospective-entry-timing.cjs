@@ -305,7 +305,12 @@ async function main(){
   ssl:getDatabaseSslOptions(process.env.DB_SSL==='true'),
   application_name:'irexpro-prospective-entry-observational-readonly',
   statement_timeout:12000});
- await c.connect();
+ let startupSignal=null,stopNow=null,connected=false;
+ const requestStop=signal=>{if(startupSignal)return;startupSignal=signal;if(stopNow)void stopNow().catch(e=>{console.error('PROSPECTIVE_ENTRY_DRAIN_FAILED',String(e?.message||e).slice(0,160));process.exitCode=1;});};
+ process.once('SIGTERM',()=>requestStop('SIGTERM'));process.once('SIGINT',()=>requestStop('SIGINT'));
+ const connecting=c.connect().then(()=>{connected=true;});
+ await connecting;
+ if(startupSignal){if(connected)await c.end().catch(()=>{});console.log('PROSPECTIVE_ENTRY_TRACKER_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedCycle:true,brokerOrders:0,executionAuthority:'NONE',signal:startupSignal}));return;}
  writeSummary(ROOT,Date.now());
  let busy=false,stopped=false,ticks=0,totals=0;
  const step=async()=>{
@@ -327,16 +332,11 @@ async function main(){
  console.log('PROSPECTIVE_ENTRY_STUDY_ACTIVATED',
   JSON.stringify({activatedAt:marker.activatedAt,previousSeen:seen.size,
    researchOnly:true,modifiesExecution:false,brokerOrders:0}));
- await step();
- if(!process.argv.includes('--watch')){await c.end();return}
- const timer=setInterval(step,12000);
- const stop=async()=>{
-  stopped=true;clearInterval(timer);
-  while(busy)await new Promise(r=>setTimeout(r,100));
-  await c.end().catch(()=>{});process.exit(0);
- };
- process.once('SIGTERM',()=>void stop());
- process.once('SIGINT',()=>void stop());
+ if(!process.argv.includes('--watch')){await step();await c.end();return}
+ let timer=null,stopPromise=null;
+ const stop=()=>{if(stopPromise)return stopPromise;stopped=true;if(timer)clearInterval(timer);stopPromise=(async()=>{while(busy)await new Promise(r=>setTimeout(r,50));await c.end().catch(()=>{});console.log('PROSPECTIVE_ENTRY_TRACKER_DRAINED '+JSON.stringify({at:new Date().toISOString(),lastCompletedCycle:!busy,brokerOrders:0,executionAuthority:'NONE'}));})();return stopPromise;};
+ stopNow=stop;if(startupSignal){await stop();return;}
+ await step();if(!stopped)timer=setInterval(()=>void step(),12000);
 }
 module.exports={ARTIFACT,SQL,STAGES,normalize,readQuotesAt,stageKey,event,
  plan,derive,loadActivation,recover,append,prune,readCandidates,tick};
