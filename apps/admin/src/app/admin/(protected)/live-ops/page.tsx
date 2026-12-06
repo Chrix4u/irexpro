@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { StatementConsistencyPanel } from '@/components/statement-consistency-panel';
+import { LocalAccountingCountsPanel } from '@/components/local-accounting-counts-panel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/context/auth-context';
 import { Alert, Badge, Button, Card, EmptyState } from '@/components/ui';
@@ -746,6 +747,26 @@ export default function AdminLiveOpsPage() {
         )}
       </Card>
 
+      <Card title="Open discrepancies by account type">
+        {loadingOverview ? (
+          <p className="muted">Loading account discrepancy counts…</p>
+        ) : overviewError || !overview?.discrepancyDomains ? (
+          <p className="muted">Account attribution unavailable. Unavailable does not mean zero.</p>
+        ) : (
+          <div className="stat-grid">
+            <StatTile label="DEMO open discrepancies" value={overview.discrepancyDomains.demo} />
+            <StatTile label="LIVE open discrepancies" value={overview.discrepancyDomains.live} />
+            <StatTile label="Unattributed open discrepancies"
+              value={overview.discrepancyDomains.unattributed}
+              variant={overview.discrepancyDomains.unattributed > 0 ? 'warning' : undefined} />
+          </div>
+        )}
+        <p className="muted text-sm">
+          Observed reconciliation discrepancies only. These counts do not certify historical
+          settlements, account readiness, or trading authorization. Existing controls remain in force.
+        </p>
+      </Card>
+
       {/* §39 — active emergency execution controls */}
       <Card title={`Active execution controls (${activeControls.length})`}>
         {loadingOverview ? (
@@ -977,6 +998,7 @@ export default function AdminLiveOpsPage() {
       </Card>
 
       <RecoveryDiagnosticsPanel connections={authorityRows} />
+      <LocalAccountingCountsPanel />
       <StatementConsistencyPanel />
 
       <Card title="Investigate further">

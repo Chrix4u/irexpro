@@ -1,3 +1,9 @@
+import { countAccountDiscrepancyDomains } from './account-discrepancy-domains';
+import {
+  HISTORICAL_ACCOUNTING_COUNTS_SQL,
+  HistoricalAccountingCounts,
+  mapHistoricalAccountingCounts,
+} from './historical-accounting-counts';
 import { toAdminRecoveryDiagnostics } from './dto/admin-recovery-diagnostics.dto';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -257,6 +263,7 @@ export class AdminLiveAccountService {
       generatedAt: now.toISOString(),
       connections: this.countConnectionStates(connections),
       discrepancies,
+      discrepancyDomains: countAccountDiscrepancyDomains(connections, openDiscrepancies),
       activeControls,
       expiredControls,
       providers: this.mapProviders(),
@@ -265,6 +272,12 @@ export class AdminLiveAccountService {
         suspendedSessions,
       },
     };
+  }
+
+  /** Local snapshot only; deliberately separate from the overview and all write paths. */
+  async getHistoricalAccountingCounts(): Promise<HistoricalAccountingCounts> {
+    const rows: unknown = await this.connectionRepo.query(HISTORICAL_ACCOUNTING_COUNTS_SQL);
+    return mapHistoricalAccountingCounts(rows);
   }
 
   // ─── GET /admin/live-account/connections ──────────────────────────────────
