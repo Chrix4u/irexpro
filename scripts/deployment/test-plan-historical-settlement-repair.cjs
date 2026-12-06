@@ -132,6 +132,55 @@ test("a retained local position id never needs the complete opening-deal history
   assert.equal(requiresCompleteOpeningDealProof(undefined), true);
 });
 
+test("a proven NULL-position candidate suppresses the broad request; a malformed proof never does", () => {
+  // Round 2 (legacy NULL-position reference): the actual EURUSD-shaped
+  // local record has external_position_id NULL while external_order_id
+  // retains the broker POSITION reference, so the missing-id path applied.
+  // The adapter's strictly position-scoped identity proof
+  // (proveDemoPositionScopedIdentity) runs FIRST; a WELL-FORMED proof
+  // (safe positive integers on BOTH native ids — exactly what the adapter
+  // proof returns) suppresses the previously refused broad complete
+  // opening-deal history request; a MALFORMED proof object never
+  // suppresses it. Synthetic identifiers only.
+  const {
+    positionScopedProofCandidate,
+    requiresCompleteOpeningDealProof,
+  } = require("./historical-settlement-planner-contract.cjs");
+  const proof = { positionId: 300200101, openingOrderId: 5001 };
+  assert.equal(positionScopedProofCandidate(proof), true);
+  assert.equal(requiresCompleteOpeningDealProof(null, proof), false);
+  // No proof (or an unproven candidate): the missing-id path still
+  // REQUIRES the complete opening-deal page proof and fails closed when
+  // it is refused (OPENING_POSITION_ID_UNPROVEN).
+  assert.equal(requiresCompleteOpeningDealProof(null, null), true);
+  assert.equal(requiresCompleteOpeningDealProof(null, undefined), true);
+  const malformed = [
+    null,
+    undefined,
+    "proof",
+    42,
+    {},
+    { positionId: 300200101 },
+    { openingOrderId: 5001 },
+    { positionId: 0, openingOrderId: 5001 },
+    { positionId: -1, openingOrderId: 5001 },
+    { positionId: 300200101, openingOrderId: 0 },
+    { positionId: 300200101, openingOrderId: -5001 },
+    { positionId: "300200101", openingOrderId: 5001 },
+    { positionId: 300200101.5, openingOrderId: 5001 },
+    { positionId: 300200101, openingOrderId: "5001" },
+    { positionId: 300200101, openingOrderId: 5001.5 },
+  ];
+  for (const bad of malformed) {
+    assert.equal(positionScopedProofCandidate(bad), false);
+    assert.equal(requiresCompleteOpeningDealProof(null, bad), true);
+  }
+  // The retained-id path is unchanged: it never issues the broad request
+  // regardless of any proof.
+  assert.equal(requiresCompleteOpeningDealProof("300200101", null), false);
+  assert.equal(requiresCompleteOpeningDealProof("300200101", proof), false);
+});
+
 test("the planner still stops at its private-directory gate when required", () => {
   // Requiring the planner without IREXPRO_SETTLEMENT_PLAN_DIR must refuse
   // before any database, broker or credential work — unchanged fail-closed

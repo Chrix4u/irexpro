@@ -32,7 +32,8 @@ function credentialDecryptBundle(row) {
 /**
  * The complete native opening-deal history request (adapter
  * getDemoOpeningPositionRef over the authenticated complete deal page) is
- * REQUIRED only when no local position id is retained.
+ * REQUIRED only when no local position id is retained AND no strictly
+ * position-scoped proof established the identity first.
  *
  * A retained local position id (the EURUSD-shaped recovery) never issues
  * that request: its opening evidence is proven from the strictly
@@ -41,15 +42,38 @@ function credentialDecryptBundle(row) {
  * accepts the retained reference only when it equals the broker position id
  * OR the native opening order id. A previously refused complete opening-deal
  * history page can therefore neither block the retained-id path nor weaken
- * any of its proofs — and where the complete-page proof IS required (missing
- * local position id), an unproven or refused page fails the target
- * (OPENING_POSITION_ID_UNPROVEN); a position id is never guessed.
+ * any of its proofs.
+ *
+ * The legacy NULL-position shape (external_position_id NULL while
+ * external_order_id retains the broker POSITION reference) now runs the
+ * adapter's proveDemoPositionScopedIdentity FIRST: the retained reference is
+ * only a CANDIDATE, validated from the position's OWN strictly position-
+ * scoped authenticated pages — never a broad DealListByTime request. A
+ * WELL-FORMED scoped proof (safe positive integer position id AND opening
+ * order id, exactly what the adapter proof returns) suppresses the complete
+ * opening-deal history request; a MALFORMED proof object never suppresses
+ * it. Where the complete-page proof IS still required (missing local
+ * position id and an unproven candidate), an unproven or refused page fails
+ * the target (OPENING_POSITION_ID_UNPROVEN); a position id is never guessed.
  */
-function requiresCompleteOpeningDealProof(localPositionId) {
-  return !localPositionId;
+function positionScopedProofCandidate(proof) {
+  return (
+    proof != null &&
+    typeof proof === "object" &&
+    Number.isSafeInteger(proof.positionId) &&
+    proof.positionId > 0 &&
+    Number.isSafeInteger(proof.openingOrderId) &&
+    proof.openingOrderId > 0
+  );
+}
+
+function requiresCompleteOpeningDealProof(localPositionId, positionScopedProof) {
+  if (localPositionId) return false;
+  return !positionScopedProofCandidate(positionScopedProof);
 }
 
 module.exports = {
   credentialDecryptBundle,
   requiresCompleteOpeningDealProof,
+  positionScopedProofCandidate,
 };

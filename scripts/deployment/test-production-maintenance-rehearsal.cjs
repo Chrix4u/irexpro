@@ -787,3 +787,41 @@ test("planner opening-evidence decision: retained local position id never needs 
   assert.equal(requiresCompleteOpeningDealProof("300200101"), false);
   assert.equal(requiresCompleteOpeningDealProof(null), true);
 });
+
+test("planner opening-evidence decision: a proven NULL-position candidate never needs the broad request either", () => {
+  // Round 2 (legacy NULL-position reference): the actual local record has
+  // external_position_id NULL while external_order_id retains the broker
+  // POSITION reference, so requiresCompleteOpeningDealProof(localPositionId)
+  // alone still routed it to the previously refused broad request. The
+  // strictly position-scoped candidate proof
+  // (adapter proveDemoPositionScopedIdentity) now runs FIRST for every
+  // missing-position-id target: a WELL-FORMED proof (safe positive integers
+  // on BOTH native ids) suppresses the broad request; a MALFORMED proof
+  // object never suppresses it; the retained-id path is unchanged.
+  // Synthetic identifiers only.
+  const {
+    positionScopedProofCandidate,
+    requiresCompleteOpeningDealProof,
+  } = require("./historical-settlement-planner-contract.cjs");
+  const proof = { positionId: 300200101, openingOrderId: 5001 };
+  assert.equal(positionScopedProofCandidate(proof), true);
+  assert.equal(requiresCompleteOpeningDealProof(null, proof), false);
+  assert.equal(requiresCompleteOpeningDealProof(null, null), true);
+  assert.equal(requiresCompleteOpeningDealProof(null, undefined), true);
+  // A malformed proof object is treated as NO proof at all — never as
+  // identity — so the broad fallback requirement stands and the target
+  // still fails closed when that page is refused.
+  for (const bad of [
+    "proof",
+    {},
+    { positionId: 300200101 },
+    { positionId: 0, openingOrderId: 5001 },
+    { positionId: 300200101, openingOrderId: 0 },
+    { positionId: "300200101", openingOrderId: 5001 },
+    { positionId: 300200101, openingOrderId: 5001.5 },
+  ]) {
+    assert.equal(positionScopedProofCandidate(bad), false);
+    assert.equal(requiresCompleteOpeningDealProof(null, bad), true);
+  }
+  assert.equal(requiresCompleteOpeningDealProof("300200101", null), false);
+});

@@ -56,6 +56,18 @@ export const historicalSettlementHash = (plan: HistoricalSettlementPlan): string
 const strictPositiveId = /^[1-9][0-9]*$/;
 
 /**
+ * A strictly position-scoped identity proof (adapter
+ * `proveDemoPositionScopedIdentity`): both native ids proven from the
+ * position's OWN authenticated DealListByPositionId / OrderListByPositionId
+ * pages under complete-page discipline. Malformed shapes are treated as no
+ * proof at all — never as identity.
+ */
+export interface HistoricalSettlementPositionScopedProof {
+  positionId: number;
+  openingOrderId: number;
+}
+
+/**
  * Resolve the broker position identity for a NULL-only settlement target
  * whose LOCAL position id may be missing.
  *
@@ -66,7 +78,15 @@ const strictPositiveId = /^[1-9][0-9]*$/;
  *   broker's own authenticated complete opening-deal page (the adapter's
  *   getDemoOpeningPositionRef proof), never guessed or operator-asserted;
  * - `nativeEntryOrderId` is the native opening ORDER id carried by the
- *   position-scoped entry deal.
+ *   position-scoped entry deal (the planner's own independent read);
+ * - `positionScopedProof` may only be supplied when the retained reference
+ *   was proven as a CANDIDATE from the position's OWN strictly
+ *   position-scoped authenticated pages (adapter
+ *   proveDemoPositionScopedIdentity). It must AGREE with the caller's other
+ *   independent reads on BOTH native ids (position id and opening order id)
+ *   — two sources of truth can never disagree; a disagreement is an
+ *   incomplete evidence state, never a choice between sources. A malformed
+ *   proof object is treated as no proof at all.
  *
  * The local opening reference must equal the broker position id OR the
  * native opening order id — exactly the premise the correction transaction
@@ -78,6 +98,7 @@ export function resolveHistoricalSettlementPositionIdentity(input: {
   localOpeningReference: string | null;
   provenPositionId: number | null;
   nativeEntryOrderId: number | null;
+  positionScopedProof?: HistoricalSettlementPositionScopedProof | null;
 }):
   | { resolved: true; positionId: number; openingOrderId: number }
   | {
@@ -97,7 +118,33 @@ export function resolveHistoricalSettlementPositionIdentity(input: {
     input.provenPositionId > 0
       ? input.provenPositionId
       : null;
-  const positionId = localPositionId ?? proven;
+  const scoped =
+    input.positionScopedProof != null &&
+    Number.isSafeInteger(input.positionScopedProof.positionId) &&
+    input.positionScopedProof.positionId > 0 &&
+    Number.isSafeInteger(input.positionScopedProof.openingOrderId) &&
+    input.positionScopedProof.openingOrderId > 0
+      ? input.positionScopedProof
+      : null;
+  // The scoped proof must agree with every OTHER independent read on BOTH
+  // native ids; any disagreement refuses the target (evidence incomplete).
+  if (scoped) {
+    if (localPositionId != null && localPositionId !== scoped.positionId) {
+      return { resolved: false, reason: 'OPENING_EVIDENCE_INCOMPLETE' };
+    }
+    if (proven != null && proven !== scoped.positionId) {
+      return { resolved: false, reason: 'OPENING_EVIDENCE_INCOMPLETE' };
+    }
+    if (
+      input.nativeEntryOrderId != null &&
+      Number.isSafeInteger(input.nativeEntryOrderId) &&
+      input.nativeEntryOrderId > 0 &&
+      input.nativeEntryOrderId !== scoped.openingOrderId
+    ) {
+      return { resolved: false, reason: 'OPENING_EVIDENCE_INCOMPLETE' };
+    }
+  }
+  const positionId = localPositionId ?? scoped?.positionId ?? proven;
   if (positionId == null) {
     return { resolved: false, reason: 'OPENING_POSITION_ID_UNPROVEN' };
   }
@@ -108,14 +155,15 @@ export function resolveHistoricalSettlementPositionIdentity(input: {
   ) {
     return { resolved: false, reason: 'OPENING_EVIDENCE_INCOMPLETE' };
   }
+  const openingOrderId = scoped ? scoped.openingOrderId : input.nativeEntryOrderId;
   const reference =
     input.localOpeningReference != null && strictPositiveId.test(input.localOpeningReference)
       ? Number(input.localOpeningReference)
       : null;
-  if (reference !== positionId && reference !== input.nativeEntryOrderId) {
+  if (reference !== positionId && reference !== openingOrderId) {
     return { resolved: false, reason: 'OPENING_REFERENCE_UNPROVEN' };
   }
-  return { resolved: true, positionId, openingOrderId: input.nativeEntryOrderId };
+  return { resolved: true, positionId, openingOrderId };
 }
 
 function requireProof(condition: unknown, code: string): asserts condition {

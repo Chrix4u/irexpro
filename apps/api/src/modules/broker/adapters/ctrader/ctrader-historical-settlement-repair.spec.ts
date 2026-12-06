@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   historicalSettlementHash,
   HistoricalSettlementPlan,
+  HistoricalSettlementPositionScopedProof,
   resolveHistoricalSettlementPositionIdentity,
   validateHistoricalSettlementPlan,
 } from './ctrader-historical-settlement-repair';
@@ -486,6 +487,126 @@ describe('resolveHistoricalSettlementPositionIdentity — missing local position
         localOpeningReference: String(EURUSD_EXCEPTION.positionId),
         provenPositionId: null,
         nativeEntryOrderId: null,
+      }),
+    ).toEqual({ resolved: false, reason: 'OPENING_EVIDENCE_INCOMPLETE' });
+  });
+
+  it('legacy NULL-position reference: a strictly position-scoped proof resolves the identity without any local position id', () => {
+    // The actual EURUSD-shaped record: external_position_id NULL while
+    // external_order_id retains the broker POSITION reference. The adapter
+    // proved the candidate from the position's OWN strictly position-scoped
+    // authenticated pages (DealListByPositionId / OrderListByPositionId);
+    // the proof must agree with the planner's independent read on BOTH
+    // native ids, and the retained reference is accepted only as the proven
+    // position id or the proven native opening order id. Synthetic ids.
+    const proof = { positionId: EURUSD_EXCEPTION.positionId, openingOrderId: 5001 };
+    expect(
+      resolveHistoricalSettlementPositionIdentity({
+        localPositionId: null,
+        localOpeningReference: String(EURUSD_EXCEPTION.positionId),
+        provenPositionId: null,
+        nativeEntryOrderId: 5001,
+        positionScopedProof: proof,
+      }),
+    ).toEqual({
+      resolved: true,
+      positionId: EURUSD_EXCEPTION.positionId,
+      openingOrderId: 5001,
+    });
+    // The reference may equally be the proven native opening order id.
+    expect(
+      resolveHistoricalSettlementPositionIdentity({
+        localPositionId: null,
+        localOpeningReference: '5001',
+        provenPositionId: null,
+        nativeEntryOrderId: 5001,
+        positionScopedProof: proof,
+      }),
+    ).toEqual({
+      resolved: true,
+      positionId: EURUSD_EXCEPTION.positionId,
+      openingOrderId: 5001,
+    });
+  });
+
+  it('refuses the legacy NULL-position reference without a proof — a malformed proof object is no proof at all', () => {
+    // Without any proof the decision stays OPENING_POSITION_ID_UNPROVEN —
+    // exactly the fail-closed state the retained reference alone can never
+    // overcome.
+    expect(
+      resolveHistoricalSettlementPositionIdentity({
+        localPositionId: null,
+        localOpeningReference: String(EURUSD_EXCEPTION.positionId),
+        provenPositionId: null,
+        nativeEntryOrderId: 5001,
+        positionScopedProof: null,
+      }),
+    ).toEqual({ resolved: false, reason: 'OPENING_POSITION_ID_UNPROVEN' });
+    expect(
+      resolveHistoricalSettlementPositionIdentity({
+        localPositionId: null,
+        localOpeningReference: String(EURUSD_EXCEPTION.positionId),
+        provenPositionId: null,
+        nativeEntryOrderId: 5001,
+      }),
+    ).toEqual({ resolved: false, reason: 'OPENING_POSITION_ID_UNPROVEN' });
+    // A malformed proof object is treated as no proof at all — never as
+    // identity.
+    for (const malformed of [
+      undefined,
+      'proof',
+      {},
+      { positionId: EURUSD_EXCEPTION.positionId },
+      { openingOrderId: 5001 },
+      { positionId: 0, openingOrderId: 5001 },
+      { positionId: EURUSD_EXCEPTION.positionId, openingOrderId: 0 },
+      { positionId: String(EURUSD_EXCEPTION.positionId), openingOrderId: 5001 },
+      { positionId: EURUSD_EXCEPTION.positionId, openingOrderId: 5001.5 },
+    ] as unknown as HistoricalSettlementPositionScopedProof[]) {
+      expect(
+        resolveHistoricalSettlementPositionIdentity({
+          localPositionId: null,
+          localOpeningReference: String(EURUSD_EXCEPTION.positionId),
+          provenPositionId: null,
+          nativeEntryOrderId: 5001,
+          positionScopedProof: malformed,
+        }),
+      ).toEqual({ resolved: false, reason: 'OPENING_POSITION_ID_UNPROVEN' });
+    }
+  });
+
+  it('refuses a position-scoped proof that disagrees with the independent reads on either native id', () => {
+    const proof = { positionId: EURUSD_EXCEPTION.positionId, openingOrderId: 5001 };
+    // The proof's position id disagrees with the planner's independently
+    // recovered position id.
+    expect(
+      resolveHistoricalSettlementPositionIdentity({
+        localPositionId: null,
+        localOpeningReference: String(EURUSD_EXCEPTION.positionId),
+        provenPositionId: 300600001,
+        nativeEntryOrderId: 5001,
+        positionScopedProof: proof,
+      }),
+    ).toEqual({ resolved: false, reason: 'OPENING_EVIDENCE_INCOMPLETE' });
+    // The proof's position id disagrees with the retained local position id.
+    expect(
+      resolveHistoricalSettlementPositionIdentity({
+        localPositionId: String(300600001),
+        localOpeningReference: String(EURUSD_EXCEPTION.positionId),
+        provenPositionId: null,
+        nativeEntryOrderId: 5001,
+        positionScopedProof: proof,
+      }),
+    ).toEqual({ resolved: false, reason: 'OPENING_EVIDENCE_INCOMPLETE' });
+    // The proof's opening order id disagrees with the planner's own
+    // position-scoped entry-deal read.
+    expect(
+      resolveHistoricalSettlementPositionIdentity({
+        localPositionId: null,
+        localOpeningReference: String(EURUSD_EXCEPTION.positionId),
+        provenPositionId: null,
+        nativeEntryOrderId: 5002,
+        positionScopedProof: proof,
       }),
     ).toEqual({ resolved: false, reason: 'OPENING_EVIDENCE_INCOMPLETE' });
   });

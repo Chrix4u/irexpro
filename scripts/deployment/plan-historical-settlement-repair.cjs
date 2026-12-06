@@ -62,6 +62,9 @@ const { CTRADER_PAYLOAD_TYPE, wirePriceToDecimalString } = dist(
 const { readDemoPositionHistory } = dist(
   "modules/broker/adapters/ctrader/ctrader-position-history",
 );
+const { inspectHistoricalPositionSettlement } = dist(
+  "modules/broker/adapters/ctrader/ctrader-historical-position-settlement",
+);
 const {
   validateHistoricalSettlementPlan,
   historicalSettlementHash,
@@ -175,24 +178,46 @@ function code(error) {
         if (reconcile.positions.length || reconcile.orders.length)
           throw Error("FINAL_DEMO_EXPOSURE_PRESENT");
         const now = Date.now();
-        // Missing local position id (2026-12 historical exceptions): the
-        // broker position identity must be independently proven from the
-        // authenticated complete native opening-deal page before any
-        // position-scoped read. A reference that proves nothing fails the
-        // target; a position id is never guessed or operator-asserted.
-        // A retained local position id NEVER issues that complete
-        // opening-deal history request (see
-        // requiresCompleteOpeningDealProof): its opening evidence comes from
-        // the strictly position-scoped authenticated pages below, so a
-        // refused complete opening-deal page can neither block nor weaken
-        // the retained-id recovery path.
+        // Two fail-closed identity paths, decided by the pure contract
+        // (requiresCompleteOpeningDealProof): a retained local position id
+        // NEVER issues the previously refused complete opening-deal history
+        // request (its opening evidence comes from the strictly
+        // position-scoped authenticated pages below), and a missing local
+        // position id proves the candidate FIRST from those same strictly
+        // position-scoped pages — only an unproven candidate ever reaches
+        // the broad complete-page proof. A position id is never guessed or
+        // operator-asserted.
         const localPositionId =
           target.external_position_id &&
           /^[1-9][0-9]*$/.test(target.external_position_id)
             ? target.external_position_id
             : null;
+        // Missing local position id (2026-12 historical exceptions): the
+        // retained reference is only a CANDIDATE, never trusted identity.
+        // Round 2 (legacy NULL-position reference): for EVERY
+        // missing-position-id target the strictly position-scoped identity
+        // proof runs FIRST — the candidate is validated from the position's
+        // OWN authenticated pages (DealListByPositionId /
+        // OrderListByPositionId), so the previously refused broad complete
+        // opening-deal history request is NEVER issued for a proven
+        // candidate. Only an unproven or malformed candidate falls back to
+        // that broad proof (requiresCompleteOpeningDealProof); a position id
+        // is never guessed or operator-asserted.
+        let positionScopedProof = null;
+        if (!localPositionId) {
+          positionScopedProof = await state.adapter.proveDemoPositionScopedIdentity(
+            {
+              reference: String(target.external_order_id),
+              instrument: target.instrument,
+              direction: target.direction === "BUY" ? "BUY" : "SELL",
+              lotSize: String(target.lot_size),
+              fillPrice: String(target.fill_price),
+              openedAt: new Date(Number(target.local_opened_at)),
+            },
+          );
+        }
         let provenPositionId = null;
-        if (requiresCompleteOpeningDealProof(localPositionId)) {
+        if (requiresCompleteOpeningDealProof(localPositionId, positionScopedProof)) {
           const recovered = await state.adapter.getDemoOpeningPositionRef({
             reference: String(target.external_order_id),
             instrument: target.instrument,
@@ -209,7 +234,9 @@ function code(error) {
           accountId: Number(target.account_id),
           positionId: localPositionId
             ? Number(localPositionId)
-            : provenPositionId,
+            : positionScopedProof
+              ? positionScopedProof.positionId
+              : provenPositionId,
           fromTimestamp: Number(target.local_opened_at) - 60000,
           toTimestamp: now,
         };
@@ -225,11 +252,16 @@ function code(error) {
             )
           : null;
         if (!entry || !openingOrder) throw Error("OPENING_EVIDENCE_INCOMPLETE");
+        // The resolver cross-checks the adapter's position-scoped proof
+        // against the planner's OWN independent scoped read on BOTH native
+        // ids (position id and opening order id); two sources of truth can
+        // never disagree — a disagreement refuses the target.
         const identity = resolveHistoricalSettlementPositionIdentity({
           localPositionId,
           localOpeningReference: target.external_order_id,
           provenPositionId,
           nativeEntryOrderId: Number(entry.orderId),
+          positionScopedProof,
         });
         if (!identity.resolved) throw Error(identity.reason);
         const entryPrice = wirePriceToDecimalString(entry.executionPrice);
@@ -259,6 +291,26 @@ function code(error) {
           ![1, 2].includes(anchor.openingSide)
         )
           throw Error("ANCHOR_INCOMPLETE");
+        // Round 2: per-target settlement economics proof from the SAME
+        // scoped pages, BEFORE any plan row is accepted — matched single
+        // full close, per-deal commission split summing exactly to the
+        // position total, zero conversion fee, and the local economics
+        // genuinely missing (NULL-only). Nothing weaker can produce a plan
+        // row; the validator re-proves the same economics on the written
+        // plan pages later.
+        const economics = inspectHistoricalPositionSettlement(
+          anchor,
+          history.deals,
+          history.orders,
+        );
+        if (
+          !economics.matched ||
+          economics.closeKind === "OTHER" ||
+          economics.missing.length !== 4 ||
+          economics.conflicting.length !== 0 ||
+          !eq(economics.conversionFee, "0")
+        )
+          throw Error("SETTLEMENT_ECONOMICS_UNPROVEN");
         rows.push({
           tradeId: target.trade_id,
           tradeVersion: (
