@@ -1,3 +1,4 @@
+import { countAccountDiscrepancyDomains } from './account-discrepancy-domains';
 import { toAdminRecoveryDiagnostics } from './dto/admin-recovery-diagnostics.dto';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -257,6 +258,7 @@ export class AdminLiveAccountService {
       generatedAt: now.toISOString(),
       connections: this.countConnectionStates(connections),
       discrepancies,
+      discrepancyDomains: countAccountDiscrepancyDomains(connections, openDiscrepancies),
       activeControls,
       expiredControls,
       providers: this.mapProviders(),

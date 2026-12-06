@@ -259,6 +259,29 @@ describe('AdminLiveAccountService', () => {
 
   // ─── GET /admin/live-account/overview ─────────────────────────────────────
 
+  describe('overview — account discrepancy attribution', () => {
+    it('keeps same-user DEMO and LIVE apart and retains uncertain ownership', async () => {
+      connectionRepo.find.mockResolvedValue([
+        connection({ id: 'demo', accountType: BrokerMode.DEMO }),
+        connection({ id: 'live', accountType: BrokerMode.LIVE }),
+        connection({ id: 'duplicate' }),
+        connection({ id: 'duplicate', accountType: BrokerMode.LIVE }),
+        connection({ id: 'deleted', deletedAt: NOW }),
+      ]);
+      discrepancyRepo.find.mockResolvedValue([
+        discrepancy({ brokerConnectionId: 'demo' }),
+        discrepancy({ brokerConnectionId: 'live' }),
+        discrepancy({ brokerConnectionId: 'missing' }),
+        discrepancy({ brokerConnectionId: 'demo', userId: 'wrong-user' }),
+        discrepancy({ brokerConnectionId: 'duplicate' }),
+        discrepancy({ brokerConnectionId: 'deleted' }),
+      ]);
+      const overview = await service.getOverview(NOW);
+      expect(overview.discrepancies.open).toBe(6);
+      expect(overview.discrepancyDomains).toEqual({ demo: 1, live: 1, unattributed: 4 });
+    });
+  });
+
   describe('overview — connection state counts (bucket mapping)', () => {
     it('buckets connectionStatus / authorizationStatus / accountType correctly', async () => {
       connectionRepo.find.mockResolvedValue([

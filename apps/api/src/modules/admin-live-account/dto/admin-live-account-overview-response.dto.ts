@@ -211,6 +211,17 @@ export class AdminProviderRegistryEntryDto {
   certificationState: 'NOT_CERTIFIED' | 'LEGACY_VERIFIED' | 'CERTIFIED';
 }
 
+export class AdminAccountDiscrepancyDomainsDto {
+  @ApiProperty({ minimum: 0 })
+  demo: number;
+
+  @ApiProperty({ minimum: 0 })
+  live: number;
+
+  @ApiProperty({ minimum: 0, description: 'Missing or conflicting ownership evidence.' })
+  unattributed: number;
+}
+
 export class AdminLiveOpsOverviewViewDto {
   @ApiProperty({ type: String, format: 'date-time' })
   generatedAt: string;
@@ -220,6 +231,9 @@ export class AdminLiveOpsOverviewViewDto {
 
   @ApiProperty({ type: AdminDiscrepancyCountsDto })
   discrepancies: AdminDiscrepancyCountsDto;
+
+  @ApiPropertyOptional({ type: AdminAccountDiscrepancyDomainsDto })
+  discrepancyDomains?: AdminAccountDiscrepancyDomainsDto;
 
   @ApiProperty({
     type: [AdminExecutionControlViewDto],

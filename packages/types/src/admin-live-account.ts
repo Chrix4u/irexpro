@@ -100,10 +100,19 @@ export interface AdminProviderRegistryEntry {
   certificationState?: ProviderCertificationState;
 }
 
+/** Observed open discrepancy counts; not settlement or readiness certification. */
+export interface AdminAccountDiscrepancyDomains {
+  demo: number;
+  live: number;
+  unattributed: number;
+}
+
 export interface AdminLiveOpsOverviewView {
   generatedAt: string;
   connections: AdminConnectionStateCounts;
   discrepancies: AdminDiscrepancyCounts;
+  /** Optional for older API revisions. Missing is not zero. */
+  discrepancyDomains?: AdminAccountDiscrepancyDomains;
   /** Active emergency execution controls (kill-switch inventory). */
   activeControls: AdminExecutionControlView[];
   /**

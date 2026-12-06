@@ -74,6 +74,7 @@ const overviewFixture: AdminLiveOpsOverviewView = {
   generatedAt: "2025-07-15T09:30:00.000Z",
   connections: CONNECTION_COUNTS,
   discrepancies: DISCREPANCY_COUNTS,
+  discrepancyDomains: { demo: 2, live: 1, unattributed: 1 },
   activeControls: [
     {
       id: "ctl_00000000-0000-0000-0000-000000000001",
@@ -513,6 +514,9 @@ test.describe("Admin Live Ops overview page", () => {
     await expect(statValue(page, "Live accounts")).toHaveText("3");
 
     await expect(statValue(page, "Open")).toHaveText("4");
+    await expect(statValue(page, "DEMO open discrepancies")).toHaveText("2");
+    await expect(statValue(page, "LIVE open discrepancies")).toHaveText("1");
+    await expect(statValue(page, "Unattributed open discrepancies")).toHaveText("1");
     await expect(statValue(page, "Critical \\(open\\)")).toHaveText("1");
     await expect(statValue(page, "Warning \\(open\\)")).toHaveText("2");
     await expect(statValue(page, "Resolved last 24h")).toHaveText("3");
@@ -539,6 +543,16 @@ test.describe("Admin Live Ops overview page", () => {
     await expect(
       page.getByRole("button", { name: "Refresh live operations overview" }),
     ).toBeVisible();
+  });
+
+  test("older overview does not present unavailable attribution as zero", async ({ page }) => {
+    await gotoLiveOpsPage(page, "/admin/live-ops", /^live ops$/i);
+    await page.route("**/api/v1/admin/live-account/overview**", (route) =>
+      route.fulfill(jsonFulfill(200, { ...overviewFixture, discrepancyDomains: undefined })),
+    );
+    await page.reload();
+    await expect(page.getByText("Account attribution unavailable. Unavailable does not mean zero.")).toBeVisible();
+    await expect(page.getByText("DEMO open discrepancies", { exact: true })).toHaveCount(0);
   });
 
   test("active execution controls list shows GLOBAL and scoped controls", async ({

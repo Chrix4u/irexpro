@@ -300,12 +300,23 @@ function isDiscrepancyCounts(
   );
 }
 
+function isDiscrepancyDomains(value: unknown, total: number): boolean {
+  if (!isRecord(value)) return false;
+  const { demo, live, unattributed } = value;
+  return isNonNegativeInteger(demo) && Number.isSafeInteger(demo) &&
+    isNonNegativeInteger(live) && Number.isSafeInteger(live) &&
+    isNonNegativeInteger(unattributed) && Number.isSafeInteger(unattributed) &&
+    Number.isSafeInteger(total) && demo + live + unattributed === total;
+}
+
 function isLiveOpsOverviewView(value: unknown): value is AdminLiveOpsOverviewView {
   if (!isRecord(value)) return false;
   return (
     isString(value.generatedAt) &&
     isConnectionStateCounts(value.connections) &&
     isDiscrepancyCounts(value.discrepancies) &&
+    (value.discrepancyDomains === undefined ||
+      isDiscrepancyDomains(value.discrepancyDomains, value.discrepancies.open)) &&
     Array.isArray(value.activeControls) &&
     value.activeControls.every(isExecutionControlView) &&
     // Optional field (wire compat): accepted absent, validated when present.

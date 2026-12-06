@@ -1,6 +1,6 @@
 # V1 operational-domain separation
 
-Status: two implementation increments, offline diagnostics only.
+Status: three implementation increments, read-only diagnostics and admin visibility.
 Baseline: eebefa13e94b62e3e7a3da842c2206225c25adca (PR #996 merged).
 
 ## Problem
@@ -80,3 +80,17 @@ future integration is a separately reviewed software change.
 
 This document is not an operator execution procedure. It does not authorize
 production reconciliation, service cutover, fence release or trading.
+
+
+## Administrator visibility increment
+
+The existing role-protected admin Live Ops overview now reports observed open
+reconciliation discrepancies by explicit broker connection and user ownership.
+Missing, deleted, conflicting and ambiguous owners are unattributed. No new
+endpoint or write action is introduced. The optional response field supports
+older API versions; missing data displays as unavailable, and counts that do
+not sum to the existing global open total fail response validation.
+
+This panel concerns the existing reconciliation discrepancy inventory, not the
+historical pending order or incomplete settlement counts. It is not a financial
+correction interface, a maintenance certificate, or a trading admission gate.
