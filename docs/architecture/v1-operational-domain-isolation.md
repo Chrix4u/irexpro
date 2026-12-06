@@ -1,6 +1,6 @@
 # V1 operational-domain separation
 
-Status: four implementation increments, read-only diagnostics and admin visibility.
+Status: five implementation increments, read-only diagnostics and admin visibility.
 Baseline: eebefa13e94b62e3e7a3da842c2206225c25adca (PR #996 merged).
 
 ## Problem
@@ -54,13 +54,13 @@ does not read financial values, certify accounts, or modify the database.
 
 1. Operational observability: a read-only reporting surface with explicit
    shared and account-type issue categories. This increment implements the
-   offline projection; a dashboard integration is not yet implemented.
+   offline projection and administrator discrepancy and local backlog panels.
 2. Account-level accounting service boundaries: document the identity and
    ownership of each account-specific record; establish isolation using
    synthetic multi-account fixtures, including orphan and unknown records.
    Any unresolved attribution stays in a shared investigation category.
-   The offline ownership consistency validator is implemented; persistence
-   and administrator dashboard integration remain separate future work.
+   The offline ownership validator and aggregate administrator reporting are
+   implemented. Write-side persistence boundaries remain unchanged.
 3. Separate runtime and research lifecycle: document release contracts,
    process supervision and rollback independently from research outputs.
    No model, strategy or risk-setting changes are included here.
@@ -107,3 +107,34 @@ requests or financial writes occur. The operator may explicitly refresh the
 report without exporting broker history. A failed request clears any stale
 counts and renders unavailable, not zero. Counts do not prove settlement,
 authorize trading, or resolve the current production maintenance incident.
+
+
+## Database-level reporting verification
+
+The local backlog query now has a dedicated disposable PostgreSQL integration
+suite, selected by the existing risk-concurrency Jest configuration. Tests
+use connection-local temporary tables with synthetic DEMO, LIVE, other-user,
+missing, deleted and unknown connection identities. They test successful
+empty snapshots, both backlog predicates, exclusion of partially populated
+settlements, complete attribution totals and unchanged input records after
+repeated reporting. The suite cannot run against a named production database.
+A separate normal Jest suite covers malformed and duplicate grouped results.
+
+## Runtime lifecycle boundary (current contract)
+
+The authenticated hosted runtime remains one release unit for API, Web,
+Admin and AI. The existing render-runtime-supervision.py is an inert proposal
+for that exact revision; it is not a runnable ecosystem configuration.
+Research/observation code is packaged by bundle-observation-runtime.cjs as
+OBSERVATION_CODE_ONLY_NOT_ENABLED, with tracked file hashes and static
+dependency closure. Packaging does not start workers, grant authority, or
+replace the runtime release identity.
+
+Maintain these contracts separately in the operator record: authenticated
+runtime identity, research artifact inventory, shared maintenance state,
+and account-specific diagnostic observations. A missing or stale research
+artifact must not be mistaken for a certified runtime; likewise a healthy
+runtime must not be mistaken for a certified model or account. This document
+changes no runtime or research activation procedure. Runtime supervision,
+admission rules, rollback contracts, and the current maintenance authorization
+remain unchanged.
