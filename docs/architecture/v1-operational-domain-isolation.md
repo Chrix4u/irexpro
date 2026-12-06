@@ -1,6 +1,6 @@
 # V1 operational-domain separation
 
-Status: first implementation increment, offline diagnostics only.
+Status: two implementation increments, offline diagnostics only.
 Baseline: eebefa13e94b62e3e7a3da842c2206225c25adca (PR #996 merged).
 
 ## Problem
@@ -36,6 +36,20 @@ inconsistent partitions, global integrity failures, invalid account
 observations, missing evidence and the distinction between a passing
 validator and authorization. CI runs the suite with pure maintenance tests.
 
+## Account identity consistency increment
+
+The account-ownership-diagnostics module checks explicit connection and user
+identity, plus optional trade-to-session and order-to-trade links. The model
+comes from the BrokerConnection, TradingSession, Trade and Order entities.
+It refuses to infer identity from a user, default connection or account type.
+Even two DEMO connections for one user must not share a trade identity.
+
+Missing and duplicate identities, unknown account types, missing links and
+cross-connection links remain incomplete evidence. Explicit null legacy links
+are not silently treated as missing metadata. Results contain only aggregate
+counts and fixed error codes. Eleven synthetic tests run in CI. The validator
+does not read financial values, certify accounts, or modify the database.
+
 ## Target architecture and acceptance sequence
 
 1. Operational observability: a read-only reporting surface with explicit
@@ -45,6 +59,8 @@ validator and authorization. CI runs the suite with pure maintenance tests.
    ownership of each account-specific record; establish isolation using
    synthetic multi-account fixtures, including orphan and unknown records.
    Any unresolved attribution stays in a shared investigation category.
+   The offline ownership consistency validator is implemented; persistence
+   and administrator dashboard integration remain separate future work.
 3. Separate runtime and research lifecycle: document release contracts,
    process supervision and rollback independently from research outputs.
    No model, strategy or risk-setting changes are included here.

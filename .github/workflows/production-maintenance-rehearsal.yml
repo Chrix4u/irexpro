@@ -5,6 +5,8 @@ on:
     paths:
       - "scripts/deployment/maintenance-verify.cjs"
       - "scripts/deployment/operational-domain-report.cjs"
+      - "scripts/deployment/account-ownership-diagnostics.cjs"
+      - "scripts/deployment/test-account-ownership-diagnostics.cjs"
       - "scripts/deployment/test-operational-domain-report.cjs"
       - "scripts/deployment/maintenance-drain-audit.cjs"
       - "scripts/deployment/maintenance-runtime-paths.cjs"
@@ -48,6 +50,8 @@ on:
     paths:
       - "scripts/deployment/maintenance-verify.cjs"
       - "scripts/deployment/operational-domain-report.cjs"
+      - "scripts/deployment/account-ownership-diagnostics.cjs"
+      - "scripts/deployment/test-account-ownership-diagnostics.cjs"
       - "scripts/deployment/test-operational-domain-report.cjs"
       - "scripts/deployment/maintenance-drain-audit.cjs"
       - "scripts/deployment/maintenance-runtime-paths.cjs"
@@ -140,6 +144,7 @@ jobs:
         run: |
           node --test scripts/deployment/test-production-maintenance-rehearsal.cjs
           node --test scripts/deployment/test-operational-domain-report.cjs
+          node --test scripts/deployment/test-account-ownership-diagnostics.cjs
           node --test scripts/deployment/test-plan-historical-settlement-repair.cjs
 
   full-disposable-postgres-rehearsal:
