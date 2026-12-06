@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { StatementConsistencyPanel } from '@/components/statement-consistency-panel';
+import { LocalAccountingCountsPanel } from '@/components/local-accounting-counts-panel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/context/auth-context';
 import { Alert, Badge, Button, Card, EmptyState } from '@/components/ui';
@@ -997,6 +998,7 @@ export default function AdminLiveOpsPage() {
       </Card>
 
       <RecoveryDiagnosticsPanel connections={authorityRows} />
+      <LocalAccountingCountsPanel />
       <StatementConsistencyPanel />
 
       <Card title="Investigate further">

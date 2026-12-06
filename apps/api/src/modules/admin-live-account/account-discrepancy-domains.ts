@@ -25,8 +25,7 @@ export function countAccountDiscrepancyDomains(
   const counts = { demo: 0, live: 0, unattributed: 0 };
   for (const discrepancy of discrepancies) {
     const owner = byId.get(discrepancy.brokerConnectionId);
-    if (!owner || owner.deletedAt || !owner.userId ||
-        owner.userId !== discrepancy.userId) {
+    if (!owner || owner.deletedAt || !owner.userId || owner.userId !== discrepancy.userId) {
       counts.unattributed++;
     } else if (owner.accountType === 'DEMO') {
       counts.demo++;

@@ -86,7 +86,7 @@ function expectMoreThanOrEqualDate(actual: unknown, expected: Date): void {
 
 describe('AdminLiveAccountService', () => {
   let service: AdminLiveAccountService;
-  let connectionRepo: { find: jest.Mock; count: jest.Mock };
+  let connectionRepo: { find: jest.Mock; count: jest.Mock; query: jest.Mock };
   let accountRepo: { find: jest.Mock };
   let sessionRepo: { count: jest.Mock };
   let runRepo: { find: jest.Mock };
@@ -216,6 +216,7 @@ describe('AdminLiveAccountService', () => {
     connectionRepo = {
       find: jest.fn().mockResolvedValue([]),
       count: jest.fn().mockResolvedValue(0),
+      query: jest.fn().mockResolvedValue([]),
     };
     accountRepo = { find: jest.fn().mockResolvedValue([]) };
     sessionRepo = { count: jest.fn().mockResolvedValue(0) };
@@ -258,6 +259,37 @@ describe('AdminLiveAccountService', () => {
   });
 
   // ─── GET /admin/live-account/overview ─────────────────────────────────────
+
+  describe('local accounting counts', () => {
+    it('reports separate local backlog counts without using broker or write services', async () => {
+      connectionRepo.query.mockResolvedValue([
+        { domain: 'DEMO', kind: 'pendingOrders', count: '4' },
+        { domain: 'LIVE', kind: 'closedWithoutEconomics', count: '2' },
+        { domain: 'UNATTRIBUTED', kind: 'pendingOrders', count: '1' },
+      ]);
+      const report = await service.getHistoricalAccountingCounts();
+      expect(report.status).toBe('LOCAL_COUNTS_ONLY');
+      expect(report.demo).toEqual({ pendingOrders: 4, closedWithoutEconomics: 0 });
+      expect(report.live).toEqual({ pendingOrders: 0, closedWithoutEconomics: 2 });
+      expect(report.unattributed).toEqual({ pendingOrders: 1, closedWithoutEconomics: 0 });
+      expect(connectionRepo.query).toHaveBeenCalledTimes(1);
+      expect(connectionRepo.query.mock.calls[0][0]).toContain(
+        'LEFT JOIN broker.broker_connections',
+      );
+      expect(brokerService.isConnectionExecutable).not.toHaveBeenCalled();
+    });
+
+    it('does not return zero when the query fails or has malformed data', async () => {
+      connectionRepo.query.mockRejectedValueOnce(new Error('Unavailable'));
+      await expect(service.getHistoricalAccountingCounts()).rejects.toThrow('Unavailable');
+      connectionRepo.query.mockResolvedValueOnce([
+        { domain: 'DEMO', kind: 'pendingOrders', count: '-1' },
+      ]);
+      await expect(service.getHistoricalAccountingCounts()).rejects.toThrow(
+        'Invalid local accounting counts',
+      );
+    });
+  });
 
   describe('overview — account discrepancy attribution', () => {
     it('keeps same-user DEMO and LIVE apart and retains uncertain ownership', async () => {

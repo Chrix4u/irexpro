@@ -14,6 +14,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleName } from '../users/entities/role.entity';
 import { AdminConnectionFilter, AdminDiscrepancyFilter } from './dto/admin-live-account.enums';
 import { AdminLiveOpsOverviewViewDto } from './dto/admin-live-account-overview-response.dto';
+import { HistoricalAccountingCounts } from './historical-accounting-counts';
 import { AdminConnectionsPageDto } from './dto/admin-connections-response.dto';
 import { AdminDiscrepanciesPageDto } from './dto/admin-discrepancies-response.dto';
 import {
@@ -56,6 +57,15 @@ export class AdminLiveAccountController {
   @ApiResponse({ status: 403, description: 'USER role rejected (admin-only surface)' })
   async getOverview(): Promise<AdminLiveOpsOverviewViewDto> {
     return this.adminLiveAccountService.getOverview();
+  }
+
+  @Get('reconciliation/local-accounting-counts')
+  @ApiOperation({
+    summary: 'Read-only local accounting backlog counts by account type (admin only)',
+  })
+  @ApiResponse({ status: 403, description: 'USER role rejected (admin-only surface)' })
+  async getHistoricalAccountingCounts(): Promise<HistoricalAccountingCounts> {
+    return this.adminLiveAccountService.getHistoricalAccountingCounts();
   }
 
   @Get('connections')

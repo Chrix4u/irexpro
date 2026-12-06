@@ -20,6 +20,7 @@ import type {
   AdminProviderRegistryEntry,
 } from '@irexpro/types/admin-live-account';
 import { api } from '@/lib/api';
+import type { AdminLocalAccountingCounts } from '@irexpro/types/admin-live-account';
 
 /**
  * Admin Live Operations loaders — Sprint 50 PR-6 (Directive §39).
@@ -628,4 +629,23 @@ export async function loadAdminRecoveryDiagnostics(
     throw new Error('Recovery diagnostics contract mismatch');
   }
   return payload;
+}
+
+/** Explicit local inventory request. Invalid or unavailable data is not zero. */
+export async function loadAdminLocalAccountingCounts(): Promise<AdminLocalAccountingCounts> {
+  const payload = await api.request<unknown>('/admin/live-account/reconciliation/local-accounting-counts');
+  function isBucket(value: unknown): value is AdminLocalAccountingCounts['demo'] {
+    return isRecord(value) && isNonNegativeInteger(value.pendingOrders) &&
+      Number.isSafeInteger(value.pendingOrders) && isNonNegativeInteger(value.closedWithoutEconomics) &&
+      Number.isSafeInteger(value.closedWithoutEconomics);
+  }
+  if (!isRecord(payload) || payload.status !== 'LOCAL_COUNTS_ONLY' ||
+      !isString(payload.generatedAt) || !Number.isFinite(Date.parse(payload.generatedAt)) ||
+      !isBucket(payload.demo) || !isBucket(payload.live) || !isBucket(payload.unattributed)) {
+    throw new Error('Local accounting counts contract mismatch');
+  }
+  return {
+    status: 'LOCAL_COUNTS_ONLY', generatedAt: payload.generatedAt,
+    demo: payload.demo, live: payload.live, unattributed: payload.unattributed,
+  };
 }

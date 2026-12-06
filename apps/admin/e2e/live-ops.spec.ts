@@ -545,6 +545,26 @@ test.describe("Admin Live Ops overview page", () => {
     ).toBeVisible();
   });
 
+  test("local accounting inventory loads separately and fails unavailable, not zero", async ({ page }) => {
+    await gotoLiveOpsPage(page, "/admin/live-ops", /^live ops$/i);
+    const url = "**/api/v1/admin/live-account/reconciliation/local-accounting-counts**";
+    await page.route(url, route => route.fulfill(jsonFulfill(200, {
+      status: "LOCAL_COUNTS_ONLY", generatedAt: "2025-07-15T09:30:00.000Z",
+      demo: { pendingOrders: 4, closedWithoutEconomics: 1 },
+      live: { pendingOrders: 0, closedWithoutEconomics: 0 },
+      unattributed: { pendingOrders: 2, closedWithoutEconomics: 0 },
+    })));
+    await page.getByRole("button", { name: "View local accounting counts" }).click();
+    const table = page.getByRole("table", { name: "Local accounting backlog counts" });
+    await expect(table.getByRole("row", { name: "DEMO 4 1" })).toBeVisible();
+    await expect(table.getByRole("row", { name: "UNATTRIBUTED 2 0" })).toBeVisible();
+    await page.unroute(url);
+    await page.route(url, route => route.fulfill(jsonFulfill(503, { message: "Unavailable" })));
+    await page.getByRole("button", { name: "View local accounting counts" }).click();
+    await expect(page.getByText("Local accounting counts unavailable. Unavailable does not mean zero.")).toBeVisible();
+    await expect(table).toHaveCount(0);
+  });
+
   test("older overview does not present unavailable attribution as zero", async ({ page }) => {
     await gotoLiveOpsPage(page, "/admin/live-ops", /^live ops$/i);
     await page.route("**/api/v1/admin/live-account/overview**", (route) =>

@@ -1,6 +1,6 @@
 # V1 operational-domain separation
 
-Status: three implementation increments, read-only diagnostics and admin visibility.
+Status: four implementation increments, read-only diagnostics and admin visibility.
 Baseline: eebefa13e94b62e3e7a3da842c2206225c25adca (PR #996 merged).
 
 ## Problem
@@ -94,3 +94,16 @@ not sum to the existing global open total fail response validation.
 This panel concerns the existing reconciliation discrepancy inventory, not the
 historical pending order or incomplete settlement counts. It is not a financial
 correction interface, a maintenance certificate, or a trading admission gate.
+
+
+## Local historical backlog visibility
+
+The protected admin GET local-accounting-counts route is separate from the
+overview, uses a single static local SELECT, returns only aggregate counts
+of RECONCILIATION_PENDING orders and CLOSED trades with all four settlement
+economics fields null, and attributes them by exact broker connection and
+user ownership. Missing/deleted/unknown ownership is unattributed. No broker
+requests or financial writes occur. The operator may explicitly refresh the
+report without exporting broker history. A failed request clears any stale
+counts and renders unavailable, not zero. Counts do not prove settlement,
+authorize trading, or resolve the current production maintenance incident.

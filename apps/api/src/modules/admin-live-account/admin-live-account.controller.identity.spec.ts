@@ -48,6 +48,7 @@ describe('Admin Live Operations controllers (identity + RBAC contract)', () => {
         providers: [],
         automation: { activeSessions: 0, suspendedSessions: 0 },
       }),
+      getHistoricalAccountingCounts: jest.fn().mockResolvedValue({ status: 'LOCAL_COUNTS_ONLY' }),
       getConnections: jest
         .fn()
         .mockResolvedValue({ connections: [], total: 0, limit: 50, offset: 0 }),
@@ -71,6 +72,18 @@ describe('Admin Live Operations controllers (identity + RBAC contract)', () => {
     it('exposes GET admin/live-account/overview', () => {
       expect(Reflect.getMetadata('path', liveController.getOverview)).toBe('overview');
       expect(Reflect.getMetadata('method', liveController.getOverview)).toBe(RequestMethod.GET);
+    });
+
+    it('exposes a read-only local accounting counts route with no client parameters', async () => {
+      expect(Reflect.getMetadata('path', liveController.getHistoricalAccountingCounts)).toBe(
+        'reconciliation/local-accounting-counts',
+      );
+      expect(Reflect.getMetadata('method', liveController.getHistoricalAccountingCounts)).toBe(
+        RequestMethod.GET,
+      );
+      expect(liveController.getHistoricalAccountingCounts.length).toBe(0);
+      await liveController.getHistoricalAccountingCounts();
+      expect(service.getHistoricalAccountingCounts).toHaveBeenCalledWith();
     });
 
     it('exposes GET admin/live-account/connections', () => {
@@ -120,6 +133,7 @@ describe('Admin Live Operations controllers (identity + RBAC contract)', () => {
     it('has no handler-level @Roles overrides loosening the class requirement', () => {
       for (const handler of [
         liveController.getOverview,
+        liveController.getHistoricalAccountingCounts,
         liveController.getConnections,
         liveController.getDiscrepancies,
         auditController.getLogs,

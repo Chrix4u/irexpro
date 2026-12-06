@@ -100,6 +100,15 @@ export interface AdminProviderRegistryEntry {
   certificationState?: ProviderCertificationState;
 }
 
+/** Local backlog inventory, not settlement or readiness certification. */
+export interface AdminLocalAccountingCounts {
+  status: 'LOCAL_COUNTS_ONLY';
+  generatedAt: string;
+  demo: { pendingOrders: number; closedWithoutEconomics: number };
+  live: { pendingOrders: number; closedWithoutEconomics: number };
+  unattributed: { pendingOrders: number; closedWithoutEconomics: number };
+}
+
 /** Observed open discrepancy counts; not settlement or readiness certification. */
 export interface AdminAccountDiscrepancyDomains {
   demo: number;
