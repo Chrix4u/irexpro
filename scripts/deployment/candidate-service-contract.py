@@ -8,8 +8,16 @@ SERVICES = {
     "api": {"cwd": "api", "argv": ["node", "dist/main.js"]},
     "web": {"cwd": "web/apps/web", "argv": ["node", "server.js"]},
     "admin": {"cwd": "admin/apps/admin", "argv": ["node", "server.js"]},
+    # The ai service runs the supervised SYSTEM interpreter - the same pinned
+    # absolute path the reviewed supervision renderer and ABI verifier use -
+    # so its process executable is never inside the release. Its identity is
+    # bound by this exact pin, carried in every staged launch plan and
+    # enforced by exact match in the maintenance orchestrator's
+    # activation-evidence gate. Code, entrypoint and Python dependencies stay
+    # strictly release-bound (cwd, ai/app/main.py, ai/deps).
     "ai": {"cwd": "ai", "argv": ["python3.11", "-S", "-m", "uvicorn", "app.main:app"],
-           "pythonDependencies": "ai/deps"},
+           "pythonDependencies": "ai/deps",
+           "execPath": "/usr/bin/python3.11"},
 }
 STATUS = "CANDIDATE_ONLY_NOT_DEPLOYABLE"
 
@@ -25,6 +33,11 @@ def load(release, sha):
         path = root / filename
         if path.is_symlink() or not path.is_file() or path.read_text().strip() != expected:
             raise ValueError("invalid release marker: " + filename)
+    # Fail-closed invariant on the contract itself: the pinned interpreter
+    # must be an absolute system path, never relative or alias-resolved.
+    pin = SERVICES["ai"].get("execPath")
+    if not isinstance(pin, str) or not pin.startswith("/"):
+        raise ValueError("invalid pinned interpreter path")
     path = root / "launch-plan.json"
     if path.is_symlink() or not path.is_file():
         raise ValueError("missing regular launch plan")

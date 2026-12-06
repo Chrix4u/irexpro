@@ -47,6 +47,46 @@ class ServiceContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected launch contract"):
             contract.load(self.root, self.sha)
 
+    def test_pinned_interpreter_is_exact_system_path(self):
+        # Positive binding: the contract pins the supervised system
+        # interpreter for ai, and a valid plan must carry exactly that pin.
+        self.assertEqual(contract.SERVICES["ai"]["execPath"], "/usr/bin/python3.11")
+        self.assertEqual(
+            contract.load(self.root, self.sha)["services"]["ai"]["execPath"],
+            "/usr/bin/python3.11",
+        )
+
+    def test_refuses_missing_pinned_interpreter(self):
+        del self.plan["services"]["ai"]["execPath"]
+        self.save()
+        with self.assertRaisesRegex(ValueError, "unexpected launch contract"):
+            contract.load(self.root, self.sha)
+
+    def test_refuses_foreign_pinned_interpreter(self):
+        self.plan["services"]["ai"]["execPath"] = "/usr/local/bin/python3.11"
+        self.save()
+        with self.assertRaisesRegex(ValueError, "unexpected launch contract"):
+            contract.load(self.root, self.sha)
+
+    def test_refuses_release_relative_pinned_interpreter(self):
+        self.plan["services"]["ai"]["execPath"] = "ai/deps/bin/python3.11"
+        self.save()
+        with self.assertRaisesRegex(ValueError, "unexpected launch contract"):
+            contract.load(self.root, self.sha)
+
+    def test_refuses_relative_pinned_interpreter_in_contract(self):
+        # Fail-closed even against corruption of the contract constant itself.
+        saved = dict(contract.SERVICES["ai"])
+        contract.SERVICES["ai"]["execPath"] = "python3.11"
+        try:
+            with self.assertRaisesRegex(
+                ValueError, "invalid pinned interpreter path"
+            ):
+                contract.load(self.root, self.sha)
+        finally:
+            contract.SERVICES["ai"].clear()
+            contract.SERVICES["ai"].update(saved)
+
     def test_refuses_missing_entrypoint(self):
         (self.root / "web/apps/web/server.js").unlink()
         with self.assertRaisesRegex(ValueError, "invalid service entrypoint"):

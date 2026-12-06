@@ -776,6 +776,7 @@ function writeReleases(workdir, shas) {
                 cwd: "ai",
                 argv: ["python3.11", "-S", "-m", "uvicorn", "app.main:app"],
                 pythonDependencies: "ai/deps",
+                execPath: "/usr/bin/python3.11",
               },
             },
           },
@@ -928,10 +929,17 @@ function writeActivationEvidence(workdir, sha, hostedRunId) {
           status: "online",
           cwd: serviceCwd[name],
           pid: process.pid,
-          execPath: path.join(
-            serviceCwd[name],
-            name === "api" ? "dist/main.js" : "server.js",
-          ),
+          // Machine-captured executable identity EXACTLY as production
+          // supervision renders it: release executables for api/web/admin,
+          // the contract-pinned system interpreter for ai (the ai service's
+          // process executable is never inside the release).
+          execPath:
+            name === "ai"
+              ? "/usr/bin/python3.11"
+              : path.join(
+                  serviceCwd[name],
+                  name === "api" ? "dist/main.js" : "server.js",
+                ),
         },
       ]),
     ),

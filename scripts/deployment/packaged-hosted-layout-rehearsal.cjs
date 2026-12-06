@@ -158,6 +158,7 @@ function buildReleaseLayout(
             cwd: "ai",
             argv: ["python3.11", "-S", "-m", "uvicorn", "app.main:app"],
             pythonDependencies: "ai/deps",
+            execPath: "/usr/bin/python3.11",
           },
         },
       },

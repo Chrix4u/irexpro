@@ -1300,12 +1300,19 @@ function latestPassReceipt(receipts, phase) {
 }
 
 /**
- * Expected exact per-service working directories of the approved release,
- * read from the release's own launch plan (api → <release>/api,
+ * Expected exact per-service runtime identity of the approved release, read
+ * from the release's own bound launch plan (api → <release>/api,
  * web → <release>/web/apps/web, admin → <release>/admin/apps/admin,
  * ai → <release>/ai). Never a heuristic path-segment match.
+ *
+ * A service whose reviewed launch contract pins a supervised SYSTEM
+ * interpreter (today: ai → /usr/bin/python3.11) additionally carries the
+ * exact absolute `execPath` pin in the plan; the machine-captured process
+ * listing must reproduce that pin exactly. Services without a pin are
+ * release-executable services whose executable must live inside the
+ * release's own service directory.
  */
-function expectedActivationCwds(ctx) {
+function expectedActivationServiceBindings(ctx) {
   const releaseDir = path.join(
     path.resolve(ctx.runtime.releasesRoot),
     ctx.approvedSha,
@@ -1320,7 +1327,14 @@ function expectedActivationCwds(ctx) {
     const cwd = services[name]?.cwd;
     if (typeof cwd !== "string" || !cwd.length)
       throw new Error("LAUNCH_PLAN_SERVICE_CWD_INVALID:" + name);
-    expected[name] = path.resolve(releaseDir, cwd);
+    let execPath = null;
+    if (services[name].execPath !== undefined) {
+      const pin = services[name].execPath;
+      if (typeof pin !== "string" || !pin.length || !path.isAbsolute(pin))
+        throw new Error("LAUNCH_PLAN_SERVICE_EXEC_PIN_INVALID:" + name);
+      execPath = path.resolve(pin);
+    }
+    expected[name] = { cwd: path.resolve(releaseDir, cwd), execPath };
   }
   return expected;
 }
@@ -1335,8 +1349,11 @@ function expectedActivationCwds(ctx) {
  *     runtime, never its predecessor);
  *   - every supervised service to the RESOLVED EXACT working directory of
  *     the approved release (launch-plan bound, canonicalized — not merely a
- *     SHA path segment), to a live process identity, and to the online
- *     state.
+ *     SHA path segment), to a live process identity (recorded pid AND
+ *     executable), and to the online state;
+ *   - the recorded executable to the release's own service directory, or —
+ *     where the launch contract pins a supervised system interpreter — to
+ *     that EXACT approved pin (no prefix match, no alias, no heuristic).
  */
 function verifyActivationEvidence(record, ctx, receipts) {
   const blockers = [];
@@ -1362,7 +1379,7 @@ function verifyActivationEvidence(record, ctx, receipts) {
   }
   let expected = null;
   try {
-    expected = expectedActivationCwds(ctx);
+    expected = expectedActivationServiceBindings(ctx);
   } catch {
     blockers.push("ACTIVATION_LAUNCH_PLAN_UNREADABLE");
   }
@@ -1382,15 +1399,29 @@ function verifyActivationEvidence(record, ctx, receipts) {
         blockers.push("ACTIVATION_SERVICE_NOT_ON_APPROVED_RELEASE:" + name);
       else if (expected) {
         const resolved = path.resolve(service.cwd);
-        if (resolved !== expected[name])
+        if (resolved !== expected[name].cwd)
           blockers.push("ACTIVATION_SERVICE_NOT_ON_APPROVED_RELEASE:" + name);
       }
-      if (
-        typeof service?.execPath === "string" &&
-        expected &&
-        !path.resolve(service.execPath).startsWith(expected[name] + path.sep)
-      )
-        blockers.push("ACTIVATION_SERVICE_EXEC_OUTSIDE_RELEASE:" + name);
+      // The recorded executable is part of the mandatory process identity;
+      // its absence can never silently skip the identity binding below.
+      if (typeof service?.execPath !== "string")
+        blockers.push("ACTIVATION_SERVICE_EXEC_IDENTITY_MISSING:" + name);
+      else if (expected) {
+        const resolved = path.resolve(service.execPath);
+        if (expected[name].execPath) {
+          // Pinned system interpreter (launch-contract bound, e.g. the ai
+          // service's /usr/bin/python3.11): the recorded executable must be
+          // EXACTLY the approved pin - no prefix match, no alias, no
+          // heuristic widening of the release-only rule.
+          if (resolved !== expected[name].execPath)
+            blockers.push(
+              "ACTIVATION_SERVICE_EXEC_NOT_APPROVED_INTERPRETER:" + name,
+            );
+        } else if (!resolved.startsWith(expected[name].cwd + path.sep)) {
+          // Release-executable service: unchanged strict release binding.
+          blockers.push("ACTIVATION_SERVICE_EXEC_OUTSIDE_RELEASE:" + name);
+        }
+      }
     }
   return blockers;
 }
@@ -1871,7 +1902,7 @@ module.exports = {
   constructNativeApproval,
   latestPassReceipt,
   verifyActivationEvidence,
-  expectedActivationCwds,
+  expectedActivationServiceBindings,
   verifyMaintenanceBundle,
   verifyPredecessorRuntime,
   loadCompiledMigrationInventory,
