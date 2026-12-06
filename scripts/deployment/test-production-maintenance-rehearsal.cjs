@@ -708,6 +708,154 @@ test("activation evidence binds sha, run, window ordering, exact release identit
   ]);
 });
 
+test("activation evidence pins the supervised system interpreter exactly (positive and negative)", () => {
+  // The ai launch contract runs the supervised SYSTEM interpreter
+  // (/usr/bin/python3.11, per render-runtime-supervision and the ABI
+  // verifier) with release-bound code and dependencies, so its machine-
+  // captured executable is never inside the release. The identity gate must
+  // therefore bind it to the exact plan-pinned interpreter path - and to
+  // nothing else.
+  const approvedSha = "e".repeat(40);
+  const releaseRoot = fs.mkdtempSync(
+    path.join(os.tmpdir(), "irexpro-ai-interpreter-test-"),
+  );
+  const releaseDir = path.join(releaseRoot, approvedSha);
+  fs.mkdirSync(path.join(releaseDir, "ai"), { recursive: true });
+  const PIN = "/usr/bin/python3.11";
+  const writePlan = (aiExecPath) => {
+    fs.writeFileSync(
+      path.join(releaseDir, "launch-plan.json"),
+      JSON.stringify({
+        services: {
+          api: { cwd: "api", argv: ["node", "dist/main.js"] },
+          web: { cwd: "web/apps/web", argv: ["node", "server.js"] },
+          admin: { cwd: "admin/apps/admin", argv: ["node", "server.js"] },
+          ai: {
+            cwd: "ai",
+            argv: ["python3.11", "-S", "-m", "uvicorn", "app.main:app"],
+            pythonDependencies: "ai/deps",
+            ...(aiExecPath === undefined ? {} : { execPath: aiExecPath }),
+          },
+        },
+      }),
+    );
+  };
+  writePlan(PIN);
+  const ctx = {
+    approvedSha,
+    hostedRunId: 47657022396,
+    runtime: { releasesRoot: releaseRoot },
+  };
+  const base = Date.now();
+  const iso = (offsetMinutes) =>
+    new Date(base + offsetMinutes * 60000).toISOString();
+  const receipts = [
+    {
+      fileName: "x",
+      receipt: {
+        phase: "deliver-runtime",
+        status: "PASS",
+        completedAt: iso(-10),
+      },
+    },
+    {
+      fileName: "y",
+      receipt: {
+        phase: "health-verify",
+        status: "PASS",
+        completedAt: iso(-5),
+      },
+    },
+  ];
+  const record = {
+    sourceSha: approvedSha,
+    runId: 47657022396,
+    activatedAt: iso(-8),
+    services: {
+      api: {
+        status: "online",
+        cwd: path.join(releaseDir, "api"),
+        pid: process.pid,
+        execPath: path.join(releaseDir, "api", "dist", "main.js"),
+      },
+      web: {
+        status: "online",
+        cwd: path.join(releaseDir, "web", "apps", "web"),
+        pid: process.pid,
+        execPath: path.join(releaseDir, "web", "apps", "web", "server.js"),
+      },
+      admin: {
+        status: "online",
+        cwd: path.join(releaseDir, "admin", "apps", "admin"),
+        pid: process.pid,
+        execPath: path.join(releaseDir, "admin", "apps", "admin", "server.js"),
+      },
+      ai: {
+        status: "online",
+        cwd: path.join(releaseDir, "ai"),
+        pid: process.pid,
+        execPath: PIN,
+      },
+    },
+  };
+  // POSITIVE: the supervised system interpreter matches the contract pin
+  // exactly; the release-bound services stay inside the release.
+  assert.deepEqual(
+    orchestrator.verifyActivationEvidence(record, ctx, receipts),
+    [],
+  );
+  // NEGATIVE 1: an outside-release interpreter that is NOT the pin is still
+  // refused - the pin is not a general outside-release relaxation.
+  const foreign = structuredClone(record);
+  foreign.services.ai.execPath = "/usr/local/bin/python3.11";
+  assert.ok(
+    orchestrator
+      .verifyActivationEvidence(foreign, ctx, receipts)
+      .includes("ACTIVATION_SERVICE_EXEC_NOT_APPROVED_INTERPRETER:ai"),
+  );
+  // NEGATIVE 2: an inside-release executable that is NOT the pin is refused
+  // too - exact match, no prefix laxity (the old release-dir rule alone
+  // would have accepted this path).
+  const lax = structuredClone(record);
+  lax.services.ai.execPath = path.join(
+    releaseDir,
+    "ai",
+    "deps",
+    "bin",
+    "python3.11",
+  );
+  assert.ok(
+    orchestrator
+      .verifyActivationEvidence(lax, ctx, receipts)
+      .includes("ACTIVATION_SERVICE_EXEC_NOT_APPROVED_INTERPRETER:ai"),
+  );
+  // NEGATIVE 3: a missing executable record is an incomplete process
+  // identity; it can never silently skip the binding.
+  const noExec = structuredClone(record);
+  delete noExec.services.ai.execPath;
+  assert.ok(
+    orchestrator
+      .verifyActivationEvidence(noExec, ctx, receipts)
+      .includes("ACTIVATION_SERVICE_EXEC_IDENTITY_MISSING:ai"),
+  );
+  // NEGATIVE 4: release-executable services keep the unchanged strict rule.
+  const rogueNode = structuredClone(record);
+  rogueNode.services.api.execPath = "/usr/local/bin/rogue.js";
+  assert.ok(
+    orchestrator
+      .verifyActivationEvidence(rogueNode, ctx, receipts)
+      .includes("ACTIVATION_SERVICE_EXEC_OUTSIDE_RELEASE:api"),
+  );
+  // NEGATIVE 5: a non-absolute pin in the plan fails the whole plan read.
+  writePlan("python3.11");
+  assert.ok(
+    orchestrator
+      .verifyActivationEvidence(record, ctx, receipts)
+      .includes("ACTIVATION_LAUNCH_PLAN_UNREADABLE"),
+  );
+  fs.rmSync(releaseRoot, { recursive: true, force: true });
+});
+
 test("latestPassReceipt selects the most recent PASS of a phase", () => {
   const receipts = [
     { fileName: "a", receipt: { phase: "drain", status: "HOLD" } },
