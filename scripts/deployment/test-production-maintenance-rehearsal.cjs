@@ -719,3 +719,109 @@ test("latestPassReceipt selects the most recent PASS of a phase", () => {
   assert.equal(orchestrator.latestPassReceipt(receipts, "backup").n, 3);
   assert.equal(orchestrator.latestPassReceipt(receipts, "fence-acquire"), null);
 });
+
+test("planner credential bundle round-trips through the real encryption service", () => {
+  // The historical settlement planner maps a broker_connections cohort row
+  // onto the EncryptedCredentialBundle contract via
+  // historical-settlement-planner-contract.cjs; this pins that mapping
+  // against the REAL compiled CredentialEncryptionService with synthetic
+  // credentials only (no production secrets).
+  const {
+    credentialDecryptBundle,
+  } = require("./historical-settlement-planner-contract.cjs");
+  const { CredentialEncryptionService } = dist(
+    "modules/broker/services/credential-encryption.service",
+  );
+  const syntheticKey = "r".repeat(48); // synthetic — never a production key
+  const encryption = new CredentialEncryptionService({
+    get: (name, fallback) =>
+      name === "BROKER_ENCRYPTION_KEY" ? syntheticKey : fallback,
+  });
+  const syntheticCredentials = {
+    accessToken: "synthetic-rehearsal-access-token",
+    refreshToken: "synthetic-rehearsal-refresh-token",
+    accountId: "300200901",
+  };
+  const stored = encryption.encrypt(syntheticCredentials);
+  const row = {
+    encrypted_credentials: stored.ciphertext,
+    credential_iv: stored.iv,
+    credential_tag: stored.tag,
+    encryption_key_id: stored.keyId,
+  };
+  const bundle = credentialDecryptBundle(row);
+  assert.deepEqual(Object.keys(bundle).sort(), [
+    "ciphertext",
+    "iv",
+    "keyId",
+    "tag",
+  ]);
+  assert.deepEqual(encryption.decrypt(bundle), syntheticCredentials);
+  // The inherited encryptedCredentials/authTag mapping fails closed in the
+  // real service: decrypt() reads undefined ciphertext/tag.
+  assert.throws(
+    () =>
+      encryption.decrypt({
+        encryptedCredentials: row.encrypted_credentials,
+        iv: row.credential_iv,
+        authTag: row.credential_tag,
+        keyId: row.encryption_key_id,
+      }),
+    (error) => {
+      assert.equal(error instanceof Error, true);
+      assert.equal(error.message, "Failed to decrypt broker credentials");
+      return true;
+    },
+  );
+});
+
+test("planner opening-evidence decision: retained local position id never needs the complete opening-deal history request", () => {
+  // The retained-id (EURUSD-shaped) recovery proves its opening evidence from
+  // the strictly position-scoped authenticated pages, so a previously refused
+  // complete opening-deal history request can neither block the target nor
+  // weaken any proof requirement; the missing-id path REQUIRES the complete
+  // page proof and fails closed when it is refused.
+  const {
+    requiresCompleteOpeningDealProof,
+  } = require("./historical-settlement-planner-contract.cjs");
+  assert.equal(requiresCompleteOpeningDealProof("300200101"), false);
+  assert.equal(requiresCompleteOpeningDealProof(null), true);
+});
+
+test("planner opening-evidence decision: a proven NULL-position candidate never needs the broad request either", () => {
+  // Round 2 (legacy NULL-position reference): the actual local record has
+  // external_position_id NULL while external_order_id retains the broker
+  // POSITION reference, so requiresCompleteOpeningDealProof(localPositionId)
+  // alone still routed it to the previously refused broad request. The
+  // strictly position-scoped candidate proof
+  // (adapter proveDemoPositionScopedIdentity) now runs FIRST for every
+  // missing-position-id target: a WELL-FORMED proof (safe positive integers
+  // on BOTH native ids) suppresses the broad request; a MALFORMED proof
+  // object never suppresses it; the retained-id path is unchanged.
+  // Synthetic identifiers only.
+  const {
+    positionScopedProofCandidate,
+    requiresCompleteOpeningDealProof,
+  } = require("./historical-settlement-planner-contract.cjs");
+  const proof = { positionId: 300200101, openingOrderId: 5001 };
+  assert.equal(positionScopedProofCandidate(proof), true);
+  assert.equal(requiresCompleteOpeningDealProof(null, proof), false);
+  assert.equal(requiresCompleteOpeningDealProof(null, null), true);
+  assert.equal(requiresCompleteOpeningDealProof(null, undefined), true);
+  // A malformed proof object is treated as NO proof at all — never as
+  // identity — so the broad fallback requirement stands and the target
+  // still fails closed when that page is refused.
+  for (const bad of [
+    "proof",
+    {},
+    { positionId: 300200101 },
+    { positionId: 0, openingOrderId: 5001 },
+    { positionId: 300200101, openingOrderId: 0 },
+    { positionId: "300200101", openingOrderId: 5001 },
+    { positionId: 300200101, openingOrderId: 5001.5 },
+  ]) {
+    assert.equal(positionScopedProofCandidate(bad), false);
+    assert.equal(requiresCompleteOpeningDealProof(null, bad), true);
+  }
+  assert.equal(requiresCompleteOpeningDealProof("300200101", null), false);
+});

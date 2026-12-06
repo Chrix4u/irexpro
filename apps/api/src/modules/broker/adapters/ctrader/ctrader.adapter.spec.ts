@@ -3179,4 +3179,279 @@ describe('CTraderAdapter', () => {
       expect(pages).toHaveLength(1);
     });
   });
+
+  // ─── position-scoped legacy NULL-position identity proof (round 2) ─────────
+
+  describe('position-scoped legacy position identity proof (broad deal history never requested)', () => {
+    // Synthetic legacy-shape exception: external_position_id NULL while
+    // external_order_id retains the broker POSITION reference (candidate =
+    // the native position id). Every identifier below is synthetic.
+    const position = 7654321;
+    const openedAt = 1757000100000;
+    const openingOrderId = 7654330;
+    const closingOrderId = 7654333;
+    const entry = {
+      dealId: 7654331,
+      orderId: openingOrderId,
+      positionId: position,
+      volume: 1_000_000,
+      filledVolume: 1_000_000,
+      symbolId: 101,
+      createTimestamp: openedAt - 500,
+      executionTimestamp: openedAt,
+      executionPrice: 1.0865,
+      tradeSide: 1,
+      dealStatus: 2,
+    };
+    const close = {
+      ...entry,
+      dealId: 7654332,
+      orderId: closingOrderId,
+      executionTimestamp: openedAt + 30_000,
+      tradeSide: 2,
+      closePositionDetail: {
+        entryPrice: 1.0865,
+        grossProfit: 12345,
+        swap: -100,
+        commission: 250,
+        balance: 999,
+        closedVolume: 1_000_000,
+        moneyDigits: 2,
+      },
+    };
+    const opening = {
+      orderId: openingOrderId,
+      positionId: position,
+      utcLastUpdateTimestamp: openedAt,
+    };
+    const closing = {
+      orderId: closingOrderId,
+      positionId: position,
+      utcLastUpdateTimestamp: openedAt + 30_000,
+    };
+    const request = {
+      reference: String(position),
+      instrument: 'EURUSD',
+      direction: 'BUY' as const,
+      lotSize: '0.1',
+      fillPrice: '1.0865',
+      openedAt: new Date(openedAt),
+    };
+
+    /** Scripts ONLY the position's OWN scoped pages (and nothing else). */
+    function scriptScopedPages(options?: {
+      deals?: Record<string, unknown>[];
+      orders?: Record<string, unknown>[];
+      dealHasMore?: boolean;
+      foreign?: boolean;
+      dealError?: boolean;
+    }) {
+      const foreign = options?.foreign ?? false;
+      server.on(CTRADER_PAYLOAD_TYPE.DEAL_LIST_BY_POSITION_ID_REQ, (payload, envelope) => {
+        if (options?.dealError) {
+          return echo(
+            CTRADER_PAYLOAD_TYPE.OA_ERROR_RES,
+            {
+              errorCode: 'CH_NON_EXISTING_POSITION_ID',
+              description: 'scripted: the candidate is not a position on this account',
+            },
+            envelope,
+          );
+        }
+        return echo(
+          CTRADER_PAYLOAD_TYPE.DEAL_LIST_BY_POSITION_ID_RES,
+          {
+            ctidTraderAccountId: foreign
+              ? Number(payload.ctidTraderAccountId) + 1
+              : payload.ctidTraderAccountId,
+            hasMore: options?.dealHasMore ?? false,
+            deal: options?.deals ?? [],
+          },
+          envelope,
+        );
+      });
+      server.on(CTRADER_PAYLOAD_TYPE.ORDER_LIST_BY_POSITION_ID_REQ, (payload, envelope) =>
+        echo(
+          CTRADER_PAYLOAD_TYPE.ORDER_LIST_BY_POSITION_ID_RES,
+          {
+            ctidTraderAccountId: foreign
+              ? Number(payload.ctidTraderAccountId) + 1
+              : payload.ctidTraderAccountId,
+            hasMore: false,
+            order: options?.orders ?? [],
+          },
+          envelope,
+        ),
+      );
+    }
+
+    /** The previously refused broad opening-deal history request, scripted REFUSED. */
+    function refuseBroadDealHistory() {
+      server.on(CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ, (payload, envelope) =>
+        echo(
+          CTRADER_PAYLOAD_TYPE.OA_ERROR_RES,
+          {
+            errorCode: 'CH_PERMISSION_DENIED',
+            description: 'scripted: broad deal history request refused',
+          },
+          envelope,
+        ),
+      );
+    }
+
+    it('proves the candidate from the strictly position-scoped pages while the broad opening-deal history request is refused', async () => {
+      scriptScopedPages({ deals: [entry, close], orders: [opening, closing] });
+      refuseBroadDealHistory();
+      await connectDemo();
+      await expect(adapter.proveDemoPositionScopedIdentity(request)).resolves.toMatchObject({
+        positionId: position,
+        openingOrderId,
+      });
+      // The broad DEAL_LIST_REQ was NEVER sent — the proof came entirely
+      // from the position's own scoped pages.
+      expect(findRequest(server, CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ)).toBeUndefined();
+      // No order was ever placed and nothing was closed by this proof.
+      expect(findRequest(server, CTRADER_PAYLOAD_TYPE.NEW_ORDER_REQ)).toBeUndefined();
+      expect(findRequest(server, CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ)).toBeUndefined();
+      // Exactly the two strictly position-scoped page reads happened.
+      expect(
+        server.requests.filter(
+          (r) => r.payloadType === CTRADER_PAYLOAD_TYPE.DEAL_LIST_BY_POSITION_ID_REQ,
+        ),
+      ).toHaveLength(1);
+      expect(
+        server.requests.filter(
+          (r) => r.payloadType === CTRADER_PAYLOAD_TYPE.ORDER_LIST_BY_POSITION_ID_REQ,
+        ),
+      ).toHaveLength(1);
+    });
+
+    it('treats a candidate that is not a position on the account — or a malformed reference — as unproven (null), not an error', async () => {
+      // The provider refuses the unknown position reference outright.
+      scriptScopedPages({ dealError: true });
+      await connectDemo();
+      await expect(adapter.proveDemoPositionScopedIdentity(request)).resolves.toBeNull();
+      // An empty but complete scoped page proves nothing either.
+      scriptScopedPages({ deals: [], orders: [] });
+      await expect(adapter.proveDemoPositionScopedIdentity(request)).resolves.toBeNull();
+      // Malformed candidate references are refused before ANY request.
+      const requestsBefore = server.requests.length;
+      for (const reference of ['', '0', '-5', 'abc', '7654321.5']) {
+        await expect(
+          adapter.proveDemoPositionScopedIdentity({ ...request, reference }),
+        ).resolves.toBeNull();
+      }
+      expect(server.requests.length).toBe(requestsBefore);
+      expect(findRequest(server, CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ)).toBeUndefined();
+    });
+
+    it('refuses a mismatched instrument', async () => {
+      scriptScopedPages({ deals: [entry, close], orders: [opening, closing] });
+      await connectDemo();
+      await expect(
+        adapter.proveDemoPositionScopedIdentity({ ...request, instrument: 'GBPUSD' }),
+      ).resolves.toBeNull();
+    });
+
+    it('refuses a mismatched direction', async () => {
+      scriptScopedPages({ deals: [entry, close], orders: [opening, closing] });
+      await connectDemo();
+      await expect(
+        adapter.proveDemoPositionScopedIdentity({ ...request, direction: 'SELL' }),
+      ).resolves.toBeNull();
+    });
+
+    it('refuses a mismatched volume', async () => {
+      scriptScopedPages({ deals: [entry, close], orders: [opening, closing] });
+      await connectDemo();
+      await expect(
+        adapter.proveDemoPositionScopedIdentity({ ...request, lotSize: '0.2' }),
+      ).resolves.toBeNull();
+    });
+
+    it('refuses a mismatched entry price', async () => {
+      scriptScopedPages({ deals: [entry, close], orders: [opening, closing] });
+      await connectDemo();
+      await expect(
+        adapter.proveDemoPositionScopedIdentity({ ...request, fillPrice: '1.0866' }),
+      ).resolves.toBeNull();
+    });
+
+    it('refuses an opening outside the ±60 s local window', async () => {
+      scriptScopedPages({ deals: [entry, close], orders: [opening, closing] });
+      await connectDemo();
+      await expect(
+        adapter.proveDemoPositionScopedIdentity({
+          ...request,
+          openedAt: new Date(openedAt + 90_000),
+        }),
+      ).resolves.toBeNull();
+    });
+
+    it('refuses a partial opening deal (filled below ordered volume)', async () => {
+      scriptScopedPages({
+        deals: [{ ...entry, filledVolume: 500_000 }, close],
+        orders: [opening, closing],
+      });
+      await connectDemo();
+      await expect(adapter.proveDemoPositionScopedIdentity(request)).resolves.toBeNull();
+    });
+
+    it('refuses a non-filled opening deal', async () => {
+      scriptScopedPages({
+        deals: [{ ...entry, dealStatus: 3 }, close],
+        orders: [opening, closing],
+      });
+      await connectDemo();
+      await expect(adapter.proveDemoPositionScopedIdentity(request)).resolves.toBeNull();
+    });
+
+    it('refuses a multi-entry position', async () => {
+      scriptScopedPages({
+        deals: [entry, { ...entry, dealId: 7654341, orderId: 7654342 }, close],
+        orders: [opening, { ...opening, orderId: 7654342 }, closing],
+      });
+      await connectDemo();
+      await expect(adapter.proveDemoPositionScopedIdentity(request)).resolves.toBeNull();
+    });
+
+    it('refuses missing closing evidence', async () => {
+      scriptScopedPages({ deals: [entry], orders: [opening] });
+      await connectDemo();
+      await expect(adapter.proveDemoPositionScopedIdentity(request)).resolves.toBeNull();
+    });
+
+    it('refuses a closing deal unlinked from the scoped order page', async () => {
+      scriptScopedPages({ deals: [entry, close], orders: [opening] });
+      await connectDemo();
+      await expect(adapter.proveDemoPositionScopedIdentity(request)).resolves.toBeNull();
+    });
+
+    it('refuses a truncated scoped page', async () => {
+      scriptScopedPages({ deals: [entry, close], orders: [opening, closing], dealHasMore: true });
+      await connectDemo();
+      await expect(adapter.proveDemoPositionScopedIdentity(request)).resolves.toBeNull();
+    });
+
+    it('refuses a foreign-account scoped page', async () => {
+      scriptScopedPages({ deals: [entry, close], orders: [opening, closing], foreign: true });
+      await connectDemo();
+      await expect(adapter.proveDemoPositionScopedIdentity(request)).resolves.toBeNull();
+    });
+
+    it('refuses a non-DEMO session with INVALID_REQUEST and never reads any page', async () => {
+      adapter.setMode(BrokerMode.LIVE);
+      await connectDemo();
+      await expect(adapter.proveDemoPositionScopedIdentity(request)).rejects.toMatchObject({
+        code: BrokerErrorCode.INVALID_REQUEST,
+      });
+      expect(
+        findRequest(server, CTRADER_PAYLOAD_TYPE.DEAL_LIST_BY_POSITION_ID_REQ),
+      ).toBeUndefined();
+      expect(
+        findRequest(server, CTRADER_PAYLOAD_TYPE.ORDER_LIST_BY_POSITION_ID_REQ),
+      ).toBeUndefined();
+      expect(findRequest(server, CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ)).toBeUndefined();
+    });
+  });
 });

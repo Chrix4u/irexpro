@@ -126,6 +126,7 @@ const MAINTENANCE_BUNDLE = [
   "historical-demo-closure-observations.cjs",
   "plan-native-demo-order-repair.cjs",
   "plan-historical-settlement-repair.cjs",
+  "historical-settlement-planner-contract.cjs",
   "measure-service-probes.cjs",
   "verify-hosted-maintenance-layout.py",
 ];

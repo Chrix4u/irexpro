@@ -120,6 +120,7 @@ import {
   type CtraderResearchTick,
 } from './ctrader-tick-first-hit-research';
 import { assertDiscoveredBrokerIdentity } from './ctrader-broker-identity';
+import { readDemoPositionHistory } from './ctrader-position-history';
 import {
   CtraderDemoPartialBrokerRead,
   mapCtraderDemoPartialBrokerRead,
@@ -1776,6 +1777,133 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     )
       return null;
     return String(entry.positionId);
+  }
+
+  /**
+   * Strictly position-scoped native identity proof for a legacy
+   * NULL-position reference: the retained reference is only a CANDIDATE,
+   * never proven identity, and is validated from the position's OWN
+   * authenticated complete pages (`DealListByPositionId` /
+   * `OrderListByPositionId`) under the same complete-page discipline as the
+   * planner's scoped history read (account-bound pages, complete page,
+   * unique ids, every deal order-linked on the scoped order page).
+   *
+   * Proof requirements — exactly one FILLED single-full-open entry deal
+   * (`volume === filledVolume`, positive execution price, side matching the
+   * local direction, execution within ±60 s of the local opening time) plus
+   * exactly one closing deal, correct account ownership (page
+   * `ctidTraderAccountId` binding), exact instrument (authenticated symbol
+   * list), exact volume (authenticated symbol lot size) and exact entry
+   * price. BOTH native ids (position id and native opening order id) are
+   * returned only when all of that is proven from the scoped pages.
+   *
+   * No `DealListByTime` request is ever issued on this path. Empty,
+   * partial, foreign, unlinked, truncated or mismatched pages — and a
+   * candidate that is not a position on the account — return `null`
+   * (candidate unproven, never an error, never a widening of scope); the
+   * caller's other proof paths stay untouched and fail closed on their
+   * own. A non-DEMO session refuses with INVALID_REQUEST.
+   */
+  async proveDemoPositionScopedIdentity(input: {
+    reference: string;
+    instrument: string;
+    direction: 'BUY' | 'SELL';
+    lotSize: string;
+    fillPrice: string;
+    openedAt: Date;
+  }): Promise<{ positionId: number; openingOrderId: number } | null> {
+    if (this.mode !== BrokerMode.DEMO) {
+      throw new BrokerAdapterError(
+        BrokerErrorCode.INVALID_REQUEST,
+        'Position-scoped identity proof requires a DEMO session.',
+      );
+    }
+    const session = this.requireCurrentSession();
+    if (session.env !== 'DEMO') {
+      throw new BrokerAdapterError(
+        BrokerErrorCode.INVALID_REQUEST,
+        'Position-scoped identity proof requires a DEMO session.',
+      );
+    }
+    if (
+      !/^[1-9]\d*$/.test(input.reference) ||
+      !input.instrument ||
+      !['BUY', 'SELL'].includes(input.direction) ||
+      !ExactDecimal.tryParse(input.lotSize)?.isPositive() ||
+      !ExactDecimal.tryParse(input.fillPrice)?.isPositive() ||
+      !Number.isFinite(input.openedAt.getTime())
+    )
+      return null;
+    const num = (value: unknown): number =>
+      typeof value === 'number' && Number.isFinite(value) ? value : Number.NaN;
+    const opened = input.openedAt.getTime();
+    const candidate = parseCtraderId(input.reference, 'positionId');
+    try {
+      await this.fetchSymbolsList(session);
+      // The position's OWN authenticated pages only — never a broad
+      // time-scoped deal list. readDemoPositionHistory enforces the
+      // complete-page discipline (account-bound, hasMore=false, unique ids,
+      // every row on the candidate position, deal→order linkage) and throws
+      // POSITION_HISTORY_* on any violation; that means the candidate is
+      // unproven, never an error.
+      const history = await readDemoPositionHistory(
+        (env, payloadType, payload) => this.client.request(env, payloadType, payload),
+        {
+          accountId: parseCtraderId(session.accountId, 'ctidTraderAccountId'),
+          positionId: candidate,
+          fromTimestamp: opened - 60_000,
+          toTimestamp: Date.now() + 15_000,
+        },
+      );
+      const entries = history.deals.filter((deal) => deal.closePositionDetail == null);
+      const closes = history.deals.filter((deal) => deal.closePositionDetail != null);
+      if (entries.length !== 1 || closes.length !== 1) return null;
+      const entry = entries[0];
+      const orderId = num(entry.orderId);
+      const filledVolume = num(entry.filledVolume);
+      const volume = num(entry.volume);
+      const executionPrice = num(entry.executionPrice);
+      const executionTimestamp = num(entry.executionTimestamp);
+      const tradeSide = num(entry.tradeSide);
+      const symbolId = num(entry.symbolId);
+      if (
+        num(entry.dealStatus) !== CtraderDealStatus.FILLED ||
+        !Number.isSafeInteger(orderId) ||
+        orderId <= 0 ||
+        !Number.isSafeInteger(filledVolume) ||
+        filledVolume <= 0 ||
+        volume !== filledVolume ||
+        !Number.isFinite(executionPrice) ||
+        executionPrice <= 0 ||
+        !Number.isSafeInteger(executionTimestamp) ||
+        Math.abs(executionTimestamp - opened) > 60_000 ||
+        tradeSide !== (input.direction === 'BUY' ? CtraderTradeSide.BUY : CtraderTradeSide.SELL) ||
+        !Number.isSafeInteger(symbolId) ||
+        symbolId <= 0
+      )
+        return null;
+      const symbol = await this.resolveSymbolDetails(session, symbolId);
+      if (!symbol?.lotSize || symbol.lotSize <= 0) return null;
+      const normalized = (name: string) => name.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+      if (
+        normalized(this.symbolName(session, symbolId)) !== normalized(input.instrument) ||
+        !ExactDecimal.parse(volumeCentsToLotString(filledVolume, symbol.lotSize)).eq(
+          ExactDecimal.parse(input.lotSize),
+        ) ||
+        !ExactDecimal.parse(wirePriceToDecimalString(executionPrice)).eq(
+          ExactDecimal.parse(input.fillPrice),
+        )
+      )
+        return null;
+      return { positionId: candidate, openingOrderId: orderId };
+    } catch {
+      // Unproven, never an error: empty/partial/foreign/unlinked/truncated
+      // scoped pages (POSITION_HISTORY_*), a candidate that is not a
+      // position on the account, or a failed scoped read all leave the
+      // candidate unproven so the caller's other proof paths fail closed on
+      // their own. No exception here can widen the evidence scope.
+      return null;
+    }
   }
 
   async getCompleteClosedTrades(from: Date, to: Date): Promise<BrokerClosedTrade[]> {

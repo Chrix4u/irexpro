@@ -77,6 +77,7 @@ jobs:
           python3 scripts/deployment/test-verify-hosted-maintenance-layout.py
           node --test scripts/deployment/test-migration-ledger-contract.cjs
           node --test scripts/deployment/test-bundle-maintenance-runtime.cjs
+          node --test scripts/deployment/test-plan-historical-settlement-repair.cjs
           node scripts/deployment/maintenance-runtime-paths.cjs
 
       - name: Rehearse isolated port-scoped maintenance boundary
