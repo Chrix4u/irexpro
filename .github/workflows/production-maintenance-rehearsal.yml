@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "scripts/deployment/maintenance-verify.cjs"
+      - "scripts/deployment/operational-domain-report.cjs"
+      - "scripts/deployment/test-operational-domain-report.cjs"
       - "scripts/deployment/maintenance-drain-audit.cjs"
       - "scripts/deployment/maintenance-runtime-paths.cjs"
       - "scripts/deployment/measure-service-probes.cjs"
@@ -45,6 +47,8 @@ on:
     branches: [main]
     paths:
       - "scripts/deployment/maintenance-verify.cjs"
+      - "scripts/deployment/operational-domain-report.cjs"
+      - "scripts/deployment/test-operational-domain-report.cjs"
       - "scripts/deployment/maintenance-drain-audit.cjs"
       - "scripts/deployment/maintenance-runtime-paths.cjs"
       - "scripts/deployment/measure-service-probes.cjs"
@@ -135,6 +139,7 @@ jobs:
       - name: Plan and phase-machine unit tests against real validators
         run: |
           node --test scripts/deployment/test-production-maintenance-rehearsal.cjs
+          node --test scripts/deployment/test-operational-domain-report.cjs
           node --test scripts/deployment/test-plan-historical-settlement-repair.cjs
 
   full-disposable-postgres-rehearsal:

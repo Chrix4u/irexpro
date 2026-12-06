@@ -1,0 +1,66 @@
+# V1 operational-domain separation
+
+Status: first implementation increment, offline diagnostics only.
+Baseline: eebefa13e94b62e3e7a3da842c2206225c25adca (PR #996 merged).
+
+## Problem
+
+The singleton maintenance admission barrier is a shared write-side safety
+control. Existing maintenance verification also combines health, both
+account types, historical settlement and global accounting invariants.
+A single HOLD does not explain which operational domain has a problem.
+
+Do not equate clearer diagnosis with trading authorization. The current
+maintenance barrier and adjudication requirements remain binding. This work
+does not close any existing financial exception or release any fence.
+
+## Implemented increment
+
+The pure operationalDomainReport function in
+scripts/deployment/operational-domain-report.cjs projects existing readiness
+and accounting verifier results into shared, DEMO and LIVE diagnostic
+domains. Input is already-collected, sanitized, offline evidence. It has no
+database or broker connection and does not generate reconciliation plans.
+
+- Preserve existing verifier status and shared failures.
+- Attribute only known account-type readiness codes.
+- Surface missing, duplicate or inconsistent account evidence.
+- Show historical accounting counts only as reported observations.
+  A complete matching partition is arithmetic consistency, not provenance
+  or evidence of financial settlement; otherwise attribution is unverified.
+- Return no admission verdict or deployment certificate.
+- Do not mutate input or existing readiness/accounting verifiers.
+
+Seven synthetic tests cover mixed domain failures, unchanged global HOLD,
+inconsistent partitions, global integrity failures, invalid account
+observations, missing evidence and the distinction between a passing
+validator and authorization. CI runs the suite with pure maintenance tests.
+
+## Target architecture and acceptance sequence
+
+1. Operational observability: a read-only reporting surface with explicit
+   shared and account-type issue categories. This increment implements the
+   offline projection; a dashboard integration is not yet implemented.
+2. Account-level accounting service boundaries: document the identity and
+   ownership of each account-specific record; establish isolation using
+   synthetic multi-account fixtures, including orphan and unknown records.
+   Any unresolved attribution stays in a shared investigation category.
+3. Separate runtime and research lifecycle: document release contracts,
+   process supervision and rollback independently from research outputs.
+   No model, strategy or risk-setting changes are included here.
+4. Review any proposed future admission architecture independently of the
+   active maintenance incident. Require transaction-level concurrency,
+   cross-account noninterference, failure recovery and shared-failure tests.
+   No changes to the existing admission predicates, fence ownership,
+   settlement criteria, or operational activation authority are approved
+   or implemented by this increment.
+
+## Release management
+
+Keep this review branch separate from the currently authorized production
+revision. Do not merge it or restart its production authorization cycle
+as a prerequisite for completing the existing maintenance window. Any
+future integration is a separately reviewed software change.
+
+This document is not an operator execution procedure. It does not authorize
+production reconciliation, service cutover, fence release or trading.
