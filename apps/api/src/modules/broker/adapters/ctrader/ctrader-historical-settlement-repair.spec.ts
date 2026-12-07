@@ -52,6 +52,9 @@ describe('historical DEMO settlement repair plan', () => {
     const row = plan.rows[0];
     const dealPayload = row.dealPage.payload!;
     const orderPayload = row.orderPage.payload!;
+    if (!Array.isArray(dealPayload.deal) || !Array.isArray(orderPayload.order)) {
+      throw new Error('Invalid synthetic history fixture');
+    }
     const old = {
       ...row,
       localOpenedAt: row.localOpenedAt - age,

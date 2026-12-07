@@ -3187,7 +3187,9 @@ describe('CTraderAdapter', () => {
     // external_order_id retains the broker POSITION reference (candidate =
     // the native position id). Every identifier below is synthetic.
     const position = 7654321;
-    const openedAt = 1757000100000;
+    // Keep this single-window fixture relative to the test execution date.
+    // Otherwise it eventually spans multiple provider history windows.
+    const openedAt = Date.now() - 10 * 86_400_000;
     const openingOrderId = 7654330;
     const closingOrderId = 7654333;
     const entry = {
