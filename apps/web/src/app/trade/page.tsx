@@ -41,7 +41,7 @@ import { resolveAiOpenPositionRows } from "@/lib/ai-open-positions";
 import { describeOpenPositionFeed, type PositionFeedStatus } from "@/lib/open-position-feed";
 import { estimatePepperstoneDemoRoundTripCommission } from "@/lib/open-commission-presentation";
 import { closedTradePathPresentation } from "@/lib/trade-path-diagnostics";
-import { hasPendingClosedTradeSettlement, missingClosedTradeSettlementFields } from "@/lib/closed-trade-settlement";
+import { hasPendingClosedTradeSettlement, missingClosedTradeSettlementFields, isSettlementDecimal } from "@/lib/closed-trade-settlement";
 import { detectOwnerDemoLossCluster } from "@/lib/owner-demo-loss-cluster";
 import {
   loadLiveMarketQuote,
@@ -1283,8 +1283,8 @@ function PositionTable({
 function ExecutionRow({ trade }: { trade: TradeExecutionView }) {
   const notSubmitted = trade.executionReasonCode === "EXECUTION_NOT_SUBMITTED";
   const settlementPending = hasPendingClosedTradeSettlement(trade);
-  const currencyMissing = !trade.accountCurrency?.trim();
-  const realized = trade.status === "CLOSED" && !currencyMissing ? trade.realisedPnl : null;
+  const currencyMissing = typeof trade.accountCurrency !== "string" || !trade.accountCurrency.trim();
+  const realized = trade.status === "CLOSED" && !currencyMissing && isSettlementDecimal(trade.realisedPnl) ? trade.realisedPnl : null;
   const executionReason = executionReasonLabel(trade.executionReasonCode);
   const { diagnostics: pathDiagnostics, unavailable: pathUnavailable } = closedTradePathPresentation(trade);
   return (
@@ -1324,14 +1324,14 @@ function ExecutionRow({ trade }: { trade: TradeExecutionView }) {
         </div>
         <div>
           <span>Exit</span>
-          <strong>{trade.exitPrice ?? "—"}</strong>
+          <strong>{isSettlementDecimal(trade.exitPrice) ? trade.exitPrice : "—"}</strong>
         </div>
         <div>
           <span>Gross realized P&amp;L</span>
           <strong>
             {currencyMissing
               ? "Currency unavailable"
-              : trade.realisedPnl === null
+              : !isSettlementDecimal(trade.realisedPnl)
                 ? settlementPending ? "Awaiting broker" : "—"
                 : money(trade.realisedPnl, trade.accountCurrency)}
           </strong>
@@ -1366,11 +1366,11 @@ function ExecutionRow({ trade }: { trade: TradeExecutionView }) {
         ) : null}
         <div>
           <span>Total commission (entry + exit)</span>
-          <strong>{currencyMissing ? "—" : money(trade.commission, trade.accountCurrency)}</strong>
+          <strong>{currencyMissing || !isSettlementDecimal(trade.commission) ? "—" : money(trade.commission, trade.accountCurrency)}</strong>
         </div>
         <div>
           <span>Swap</span>
-          <strong>{currencyMissing ? "—" : money(trade.swap, trade.accountCurrency)}</strong>
+          <strong>{currencyMissing || !isSettlementDecimal(trade.swap) ? "—" : money(trade.swap, trade.accountCurrency)}</strong>
         </div>
         <div>
           <span>Stop loss</span>
