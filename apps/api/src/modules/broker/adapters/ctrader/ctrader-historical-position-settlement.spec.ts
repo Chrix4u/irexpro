@@ -90,6 +90,44 @@ describe('historical native position settlement diagnostics', () => {
     });
   });
 
+  it('reports the missing manual-close economics without authorizing a write', () => {
+    const partial = {
+      ...anchor,
+      economics: { ...anchor.economics, exitPrice: '1.20000000' },
+    };
+    const result = inspectHistoricalPositionSettlement(
+      partial,
+      [entry, close],
+      [openOrder, { ...closeOrder, orderType: 1 }],
+    );
+    expect(result).toMatchObject({
+      matched: true,
+      closeKind: 'MARKET',
+      missing: ['realisedPnl', 'commission', 'swap'],
+      conflicting: [],
+      commissionEvidence: {
+        openingCommission: '-0.07',
+        closingCommission: '-0.130',
+        totalCommission: '-0.20',
+      },
+      accountingWriteAuthorized: false,
+      localCloseRequestAttribution: 'UNPROVEN',
+    });
+    expect(partial.economics).toEqual({
+      exitPrice: '1.20000000',
+      realisedPnl: null,
+      commission: null,
+      swap: null,
+    });
+  });
+
+  it('does not diagnose a complete settlement when the closing deal has not arrived', () => {
+    expect(inspectHistoricalPositionSettlement(anchor, [entry], [openOrder, closeOrder])).toEqual({
+      matched: false,
+      reason: 'INCOMPLETE_OR_INVALID_TERMINAL_COHORT',
+    });
+  });
+
   it('reports conflicting values without replacing them', () => {
     expect(
       inspectHistoricalPositionSettlement(
