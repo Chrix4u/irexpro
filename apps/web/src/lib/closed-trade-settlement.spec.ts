@@ -1,4 +1,4 @@
-import { closedTradeCurrencyCoverage, hasPendingClosedTradeSettlement, missingClosedTradeSettlementFields } from './closed-trade-settlement';
+import { closedTradeCurrencyCoverage, hasPendingClosedTradeSettlement, missingClosedTradeSettlementFields, isSettlementDecimal } from './closed-trade-settlement';
 
 const complete = {
   status: 'CLOSED',
@@ -85,5 +85,45 @@ describe('currency-bound settlement fields', () => {
 
   it('does not treat an open record as an incomplete closed settlement', () => {
     expect(missingClosedTradeSettlementFields({...complete, status: 'OPEN', accountCurrency: null})).toEqual([]);
+  });
+});
+
+
+describe('invalid broker settlement presentation', () => {
+  it.each([undefined, '', ' ', 'NaN', 'Infinity', '0x10', '1e2', '1,00', 0])(
+    'does not treat malformed or absent amount %p as a settled value',
+    (value) => {
+      expect(isSettlementDecimal(value)).toBe(false);
+      const trade = { ...complete, realisedPnl: value as string | null };
+      expect(hasPendingClosedTradeSettlement(trade)).toBe(true);
+      expect(missingClosedTradeSettlementFields(trade)).toEqual(['realized P&L']);
+    },
+  );
+  it.each(['0', '-0.000', '0.00', '-0.01', '+12.34'])(
+    'preserves exact decimal amount %s',
+    (value) => {
+      expect(isSettlementDecimal(value)).toBe(true);
+      expect(hasPendingClosedTradeSettlement({ ...complete, realisedPnl: value })).toBe(false);
+    },
+  );
+  it('identifies the manual-close partial record without estimating its economics', () => {
+    expect(missingClosedTradeSettlementFields({
+      ...complete, realisedPnl: null, commission: null, swap: null,
+    })).toEqual(['realized P&L', 'commission', 'swap']);
+  });
+});
+
+
+describe.each(['DEMO', 'LIVE'] as const)('%s settlement display parity', (accountType) => {
+  it('retains the same pending state for a partial manual close in either environment', () => {
+    const trade = {
+      ...complete, accountType, realisedPnl: null, commission: null, swap: null,
+    };
+    expect(missingClosedTradeSettlementFields(trade)).toEqual(['realized P&L', 'commission', 'swap']);
+    expect(hasPendingClosedTradeSettlement(trade)).toBe(true);
+  });
+  it('recognizes explicit complete zero-cost settlement without estimating anything', () => {
+    const trade = { ...complete, accountType, realisedPnl: '0.00', commission: '0.00', swap: '0.00' };
+    expect(hasPendingClosedTradeSettlement(trade)).toBe(false);
   });
 });

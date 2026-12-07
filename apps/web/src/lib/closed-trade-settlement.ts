@@ -17,7 +17,12 @@ export function hasPendingClosedTradeSettlement(
   return missingClosedTradeSettlementFields(trade).length > 0;
 }
 
-/** Explain pending settlement using the actual missing broker fields, not estimated amounts. */
+/** Presentation guard only: do not format absent or malformed broker values as money. */
+export function isSettlementDecimal(value: unknown): value is string {
+  return typeof value === 'string' && /^[+-]?\d+(?:\.\d+)?$/.test(value);
+}
+
+/** Explain pending settlement using the actual missing or invalid broker fields, not estimated amounts. */
 export function missingClosedTradeSettlementFields(trade: ClosedTradeSettlementFields): string[] {
   if (trade.status !== 'CLOSED') return [];
   const fields: Array<[keyof Omit<ClosedTradeSettlementFields, 'status'>, string]> = [
@@ -26,8 +31,8 @@ export function missingClosedTradeSettlementFields(trade: ClosedTradeSettlementF
     ['commission', 'commission'],
     ['swap', 'swap'],
   ];
-  const missing = fields.filter(([key]) => trade[key] === null).map(([, label]) => label);
-  if (!trade.accountCurrency?.trim()) missing.push('account currency');
+  const missing = fields.filter(([key]) => !isSettlementDecimal(trade[key])).map(([, label]) => label);
+  if (typeof trade.accountCurrency !== 'string' || !trade.accountCurrency.trim()) missing.push('account currency');
   return missing;
 }
 

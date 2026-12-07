@@ -27,7 +27,7 @@ import {
   reportingPeriodFrom,
   type PerformanceReportingPeriod,
 } from '@/lib/performance-reporting-period';
-import { closedTradeCurrencyCoverage, hasPendingClosedTradeSettlement } from '@/lib/closed-trade-settlement';
+import { closedTradeCurrencyCoverage, hasPendingClosedTradeSettlement, isSettlementDecimal } from '@/lib/closed-trade-settlement';
 import './history.css';
 
 type FilterState = {
@@ -203,13 +203,13 @@ function pnlTone(
 }
 
 function TradePnl({ trade }: { trade: TradeExecutionView }) {
-  const currencyMissing = !trade.accountCurrency?.trim();
-  const tone = currencyMissing ? 'neutral' : pnlTone(trade.realisedPnl);
+  const currencyMissing = typeof trade.accountCurrency !== 'string' || !trade.accountCurrency.trim();
+  const tone = currencyMissing || !isSettlementDecimal(trade.realisedPnl) ? 'neutral' : pnlTone(trade.realisedPnl);
   return (
     <strong className={`history-pnl history-pnl--${tone}`}>
       {currencyMissing
         ? 'Currency unavailable'
-        : trade.realisedPnl == null
+        : !isSettlementDecimal(trade.realisedPnl)
           ? 'Unavailable'
           : signedMoney(trade.realisedPnl, trade.accountCurrency)}
     </strong>
@@ -968,15 +968,15 @@ export default function ClosedTradeHistoryPage() {
                               5,
                             )}
                           </td>
-                          <td>{formatFixedDecimal(trade.exitPrice, 5)}</td>
+                          <td>{isSettlementDecimal(trade.exitPrice) ? formatFixedDecimal(trade.exitPrice, 5) : "—"}</td>
                           <td>
                             <TradePnl trade={trade} />
                           </td>
                           <td>
-                            {trade.accountCurrency?.trim() ? money(trade.commission, trade.accountCurrency) : '—'}
+                            {typeof trade.accountCurrency === 'string' && trade.accountCurrency.trim() && isSettlementDecimal(trade.commission) ? money(trade.commission, trade.accountCurrency) : '—'}
                           </td>
                           <td>
-                            {trade.accountCurrency?.trim() ? signedMoney(trade.swap, trade.accountCurrency) : '—'}
+                            {typeof trade.accountCurrency === 'string' && trade.accountCurrency.trim() && isSettlementDecimal(trade.swap) ? signedMoney(trade.swap, trade.accountCurrency) : '—'}
                           </td>
                           <td className="history-table__reason">
                             {labelize(trade.closeReason)}
