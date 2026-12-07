@@ -116,14 +116,21 @@ export class ReconciliationResolutionService {
     const { trade } = input;
     const allCoreMissing =
       trade.realisedPnl === null && trade.commission === null && trade.exitPrice === null;
+    const missing =
+      trade.exitPrice === null ||
+      trade.realisedPnl === null ||
+      trade.commission === null ||
+      trade.swap === null;
+    const hasNativePosition = !!trade.externalPositionId && /^\d+$/.test(trade.externalPositionId);
     const swapOnly =
       trade.swap === null &&
-      trade.externalPositionId !== null &&
-      trade.externalPositionId !== '' &&
       trade.realisedPnl !== null &&
       trade.commission !== null &&
       trade.exitPrice !== null;
-    if (trade.status !== TradeStatus.CLOSED || (!allCoreMissing && !swapOnly)) return false;
+    // Preserve the existing all-core-missing legacy recovery. Partial records
+    // require a native position reference, not an inferred entry order ID.
+    if (trade.status !== TradeStatus.CLOSED || !missing || (!allCoreMissing && !hasNativePosition))
+      return false;
     const proof = proveUniqueCtraderDemoSettlement(
       trade,
       input.providerDeals,
@@ -138,45 +145,33 @@ export class ReconciliationResolutionService {
       return false;
     }
     const p = proof.provider;
-    // A previously recorded financing amount is not missing. Preserve it if
-    // the broker agrees exactly, and defer contradictory or invalid evidence.
-    if (trade.swap !== null) {
-      const storedSwap = ExactDecimal.tryParse(trade.swap);
-      const providerSwap = p.swap == null ? null : ExactDecimal.tryParse(p.swap);
-      if (!storedSwap || !providerSwap || !storedSwap.eq(providerSwap)) {
-        this.logger.warn(`DEMO settlement deferred for trade ${trade.id}: EXISTING_SWAP_CONFLICT`);
-        return false;
+    // Every already-known value must exactly agree. The patch contains
+    // missing fields only; a disagreement never overwrites booked economics.
+    const fields = [
+      ['exitPrice', p.closePrice],
+      ['realisedPnl', p.realisedPnl],
+      ['commission', p.commission],
+      ['swap', p.swap],
+    ] as const;
+    const patch: Partial<Trade> = {};
+    for (const [field, value] of fields) {
+      const stored = trade[field];
+      const verified = value == null ? null : ExactDecimal.tryParse(value);
+      if (!verified) return false;
+      if (stored === null) {
+        patch[field] = value!;
+      } else {
+        const known = ExactDecimal.tryParse(stored);
+        if (!known || !known.eq(verified)) {
+          this.logger.warn(
+            `DEMO settlement deferred for trade ${trade.id}: EXISTING_CORE_CONFLICT`,
+          );
+          return false;
+        }
       }
     }
-    // A swap-only repair must agree with every already recorded core value.
-    // Do not change existing economics or path telemetry.
-    if (swapOnly) {
-      const pairs = [
-        [trade.exitPrice, p.closePrice],
-        [trade.realisedPnl, p.realisedPnl],
-        [trade.commission, p.commission],
-      ];
-      if (
-        pairs.some(([stored, provider]) => {
-          const a = stored == null ? null : ExactDecimal.tryParse(stored);
-          const b = provider == null ? null : ExactDecimal.tryParse(provider);
-          return !a || !b || !a.eq(b);
-        })
-      ) {
-        this.logger.warn(`DEMO settlement deferred for trade ${trade.id}: EXISTING_CORE_CONFLICT`);
-        return false;
-      }
-    }
-    const patch: Partial<Trade> = swapOnly
-      ? { swap: p.swap }
-      : {
-          exitPrice: p.closePrice,
-          realisedPnl: p.realisedPnl,
-          commission: p.commission,
-          ...(trade.swap === null ? { swap: p.swap } : {}),
-        };
     if (
-      !swapOnly &&
+      trade.realisedPnl === null &&
       (trade.pathObservationCount ?? 0) > 0 &&
       trade.maxFavorablePnl != null &&
       trade.maxAdversePnl != null &&
@@ -203,21 +198,22 @@ export class ReconciliationResolutionService {
         userId: trade.userId,
         brokerConnectionId: trade.brokerConnectionId,
         status: TradeStatus.CLOSED,
-        ...(swapOnly
-          ? {
-              // Require the same persisted native position and economics.
+        // Fence all observed economics, not just the fields being filled.
+        // Partial recovery additionally fences the complete position identity.
+        ...(allCoreMissing
+          ? {}
+          : {
               externalPositionId: trade.externalPositionId!,
-              realisedPnl: trade.realisedPnl!,
-              commission: trade.commission!,
-              exitPrice: trade.exitPrice!,
               openedAt: trade.openedAt!,
               closedAt: trade.closedAt!,
               fillPrice: trade.fillPrice!,
               lotSize: trade.lotSize,
               instrument: trade.instrument,
-            }
-          : { realisedPnl: IsNull(), commission: IsNull(), exitPrice: IsNull() }),
-        // Also fence concurrent writes to swap, including NULL -> known.
+              direction: trade.direction,
+            }),
+        realisedPnl: trade.realisedPnl === null ? IsNull() : trade.realisedPnl,
+        commission: trade.commission === null ? IsNull() : trade.commission,
+        exitPrice: trade.exitPrice === null ? IsNull() : trade.exitPrice,
         swap: trade.swap === null ? IsNull() : trade.swap,
       },
       patch as never,
@@ -231,7 +227,9 @@ export class ReconciliationResolutionService {
       metadata: {
         artifact: swapOnly
           ? 'unique-ctrader-demo-swap-only-recovery-v1'
-          : 'unique-ctrader-demo-closed-economics-recovery-v1',
+          : allCoreMissing
+            ? 'unique-ctrader-demo-closed-economics-recovery-v1'
+            : 'unique-ctrader-demo-partial-economics-recovery-v1',
         evidence: 'ONE_FULL_CLOSING_DEAL_EXACT_POSITION_ENTRY_VOLUME_AND_TIME',
         brokerId: input.brokerId,
         providerPositionId: p.externalOrderId,
