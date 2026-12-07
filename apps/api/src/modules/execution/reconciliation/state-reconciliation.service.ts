@@ -483,14 +483,14 @@ export class StateReconciliationService {
               commission: IsNull(),
               exitPrice: IsNull(),
             },
-            {
+            // An acknowledged close can persist its fill price before the
+            // broker publishes economics. Include partial records with a
+            // durable native position identifier, inside the existing scope.
+            ...(['realisedPnl', 'commission', 'swap', 'exitPrice'] as const).map((field) => ({
               ...scope,
               externalPositionId: Not(IsNull()),
-              realisedPnl: Not(IsNull()),
-              commission: Not(IsNull()),
-              exitPrice: Not(IsNull()),
-              swap: IsNull(),
-            },
+              [field]: IsNull(),
+            })),
           ],
           order: { id: 'DESC' },
           take: 10,

@@ -1340,14 +1340,11 @@ describe('StateReconciliationService', () => {
         return {
           where: [
             { ...scope, realisedPnl: IsNull(), commission: IsNull(), exitPrice: IsNull() },
-            {
+            ...(['realisedPnl', 'commission', 'swap', 'exitPrice'] as const).map((field) => ({
               ...scope,
               externalPositionId: Not(IsNull()),
-              realisedPnl: Not(IsNull()),
-              commission: Not(IsNull()),
-              exitPrice: Not(IsNull()),
-              swap: IsNull(),
-            },
+              [field]: IsNull(),
+            })),
           ],
           order: { id: 'DESC' },
           take: 10,

@@ -1466,6 +1466,48 @@ describe('ReconciliationResolutionService', () => {
       expect(tradeRepo.update).not.toHaveBeenCalled();
       expect(auditService.log).not.toHaveBeenCalled();
     });
+    it('hydrates a manual-close record with an existing exit price, without rewriting it', async () => {
+      const trade = baseTrade({
+        ...missing(),
+        externalPositionId: '261975747',
+        externalOrderId: '123456789',
+        exitPrice: '0.83298000',
+      });
+      expect(await service.backfillClosedDemoSettlement(request(trade))).toBe(true);
+      expect(tradeRepo.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          externalPositionId: trade.externalPositionId,
+          exitPrice: trade.exitPrice,
+          realisedPnl: expect.objectContaining({ _type: 'isNull' }),
+          commission: expect.objectContaining({ _type: 'isNull' }),
+          swap: expect.objectContaining({ _type: 'isNull' }),
+          direction: trade.direction,
+        }),
+        expect.objectContaining({ realisedPnl: '-2.88', commission: '-1.20', swap: '0.00' }),
+      );
+      expect(tradeRepo.update.mock.calls[0][1]).not.toHaveProperty('exitPrice');
+      expect(eventBus.publish).not.toHaveBeenCalled();
+    });
+    it.each([
+      { exitPrice: '0.83299' },
+      { realisedPnl: '3.01' },
+      { commission: '-1.21' },
+      { swap: '0.01' },
+    ])('refuses partially known values that contradict evidence: %j', async (changes) => {
+      const trade = baseTrade({ ...missing(), externalPositionId: '261975747', ...changes });
+      expect(await service.backfillClosedDemoSettlement(request(trade))).toBe(false);
+      expect(tradeRepo.update).not.toHaveBeenCalled();
+    });
+    it('does not write or audit after a concurrent partial-record update', async () => {
+      tradeRepo.update.mockResolvedValueOnce({ affected: 0 });
+      const trade = baseTrade({
+        ...missing(),
+        externalPositionId: '261975747',
+        exitPrice: '0.83298',
+      });
+      expect(await service.backfillClosedDemoSettlement(request(trade))).toBe(false);
+      expect(auditService.log).not.toHaveBeenCalled();
+    });
     const missingSwap = () =>
       baseTrade({
         ...missing(),
