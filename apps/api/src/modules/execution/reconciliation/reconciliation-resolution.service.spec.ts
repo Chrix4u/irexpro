@@ -277,6 +277,20 @@ describe('ReconciliationResolutionService', () => {
         }),
       );
     });
+    it('does not route a partially settled CLOSED record through the LIVE terminal transition', async () => {
+      const { trade, proof } = make();
+      Object.assign(trade, {
+        status: TradeStatus.CLOSED,
+        closedAt: proof.closedAt,
+        exitPrice: proof.closePrice,
+        realisedPnl: null,
+        commission: null,
+        swap: null,
+      });
+      expect(await service.closeTradeFromVerifiedLiveProof(trade, proof, '100')).toBe(false);
+      expect(tradeRepo.update).not.toHaveBeenCalled();
+      expect(eventBus.publish).not.toHaveBeenCalled();
+    });
     it.each([
       'expired',
       'currency',
