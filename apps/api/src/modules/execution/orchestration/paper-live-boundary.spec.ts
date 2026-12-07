@@ -107,8 +107,10 @@ describe('FinalDispatchBoundary — the §15 Paper→LIVE boundary matrix', () =
   let riskGrantRepo: { findOne: jest.Mock };
   let sessionRepo: { findOne: jest.Mock };
   let confirmationRepo: { findOne: jest.Mock };
+  let transaction: jest.Mock;
   let brokerService: {
     findConnectionsByIds: jest.Mock;
+    findConnectionById: jest.Mock;
     isConnectionExecutable: jest.Mock;
   };
   let executionControlService: { checkExecutionPermission: jest.Mock };
@@ -127,9 +129,15 @@ describe('FinalDispatchBoundary — the §15 Paper→LIVE boundary matrix', () =
       { consumeGrantAtomic: jest.fn() } as unknown as RiskGrantService,
       {} as Repository<Order>,
       {} as Repository<RiskProfile>,
-      {} as DataSource,
-      {} as TradingAuthorityService,
-      {} as SharedControlRevisionService,
+      { transaction } as unknown as DataSource,
+      {
+        getCurrentGeneration: jest.fn().mockResolvedValue(1),
+      } as unknown as TradingAuthorityService,
+      {
+        getCurrentTradingPolicyRevision: jest.fn().mockResolvedValue(1),
+        getCurrentProviderVerificationRevision: jest.fn().mockResolvedValue(1),
+        getCurrentExecutionControlRevision: jest.fn().mockResolvedValue(1),
+      } as unknown as SharedControlRevisionService,
     );
 
   const authorize = (input?: { grantId?: string; operationClass?: ProviderOperationClass }) =>
@@ -147,7 +155,9 @@ describe('FinalDispatchBoundary — the §15 Paper→LIVE boundary matrix', () =
     riskGrantRepo = { findOne: jest.fn().mockResolvedValue(grant()) };
     sessionRepo = { findOne: jest.fn().mockResolvedValue(session()) };
     confirmationRepo = { findOne: jest.fn().mockResolvedValue(null) };
+    transaction = jest.fn();
     brokerService = {
+      findConnectionById: jest.fn().mockResolvedValue(connection()),
       findConnectionsByIds: jest.fn().mockResolvedValue([connection()]),
       isConnectionExecutable: jest.fn().mockReturnValue(true),
     };
@@ -248,6 +258,106 @@ describe('FinalDispatchBoundary — the §15 Paper→LIVE boundary matrix', () =
   it('matching provider identity proceeds (the fence only fires on DRIFT)', async () => {
     const authorization = await authorize();
     expect(authorization.context.providerBrokerIdentity).toBe('identity-A');
+  });
+
+  describe('synthetic commitment failure diagnostics', () => {
+    const commit = () =>
+      boundary.commitProviderDispatch({
+        userId: USER,
+        grantId: 'grant-1',
+        orderId: 'order-1',
+        origin: 'PIPELINE',
+      });
+
+    beforeEach(() => {
+      riskGrantRepo.findOne.mockResolvedValue(
+        grant({
+          tradingPolicyRevision: 1,
+          providerVerificationRevision: 1,
+          executionControlRevision: 1,
+          killSwitchGeneration: null,
+        }),
+      );
+    });
+
+    it.each(['23505', '23514', '42P01', '40001', 'PMA01', 'not-a-sqlstate'])(
+      'keeps unexpected transaction failure fail-closed and sanitizes error code %s',
+      async (code) => {
+        const raw = Object.assign(new Error('PRIVATE RAW SQL AND PARAMETERS'), { code });
+        const execute = jest.fn().mockRejectedValue(raw);
+        const qb = {
+          update: jest.fn().mockReturnThis(),
+          set: jest.fn().mockReturnThis(),
+          where: jest.fn().mockReturnThis(),
+          execute,
+        };
+        transaction.mockImplementation(async (work) =>
+          work({ getRepository: () => ({ createQueryBuilder: () => qb }) }),
+        );
+        const expected =
+          code === 'PMA01' ? 'MAINTENANCE_ADMISSION_CLOSED' : 'COMMITMENT_TRANSACTION_FAILED';
+        await expect(commit()).rejects.toMatchObject({ code: expected });
+        expect(transaction).toHaveBeenCalledTimes(1);
+        expect(execute).toHaveBeenCalledTimes(1);
+        const audit = auditService.log.mock.calls[0][0];
+        expect(audit.metadata.blockedReason).toBe(expected);
+        expect(JSON.stringify(audit)).not.toContain('PRIVATE RAW SQL AND PARAMETERS');
+        if (code !== 'PMA01') {
+          expect(audit.metadata.commitmentStage).toBe('GRANT_UPDATE');
+          expect(audit.metadata.sqlState).toBe(code === 'not-a-sqlstate' ? null : code);
+          expect(audit.metadata.casTarget).toBeNull();
+        }
+      },
+    );
+
+    it('retains the genuine grant CAS conflict when affected rows are zero', async () => {
+      const execute = jest.fn().mockResolvedValue({ affected: 0 });
+      const qb = {
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        execute,
+      };
+      transaction.mockImplementation(async (work) =>
+        work({ getRepository: () => ({ createQueryBuilder: () => qb }) }),
+      );
+      await expect(commit()).rejects.toMatchObject({ code: 'GRANT_CONSUME_RACE_LOST' });
+      expect(auditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.objectContaining({
+            casTarget: 'GRANT',
+            commitmentStage: 'GRANT_UPDATE',
+          }),
+        }),
+      );
+      expect(execute).toHaveBeenCalledTimes(1);
+    });
+
+    it('retains the order CAS conflict when the second update affects zero rows', async () => {
+      const execute = jest
+        .fn()
+        .mockResolvedValueOnce({ affected: 1 })
+        .mockResolvedValueOnce({ affected: 0 });
+      const qb = {
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        execute,
+      };
+      transaction.mockImplementation(async (work) =>
+        work({ getRepository: () => ({ createQueryBuilder: () => qb }) }),
+      );
+      await expect(commit()).rejects.toMatchObject({ code: 'ORDER_COMMITMENT_TRANSITION_LOST' });
+      expect(auditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.objectContaining({
+            casTarget: 'ORDER',
+            commitmentStage: 'ORDER_UPDATE',
+          }),
+        }),
+      );
+      expect(execute).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('every block carries the stable machine code in the typed exception', async () => {
