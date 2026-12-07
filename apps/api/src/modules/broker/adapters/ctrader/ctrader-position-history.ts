@@ -61,15 +61,20 @@ export function validatePositionHistoryPage(
     throw new Error('POSITION_HISTORY_INCOMPLETE');
   }
 
-  // The published schema requires hasMore, but the operator reported JSON
-  // empty-page serialization with one of the two fields omitted. Accept
-  // ONLY an explicitly empty array with an absent flag, or an explicit
-  // false flag with an absent repeated field. Never infer completeness
-  // from a nonempty array without a flag, two absent fields, null, or a
-  // malformed value. Account and response type binding remain mandatory.
+  // The operator observed JSON empty pages omitting both the repeated
+  // field and the false flag. Limit that compatibility case to an
+  // account-only response of the expected type; do not discard unexpected
+  // content or interpret a nonempty page with no flag as complete.
+  // The published schema still marks hasMore required.
   const raw = payload[kind];
   const flag = payload.hasMore;
-  const rows = flag === false && raw === undefined ? [] : raw;
+  const emptyEncoding =
+    flag === undefined &&
+    raw === undefined &&
+    Object.keys(payload).every(
+      (key) => key === 'ctidTraderAccountId' || key === 'hasMore' || key === kind,
+    );
+  const rows = (flag === false || emptyEncoding) && raw === undefined ? [] : raw;
   if (!Array.isArray(rows) || (flag !== false && !(flag === undefined && rows.length === 0))) {
     throw new Error('POSITION_HISTORY_INCOMPLETE');
   }

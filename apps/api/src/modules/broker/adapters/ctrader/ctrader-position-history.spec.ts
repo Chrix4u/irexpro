@@ -32,7 +32,9 @@ describe('cTrader DEMO position history evidence', () => {
     { ctidTraderAccountId: 9 },
     { hasMore: true },
     { hasMore: undefined },
-    { deal: undefined, hasMore: undefined },
+    { deal: undefined, hasMore: undefined, order: [order] },
+    { deal: undefined, hasMore: undefined, errorCode: 'CH_INTERNAL_ERROR' },
+    { deal: undefined, hasMore: undefined, ctidTraderAccountId: 9 },
     { deal: null },
     { deal: '' },
     { deal: { length: 0 }, hasMore: undefined },
@@ -56,31 +58,31 @@ describe('cTrader DEMO position history evidence', () => {
     ).toThrow('POSITION_HISTORY_');
   });
 
-  it.each(['deal', 'order'] as const)(
-    'accepts only the two narrow empty %s page encodings',
-    (kind) => {
-      const page = kind === 'deal' ? dealPage : orderPage;
-      for (const payload of [
-        { ctidTraderAccountId: 1, [kind]: [] },
-        { ctidTraderAccountId: 1, hasMore: false },
-        { ctidTraderAccountId: 1, hasMore: false, [kind]: [] },
-      ]) {
-        expect(validatePositionHistoryPage(kind, scope, { ...page, payload })).toEqual([]);
-      }
-      for (const payload of [
-        { ctidTraderAccountId: 1 },
-        { ctidTraderAccountId: 1, hasMore: true },
-        { ctidTraderAccountId: 1, hasMore: null, [kind]: [] },
-        { ctidTraderAccountId: 1, hasMore: false, [kind]: null },
-        { ctidTraderAccountId: 1, hasMore: false, [kind]: {} },
-        { ctidTraderAccountId: 9, [kind]: [] },
-      ]) {
-        expect(() => validatePositionHistoryPage(kind, scope, { ...page, payload })).toThrow(
-          'POSITION_HISTORY_INCOMPLETE',
-        );
-      }
-    },
-  );
+  it.each(['deal', 'order'] as const)('accepts narrow empty %s page encodings', (kind) => {
+    const page = kind === 'deal' ? dealPage : orderPage;
+    for (const payload of [
+      { ctidTraderAccountId: 1 },
+      { ctidTraderAccountId: 1, [kind]: [] },
+      { ctidTraderAccountId: 1, hasMore: false },
+      { ctidTraderAccountId: 1, hasMore: false, [kind]: [] },
+    ]) {
+      expect(validatePositionHistoryPage(kind, scope, { ...page, payload })).toEqual([]);
+    }
+    for (const payload of [
+      { ctidTraderAccountId: 9 },
+      { ctidTraderAccountId: 1, errorCode: 'CH_INTERNAL_ERROR' },
+      { ctidTraderAccountId: 1, [kind === 'deal' ? 'order' : 'deal']: [] },
+      { ctidTraderAccountId: 1, hasMore: true },
+      { ctidTraderAccountId: 1, hasMore: null, [kind]: [] },
+      { ctidTraderAccountId: 1, hasMore: false, [kind]: null },
+      { ctidTraderAccountId: 1, hasMore: false, [kind]: {} },
+      { ctidTraderAccountId: 9, [kind]: [] },
+    ]) {
+      expect(() => validatePositionHistoryPage(kind, scope, { ...page, payload })).toThrow(
+        'POSITION_HISTORY_INCOMPLETE',
+      );
+    }
+  });
 
   it('refuses a deal with no matching native order', async () => {
     const request = jest
@@ -158,6 +160,24 @@ describe('bounded position history windows', () => {
     await expect(readDemoPositionHistory(request, long)).resolves.toEqual({
       deals: [earlierDeal],
       orders: [{ ...order, utcLastUpdateTimestamp: boundary }],
+    });
+    expect(request).toHaveBeenCalledTimes(4);
+  });
+
+  it('retains earlier linked rows when both fields are absent from each trailing JSON page', async () => {
+    const firstOrder = { ...order, utcLastUpdateTimestamp: boundary };
+    const request = jest
+      .fn()
+      .mockResolvedValueOnce({ ...dealPage, payload: { ...dealPage.payload, deal: [earlierDeal] } })
+      .mockResolvedValueOnce({
+        ...orderPage,
+        payload: { ...orderPage.payload, order: [firstOrder] },
+      })
+      .mockResolvedValueOnce({ ...dealPage, payload: { ctidTraderAccountId: 1 } })
+      .mockResolvedValueOnce({ ...orderPage, payload: { ctidTraderAccountId: 1 } });
+    await expect(readDemoPositionHistory(request, long)).resolves.toEqual({
+      deals: [earlierDeal],
+      orders: [firstOrder],
     });
     expect(request).toHaveBeenCalledTimes(4);
   });
