@@ -217,3 +217,17 @@ test("the planner still stops at its private-directory gate when required", () =
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("linked order position hints are candidates only, and conflicts fail closed", () => {
+  const { linkedPositionHint } = require("./historical-settlement-planner-contract.cjs");
+  assert.equal(linkedPositionHint(null, []), null);
+  assert.equal(linkedPositionHint(null, ["123", "123"]), "123");
+  assert.equal(linkedPositionHint("123", ["123"]), "123");
+  assert.throws(() => linkedPositionHint(null, ["123", "456"]), /POSITION_HINT_CONFLICT/);
+  assert.throws(() => linkedPositionHint("123", ["456"]), /POSITION_HINT_CONFLICT/);
+  for (const bad of ["0", "-1", "001", "1.5", "9007199254740992", null, 123]) {
+    assert.throws(() => linkedPositionHint(null, [bad]), /POSITION_HINT_INVALID/);
+  }
+  assert.throws(() => linkedPositionHint(null, undefined), /POSITION_HINT_INVALID/);
+  assert.equal(requiresCompleteOpeningDealProof(null, null), true);
+});

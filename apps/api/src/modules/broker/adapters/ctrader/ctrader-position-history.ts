@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { CTRADER_PAYLOAD_TYPE, CtraderMessageEnvelope } from './ctrader-message-types';
 
 /**
@@ -13,6 +14,14 @@ export interface PositionHistoryScope {
 }
 
 type HistoryKind = 'deal' | 'order';
+
+// Provider history requests are bounded; preserve the entire caller scope.
+// A finite cap prevents unbounded work on a corrupt or extreme local timestamp.
+const MAX_WINDOW_MS = 25 * 86_400_000;
+const MAX_WINDOWS = 16;
+// Leave headroom under the existing five historical requests/second limit.
+// This is pacing, not retry logic; transport refusals still propagate.
+const CHUNK_REQUEST_SPACING_MS = 250;
 type ReadRequest = (
   environment: 'DEMO',
   payloadType: number,
@@ -89,22 +98,52 @@ export async function readDemoPositionHistory(
   orders: ReadonlyArray<Record<string, unknown>>;
 }> {
   validateScope(scope);
-  const payload = {
-    ctidTraderAccountId: scope.accountId,
-    positionId: scope.positionId,
-    fromTimestamp: scope.fromTimestamp,
-    toTimestamp: scope.toTimestamp,
+  const windowCount = Math.ceil((scope.toTimestamp - scope.fromTimestamp + 1) / MAX_WINDOW_MS);
+  if (windowCount > MAX_WINDOWS) throw new Error('POSITION_HISTORY_RANGE_TOO_LARGE');
+
+  const read = async (payloadType: number, payload: Record<string, unknown>) => {
+    const page = await request('DEMO', payloadType, payload);
+    if (windowCount > 1) await delay(CHUNK_REQUEST_SPACING_MS);
+    return page;
   };
-  const deals = validatePositionHistoryPage(
-    'deal',
-    scope,
-    await request('DEMO', CTRADER_PAYLOAD_TYPE.DEAL_LIST_BY_POSITION_ID_REQ, payload),
-  );
-  const orders = validatePositionHistoryPage(
-    'order',
-    scope,
-    await request('DEMO', CTRADER_PAYLOAD_TYPE.ORDER_LIST_BY_POSITION_ID_REQ, payload),
-  );
+  const deals: Record<string, unknown>[] = [];
+  const orders: Record<string, unknown>[] = [];
+  const dealIds = new Set<unknown>();
+  const nativeOrderIds = new Set<unknown>();
+  // Inclusive millisecond intervals: the next window begins exactly one
+  // millisecond after the preceding end. No gap, overlap or omitted tail.
+  for (let from = scope.fromTimestamp; from <= scope.toTimestamp; ) {
+    const to = Math.min(from + MAX_WINDOW_MS - 1, scope.toTimestamp);
+    const window = { ...scope, fromTimestamp: from, toTimestamp: to };
+    const payload = {
+      ctidTraderAccountId: scope.accountId,
+      positionId: scope.positionId,
+      fromTimestamp: from,
+      toTimestamp: to,
+    };
+    const windowDeals = validatePositionHistoryPage(
+      'deal',
+      window,
+      await read(CTRADER_PAYLOAD_TYPE.DEAL_LIST_BY_POSITION_ID_REQ, payload),
+    );
+    const windowOrders = validatePositionHistoryPage(
+      'order',
+      window,
+      await read(CTRADER_PAYLOAD_TYPE.ORDER_LIST_BY_POSITION_ID_REQ, payload),
+    );
+    for (const deal of windowDeals) {
+      if (dealIds.has(deal.dealId)) throw new Error('POSITION_HISTORY_DUPLICATE_ACROSS_WINDOWS');
+      dealIds.add(deal.dealId);
+      deals.push(deal);
+    }
+    for (const order of windowOrders) {
+      if (nativeOrderIds.has(order.orderId))
+        throw new Error('POSITION_HISTORY_DUPLICATE_ACROSS_WINDOWS');
+      nativeOrderIds.add(order.orderId);
+      orders.push(order);
+    }
+    from = to + 1;
+  }
   const orderIds = new Set(orders.map((order) => order.orderId));
   if (deals.some((deal) => !orderIds.has(deal.orderId))) {
     throw new Error('POSITION_HISTORY_DEAL_ORDER_UNLINKED');

@@ -65,3 +65,89 @@ describe('cTrader DEMO position history evidence', () => {
     expect(request).not.toHaveBeenCalled();
   });
 });
+
+describe('bounded position history windows', () => {
+  const day = 86_400_000;
+  const long = { ...scope, fromTimestamp: 100, toTimestamp: 100 + 39 * day };
+  const boundary = long.fromTimestamp + 25 * day - 1;
+  const laterOrder = { ...order, utcLastUpdateTimestamp: boundary + 1 };
+  const earlierDeal = { ...deal, executionTimestamp: boundary };
+  const emptyDeals = { ...dealPage, payload: { ...dealPage.payload, deal: [] } };
+  const emptyOrders = { ...orderPage, payload: { ...orderPage.payload, order: [] } };
+
+  it('covers a 39-day interval without gaps and links evidence across windows', async () => {
+    const request = jest
+      .fn()
+      .mockResolvedValueOnce({ ...dealPage, payload: { ...dealPage.payload, deal: [earlierDeal] } })
+      .mockResolvedValueOnce(emptyOrders)
+      .mockResolvedValueOnce(emptyDeals)
+      .mockResolvedValueOnce({
+        ...orderPage,
+        payload: { ...orderPage.payload, order: [laterOrder] },
+      });
+    await expect(readDemoPositionHistory(request, long)).resolves.toEqual({
+      deals: [earlierDeal],
+      orders: [laterOrder],
+    });
+    expect(request.mock.calls).toHaveLength(4);
+    expect(
+      request.mock.calls.map(([mode, , payload]) => [
+        mode,
+        payload.fromTimestamp,
+        payload.toTimestamp,
+      ]),
+    ).toEqual([
+      ['DEMO', long.fromTimestamp, boundary],
+      ['DEMO', long.fromTimestamp, boundary],
+      ['DEMO', boundary + 1, long.toTimestamp],
+      ['DEMO', boundary + 1, long.toTimestamp],
+    ]);
+  });
+
+  it('refuses a truncated later window instead of returning partial history', async () => {
+    const request = jest
+      .fn()
+      .mockResolvedValueOnce(emptyDeals)
+      .mockResolvedValueOnce(emptyOrders)
+      .mockResolvedValueOnce({ ...emptyDeals, payload: { ...emptyDeals.payload, hasMore: true } });
+    await expect(readDemoPositionHistory(request, long)).rejects.toThrow(
+      'POSITION_HISTORY_INCOMPLETE',
+    );
+  });
+
+  it('refuses duplicate native identity across distinct windows', async () => {
+    const request = jest
+      .fn()
+      .mockResolvedValueOnce({ ...dealPage, payload: { ...dealPage.payload, deal: [earlierDeal] } })
+      .mockResolvedValueOnce(emptyOrders)
+      .mockResolvedValueOnce({
+        ...dealPage,
+        payload: {
+          ...dealPage.payload,
+          deal: [{ ...earlierDeal, executionTimestamp: boundary + 1 }],
+        },
+      })
+      .mockResolvedValueOnce(emptyOrders);
+    await expect(readDemoPositionHistory(request, long)).rejects.toThrow(
+      'POSITION_HISTORY_DUPLICATE_ACROSS_WINDOWS',
+    );
+  });
+
+  it('refuses out-of-window rows even when inside the overall interval', async () => {
+    const request = jest.fn().mockResolvedValueOnce({
+      ...dealPage,
+      payload: { ...dealPage.payload, deal: [{ ...deal, executionTimestamp: boundary + 1 }] },
+    });
+    await expect(readDemoPositionHistory(request, long)).rejects.toThrow(
+      'POSITION_HISTORY_ROW_SCOPE',
+    );
+  });
+
+  it('bounds total work before calling the transport', async () => {
+    const request = jest.fn();
+    await expect(
+      readDemoPositionHistory(request, { ...long, toTimestamp: 100 + 401 * day }),
+    ).rejects.toThrow('POSITION_HISTORY_RANGE_TOO_LARGE');
+    expect(request).not.toHaveBeenCalled();
+  });
+});

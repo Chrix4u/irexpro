@@ -25,6 +25,8 @@ const { createRequire } = require("node:module");
 const maintenancePaths = require("./maintenance-runtime-paths.cjs");
 const {
   credentialDecryptBundle,
+  linkedPositionHint,
+  positionScopedProofCandidate,
   requiresCompleteOpeningDealProof,
 } = require("./historical-settlement-planner-contract.cjs");
 
@@ -116,6 +118,13 @@ function code(error) {
                floor(extract(epoch FROM t.opened_at)*1000)::bigint local_opened_at,
                floor(extract(epoch FROM t.closed_at)*1000)::bigint local_closed_at,
                t.external_position_id, t.external_order_id,
+               ARRAY(SELECT DISTINCT o.provider_position_id
+                 FROM trading.orders o
+                 WHERE o.trade_id=t.id AND o.user_id=t.user_id
+                   AND o.broker_connection_id=t.broker_connection_id
+                   AND o.status='RECONCILIATION_PENDING'
+                   AND o.provider_position_id IS NOT NULL
+                 ORDER BY o.provider_position_id) AS linked_position_hints,
                b.id::text connection_id, b.xmin::text account_version, b.account_id,
                b.broker_id, b.encrypted_credentials, b.credential_iv, b.credential_tag,
                b.encryption_key_id
@@ -200,14 +209,19 @@ function code(error) {
         // OWN authenticated pages (DealListByPositionId /
         // OrderListByPositionId), so the previously refused broad complete
         // opening-deal history request is NEVER issued for a proven
-        // candidate. Only an unproven or malformed candidate falls back to
-        // that broad proof (requiresCompleteOpeningDealProof); a position id
-        // is never guessed or operator-asserted.
+        // candidate. Without a linked order hint, an unproven legacy
+        // reference retains its existing fallback contract. A supplied
+        // linked hint must instead prove its exact identity or refuse.
+        // A position id is never guessed or operator-asserted.
+        const linkedHint = linkedPositionHint(
+          localPositionId,
+          target.linked_position_hints,
+        );
         let positionScopedProof = null;
         if (!localPositionId) {
           positionScopedProof = await state.adapter.proveDemoPositionScopedIdentity(
             {
-              reference: String(target.external_order_id),
+              reference: linkedHint ?? String(target.external_order_id),
               instrument: target.instrument,
               direction: target.direction === "BUY" ? "BUY" : "SELL",
               lotSize: String(target.lot_size),
@@ -216,6 +230,14 @@ function code(error) {
             },
           );
         }
+        // A linked order reference must be proven independently and agree
+        // with the scoped native position. Never coalesce it as trusted local
+        // identity or silently fall back when retained evidence conflicts.
+        if (
+          !localPositionId && linkedHint &&
+          (!positionScopedProofCandidate(positionScopedProof) ||
+            String(positionScopedProof.positionId) !== linkedHint)
+        ) throw Error("LINKED_POSITION_HINT_UNPROVEN");
         let provenPositionId = null;
         if (requiresCompleteOpeningDealProof(localPositionId, positionScopedProof)) {
           const recovered = await state.adapter.getDemoOpeningPositionRef({
