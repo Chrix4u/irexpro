@@ -5,6 +5,7 @@ import { BrokerConnection } from '../../broker/entities/broker-connection.entity
 import { BrokerAccount } from '../../broker/entities/broker-account.entity';
 import { BrokerService } from '../../broker/broker.service';
 import { BrokerAdapterRegistry } from '../../broker/adapters/broker-adapter.registry';
+import { BrokerAdapterError, BrokerErrorCode } from '../../broker/interfaces/broker-adapter.errors';
 import { CredentialEncryptionService } from '../../broker/services/credential-encryption.service';
 import { AuditService } from '../../audit/audit.service';
 import { DomainEventBus } from '../../events/event-bus.service';
@@ -899,6 +900,72 @@ describe('StateReconciliationService', () => {
       expect(adapter.getCompleteClosedTrades).toHaveBeenCalled();
       expect(orderService.applyFill).not.toHaveBeenCalled();
     } finally {
+      if (previous === undefined) delete process.env.VPS_FOREX_SCANNER_USER_ID;
+      else process.env.VPS_FOREX_SCANNER_USER_ID = previous;
+    }
+  });
+
+  it('backs off only the aged DEMO batch after a typed throttle and preserves warning status', async () => {
+    const previous = process.env.VPS_FOREX_SCANNER_USER_ID;
+    delete process.env.VPS_FOREX_SCANNER_USER_ID;
+    const clock = jest.spyOn(Date, 'now');
+    const now = Date.now();
+    clock.mockReturnValue(now);
+    try {
+      const opened = new Date(now - 14 * 86_400_000 - 3600_000);
+      const closed = new Date(now - 14 * 86_400_000);
+      const terminal = {
+        ...openTrade(),
+        id: 'old-trade',
+        status: TradeStatus.CLOSED,
+        openedAt: opened,
+        closedAt: closed,
+        externalPositionId: '123456',
+        lotSize: '1.0000',
+        exitPrice: '1.10000',
+        realisedPnl: '1.00',
+        commission: '0',
+        swap: '0',
+      };
+      const orphan = {
+        ...pendingOrder(),
+        id: 'aged-a',
+        tradeId: 'old-trade',
+        providerOrderId: null,
+        orderKind: OrderKind.MARKET,
+        avgFillPrice: null,
+        createdAt: closed,
+        submittedAt: closed,
+      };
+      const second = { ...orphan, id: 'aged-b', tradeId: 'old-trade-2' };
+      orderRepo.find.mockResolvedValue([orphan, second]);
+      tradeRepo.find.mockResolvedValue([]);
+      tradeRepo.findOne.mockResolvedValue(terminal);
+      adapter.getCompleteClosedTrades.mockRejectedValue(
+        new BrokerAdapterError(BrokerErrorCode.RATE_LIMITED, 'Synthetic throttle'),
+      );
+      const conn = { ...connection(), brokerId: 'ctrader' } as BrokerConnection;
+      const first = await service.runForConnection(conn);
+      expect(first.status).toBe(ReconciliationRunStatus.COMPLETED_WITH_WARNINGS);
+      expect(adapter.getCompleteClosedTrades).toHaveBeenCalledTimes(1);
+      expect(orderService.applyFill).not.toHaveBeenCalled();
+      const secondRun = await service.runForConnection(conn);
+      expect(secondRun.status).toBe(ReconciliationRunStatus.COMPLETED_WITH_WARNINGS);
+      expect(adapter.getCompleteClosedTrades).toHaveBeenCalledTimes(1);
+      expect(adapter.getOpenPositions).toHaveBeenCalledTimes(2);
+      expect(persistence.completeRun).toHaveBeenLastCalledWith(
+        'run-1',
+        expect.objectContaining({
+          metadata: expect.objectContaining({
+            demoCloseRecovery: expect.objectContaining({
+              aged: { selected: 0, outcomes: { PROVIDER_RATE_LIMIT_BACKOFF: 1 } },
+            }),
+          }),
+        }),
+      );
+      expect(orderService.applyFill).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
       if (previous === undefined) delete process.env.VPS_FOREX_SCANNER_USER_ID;
       else process.env.VPS_FOREX_SCANNER_USER_ID = previous;
     }
