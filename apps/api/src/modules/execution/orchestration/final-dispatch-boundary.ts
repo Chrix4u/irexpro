@@ -87,7 +87,29 @@ export type FinalDispatchBlockedReason =
   | 'EXECUTION_CONTROL_REVISION_MISMATCH'
   | 'KILL_SWITCH_PROFILE_REVISION_MISMATCH'
   | 'ORDER_COMMITMENT_TRANSITION_LOST'
+  | 'COMMITMENT_TRANSACTION_FAILED'
   | 'MAINTENANCE_ADMISSION_CLOSED';
+
+type CommitmentStage =
+  | 'TRANSACTION_START'
+  | 'GRANT_UPDATE'
+  | 'CONFIRMATION_UPDATE'
+  | 'ORDER_UPDATE'
+  | 'TRANSACTION_FINISH';
+
+/** Report only a strictly shaped SQLSTATE, never SQL, parameters, detail,
+ * raw driver messages, account data or credentials. */
+function commitmentSqlState(error: unknown): string | null {
+  if (typeof error !== 'object' || error === null) return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : null;
+}
+
+class CommitmentCasLost extends Error {
+  constructor(readonly target: 'GRANT' | 'CONFIRMATION' | 'ORDER') {
+    super('COMMITMENT_CAS_LOST');
+  }
+}
 
 /** 409-style reasons (conflict family — the caller may reload + re-request). */
 const CONFLICT_REASONS: readonly FinalDispatchBlockedReason[] = [
@@ -532,8 +554,10 @@ export class FinalDispatchBoundary {
       validatedOrderDigest: grant.orderPayloadDigest,
     });
 
+    let commitmentStage: CommitmentStage = 'TRANSACTION_START';
     try {
       await this.dataSource.transaction(async (em) => {
+        commitmentStage = 'GRANT_UPDATE';
         const grantConsume = await em
           .getRepository(RiskGrant)
           .createQueryBuilder()
@@ -547,10 +571,11 @@ export class FinalDispatchBoundary {
           })
           .execute();
         if ((grantConsume.affected ?? 0) !== 1) {
-          throw new Error('COMMITMENT_GRANT_CAS_LOST');
+          throw new CommitmentCasLost('GRANT');
         }
 
         if (input.confirmationId) {
+          commitmentStage = 'CONFIRMATION_UPDATE';
           const confirmationConsume = await em
             .getRepository(ExecutionConfirmation)
             .createQueryBuilder()
@@ -569,10 +594,11 @@ export class FinalDispatchBoundary {
             )
             .execute();
           if ((confirmationConsume.affected ?? 0) !== 1) {
-            throw new Error('COMMITMENT_CONFIRMATION_CAS_LOST');
+            throw new CommitmentCasLost('CONFIRMATION');
           }
         }
 
+        commitmentStage = 'ORDER_UPDATE';
         const orderTransition = await em
           .getRepository(Order)
           .createQueryBuilder()
@@ -584,29 +610,45 @@ export class FinalDispatchBoundary {
           })
           .execute();
         if ((orderTransition.affected ?? 0) !== 1) {
-          throw new Error('COMMITMENT_ORDER_TRANSITION_LOST');
+          throw new CommitmentCasLost('ORDER');
         }
+        commitmentStage = 'TRANSACTION_FINISH';
       });
     } catch (err) {
-      const message = (err as Error).message ?? '';
-      if ((err as { code?: string } | null)?.code === 'PMA01') {
+      const sqlState = commitmentSqlState(err);
+      if (sqlState === 'PMA01') {
         throw await this.blocked(boundaryInput, operationClass, 'MAINTENANCE_ADMISSION_CLOSED', {
           message: 'Trading maintenance admission is closed — no new exposure was committed.',
         });
       }
+      const casLost = err instanceof CommitmentCasLost;
+      // Only the affected-row check proves a CAS miss. An unexpected database
+      // exception is not evidence of a competing worker. Preserve the same
+      // fail-closed exception family and never retry, even if commit outcome
+      // is uncertain. Report sanitized diagnostic categories only.
       throw await this.blocked(
         boundaryInput,
         operationClass,
-        message === 'COMMITMENT_ORDER_TRANSITION_LOST'
-          ? 'ORDER_COMMITMENT_TRANSITION_LOST'
-          : 'GRANT_CONSUME_RACE_LOST',
+        casLost
+          ? err.target === 'ORDER'
+            ? 'ORDER_COMMITMENT_TRANSITION_LOST'
+            : 'GRANT_CONSUME_RACE_LOST'
+          : 'COMMITMENT_TRANSACTION_FAILED',
         {
           grantId: grant.id,
           confirmationId: input.confirmationId ?? null,
           orderId: input.orderId,
-          message:
-            'The commitment CAS lost (a concurrent winner consumed this authority, or the ' +
-            'order was no longer SUBMITTED) — exactly one dispatch commitment survives.',
+          commitmentStage,
+          sqlState,
+          casTarget: casLost ? err.target : null,
+          message: casLost
+            ? 'The commitment affected-row check failed at ' +
+              err.target +
+              ' — dispatch refused; authority was not reissued.'
+            : 'The commitment transaction failed at ' +
+              commitmentStage +
+              (sqlState ? ' (SQLSTATE ' + sqlState + ')' : '') +
+              ' — dispatch refused; transaction state requires verification.',
         },
       );
     }
