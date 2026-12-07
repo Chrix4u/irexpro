@@ -72,7 +72,28 @@ function requiresCompleteOpeningDealProof(localPositionId, positionScopedProof) 
   return !positionScopedProofCandidate(positionScopedProof);
 }
 
+/**
+ * A linked pending order's position ID is a hint, not native proof.
+ * Reject malformed or conflicting evidence rather than selecting a row.
+ * The SQL caller scopes all hints to the exact trade, user and connection.
+ */
+function linkedPositionHint(localPositionId, hints) {
+  if (!Array.isArray(hints)) throw Error("POSITION_HINT_INVALID");
+  const valid = (value) =>
+    typeof value === "string" && /^[1-9][0-9]*$/.test(value) &&
+    Number.isSafeInteger(Number(value));
+  if (localPositionId != null && !valid(localPositionId))
+    throw Error("POSITION_HINT_INVALID");
+  if (hints.some((value) => !valid(value)))
+    throw Error("POSITION_HINT_INVALID");
+  const ids = [...new Set(hints)];
+  if (ids.length > 1 || (localPositionId != null && ids.some((id) => id !== localPositionId)))
+    throw Error("POSITION_HINT_CONFLICT");
+  return ids[0] ?? null;
+}
+
 module.exports = {
+  linkedPositionHint,
   credentialDecryptBundle,
   requiresCompleteOpeningDealProof,
   positionScopedProofCandidate,

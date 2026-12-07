@@ -46,6 +46,55 @@ describe('historical DEMO settlement repair plan', () => {
     });
   });
 
+  it('accepts old complete history with a fresh snapshot, but not a clipped or stale scope', () => {
+    const { plan, approval, now } = historicalSettlementFixture();
+    const age = 39 * 86_400_000;
+    const row = plan.rows[0];
+    const dealPayload = row.dealPage.payload!;
+    const orderPayload = row.orderPage.payload!;
+    const old = {
+      ...row,
+      localOpenedAt: row.localOpenedAt - age,
+      historyFrom: row.historyFrom - age,
+      anchor: { ...row.anchor, localClosedAt: row.anchor.localClosedAt - age },
+      dealPage: {
+        ...row.dealPage,
+        payload: {
+          ...dealPayload,
+          deal: dealPayload.deal.map((deal: Record<string, number>) => ({
+            ...deal,
+            executionTimestamp: deal.executionTimestamp - age,
+          })),
+        },
+      },
+      orderPage: {
+        ...row.orderPage,
+        payload: {
+          ...orderPayload,
+          order: orderPayload.order.map((order: Record<string, number>) => ({
+            ...order,
+            utcLastUpdateTimestamp: order.utcLastUpdateTimestamp - age,
+          })),
+        },
+      },
+    };
+    const check = (candidate: HistoricalSettlementPlan['rows'][number]) => {
+      const modified = { ...plan, rows: [candidate] };
+      return validateHistoricalSettlementPlan(
+        modified,
+        { ...approval, receiptHash: historicalSettlementHash(modified) },
+        now,
+      );
+    };
+    expect(check(old)[0].proof.matched).toBe(true);
+    expect(() => check({ ...old, historyTo: now - age + 300_000 })).toThrow(
+      'SETTLEMENT_SCOPE_OR_SNAPSHOT',
+    );
+    expect(() => check({ ...old, snapshotAt: now - 120_001 })).toThrow(
+      'SETTLEMENT_SCOPE_OR_SNAPSHOT',
+    );
+  });
+
   it('rejects stale and digest-mismatched plans', () => {
     const { plan, approval, now } = historicalSettlementFixture();
     expect(() => validateHistoricalSettlementPlan(plan, approval, now + 60001)).toThrow(
