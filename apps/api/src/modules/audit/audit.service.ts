@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { AuditLog, AuditSeverity } from './entities/audit-log.entity';
 import { AuditAction } from '../../common/enums/audit-action.enum';
 import { redactSensitive } from '../../common/utils/redact-sensitive.util';
@@ -107,30 +107,48 @@ export class AuditService {
 
   async log(dto: CreateAuditLogDto): Promise<void> {
     try {
-      // A live HTTP request always uses its server-owned AsyncLocalStorage ID.
-      // Explicit IDs are accepted only when no request context exists, which
-      // keeps background/queue jobs correlatable without allowing HTTP callers
-      // or intermediate services to override request provenance.
-      const correlationId = getCorrelationId() ?? dto.correlationId ?? null;
-      const safeMetadata = dto.metadata ? redactSensitive(dto.metadata) : null;
-
-      const entry = this.auditLogRepo.create({
-        actorUserId: dto.actorUserId ?? null,
-        actorType: dto.actorType ?? 'USER',
-        action: dto.action,
-        resourceType: dto.resourceType ?? null,
-        resourceId: dto.resourceId ?? null,
-        correlationId,
-        ipAddress: dto.ipAddress ?? null,
-        userAgent: dto.userAgent ?? null,
-        metadata: safeMetadata,
-        severity: dto.severity ?? AuditSeverity.INFO,
-      });
+      const entry = this.auditLogRepo.create(this.auditPayload(dto));
       await this.auditLogRepo.save(entry);
     } catch (err) {
       // Audit logging must never throw and disrupt the main flow.
       this.logger.error('Failed to write audit log', err);
     }
+  }
+
+  /**
+   * Strict append for a caller-owned transaction. The caller must propagate
+   * failures and use the same transaction manager for its domain operation.
+   * Never fall back to the injected repository or swallow a write error.
+   */
+  async logInTransaction(dto: CreateAuditLogDto, manager: EntityManager): Promise<void> {
+    if (!manager.queryRunner?.isTransactionActive || manager.queryRunner.isReleased) {
+      throw new Error('AUDIT_TRANSACTION_REQUIRED');
+    }
+    // The payload never contains an ID; save creates a new generated audit row.
+    const repo = manager.getRepository(AuditLog);
+    await repo.save(repo.create(this.auditPayload(dto)));
+  }
+
+  private auditPayload(dto: CreateAuditLogDto): Partial<AuditLog> {
+    // A live HTTP request always uses its server-owned AsyncLocalStorage ID.
+    // Explicit IDs are accepted only when no request context exists, which
+    // keeps background/queue jobs correlatable without allowing HTTP callers
+    // or intermediate services to override request provenance.
+    const correlationId = getCorrelationId() ?? dto.correlationId ?? null;
+    const safeMetadata = dto.metadata ? redactSensitive(dto.metadata) : null;
+
+    return {
+      actorUserId: dto.actorUserId ?? null,
+      actorType: dto.actorType ?? 'USER',
+      action: dto.action,
+      resourceType: dto.resourceType ?? null,
+      resourceId: dto.resourceId ?? null,
+      correlationId,
+      ipAddress: dto.ipAddress ?? null,
+      userAgent: dto.userAgent ?? null,
+      metadata: safeMetadata,
+      severity: dto.severity ?? AuditSeverity.INFO,
+    };
   }
 
   async listRecentAiSignalReceipts(userId: string, limit = 25): Promise<AuditLog[]> {

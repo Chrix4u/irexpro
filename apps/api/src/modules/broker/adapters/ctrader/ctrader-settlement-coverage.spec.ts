@@ -2,7 +2,10 @@ import { describeSettlementCoverage, SettlementCoverageInput } from './ctrader-s
 import { CTRADER_PAYLOAD_TYPE } from './ctrader-message-types';
 
 // Entirely synthetic; no credentials, actual accounts or broker calls.
-function fixture(environment: 'DEMO' | 'LIVE'): SettlementCoverageInput {
+function fixture(
+  environment: 'DEMO' | 'LIVE',
+  fee: { pnlConversionFee?: unknown } = { pnlConversionFee: 0 },
+): SettlementCoverageInput {
   const accountId = environment === 'DEMO' ? 100 : 200;
   const entry = {
     positionId: 10,
@@ -33,7 +36,7 @@ function fixture(environment: 'DEMO' | 'LIVE'): SettlementCoverageInput {
       commission: -20,
       swap: 0,
       moneyDigits: 2,
-      pnlConversionFee: 0,
+      ...fee,
     },
   };
   const openingOrder = {
@@ -104,6 +107,40 @@ describe.each(['DEMO', 'LIVE'] as const)('%s offline settlement coverage', (envi
     });
     expect(JSON.stringify(input)).toBe(before);
   });
+  it.each([
+    [0, '0.00', false],
+    [17, '0.17', true],
+    [-17, '-0.17', true],
+  ])('reports an explicit conversion fee separately (%s)', (amount, expected, nonZero) => {
+    const input = fixture(environment, { pnlConversionFee: amount });
+    input.anchor.economics = {
+      exitPrice: '1.2',
+      realisedPnl: '2.00',
+      commission: '-0.20',
+      swap: '0.00',
+    };
+    const before = JSON.stringify(input);
+    expect(describeSettlementCoverage(input)).toMatchObject({
+      state: 'COMPLETE',
+      pnlConversionFee: expected,
+      hasNonZeroPnlConversionFee: nonZero,
+      accountingWriteAuthorized: false,
+    });
+    expect(JSON.stringify(input)).toBe(before);
+  });
+
+  it.each([{}, { pnlConversionFee: null }, { pnlConversionFee: '0' }, { pnlConversionFee: 0.5 }])(
+    'does not represent missing or invalid conversion-fee evidence as zero (%j)',
+    (fee) => {
+      expect(describeSettlementCoverage(fixture(environment, fee))).toMatchObject({
+        state: 'INCOMPLETE',
+        reason: 'NATIVE_ECONOMICS_INCOMPLETE',
+        pnlConversionFee: null,
+        hasNonZeroPnlConversionFee: null,
+        accountingWriteAuthorized: false,
+      });
+    },
+  );
   it('refuses incomplete history and leaves the latency unmeasured', () => {
     const input = fixture(environment);
     input.capture.dealPage.payload = { ...input.capture.dealPage.payload, hasMore: true };
