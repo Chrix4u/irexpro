@@ -1852,7 +1852,7 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
           accountId: parseCtraderId(session.accountId, 'ctidTraderAccountId'),
           positionId: candidate,
           fromTimestamp: opened - 60_000,
-          toTimestamp: Date.now() + 15_000,
+          toTimestamp: Date.now(),
         },
       );
       const entries = history.deals.filter((deal) => deal.closePositionDetail == null);

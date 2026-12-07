@@ -3305,10 +3305,24 @@ describe('CTraderAdapter', () => {
       scriptScopedPages({ deals: [entry, close], orders: [opening, closing] });
       refuseBroadDealHistory();
       await connectDemo();
+      const beforeProof = Date.now();
       await expect(adapter.proveDemoPositionScopedIdentity(request)).resolves.toMatchObject({
         positionId: position,
         openingOrderId,
       });
+      const afterProof = Date.now();
+      // Spotware rejects future history boundaries. Both scoped requests
+      // must use the same present-time upper bound, without a future buffer.
+      const historyRequests = server.requests.filter(
+        (r) =>
+          r.payloadType === CTRADER_PAYLOAD_TYPE.DEAL_LIST_BY_POSITION_ID_REQ ||
+          r.payloadType === CTRADER_PAYLOAD_TYPE.ORDER_LIST_BY_POSITION_ID_REQ,
+      );
+      expect(historyRequests).toHaveLength(2);
+      const toTimestamp = Number(historyRequests[0].payload?.toTimestamp);
+      expect(toTimestamp).toBeGreaterThanOrEqual(beforeProof);
+      expect(toTimestamp).toBeLessThanOrEqual(afterProof);
+      expect(historyRequests[1].payload?.toTimestamp).toBe(toTimestamp);
       // The broad DEAL_LIST_REQ was NEVER sent — the proof came entirely
       // from the position's own scoped pages.
       expect(findRequest(server, CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ)).toBeUndefined();
