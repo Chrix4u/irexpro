@@ -73,7 +73,7 @@ function requiresCompleteOpeningDealProof(localPositionId, positionScopedProof) 
 }
 
 /**
- * A linked pending order's position ID is a hint, not native proof.
+ * A linked filled or pending order's position ID is a hint, not native proof.
  * Reject malformed or conflicting evidence rather than selecting a row.
  * The SQL caller scopes all hints to the exact trade, user and connection.
  */

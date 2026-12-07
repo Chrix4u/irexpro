@@ -122,7 +122,7 @@ function code(error) {
                  FROM trading.orders o
                  WHERE o.trade_id=t.id AND o.user_id=t.user_id
                    AND o.broker_connection_id=t.broker_connection_id
-                   AND o.status='RECONCILIATION_PENDING'
+                   AND o.status IN ('FILLED', 'RECONCILIATION_PENDING')
                    AND o.provider_position_id IS NOT NULL
                  ORDER BY o.provider_position_id) AS linked_position_hints,
                b.id::text connection_id, b.xmin::text account_version, b.account_id,

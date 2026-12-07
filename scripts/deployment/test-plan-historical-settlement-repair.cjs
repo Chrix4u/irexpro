@@ -231,3 +231,20 @@ test("linked order position hints are candidates only, and conflicts fail closed
   assert.throws(() => linkedPositionHint(null, undefined), /POSITION_HINT_INVALID/);
   assert.equal(requiresCompleteOpeningDealProof(null, null), true);
 });
+
+test("linked position hints include filled orders without widening the pending settlement cohort", () => {
+  // Source-level SQL contract: no production database, credential or broker access.
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const planner = fs.readFileSync(path.join(__dirname, "plan-historical-settlement-repair.cjs"), "utf8");
+  const hint = planner.match(/ARRAY\(SELECT DISTINCT o\.provider_position_id([\s\S]*?)\) AS linked_position_hints/);
+  assert.ok(hint, "position hint subquery missing");
+  for (const condition of [
+    "o.trade_id=t.id",
+    "o.user_id=t.user_id",
+    "o.broker_connection_id=t.broker_connection_id",
+    "o.status IN ('FILLED', 'RECONCILIATION_PENDING')",
+    "o.provider_position_id IS NOT NULL",
+  ]) assert.ok(hint[1].includes(condition), "missing hint scope: " + condition);
+  assert.match(planner, /AND EXISTS \(SELECT 1 FROM trading\.orders o\s+WHERE o\.trade_id=t\.id AND o\.user_id=t\.user_id\s+AND o\.broker_connection_id=t\.broker_connection_id\s+AND o\.status='RECONCILIATION_PENDING'\)/);
+});
