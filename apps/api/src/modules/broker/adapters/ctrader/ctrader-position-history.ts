@@ -57,13 +57,20 @@ export function validatePositionHistoryPage(
       ? CTRADER_PAYLOAD_TYPE.DEAL_LIST_BY_POSITION_ID_RES
       : CTRADER_PAYLOAD_TYPE.ORDER_LIST_BY_POSITION_ID_RES;
   const payload = response.payload;
-  const rows = payload?.[kind];
-  if (
-    response.payloadType !== expected ||
-    payload?.ctidTraderAccountId !== scope.accountId ||
-    payload.hasMore !== false ||
-    !Array.isArray(rows)
-  ) {
+  if (response.payloadType !== expected || payload?.ctidTraderAccountId !== scope.accountId) {
+    throw new Error('POSITION_HISTORY_INCOMPLETE');
+  }
+
+  // The published schema requires hasMore, but the operator reported JSON
+  // empty-page serialization with one of the two fields omitted. Accept
+  // ONLY an explicitly empty array with an absent flag, or an explicit
+  // false flag with an absent repeated field. Never infer completeness
+  // from a nonempty array without a flag, two absent fields, null, or a
+  // malformed value. Account and response type binding remain mandatory.
+  const raw = payload[kind];
+  const flag = payload.hasMore;
+  const rows = flag === false && raw === undefined ? [] : raw;
+  if (!Array.isArray(rows) || (flag !== false && !(flag === undefined && rows.length === 0))) {
     throw new Error('POSITION_HISTORY_INCOMPLETE');
   }
 

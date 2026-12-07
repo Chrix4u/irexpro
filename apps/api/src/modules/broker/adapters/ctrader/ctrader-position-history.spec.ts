@@ -32,7 +32,16 @@ describe('cTrader DEMO position history evidence', () => {
     { ctidTraderAccountId: 9 },
     { hasMore: true },
     { hasMore: undefined },
-    { deal: undefined },
+    { deal: undefined, hasMore: undefined },
+    { deal: null },
+    { deal: '' },
+    { deal: { length: 0 }, hasMore: undefined },
+    { deal: [], hasMore: true },
+    { deal: [], hasMore: null },
+    { deal: [], hasMore: 0 },
+    { deal: [], hasMore: 'false' },
+    { deal: null, hasMore: undefined },
+    { deal: [], hasMore: undefined, ctidTraderAccountId: 9 },
     { deal: [deal, deal] },
     { deal: [{ ...deal, positionId: 9 }] },
     { deal: [{ ...deal, executionTimestamp: 99 }] },
@@ -46,6 +55,32 @@ describe('cTrader DEMO position history evidence', () => {
       }),
     ).toThrow('POSITION_HISTORY_');
   });
+
+  it.each(['deal', 'order'] as const)(
+    'accepts only the two narrow empty %s page encodings',
+    (kind) => {
+      const page = kind === 'deal' ? dealPage : orderPage;
+      for (const payload of [
+        { ctidTraderAccountId: 1, [kind]: [] },
+        { ctidTraderAccountId: 1, hasMore: false },
+        { ctidTraderAccountId: 1, hasMore: false, [kind]: [] },
+      ]) {
+        expect(validatePositionHistoryPage(kind, scope, { ...page, payload })).toEqual([]);
+      }
+      for (const payload of [
+        { ctidTraderAccountId: 1 },
+        { ctidTraderAccountId: 1, hasMore: true },
+        { ctidTraderAccountId: 1, hasMore: null, [kind]: [] },
+        { ctidTraderAccountId: 1, hasMore: false, [kind]: null },
+        { ctidTraderAccountId: 1, hasMore: false, [kind]: {} },
+        { ctidTraderAccountId: 9, [kind]: [] },
+      ]) {
+        expect(() => validatePositionHistoryPage(kind, scope, { ...page, payload })).toThrow(
+          'POSITION_HISTORY_INCOMPLETE',
+        );
+      }
+    },
+  );
 
   it('refuses a deal with no matching native order', async () => {
     const request = jest
@@ -102,6 +137,29 @@ describe('bounded position history windows', () => {
       ['DEMO', boundary + 1, long.toTimestamp],
       ['DEMO', boundary + 1, long.toTimestamp],
     ]);
+  });
+
+  it('retains linked evidence from the first window when the trailing window omits one empty field', async () => {
+    const request = jest
+      .fn()
+      .mockResolvedValueOnce({ ...dealPage, payload: { ...dealPage.payload, deal: [earlierDeal] } })
+      .mockResolvedValueOnce({
+        ...orderPage,
+        payload: { ...orderPage.payload, order: [{ ...order, utcLastUpdateTimestamp: boundary }] },
+      })
+      .mockResolvedValueOnce({
+        ...emptyDeals,
+        payload: { ctidTraderAccountId: 1, deal: [] },
+      })
+      .mockResolvedValueOnce({
+        ...emptyOrders,
+        payload: { ctidTraderAccountId: 1, hasMore: false },
+      });
+    await expect(readDemoPositionHistory(request, long)).resolves.toEqual({
+      deals: [earlierDeal],
+      orders: [{ ...order, utcLastUpdateTimestamp: boundary }],
+    });
+    expect(request).toHaveBeenCalledTimes(4);
   });
 
   it('refuses a truncated later window instead of returning partial history', async () => {
