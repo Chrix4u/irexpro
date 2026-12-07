@@ -6,6 +6,7 @@ import { BrokerAccount } from '../../broker/entities/broker-account.entity';
 import { BrokerService } from '../../broker/broker.service';
 import { BrokerAdapterRegistry } from '../../broker/adapters/broker-adapter.registry';
 import { CTRADER_FAMILY_BROKER_IDS } from '../../broker/registry/broker-catalog';
+import { BrokerAdapterError, BrokerErrorCode } from '../../broker/interfaces/broker-adapter.errors';
 import { CredentialEncryptionService } from '../../broker/services/credential-encryption.service';
 import { BrokerCredentialLifecycle } from '../../broker/authorization/broker-credential-status';
 import { ConflictException } from '@nestjs/common';
@@ -96,6 +97,8 @@ const RECONCILABLE_ORDER_STATUSES = [
 const PRE_COMMITMENT_GRACE_MS = 5 * 60_000;
 const TIMED_OUT_POSITION_MATCH_WINDOW_MS = 2 * 60_000;
 const TIMED_OUT_POSITION_CLOCK_SKEW_MS = 5_000;
+/** Back off only the optional aged DEMO history batch after a typed throttle. */
+const AGED_DEMO_HISTORY_BACKOFF_MS = 120_000;
 
 /** Trade statuses holding (or possibly holding) provider positions.
  *
@@ -238,6 +241,7 @@ export class StateReconciliationService {
   private readonly demoCloseRecoveryCursor = new Map<string, string>();
   /** Fair-rotation cursor for the aged (historical) DEMO close-order sweep. */
   private readonly agedDemoCloseRecoveryCursor = new Map<string, string>();
+  private readonly agedDemoHistoryRetryAfter = new Map<string, number>();
 
   constructor(
     @InjectRepository(Trade)
@@ -1163,13 +1167,19 @@ export class StateReconciliationService {
           this.agedDemoCloseRecoveryCursor.get(connection.id),
           liveRecoveryAttemptedOrderIds,
         );
-        demoCloseRecovery.aged.selected = agedCandidates.length;
-        if (agedCandidates.length > 0)
-          this.agedDemoCloseRecoveryCursor.set(
-            connection.id,
-            agedCandidates[agedCandidates.length - 1].id,
-          );
-        for (const order of agedCandidates) {
+        const retryAfter = this.agedDemoHistoryRetryAfter.get(connection.id) ?? 0;
+        const deferred = agedCandidates.length > 0 && retryAfter > agedAsOf.getTime();
+        if (retryAfter <= agedAsOf.getTime()) this.agedDemoHistoryRetryAfter.delete(connection.id);
+        demoCloseRecovery.aged.selected = deferred ? 0 : agedCandidates.length;
+        if (deferred) {
+          recordCloseRecovery('aged', 'PROVIDER_RATE_LIMIT_BACKOFF');
+          // Do not turn a deferred recovery into a clean reconciliation.
+          errors++;
+        }
+        for (const order of deferred ? [] : agedCandidates) {
+          // Advance only over attempted candidates. A throttle must not
+          // silently skip the unattempted tail of the rotating batch.
+          this.agedDemoCloseRecoveryCursor.set(connection.id, order.id);
           let recoveryStage = 'RECOVERY_TRADE_LOOKUP_ERROR';
           try {
             const trade = await this.tradeRepo.findOne({
@@ -1341,6 +1351,17 @@ export class StateReconciliationService {
                 ': ' +
                 sanitizeReconciliationReason(error),
             );
+            if (
+              error instanceof BrokerAdapterError &&
+              error.code === BrokerErrorCode.RATE_LIMITED
+            ) {
+              this.agedDemoHistoryRetryAfter.set(
+                connection.id,
+                Date.now() + AGED_DEMO_HISTORY_BACKOFF_MS,
+              );
+              recordCloseRecovery('aged', 'PROVIDER_RATE_LIMIT_BACKOFF');
+              break;
+            }
           }
         }
       }
