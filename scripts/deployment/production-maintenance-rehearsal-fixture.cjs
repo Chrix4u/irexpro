@@ -111,6 +111,7 @@ const MIGRATION_NAMES = [
   "1796270002000-CreateHistoricalDemoClosureObservations",
   "1796270003000-CreateAccountPerformanceReportingPeriods",
   "1796270004000-AddProviderClosedUnattributedOrderDisposition",
+  "1796270005000-RestoreOrderStatusConstraint",
 ];
 
 // Maintenance scripts copied into every synthetic release so the window

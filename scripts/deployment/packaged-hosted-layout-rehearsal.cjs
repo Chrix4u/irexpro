@@ -782,9 +782,19 @@ async function main() {
     const pendingNames = files
       .slice(PREDECESSOR_COUNT)
       .map((name) => name.slice(14, -3) + name.slice(0, 13));
+    // Require the exact reviewed suffix, not merely its length.
+    const reviewedPending = [
+      "CreateHistoricalDemoSettlementReceipts1796262000000",
+      "ConcurrentAccountSessionAuthority1796270000000",
+      "ScopeConcurrentSessionGrants1796270001000",
+      "CreateHistoricalDemoClosureObservations1796270002000",
+      "CreateAccountPerformanceReportingPeriods1796270003000",
+      "AddProviderClosedUnattributedOrderDisposition1796270004000",
+      "RestoreOrderStatusConstraint1796270005000",
+    ];
     assert(
-      pendingNames.length === 6,
-      "expected exactly six pending migrations",
+      JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),
+      "unexpected reviewed migration suffix",
     );
     await upgradeClient.end();
 
