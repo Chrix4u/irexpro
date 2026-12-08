@@ -538,7 +538,7 @@ export class StateReconciliationService {
               }
             }
           }
-          await this.resolution.backfillClosedSettlement({
+          await this.resolution.backfillClosedDemoSettlement({
             trade: tradeForProof,
             brokerId: connection.brokerId,
             accountType: String(connection.accountType),
@@ -1056,7 +1056,7 @@ export class StateReconciliationService {
               tradeForProof.externalPositionId &&
               agedTradeNeedsSettlementBackfill(tradeForProof)
             ) {
-              const backfilled = await this.resolution.backfillClosedSettlement({
+              const backfilled = await this.resolution.backfillClosedDemoSettlement({
                 trade: tradeForProof,
                 brokerId: connection.brokerId,
                 accountType: String(connection.accountType).toUpperCase(),
@@ -1268,7 +1268,7 @@ export class StateReconciliationService {
             // order-row proof has exit price / realised P&L to verify.
             recoveryStage = 'RECOVERY_SETTLEMENT_BACKFILL_ERROR';
             if (agedTradeNeedsSettlementBackfill(trade)) {
-              const backfilled = await this.resolution.backfillClosedSettlement({
+              const backfilled = await this.resolution.backfillClosedDemoSettlement({
                 trade: tradeForProof,
                 brokerId: connection.brokerId,
                 accountType: String(connection.accountType).toUpperCase(),
