@@ -183,12 +183,52 @@ export default function AiProtectionPage() {
               </Alert>
             )}
 
-            <Card title="Effective trading mode" subtitle="Read-only risk profile reported by the server.">
-              <p role="status">{modeLabel(profile.allowedTradingModes)}</p>
-              <p className="muted text-sm">
-                This is the saved profile setting, not proof of LIVE policy approval
-                or an active trading session.
-              </p>
+                        <Card title="Effective trading mode" subtitle="Select automated execution permission for your risk profile.">
+              <p role="status">Current saved mode: <strong>{modeLabel(profile.allowedTradingModes)}</strong> (revision {profile.revision})</p>
+              <div className="workspace-form-section mt-4" style={{ display: "grid", gap: "0.75rem", maxWidth: "480px" }}>
+                <label className="input-label" htmlFor="allowed-trading-mode">
+                  Allowed trading mode
+                </label>
+                <select
+                  id="allowed-trading-mode"
+                  className="input"
+                  value={effectiveMode}
+                  disabled={savingMode}
+                  onChange={(e) => {
+                    setSelectedMode(e.target.value as "PAPER_ONLY" | "SEMI_AUTO" | "FULL_AUTO");
+                    setSaveMessage(null);
+                  }}
+                >
+                  <option value="PAPER_ONLY">Paper only (PAPER_ONLY)</option>
+                  <option value="SEMI_AUTO">Semi-auto (SEMI_AUTO)</option>
+                  <option value="FULL_AUTO">Full auto (FULL_AUTO)</option>
+                </select>
+
+                <label style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start" }}>
+                  <input
+                    type="checkbox"
+                    checked={effectiveAck}
+                    disabled={savingMode}
+                    onChange={(e) => setAckAccepted(e.target.checked)}
+                  />
+                  <span className="text-sm">
+                    I acknowledge automated trading risks and authorize the selected trading mode for my account.
+                  </span>
+                </label>
+
+                {saveMessage && <Alert variant={saveMessage.variant}>{saveMessage.text}</Alert>}
+
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    disabled={savingMode}
+                    onClick={() => void saveTradingMode()}
+                  >
+                    {savingMode ? "Saving…" : "Save trading mode"}
+                  </button>
+                </div>
+              </div>
             </Card>
 
             <section
