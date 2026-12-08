@@ -333,6 +333,46 @@ export default function EligibilityReviewsPage() {
           )}
         </Card>
       </div>
+
+      <Card title="LIVE account risk policy approval (SUPER_ADMIN)" className="mt-4">
+        <p className="muted text-sm" style={{ marginBottom: "1rem" }}>
+          Approve an independently reviewed LIVE risk proposal using the exact User ID, Broker Connection ID,
+          Profile Revision, and Review Fingerprint generated on the user&apos;s LIVE risk policy screen.
+        </p>
+        {liveResult && <Alert variant={liveResult.variant}>{liveResult.text}</Alert>}
+        <form onSubmit={submitLivePolicyApproval} style={{ display: "grid", gap: "0.75rem", maxWidth: "600px" }}>
+          <div className="input-group">
+            <label className="input-label" htmlFor="live-policy-user-id">User ID</label>
+            <input id="live-policy-user-id" className="input" value={liveUserId}
+              onChange={(e) => setLiveUserId(e.target.value)} required disabled={liveSubmitting} />
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="live-policy-conn-id">Broker Connection ID</label>
+            <input id="live-policy-conn-id" className="input" value={liveConnectionId}
+              onChange={(e) => setLiveConnectionId(e.target.value)} required disabled={liveSubmitting} />
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="live-policy-revision">Expected Profile Revision</label>
+            <input id="live-policy-revision" type="number" min="1" step="1" className="input" value={liveRevision}
+              onChange={(e) => setLiveRevision(e.target.value)} required disabled={liveSubmitting} />
+          </div>
+          <div className="input-group">
+            <label className="input-label" htmlFor="live-policy-fingerprint">Review Fingerprint</label>
+            <input id="live-policy-fingerprint" className="input" value={liveFingerprint}
+              onChange={(e) => setLiveFingerprint(e.target.value)} required disabled={liveSubmitting} />
+          </div>
+          <label className="admin-account-access__confirmation">
+            <input type="checkbox" checked={liveConfirmed} disabled={liveSubmitting}
+              onChange={(e) => setLiveConfirmed(e.target.checked)} />
+            <span>I confirm independent review of this LIVE account risk policy proposal.</span>
+          </label>
+          <div className="admin-account-access__actions">
+            <Button type="submit" variant="primary" loading={liveSubmitting}>
+              {liveSubmitting ? "Approving…" : "Approve LIVE risk policy"}
+            </Button>
+          </div>
+        </form>
+      </Card>
     </>
   );
 }
