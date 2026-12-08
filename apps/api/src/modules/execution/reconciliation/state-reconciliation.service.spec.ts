@@ -1369,7 +1369,7 @@ describe('StateReconciliationService', () => {
       expect(orderService.applyFill).not.toHaveBeenCalled();
     });
 
-    it('never probes late economics for a LIVE cTrader connection', async () => {
+    it('probes late economics for a LIVE cTrader connection', async () => {
       const conn = {
         ...connection(),
         brokerId: 'pepperstone-ctrader',
@@ -1381,7 +1381,7 @@ describe('StateReconciliationService', () => {
       encryptionService.decrypt.mockReturnValue({ accountId: 'live-2026' });
       adapter.connect.mockResolvedValue({ success: true, accountType: 'LIVE' });
       await service.runForConnection(conn);
-      expect(tradeRepo.find).toHaveBeenCalledTimes(1);
+      expect(tradeRepo.find).toHaveBeenCalledTimes(2);
       expect(resolution.backfillClosedDemoSettlement).not.toHaveBeenCalled();
     });
   });
@@ -1506,6 +1506,8 @@ describe('StateReconciliationService', () => {
     });
 
     it('proves a LIVE RECONCILIATION_PENDING position id through the durable FILLED-order bridge and recovers it under its true identity', async () => {
+      service['closedEconomicsLookupAtByConnection'].set('conn-1', Date.now());
+      service['closedEconomicsLookupAtByConnection'].set('conn-live', Date.now());
       const trade = livePendingTrade({ externalPositionId: null });
       // Phase 4 internal orders, then the exact bridge lookup.
       orderRepo.find.mockResolvedValueOnce([]).mockResolvedValueOnce([linkedFilledOrder(trade)]);

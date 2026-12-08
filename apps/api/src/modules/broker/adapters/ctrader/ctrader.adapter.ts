@@ -2923,6 +2923,7 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     const symbol = await this.resolveSymbolDetails(session, deal.symbolId);
     const lotSizeCents = symbol?.lotSize;
     const closedVolume = close.closedVolume ?? deal.filledVolume;
+    const rawConversionFee = (close as unknown as { pnlConversionFee?: unknown }).pnlConversionFee;
     return {
       externalOrderId: String(deal.positionId),
       instrument: this.symbolName(session, deal.symbolId),
@@ -2945,11 +2946,94 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       closeReason: 'UNKNOWN',
       // Native identifiers — separated from externalOrderId (the POSITION
       // id). Never substitute one for the other; absent brokers omit them.
+      providerAccountId: String(session.accountId),
+      ...(typeof rawConversionFee === 'number' && Number.isFinite(rawConversionFee)
+        ? { pnlConversionFee: moneyToDecimalString(rawConversionFee, close.moneyDigits ?? 2) }
+        : {}),
       ...(Number.isSafeInteger(deal.dealId) ? { providerDealId: String(deal.dealId) } : {}),
       ...(Number.isSafeInteger(deal.orderId)
         ? { providerNativeOrderId: String(deal.orderId) }
         : {}),
     };
+  }
+
+  private extractClosingEconomics(deal: CtraderDeal): {
+    realisedPnl?: string;
+    commission?: string;
+    swap?: string;
+  } {
+    const close = deal.closePositionDetail;
+    if (!close) return {};
+    const digits = close.moneyDigits ?? 2;
+    const result: { realisedPnl?: string; commission?: string; swap?: string } = {};
+    if (typeof close.grossProfit === 'number' && Number.isFinite(close.grossProfit)) {
+      result.realisedPnl = moneyToDecimalString(close.grossProfit, digits);
+    }
+    if (typeof close.commission === 'number' && Number.isFinite(close.commission)) {
+      result.commission = moneyToDecimalString(close.commission, digits);
+    }
+    if (typeof close.swap === 'number' && Number.isFinite(close.swap)) {
+      result.swap = moneyToDecimalString(close.swap, digits);
+    }
+    return result;
+  }
+
+  private async lookupClosingDealEconomics(
+    session: AdapterSession,
+    positionId: number,
+    deal: CtraderDeal,
+  ): Promise<{ realisedPnl?: string; commission?: string; swap?: string }> {
+    const inline = this.extractClosingEconomics(deal);
+    if (
+      inline.realisedPnl !== undefined &&
+      inline.commission !== undefined &&
+      inline.swap !== undefined
+    ) {
+      return inline;
+    }
+    const fromTimestamp = Math.max(0, deal.executionTimestamp - 60_000);
+    const accountId = parseCtraderId(session.accountId, 'ctidTraderAccountId');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 250 * attempt));
+      }
+      try {
+        const response = await this.client.request(
+          session.env,
+          CTRADER_PAYLOAD_TYPE.DEAL_LIST_REQ,
+          {
+            ctidTraderAccountId: accountId,
+            fromTimestamp,
+            toTimestamp: Date.now() + 60_000,
+            maxRows: 50,
+          },
+          2_000,
+        );
+        const payload = expectCtraderPayload(response, CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES) as {
+          deal?: CtraderDeal[];
+        };
+        const matched = (payload.deal ?? []).find(
+          (d) =>
+            d.dealId === deal.dealId &&
+            d.orderId === deal.orderId &&
+            d.positionId === positionId &&
+            d.closePositionDetail != null,
+        );
+        if (matched) {
+          const fetched = this.extractClosingEconomics(matched);
+          if (
+            fetched.realisedPnl !== undefined &&
+            fetched.commission !== undefined &&
+            fetched.swap !== undefined
+          ) {
+            return fetched;
+          }
+        }
+      } catch {
+        // Best-effort post-close lookup; never fail or retry a proven close.
+      }
+    }
+    return inline;
   }
 
   private async closePositionVolume(
@@ -3164,6 +3248,12 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
       );
     }
+    const closingEconomics = await this.lookupClosingDealEconomics(
+      session,
+      position.positionId,
+      deal,
+    );
+
     return {
       success: true,
       externalOrderId: String(position.positionId),
@@ -3172,6 +3262,7 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       filledPrice: wirePriceToDecimalString(deal.executionPrice),
       filledQuantity: volumeCentsToLotString(deal.filledVolume, symbolLotSizeCents),
       filledAt: new Date(deal.executionTimestamp),
+      ...closingEconomics,
       status: 'FILLED',
       brokerMessage: `Close executionType ${event.executionType}`,
       rawResponse: response.payload,

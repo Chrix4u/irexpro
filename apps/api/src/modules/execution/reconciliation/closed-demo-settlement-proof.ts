@@ -66,18 +66,38 @@ export type SettlementProof =
   | { matched: true; provider: BrokerClosedTrade }
   | { matched: false; reason: string };
 
-export function proveUniqueCtraderDemoSettlement(
+export interface SettlementAccountIsolation {
+  expectedProviderAccountId?: string | null;
+  expectedCurrency?: string | null;
+  actualAccountCurrency?: string | null;
+}
+
+export function proveUniqueCtraderSettlement(
   trade: UnsettledDemoTradeFingerprint,
   candidates: readonly BrokerClosedTrade[],
   brokerId: string,
   accountType: string,
   now: Date,
+  isolation?: SettlementAccountIsolation,
 ): SettlementProof {
+  const normalizedType = accountType.toUpperCase();
   if (
     !['ctrader', 'pepperstone-ctrader', 'icmarkets-ctrader'].includes(brokerId) ||
-    accountType.toUpperCase() !== 'DEMO'
-  )
-    return { matched: false, reason: 'NOT_CTRADER_DEMO' };
+    (normalizedType !== 'DEMO' && normalizedType !== 'LIVE')
+  ) {
+    return { matched: false, reason: 'NOT_CTRADER_ACCOUNT' };
+  }
+  if (normalizedType === 'LIVE') {
+    const expectedAcct = isolation?.expectedProviderAccountId?.trim() ?? '';
+    if (!expectedAcct || !/^\d+$/.test(expectedAcct)) {
+      return { matched: false, reason: 'MISSING_LIVE_ACCOUNT_IDENTITY' };
+    }
+    const expCur = isolation?.expectedCurrency?.trim().toUpperCase() ?? '';
+    const actCur = isolation?.actualAccountCurrency?.trim().toUpperCase() ?? '';
+    if (!/^[A-Z]{3}$/.test(expCur) || !/^[A-Z]{3}$/.test(actCur) || expCur !== actCur) {
+      return { matched: false, reason: 'ACCOUNT_CURRENCY_MISMATCH' };
+    }
+  }
   const ref = trade.externalPositionId || trade.externalOrderId;
   if (
     !ref ||
@@ -100,6 +120,13 @@ export function proveUniqueCtraderDemoSettlement(
       reason: samePosition.length ? 'MULTIPLE_CLOSING_DEALS_UNSAFE' : 'NO_EXACT_PROVIDER_POSITION',
     };
   const deal = samePosition[0];
+  if (
+    normalizedType === 'LIVE' &&
+    deal.providerAccountId != null &&
+    deal.providerAccountId !== isolation?.expectedProviderAccountId?.trim()
+  ) {
+    return { matched: false, reason: 'PROVIDER_ACCOUNT_MISMATCH' };
+  }
   const normalize = (symbol: string) => symbol.replace(/[^a-z]/gi, '').toUpperCase();
   if (normalize(deal.instrument) !== normalize(trade.instrument)) {
     return { matched: false, reason: 'INSTRUMENT_MISMATCH' };
@@ -143,4 +170,17 @@ export function proveUniqueCtraderDemoSettlement(
     return { matched: false, reason: 'UNVERIFIED_FINANCIAL_SIGN_OR_VALUE' };
   }
   return { matched: true, provider: deal };
+}
+
+export function proveUniqueCtraderDemoSettlement(
+  trade: UnsettledDemoTradeFingerprint,
+  candidates: readonly BrokerClosedTrade[],
+  brokerId: string,
+  accountType: string,
+  now: Date,
+): SettlementProof {
+  if (accountType.toUpperCase() !== 'DEMO') {
+    return { matched: false, reason: 'NOT_CTRADER_DEMO' };
+  }
+  return proveUniqueCtraderSettlement(trade, candidates, brokerId, accountType, now);
 }

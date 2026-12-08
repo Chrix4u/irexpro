@@ -1,5 +1,6 @@
 import {
   proveUniqueCtraderDemoSettlement,
+  proveUniqueCtraderSettlement,
   proveCtraderEntryOrderPositionRef,
 } from './closed-demo-settlement-proof';
 import {
@@ -160,5 +161,74 @@ describe('verified cTrader entry-order to position-ID correlation', () => {
         } as BrokerOrderState),
       ).toBeNull();
     }
+  });
+});
+
+describe('proveUniqueCtraderSettlement (LIVE isolation)', () => {
+  const liveTrade = {
+    externalOrderId: '384884264',
+    externalPositionId: '273187868',
+    instrument: 'USDJPY',
+    direction: 'SELL' as const,
+    lotSize: '2.8000',
+    fillPrice: '160.3770',
+    openedAt: new Date('2026-12-07T01:00:00.000Z'),
+    closedAt: new Date('2026-12-07T01:05:00.000Z'),
+  };
+  const liveDeal = {
+    externalOrderId: '273187868',
+    providerAccountId: '49506270',
+    instrument: 'USDJPY',
+    direction: 'SELL' as const,
+    lotSize: '2.8000',
+    openPrice: '160.3770',
+    closePrice: '160.3640',
+    stopLoss: '0',
+    takeProfit: '0',
+    realisedPnl: '22.70',
+    openedAt: new Date('2026-12-07T01:05:00.000Z'),
+    closedAt: new Date('2026-12-07T01:05:00.000Z'),
+    commission: '-16.80',
+    swap: '0.00',
+    closeReason: 'UNKNOWN' as const,
+  };
+  const now = new Date('2026-12-07T01:06:00.000Z');
+
+  it('matches LIVE settlement when account identity and currency match', () => {
+    const res = proveUniqueCtraderSettlement(
+      liveTrade,
+      [liveDeal],
+      'pepperstone-ctrader',
+      'LIVE',
+      now,
+      {
+        expectedProviderAccountId: '49506270',
+        expectedCurrency: 'USD',
+        actualAccountCurrency: 'USD',
+      },
+    );
+    expect(res.matched).toBe(true);
+  });
+
+  it('rejects LIVE settlement on foreign provider account or currency mismatch', () => {
+    expect(
+      proveUniqueCtraderSettlement(liveTrade, [liveDeal], 'pepperstone-ctrader', 'LIVE', now, {
+        expectedProviderAccountId: '49506277',
+        expectedCurrency: 'USD',
+        actualAccountCurrency: 'USD',
+      }),
+    ).toEqual({ matched: false, reason: 'PROVIDER_ACCOUNT_MISMATCH' });
+
+    expect(
+      proveUniqueCtraderSettlement(liveTrade, [liveDeal], 'pepperstone-ctrader', 'LIVE', now, {
+        expectedProviderAccountId: '49506270',
+        expectedCurrency: 'USD',
+        actualAccountCurrency: 'EUR',
+      }),
+    ).toEqual({ matched: false, reason: 'ACCOUNT_CURRENCY_MISMATCH' });
+
+    expect(
+      proveUniqueCtraderDemoSettlement(liveTrade, [liveDeal], 'pepperstone-ctrader', 'LIVE', now),
+    ).toEqual({ matched: false, reason: 'NOT_CTRADER_DEMO' });
   });
 });

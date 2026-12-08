@@ -19,7 +19,10 @@ import {
 } from '../../broker/interfaces/broker-adapter.interface';
 import { compareDecimal } from './reconciliation-comparator';
 import { ExactDecimal } from '../../../common/utils/exact-decimal';
-import { proveUniqueCtraderDemoSettlement } from './closed-demo-settlement-proof';
+import {
+  proveUniqueCtraderSettlement,
+  SettlementAccountIsolation,
+} from './closed-demo-settlement-proof';
 
 /**
  * Broker-reported CLOSE economics are a terminal, independently observed P&L
@@ -112,8 +115,21 @@ export class ReconciliationResolutionService {
     accountType: string;
     providerDeals: import('../../broker/interfaces/broker-adapter.interface').BrokerClosedTrade[];
     observedAt: Date;
+    isolation?: SettlementAccountIsolation;
+  }): Promise<boolean> {
+    return this.backfillClosedSettlement(input);
+  }
+
+  async backfillClosedSettlement(input: {
+    trade: Trade;
+    brokerId: string;
+    accountType: string;
+    providerDeals: import('../../broker/interfaces/broker-adapter.interface').BrokerClosedTrade[];
+    observedAt: Date;
+    isolation?: SettlementAccountIsolation;
   }): Promise<boolean> {
     const { trade } = input;
+    const accountLabel = input.accountType.toUpperCase();
     const allCoreMissing =
       trade.realisedPnl === null && trade.commission === null && trade.exitPrice === null;
     const missing =
@@ -127,26 +143,23 @@ export class ReconciliationResolutionService {
       trade.realisedPnl !== null &&
       trade.commission !== null &&
       trade.exitPrice !== null;
-    // Preserve the existing all-core-missing legacy recovery. Partial records
-    // require a native position reference, not an inferred entry order ID.
     if (trade.status !== TradeStatus.CLOSED || !missing || (!allCoreMissing && !hasNativePosition))
       return false;
-    const proof = proveUniqueCtraderDemoSettlement(
+    const proof = proveUniqueCtraderSettlement(
       trade,
       input.providerDeals,
       input.brokerId,
       input.accountType,
       input.observedAt,
+      input.isolation,
     );
     if (!proof.matched) {
-      // Log only the fixed proof reason and internal trade reference. Do not
-      // disclose provider deal payloads or change settlement eligibility.
-      this.logger.warn(`DEMO settlement deferred for trade ${trade.id}: ${proof.reason}`);
+      this.logger.warn(
+        `${accountLabel} settlement deferred for trade ${trade.id}: ${proof.reason}`,
+      );
       return false;
     }
     const p = proof.provider;
-    // Every already-known value must exactly agree. The patch contains
-    // missing fields only; a disagreement never overwrites booked economics.
     const fields = [
       ['exitPrice', p.closePrice],
       ['realisedPnl', p.realisedPnl],
@@ -164,7 +177,7 @@ export class ReconciliationResolutionService {
         const known = ExactDecimal.tryParse(stored);
         if (!known || !known.eq(verified)) {
           this.logger.warn(
-            `DEMO settlement deferred for trade ${trade.id}: EXISTING_CORE_CONFLICT`,
+            `${accountLabel} settlement deferred for trade ${trade.id}: EXISTING_CORE_CONFLICT`,
           );
           return false;
         }
@@ -192,61 +205,75 @@ export class ReconciliationResolutionService {
       patch.profitGiveback = updatedPath.profitGiveback;
       patch.pathPeakObservedAt = updatedPath.peakObservedAt;
     }
-    const result = await this.tradeRepo.update(
-      {
-        id: trade.id,
-        userId: trade.userId,
-        brokerConnectionId: trade.brokerConnectionId,
-        status: TradeStatus.CLOSED,
-        // Fence all observed economics, not just the fields being filled.
-        // Partial recovery additionally fences the complete position identity.
-        ...(allCoreMissing
-          ? {}
-          : {
-              externalPositionId: trade.externalPositionId!,
-              openedAt: trade.openedAt!,
-              closedAt: trade.closedAt!,
-              fillPrice: trade.fillPrice!,
-              lotSize: trade.lotSize,
-              instrument: trade.instrument,
-              direction: trade.direction,
-            }),
-        realisedPnl: trade.realisedPnl === null ? IsNull() : trade.realisedPnl,
-        commission: trade.commission === null ? IsNull() : trade.commission,
-        exitPrice: trade.exitPrice === null ? IsNull() : trade.exitPrice,
-        swap: trade.swap === null ? IsNull() : trade.swap,
-      },
-      patch as never,
-    );
-    if (!result.affected) return false;
-    await this.auditService.log({
-      actorUserId: trade.userId,
-      action: AuditAction.TRADE_RECONCILED,
-      resourceType: 'Trade',
-      resourceId: trade.id,
-      metadata: {
-        artifact: swapOnly
-          ? 'unique-ctrader-demo-swap-only-recovery-v1'
-          : allCoreMissing
-            ? 'unique-ctrader-demo-closed-economics-recovery-v1'
-            : 'unique-ctrader-demo-partial-economics-recovery-v1',
-        evidence: 'ONE_FULL_CLOSING_DEAL_EXACT_POSITION_ENTRY_VOLUME_AND_TIME',
-        brokerId: input.brokerId,
-        providerPositionId: p.externalOrderId,
-        providerClosedAt: p.closedAt.toISOString(),
-        closePrice: p.closePrice,
-        realisedPnl: p.realisedPnl,
-        commission: p.commission,
-        swap: p.swap,
-        priorStatus: TradeStatus.CLOSED,
-        currentStatus: TradeStatus.CLOSED,
-        originalCloseReasonPreserved: trade.closeReason,
-        noBrokerOrder: true,
-        noPositionMutation: true,
-      },
+
+    const parsedConversionFee =
+      p.pnlConversionFee != null ? ExactDecimal.tryParse(p.pnlConversionFee) : null;
+    const hasNonZeroPnlConversionFee =
+      parsedConversionFee != null ? !parsedConversionFee.eq(ExactDecimal.ZERO) : null;
+
+    const committed = await this.tradeRepo.manager.transaction(async (manager) => {
+      const result = await manager.getRepository(Trade).update(
+        {
+          id: trade.id,
+          userId: trade.userId,
+          brokerConnectionId: trade.brokerConnectionId,
+          status: TradeStatus.CLOSED,
+          ...(allCoreMissing
+            ? {}
+            : {
+                externalPositionId: trade.externalPositionId!,
+                openedAt: trade.openedAt!,
+                closedAt: trade.closedAt!,
+                fillPrice: trade.fillPrice!,
+                lotSize: trade.lotSize,
+                instrument: trade.instrument,
+                direction: trade.direction,
+              }),
+          realisedPnl: trade.realisedPnl === null ? IsNull() : trade.realisedPnl,
+          commission: trade.commission === null ? IsNull() : trade.commission,
+          exitPrice: trade.exitPrice === null ? IsNull() : trade.exitPrice,
+          swap: trade.swap === null ? IsNull() : trade.swap,
+        },
+        patch as never,
+      );
+      if (!result.affected) return false;
+      await this.auditService.logInTransaction(
+        {
+          actorUserId: trade.userId,
+          action: AuditAction.TRADE_RECONCILED,
+          resourceType: 'Trade',
+          resourceId: trade.id,
+          metadata: {
+            artifact: swapOnly
+              ? 'unique-ctrader-swap-only-recovery-v1'
+              : allCoreMissing
+                ? 'unique-ctrader-closed-economics-recovery-v1'
+                : 'unique-ctrader-partial-economics-recovery-v1',
+            evidence: 'ONE_FULL_CLOSING_DEAL_EXACT_POSITION_ENTRY_VOLUME_AND_TIME',
+            brokerId: input.brokerId,
+            accountType: accountLabel,
+            providerPositionId: p.externalOrderId,
+            providerClosedAt: p.closedAt.toISOString(),
+            closePrice: p.closePrice,
+            realisedPnl: p.realisedPnl,
+            commission: p.commission,
+            swap: p.swap,
+            pnlConversionFee: p.pnlConversionFee ?? null,
+            hasNonZeroPnlConversionFee,
+            priorStatus: TradeStatus.CLOSED,
+            currentStatus: TradeStatus.CLOSED,
+            originalCloseReasonPreserved: trade.closeReason,
+            noBrokerOrder: true,
+            noPositionMutation: true,
+          },
+        },
+        manager,
+      );
+      return true;
     });
+    if (!committed) return false;
     this.logger.log(
-      `Recovered missing provider closing economics for trade ${trade.id} from uniquely matched ${input.brokerId} DEMO deal`,
+      `Recovered missing provider closing economics for trade ${trade.id} from uniquely matched ${input.brokerId} ${accountLabel} deal`,
     );
     return true;
   }

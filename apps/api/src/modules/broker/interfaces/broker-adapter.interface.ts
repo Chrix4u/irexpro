@@ -520,6 +520,10 @@ export interface BrokerClosedTrade {
    * callers must NEVER synthesize it from the position or order id.
    */
   providerDealId?: string;
+  /** Provider account id (e.g. cTrader ctidTraderAccountId) for cross-account isolation. */
+  providerAccountId?: string;
+  /** Optional conversion fee surfaced on cTrader closePositionDetail. */
+  pnlConversionFee?: string;
   /**
    * Native ORDER id that produced the deal when the broker surfaces it
    * (cTrader deal.orderId). Optional and distinct from externalOrderId
