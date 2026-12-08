@@ -64,7 +64,7 @@ describe("read-only AI Protection profile", () => {
     expect(screen.getByText("Protection status unavailable")).toBeInTheDocument();
     expect(screen.queryByText("Protection online")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry risk profile" }));
-    await screen.findByText("Paper only (PAPER_ONLY)");
+    expect(await screen.findByRole("status")).toHaveTextContent("Paper only (PAPER_ONLY)");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -89,19 +89,19 @@ describe("read-only AI Protection profile", () => {
     const { rerender } = render(<AiProtectionPage />);
     auth.user = { id: "user-two" };
     rerender(<AiProtectionPage />);
-    await screen.findByText("Semi-auto (SEMI_AUTO)");
+    expect(await screen.findByRole("status")).toHaveTextContent("Semi-auto (SEMI_AUTO)");
     await act(async () => resolve({ ...profile, allowedTradingModes: "FULL_AUTO" }));
-    expect(screen.queryByText("Full auto (FULL_AUTO)")).not.toBeInTheDocument();
-    expect(screen.getByText("Semi-auto (SEMI_AUTO)")).toBeInTheDocument();
+    expect(screen.getByRole("status")).not.toHaveTextContent("Full auto (FULL_AUTO)");
+    expect(screen.getByRole("status")).toHaveTextContent("Semi-auto (SEMI_AUTO)");
   });
 
   it("hides the previous profile immediately on user change", async () => {
     get.mockResolvedValueOnce(profile).mockReturnValueOnce(new Promise(() => {}));
     const { rerender } = render(<AiProtectionPage />);
-    await screen.findByText("Paper only (PAPER_ONLY)");
+    expect(await screen.findByRole("status")).toHaveTextContent("Paper only (PAPER_ONLY)");
     auth.user = { id: "user-two" };
     rerender(<AiProtectionPage />);
-    expect(screen.queryByText("Paper only (PAPER_ONLY)")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByText("Checking protection status…")).toBeInTheDocument();
   });
 });
