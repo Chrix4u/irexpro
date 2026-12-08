@@ -42,6 +42,52 @@ export default function EligibilityReviewsPage() {
   const [reviewerNote, setReviewerNote] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [liveUserId, setLiveUserId] = useState("");
+  const [liveConnectionId, setLiveConnectionId] = useState("");
+  const [liveRevision, setLiveRevision] = useState("");
+  const [liveFingerprint, setLiveFingerprint] = useState("");
+  const [liveConfirmed, setLiveConfirmed] = useState(false);
+  const [liveSubmitting, setLiveSubmitting] = useState(false);
+  const [liveResult, setLiveResult] = useState<{ variant: "success" | "error"; text: string } | null>(null);
+
+  async function submitLivePolicyApproval(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!liveConfirmed) {
+      setLiveResult({ variant: "error", text: "Confirm the exact proposal fingerprint and revision before approving." });
+      return;
+    }
+    const expectedProfileRevision = Number(liveRevision);
+    if (!Number.isSafeInteger(expectedProfileRevision) || expectedProfileRevision <= 0) {
+      setLiveResult({ variant: "error", text: "Expected profile revision must be a positive integer." });
+      return;
+    }
+    setLiveSubmitting(true);
+    setLiveResult(null);
+    try {
+      const res = await api.request<{ reviewFingerprint: string }>("/risk/account-live-policy/approve", {
+        method: "POST",
+        body: JSON.stringify({
+          userId: liveUserId.trim(),
+          brokerConnectionId: liveConnectionId.trim(),
+          expectedProfileRevision,
+          reviewFingerprint: liveFingerprint.trim(),
+        }),
+      });
+      setLiveConfirmed(false);
+      setLiveResult({
+        variant: "success",
+        text: `LIVE risk policy approved (fingerprint: ${res.reviewFingerprint}). Start a fresh LIVE trading session to bind this revision.`,
+      });
+    } catch (requestError) {
+      setLiveResult({
+        variant: "error",
+        text: requestError instanceof Error ? requestError.message : "Unable to approve LIVE risk policy.",
+      });
+    } finally {
+      setLiveSubmitting(false);
+    }
+  }
+
 
   useEffect(() => {
     if (!hasAdminRole) return;
