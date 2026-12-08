@@ -14,26 +14,60 @@ import { api } from "@/lib/api";
 import { mapApiError } from "@/lib/error-mapping";
 import type { RiskProfile } from "@irexpro/types";
 
+type ProfileQuery = {
+  ownerId: string;
+  profile: RiskProfile | null;
+  error: string | null;
+};
+
+function modeLabel(mode: unknown): string {
+  switch (mode) {
+    case "PAPER_ONLY": return "Paper only (PAPER_ONLY)";
+    case "SEMI_AUTO": return "Semi-auto (SEMI_AUTO)";
+    case "FULL_AUTO": return "Full auto (FULL_AUTO)";
+    default: return "Unavailable";
+  }
+}
+
+function isDisplayableProfile(value: RiskProfile | null, ownerId: string): value is RiskProfile {
+  return !!value && value.userId === ownerId &&
+    typeof value.killSwitchActive === "boolean" &&
+    typeof value.maxDailyLossPercent === "string" &&
+    /^\d+(?:\.\d+)?$/.test(value.maxDailyLossPercent) &&
+    typeof value.maxDrawdownPercent === "string" &&
+    /^\d+(?:\.\d+)?$/.test(value.maxDrawdownPercent);
+}
+
 export default function AiProtectionPage() {
   const { user, logout, restoring } = useAuth();
-  const [profile, setProfile] = useState<RiskProfile | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const ownerId = user?.id;
+  const [query, setQuery] = useState<ProfileQuery | null>(null);
+  const [retry, setRetry] = useState(0);
+  const current = !restoring && query?.ownerId === ownerId ? query : null;
+  const profile = current?.profile ?? null;
+  const error = current?.error ?? null;
 
   useEffect(() => {
-    if (!user) return;
+    setQuery(null);
+    if (restoring || !ownerId) return;
     let cancelled = false;
     api
       .getRiskProfile()
       .then((next) => {
-        if (!cancelled) setProfile(next);
+        if (cancelled) return;
+        if (!isDisplayableProfile(next, ownerId)) {
+          setQuery({ ownerId, profile: null, error: "The server did not return a valid risk profile for this account." });
+          return;
+        }
+        setQuery({ ownerId, profile: next, error: null });
       })
       .catch((requestError) => {
-        if (!cancelled) setError(mapApiError(requestError).message);
+        if (!cancelled) setQuery({ ownerId, profile: null, error: mapApiError(requestError).message });
       });
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [ownerId, restoring, retry]);
 
   if (restoring) {
     return (
@@ -79,15 +113,23 @@ export default function AiProtectionPage() {
             </p>
           </div>
           <div className="workspace-hero__actions">
-            <Badge variant={profile?.killSwitchActive ? "error" : "success"}>
-              {profile?.killSwitchActive
-                ? "Trading protection active"
-                : "Protection online"}
+            <Badge variant={profile ? (profile.killSwitchActive ? "error" : "success") : "warning"}>
+              {profile
+                ? (profile.killSwitchActive ? "Trading protection active" : "Protection online")
+                : (error ? "Protection status unavailable" : "Checking protection status…")}
             </Badge>
           </div>
         </section>
 
-        {error && <Alert variant="error">{error}</Alert>}
+        {error && (
+          <Card title="Risk profile unavailable">
+            <Alert variant="error">{error}</Alert>
+            <button type="button" className="btn btn--secondary mt-4"
+              onClick={() => { setQuery(null); setRetry(value => value + 1); }}>
+              Retry risk profile
+            </button>
+          </Card>
+        )}
 
         {!profile && !error ? (
           <Card title="Loading AI protection">
@@ -103,6 +145,14 @@ export default function AiProtectionPage() {
                   : ""}
               </Alert>
             )}
+
+            <Card title="Effective trading mode" subtitle="Read-only risk profile reported by the server.">
+              <p role="status">{modeLabel(profile.allowedTradingModes)}</p>
+              <p className="muted text-sm">
+                This is the saved profile setting, not proof of LIVE policy approval
+                or an active trading session.
+              </p>
+            </Card>
 
             <section
               className="workspace-stat-grid"
