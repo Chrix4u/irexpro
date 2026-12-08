@@ -31,6 +31,10 @@ export interface SettlementCoverageReport {
   conflictingFields: EvidenceField[];
   observationDelayMs: number | null;
   within60SecondObservationTarget: boolean | null;
+  /** Separate evidence only; never netted into the existing accounting columns. */
+  pnlConversionFee: string | null;
+  /** Null means no verified fee evidence, not a verified zero. */
+  hasNonZeroPnlConversionFee: boolean | null;
   accountingWriteAuthorized: false;
 }
 
@@ -39,6 +43,8 @@ export interface SettlementCoverageReport {
  * account mutation or order authority. Caller-supplied capture identity is
  * checked for consistency, NOT certified as authentic. Observation delay is
  * not accounting completion latency or a guarantee of broker deal arrival.
+ * COMPLETE describes the four existing economics fields only, not a complete
+ * net-P&L calculation. Nonzero conversion fees require independent review.
  * Never use this report as a write predicate or as trading authorization.
  */
 export function describeSettlementCoverage(
@@ -54,6 +60,8 @@ export function describeSettlementCoverage(
     conflictingFields: [],
     observationDelayMs: null,
     within60SecondObservationTarget: null,
+    pnlConversionFee: null,
+    hasNonZeroPnlConversionFee: null,
     accountingWriteAuthorized: false,
   };
   if (
@@ -106,5 +114,7 @@ export function describeSettlementCoverage(
     conflictingFields: proof.conflicting,
     observationDelayMs: delay,
     within60SecondObservationTarget: delay <= 60_000,
+    pnlConversionFee: proof.conversionFee,
+    hasNonZeroPnlConversionFee: /[1-9]/.test(proof.conversionFee),
   };
 }

@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { AuditAction } from '../../common/enums/audit-action.enum';
 import { runWithCorrelationId } from '../../common/utils/request-correlation.util';
+import { EntityManager } from 'typeorm';
 import { AuditService } from './audit.service';
 import { AuditLog, AuditSeverity } from './entities/audit-log.entity';
 
@@ -152,6 +153,66 @@ describe('AuditService', () => {
     await expect(service.log({ action: AuditAction.USER_LOGIN_SUCCESS })).resolves.not.toThrow();
 
     jest.restoreAllMocks();
+  });
+
+  describe('strict transaction-bound audit append', () => {
+    const transaction = (active = true, released = false) => {
+      const create = jest.fn((payload) => payload);
+      const save = jest.fn().mockResolvedValue({});
+      const getRepository = jest.fn().mockReturnValue({ create, save });
+      const manager = {
+        queryRunner: { isTransactionActive: active, isReleased: released },
+        getRepository,
+      } as unknown as EntityManager;
+      return { manager, getRepository, save };
+    };
+
+    it('appends through the supplied transaction, redacts metadata, and preserves provenance', async () => {
+      const { manager, getRepository, save } = transaction();
+      const correlationId = '11111111-1111-4111-8111-111111111111';
+      await runWithCorrelationId(correlationId, () =>
+        service.logInTransaction(
+          {
+            action: AuditAction.USER_LOGIN_SUCCESS,
+            correlationId: '22222222-2222-4222-8222-222222222222',
+            metadata: { password: 'synthetic-secret', safe: 'visible' },
+          },
+          manager,
+        ),
+      );
+      expect(getRepository).toHaveBeenCalledWith(AuditLog);
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: AuditAction.USER_LOGIN_SUCCESS,
+          correlationId,
+          metadata: { password: '[REDACTED]', safe: 'visible' },
+          severity: AuditSeverity.INFO,
+        }),
+      );
+      expect(mockAuditLogRepo.create).not.toHaveBeenCalled();
+      expect(mockAuditLogRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('propagates insert failures to the caller', async () => {
+      const { manager, save } = transaction();
+      const failure = new Error('synthetic audit insert failure');
+      save.mockRejectedValueOnce(failure);
+      await expect(
+        service.logInTransaction({ action: AuditAction.USER_LOGIN_SUCCESS }, manager),
+      ).rejects.toBe(failure);
+      expect(mockAuditLogRepo.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [false, false],
+      [true, true],
+    ])('rejects inactive or released managers (%s, %s)', async (active, released) => {
+      const { manager, getRepository } = transaction(active, released);
+      await expect(
+        service.logInTransaction({ action: AuditAction.USER_LOGIN_SUCCESS }, manager),
+      ).rejects.toThrow('AUDIT_TRANSACTION_REQUIRED');
+      expect(getRepository).not.toHaveBeenCalled();
+    });
   });
 
   it('should use WARNING severity when specified', async () => {
