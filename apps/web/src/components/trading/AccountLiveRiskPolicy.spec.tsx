@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 jest.mock("@/lib/api", () => ({ api: { request: jest.fn() } }));
 const request = api.request as jest.Mock;
 const active = { version: 1, maxTradeRiskPercent: "2", maxDailyLossPercent: "4", maxEffectiveLeverage: 30, preferredLots: "0.1" };
-const view = { active, proposal: null, proposalOnly: true, brokerLeverage: 500, independentLimits: { currencyExposureReducePercent: "2", currencyExposureBlockPercent: "3" } };
+const view = { active, proposal: null, proposalOnly: true, approvedPolicyActive: false, approvedPolicyStale: false, brokerLeverage: 500, independentLimits: { currencyExposureReducePercent: "2", currencyExposureBlockPercent: "3" } };
 describe("Account LIVE risk policy", () => {
   beforeEach(() => request.mockReset());
   it("saves an explicit account proposal without showing it as active", async () => {
@@ -21,7 +21,8 @@ describe("Account LIVE risk policy", () => {
     fireEvent.change(screen.getByLabelText("Proposed effective leverage ceiling"), { target: { value: "500" } });
     fireEvent.click(screen.getByRole("button", { name: "Save proposal (not active)" }));
     expect(await screen.findByText("Proposal saved. Active LIVE limits have not changed.")).toBeInTheDocument();
-    expect(screen.getByText(/Active controls: 2% per trade/)).toBeInTheDocument();
+    expect(screen.getByText(/Baseline controls: 2% per trade/)).toBeInTheDocument();
+    expect(screen.getByLabelText("LIVE risk policy status")).toHaveTextContent("Pending review");
     expect(request).toHaveBeenLastCalledWith("/execution/account-live-risk-policy/proposal", {
       method: "POST", body: JSON.stringify({ brokerConnectionId: "account", maxTradeRiskPercent: "10", maxDailyLossPercent: "10", maxEffectiveLeverage: 500, preferredLots: "0.1" }),
     });
@@ -35,5 +36,77 @@ describe("Account LIVE risk policy", () => {
     await act(async () => { resolve(view); });
     await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("LIVE risk policy settings"));
     expect(screen.queryByLabelText("Preferred lot size")).not.toBeInTheDocument();
+  });
+});
+
+describe("read-only LIVE policy status", () => {
+  beforeEach(() => request.mockReset());
+
+  const approved = { ...view, approvedPolicyActive: true, profileRevision: 7,
+    active: { ...active, profileRevision: 7 } };
+
+  it.each([
+    [view, "Not approved — no proposal on file"],
+    [{ ...view, proposal: active }, "Pending review"],
+    [approved, "Approved policy (revision 7)"],
+    [{ ...approved, approvedPolicyStale: true }, "Stale"],
+    [{ ...approved, profileRevision: 8 }, "Policy status unavailable"],
+    [{ ...view, approvedPolicyActive: undefined }, "Policy status unavailable"],
+    [{ ...view, approvedPolicyActive: true, profileRevision: 7 }, "Policy status unavailable"],
+  ])("reports server evidence without inferring approval: %p", async (response, label) => {
+    request.mockResolvedValueOnce(response);
+    render(<AccountLiveRiskPolicy brokerConnectionId="account" />);
+    expect(screen.getByLabelText("LIVE risk policy status")).toHaveTextContent("Policy status unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    await screen.findByLabelText("Preferred lot size");
+    expect(screen.getByLabelText("LIVE risk policy status")).toHaveTextContent(label);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith("/execution/account-live-risk-policy?brokerConnectionId=account");
+  });
+
+  it("does not confuse a proposal on file with a separately approved revision", async () => {
+    request.mockResolvedValueOnce({ ...approved, proposal: { ...active, preferredLots: "0.2" } });
+    render(<AccountLiveRiskPolicy brokerConnectionId="account" />);
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    expect(await screen.findByText("Approved policy (revision 7)")).toBeInTheDocument();
+    expect(screen.getByText(/Submission alone does not establish approval/)).toBeInTheDocument();
+    expect(screen.getByText(/Approved controls: 2% per trade/)).toBeInTheDocument();
+  });
+
+  it("clears prior approval while refreshing and on a query failure", async () => {
+    let reject!: (reason: Error) => void;
+    request.mockResolvedValueOnce(approved).mockImplementationOnce(() => new Promise((_, r) => { reject = r; }));
+    render(<AccountLiveRiskPolicy brokerConnectionId="account" />);
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    await screen.findByText("Approved policy (revision 7)");
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    expect(screen.getByLabelText("LIVE risk policy status")).toHaveTextContent("Checking policy status");
+    expect(screen.queryByText("Approved policy (revision 7)")).not.toBeInTheDocument();
+    await act(async () => reject(new Error("network")));
+    expect(screen.getByLabelText("LIVE risk policy status")).toHaveTextContent("Policy status unavailable");
+    expect(screen.getByRole("alert")).toHaveTextContent("Account risk settings unavailable");
+    expect(screen.getByRole("button", { name: "Retry LIVE risk policy" })).toBeInTheDocument();
+  });
+
+  it("rejects malformed policy responses without rendering controls", async () => {
+    request.mockResolvedValueOnce({ ...approved, independentLimits: null });
+    render(<AccountLiveRiskPolicy brokerConnectionId="account" />);
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    await screen.findByRole("alert");
+    expect(screen.getByLabelText("LIVE risk policy status")).toHaveTextContent("Policy status unavailable");
+    expect(screen.queryByLabelText("Preferred lot size")).not.toBeInTheDocument();
+  });
+
+  it("removes loaded approval immediately when the account changes", async () => {
+    request.mockResolvedValueOnce(approved).mockResolvedValueOnce(view);
+    const { rerender } = render(<AccountLiveRiskPolicy brokerConnectionId="old" />);
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    await screen.findByText("Approved policy (revision 7)");
+    rerender(<AccountLiveRiskPolicy brokerConnectionId="new" />);
+    expect(screen.queryByText("Approved policy (revision 7)")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Preferred lot size")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    await screen.findByText("Not approved — no proposal on file");
+    expect(request).toHaveBeenLastCalledWith("/execution/account-live-risk-policy?brokerConnectionId=new");
   });
 });
