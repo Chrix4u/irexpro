@@ -74,7 +74,7 @@ export default function AiProtectionPage() {
       setSelectedMode(null);
       setSaveMessage({
         variant: "success",
-        text: `Trading mode saved (${updated.allowedTradingModes}, revision ${updated.revision}). Re-submit your LIVE risk policy proposal if trading LIVE.`,
+        text: `Trading mode saved (${updated.allowedTradingModes}). Re-submit your LIVE risk policy proposal if trading LIVE.`,
       });
     } catch (requestError) {
       setSaveMessage({ variant: "error", text: mapApiError(requestError).message });
