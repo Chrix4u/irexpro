@@ -183,8 +183,13 @@ export default function AiProtectionPage() {
               </Alert>
             )}
 
-                        <Card title="Effective trading mode" subtitle="Select automated execution permission for your risk profile.">
+              <Card title="Effective trading mode" subtitle="Select automated execution permission for your risk profile.">
               <p role="status">Current saved mode: <strong>{modeLabel(profile.allowedTradingModes)}</strong></p>
+              <p className="muted text-sm">
+                This is the saved profile setting, not proof of LIVE policy approval
+                or an active trading session.
+              </p>
+
               <div className="workspace-form-section mt-4" style={{ display: "grid", gap: "0.75rem", maxWidth: "480px" }}>
                 <label className="input-label" htmlFor="allowed-trading-mode">
                   Allowed trading mode
