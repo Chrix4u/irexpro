@@ -30,7 +30,7 @@ const baseTrade = (overrides: Partial<Trade> = {}): Trade =>
     signalId: null,
     idempotencyKey: 'k',
     instrument: 'EURUSD',
-    direction: 'BUY',
+    direction: TradeDirection.BUY,
     lotSize: '1.0000',
     requestedEntryPrice: '1.10000',
     fillPrice: '1.10000',
@@ -66,7 +66,7 @@ const baseOrder = (overrides: Partial<Order> = {}): Order =>
     orderKind: 'LIMIT',
     timeInForce: 'GTC',
     instrument: 'EURUSD',
-    direction: 'BUY',
+    direction: TradeDirection.BUY,
     requestedQuantity: '1.0000',
     requestedPrice: '1.10000',
     stopPrice: null,
@@ -84,7 +84,7 @@ const baseOrder = (overrides: Partial<Order> = {}): Order =>
 const providerClosedTrade = (overrides: Partial<BrokerClosedTrade> = {}): BrokerClosedTrade => ({
   externalOrderId: 'pos-1',
   instrument: 'EURUSD',
-  direction: 'BUY',
+  direction: TradeDirection.BUY,
   lotSize: '1.0000',
   openPrice: '1.10000',
   closePrice: '1.12000',
@@ -104,7 +104,7 @@ const providerOrder = (overrides: Partial<BrokerOrderState> = {}): BrokerOrderSt
   clientOrderId: 'client-1',
   status: 'FILLED',
   instrument: 'EURUSD',
-  direction: 'BUY',
+  direction: TradeDirection.BUY,
   requestedQuantity: '1.0000',
   filledQuantity: '1.0000',
   avgFillPrice: '1.10000',
@@ -119,7 +119,7 @@ const providerOrder = (overrides: Partial<BrokerOrderState> = {}): BrokerOrderSt
 
 describe('ReconciliationResolutionService', () => {
   let service: ReconciliationResolutionService;
-  let tradeRepo: { update: jest.Mock };
+  let tradeRepo: { manager: { transaction: jest.Mock }; update: jest.Mock };
   let orderService: {
     resolveReconciliation: jest.Mock;
     resolveReconciliationFillState: jest.Mock;
@@ -127,11 +127,12 @@ describe('ReconciliationResolutionService', () => {
     findByTradeId: jest.Mock;
     findReconcilableByTradeId: jest.Mock;
   };
-  let auditService: { log: jest.Mock };
+  let auditService: { log: jest.Mock; logInTransaction: jest.Mock };
   let eventBus: { publish: jest.Mock };
 
   beforeEach(async () => {
-    tradeRepo = { update: jest.fn().mockResolvedValue({ affected: 1 }) };
+    tradeRepo = {
+      manager: { transaction: jest.fn(async (fn: any) => fn({ getRepository: () => tradeRepo })) }, update: jest.fn().mockResolvedValue({ affected: 1 }) };
     orderService = {
       resolveReconciliation: jest.fn().mockResolvedValue(baseOrder()),
       resolveReconciliationFillState: jest.fn().mockResolvedValue(baseOrder()),
@@ -139,7 +140,7 @@ describe('ReconciliationResolutionService', () => {
       findByTradeId: jest.fn().mockResolvedValue(null),
       findReconcilableByTradeId: jest.fn().mockResolvedValue([]),
     };
-    auditService = { log: jest.fn().mockResolvedValue(undefined) };
+    auditService = { log: jest.fn().mockResolvedValue(undefined), logInTransaction: jest.fn().mockResolvedValue(undefined) };
     eventBus = { publish: jest.fn() };
 
     const module = await Test.createTestingModule({
@@ -335,7 +336,7 @@ describe('ReconciliationResolutionService', () => {
       const closed = await service.closeTradeFromProvider(baseTrade(), {
         externalOrderId: 'pos-1',
         instrument: 'EURUSD',
-        direction: 'BUY',
+        direction: TradeDirection.BUY,
         lotSize: '1.0000',
         openPrice: '1.10000',
         closePrice: '1.12000',
@@ -382,7 +383,7 @@ describe('ReconciliationResolutionService', () => {
       await service.closeTradeFromProvider(baseTrade(), {
         externalOrderId: 'pos-1',
         instrument: 'EURUSD',
-        direction: 'BUY',
+        direction: TradeDirection.BUY,
         lotSize: '1.0000',
         openPrice: '1.10000',
         closePrice: '1.09000',
@@ -405,7 +406,7 @@ describe('ReconciliationResolutionService', () => {
       await service.closeTradeFromProvider(baseTrade(), {
         externalOrderId: 'pos-1',
         instrument: 'EURUSD',
-        direction: 'BUY',
+        direction: TradeDirection.BUY,
         lotSize: '0.2000',
         openPrice: '1.10000',
         closePrice: '1.10020',
@@ -437,7 +438,7 @@ describe('ReconciliationResolutionService', () => {
       await service.closeTradeFromProvider(baseTrade(), {
         externalOrderId: 'pos-1',
         instrument: 'EURUSD',
-        direction: 'BUY',
+        direction: TradeDirection.BUY,
         lotSize: '1.0000',
         openPrice: '1.10000',
         closePrice: '1.10600',
@@ -473,7 +474,7 @@ describe('ReconciliationResolutionService', () => {
       await service.closeTradeFromProvider(pending, {
         externalOrderId: 'pos-1',
         instrument: 'EURUSD',
-        direction: 'BUY',
+        direction: TradeDirection.BUY,
         lotSize: '0.2000',
         openPrice: '1.11180',
         closePrice: '1.11283',
@@ -524,7 +525,7 @@ describe('ReconciliationResolutionService', () => {
       await service.closeTradeFromProvider(pending, {
         externalOrderId: 'pos-1',
         instrument: 'EURUSD',
-        direction: 'BUY',
+        direction: TradeDirection.BUY,
         lotSize: '0.2000',
         openPrice: '1.10000',
         closePrice: '1.09000',
@@ -1102,7 +1103,7 @@ describe('ReconciliationResolutionService', () => {
       await service.closeTradeFromProvider(baseTrade(), {
         externalOrderId: 'pos-1',
         instrument: 'EURUSD',
-        direction: 'BUY',
+        direction: TradeDirection.BUY,
         lotSize: '1.0000',
         openPrice: '1.10000',
         closePrice: '1.12000',
@@ -1181,7 +1182,7 @@ describe('ReconciliationResolutionService', () => {
       const recovered = await service.recoverTradeToOpen(working, {
         externalOrderId: 'position-7001',
         instrument: 'EURUSD',
-        direction: 'BUY',
+        direction: TradeDirection.BUY,
         lotSize: '1.0000',
         openPrice: '1.08651',
         currentPrice: '1.08700',
@@ -1419,15 +1420,13 @@ describe('ReconciliationResolutionService', () => {
           swap: '0.00',
         }),
       );
-      expect(auditService.log).toHaveBeenCalledWith(
-        expect.objectContaining({
+      expect(auditService.logInTransaction).toHaveBeenCalledWith(expect.objectContaining({
           action: AuditAction.TRADE_RECONCILED,
           metadata: expect.objectContaining({
             noBrokerOrder: true,
             noPositionMutation: true,
           }),
-        }),
-      );
+        }), expect.anything());
       expect(eventBus.publish).not.toHaveBeenCalled();
     });
     it('keeps broker execution time distinct from the original local observation', async () => {
@@ -1438,14 +1437,12 @@ describe('ReconciliationResolutionService', () => {
       };
       expect(await service.backfillClosedDemoSettlement(request(trade, [deal]))).toBe(true);
       expect(tradeRepo.update.mock.calls[0][1]).not.toHaveProperty('closedAt');
-      expect(auditService.log).toHaveBeenCalledWith(
-        expect.objectContaining({
+      expect(auditService.logInTransaction).toHaveBeenCalledWith(expect.objectContaining({
           action: AuditAction.TRADE_RECONCILED,
           metadata: expect.objectContaining({
             providerClosedAt: deal.closedAt.toISOString(),
           }),
-        }),
-      );
+        }), expect.anything());
       expect(eventBus.publish).not.toHaveBeenCalled();
     });
 
@@ -1478,7 +1475,7 @@ describe('ReconciliationResolutionService', () => {
         ).toBe(false);
       }
       expect(tradeRepo.update).not.toHaveBeenCalled();
-      expect(auditService.log).not.toHaveBeenCalled();
+      expect(auditService.logInTransaction).not.toHaveBeenCalled();
     });
     it('hydrates a manual-close record with an existing exit price, without rewriting it', async () => {
       const trade = baseTrade({
@@ -1520,7 +1517,7 @@ describe('ReconciliationResolutionService', () => {
         exitPrice: '0.83298',
       });
       expect(await service.backfillClosedDemoSettlement(request(trade))).toBe(false);
-      expect(auditService.log).not.toHaveBeenCalled();
+      expect(auditService.logInTransaction).not.toHaveBeenCalled();
     });
     const missingSwap = () =>
       baseTrade({
@@ -1560,7 +1557,7 @@ describe('ReconciliationResolutionService', () => {
         ),
       ).toBe(false);
       expect(tradeRepo.update).not.toHaveBeenCalled();
-      expect(auditService.log).not.toHaveBeenCalled();
+      expect(auditService.logInTransaction).not.toHaveBeenCalled();
     });
     it('does not repair swap for LIVE or ambiguous deals', async () => {
       expect(
@@ -1577,7 +1574,7 @@ describe('ReconciliationResolutionService', () => {
     it('does not audit swap repair after a concurrent write wins the CAS', async () => {
       tradeRepo.update.mockResolvedValueOnce({ affected: 0 });
       expect(await service.backfillClosedDemoSettlement(request(missingSwap()))).toBe(false);
-      expect(auditService.log).not.toHaveBeenCalled();
+      expect(auditService.logInTransaction).not.toHaveBeenCalled();
     });
 
     it('preserves an existing exactly matching swap while recovering missing economics', async () => {
@@ -1600,7 +1597,7 @@ describe('ReconciliationResolutionService', () => {
           await service.backfillClosedDemoSettlement(request(baseTrade({ ...missing(), swap }))),
         ).toBe(false);
         expect(tradeRepo.update).not.toHaveBeenCalled();
-        expect(auditService.log).not.toHaveBeenCalled();
+        expect(auditService.logInTransaction).not.toHaveBeenCalled();
       },
     );
     it('does not book settlement if the swap compare-and-set loses a race', async () => {
@@ -1614,7 +1611,7 @@ describe('ReconciliationResolutionService', () => {
         expect.objectContaining({ swap: '0.00000000' }),
         expect.anything(),
       );
-      expect(auditService.log).not.toHaveBeenCalled();
+      expect(auditService.logInTransaction).not.toHaveBeenCalled();
     });
     it('never writes ambiguous, incompatible or unsigned broker settlements', async () => {
       expect(
@@ -1640,7 +1637,7 @@ describe('ReconciliationResolutionService', () => {
           'DEMO settlement deferred for trade trade-1: NO_EXACT_PROVIDER_POSITION',
         );
         expect(tradeRepo.update).not.toHaveBeenCalled();
-        expect(auditService.log).not.toHaveBeenCalled();
+        expect(auditService.logInTransaction).not.toHaveBeenCalled();
         expect(eventBus.publish).not.toHaveBeenCalled();
       } finally {
         warn.mockRestore();
@@ -1649,7 +1646,7 @@ describe('ReconciliationResolutionService', () => {
     it('avoids double reconciliation after another worker wins the update', async () => {
       tradeRepo.update.mockResolvedValueOnce({ affected: 0 });
       expect(await service.backfillClosedDemoSettlement(request())).toBe(false);
-      expect(auditService.log).not.toHaveBeenCalled();
+      expect(auditService.logInTransaction).not.toHaveBeenCalled();
     });
   });
 
@@ -1666,6 +1663,74 @@ describe('ReconciliationResolutionService', () => {
       for (const [from, to] of exercised) {
         expect(() => TradeStateMachine.assertTransition(from, to)).not.toThrow();
       }
+    });
+
+    it('recovers LIVE settlement atomically with conversion-fee metadata and rolls back on audit failure', async () => {
+      const liveTrade = baseTrade({
+        status: TradeStatus.CLOSED,
+        instrument: 'EURGBP',
+        direction: TradeDirection.BUY,
+        lotSize: '0.5000',
+        fillPrice: '0.83310',
+        openedAt: new Date('2026-11-12T07:30:00.000Z'),
+        closedAt: new Date('2026-11-12T07:44:00.000Z'),
+        externalPositionId: '495062701',
+        externalOrderId: '495062700',
+      });
+      const liveDeal = providerClosedTrade({
+        externalOrderId: '495062701',
+        providerAccountId: '49506270',
+        instrument: 'EURGBP',
+        lotSize: '0.5000',
+        openPrice: '0.83310',
+        closePrice: '0.83298',
+        realisedPnl: '-2.88',
+        commission: '-1.20',
+        swap: '0.00',
+        closedAt: new Date('2026-11-12T07:44:00.000Z'),
+        pnlConversionFee: '-0.15',
+      });
+      expect(
+        await service.backfillClosedSettlement({
+          trade: liveTrade,
+          providerDeals: [liveDeal],
+          brokerId: 'pepperstone-ctrader',
+          accountType: 'LIVE',
+          observedAt: new Date('2026-11-12T07:45:00.000Z'),
+          isolation: {
+            expectedProviderAccountId: '49506270',
+            expectedCurrency: 'USD',
+            actualAccountCurrency: 'USD',
+          },
+        }),
+      ).toBe(true);
+      expect(auditService.logInTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: AuditAction.TRADE_RECONCILED,
+          metadata: expect.objectContaining({
+            accountType: 'LIVE',
+            pnlConversionFee: '-0.15',
+            hasNonZeroPnlConversionFee: true,
+          }),
+        }),
+        expect.anything(),
+      );
+
+      auditService.logInTransaction.mockRejectedValueOnce(new Error('AUDIT_INSERT_FAILED'));
+      await expect(
+        service.backfillClosedSettlement({
+          trade: liveTrade,
+          providerDeals: [liveDeal],
+          brokerId: 'pepperstone-ctrader',
+          accountType: 'LIVE',
+          observedAt: new Date('2026-11-12T07:45:00.000Z'),
+          isolation: {
+            expectedProviderAccountId: '49506270',
+            expectedCurrency: 'USD',
+            actualAccountCurrency: 'USD',
+          },
+        }),
+      ).rejects.toThrow('AUDIT_INSERT_FAILED');
     });
   });
 });
