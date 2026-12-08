@@ -46,6 +46,43 @@ export default function AiProtectionPage() {
   const current = !restoring && query?.ownerId === ownerId ? query : null;
   const profile = current?.profile ?? null;
   const error = current?.error ?? null;
+  const [selectedMode, setSelectedMode] = useState<"PAPER_ONLY" | "SEMI_AUTO" | "FULL_AUTO" | null>(null);
+  const [ackAccepted, setAckAccepted] = useState(false);
+  const [savingMode, setSavingMode] = useState(false);
+  const [saveMessage, setSaveMessage] = useState<{ variant: "success" | "error"; text: string } | null>(null);
+
+  const effectiveMode = selectedMode ?? (profile?.allowedTradingModes as "PAPER_ONLY" | "SEMI_AUTO" | "FULL_AUTO" | undefined) ?? "PAPER_ONLY";
+  const effectiveAck = ackAccepted || Boolean(profile?.riskAcknowledgementAccepted);
+
+  async function saveTradingMode() {
+    if (!ownerId || !profile) return;
+    if (!effectiveAck) {
+      setSaveMessage({ variant: "error", text: "Please check the risk acknowledgement box before saving." });
+      return;
+    }
+    setSavingMode(true);
+    setSaveMessage(null);
+    try {
+      const updated = await api.request<RiskProfile>("/risk/profile", {
+        method: "PATCH",
+        body: JSON.stringify({
+          allowedTradingModes: effectiveMode,
+          riskAcknowledgementAccepted: true,
+        }),
+      });
+      setQuery({ ownerId, profile: updated, error: null });
+      setSelectedMode(null);
+      setSaveMessage({
+        variant: "success",
+        text: `Trading mode saved (${updated.allowedTradingModes}, revision ${updated.revision}). Re-submit your LIVE risk policy proposal if trading LIVE.`,
+      });
+    } catch (requestError) {
+      setSaveMessage({ variant: "error", text: mapApiError(requestError).message });
+    } finally {
+      setSavingMode(false);
+    }
+  }
+
 
   useEffect(() => {
     setQuery(null);
