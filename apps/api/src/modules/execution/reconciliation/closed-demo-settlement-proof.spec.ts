@@ -195,11 +195,18 @@ describe('proveUniqueCtraderSettlement (LIVE isolation)', () => {
   const now = new Date('2026-12-07T01:06:00.000Z');
 
   it('matches LIVE settlement when account identity and currency match', () => {
-    const res = proveUniqueCtraderSettlement(liveTrade, [liveDeal], 'pepperstone-ctrader', 'LIVE', now, {
-      expectedProviderAccountId: '49506270',
-      expectedCurrency: 'USD',
-      actualAccountCurrency: 'USD',
-    });
+    const res = proveUniqueCtraderSettlement(
+      liveTrade,
+      [liveDeal],
+      'pepperstone-ctrader',
+      'LIVE',
+      now,
+      {
+        expectedProviderAccountId: '49506270',
+        expectedCurrency: 'USD',
+        actualAccountCurrency: 'USD',
+      },
+    );
     expect(res.matched).toBe(true);
   });
 

@@ -19,7 +19,10 @@ import {
 } from '../../broker/interfaces/broker-adapter.interface';
 import { compareDecimal } from './reconciliation-comparator';
 import { ExactDecimal } from '../../../common/utils/exact-decimal';
-import { proveUniqueCtraderSettlement, SettlementAccountIsolation } from './closed-demo-settlement-proof';
+import {
+  proveUniqueCtraderSettlement,
+  SettlementAccountIsolation,
+} from './closed-demo-settlement-proof';
 
 /**
  * Broker-reported CLOSE economics are a terminal, independently observed P&L
@@ -151,7 +154,9 @@ export class ReconciliationResolutionService {
       input.isolation,
     );
     if (!proof.matched) {
-      this.logger.warn(`${accountLabel} settlement deferred for trade ${trade.id}: ${proof.reason}`);
+      this.logger.warn(
+        `${accountLabel} settlement deferred for trade ${trade.id}: ${proof.reason}`,
+      );
       return false;
     }
     const p = proof.provider;

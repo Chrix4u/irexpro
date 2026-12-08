@@ -267,6 +267,7 @@ export interface CtraderPosition {
   commission?: number;
   usedMargin?: number;
   moneyDigits?: number;
+  pnlConversionFee?: number;
   guaranteedStopLoss?: boolean;
   trailingStopLoss?: boolean;
 }

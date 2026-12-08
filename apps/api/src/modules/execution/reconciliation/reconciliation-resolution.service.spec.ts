@@ -132,7 +132,9 @@ describe('ReconciliationResolutionService', () => {
 
   beforeEach(async () => {
     tradeRepo = {
-      manager: { transaction: jest.fn(async (fn: any) => fn({ getRepository: () => tradeRepo })) }, update: jest.fn().mockResolvedValue({ affected: 1 }) };
+      manager: { transaction: jest.fn(async (fn: any) => fn({ getRepository: () => tradeRepo })) },
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
+    };
     orderService = {
       resolveReconciliation: jest.fn().mockResolvedValue(baseOrder()),
       resolveReconciliationFillState: jest.fn().mockResolvedValue(baseOrder()),
@@ -140,7 +142,10 @@ describe('ReconciliationResolutionService', () => {
       findByTradeId: jest.fn().mockResolvedValue(null),
       findReconcilableByTradeId: jest.fn().mockResolvedValue([]),
     };
-    auditService = { log: jest.fn().mockResolvedValue(undefined), logInTransaction: jest.fn().mockResolvedValue(undefined) };
+    auditService = {
+      log: jest.fn().mockResolvedValue(undefined),
+      logInTransaction: jest.fn().mockResolvedValue(undefined),
+    };
     eventBus = { publish: jest.fn() };
 
     const module = await Test.createTestingModule({
@@ -1420,13 +1425,16 @@ describe('ReconciliationResolutionService', () => {
           swap: '0.00',
         }),
       );
-      expect(auditService.logInTransaction).toHaveBeenCalledWith(expect.objectContaining({
+      expect(auditService.logInTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({
           action: AuditAction.TRADE_RECONCILED,
           metadata: expect.objectContaining({
             noBrokerOrder: true,
             noPositionMutation: true,
           }),
-        }), expect.anything());
+        }),
+        expect.anything(),
+      );
       expect(eventBus.publish).not.toHaveBeenCalled();
     });
     it('keeps broker execution time distinct from the original local observation', async () => {
@@ -1437,12 +1445,15 @@ describe('ReconciliationResolutionService', () => {
       };
       expect(await service.backfillClosedDemoSettlement(request(trade, [deal]))).toBe(true);
       expect(tradeRepo.update.mock.calls[0][1]).not.toHaveProperty('closedAt');
-      expect(auditService.logInTransaction).toHaveBeenCalledWith(expect.objectContaining({
+      expect(auditService.logInTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({
           action: AuditAction.TRADE_RECONCILED,
           metadata: expect.objectContaining({
             providerClosedAt: deal.closedAt.toISOString(),
           }),
-        }), expect.anything());
+        }),
+        expect.anything(),
+      );
       expect(eventBus.publish).not.toHaveBeenCalled();
     });
 

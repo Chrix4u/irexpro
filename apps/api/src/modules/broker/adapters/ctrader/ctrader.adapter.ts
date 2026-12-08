@@ -3009,7 +3009,9 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
           },
           2_000,
         );
-        const payload = expectCtraderPayload(response, CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES) as { deal?: CtraderDeal[] };
+        const payload = expectCtraderPayload(response, CTRADER_PAYLOAD_TYPE.DEAL_LIST_RES) as {
+          deal?: CtraderDeal[];
+        };
         const matched = (payload.deal ?? []).find(
           (d) =>
             d.dealId === deal.dealId &&
