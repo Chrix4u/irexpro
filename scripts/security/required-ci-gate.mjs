@@ -73,6 +73,8 @@ const WORKFLOW_RULES = [
       'package.json',
       '.github/workflows/deployment-script-safety.yml',
       '.github/workflows/main-staging-release-gate.yml',
+      '.github/workflows/production-maintenance.yml',
+      'docs/runbooks/subsequent-release-maintenance-phase-commands.template',
       '.github/workflows/staging-deploy.yml',
       '.github/workflows/six-pair-research-run.yml',
       '.github/workflows/vps-ops-control.yml',
