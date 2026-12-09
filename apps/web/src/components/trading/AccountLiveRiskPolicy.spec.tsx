@@ -110,3 +110,30 @@ describe("read-only LIVE policy status", () => {
     expect(request).toHaveBeenLastCalledWith("/execution/account-live-risk-policy?brokerConnectionId=new");
   });
 });
+
+describe("LIVE risk proposal guidance", () => {
+  beforeEach(() => request.mockReset());
+  it("separates reported limits from editable proposals and explains activation timing", async () => {
+    request.mockResolvedValueOnce({ ...view, proposal: { ...active, preferredLots: "0.04" } });
+    render(<AccountLiveRiskPolicy brokerConnectionId="account" />);
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    await screen.findByRole("heading", { name: "Current reported limits" });
+    expect(screen.getByRole("heading", { name: "Propose new limits" })).toBeInTheDocument();
+    expect(screen.getByText(/Refreshing the page or restarting AI trading does not approve it/)).toBeInTheDocument();
+    expect(screen.getByText(/Approval requires ended trading sessions/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Preferred lot size")).toHaveValue(0.04);
+    expect(screen.getByText("Baseline controls: 2% per trade; effective leverage ceiling 1:30. Broker leverage 1:500. Other portfolio controls also apply.")).toBeInTheDocument();
+    expect(screen.getByText(/Both exposure thresholds and acknowledgment are required/)).toBeInTheDocument();
+  });
+
+  it("keeps review acknowledgment mandatory for a complete exposure proposal", async () => {
+    request.mockResolvedValueOnce(view);
+    render(<AccountLiveRiskPolicy brokerConnectionId="account" />);
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    fireEvent.change(await screen.findByLabelText("Proposed currency-exposure reduction threshold (%)"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Proposed currency-exposure blocking threshold (%)"), { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save proposal (not active)" }));
+    expect(await screen.findByText(/Choose both exposure thresholds and acknowledge the exact proposal/)).toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+});
