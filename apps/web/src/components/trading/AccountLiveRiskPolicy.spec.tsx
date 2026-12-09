@@ -137,3 +137,56 @@ describe("LIVE risk proposal guidance", () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("self-service owner authorization", () => {
+  const ownerLimits = {
+    maxTradeRiskPercent: "2", maxDailyLossPercent: "4", maxEffectiveLeverage: 30,
+    maxCurrencyExposureReducePercent: 2, maxCurrencyExposureBlockPercent: 3,
+  };
+  const ownerView = {
+    ...view, profileRevision: 7, brokerLeverage: 30, ownerAuthorizationLimits: ownerLimits,
+    authorizationKind: null,
+  };
+  const configured = {
+    ...active, maxTradeRiskPercent: "2", maxDailyLossPercent: "4",
+    maxEffectiveLeverage: 30, preferredLots: "0.04", profileRevision: 8,
+    currencyExposureReducePercent: 1.5, currencyExposureBlockPercent: 2.5,
+  };
+  beforeEach(() => request.mockReset());
+
+  it("authorizes exact settings only after explicit consent and refreshes verified status", async () => {
+    request.mockResolvedValueOnce(ownerView)
+      .mockResolvedValueOnce({ sessionStarted: false, approvedPolicy: configured })
+      .mockResolvedValueOnce({ ...ownerView, profileRevision: 8, approvedPolicyActive: true,
+        authorizationKind: "OWNER_SELF_SERVICE", active: configured });
+    render(<AccountLiveRiskPolicy brokerConnectionId="account" />);
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    await screen.findByRole("heading", { name: "My trading preferences" });
+    expect(screen.getByRole("button", { name: "Authorize & save settings" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Preferred lot size"), { target: { value: "0.04" } });
+    fireEvent.change(screen.getByLabelText("Proposed currency-exposure reduction threshold (%)"), { target: { value: "1.5" } });
+    fireEvent.change(screen.getByLabelText("Proposed currency-exposure blocking threshold (%)"), { target: { value: "2.5" } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Authorize & save settings" }));
+    expect(await screen.findByText(/Settings authorized and saved/)).toBeInTheDocument();
+    expect(screen.getByLabelText("LIVE risk policy status")).toHaveTextContent("Authorized settings (revision 8)");
+    expect(request).toHaveBeenNthCalledWith(2, "/risk/account-live-policy/authorize", {
+      method: "POST",
+      body: JSON.stringify({ brokerConnectionId: "account", maxTradeRiskPercent: "2",
+        maxDailyLossPercent: "4", maxEffectiveLeverage: 30, preferredLots: "0.04",
+        expectedProfileRevision: 7, currencyExposureReducePercent: 1.5,
+        currencyExposureBlockPercent: 2.5, acknowledgeRisk: true }),
+    });
+  });
+
+  it("blocks authorization when broker leverage is unverified", async () => {
+    request.mockResolvedValueOnce({ ...ownerView, brokerLeverage: null });
+    render(<AccountLiveRiskPolicy brokerConnectionId="account" />);
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    await screen.findByRole("heading", { name: "My trading preferences" });
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(screen.getByRole("button", { name: "Authorize & save settings" })).toBeDisabled();
+    expect(screen.getByText(/Broker leverage is not verified yet/)).toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+});
