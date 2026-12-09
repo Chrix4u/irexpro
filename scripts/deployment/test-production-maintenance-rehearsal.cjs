@@ -973,3 +973,100 @@ test("planner opening-evidence decision: a proven NULL-position candidate never 
   }
   assert.equal(requiresCompleteOpeningDealProof("300200101", null), false);
 });
+
+
+// Subsequent-release regression cases are pure fixtures. No production DB,
+// broker, credentials or historical repair operations are used.
+test("subsequent windows replace both adjudication phases with fresh baseline evidence", () => {
+  const phases = (...names) => names.map((phase, i) => ({
+    receipt: { phase, status: "PASS", index: i + 1 },
+  }));
+  const fenced = phases("preverify", "backup", "drain", "fence-acquire");
+  assert.equal(orchestrator.canRunPhase(fenced, "migrate-apply", true).reason,
+    "ROLLBACK_VERIFICATION_REQUIRED");
+  const migrated = phases("preverify", "backup", "drain", "fence-acquire",
+    "rollback-verify", "migrate-apply");
+  assert.equal(orchestrator.nextPhase(migrated, true), "baseline-verify");
+  assert.equal(orchestrator.nextPhase(migrated), "adjudicate-preview");
+  assert.equal(orchestrator.canRunPhase(migrated, "adjudicate-preview", true).ok, false);
+  assert.equal(orchestrator.canRunPhase(migrated, "adjudicate-apply", true).ok, false);
+  assert.equal(orchestrator.canRunPhase(migrated, "deliver-runtime", true).ok, false);
+  const complete = phases("preverify", "backup", "drain", "fence-acquire",
+    "rollback-verify", "migrate-apply", "baseline-verify", "accounting-verify",
+    "deliver-runtime", "health-verify");
+  assert.deepEqual(orchestrator.subsequentAuditOrderBlockers(complete), []);
+  assert.equal(orchestrator.canRunPhase(complete, "fence-release", true).ok, true);
+  assert.equal(orchestrator.canRunPhase(complete, "fence-release").ok, false);
+  assert.equal(orchestrator.canRunPhase(complete.filter(x => x.receipt.phase !== "health-verify"),
+    "fence-release", true).ok, false);
+  assert.ok(orchestrator.subsequentAuditOrderBlockers(complete.filter(x => x.receipt.phase !== "baseline-verify")).length);
+  assert.ok(orchestrator.subsequentAuditOrderBlockers([...migrated,
+    ...phases("adjudicate-preview")]).length);
+});
+
+test("subsequent baseline rejects incomplete or altered historical accounting and ledger", () => {
+  const ctx = {adjudication: {expectedCandidates: 2, expectedSettlements: 1, expectedExceptions: 1}};
+  const ledger = [{timestamp: "1796270005000", name: "Fixture1796270005000"}];
+  const evidence = {disposedOrders: 2, closureObservations: 2,
+    settlementReceipts: 1, unresolvedOrders: 1, exceptionOrders: 1,
+    fillEvidenceRows: 3, bookedOrders: 3, nativeBookedOrderLedgerMismatches: 0,
+    orphanFillEvidence: 0, duplicateFillEvidenceDealIds: 0, appendOnlyTriggersMissing: 0,
+    tradesClosedWithNullEconomics: 0, legacyFilledOrdersWithoutNativeEvidence: 0,
+    dispositionLedgerMismatches: 0, orphanClosureObservations: 0,
+    settlementTradeMismatches: 0};
+  assert.deepEqual(orchestrator.subsequentBaselineBlockers(ctx, ledger, ledger, evidence), []);
+  assert.ok(orchestrator.subsequentBaselineBlockers(ctx, ledger, [], evidence).length);
+  for (const key of ["disposedOrders", "closureObservations", "settlementReceipts",
+    "unresolvedOrders", "exceptionOrders", "tradesClosedWithNullEconomics",
+    "settlementTradeMismatches", "nativeBookedOrderLedgerMismatches", "orphanClosureObservations",
+    "appendOnlyTriggersMissing"]) {
+    assert.ok(orchestrator.subsequentBaselineBlockers(ctx, ledger, ledger,
+      {...evidence, [key]: evidence[key] + 1}).length, key);
+  }
+});
+
+test("subsequent release proof binds candidate, run, ledger, fence and reviewed counts", () => {
+  const ctx = {approvedSha: "a".repeat(40), hostedRunId: 123,
+    adjudication: {expectedCandidates: 2, expectedSettlements: 1, expectedExceptions: 1}};
+  const evidence = {windowKind: "subsequent", readOnly: true, approvedSha: ctx.approvedSha,
+    hostedRunId: 123, fenceRevision: "7", ledgerDigest: "c".repeat(64),
+    disposedOrders: 2, closureObservations: 2, settlementReceipts: 1,
+    unresolvedOrders: 1, exceptionOrders: 1};
+  const make = (proof) => [
+    {receipt: {index: 4, phase: "fence-acquire", status: "PASS", evidence: {revision: "7"}}},
+    {receipt: {index: 6, phase: "migrate-apply", status: "PASS", evidence: {ledgerDigestAfter: "c".repeat(64)}}},
+    {receipt: {index: 7, phase: "baseline-verify", status: "PASS", evidence: proof}},
+  ];
+  assert.deepEqual(orchestrator.subsequentProofBlockers(ctx, make(evidence), {revision: "7"}), []);
+  for (const [key, value] of Object.entries({readOnly: false, windowKind: "initial",
+    approvedSha: "b".repeat(40), hostedRunId: 456, fenceRevision: "8",
+    ledgerDigest: "d".repeat(64), disposedOrders: 3, closureObservations: 1,
+    settlementReceipts: 0, unresolvedOrders: 2, exceptionOrders: 0})) {
+    assert.ok(orchestrator.subsequentProofBlockers(ctx, make({...evidence, [key]: value}), {revision: "7"}).length, key);
+  }
+  assert.ok(orchestrator.subsequentProofBlockers(ctx, make(evidence).slice(0, 2), {revision: "7"}).length);
+  assert.ok(orchestrator.subsequentProofBlockers(ctx, make(evidence), {revision: "8"}).length);
+  const reordered = make(evidence); reordered[2].receipt.index = 5;
+  assert.ok(orchestrator.subsequentProofBlockers(ctx, reordered, {revision: "7"}).length);
+});
+
+test("subsequent release refuses stale, substituted and tampered backup evidence", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subsequent-backup-test-"));
+  try {
+    const dumpPath = path.join(dir, "fixture.dump");
+    fs.writeFileSync(dumpPath, "fixture", {mode: 0o600});
+    const latest = {fileName: "backup.json", completedAt: "2026-01-01T00:00:00Z",
+      dumpPath, dumpSha256: crypto.createHash("sha256").update("fixture").digest("hex"),
+      dumpSizeBytes: 7, database: "fixture", migrationCount: 1};
+    const receipts = [{receipt: {phase: "backup", status: "PASS", evidence: {latest}}}];
+    assert.deepEqual(orchestrator.subsequentBackupBlockers({}, receipts, {status: "PASS", latest}), []);
+    assert.ok(orchestrator.subsequentBackupBlockers({}, receipts, {status: "HOLD"}).length);
+    assert.ok(orchestrator.subsequentBackupBlockers({}, receipts, {status: "PASS",
+      latest: {...latest, completedAt: "2026-01-01T01:00:00Z"}}).length);
+    assert.deepEqual(orchestrator.verifySubsequentBackupDump(latest), []);
+    fs.writeFileSync(dumpPath, "altered");
+    assert.ok(orchestrator.verifySubsequentBackupDump(latest).includes("SUBSEQUENT_BACKUP_DUMP_DIGEST_MISMATCH"));
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});
