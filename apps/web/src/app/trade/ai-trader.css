@@ -3380,3 +3380,214 @@
   .ai-cockpit__timeframes { width: 100%; }
   .ai-cockpit__timeframes button { flex: 1; }
 }
+
+
+/* Account-scoped LIVE risk policy. Keep the proposal visually separate from active limits. */
+.live-policy {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+  width: 100%;
+  padding: clamp(0.8rem, 1.5vw, 1.15rem);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-card, var(--card));
+  color: var(--text-primary);
+  box-sizing: border-box;
+  line-height: 1.5;
+}
+.live-policy__header, .live-policy__section-head, .live-policy__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+.live-policy__heading { flex: 1 1 12rem; min-width: 0; }
+.live-policy__eyebrow {
+  display: block;
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.live-policy h3, .live-policy h4, .live-policy p { margin: 0; }
+.live-policy h3 { font-size: 1.05rem; font-weight: 700; letter-spacing: -0.02em; }
+.live-policy h4 { font-size: 0.88rem; font-weight: 700; }
+.live-policy__heading p, .live-policy__note, .live-policy__feedback, .live-policy__field small {
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+.live-policy__refresh, .live-policy__save {
+  min-height: 42px;
+  border-radius: 10px;
+  padding: 0.62rem 0.9rem;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: normal;
+}
+.live-policy__refresh {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-primary);
+}
+.live-policy__refresh:hover:not(:disabled) { background: var(--muted); }
+.live-policy__save {
+  border: 1px solid #0f766e;
+  background: #0f766e;
+  color: #fff;
+}
+.live-policy__save:hover:not(:disabled) { background: #115e59; }
+.live-policy button:disabled, .live-policy input:disabled { opacity: 0.6; cursor: not-allowed; }
+.live-policy button:focus-visible, .live-policy input:focus-visible, .live-policy summary:focus-visible {
+  outline: 2px solid var(--brand, #0d9488);
+  outline-offset: 3px;
+}
+.live-policy__status {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+.live-policy__indicator {
+  flex: 0 0 9px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.live-policy__indicator--approved { background: var(--success, #16a34a); }
+.live-policy__indicator--pending { background: var(--warning, #d97706); }
+.live-policy__indicator--stale { background: var(--danger, #dc2626); }
+.live-policy__current, .live-policy__proposal {
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+}
+.live-policy__current {
+  padding: 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.live-policy__section-head > span {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+.live-policy__metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 115px), 1fr));
+  gap: 0.5rem;
+}
+.live-policy__metrics > div {
+  display: grid;
+  gap: 0.22rem;
+  padding: 0.6rem;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.live-policy__metrics span, .live-policy__limits span {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.live-policy__metrics strong {
+  font-size: 1.17rem;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.live-policy__limits { display: grid; gap: 0.45rem; }
+.live-policy__limits > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: 0.76rem;
+}
+.live-policy__limits strong { text-align: right; flex-shrink: 0; }
+.live-policy__proposal { border-top: 1px solid var(--border); padding-top: 0.85rem; }
+.live-policy__notice {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--warning, #d97706);
+  border-radius: 8px;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+.live-policy__notice strong { color: var(--text-primary); }
+.live-policy__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 0.85rem 0.65rem;
+  align-items: start;
+}
+.live-policy__field, .live-policy__field label { display: grid; gap: 0.35rem; min-width: 0; }
+.live-policy__field label {
+  font-size: 0.76rem;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+.live-policy__field input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.live-policy__exposure {
+  margin: 0;
+  min-width: 0;
+  padding: 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.live-policy__exposure legend { padding: 0 0.3rem; font-size: 0.8rem; font-weight: 650; }
+.live-policy__exposure > p { margin-bottom: 0.65rem; }
+.live-policy__acknowledgement {
+  display: flex;
+  gap: 0.65rem;
+  align-items: flex-start;
+  padding: 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 0.76rem;
+}
+.live-policy__acknowledgement input {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin: 0.1rem 0 0;
+  accent-color: #0f766e;
+}
+.live-policy__reference { color: var(--text-secondary); font-size: 0.74rem; }
+.live-policy__reference summary { cursor: pointer; }
+.live-policy__reference p { margin-top: 0.4rem; overflow-wrap: anywhere; }
+.live-policy__actions { padding-top: 0.2rem; }
+.live-policy__actions p { flex: 1 1 9rem; }
+.live-policy__feedback:not(.live-policy__feedback--visible) { margin: 0; height: 0; }
+.live-policy__feedback--visible { padding: 0.65rem; border: 1px solid var(--border); border-radius: 9px; }
+.live-policy__feedback--visible[role="alert"] { border-inline-start: 3px solid var(--danger, #dc2626); }
