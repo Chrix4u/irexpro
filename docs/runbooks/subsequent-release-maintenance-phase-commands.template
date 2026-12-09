@@ -1,0 +1,251 @@
+AUTHORIZED SUBSEQUENT-RELEASE PRODUCTION MAINTENANCE
+====================================================
+
+Exact approved revision: @APPROVED_SHA@
+Hosted runtime build: @HOSTED_RUN_ID@
+Operator: @OPERATOR_LABEL@
+Maximum backup age: @MAX_BACKUP_AGE_MINUTES@ minutes
+Reviewed historical dispositions: @EXPECTED_CANDIDATES@
+Reviewed preserved exceptions: @EXPECTED_EXCEPTIONS@
+Reviewed settlement receipts: @EXPECTED_SETTLEMENTS@
+Reviewed pending migrations: @EXPECTED_PENDING_JSON@
+
+This package is generated only by the protected production-maintenance
+workflow after independent environment approval and exact-main certification.
+Do not execute the initial historical reconciliation package. Do not import
+its audit receipts. No broker requests, new orders, trade cancellations, risk
+changes or session starts are authorized by this package. Every HOLD stops
+the window; retain the actual predecessor and backup. Execute the sections
+in order with the reviewed supervision/rollback procedure, not as an
+unattended script.
+
+1. BEFORE THE WINDOW — AUTHENTICATION, CONFIGURATION AND ROLLBACK
+----------------------------------------------------------------
+# Independently verify the successful protected workflow run and its exact
+# authorization artifact against GitHub metadata. The authorization must
+# bind the candidate SHA, hosted run, operator, maintenance kind, backup age
+# and all reviewed counts/migration names shown above. A prior release's
+# authorization is not reusable. Retain the original private artifact.
+set -Eeuo pipefail
+umask 077
+: "${RELEASES:?canonical private hosted releases root}"
+: "${IREXPRO_PRIVATE_CONFIG:?independently reviewed private API config}"
+: "${IREXPRO_PRIVATE_INVENTORY_ROOT:?independently reviewed inventory root}"
+: "${IREXPRO_PRIVATE_INVENTORY:?approved inventory filename for this exact SHA}"
+: "${IREXPRO_REVIEWED_SOURCE:?reviewed source checkout at exact SHA}"
+: "${PREDECESSOR_SHA:?actual running predecessor SHA}"
+: "${PREDECESSOR_KIND:?packaged-release or legacy-checkout}"
+: "${BACKUPS:?private directory of restore-verified backup manifests}"
+: "${RESTORE_VERIFICATION_FILE:?private full isolated restore proof}"
+export RELEASES IREXPRO_PRIVATE_CONFIG BACKUPS PREDECESSOR_KIND PREDECESSOR_SHA
+export PREDECESSOR_ROOT="${PREDECESSOR_ROOT:-}"
+export CERTIFIED="$RELEASES/@APPROVED_SHA@"
+test "$(git -C "$IREXPRO_REVIEWED_SOURCE" rev-parse HEAD)" = "@APPROVED_SHA@"
+git -C "$IREXPRO_REVIEWED_SOURCE" diff --quiet
+git -C "$IREXPRO_REVIEWED_SOURCE" diff --cached --quiet
+test "$(stat -c '%a' "$IREXPRO_PRIVATE_CONFIG")" = "600"
+python3 "$CERTIFIED/api/maintenance/verify-hosted-maintenance-layout.py" \
+  --release "$CERTIFIED" --sha "@APPROVED_SHA@" --run-id @HOSTED_RUN_ID@
+
+# This validates local integrity, NOT independent approval. Separately
+# inspect and retain the independent private inventory/config/model review
+# and the reviewed PM2 cutover proposal (including actual overrides, owner,
+# current runtime identity, models, logging, risk and authority settings).
+python3 "$IREXPRO_REVIEWED_SOURCE/scripts/deployment/private-runtime-preflight.py" \
+  --root "$IREXPRO_PRIVATE_INVENTORY_ROOT" --inventory "$IREXPRO_PRIVATE_INVENTORY" \
+  --sha "@APPROVED_SHA@"
+
+# Read only the database identity from the approved config parser; never
+# print credentials or source a configuration file as shell code.
+DB_NAME="$(node - "$CERTIFIED" <<'JS'
+const path = require("node:path");
+const api = path.join(process.argv[2], "api");
+const cfg = require(path.join(api, "maintenance/maintenance-runtime-paths.cjs")).databaseConfig(api, process.env);
+if (!cfg.database) throw Error("HOLD: approved database identity missing");
+process.stdout.write(cfg.database);
+JS
+)"
+export DB_NAME
+
+# BEFORE draining, check the already-reconciled accounting and reviewed
+# pending migrations read-only. Use the merged baseline verifier when the
+# expected pending set is empty; otherwise the reviewed exact-prefix ledger
+# plan and accounting evidence must be checked separately. Never derive
+# approval counts automatically from a database just to get a PASS.
+node "$CERTIFIED/api/maintenance/maintenance-verify.cjs" --domain accounting
+# If reviewed pending migrations are []:
+# node "$IREXPRO_REVIEWED_SOURCE/scripts/deployment/verify-subsequent-release-baseline.cjs" \
+#   "$CERTIFIED" "@APPROVED_SHA@" @HOSTED_RUN_ID@ \
+#   @EXPECTED_CANDIDATES@ @EXPECTED_SETTLEMENTS@ @EXPECTED_EXCEPTIONS@
+
+2. RESTORE-VERIFIED BACKUP — ORIGINAL DUMP TIME, NOT RECEIPT TIME
+----------------------------------------------------------------
+# A current manifest must refer to a full successfully restored dump, with
+# source snapshot/restore accounting and exact SHA-256 migration ledger
+# evidence. If stale, perform a fresh consistent-snapshot pg_dump and full
+# isolated restoration, compare migration identities and accounting, then
+# record a manifest with the actual original dump completion time using
+# recordBackupManifest. Do not grant the application role CREATEDB or restore
+# over production. No backup date may be extended by re-recording a receipt.
+node "$CERTIFIED/api/maintenance/maintenance-verify.cjs" \
+  --domain backup --manifest-dir "$BACKUPS" \
+  --max-age-minutes @MAX_BACKUP_AGE_MINUTES@ --expected-database "$DB_NAME"
+node - "$CERTIFIED" "$BACKUPS" "$RESTORE_VERIFICATION_FILE" <<'JS'
+const fs = require("node:fs");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const [root, manifests, proofFile] = process.argv.slice(2);
+const verify = require(path.join(root, "api/maintenance/maintenance-verify.cjs"));
+const privateJson = file => {
+  const st = fs.lstatSync(file);
+  assert(st.isFile() && !st.isSymbolicLink() && !(st.mode & 0o077));
+  return JSON.parse(fs.readFileSync(file, "utf8"));
+};
+assert(!(fs.statSync(manifests).mode & 0o077));
+const entries = fs.readdirSync(manifests).filter(x => x.endsWith(".json"))
+  .map(fileName => ({fileName, manifest: privateJson(path.join(manifests, fileName))}));
+const verdict = verify.verifyBackupFreshness(entries, {
+  maxAgeMinutes: @MAX_BACKUP_AGE_MINUTES@, expectedDatabase: process.env.DB_NAME,
+});
+assert.equal(verdict.status, "PASS");
+const manifest = entries.find(e => e.fileName === verdict.latest.fileName).manifest;
+const proof = privateJson(proofFile);
+assert.equal(proof.isolatedRestore, "PASS");
+assert.equal(proof.sourceSnapshotMatches, true);
+assert.equal(proof.accountingStatus, "PASS");
+assert.equal(proof.completedAt, manifest.completedAt);
+assert.equal(proof.migrationCount, manifest.migrationCount);
+assert.equal(proof.migrationDigest, manifest.migrationDigest);
+assert.equal(proof.criticalAccounting.disposedOrders, @EXPECTED_CANDIDATES@);
+assert.equal(proof.criticalAccounting.closureObservations, @EXPECTED_CANDIDATES@);
+assert.equal(proof.criticalAccounting.settlementReceipts, @EXPECTED_SETTLEMENTS@);
+assert.equal(proof.criticalAccounting.unresolvedOrders, @EXPECTED_EXCEPTIONS@);
+assert.equal(proof.criticalAccounting.exceptionOrders, @EXPECTED_EXCEPTIONS@);
+console.log("RESTORE_VERIFICATION_MATCHES_FRESH_BACKUP");
+JS
+
+3. NEW IMMUTABLE CONTEXT AND AUDIT WINDOW
+----------------------------------------
+export MAINT="$CERTIFIED/maintenance-window-subsequent-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -m 700 "$MAINT"
+# Leave EXISTING_FENCE_TOKEN_FILE unset for an unheld fence. Only set it if
+# adopting a genuine, currently owned fence; never reuse the old audit chain.
+export EXISTING_FENCE_TOKEN_FILE="${EXISTING_FENCE_TOKEN_FILE:-}"
+python3 - "$MAINT/context.json" <<'PY'
+import json, os, sys
+e = os.environ
+m = e["MAINT"]
+ctx = {
+    "mode": "production",
+    "subsequentRelease": True,
+    "operatorLabel": "@OPERATOR_LABEL@",
+    "approvedSha": "@APPROVED_SHA@",
+    "hostedRunId": @HOSTED_RUN_ID@,
+    "auditDir": m + "/audit",
+    "backup": {"manifestDir": e["BACKUPS"],
+               "maxAgeMinutes": @MAX_BACKUP_AGE_MINUTES@,
+               "expectedDatabase": e["DB_NAME"]},
+    "drain": {"processStateFile": m + "/process-state.json",
+              "ingressStateFile": m + "/ingress-state.json"},
+    "adjudication": {"expectedCandidates": @EXPECTED_CANDIDATES@,
+                     "expectedExceptions": @EXPECTED_EXCEPTIONS@,
+                     "expectedSettlements": @EXPECTED_SETTLEMENTS@},
+    "migration": {"expectedPending": json.loads(r'@EXPECTED_PENDING_JSON@')},
+    "runtime": {"releasesRoot": e["RELEASES"],
+                "predecessorSha": e["PREDECESSOR_SHA"],
+                "predecessorKind": e["PREDECESSOR_KIND"],
+                "activationFile": m + "/activation-evidence.json"},
+    "health": {"probeFile": m + "/health-probes.json"},
+    "apiRoot": e["CERTIFIED"] + "/api",
+}
+if e["PREDECESSOR_KIND"] == "legacy-checkout":
+    ctx["runtime"]["predecessorRoot"] = e["PREDECESSOR_ROOT"]
+if e.get("EXISTING_FENCE_TOKEN_FILE"):
+    ctx["existingFenceTokenFile"] = e["EXISTING_FENCE_TOKEN_FILE"]
+with open(sys.argv[1], "x") as out:
+    json.dump(ctx, out, indent=2)
+os.chmod(sys.argv[1], 0o600)
+PY
+ORCH() { node "$CERTIFIED/api/maintenance/production-maintenance-orchestrator.cjs" \
+  --context "$MAINT/context.json" --subsequent-release "$@"; }
+ORCH --phase preverify
+ORCH --phase backup
+
+4. MEASURED DRAIN AND FENCED DATABASE PHASES
+--------------------------------------------
+# Follow the independently reviewed quiescence procedure. All iRexPro
+# workers and ingress must be stopped/quiescent; sessions ended and no
+# in-flight orders, open/pending trades, unexpired grants or confirmations.
+# Do not cancel or close orders to force a PASS. Stop on any blocker.
+# Supply actual local URLs from the currently reviewed service configuration.
+: "${API_LIVE_URL:?actual API liveness URL}"
+: "${API_READY_URL:?actual API readiness URL}"
+: "${WEB_URL:?actual Web URL}"
+: "${ADMIN_URL:?actual Admin URL}"
+: "${AI_URL:?actual AI health URL}"
+# Capture only names/status, not PM2 env or secrets.
+pm2 jlist | python3 -c 'import json,sys; print(json.dumps([{"name":p.get("name"),"pm2_env":{"status":p.get("pm2_env",{}).get("status")}} for p in json.load(sys.stdin) if p.get("name","").startswith("irexpro-")]))' > "$MAINT/process-state.json"
+node "$CERTIFIED/api/maintenance/measure-service-probes.cjs" \
+  --out "$MAINT/ingress-state.json" --probe "api=$API_LIVE_URL" \
+  --probe "web=$WEB_URL" --probe "admin=$ADMIN_URL" --probe "ai=$AI_URL"
+ORCH --phase drain
+ORCH --phase fence-acquire
+ORCH --phase rollback-verify
+ORCH --phase migrate-apply
+# NEW read-only proof: current fence ownership, reviewed historical counts,
+# exact compiled migration identities. Never rerun historical repair.
+ORCH --phase baseline-verify
+ORCH --phase accounting-verify
+ORCH --phase deliver-runtime
+
+5. MEASURED RUNTIME CUTOVER AND HEALTH
+-------------------------------------
+# Use ONLY the independently reviewed supervision configuration and cutover
+# procedure, retaining the predecessor and preserving all execution/risk
+# settings. Do not start a trading session. A candidate layout or a generated
+# supervision proposal is not itself approval to switch services.
+# AFTER the actual switch, record exact current process evidence.
+pm2 jlist | python3 -c '
+import datetime,json,os,pathlib,sys
+release = pathlib.Path(sys.argv[1]).resolve()
+paths = {"api":"api","web":"web/apps/web","admin":"admin/apps/admin","ai":"ai"}
+services = {}
+for p in json.load(sys.stdin):
+    for key, relative in paths.items():
+        if p.get("name") == "irexpro-" + key + "-staging":
+            env = p.get("pm2_env", {})
+            pid = p.get("pid")
+            cwd = env.get("pm_cwd")
+            expected = release / relative
+            assert isinstance(pid,int) and pid > 0 and env.get("status") == "online"
+            assert pathlib.Path(cwd).resolve() == expected
+            assert pathlib.Path("/proc/"+str(pid)+"/cwd").resolve() == expected
+            services[key] = {"status":"online","pid":pid,"cwd":cwd,"execPath":env.get("pm_exec_path")}
+assert set(services) == set(paths)
+print(json.dumps({"sourceSha":"@APPROVED_SHA@","runId":@HOSTED_RUN_ID@,"activatedAt":datetime.datetime.now(datetime.timezone.utc).isoformat(),"services":services},indent=2))
+' "$CERTIFIED" > "$MAINT/activation-evidence.json"
+node "$CERTIFIED/api/maintenance/measure-service-probes.cjs" \
+  --out "$MAINT/health-probes.json" --probe "apiLive=$API_LIVE_URL" \
+  --probe "apiReady=$API_READY_URL" --probe "web=$WEB_URL" \
+  --probe "admin=$ADMIN_URL" --probe "ai=$AI_URL"
+ORCH --phase health-verify
+# Release requires the fresh baseline receipt, exact activation identity,
+# backup hash/freshness, drain, readiness and transactional recheck of the
+# preserved accounting/ledger. No historical repair or fabricated receipt.
+ORCH --phase fence-release
+
+6. AUDIT, POST-RELEASE HEALTH AND MANUAL OWNER OPERATIONS
+-------------------------------------------------------
+ORCH --verify-audit
+ORCH --audit-report > "$MAINT/audit-report.json"
+node "$CERTIFIED/api/maintenance/measure-service-probes.cjs" \
+  --out "$MAINT/post-release-health.json" --probe "apiLive=$API_LIVE_URL" \
+  --probe "apiReady=$API_READY_URL" --probe "web=$WEB_URL" \
+  --probe "admin=$ADMIN_URL" --probe "ai=$AI_URL"
+node "$CERTIFIED/api/maintenance/maintenance-verify.cjs" --domain readiness \
+  --probe-file "$MAINT/post-release-health.json"
+# Retain sanitized audit evidence. If any phase fails, keep the fence held
+# where applicable and use the reviewed rollback procedure, not a new or
+# fabricated receipt. The orchestrator never automatically restores or
+# releases an aborted window. DEMO and LIVE sessions are independent,
+# manual owner actions; this package never starts one.
