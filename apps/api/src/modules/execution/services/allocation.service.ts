@@ -230,7 +230,10 @@ export class AllocationService {
     return {
       ...view,
       allocationLossDiagnostic:
-        observedAt && periodStart && periodEnd && validLoss &&
+        observedAt &&
+        periodStart &&
+        periodEnd &&
+        validLoss &&
         typeof row.allocation_day_timezone === 'string'
           ? {
               observedAt,
@@ -242,9 +245,7 @@ export class AllocationService {
               snapshotEquityAt: equityAt,
               snapshotCapUsd: snapshotCap?.toString() ?? null,
               snapshotThresholdReached:
-                snapshotCap && !view.approvedPolicyStale
-                  ? validLoss.gte(snapshotCap)
-                  : null,
+                snapshotCap && !view.approvedPolicyStale ? validLoss.gte(snapshotCap) : null,
               executionAuthority: 'NONE' as const,
             }
           : null,
