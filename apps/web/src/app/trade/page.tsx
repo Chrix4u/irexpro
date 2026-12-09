@@ -33,6 +33,7 @@ import { AiTraderLoading } from "./ai-trader-loading";
 import { api } from "@/lib/api";
 import { LotSizingEvidence, PositionLotSize } from "@/components/trading/LotSizingEvidence";
 import { AccountLiveRiskPolicy } from "@/components/trading/AccountLiveRiskPolicy";
+import { LiveAllocationLossNotice } from "@/components/trading/LiveAllocationLossNotice";
 import { readBrokerPreference, rememberBrokerPreference, resolveWorkspaceBrokerId } from "@/lib/trader-broker-preference";
 import { formatAgeSeconds } from "@/lib/duration";
 import { mapApiError } from "@/lib/error-mapping";
@@ -3573,7 +3574,11 @@ export default function AiTradingPage() {
           </div>
         )}
 
-        {!(automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active)) && !error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && (
+        {selectedBroker?.brokerId === "pepperstone-ctrader" &&
+          selectedBroker.accountType === "LIVE" && (
+            <LiveAllocationLossNotice brokerConnectionId={selectedBroker.id} />
+          )}
+        {!(automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active)) && !error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && !(selectedBroker?.brokerId === "pepperstone-ctrader" && selectedBroker.accountType === "LIVE") && (
           <p className="ai-live-notices__empty">No current trading notices.</p>
         )}
         {error && <Alert variant="error">{error}</Alert>}
@@ -3754,7 +3759,9 @@ export default function AiTradingPage() {
                 </span>
                 {selectedBroker?.brokerId === "pepperstone-ctrader" &&
                   selectedBroker.accountType === "LIVE" ? (
-                    <AccountLiveRiskPolicy key={selectedBroker.id} brokerConnectionId={selectedBroker.id} />
+                    <div id="live-account-risk-policy">
+                      <AccountLiveRiskPolicy key={selectedBroker.id} brokerConnectionId={selectedBroker.id} />
+                    </div>
                   ) : null}
                 </div>
               </Card>
