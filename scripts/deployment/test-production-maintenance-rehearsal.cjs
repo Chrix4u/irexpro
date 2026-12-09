@@ -1057,12 +1057,14 @@ test("subsequent release refuses stale, substituted and tampered backup evidence
     fs.writeFileSync(dumpPath, "fixture", {mode: 0o600});
     const latest = {fileName: "backup.json", completedAt: "2026-01-01T00:00:00Z",
       dumpPath, dumpSha256: crypto.createHash("sha256").update("fixture").digest("hex"),
-      dumpSizeBytes: 7, database: "fixture", migrationCount: 1};
+      dumpSizeBytes: 7, database: "fixture", migrationCount: 1, migrationDigest: "d".repeat(64)};
     const receipts = [{receipt: {phase: "backup", status: "PASS", evidence: {latest}}}];
     assert.deepEqual(orchestrator.subsequentBackupBlockers({}, receipts, {status: "PASS", latest}), []);
     assert.ok(orchestrator.subsequentBackupBlockers({}, receipts, {status: "HOLD"}).length);
     assert.ok(orchestrator.subsequentBackupBlockers({}, receipts, {status: "PASS",
       latest: {...latest, completedAt: "2026-01-01T01:00:00Z"}}).length);
+    assert.ok(orchestrator.subsequentBackupBlockers({}, receipts, {status: "PASS",
+      latest: {...latest, migrationDigest: "e".repeat(64)}}).length);
     assert.deepEqual(orchestrator.verifySubsequentBackupDump(latest), []);
     fs.writeFileSync(dumpPath, "altered");
     assert.ok(orchestrator.verifySubsequentBackupDump(latest).includes("SUBSEQUENT_BACKUP_DUMP_DIGEST_MISMATCH"));
