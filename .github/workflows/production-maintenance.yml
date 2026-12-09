@@ -35,6 +35,30 @@ on:
         required: false
         default: "240"
         type: string
+      maintenance-kind:
+        description: "Select initial reconciliation or an already-reconciled subsequent release"
+        required: true
+        type: choice
+        default: initial-reconciliation
+        options:
+          - initial-reconciliation
+          - subsequent-release
+      expected-dispositions:
+        description: "Subsequent only: independently reviewed terminal historical dispositions"
+        required: false
+        type: string
+      expected-exceptions:
+        description: "Subsequent only: independently reviewed unresolved exceptions"
+        required: false
+        type: string
+      expected-settlements:
+        description: "Subsequent only: independently reviewed historical settlement receipts"
+        required: false
+        type: string
+      expected-pending:
+        description: "Subsequent only: reviewed ordered JSON list of pending migration names, or []"
+        required: false
+        type: string
       confirmation:
         description: "Type exactly: APPROVE PRODUCTION MAINTENANCE"
         required: true
@@ -52,6 +76,11 @@ env:
   REPO: Chrix4u/irexpro
   APPROVED_SHA: ${{ inputs.approved-sha }}
   HOSTED_RUN_ID: ${{ inputs.hosted-run-id }}
+  MAINTENANCE_KIND: ${{ inputs.maintenance-kind }}
+  EXPECTED_DISPOSITIONS: ${{ inputs.expected-dispositions }}
+  EXPECTED_EXCEPTIONS: ${{ inputs.expected-exceptions }}
+  EXPECTED_SETTLEMENTS: ${{ inputs.expected-settlements }}
+  EXPECTED_PENDING: ${{ inputs.expected-pending }}
 
 jobs:
   authorize:
@@ -76,6 +105,29 @@ jobs:
           [[ "$HOSTED_RUN_ID" =~ ^[0-9]+$ ]] || { echo 'HOLD: hosted run id malformed'; exit 12; }
           [[ "$OPERATOR_LABEL" =~ ^[[:alnum:][:space:]._-]{1,120}$ ]] || { echo 'HOLD: operator label malformed'; exit 12; }
           [[ "$MAX_BACKUP_AGE" =~ ^[1-9][0-9]{0,4}$ ]] || { echo 'HOLD: backup age malformed'; exit 12; }
+          case "$MAINTENANCE_KIND" in
+            initial-reconciliation)
+              test -z "$EXPECTED_DISPOSITIONS$EXPECTED_EXCEPTIONS$EXPECTED_SETTLEMENTS$EXPECTED_PENDING" ||
+                { echo 'HOLD: subsequent inputs cannot be used in the initial window'; exit 12; }
+              ;;
+            subsequent-release)
+              test "$MAX_BACKUP_AGE" -le 240 || { echo 'HOLD: subsequent backup age exceeds 240 minutes'; exit 12; }
+              [[ "$EXPECTED_DISPOSITIONS" =~ ^[1-9][0-9]{0,8}$ ]] ||
+                { echo 'HOLD: independently reviewed dispositions required'; exit 12; }
+              [[ "$EXPECTED_EXCEPTIONS" =~ ^(0|[1-9][0-9]{0,8})$ ]] ||
+                { echo 'HOLD: independently reviewed exceptions required'; exit 12; }
+              [[ "$EXPECTED_SETTLEMENTS" =~ ^[1-9][0-9]{0,8}$ ]] ||
+                { echo 'HOLD: independently reviewed settlements required'; exit 12; }
+              printf '%s\n' "$EXPECTED_PENDING" | jq -ce '
+                type == "array" and all(.[]; type == "string" and test("^[A-Za-z0-9_-]+[0-9]{13}$")) and
+                (length == (unique | length))
+              ' >/dev/null || { echo 'HOLD: reviewed pending migration JSON array required'; exit 12; }
+              # jq accepts an empty input stream, so explicitly require one JSON document.
+              printf '%s\n' "$EXPECTED_PENDING" | jq -sce 'length == 1 and (.[0] | type == "array")' >/dev/null ||
+                { echo 'HOLD: exactly one reviewed migration array required'; exit 12; }
+              ;;
+            *) echo 'HOLD: invalid maintenance kind'; exit 12 ;;
+          esac
 
       - name: Verify the certified revision is still exact main
         env:
@@ -161,6 +213,31 @@ jobs:
             sleep 15
           done
 
+      - name: Verify subsequent-window rehearsal and release security on exact main
+        if: inputs.maintenance-kind == 'subsequent-release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          gh api "repos/$REPO/actions/workflows/production-maintenance-rehearsal.yml/runs?head_sha=$APPROVED_SHA&event=push&per_page=10" > subsequent-rehearsal.json
+          rehearsal_run="$(jq -er --arg sha "$APPROVED_SHA" '
+            [.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main" and
+            .event == "push" and .status == "completed" and .conclusion == "success" and
+            .head_repository.full_name == "Chrix4u/irexpro")] | .[0].id
+          ' subsequent-rehearsal.json)"
+          gh api "repos/$REPO/actions/runs/$rehearsal_run/jobs?per_page=100" > subsequent-jobs.json
+          jq -e '
+            [.jobs[] | select(.name == "Full rehearsal on disposable PostgreSQL" and .conclusion == "success") |
+              .steps[] | select(.name == "Subsequent release - full second window with actual backup restoration" and .conclusion == "success")]
+            | length == 1
+          ' subsequent-jobs.json >/dev/null
+          gh api "repos/$REPO/actions/workflows/release-security.yml/runs?head_sha=$APPROVED_SHA&event=push&per_page=10" > release-security.json
+          jq -e --arg sha "$APPROVED_SHA" '
+            [.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main" and
+            .event == "push" and .status == "completed" and .conclusion == "success" and
+            .head_repository.full_name == "Chrix4u/irexpro")] | length > 0
+          ' release-security.json >/dev/null
+
       - name: Emit the authorization receipt
         env:
           OPERATOR_LABEL: ${{ inputs.operator-label }}
@@ -178,6 +255,14 @@ jobs:
             echo "repository_side_only=true"
             echo "vps_access=none"
             echo "trading_activation=manual_operator_action_only"
+            if [ "$MAINTENANCE_KIND" = subsequent-release ]; then
+              echo "maintenance_kind=subsequent-release"
+              echo "authorization_run_id=$GITHUB_RUN_ID"
+              echo "expected_dispositions=$EXPECTED_DISPOSITIONS"
+              echo "expected_exceptions=$EXPECTED_EXCEPTIONS"
+              echo "expected_settlements=$EXPECTED_SETTLEMENTS"
+              echo "expected_pending_json=$(printf '%s\n' "$EXPECTED_PENDING" | jq -c .)"
+            fi
             echo "result=AUTHORIZED_FOR_OPERATOR_EXECUTION"
           } > evidence/authorization.txt
 
@@ -212,12 +297,28 @@ jobs:
           # The label format was validated in the authorize job (alnum,
           # space, dot, underscore, hyphen only), so it cannot inject sed
           # metacharacters here.
-          sed -e "s|@APPROVED_SHA@|$APPROVED_SHA|g" \
-              -e "s|@HOSTED_RUN_ID@|$HOSTED_RUN_ID|g" \
-              -e "s|@OPERATOR_LABEL@|$OPERATOR_LABEL|g" \
-              -e "s|@MAX_BACKUP_AGE_MINUTES@|$MAX_BACKUP_AGE|g" \
-              docs/runbooks/production-maintenance-phase-commands.template \
-              > evidence/authorized-operator-commands.txt
+          if [ "$MAINTENANCE_KIND" = subsequent-release ]; then
+            pending_json="$(printf '%s\n' "$EXPECTED_PENDING" | jq -c .)"
+            sed -e "s|@APPROVED_SHA@|$APPROVED_SHA|g" \
+                -e "s|@HOSTED_RUN_ID@|$HOSTED_RUN_ID|g" \
+                -e "s|@OPERATOR_LABEL@|$OPERATOR_LABEL|g" \
+                -e "s|@MAX_BACKUP_AGE_MINUTES@|$MAX_BACKUP_AGE|g" \
+                -e "s|@EXPECTED_CANDIDATES@|$EXPECTED_DISPOSITIONS|g" \
+                -e "s|@EXPECTED_EXCEPTIONS@|$EXPECTED_EXCEPTIONS|g" \
+                -e "s|@EXPECTED_SETTLEMENTS@|$EXPECTED_SETTLEMENTS|g" \
+                -e "s|@EXPECTED_PENDING_JSON@|$pending_json|g" \
+                docs/runbooks/subsequent-release-maintenance-phase-commands.template \
+                > evidence/authorized-operator-commands.txt
+          elif [ "$MAINTENANCE_KIND" = initial-reconciliation ]; then
+            sed -e "s|@APPROVED_SHA@|$APPROVED_SHA|g" \
+                -e "s|@HOSTED_RUN_ID@|$HOSTED_RUN_ID|g" \
+                -e "s|@OPERATOR_LABEL@|$OPERATOR_LABEL|g" \
+                -e "s|@MAX_BACKUP_AGE_MINUTES@|$MAX_BACKUP_AGE|g" \
+                docs/runbooks/production-maintenance-phase-commands.template \
+                > evidence/authorized-operator-commands.txt
+          else
+            echo 'HOLD: invalid maintenance kind' >&2; exit 12
+          fi
           if grep -qE '@[A-Z_]+@' evidence/authorized-operator-commands.txt; then
             echo 'HOLD: unresolved template placeholders' >&2
             exit 1
