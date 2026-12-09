@@ -680,6 +680,9 @@ jobs:
             --context "$WORKPROD/context-prod.json" --audit-report > "$WORKPROD/audit-prod-report.json"
           grep -q '"phase": "fence-release"' "$WORKPROD/audit-prod-report.json"
 
+      - name: Subsequent release - full second window with actual backup restoration
+        run: node scripts/deployment/test-subsequent-release-rehearsal.cjs "$WORKPROD"
+
       - name: Destroy the disposable database secrets and plans
         if: always()
         run: |
@@ -698,6 +701,7 @@ jobs:
             ${{ env.WORK }}/cli-*.json
             ${{ env.WORK }}/audit-verify.json
             ${{ env.WORK }}/audit-report.json
+            ${{ env.WORKPROD }}/subsequent-*.json
             ${{ env.WORKPROD }}/phase-prod-*.json
             ${{ env.WORKPROD }}/negative-prod-*.json
             ${{ env.WORKPROD }}/negative-prod-*.out
