@@ -31,6 +31,18 @@ type View = {
   reviewFingerprint?: string | null;
   profileRevision?: number | null;
   brokerLeverage: number | null;
+  allocationLossDiagnostic?: {
+    observedAt: string;
+    periodStart: string;
+    periodEnd: string;
+    timeZone: string;
+    grossRealisedLossUsd: string;
+    capPercent: string;
+    snapshotEquityAt: string | null;
+    snapshotCapUsd: string | null;
+    snapshotThresholdReached: boolean | null;
+    executionAuthority: "NONE";
+  } | null;
   independentLimits: {
     profileDailyLossPercentOfOpeningBalance?: string;
     pilotGrossDailyLossPercentOfCurrentEquity?: string;
@@ -276,6 +288,32 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
               <div><span>Currency exposure · reduce / block</span><strong>{view.independentLimits.currencyExposureReducePercent}% / {view.independentLimits.currencyExposureBlockPercent}%</strong></div>
             </div>
           </div>
+          {view.allocationLossDiagnostic?.executionAuthority === "NONE" && (
+            <section className="live-policy__notice" aria-label="LIVE allocation loss snapshot">
+              <strong>LIVE allocation loss protection</strong>
+              <p>
+                Gross realised losses in the allocation period: USD {view.allocationLossDiagnostic.grossRealisedLossUsd}.
+                Equity-based limit: {view.allocationLossDiagnostic.capPercent}%.
+                {view.allocationLossDiagnostic.snapshotCapUsd !== null
+                  ? ` Snapshot threshold: USD ${view.allocationLossDiagnostic.snapshotCapUsd}.`
+                  : " Current threshold unavailable — equity snapshot missing or stale."}
+              </p>
+              <p>
+                {view.allocationLossDiagnostic.snapshotThresholdReached === true
+                  ? "The recorded losses have reached the snapshot threshold."
+                  : view.allocationLossDiagnostic.snapshotThresholdReached === false
+                    ? "The recorded losses are below the snapshot threshold."
+                    : "Threshold status is unverified."}
+                {" "}An active session does not establish entry eligibility.
+              </p>
+              <p>
+                Allocation period ends {view.allocationLossDiagnostic.periodEnd} (UTC timestamp;
+                database day zone: {view.allocationLossDiagnostic.timeZone}).
+                Snapshot observed {view.allocationLossDiagnostic.observedAt}.
+                This is a read-only diagnostic, not permission to trade.
+              </p>
+            </section>
+          )}
           <div className="live-policy__proposal">
             <div className="live-policy__section-head">
               <h4>{ownerLimits ? "My trading preferences" : "Propose new limits"}</h4>
