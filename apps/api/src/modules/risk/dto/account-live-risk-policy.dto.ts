@@ -66,6 +66,16 @@ export class AccountLiveRiskPolicyProposalDto {
   acknowledgeRisk?: boolean;
 }
 
+/** Authenticated owner consent, bound to the exact displayed profile revision. */
+export class AuthorizeAccountLiveRiskPolicyDto extends AccountLiveRiskPolicyProposalDto {
+  @IsInt()
+  @Min(1)
+  expectedProfileRevision: number;
+
+  @Equals(true)
+  declare acknowledgeRisk: true;
+}
+
 /** Admin review is separately authorized and bound to the unchanged owner proposal. */
 export class ApproveAccountLiveRiskPolicyDto {
   @IsUUID()
