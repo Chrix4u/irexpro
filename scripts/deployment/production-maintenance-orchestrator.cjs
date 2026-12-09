@@ -792,6 +792,18 @@ async function runMigrateApply(ctx, roots) {
   if (!fence || fence.held !== true)
     return { status: "HOLD", blockers: ["MIGRATION_FENCE_NOT_HELD"] };
   const before = await readMigrationLedger(roots.apiRoot);
+  if (ctx.subsequentRelease) {
+    const backup = runBackup(ctx);
+    if (backup.status !== "PASS")
+      return { status: "HOLD", blockers: ["SUBSEQUENT_BACKUP_NOT_FRESH"] };
+    const manifest = readPrivateJson(
+      path.join(ctx.backup.manifestDir, backup.latest.fileName),
+      "BACKUP_MANIFEST",
+    );
+    if (manifest.migrationCount !== before.length ||
+        manifest.migrationDigest !== ledgerDigest(before))
+      return { status: "HOLD", blockers: ["SUBSEQUENT_BACKUP_LEDGER_MISMATCH"] };
+  }
   let pending;
   try {
     pending = planUpgrade(inventory, before);
@@ -1945,6 +1957,11 @@ async function main() {
   if (argv.includes("--verify-audit")) {
     const { receipts } = loadReceipts(ctx.auditDir);
     const problems = verifyAuditChain(receipts);
+    if (ctx.subsequentRelease) {
+      problems.push(...subsequentAuditOrderBlockers(receipts));
+      if (receipts.some((r) => r.receipt.contextDigest !== ctx.__contextDigest))
+        problems.push("AUDIT_CONTEXT_CHANGED");
+    }
     process.stdout.write(
       JSON.stringify(
         {
@@ -1962,6 +1979,11 @@ async function main() {
   if (argv.includes("--audit-report")) {
     const { receipts } = loadReceipts(ctx.auditDir);
     const problems = verifyAuditChain(receipts);
+    if (ctx.subsequentRelease) {
+      problems.push(...subsequentAuditOrderBlockers(receipts));
+      if (receipts.some((r) => r.receipt.contextDigest !== ctx.__contextDigest))
+        problems.push("AUDIT_CONTEXT_CHANGED");
+    }
     process.stdout.write(
       JSON.stringify(
         {
@@ -1969,6 +1991,7 @@ async function main() {
           operatorLabel: ctx.operatorLabel,
           approvedSha: ctx.approvedSha,
           mode: ctx.mode,
+          windowKind: ctx.subsequentRelease ? "subsequent" : "initial",
           phases: receipts.map((r) => ({
             index: r.receipt.index,
             phase: r.receipt.phase,
