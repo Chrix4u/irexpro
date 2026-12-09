@@ -37,6 +37,14 @@ const PHASE_ORDER = [
   "health-verify",
   "fence-release",
 ];
+// A subsequent window proves the existing historical baseline under its own
+// fence; it never records a synthetic adjudication receipt or repeats repairs.
+const SUBSEQUENT_PHASE_ORDER = PHASE_ORDER.flatMap((phase) =>
+  phase === "adjudicate-preview" ? ["baseline-verify"] :
+  phase === "adjudicate-apply" ? [] : [phase],
+);
+const phaseOrder = (subsequent = false) =>
+  subsequent ? SUBSEQUENT_PHASE_ORDER : PHASE_ORDER;
 const AUX_PHASES = ["rollback-verify"];
 const PREDECESSOR_KINDS = ["packaged-release", "legacy-checkout"];
 const SERVICE_NAMES = ["api", "web", "admin", "ai"];
@@ -121,7 +129,7 @@ function verifyAuditChain(receipts) {
     if (sha256 !== digest(payload)) problems.push("RECEIPT_DIGEST:" + fileName);
     if (!["PASS", "HOLD"].includes(receipt.status))
       problems.push("RECEIPT_STATUS:" + fileName);
-    if (!PHASE_ORDER.concat(AUX_PHASES).includes(receipt.phase))
+    if (!SUBSEQUENT_PHASE_ORDER.concat(PHASE_ORDER, AUX_PHASES).includes(receipt.phase))
       problems.push("RECEIPT_PHASE:" + fileName);
     if (
       !receipt.operatorLabel ||
@@ -173,15 +181,19 @@ function passMap(receipts) {
 }
 
 /** The first phase in order that has not yet recorded a PASS receipt. */
-function nextPhase(receipts) {
+function nextPhase(receipts, subsequent = false) {
   const passed = passMap(receipts);
-  return PHASE_ORDER.find((phase) => !passed.has(phase)) ?? null;
+  return phaseOrder(subsequent).find((phase) => !passed.has(phase)) ?? null;
 }
 
 /** Pure decision whether `phase` may run given the receipt history. */
-function canRunPhase(receipts, phase) {
-  if (!PHASE_ORDER.includes(phase) && !AUX_PHASES.includes(phase))
+function canRunPhase(receipts, phase, subsequent = false) {
+  const order = phaseOrder(subsequent);
+  if (!order.includes(phase) && !AUX_PHASES.includes(phase))
     return { ok: false, reason: "UNKNOWN_PHASE" };
+  if (receipts.some(({ receipt }) =>
+    !order.includes(receipt.phase) && !AUX_PHASES.includes(receipt.phase)))
+    return { ok: false, reason: "AUDIT_WINDOW_KIND_MISMATCH" };
   const passed = passMap(receipts);
   if (
     phase === "adjudicate-preview" &&
@@ -201,7 +213,7 @@ function canRunPhase(receipts, phase) {
       return { ok: false, reason: "FENCE_ALREADY_RELEASED" };
     return { ok: true };
   }
-  const expected = nextPhase(receipts);
+  const expected = nextPhase(receipts, subsequent);
   if (expected !== phase)
     return {
       ok: false,
@@ -211,14 +223,15 @@ function canRunPhase(receipts, phase) {
   // Repairs and the release both require proven rollback readiness: the
   // restorable backup dump and the retained predecessor runtime.
   if (
-    (phase === "adjudicate-apply" || phase === "fence-release") &&
+    (phase === "adjudicate-apply" || phase === "fence-release" ||
+      (subsequent && phase === "migrate-apply")) &&
     !passed.has("rollback-verify")
   )
     return { ok: false, reason: "ROLLBACK_VERIFICATION_REQUIRED" };
   if (phase === "fence-release") {
     // Requiring the next phase already implies every earlier phase passed;
     // keep an explicit belt-and-braces check for the critical release.
-    for (const required of PHASE_ORDER)
+    for (const required of order)
       if (required !== "fence-release" && !passed.has(required))
         return { ok: false, reason: "RELEASE_BLOCKED_PENDING:" + required };
   }
@@ -265,8 +278,23 @@ function validateContext(ctx) {
     problems.push("DRAIN_PROCESS_STATE_INVALID");
   if (!ctx.drain || typeof ctx.drain.ingressStateFile !== "string")
     problems.push("DRAIN_INGRESS_STATE_INVALID");
-  if (!ctx.adjudication || typeof ctx.adjudication.planDir !== "string")
+  if (!ctx.subsequentRelease &&
+      (!ctx.adjudication || typeof ctx.adjudication.planDir !== "string"))
     problems.push("ADJUDICATION_PLAN_DIR_INVALID");
+  if (ctx.subsequentRelease !== undefined &&
+      typeof ctx.subsequentRelease !== "boolean")
+    problems.push("SUBSEQUENT_RELEASE_MODE_INVALID");
+  if (ctx.subsequentRelease === true) {
+    // The expected counts are independently reviewed operator inputs, not
+    // inferred from the live database to manufacture a successful baseline.
+    if (!(adj.expectedCandidates > 0 && adj.expectedSettlements > 0))
+      problems.push("HISTORICAL_RECONCILIATION_BASELINE_REQUIRED");
+    if (!Number.isSafeInteger(ctx.backup?.maxAgeMinutes) ||
+        ctx.backup.maxAgeMinutes <= 0 || ctx.backup.maxAgeMinutes > 240 ||
+        typeof ctx.backup.expectedDatabase !== "string" ||
+        !ctx.backup.expectedDatabase.trim())
+      problems.push("SUBSEQUENT_BACKUP_POLICY_INVALID");
+  }
   if (!ctx.runtime || typeof ctx.runtime.releasesRoot !== "string")
     problems.push("RUNTIME_RELEASES_ROOT_INVALID");
   if (ctx.mode === "production" && !isHex40(ctx.runtime?.predecessorSha))
@@ -756,7 +784,8 @@ async function runMigrateApply(ctx, roots) {
   // against an unfenced database.
   const fence = await withClient(roots.apiRoot, async (client) => {
     const result = await client.query(
-      "SELECT revision::text AS revision, operator_token IS NOT NULL AS held FROM trading.maintenance_admission WHERE id=1 FOR SHARE",
+      "SELECT revision::text AS revision, operator_token IS NOT NULL AS held FROM trading.maintenance_admission WHERE id=1 AND revision=$1 AND operator_token=$2 AND operator_label=$3 FOR SHARE",
+      [tokenRecord.revision, tokenRecord.token, ctx.operatorLabel],
     );
     return result.rows[0] ?? null;
   });
@@ -1051,6 +1080,103 @@ async function runAdjudicateApply(ctx, roots) {
     if (runner) await runner.release();
     if (ds.isInitialized) await ds.destroy();
   }
+}
+
+// This phase is deliberately observational: no planner, settlement, fill,
+// disposition, or historical mutation functions are invoked.
+function subsequentBaselineBlockers(ctx, inventory, ledger, evidence) {
+  const { assertLedger } = require("./migration-ledger-contract.cjs");
+  const verify = require("./maintenance-verify.cjs");
+  const blockers = [];
+  try { assertLedger(inventory, ledger); }
+  catch { blockers.push("SUBSEQUENT_LEDGER_NOT_EXACT"); }
+  const verdict = verify.verifyAccountingIntegrity(evidence);
+  if (verdict.status !== "PASS")
+    blockers.push(...(verdict.blockers || ["SUBSEQUENT_ACCOUNTING_REFUSED"]));
+  const expected = {
+    disposedOrders: ctx.adjudication.expectedCandidates,
+    closureObservations: ctx.adjudication.expectedCandidates,
+    settlementReceipts: ctx.adjudication.expectedSettlements,
+    unresolvedOrders: ctx.adjudication.expectedExceptions,
+    exceptionOrders: ctx.adjudication.expectedExceptions,
+  };
+  for (const [key, count] of Object.entries(expected))
+    if (!Number.isSafeInteger(count) || count < 0 || evidence?.[key] !== count)
+      blockers.push("SUBSEQUENT_BASELINE_MISMATCH:" + key);
+  if (evidence?.tradesClosedWithNullEconomics !== 0)
+    blockers.push("SUBSEQUENT_NULL_ECONOMICS");
+  if (evidence?.settlementTradeMismatches !== 0)
+    blockers.push("SUBSEQUENT_SETTLEMENT_MISMATCH");
+  return [...new Set(blockers)];
+}
+
+async function runSubsequentBaseline(ctx, roots) {
+  const verify = require("./maintenance-verify.cjs");
+  const inventory = loadCompiledMigrationInventory(roots.distRoot);
+  const token = readFenceToken(ctx.auditDir);
+  return withClient(roots.apiRoot, async (client) => {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    try {
+      const fence = await client.query(
+        "SELECT revision::text FROM trading.maintenance_admission WHERE id=1 AND revision=$1 AND operator_token=$2 AND operator_label=$3",
+        [token.revision, token.token, ctx.operatorLabel],
+      );
+      if (fence.rows.length !== 1)
+        return { status: "HOLD", blockers: ["SUBSEQUENT_FENCE_OWNERSHIP_UNPROVEN"] };
+      const ledger = (await client.query(
+        "SELECT timestamp::text AS timestamp,name FROM migrations ORDER BY timestamp,name"
+      )).rows;
+      const evidence = (await client.query(verify.accountingEvidenceSql())).rows[0];
+      const blockers = subsequentBaselineBlockers(ctx, inventory, ledger, evidence);
+      if (blockers.length) return { status: "HOLD", blockers };
+      return {
+        status: "PASS", readOnly: true, windowKind: "subsequent",
+        approvedSha: ctx.approvedSha, hostedRunId: ctx.hostedRunId ?? null,
+        fenceRevision: String(token.revision), ledgerDigest: ledgerDigest(ledger),
+        disposedOrders: evidence.disposedOrders,
+        closureObservations: evidence.closureObservations,
+        settlementReceipts: evidence.settlementReceipts,
+        unresolvedOrders: evidence.unresolvedOrders,
+        exceptionOrders: evidence.exceptionOrders,
+      };
+    } finally {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+  });
+}
+
+function subsequentProofBlockers(ctx, receipts, token) {
+  const baseline = latestPassReceipt(receipts, "baseline-verify");
+  const migration = latestPassReceipt(receipts, "migrate-apply");
+  const fence = latestPassReceipt(receipts, "fence-acquire");
+  const proof = baseline?.evidence;
+  if (!proof || proof.readOnly !== true || proof.windowKind !== "subsequent" ||
+      proof.approvedSha !== ctx.approvedSha ||
+      proof.hostedRunId !== (ctx.hostedRunId ?? null) ||
+      proof.fenceRevision !== String(token.revision) ||
+      proof.fenceRevision !== String(fence?.evidence?.revision) ||
+      !isHex64(proof.ledgerDigest) ||
+      proof.ledgerDigest !== migration?.evidence?.ledgerDigestAfter ||
+      baseline.index <= migration.index || migration.index <= fence.index ||
+      proof.disposedOrders !== ctx.adjudication.expectedCandidates ||
+      proof.closureObservations !== ctx.adjudication.expectedCandidates ||
+      proof.settlementReceipts !== ctx.adjudication.expectedSettlements ||
+      proof.unresolvedOrders !== ctx.adjudication.expectedExceptions ||
+      proof.exceptionOrders !== ctx.adjudication.expectedExceptions)
+    return ["SUBSEQUENT_BASELINE_PROOF_MISSING_OR_MISMATCHED"];
+  return [];
+}
+
+// The original, already-recorded backup is pinned to this audit window.
+// Do not substitute a different backup or extend the original freshness time.
+function subsequentBackupBlockers(ctx, receipts, fresh) {
+  const original = latestPassReceipt(receipts, "backup")?.evidence?.latest;
+  if (fresh?.status !== "PASS" || !original || !fresh.latest)
+    return ["SUBSEQUENT_BACKUP_NOT_FRESH"];
+  for (const key of ["fileName", "completedAt", "dumpPath", "dumpSha256", "dumpSizeBytes", "database", "migrationCount"])
+    if (original[key] !== fresh.latest[key])
+      return ["SUBSEQUENT_BACKUP_CHANGED"];
+  return [];
 }
 
 async function runAccountingVerify(ctx, roots) {
@@ -1436,16 +1562,20 @@ async function runFenceRelease(ctx, roots) {
   // the currently activated runtime is the approved certified release,
   // switched on inside this window and covered by the recorded health proof.
   const preReleaseBlockers = [];
+  if (ctx.subsequentRelease) {
+    const { receipts } = loadReceipts(ctx.auditDir);
+    preReleaseBlockers.push(...subsequentProofBlockers(ctx, receipts, tokenRecord));
+    preReleaseBlockers.push(...subsequentBackupBlockers(ctx, receipts, runBackup(ctx)));
+  }
   if (ctx.mode === "production") {
     const { receipts } = loadReceipts(ctx.auditDir);
-    const apply = latestPassReceipt(receipts, "adjudicate-apply");
-    if (
-      !apply ||
-      apply.evidence?.mode !== "production" ||
-      apply.evidence?.localFillsRecorded !== 0 ||
-      apply.evidence?.transactional !== true
-    )
-      preReleaseBlockers.push("PRODUCTION_ADJUDICATION_PROOF_MISSING");
+    if (!ctx.subsequentRelease) {
+      const apply = latestPassReceipt(receipts, "adjudicate-apply");
+      if (!apply || apply.evidence?.mode !== "production" ||
+          apply.evidence?.localFillsRecorded !== 0 ||
+          apply.evidence?.transactional !== true)
+        preReleaseBlockers.push("PRODUCTION_ADJUDICATION_PROOF_MISSING");
+    }
     let activation = null;
     try {
       activation = readPrivateJson(ctx.runtime.activationFile, "ACTIVATION");
@@ -1508,6 +1638,18 @@ async function runFenceRelease(ctx, roots) {
         blockers.push("PRE_RELEASE_DISPOSITION_RESIDUE_CHANGED");
       if (evidence.tradesClosedWithNullEconomics !== 0)
         blockers.push("PRE_RELEASE_NULL_ECONOMICS");
+      if (ctx.subsequentRelease) {
+        // Recheck every reviewed count and the migration ledger under the
+        // existing release transaction, before admitting any new activity.
+        const ledger = (await client.query(
+          "SELECT timestamp::text AS timestamp,name FROM migrations ORDER BY timestamp,name"
+        )).rows;
+        const inventory = loadCompiledMigrationInventory(roots.distRoot);
+        blockers.push(...subsequentBaselineBlockers(ctx, inventory, ledger, evidence));
+        const proof = latestPassReceipt(loadReceipts(ctx.auditDir).receipts, "baseline-verify");
+        if (ledgerDigest(ledger) !== proof?.evidence?.ledgerDigest)
+          blockers.push("SUBSEQUENT_LEDGER_CHANGED_SINCE_BASELINE");
+      }
       if (blockers.length) {
         await client.query("ROLLBACK");
         return { status: "HOLD", blockers: [...new Set(blockers)] };
@@ -1623,6 +1765,29 @@ function selfTest() {
     health: { probeFile: "/tmp/probe.json" },
   };
   assert.deepEqual(validateContext(baseCtx), []);
+  const subsequentCtx = structuredClone(baseCtx);
+  subsequentCtx.subsequentRelease = true;
+  delete subsequentCtx.adjudication.planDir;
+  subsequentCtx.backup.maxAgeMinutes = 240;
+  subsequentCtx.backup.expectedDatabase = "irexpro_maintenance_rehearsal";
+  assert.deepEqual(validateContext(subsequentCtx), []);
+  assert.ok(validateContext({...subsequentCtx, backup: {...subsequentCtx.backup, maxAgeMinutes: 241}}).includes("SUBSEQUENT_BACKUP_POLICY_INVALID"));
+  assert.ok(validateContext({...subsequentCtx, adjudication: {...subsequentCtx.adjudication, expectedCandidates: 0}}).includes("HISTORICAL_RECONCILIATION_BASELINE_REQUIRED"));
+  const passedPhases = (...phases) => phases.map((phase) => ({receipt: {phase, status: "PASS"}}));
+  const fenced = passedPhases("preverify", "backup", "drain", "fence-acquire");
+  assert.equal(canRunPhase(fenced, "migrate-apply", true).reason, "ROLLBACK_VERIFICATION_REQUIRED");
+  const migrated = [...fenced, ...passedPhases("rollback-verify", "migrate-apply")];
+  assert.equal(nextPhase(migrated, true), "baseline-verify");
+  assert.equal(nextPhase(migrated), "adjudicate-preview");
+  assert.equal(canRunPhase(migrated, "adjudicate-preview", true).ok, false);
+  assert.equal(canRunPhase(migrated, "adjudicate-apply", true).ok, false);
+  assert.equal(canRunPhase(migrated, "accounting-verify", true).ok, false);
+  assert.equal(canRunPhase([...migrated, ...passedPhases("adjudicate-preview")], "baseline-verify", true).reason, "AUDIT_WINDOW_KIND_MISMATCH");
+  const baseline = [...migrated, ...passedPhases("baseline-verify", "accounting-verify", "deliver-runtime", "health-verify")];
+  assert.equal(canRunPhase(baseline, "fence-release", true).ok, true);
+  assert.equal(canRunPhase(baseline, "fence-release").ok, false);
+  assert.deepEqual(subsequentProofBlockers(subsequentCtx, [], {revision: "1"}), ["SUBSEQUENT_BASELINE_PROOF_MISSING_OR_MISMATCHED"]);
+  assert.deepEqual(subsequentBackupBlockers(subsequentCtx, [], {status: "PASS"}), ["SUBSEQUENT_BACKUP_NOT_FRESH"]);
   for (const mutation of [
     (c) => void (c.mode = "invalid"),
     (c) => void (c.operatorLabel = " "),
@@ -1717,6 +1882,7 @@ function usage() {
     "usage: production-maintenance-orchestrator.cjs --context FILE --phase NAME",
     "       production-maintenance-orchestrator.cjs --context FILE --verify-audit",
     "       production-maintenance-orchestrator.cjs --context FILE --audit-report",
+    "       add --subsequent-release only with a context explicitly enabling subsequentRelease",
     "phases: " + PHASE_ORDER.join(", ") + ", " + AUX_PHASES.join(", "),
     "exit:   0 PASS, 12 HOLD, 64 usage",
   ].join("\n");
@@ -1732,6 +1898,11 @@ async function main() {
     return;
   }
   const ctx = readPrivateJson(argv[contextIndex + 1], "CONTEXT");
+  if (argv.includes("--subsequent-release") !== (ctx.subsequentRelease === true)) {
+    process.stdout.write(JSON.stringify({ status: "HOLD", blockers: ["SUBSEQUENT_FLAG_CONTEXT_MISMATCH"] }) + "\n");
+    process.exitCode = HOLD_EXIT;
+    return;
+  }
   ctx.__startedAt = Date.now();
   ctx.__contextDigest = digest({ ...ctx, __startedAt: undefined });
   if (argv.includes("--verify-audit")) {
@@ -1807,7 +1978,7 @@ async function main() {
     process.exitCode = HOLD_EXIT;
     return;
   }
-  const gate = canRunPhase(receipts, phase);
+  const gate = canRunPhase(receipts, phase, ctx.subsequentRelease === true);
   if (!gate.ok) {
     const verdict = { phase, status: "HOLD", blockers: [gate.reason] };
     if (gate.expected) verdict.expectedPhase = gate.expected;
@@ -1816,6 +1987,11 @@ async function main() {
     return;
   }
   const roots = resolveRoots(ctx);
+  if (ctx.subsequentRelease && dbConfig(roots.apiRoot).database !== ctx.backup.expectedDatabase) {
+    process.stdout.write(JSON.stringify({phase, status: "HOLD", blockers: ["SUBSEQUENT_BACKUP_DATABASE_MISMATCH"]}) + "\n");
+    process.exitCode = HOLD_EXIT;
+    return;
+  }
   if (ctx.mode === "rehearsal") {
     const cfg = dbConfig(roots.apiRoot);
     // Disposable named rehearsal fixtures only: the base cohort fixture and
@@ -1844,6 +2020,7 @@ async function main() {
     "migrate-apply": () => runMigrateApply(ctx, roots),
     "adjudicate-preview": () => runAdjudicatePreview(ctx, roots, phase),
     "adjudicate-apply": () => runAdjudicateApply(ctx, roots),
+    "baseline-verify": () => runSubsequentBaseline(ctx, roots),
     "accounting-verify": () => runAccountingVerify(ctx, roots),
     "deliver-runtime": () => Promise.resolve(runDeliverRuntime(ctx, roots)),
     "health-verify": () => runHealthVerify(ctx, roots),
@@ -1851,7 +2028,11 @@ async function main() {
     "rollback-verify": () => Promise.resolve(runRollbackVerify(ctx, roots)),
   };
   try {
-    const verdict = await runners[phase]();
+    const backupBlockers = ctx.subsequentRelease && !["preverify", "backup"].includes(phase)
+      ? subsequentBackupBlockers(ctx, receipts, runBackup(ctx)) : [];
+    const verdict = backupBlockers.length
+      ? { status: "HOLD", blockers: backupBlockers }
+      : await runners[phase]();
     const receipt = appendReceipt(
       ctx.auditDir,
       phase,
@@ -1888,6 +2069,10 @@ async function main() {
 
 module.exports = {
   PHASE_ORDER,
+  SUBSEQUENT_PHASE_ORDER,
+  subsequentBaselineBlockers,
+  subsequentProofBlockers,
+  subsequentBackupBlockers,
   AUX_PHASES,
   PREDECESSOR_KINDS,
   canonicalJson,
