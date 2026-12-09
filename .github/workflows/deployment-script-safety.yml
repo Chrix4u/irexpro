@@ -9,6 +9,8 @@ on:
       - 'package.json'
       - '.github/workflows/deployment-script-safety.yml'
       - '.github/workflows/main-staging-release-gate.yml'
+      - '.github/workflows/production-maintenance.yml'
+      - 'docs/runbooks/subsequent-release-maintenance-phase-commands.template'
       - '.github/workflows/staging-deploy.yml'
       - '.github/workflows/six-pair-research-run.yml'
       - '.github/workflows/vps-runner-diagnostic.yml'
@@ -22,6 +24,8 @@ on:
       - 'package.json'
       - '.github/workflows/deployment-script-safety.yml'
       - '.github/workflows/main-staging-release-gate.yml'
+      - '.github/workflows/production-maintenance.yml'
+      - 'docs/runbooks/subsequent-release-maintenance-phase-commands.template'
       - '.github/workflows/staging-deploy.yml'
       - '.github/workflows/six-pair-research-run.yml'
       - '.github/workflows/vps-runner-diagnostic.yml'
@@ -75,6 +79,7 @@ jobs:
           python3 scripts/deployment/test-trading-diagnostics.py
           python3 scripts/deployment/test-verify-legacy-source-contract.py
           python3 scripts/deployment/test-verify-hosted-maintenance-layout.py
+          python3 scripts/deployment/test-subsequent-operator-package.py
           node --test scripts/deployment/test-migration-ledger-contract.cjs
           node --test scripts/deployment/test-bundle-maintenance-runtime.cjs
           node --test scripts/deployment/test-plan-historical-settlement-repair.cjs
