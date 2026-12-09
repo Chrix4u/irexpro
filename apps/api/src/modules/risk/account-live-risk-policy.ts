@@ -154,14 +154,24 @@ export function accountLiveRiskPolicyView(row: Record<string, unknown>) {
   } catch {
     approvedPolicyStale = true;
   }
+  const baseline = currentLiveRiskPolicy({
+    maxTradeRiskPercent: trade.toString(),
+    maxDailyLossPercent: daily.toString(),
+    maxLeverageAllowed: leverage,
+  });
   return {
-    active:
-      approved ??
-      currentLiveRiskPolicy({
-        maxTradeRiskPercent: trade.toString(),
-        maxDailyLossPercent: daily.toString(),
-        maxLeverageAllowed: leverage,
-      }),
+    active: approved ?? baseline,
+    ownerAuthorizationLimits: {
+      maxTradeRiskPercent: baseline.maxTradeRiskPercent,
+      maxDailyLossPercent: baseline.maxDailyLossPercent,
+      maxEffectiveLeverage: baseline.maxEffectiveLeverage,
+      maxCurrencyExposureReducePercent: M1_ALIGNED_CURRENCY_REDUCE_PERCENT,
+      maxCurrencyExposureBlockPercent: M1_ALIGNED_CURRENCY_BLOCK_PERCENT,
+    },
+    authorizationKind: approved
+      ? (row.approved_live_risk_policy as Record<string, unknown> | null)?.authorizationKind === 'OWNER_SELF_SERVICE'
+        ? 'OWNER_SELF_SERVICE' : 'ADMIN_REVIEW'
+      : null,
     proposal: reviewable ?? readAccountLiveRiskPolicy(row.live_risk_policy_proposal),
     approvedPolicyActive: approved !== null,
     approvedPolicyStale,
@@ -192,7 +202,8 @@ export function accountLiveRiskPolicyView(row: Record<string, unknown>) {
 
 /**
  * The executable policy is intentionally a separate, revision-bound authority.
- * A saved proposal is NEVER read here. Approval requires the separate privileged release gate.
+ * A saved proposal is NEVER read here. Only a persisted, validated owner authorization
+ * or the legacy privileged override can establish the separate execution policy.
  */
 export interface ApprovedLiveExecutionPolicy extends AccountLiveRiskPolicy {
   profileRevision: number;
