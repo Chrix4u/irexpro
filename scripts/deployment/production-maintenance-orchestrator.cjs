@@ -583,10 +583,15 @@ function runBackup(ctx) {
         "BACKUP_MANIFEST",
       ),
     }));
-  return verify.verifyBackupFreshness(manifests, {
+  const verdict = verify.verifyBackupFreshness(manifests, {
     maxAgeMinutes: Number(ctx.backup.maxAgeMinutes ?? 24 * 60),
     expectedDatabase: ctx.backup.expectedDatabase ?? null,
   });
+  if (ctx.subsequentRelease && verdict.status === "PASS") {
+    const selected = manifests.find(({fileName}) => fileName === verdict.latest.fileName);
+    verdict.latest.migrationDigest = selected.manifest.migrationDigest;
+  }
+  return verdict;
 }
 
 async function verifyExistingFence(ctx, client, record) {
@@ -796,12 +801,8 @@ async function runMigrateApply(ctx, roots) {
     const backup = runBackup(ctx);
     if (backup.status !== "PASS")
       return { status: "HOLD", blockers: ["SUBSEQUENT_BACKUP_NOT_FRESH"] };
-    const manifest = readPrivateJson(
-      path.join(ctx.backup.manifestDir, backup.latest.fileName),
-      "BACKUP_MANIFEST",
-    );
-    if (manifest.migrationCount !== before.length ||
-        manifest.migrationDigest !== ledgerDigest(before))
+    if (backup.latest.migrationCount !== before.length ||
+        backup.latest.migrationDigest !== ledgerDigest(before))
       return { status: "HOLD", blockers: ["SUBSEQUENT_BACKUP_LEDGER_MISMATCH"] };
   }
   let pending;
@@ -1185,7 +1186,9 @@ function subsequentBackupBlockers(ctx, receipts, fresh) {
   const original = latestPassReceipt(receipts, "backup")?.evidence?.latest;
   if (fresh?.status !== "PASS" || !original || !fresh.latest)
     return ["SUBSEQUENT_BACKUP_NOT_FRESH"];
-  for (const key of ["fileName", "completedAt", "dumpPath", "dumpSha256", "dumpSizeBytes", "database", "migrationCount"])
+  if (!isHex64(original.migrationDigest) || !isHex64(fresh.latest.migrationDigest))
+    return ["SUBSEQUENT_BACKUP_LEDGER_DIGEST_MISSING"];
+  for (const key of ["fileName", "completedAt", "dumpPath", "dumpSha256", "dumpSizeBytes", "database", "migrationCount", "migrationDigest"])
     if (original[key] !== fresh.latest[key])
       return ["SUBSEQUENT_BACKUP_CHANGED"];
   return [];
@@ -1197,7 +1200,8 @@ function verifySubsequentBackupDump(latest) {
     if (!path.isAbsolute(latest.dumpPath)) throw new Error("invalid path");
     fd = fs.openSync(latest.dumpPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     const st = fs.fstatSync(fd);
-    if (!st.isFile() || st.mode & 0o077 || st.size !== latest.dumpSizeBytes)
+    if (!st.isFile() || st.mode & 0o077 || st.uid !== process.geteuid() ||
+        st.nlink !== 1 || st.size !== latest.dumpSizeBytes)
       return ["SUBSEQUENT_BACKUP_DUMP_INVALID"];
     const hash = crypto.createHash("sha256");
     const buf = Buffer.alloc(1024 * 1024);
@@ -1601,11 +1605,10 @@ async function runFenceRelease(ctx, roots) {
   const verify = require("./maintenance-verify.cjs");
   const tokenRecord = readFenceToken(ctx.auditDir);
   const probes = readPrivateJson(ctx.health.probeFile, "PROBE");
-  // Production release requires the two independently verified proofs the
-  // previous unconditional HOLD demanded: (1) the production adjudication
-  // actually ran the no-fill disposition inside THIS audit chain, and (2)
-  // the currently activated runtime is the approved certified release,
-  // switched on inside this window and covered by the recorded health proof.
+  // Production release always requires current-window evidence: either the
+  // original transactional adjudication OR the explicit subsequent baseline,
+  // plus exact activated runtime identity and health proof. Never import a
+  // historical receipt as a substitute for a current-window phase.
   const preReleaseBlockers = [];
   if (ctx.subsequentRelease) {
     const { receipts } = loadReceipts(ctx.auditDir);
@@ -1697,6 +1700,7 @@ async function runFenceRelease(ctx, roots) {
         const proof = latestPassReceipt(loadReceipts(ctx.auditDir).receipts, "baseline-verify");
         if (ledgerDigest(ledger) !== proof?.evidence?.ledgerDigest)
           blockers.push("SUBSEQUENT_LEDGER_CHANGED_SINCE_BASELINE");
+        blockers.push(...subsequentBackupBlockers(ctx, loadReceipts(ctx.auditDir).receipts, runBackup(ctx)));
       }
       if (blockers.length) {
         await client.query("ROLLBACK");
