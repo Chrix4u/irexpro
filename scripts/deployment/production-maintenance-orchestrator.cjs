@@ -1179,6 +1179,39 @@ function subsequentBackupBlockers(ctx, receipts, fresh) {
   return [];
 }
 
+function verifySubsequentBackupDump(latest) {
+  let fd;
+  try {
+    if (!path.isAbsolute(latest.dumpPath)) throw new Error("invalid path");
+    fd = fs.openSync(latest.dumpPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.mode & 0o077 || st.size !== latest.dumpSizeBytes)
+      return ["SUBSEQUENT_BACKUP_DUMP_INVALID"];
+    const hash = crypto.createHash("sha256");
+    const buf = Buffer.alloc(1024 * 1024);
+    let n;
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0)
+      hash.update(buf.subarray(0, n));
+    if (hash.digest("hex") !== latest.dumpSha256)
+      return ["SUBSEQUENT_BACKUP_DUMP_DIGEST_MISMATCH"];
+    return [];
+  } catch {
+    return ["SUBSEQUENT_BACKUP_DUMP_UNAVAILABLE"];
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function subsequentAuditOrderBlockers(receipts) {
+  const prefix = [];
+  for (const entry of receipts) {
+    const gate = canRunPhase(prefix, entry.receipt.phase, true);
+    if (!gate.ok) return ["SUBSEQUENT_AUDIT_PHASE_ORDER:" + entry.receipt.phase];
+    prefix.push(entry);
+  }
+  return [];
+}
+
 async function runAccountingVerify(ctx, roots) {
   const verify = require("./maintenance-verify.cjs");
   const evidence = await withClient(roots.apiRoot, async (client) => {
@@ -1565,7 +1598,10 @@ async function runFenceRelease(ctx, roots) {
   if (ctx.subsequentRelease) {
     const { receipts } = loadReceipts(ctx.auditDir);
     preReleaseBlockers.push(...subsequentProofBlockers(ctx, receipts, tokenRecord));
-    preReleaseBlockers.push(...subsequentBackupBlockers(ctx, receipts, runBackup(ctx)));
+    const backup = runBackup(ctx);
+    preReleaseBlockers.push(...subsequentBackupBlockers(ctx, receipts, backup));
+    if (backup.status === "PASS")
+      preReleaseBlockers.push(...verifySubsequentBackupDump(backup.latest));
   }
   if (ctx.mode === "production") {
     const { receipts } = loadReceipts(ctx.auditDir);
@@ -1883,7 +1919,8 @@ function usage() {
     "       production-maintenance-orchestrator.cjs --context FILE --verify-audit",
     "       production-maintenance-orchestrator.cjs --context FILE --audit-report",
     "       add --subsequent-release only with a context explicitly enabling subsequentRelease",
-    "phases: " + PHASE_ORDER.join(", ") + ", " + AUX_PHASES.join(", "),
+    "initial phases: " + PHASE_ORDER.join(", ") + ", " + AUX_PHASES.join(", "),
+    "subsequent phases: " + SUBSEQUENT_PHASE_ORDER.join(", ") + ", " + AUX_PHASES.join(", "),
     "exit:   0 PASS, 12 HOLD, 64 usage",
   ].join("\n");
 }
@@ -1967,6 +2004,8 @@ async function main() {
   const chainProblems = verifyAuditChain(receipts);
   if (receipts.some((r) => r.receipt.contextDigest !== ctx.__contextDigest))
     chainProblems.push("AUDIT_CONTEXT_CHANGED");
+  if (ctx.subsequentRelease)
+    chainProblems.push(...subsequentAuditOrderBlockers(receipts));
   if (chainProblems.length) {
     process.stdout.write(
       JSON.stringify({
@@ -2028,8 +2067,13 @@ async function main() {
     "rollback-verify": () => Promise.resolve(runRollbackVerify(ctx, roots)),
   };
   try {
-    const backupBlockers = ctx.subsequentRelease && !["preverify", "backup"].includes(phase)
-      ? subsequentBackupBlockers(ctx, receipts, runBackup(ctx)) : [];
+    const backupBlockers = [];
+    if (ctx.subsequentRelease && !["preverify", "backup"].includes(phase)) {
+      const backup = runBackup(ctx);
+      backupBlockers.push(...subsequentBackupBlockers(ctx, receipts, backup));
+      if (phase === "rollback-verify" && backup.status === "PASS")
+        backupBlockers.push(...verifySubsequentBackupDump(backup.latest));
+    }
     const verdict = backupBlockers.length
       ? { status: "HOLD", blockers: backupBlockers }
       : await runners[phase]();
@@ -2073,6 +2117,8 @@ module.exports = {
   subsequentBaselineBlockers,
   subsequentProofBlockers,
   subsequentBackupBlockers,
+  subsequentAuditOrderBlockers,
+  verifySubsequentBackupDump,
   AUX_PHASES,
   PREDECESSOR_KINDS,
   canonicalJson,
