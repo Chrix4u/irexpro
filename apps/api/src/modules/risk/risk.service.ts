@@ -15,11 +15,16 @@ import {
   resolveApprovedLiveExecutionPolicy,
   readReviewableLiveRiskProposal,
   liveRiskProposalFingerprint,
+  currentLiveRiskPolicy,
+  normalizeLiveRiskProposal,
+  type ReviewableLiveRiskProposal,
 } from './account-live-risk-policy';
 import type {
   ApproveAccountLiveRiskPolicyDto,
+  AuthorizeAccountLiveRiskPolicyDto,
   RevokeAccountLiveRiskPolicyDto,
 } from './dto/account-live-risk-policy.dto';
+import { M1_ALIGNED_CURRENCY_REDUCE_PERCENT, M1_ALIGNED_CURRENCY_BLOCK_PERCENT } from '../ai/m1-tactical-currency-exposure';
 import { CapitalBudget } from '../execution/entities/capital-budget.entity';
 import { evaluatePepperstoneLiveMicroRisk } from '../execution/services/pepperstone-live-micro-risk';
 import { RiskViolation } from './entities/risk-violation.entity';
@@ -2141,6 +2146,39 @@ export class RiskService {
         'LIVE risk policy approval is not enabled for this reviewed proposal',
       );
     }
+    return this.commitAccountLiveRiskPolicy(adminUserId, dto);
+  }
+
+  /** Owner authorization is distinct from the legacy privileged override.
+   * It cannot expand the certified baseline risk envelope and never starts a session.
+   * The authenticated principal, not a body-supplied user ID, owns the request.
+   */
+  async authorizeAccountLiveRiskPolicy(userId: string, dto: AuthorizeAccountLiveRiskPolicyDto) {
+    let proposal: ReviewableLiveRiskProposal | null;
+    try {
+      proposal = readReviewableLiveRiskProposal(normalizeLiveRiskProposal(dto));
+    } catch {
+      throw new BadRequestException('Invalid risk settings or missing exact risk acknowledgment');
+    }
+    if (!proposal || dto.acknowledgeRisk !== true ||
+        !Number.isSafeInteger(dto.expectedProfileRevision) || dto.expectedProfileRevision < 1) {
+      throw new BadRequestException('Complete acknowledged risk settings and current profile revision required');
+    }
+    return this.commitAccountLiveRiskPolicy(userId, {
+      userId,
+      brokerConnectionId: dto.brokerConnectionId,
+      expectedProfileRevision: dto.expectedProfileRevision,
+    }, proposal);
+  }
+
+  private async commitAccountLiveRiskPolicy(
+    actorUserId: string,
+    dto: Omit<ApproveAccountLiveRiskPolicyDto, 'reviewFingerprint'> & { reviewFingerprint?: string },
+    ownerProposal?: ReviewableLiveRiskProposal,
+  ) {
+    if (ownerProposal && actorUserId !== dto.userId) {
+      throw new ForbiddenException('Only the account owner may authorize these settings');
+    }
     const connection = await this.brokerService.findConnectionById(
       dto.brokerConnectionId,
       dto.userId,
@@ -2208,7 +2246,7 @@ export class RiskService {
         where: { userId: dto.userId, logicalAccountKey: connection.logicalAccountKey! },
         lock: { mode: 'pessimistic_write' },
       });
-      const proposal = readReviewableLiveRiskProposal(budget?.liveRiskPolicyProposal);
+      const proposal = ownerProposal ?? readReviewableLiveRiskProposal(budget?.liveRiskPolicyProposal);
       if (!proposal || budget?.accountCurrency !== 'USD') {
         throw new BadRequestException('Complete acknowledged account proposal required');
       }
@@ -2221,8 +2259,22 @@ export class RiskService {
         },
         proposal,
       );
-      if (fingerprint !== dto.reviewFingerprint)
+      if (ownerProposal) {
+        // Self-service is confined to the already-certified pilot/profile envelope.
+        // Widening those platform ceilings is a separate system-level release decision.
+        const ceiling = currentLiveRiskPolicy(profile);
+        if (
+          ExactDecimal.parse(proposal.maxTradeRiskPercent).gt(ExactDecimal.parse(ceiling.maxTradeRiskPercent)) ||
+          ExactDecimal.parse(proposal.maxDailyLossPercent).gt(ExactDecimal.parse(ceiling.maxDailyLossPercent)) ||
+          proposal.maxEffectiveLeverage > Math.min(ceiling.maxEffectiveLeverage, snapshot.leverage!) ||
+          proposal.currencyExposureReducePercent > M1_ALIGNED_CURRENCY_REDUCE_PERCENT ||
+          proposal.currencyExposureBlockPercent > M1_ALIGNED_CURRENCY_BLOCK_PERCENT
+        ) {
+          throw new BadRequestException('Selected settings exceed current platform, profile or verified broker limits');
+        }
+      } else if (fingerprint !== dto.reviewFingerprint) {
         throw new ConflictException('Reviewed proposal changed');
+      }
       const busy = await em.query(
         `SELECT 1 WHERE
          EXISTS (SELECT 1 FROM trading.trading_sessions WHERE user_id=$1 AND status<>'ENDED')
@@ -2250,7 +2302,8 @@ export class RiskService {
         policy,
         currencyExposureReducePercent,
         currencyExposureBlockPercent,
-        approvedBy: adminUserId,
+        approvedBy: actorUserId,
+        authorizationKind: ownerProposal ? 'OWNER_SELF_SERVICE' : 'ADMIN_REVIEW',
         approvedAt: new Date().toISOString(),
         reviewFingerprint: fingerprint,
       };
@@ -2264,10 +2317,28 @@ export class RiskService {
       profile.approvedLiveRiskPolicy = record;
       await em.getRepository(RiskProfile).save(profile);
       await this.bumpProfileRevisionAndAuthority(em, dto.userId, 'RISK_PROFILE_MATERIAL_EDIT');
+      if (ownerProposal) {
+        // Keep the saved selections and executable authority in one atomic transaction.
+        budget!.liveRiskPolicyProposal = ownerProposal;
+        await em.getRepository(CapitalBudget).save(budget!);
+        await this.auditService.logInTransaction({
+          actorUserId,
+          action: AuditAction.RISK_PROFILE_UPDATED,
+          resourceType: 'RiskProfile',
+          resourceId: profile.id,
+          metadata: {
+            event: 'ACCOUNT_LIVE_RISK_POLICY_OWNER_AUTHORIZED',
+            brokerConnectionId: connection.id,
+            policy: resolved,
+            acknowledgedRisk: true,
+            reviewFingerprint: fingerprint,
+          },
+        }, em);
+      }
       return { policy: resolved, profileId: profile.id, reviewFingerprint: fingerprint };
     });
-    await this.auditService.log({
-      actorUserId: adminUserId,
+    if (!ownerProposal) await this.auditService.log({
+      actorUserId,
       action: AuditAction.RISK_PROFILE_UPDATED,
       resourceType: 'RiskProfile',
       resourceId: result.profileId,
