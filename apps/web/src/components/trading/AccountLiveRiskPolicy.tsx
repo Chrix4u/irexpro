@@ -18,6 +18,14 @@ type View = {
   active: Policy;
   proposal: Policy | null;
   proposalOnly: true;
+  authorizationKind?: "OWNER_SELF_SERVICE" | "ADMIN_REVIEW" | null;
+  ownerAuthorizationLimits?: {
+    maxTradeRiskPercent: string;
+    maxDailyLossPercent: string;
+    maxEffectiveLeverage: number;
+    maxCurrencyExposureReducePercent: number;
+    maxCurrencyExposureBlockPercent: number;
+  };
   approvedPolicyActive?: boolean;
   approvedPolicyStale?: boolean;
   reviewFingerprint?: string | null;
@@ -159,7 +167,69 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
     }
   }
 
+  async function authorize() {
+    const limits = view?.ownerAuthorizationLimits;
+    const revision = view?.profileRevision;
+    if (!limits || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) {
+      setMessage("Refresh account settings before authorizing.");
+      return;
+    }
+    if (!view?.brokerLeverage) {
+      setMessage("Verified broker leverage is required. Refresh broker account information before authorizing.");
+      return;
+    }
+    if (!acknowledged || !reducePercent || !blockPercent) {
+      setMessage("Choose both exposure thresholds and acknowledge the exact settings before authorizing.");
+      return;
+    }
+    const trade = Number(draft.maxTradeRiskPercent), daily = Number(draft.maxDailyLossPercent);
+    const reduce = Number(reducePercent), block = Number(blockPercent), lots = Number(draft.preferredLots);
+    if (![trade, daily, reduce, block, lots, draft.maxEffectiveLeverage].every(Number.isFinite) ||
+        trade < 0.5 || daily < 0.5 || trade > daily ||
+        trade > Number(limits.maxTradeRiskPercent) || daily > Number(limits.maxDailyLossPercent) ||
+        !Number.isInteger(draft.maxEffectiveLeverage) || draft.maxEffectiveLeverage < 1 ||
+        draft.maxEffectiveLeverage > Math.min(limits.maxEffectiveLeverage, view.brokerLeverage) ||
+        lots < 0.01 || lots > 1 || reduce <= 0 || block <= reduce ||
+        reduce > limits.maxCurrencyExposureReducePercent || block > limits.maxCurrencyExposureBlockPercent) {
+      setMessage("Selected values must fit the displayed limits. Reduction must be below blocking; trade risk cannot exceed daily loss.");
+      return;
+    }
+    const request = ++generation.current;
+    setStatus("saving");
+    setMessage("");
+    try {
+      const { version: _version, ...fields } = draft;
+      void _version;
+      const receipt = await api.request<{ sessionStarted: false; approvedPolicy: Policy }>("/risk/account-live-policy/authorize", {
+        method: "POST",
+        body: JSON.stringify({
+          brokerConnectionId, ...fields, expectedProfileRevision: revision,
+          currencyExposureReducePercent: reduce, currencyExposureBlockPercent: block, acknowledgeRisk: true,
+        }),
+      });
+      if (request !== generation.current) return;
+      if (!receipt || receipt.sessionStarted !== false || !isPolicy(receipt.approvedPolicy) ||
+          receipt.approvedPolicy.profileRevision !== revision + 1) throw Error("Unconfirmed");
+      const response = await api.request<View>(`${endpoint}?brokerConnectionId=${encodeURIComponent(brokerConnectionId)}`);
+      if (request !== generation.current) return;
+      if (!isView(response) || approvalStatus(response) !== "approved" ||
+          response.authorizationKind !== "OWNER_SELF_SERVICE" ||
+          response.profileRevision !== receipt.approvedPolicy.profileRevision) throw Error("Unconfirmed");
+      setView(response);
+      loadDraft(response.active);
+      setStatus("saved");
+      setMessage("Settings authorized and saved. They apply to the next manually started LIVE session. No session was started.");
+    } catch {
+      if (request === generation.current) {
+        setView(null);
+        setStatus("error");
+        setMessage("Authorization could not be confirmed. End all trading sessions, ensure positions and orders are settled, and refresh the account settings before retrying.");
+      }
+    }
+  }
+
   const busy = status === "loading" || status === "saving";
+  const ownerLimits = view?.ownerAuthorizationLimits;
   const approval = view ? approvalStatus(view) : "unavailable";
   return (
     <section aria-label="LIVE lot policy" className="live-policy">
@@ -177,10 +247,10 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
         <span className={`live-policy__indicator live-policy__indicator--${approval}`} aria-hidden="true" />
         <span role="status" aria-label="LIVE risk policy status">
           {status === "loading" ? "Checking policy status…" :
-            approval === "approved" ? `Approved policy (revision ${view?.active.profileRevision})` :
+            approval === "approved" ? `${view?.authorizationKind === "OWNER_SELF_SERVICE" ? "Authorized settings" : "Approved policy"} (revision ${view?.active.profileRevision})` :
             approval === "stale" ? "Stale — approval is no longer current" :
-            approval === "pending" ? "Pending review — proposal is not approval" :
-            approval === "not-approved" ? "Not approved — no proposal on file" :
+            approval === "pending" ? (ownerLimits ? "Saved draft — not authorized" : "Pending review — proposal is not approval") :
+            approval === "not-approved" ? (ownerLimits ? "Baseline limits — no personal authorization" : "Not approved — no proposal on file") :
             "Policy status unavailable"}
         </span>
       </div>
@@ -208,33 +278,40 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
           </div>
           <div className="live-policy__proposal">
             <div className="live-policy__section-head">
-              <h4>Propose new limits</h4>
-              <span>Not active</span>
+              <h4>{ownerLimits ? "My trading preferences" : "Propose new limits"}</h4>
+              <span>{ownerLimits ? "Editable settings" : "Not active"}</span>
             </div>
-            {view.proposal && <p className="live-policy__note">A proposal is on file. Submission alone does not establish approval.</p>}
+            {view.proposal && <p className="live-policy__note">{ownerLimits ? "Saved preferences are not executable unless separately authorized." : "A proposal is on file. Submission alone does not establish approval."}</p>}
             <div className="live-policy__notice">
               <strong>When do changes take effect?</strong>
-              <p>Saving only stores a proposal. Refreshing the page or restarting AI trading does not approve it. A complete acknowledged proposal must be reviewed and approved before it can replace the current limits.</p>
-              <p>Approval requires ended trading sessions, settled positions and orders, and verified account eligibility. It does not start trading.</p>
+              {ownerLimits ? <>
+                <p>Authorize your own settings within the certified platform and broker limits. No administrator review is needed for these routine changes.</p>
+                <p>End all trading sessions and settle positions and orders first. Authorized settings apply to the next manually started LIVE session. No page restart is needed.</p>
+                <p>Current ceilings: {ownerLimits.maxTradeRiskPercent}% per trade, {ownerLimits.maxDailyLossPercent}% daily loss, 1:{view.brokerLeverage ? Math.min(ownerLimits.maxEffectiveLeverage, view.brokerLeverage) : ownerLimits.maxEffectiveLeverage} leverage, {ownerLimits.maxCurrencyExposureReducePercent}% reduction and {ownerLimits.maxCurrencyExposureBlockPercent}% blocking. Preferred lots remain subject to affordability and broker constraints.</p>
+                {!view.brokerLeverage && <p>Broker leverage is not verified yet; authorization is unavailable until the account information is verified.</p>}
+              </> : <>
+                <p>Saving only stores a proposal. Refreshing the page or restarting AI trading does not approve it. A complete acknowledged proposal must be reviewed and approved before it can replace the current limits.</p>
+                <p>Approval requires ended trading sessions, settled positions and orders, and verified account eligibility. It does not start trading.</p>
+              </>}
             </div>
             <div className="live-policy__fields">
               <div className="live-policy__field">
                 <label>Proposed maximum risk per trade (%)
-                  <input type="number" min="0.5" max="10" step="0.01" value={draft.maxTradeRiskPercent} disabled={busy}
+                  <input type="number" min="0.5" max={ownerLimits?.maxTradeRiskPercent ?? "10"} step="0.01" value={draft.maxTradeRiskPercent} disabled={busy}
                     onChange={e => editDraft({ maxTradeRiskPercent: e.target.value })} />
                 </label>
                 <small>Calculated risk budget for a new trade.</small>
               </div>
               <div className="live-policy__field">
                 <label>Proposed daily loss limit (%)
-                  <input type="number" min="0.5" max="20" step="0.01" value={draft.maxDailyLossPercent} disabled={busy}
+                  <input type="number" min="0.5" max={ownerLimits?.maxDailyLossPercent ?? "20"} step="0.01" value={draft.maxDailyLossPercent} disabled={busy}
                     onChange={e => editDraft({ maxDailyLossPercent: e.target.value })} />
                 </label>
                 <small>Daily loss guard; other portfolio limits may also apply.</small>
               </div>
               <div className="live-policy__field">
                 <label>Proposed effective leverage ceiling
-                  <input type="number" min="1" max="500" step="1" value={draft.maxEffectiveLeverage} disabled={busy}
+                  <input type="number" min="1" max={ownerLimits ? Math.min(ownerLimits.maxEffectiveLeverage, view.brokerLeverage ?? ownerLimits.maxEffectiveLeverage) : 500} step="1" value={draft.maxEffectiveLeverage} disabled={busy}
                     onChange={e => editDraft({ maxEffectiveLeverage: Number(e.target.value) })} />
                 </label>
                 <small>Maximum effective leverage, subject to broker verification.</small>
@@ -249,18 +326,18 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
             </div>
             <fieldset className="live-policy__exposure" disabled={busy}>
               <legend>Currency exposure controls</legend>
-              <p className="live-policy__note">Set both thresholds to submit a complete proposal for review.</p>
+              <p className="live-policy__note">Set both thresholds explicitly; reduction must be below blocking.</p>
               <div className="live-policy__fields">
                 <div className="live-policy__field">
                   <label>Proposed currency-exposure reduction threshold (%)
-                    <input type="number" min="0.01" max="20" step="0.01" value={reducePercent} disabled={busy}
+                    <input type="number" min="0.01" max={ownerLimits?.maxCurrencyExposureReducePercent ?? 20} step="0.01" value={reducePercent} disabled={busy}
                       onChange={e => { setReducePercent(e.target.value); setAcknowledged(false); }} />
                   </label>
                   <small>Threshold for reducing concentrated exposure.</small>
                 </div>
                 <div className="live-policy__field">
                   <label>Proposed currency-exposure blocking threshold (%)
-                    <input type="number" min="0.01" max="20" step="0.01" value={blockPercent} disabled={busy}
+                    <input type="number" min="0.01" max={ownerLimits?.maxCurrencyExposureBlockPercent ?? 20} step="0.01" value={blockPercent} disabled={busy}
                       onChange={e => { setBlockPercent(e.target.value); setAcknowledged(false); }} />
                   </label>
                   <small>Threshold for blocking additional concentrated exposure.</small>
@@ -268,13 +345,16 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
               </div>
             </fieldset>
             <label className="live-policy__acknowledgement"><input type="checkbox" checked={acknowledged} disabled={busy}
-                onChange={e => setAcknowledged(e.target.checked)} /> <span>I acknowledge these exact proposed automated-trading limits and that actual losses can exceed stop estimates.</span></label>
+                onChange={e => setAcknowledged(e.target.checked)} /> <span>{ownerLimits ? "I authorize iRexPro to use these exact settings on my LIVE account and understand that actual losses can exceed stop estimates." : "I acknowledge these exact proposed automated-trading limits and that actual losses can exceed stop estimates."}</span></label>
             {view.reviewFingerprint && <details className="live-policy__reference"><summary>Saved review reference</summary><p>{view.reviewFingerprint} (profile revision {view.profileRevision})</p></details>}
-            {view.proposal && !view.reviewFingerprint && <p className="live-policy__note">Saved preferences may be incomplete. Both exposure thresholds and acknowledgment are required for a reviewable proposal.</p>}
+            {!ownerLimits && view.proposal && !view.reviewFingerprint && <p className="live-policy__note">Saved preferences may be incomplete. Both exposure thresholds and acknowledgment are required for a reviewable proposal.</p>}
             <footer className="live-policy__actions">
-              <p className="live-policy__note">This does not activate trading or change current limits.</p>
-              <button className="live-policy__save" type="button" disabled={busy} onClick={() => void save()}>
-                {status === "saving" ? "Saving…" : "Save proposal (not active)"}
+              <p className="live-policy__note">{ownerLimits ? "Authorizing settings never starts a trading session." : "This does not activate trading or change current limits."}</p>
+              {ownerLimits && <button className="live-policy__save" type="button" disabled={busy || !acknowledged || !view.brokerLeverage} onClick={() => void authorize()}>
+                {status === "saving" ? "Saving…" : "Authorize & save settings"}
+              </button>}
+              <button className={ownerLimits ? "live-policy__refresh" : "live-policy__save"} type="button" disabled={busy} onClick={() => void save()}>
+                {status === "saving" ? "Saving…" : ownerLimits ? "Save draft (not active)" : "Save proposal (not active)"}
               </button>
             </footer>
           </div>
