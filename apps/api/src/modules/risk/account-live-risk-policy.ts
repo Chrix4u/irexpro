@@ -169,8 +169,10 @@ export function accountLiveRiskPolicyView(row: Record<string, unknown>) {
       maxCurrencyExposureBlockPercent: M1_ALIGNED_CURRENCY_BLOCK_PERCENT,
     },
     authorizationKind: approved
-      ? (row.approved_live_risk_policy as Record<string, unknown> | null)?.authorizationKind === 'OWNER_SELF_SERVICE'
-        ? 'OWNER_SELF_SERVICE' : 'ADMIN_REVIEW'
+      ? (row.approved_live_risk_policy as Record<string, unknown> | null)?.authorizationKind ===
+        'OWNER_SELF_SERVICE'
+        ? 'OWNER_SELF_SERVICE'
+        : 'ADMIN_REVIEW'
       : null,
     proposal: reviewable ?? readAccountLiveRiskPolicy(row.live_risk_policy_proposal),
     approvedPolicyActive: approved !== null,

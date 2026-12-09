@@ -79,7 +79,8 @@ describe('release-gated account policy approval', () => {
       getRepository: jest.fn((type) => {
         if (type === RiskProfile) return { findOne: jest.fn().mockResolvedValue(profile), save };
         if (type === BrokerConnection) return { findOne: jest.fn().mockResolvedValue(connection) };
-        if (type === CapitalBudget) return { findOne: jest.fn().mockResolvedValue(budget), save: saveBudget };
+        if (type === CapitalBudget)
+          return { findOne: jest.fn().mockResolvedValue(budget), save: saveBudget };
         throw new Error('unexpected repository');
       }),
     };
@@ -111,7 +112,20 @@ describe('release-gated account policy approval', () => {
       auditService: { log: audit, logInTransaction: auditInTransaction },
       bumpProfileRevisionAndAuthority: bump,
     });
-    return { service, profile, connection, save, query, transaction, broker, audit, bump, saveBudget, auditInTransaction, em };
+    return {
+      service,
+      profile,
+      connection,
+      save,
+      query,
+      transaction,
+      broker,
+      audit,
+      bump,
+      saveBudget,
+      auditInTransaction,
+      em,
+    };
   }
   function enable() {
     process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_ENABLED = 'enabled';
@@ -208,19 +222,31 @@ describe('release-gated account policy approval', () => {
     delete process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_FINGERPRINT;
     const f = fixture();
     const result = await f.service.authorizeAccountLiveRiskPolicy(owner, ownerDto);
-    expect(result).toMatchObject({ sessionStarted: false, approvedPolicy: {
-      profileRevision: 8, maxTradeRiskPercent: '1.5', preferredLots: '0.04',
-    } });
+    expect(result).toMatchObject({
+      sessionStarted: false,
+      approvedPolicy: {
+        profileRevision: 8,
+        maxTradeRiskPercent: '1.5',
+        preferredLots: '0.04',
+      },
+    });
     expect(f.broker.findConnectionById).toHaveBeenCalledWith(connectionId, owner);
     expect(f.profile.approvedLiveRiskPolicy).toMatchObject({
-      approvedBy: owner, authorizationKind: 'OWNER_SELF_SERVICE', profileRevision: 8,
+      approvedBy: owner,
+      authorizationKind: 'OWNER_SELF_SERVICE',
+      profileRevision: 8,
     });
     expect(f.saveBudget).toHaveBeenCalledTimes(1);
-    expect(f.auditInTransaction).toHaveBeenCalledWith(expect.objectContaining({
-      actorUserId: owner, metadata: expect.objectContaining({
-        event: 'ACCOUNT_LIVE_RISK_POLICY_OWNER_AUTHORIZED', acknowledgedRisk: true,
+    expect(f.auditInTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorUserId: owner,
+        metadata: expect.objectContaining({
+          event: 'ACCOUNT_LIVE_RISK_POLICY_OWNER_AUTHORIZED',
+          acknowledgedRisk: true,
+        }),
       }),
-    }), f.em);
+      f.em,
+    );
     expect(f.audit).not.toHaveBeenCalled();
   });
 
@@ -231,19 +257,27 @@ describe('release-gated account policy approval', () => {
     { currencyExposureReducePercent: 2.1 },
     { currencyExposureBlockPercent: 3.1 },
     { expectedProfileRevision: 6 },
-  ])('rejects self-service settings outside the certified envelope or current revision: %p', async (edit) => {
-    const f = fixture();
-    await expect(f.service.authorizeAccountLiveRiskPolicy(owner, { ...ownerDto, ...edit })).rejects.toThrow();
-    expect(f.save).not.toHaveBeenCalled();
-    expect(f.saveBudget).not.toHaveBeenCalled();
-    expect(f.auditInTransaction).not.toHaveBeenCalled();
-  });
+  ])(
+    'rejects self-service settings outside the certified envelope or current revision: %p',
+    async (edit) => {
+      const f = fixture();
+      await expect(
+        f.service.authorizeAccountLiveRiskPolicy(owner, { ...ownerDto, ...edit }),
+      ).rejects.toThrow();
+      expect(f.save).not.toHaveBeenCalled();
+      expect(f.saveBudget).not.toHaveBeenCalled();
+      expect(f.auditInTransaction).not.toHaveBeenCalled();
+    },
+  );
 
   it('rejects missing consent before touching the broker', async () => {
     const f = fixture();
-    await expect(f.service.authorizeAccountLiveRiskPolicy(owner, {
-      ...ownerDto, acknowledgeRisk: false as unknown as true,
-    })).rejects.toThrow();
+    await expect(
+      f.service.authorizeAccountLiveRiskPolicy(owner, {
+        ...ownerDto,
+        acknowledgeRisk: false as unknown as true,
+      }),
+    ).rejects.toThrow();
     expect(f.broker.findConnectionById).not.toHaveBeenCalled();
   });
 
@@ -256,8 +290,9 @@ describe('release-gated account policy approval', () => {
     await expect(f.service.authorizeAccountLiveRiskPolicy(owner, ownerDto)).rejects.toThrow();
     expect(f.save).not.toHaveBeenCalled();
     f.auditInTransaction.mockRejectedValueOnce(new Error('audit failure'));
-    await expect(f.service.authorizeAccountLiveRiskPolicy(owner, ownerDto)).rejects.toThrow('audit failure');
+    await expect(f.service.authorizeAccountLiveRiskPolicy(owner, ownerDto)).rejects.toThrow(
+      'audit failure',
+    );
     expect(f.audit).not.toHaveBeenCalled();
   });
-
 });

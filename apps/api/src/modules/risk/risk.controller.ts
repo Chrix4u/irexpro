@@ -92,7 +92,8 @@ export class RiskController {
   @Post('account-live-policy/authorize')
   @ApiOperation({
     summary: 'Authorize your own exact LIVE risk settings within the certified platform envelope',
-    description: 'Requires explicit consent, current profile revision, verified account eligibility, and all trading sessions ended. Does not start trading.',
+    description:
+      'Requires explicit consent, current profile revision, verified account eligibility, and all trading sessions ended. Does not start trading.',
   })
   async authorizeAccountLiveRiskPolicy(
     @CurrentUserId() userId: string,
