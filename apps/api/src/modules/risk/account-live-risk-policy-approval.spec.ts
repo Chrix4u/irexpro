@@ -48,6 +48,9 @@ describe('release-gated account policy approval', () => {
       id: 'profile',
       userId: owner,
       revision: 7,
+      maxTradeRiskPercent: '2',
+      maxDailyLossPercent: '5',
+      maxLeverageAllowed: 30,
       riskAcknowledgementAccepted: true,
       approvedLiveRiskPolicy: null as Record<string, unknown> | null,
     };
@@ -69,13 +72,14 @@ describe('release-gated account policy approval', () => {
       return profile;
     });
     const budget = { accountCurrency: 'USD', liveRiskPolicyProposal: proposal };
+    const saveBudget = jest.fn().mockResolvedValue(budget);
     const query = jest.fn().mockResolvedValue([]);
     const em = {
       query,
       getRepository: jest.fn((type) => {
         if (type === RiskProfile) return { findOne: jest.fn().mockResolvedValue(profile), save };
         if (type === BrokerConnection) return { findOne: jest.fn().mockResolvedValue(connection) };
-        if (type === CapitalBudget) return { findOne: jest.fn().mockResolvedValue(budget) };
+        if (type === CapitalBudget) return { findOne: jest.fn().mockResolvedValue(budget), save: saveBudget };
         throw new Error('unexpected repository');
       }),
     };
@@ -88,6 +92,7 @@ describe('release-gated account policy approval', () => {
         .mockResolvedValue({ connection, positionCount: 0, pendingOrderCount: 0 }),
     };
     const audit = jest.fn().mockResolvedValue(undefined);
+    const auditInTransaction = jest.fn().mockResolvedValue(undefined);
     const bump = jest.fn(async () => {
       profile.revision++;
     });
@@ -103,10 +108,10 @@ describe('release-gated account policy approval', () => {
         }),
       },
       profileRepo: { manager: { transaction } },
-      auditService: { log: audit },
+      auditService: { log: audit, logInTransaction: auditInTransaction },
       bumpProfileRevisionAndAuthority: bump,
     });
-    return { service, profile, connection, save, query, transaction, broker, audit, bump };
+    return { service, profile, connection, save, query, transaction, broker, audit, bump, saveBudget, auditInTransaction, em };
   }
   function enable() {
     process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_ENABLED = 'enabled';
@@ -186,4 +191,73 @@ describe('release-gated account policy approval', () => {
     expect(f.profile.approvedLiveRiskPolicy).toBeNull();
     expect(f.profile.revision).toBe(9);
   });
+  const ownerDto = {
+    brokerConnectionId: connectionId,
+    expectedProfileRevision: 7,
+    maxTradeRiskPercent: '1.5',
+    maxDailyLossPercent: '3',
+    maxEffectiveLeverage: 20,
+    preferredLots: '0.04',
+    currencyExposureReducePercent: 1.5,
+    currencyExposureBlockPercent: 2.5,
+    acknowledgeRisk: true as const,
+  };
+
+  it('allows the authenticated owner to authorize bounded preferences without the admin release gate', async () => {
+    delete process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_ENABLED;
+    delete process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_FINGERPRINT;
+    const f = fixture();
+    const result = await f.service.authorizeAccountLiveRiskPolicy(owner, ownerDto);
+    expect(result).toMatchObject({ sessionStarted: false, approvedPolicy: {
+      profileRevision: 8, maxTradeRiskPercent: '1.5', preferredLots: '0.04',
+    } });
+    expect(f.broker.findConnectionById).toHaveBeenCalledWith(connectionId, owner);
+    expect(f.profile.approvedLiveRiskPolicy).toMatchObject({
+      approvedBy: owner, authorizationKind: 'OWNER_SELF_SERVICE', profileRevision: 8,
+    });
+    expect(f.saveBudget).toHaveBeenCalledTimes(1);
+    expect(f.auditInTransaction).toHaveBeenCalledWith(expect.objectContaining({
+      actorUserId: owner, metadata: expect.objectContaining({
+        event: 'ACCOUNT_LIVE_RISK_POLICY_OWNER_AUTHORIZED', acknowledgedRisk: true,
+      }),
+    }), f.em);
+    expect(f.audit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { maxTradeRiskPercent: '2.5' },
+    { maxDailyLossPercent: '5' },
+    { maxEffectiveLeverage: 31 },
+    { currencyExposureReducePercent: 2.1 },
+    { currencyExposureBlockPercent: 3.1 },
+    { expectedProfileRevision: 6 },
+  ])('rejects self-service settings outside the certified envelope or current revision: %p', async (edit) => {
+    const f = fixture();
+    await expect(f.service.authorizeAccountLiveRiskPolicy(owner, { ...ownerDto, ...edit })).rejects.toThrow();
+    expect(f.save).not.toHaveBeenCalled();
+    expect(f.saveBudget).not.toHaveBeenCalled();
+    expect(f.auditInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects missing consent before touching the broker', async () => {
+    const f = fixture();
+    await expect(f.service.authorizeAccountLiveRiskPolicy(owner, {
+      ...ownerDto, acknowledgeRisk: false as unknown as true,
+    })).rejects.toThrow();
+    expect(f.broker.findConnectionById).not.toHaveBeenCalled();
+  });
+
+  it('refuses an unowned connection and active trading, and propagates strict audit failures', async () => {
+    const f = fixture();
+    f.broker.findConnectionById.mockRejectedValueOnce(new Error('not owned'));
+    await expect(f.service.authorizeAccountLiveRiskPolicy(admin, ownerDto)).rejects.toThrow();
+    expect(f.save).not.toHaveBeenCalled();
+    f.query.mockResolvedValueOnce([{ busy: true }]);
+    await expect(f.service.authorizeAccountLiveRiskPolicy(owner, ownerDto)).rejects.toThrow();
+    expect(f.save).not.toHaveBeenCalled();
+    f.auditInTransaction.mockRejectedValueOnce(new Error('audit failure'));
+    await expect(f.service.authorizeAccountLiveRiskPolicy(owner, ownerDto)).rejects.toThrow('audit failure');
+    expect(f.audit).not.toHaveBeenCalled();
+  });
+
 });
