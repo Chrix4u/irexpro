@@ -68,8 +68,17 @@ function AccountNotice({ brokerConnectionId }: { brokerConnectionId: string }) {
         const diagnostic = readDiagnostic(result);
         if (!diagnostic) {
           setState("unavailable");
+        } else if (diagnostic.snapshotThresholdReached === null) {
+          // Unknown evidence cannot clear a previously confirmed warning for the same period.
+          setSnapshot(previous =>
+            previous?.snapshotThresholdReached === true && previous.periodEnd === diagnostic.periodEnd
+              ? previous
+              : diagnostic,
+          );
+          setState("unavailable");
         } else {
           setSnapshot(diagnostic);
+          if (diagnostic.snapshotThresholdReached === false) setAcknowledgedPeriod(null);
           setState("current");
         }
       } catch {
@@ -132,7 +141,7 @@ function AccountNotice({ brokerConnectionId }: { brokerConnectionId: string }) {
         </button>
       )}
       {" "}<a className="ai-text-link" href="#live-account-risk-policy">Review risk settings</a>
-      {acknowledged && <p>Notice acknowledged in this tab. Server safeguards are unchanged.</p>}
+      {acknowledged && <p>Notice acknowledged for this view. Server safeguards are unchanged.</p>}
     </div>
   );
 }
