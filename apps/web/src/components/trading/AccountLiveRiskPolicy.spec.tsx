@@ -64,6 +64,34 @@ describe("read-only LIVE policy status", () => {
     expect(request).toHaveBeenCalledWith("/execution/account-live-risk-policy?brokerConnectionId=account");
   });
 
+  it("renders the observed allocation threshold without claiming entry authority", async () => {
+    request.mockResolvedValueOnce({
+      ...view,
+      allocationLossDiagnostic: {
+        observedAt: "2026-01-10T21:00:00Z",
+        periodStart: "2026-01-10T05:00:00Z",
+        periodEnd: "2026-01-11T05:00:00Z",
+        timeZone: "America/Toronto",
+        grossRealisedLossUsd: "12.5",
+        capPercent: "4",
+        snapshotEquityAt: "2026-01-10T20:59:50Z",
+        snapshotCapUsd: "10",
+        snapshotThresholdReached: true,
+        executionAuthority: "NONE",
+      },
+    });
+    render(<AccountLiveRiskPolicy brokerConnectionId="account" />);
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    const diagnostic = await screen.findByRole("region", { name: "LIVE allocation loss snapshot" });
+    expect(diagnostic).toHaveTextContent("Gross realised losses in the allocation period: USD 12.5");
+    expect(diagnostic).toHaveTextContent("Snapshot threshold: USD 10");
+    expect(diagnostic).toHaveTextContent("The recorded losses have reached the snapshot threshold");
+    expect(diagnostic).toHaveTextContent("2026-01-11T05:00:00Z");
+    expect(diagnostic).toHaveTextContent("An active session does not establish entry eligibility");
+    expect(diagnostic).toHaveTextContent("not permission to trade");
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
   it("does not confuse a proposal on file with a separately approved revision", async () => {
     request.mockResolvedValueOnce({ ...approved, proposal: { ...active, preferredLots: "0.2" } });
     render(<AccountLiveRiskPolicy brokerConnectionId="account" />);

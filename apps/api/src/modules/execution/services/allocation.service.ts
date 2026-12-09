@@ -178,8 +178,23 @@ export class AllocationService {
       `SELECT p.max_trade_risk_percent, p.max_daily_loss_percent, p.max_leverage_allowed,
               b.account_leverage, c.live_risk_policy_proposal,
               p.user_id, p.revision AS profile_revision, p.risk_acknowledgement_accepted,
-              p.approved_live_risk_policy, b.id AS connection_id, b.logical_account_key
+              p.approved_live_risk_policy, b.id AS connection_id, b.logical_account_key,
+              current_setting('TimeZone') AS allocation_day_timezone,
+              date_trunc('day', NOW()) AS allocation_day_start,
+              date_trunc('day', NOW()) + interval '1 day' AS allocation_day_end,
+              NOW() AS diagnostic_observed_at,
+              a.equity::text AS diagnostic_equity, a.synced_at AS diagnostic_equity_at,
+              losses.daily_loss
        FROM broker.broker_connections b
+       LEFT JOIN broker.broker_accounts a ON a.broker_connection_id=b.id
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(SUM(GREATEST(0, -(
+           COALESCE(t.realised_pnl,0)+COALESCE(t.commission,0)+COALESCE(t.swap,0)
+         ))),0)::text AS daily_loss
+         FROM trading.trades t
+         WHERE t.broker_connection_id=b.id AND t.status='CLOSED'
+           AND t.closed_at >= date_trunc('day', NOW())
+       ) losses ON true
        JOIN trading.capital_budgets c ON c.user_id=b.user_id
          AND c.logical_account_key=b.logical_account_key AND c.account_currency=b.account_currency
        JOIN trading.risk_profiles p ON p.user_id=b.user_id
@@ -189,7 +204,52 @@ export class AllocationService {
       [userId, brokerConnectionId],
     );
     if (rows.length !== 1) throw new NotFoundException('Account risk policy unavailable');
-    return accountLiveRiskPolicyView(rows[0]);
+    const row = rows[0];
+    const view = accountLiveRiskPolicyView(row);
+    // Presentation only: this snapshot neither grants nor denies execution.
+    // Match the existing allocation guard's loss definition and day boundary.
+    const iso = (value: unknown): string | null => {
+      if (!(value instanceof Date) && typeof value !== 'string') return null;
+      const date = new Date(value);
+      return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+    };
+    const observedAt = iso(row.diagnostic_observed_at);
+    const equityAt = iso(row.diagnostic_equity_at);
+    const periodStart = iso(row.allocation_day_start);
+    const periodEnd = iso(row.allocation_day_end);
+    const dailyLoss = ExactDecimal.tryParse(String(row.daily_loss ?? ''));
+    const equity = ExactDecimal.tryParse(String(row.diagnostic_equity ?? ''));
+    const equityAgeMs =
+      observedAt && equityAt ? Date.parse(observedAt) - Date.parse(equityAt) : NaN;
+    const capPercent = view.independentLimits.pilotGrossDailyLossPercentOfCurrentEquity;
+    const snapshotCap =
+      equity?.isPositive() && equityAgeMs >= 0 && equityAgeMs <= 45_000
+        ? ExactDecimal.percentOf(capPercent, equity.toString())
+        : null;
+    const validLoss = dailyLoss && !dailyLoss.lt(ExactDecimal.ZERO) ? dailyLoss : null;
+    return {
+      ...view,
+      allocationLossDiagnostic:
+        observedAt &&
+        periodStart &&
+        periodEnd &&
+        validLoss &&
+        typeof row.allocation_day_timezone === 'string'
+          ? {
+              observedAt,
+              periodStart,
+              periodEnd,
+              timeZone: row.allocation_day_timezone,
+              grossRealisedLossUsd: validLoss.toString(),
+              capPercent,
+              snapshotEquityAt: equityAt,
+              snapshotCapUsd: snapshotCap?.toString() ?? null,
+              snapshotThresholdReached:
+                snapshotCap && !view.approvedPolicyStale ? validLoss.gte(snapshotCap) : null,
+              executionAuthority: 'NONE' as const,
+            }
+          : null,
+    };
   }
 
   /** Save a proposal only, with no change to any grants, session or active risk settings. */
