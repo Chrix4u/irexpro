@@ -18,6 +18,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleName } from '../users/entities/role.entity';
 import {
   ApproveAccountLiveRiskPolicyDto,
+  AuthorizeAccountLiveRiskPolicyDto,
   RevokeAccountLiveRiskPolicyDto,
 } from './dto/account-live-risk-policy.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -86,6 +87,19 @@ export class RiskController {
   async updateRiskProfile(@Body() dto: UpdateRiskProfileDto, @CurrentUserId() userId: string) {
     const profile = await this.riskService.updateProfile(userId, dto);
     return toRiskProfileResponse(profile);
+  }
+
+  @Post('account-live-policy/authorize')
+  @ApiOperation({
+    summary: 'Authorize your own exact LIVE risk settings within the certified platform envelope',
+    description:
+      'Requires explicit consent, current profile revision, verified account eligibility, and all trading sessions ended. Does not start trading.',
+  })
+  async authorizeAccountLiveRiskPolicy(
+    @CurrentUserId() userId: string,
+    @Body() dto: AuthorizeAccountLiveRiskPolicyDto,
+  ) {
+    return this.riskService.authorizeAccountLiveRiskPolicy(userId, dto);
   }
 
   @Post('account-live-policy/approve')
