@@ -2319,7 +2319,7 @@ export class RiskService {
       await this.bumpProfileRevisionAndAuthority(em, dto.userId, 'RISK_PROFILE_MATERIAL_EDIT');
       if (ownerProposal) {
         // Keep the saved selections and executable authority in one atomic transaction.
-        budget!.liveRiskPolicyProposal = ownerProposal;
+        budget!.liveRiskPolicyProposal = { ...ownerProposal };
         await em.getRepository(CapitalBudget).save(budget!);
         await this.auditService.logInTransaction({
           actorUserId,
