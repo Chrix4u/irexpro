@@ -494,6 +494,42 @@ test.describe("focused four-pair trader charts", () => {
   });
 });
 
+test.describe("Simple Mode presentation", () => {
+  test("persists view preference without issuing trading mutations", async ({page}) => {
+    let writes = 0;
+    await gotoAiTrader(page, { onStart: () => { writes += 1; }, onStop: () => { writes += 1; } });
+    const simple = page.getByRole("button", {name:"Simple Mode", exact:true});
+    const professional = page.getByRole("button", {name:"Professional Mode", exact:true});
+    await expect(professional).toHaveAttribute("aria-pressed","true");
+    await simple.click();
+    await expect(page.getByTestId("simple-trader-overview")).toBeVisible();
+    await expect(page.getByRole("button",{name:"Stop AI Trading",exact:true})).toBeVisible();
+    await page.reload();
+    await expect(simple).toHaveAttribute("aria-pressed","true");
+    await expect(page.getByTestId("simple-trader-overview")).toBeVisible();
+    await professional.click();
+    await expect(page.getByTestId("ai-financial-overview")).toBeVisible();
+    await expect(page.getByTestId("simple-trader-overview")).toHaveCount(0);
+    expect(writes).toBe(0);
+    await assertNoHorizontalOverflow(page);
+    assertNoExternalRequests(page);
+  });
+
+  test("preserves the existing confirmation and cancellation in Simple Mode", async ({page}) => {
+    let stops=0;
+    await gotoAiTrader(page,{onStop:()=>{stops+=1;}});
+    await page.getByRole("button",{name:"Simple Mode",exact:true}).click();
+    await page.getByRole("button",{name:"Stop AI Trading",exact:true}).click();
+    const dialog=page.getByRole("alertdialog",{name:"Stop AI Trading and close AI positions?"});
+    await expect(dialog).toBeVisible();
+    await expect(page.getByRole("navigation",{name:"Simple trader navigation"})).toHaveCount(0);
+    await dialog.getByRole("button",{name:"Keep AI Trading Running"}).click();
+    await expect(dialog).toHaveCount(0);
+    expect(stops).toBe(0);
+    assertNoExternalRequests(page);
+  });
+});
+
 test.describe("AI Trader novice workflow", () => {
   test("shows broker, allocation, one automation control, positions and AI activity", async ({
     page,

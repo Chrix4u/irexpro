@@ -20,6 +20,8 @@ import type {
 } from "@irexpro/types/execution";
 import { api } from "../lib/api";
 import { ActionDialog, Banner } from "../components/ui";
+import { SimpleTraderOverview } from "../components/SimpleTraderOverview";
+import { reportedSessions } from "./simple-trader-overview.logic";
 import {
   describeStopSummary,
   extractForexMarketSchedule,
@@ -117,6 +119,8 @@ function runtimeReasonLabel(value: string | null | undefined): string {
 export default function AiTradingScreen() {
   const [connections, setConnections] = useState<BrokerConnectionView[]>([]);
   const [session, setSession] = useState<TradingSessionView | null>(null);
+  const [accountSessions, setAccountSessions] = useState<TradingSessionView[] | null>(null);
+  const [traderView, setTraderView] = useState<"simple" | "professional">("professional");
   const [selectedBrokerId, setSelectedBrokerId] = useState<string | null>(null);
   const selectedBrokerIdRef = useRef<string | null>(null);
   const [allocation, setAllocation] = useState<UserCapitalAllocationView | null>(null);
@@ -261,6 +265,7 @@ export default function AiTradingScreen() {
 
       setConnections(userConnections);
       setSession(activeSession.session);
+      setAccountSessions(reportedSessions(activeSession));
 
       const nextBrokerId = pinnedBrokerId(
         userConnections,
@@ -278,6 +283,7 @@ export default function AiTradingScreen() {
         loadMarketSchedule(),
       ]);
     } catch (requestError) {
+      setAccountSessions(null);
       setError(safeMessage(requestError, "Failed to load AI Trading"));
     } finally {
       setLoading(false);
@@ -702,6 +708,26 @@ export default function AiTradingScreen() {
             </Text>
           </View>
         </View>
+
+        <View style={styles.viewSelector} accessibilityRole="tablist">
+          {(["simple", "professional"] as const).map((mode) => (
+            <Pressable key={mode} accessibilityRole="tab"
+              accessibilityState={{ selected: traderView === mode }}
+              onPress={() => setTraderView(mode)}
+              style={[styles.viewTab, traderView === mode && styles.viewTabSelected]}>
+              <Text style={styles.viewTabText}>{mode === "simple" ? "Simple Mode" : "Professional Mode"}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {traderView === "simple" && (
+          <>
+            <SimpleTraderOverview broker={selectedBroker} sessions={accountSessions}
+              allocation={allocation} runtime={runtime} runtimeWarning={runtimeWarning} />
+            {(accountSessions?.length ?? 0) > 1 && (
+              <Banner variant="info">Multiple sessions reported. The account overview is read-only; the existing native session controls are not an account-specific session manager.</Banner>
+            )}
+          </>
+        )}
 
         {error ? (
           <View
@@ -1201,6 +1227,10 @@ export default function AiTradingScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  viewSelector: { flexDirection: "row", gap: 6, padding: 4, marginBottom: 14, borderRadius: 14, borderWidth: 1, borderColor: "#34465e", backgroundColor: "#111d2d" },
+  viewTab: { flex: 1, minHeight: 44, justifyContent: "center", alignItems: "center", padding: 8, borderRadius: 10 },
+  viewTabSelected: { backgroundColor: "#285b89" },
+  viewTabText: { color: "#f4f7ff", fontSize: 13, fontWeight: "700", textAlign: "center" },
   center: {
     flex: 1,
     backgroundColor: "#0b1020",

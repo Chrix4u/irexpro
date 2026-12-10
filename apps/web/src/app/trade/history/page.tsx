@@ -28,6 +28,7 @@ import {
   type PerformanceReportingPeriod,
 } from '@/lib/performance-reporting-period';
 import { closedTradeCurrencyCoverage, hasPendingClosedTradeSettlement, isSettlementDecimal } from '@/lib/closed-trade-settlement';
+import { ClosedTradeOutcomeOverview } from '@/components/trading/ClosedTradeOutcomeOverview';
 import './history.css';
 
 type FilterState = {
@@ -675,6 +676,8 @@ export default function ClosedTradeHistoryPage() {
                 totals cover only records with complete settlement fields.
               </Alert>
             ) : null}
+
+            {!loading && !refreshing && <ClosedTradeOutcomeOverview summary={summary} />}
 
             <section
               className="history-summary-grid"

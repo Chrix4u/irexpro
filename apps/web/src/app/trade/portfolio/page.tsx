@@ -10,6 +10,8 @@ import type {
 import { useAuth } from '@/context/auth-context';
 import { Alert, Badge, Button, Card, DashboardShell, LoadingSpinner } from '@/components/ui';
 import { loadTraderPortfolio } from '@/lib/trader-portfolio';
+import { PortfolioAccountOverview, filterPortfolioAccounts, type AccountViewFilter } from '@/components/trading/PortfolioAccountOverview';
+import './portfolio.css';
 
 function connectionBadgeVariant(
   status: PortfolioConnectionStatus,
@@ -90,7 +92,7 @@ function AccountPortfolioCard({ account }: { account: PortfolioAccountView }) {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))',
               gap: 'var(--space-4)',
               marginTop: 'var(--space-4)',
             }}
@@ -138,6 +140,7 @@ function AccountPortfolioCard({ account }: { account: PortfolioAccountView }) {
 export default function AccountPortfolioPage() {
   const { user, logout, restoring } = useAuth();
   const [accounts, setAccounts] = useState<PortfolioAccountView[] | null>(null);
+  const [accountFilter, setAccountFilter] = useState<AccountViewFilter>('ALL');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -189,9 +192,9 @@ export default function AccountPortfolioPage() {
       user={user}
       onLogout={logout}
       activeRoute="/trade/portfolio"
-      title="Portfolio Truth"
+      title="Account Portfolio"
     >
-      <main className="terminal-foundation">
+      <main className="terminal-foundation portfolio-workspace">
         <section className="terminal-foundation__hero" aria-labelledby="portfolio-truth-title">
           <div>
             <p className="terminal-foundation__eyebrow">Portfolio Truth</p>
@@ -227,6 +230,8 @@ export default function AccountPortfolioPage() {
           </div>
         )}
 
+        {!loading && accounts && <PortfolioAccountOverview accounts={accounts} filter={accountFilter} onFilter={setAccountFilter} />}
+
         <section aria-labelledby="portfolio-accounts-title" style={{ marginTop: 'var(--space-6)' }}>
           <div style={{ marginBottom: 'var(--space-4)' }}>
             <h2 id="portfolio-accounts-title" style={{ margin: 0 }}>
@@ -243,16 +248,15 @@ export default function AccountPortfolioPage() {
               <LoadingSpinner text="Loading verified broker account snapshots…" />
             </Card>
           ) : accounts && accounts.length > 0 ? (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-                gap: 'var(--space-4)',
-              }}
-            >
-              {accounts.map((account) => (
+            <div className="portfolio-account-grid">
+              {filterPortfolioAccounts(accounts, accountFilter).map((account) => (
                 <AccountPortfolioCard key={account.connectionId} account={account} />
               ))}
+              {filterPortfolioAccounts(accounts, accountFilter).length === 0 && (
+                <Card title="No matching accounts"><p className="muted">No accounts match this view.</p>
+                  <Button type="button" size="sm" variant="secondary" onClick={() => setAccountFilter('ALL')}>Show all accounts</Button>
+                </Card>
+              )}
             </div>
           ) : accounts ? (
             <Card title="No broker accounts">
