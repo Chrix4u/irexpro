@@ -97,7 +97,9 @@ import {
   resetDailyLossProtectionForBroker,
   shouldOfferRiskResetAfterEndedSession,
 } from "@/lib/trader-session";
+import { SimpleTraderOverview } from "@/components/trading/SimpleTraderOverview";
 import "./ai-trader.css";
+import "./simple-trader.css";
 
 function formatTimestamp(value: string | null | undefined): string {
   if (!value) return "Not available";
@@ -1894,6 +1896,24 @@ function MarketPriceChart({ candles, seriesKey, transitioning }: { candles: Mark
 export default function AiTradingPage() {
   const { user, logout, restoring } = useAuth();
   const notify = useNotification();
+  // Presentation preference only; never changes trading authority.
+  const [traderView, setTraderView] = useState<"simple" | "professional">("professional");
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("irexpro.trader-view.v1");
+      if (saved === "simple" || saved === "professional") setTraderView(saved);
+    } catch {
+      // The workspace must remain usable without browser storage.
+    }
+  }, []);
+  function chooseTraderView(view: "simple" | "professional") {
+    setTraderView(view);
+    try {
+      window.localStorage.setItem("irexpro.trader-view.v1", view);
+    } catch {
+      // This is a local display preference only.
+    }
+  }
 
   const [terminal, setTerminal] = useState<TraderTerminalStatus | null>(null);
   const [execution, setExecution] = useState<TraderExecutionSnapshot | null>(
@@ -1904,6 +1924,8 @@ export default function AiTradingPage() {
   const [realised24hReport, setRealised24hReport] = useState<{
     brokerConnectionId: string;
     summary: ClosedTradeReportSummaryView;
+    windowEnd: string;
+    refreshFailed: boolean;
   } | null>(null);
   const [livePositions, setLivePositions] = useState<LivePositionRowView[]>([]);
   const [positionFeedStatus, setPositionFeedStatus] = useState<PositionFeedStatus>("PENDING");
@@ -2474,7 +2496,13 @@ export default function AiTradingPage() {
           setRealised24hReport({
             brokerConnectionId: brokerId,
             summary: realisedReport.summary,
+            windowEnd: realisedWindowEnd.toISOString(),
+            refreshFailed: false,
           });
+        } else if (brokerId && selectedBrokerIdRef.current === brokerId) {
+          setRealised24hReport(previous => previous?.brokerConnectionId === brokerId
+            ? { ...previous, refreshFailed: true }
+            : previous);
         } else if (!brokerId) {
           setRealised24hReport(null);
         }
@@ -3477,7 +3505,7 @@ export default function AiTradingPage() {
       activeRoute="/trade"
       title="AI Trading"
     >
-      <main className="ai-trader" data-testid="ai-trader-workspace">
+      <main className={`ai-trader ai-trader--${traderView}`} data-testid="ai-trader-workspace">
         <OwnerDemoLossClusterNotice
           incident={ownerDemoLossCluster}
           brokerConnectionId={selectedBroker?.id ?? null}
@@ -3566,6 +3594,10 @@ export default function AiTradingPage() {
           </div>
         </section>
 
+        <div className="simple-trader-mode" role="group" aria-label="Trader view">
+          <button type="button" aria-pressed={traderView === "simple"} onClick={() => chooseTraderView("simple")}><span aria-hidden="true">✧</span> Simple Mode</button>
+          <button type="button" aria-pressed={traderView === "professional"} onClick={() => chooseTraderView("professional")}><span aria-hidden="true">▥</span> Professional Mode</button>
+        </div>
         <section className="ai-live-notices" aria-label="Trading notices" tabIndex={0}>
         {automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active) && (
           <div role="status" className="portfolio-brake-alert">
@@ -3626,6 +3658,29 @@ export default function AiTradingPage() {
           </Card>
         ) : (
           <>
+            {traderView === "simple" && (
+              <SimpleTraderOverview
+                broker={selectedBroker}
+                sessionKnown={terminal?.sessionStateKnown === true}
+                session={terminal?.session ?? null}
+                controlsVerified={controlStateReady}
+                protectionMessage={automationProtectionMessage}
+                runtimeWarning={automationRuntimeWarning}
+                brokerAuthorizationRequired={demoAutomationNeedsActivation}
+                allocation={allocationWarning ? null : allocation}
+                report={realised24hReport}
+                lastEngineEvaluationAt={vpsScannerStatus?.lastEvaluatedAt ?? null}
+                sessionRuntime={automationRuntime}
+                positions={aiOpenPositions}
+                positionFeedStatus={positionFeedStatus}
+                paperExecutionScope={executionScopedBrokerId}
+                formatMoney={money}
+                formatSignedMoney={signedMoney}
+                formatTimestamp={formatTimestamp}
+                sumDecimalStrings={sumDecimalStrings}
+                historyHref={closedTradeHistoryHref}
+              />
+            )}
             <section
               className="ai-kpi-grid"
               data-testid="ai-financial-overview"
@@ -3660,6 +3715,7 @@ export default function AiTradingPage() {
             </section>
 
             <section
+              id="simple-account-controls"
               className="ai-control-deck"
               aria-label="AI trading controls"
             >
@@ -6005,6 +6061,7 @@ export default function AiTradingPage() {
             )}
 
             <section
+              id="simple-open-positions"
               className="ai-section ai-section--positions"
               aria-labelledby="open-positions-title"
             >
@@ -6164,6 +6221,7 @@ export default function AiTradingPage() {
               aria-label="Closed trades and recent AI activity"
             >
               <section
+                id="simple-closed-trades"
                 className="ai-section ai-history-card ai-section--closed-trades"
                 aria-labelledby="closed-trades-title"
               >
@@ -6391,6 +6449,15 @@ export default function AiTradingPage() {
             }
           }
         `}</style>
+
+        {traderView === "simple" && terminal && !loading && !pendingAutomationAction && (
+          <nav className="simple-trader-nav" aria-label="Simple trader navigation">
+            <a href="#simple-trader-title"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v3m0 10v3M4 12h3m10 0h3"/></svg>Overview</a>
+            <a href="#simple-account-controls"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>Controls</a>
+            <a href="#simple-open-positions"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="12" width="4" height="8" rx="1"/><rect x="10" y="8" width="4" height="12" rx="1"/><rect x="16" y="4" width="4" height="16" rx="1"/></svg>Positions</a>
+            <a href="#simple-closed-trades"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>History</a>
+          </nav>
+        )}
 
         {pendingAutomationAction && (
           <div
