@@ -38,18 +38,42 @@ describe("LIVE allocation loss notification", () => {
     render(<LiveAllocationLossNotice brokerConnectionId="account-a" />);
     await act(async () => {});
     const alert = screen.getByRole("alert", { name: "LIVE daily loss protection notice" });
-    expect(alert).toHaveTextContent("USD 12.5 gross realised losses");
-    expect(alert).toHaveTextContent("USD 10 snapshot threshold");
-    expect(alert).toHaveTextContent("2026-01-11T05:00:00.000Z");
-    expect(screen.getByRole("link", { name: "Review risk settings" })).toHaveAttribute(
-      "href", "#live-account-risk-policy",
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Acknowledge — keep protection active" }));
+    expect(alert).toHaveTextContent("USD 12.5");
+    expect(alert).toHaveTextContent("Limit: USD 10");
+    expect(alert).not.toHaveTextContent("2026-01-11T05:00:00.000Z");
+    expect(screen.queryByRole("link", { name: "Review risk settings" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Dismiss notice" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Keep protection" }));
     expect(screen.getByRole("status", { name: "LIVE daily loss protection notice" }))
-      .toHaveTextContent("Server safeguards are unchanged");
+      .toHaveTextContent("LIVE loss protection kept active");
     expect(request.mock.calls).toEqual([
       ["/execution/account-live-risk-policy?brokerConnectionId=account-a"],
     ]);
+  });
+
+  it("dismisses details without clearing protection or making a write request", async () => {
+    request.mockResolvedValue(response());
+    render(<LiveAllocationLossNotice brokerConnectionId="account-a" />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notice" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("LIVE loss protection remains active");
+    expect(screen.queryByText(/USD 12.5/)).not.toBeInTheDocument();
+    expect(request.mock.calls).toEqual([
+      ["/execution/account-live-risk-policy?brokerConnectionId=account-a"],
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "View notice" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("USD 12.5");
+  });
+
+  it("shows stale evidence again after a dismissed warning", async () => {
+    request.mockResolvedValueOnce(response()).mockRejectedValueOnce(new Error("unavailable"));
+    render(<LiveAllocationLossNotice brokerConnectionId="account-a" />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notice" }));
+    await act(async () => { jest.advanceTimersByTime(60_000); });
+    expect(screen.getByRole("alert")).toHaveTextContent("Current status is unverified");
+    expect(screen.getByRole("alert")).toHaveTextContent("Limit: USD 10");
   });
 
   it("refreshes and requests acknowledgement again in a new allocation period", async () => {
@@ -60,10 +84,10 @@ describe("LIVE allocation loss notification", () => {
     }));
     render(<LiveAllocationLossNotice brokerConnectionId="account-a" />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "Acknowledge — keep protection active" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep protection" }));
     await act(async () => { jest.advanceTimersByTime(60_000); });
-    expect(screen.getByRole("alert")).toHaveTextContent("2026-01-12T05:00:00.000Z");
-    expect(screen.getByRole("button", { name: "Acknowledge — keep protection active" })).toBeEnabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("LIVE daily loss limit reached");
+    expect(screen.getByRole("button", { name: "Keep protection" })).toBeEnabled();
   });
 
   it("preserves a confirmed notice when the next equity snapshot is unverified", async () => {
@@ -74,7 +98,7 @@ describe("LIVE allocation loss notification", () => {
     await act(async () => {});
     await act(async () => { jest.advanceTimersByTime(60_000); });
     expect(screen.getByRole("alert")).toHaveTextContent("Current status is unverified");
-    expect(screen.getByRole("alert")).toHaveTextContent("USD 10 snapshot threshold");
+    expect(screen.getByRole("alert")).toHaveTextContent("Limit: USD 10");
   });
 
   it("does not clear a confirmed notice on a failed poll", async () => {
@@ -82,7 +106,7 @@ describe("LIVE allocation loss notification", () => {
     render(<LiveAllocationLossNotice brokerConnectionId="account-a" />);
     await act(async () => {});
     await act(async () => { jest.advanceTimersByTime(60_000); });
-    expect(screen.getByRole("alert")).toHaveTextContent("Last available snapshot reached");
+    expect(screen.getByRole("alert")).toHaveTextContent("Current status is unverified");
   });
 
   it("does not carry acknowledgement or data across account switches", async () => {
@@ -91,11 +115,11 @@ describe("LIVE allocation loss notification", () => {
     }));
     const { rerender } = render(<LiveAllocationLossNotice brokerConnectionId="account-a" />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("button", { name: "Acknowledge — keep protection active" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep protection" }));
     rerender(<LiveAllocationLossNotice brokerConnectionId="account-b" />);
     await act(async () => {});
-    expect(screen.getByRole("alert")).toHaveTextContent("USD 20 gross realised losses");
-    expect(screen.getByRole("alert")).not.toHaveTextContent("USD 12.5 gross realised losses");
+    expect(screen.getByRole("alert")).toHaveTextContent("USD 20");
+    expect(screen.getByRole("alert")).not.toHaveTextContent("USD 12.5");
     expect(request).toHaveBeenLastCalledWith(
       "/execution/account-live-risk-policy?brokerConnectionId=account-b",
     );
