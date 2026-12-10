@@ -376,3 +376,52 @@
     justify-content: space-between;
   }
 }
+
+/* Outcome overview uses actual report counts, not a fabricated equity series. */
+.history-outcome-overview {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: clamp(14px, 2vw, 24px);
+  border: 1px solid #34465e;
+  border-radius: 18px;
+  color: #f4f7ff;
+  background: linear-gradient(145deg, #172a40, #101b2d);
+}
+.history-outcome-overview header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.history-outcome-overview h2 { margin: 0 0 4px; font-size: 1.15rem; }
+.history-outcome-overview p { margin: 0; color: #b5c3d6; font-size: .82rem; line-height: 1.5; }
+.history-outcome-overview__bar {
+  display: flex; height: 14px; overflow: hidden; border-radius: 999px;
+  background: #32445a;
+}
+.history-outcome-overview__bar span { flex-basis: 0; min-width: 0; }
+.history-outcome-overview [data-outcome="win"] { background: #74e5b5; }
+.history-outcome-overview [data-outcome="loss"] { background: #ffabb6; }
+.history-outcome-overview [data-outcome="flat"] { background: #99acc3; }
+.history-outcome-overview [data-outcome="pending"] { background: #ffd499; }
+.history-outcome-overview__legend {
+  display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px;
+}
+.history-outcome-overview__legend > div {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center;
+  gap: 6px; padding: 10px; border: 1px solid #34465e; border-radius: 12px;
+  background: #111d2d; min-width: 0;
+}
+.history-outcome-overview__dot { width: 9px; height: 9px; border-radius: 50%; }
+.history-outcome-overview__legend > div > span:not(.history-outcome-overview__dot) {
+  font-size: .75rem; color: #b5c3d6; overflow-wrap: anywhere;
+}
+.history-outcome-overview__legend strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .history-outcome-overview__legend { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 350px) {
+  .history-outcome-overview__legend { grid-template-columns: minmax(0,1fr); }
+}
