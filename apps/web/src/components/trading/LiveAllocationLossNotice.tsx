@@ -53,7 +53,7 @@ export function LiveAllocationLossNotice({ brokerConnectionId }: { brokerConnect
 function AccountNotice({ brokerConnectionId }: { brokerConnectionId: string }) {
   const [snapshot, setSnapshot] = useState<LossDiagnostic | null>(null);
   const [state, setState] = useState<"checking" | "current" | "unavailable">("checking");
-  const [acknowledgedPeriod, setAcknowledgedPeriod] = useState<string | null>(null);
+  const [decision, setDecision] = useState<{ periodEnd: string; action: "keep" | "dismiss" } | null>(null);
 
   useEffect(() => {
     let disposed = false;
@@ -78,7 +78,7 @@ function AccountNotice({ brokerConnectionId }: { brokerConnectionId: string }) {
           setState("unavailable");
         } else {
           setSnapshot(diagnostic);
-          if (diagnostic.snapshotThresholdReached === false) setAcknowledgedPeriod(null);
+          if (diagnostic.snapshotThresholdReached === false) setDecision(null);
           setState("current");
         }
       } catch {
@@ -98,7 +98,8 @@ function AccountNotice({ brokerConnectionId }: { brokerConnectionId: string }) {
 
   const current = state === "current";
   const reached = snapshot?.snapshotThresholdReached === true;
-  const acknowledged = reached && acknowledgedPeriod === snapshot?.periodEnd;
+  const acknowledged = reached && decision?.periodEnd === snapshot?.periodEnd;
+  const dismissed = acknowledged && decision?.action === "dismiss";
 
   if (current && snapshot?.snapshotThresholdReached === false) {
     return (
@@ -118,30 +119,44 @@ function AccountNotice({ brokerConnectionId }: { brokerConnectionId: string }) {
     );
   }
 
+  if (dismissed && current) {
+    return (
+      <div role="status" className="ai-live-notices__empty"
+        aria-label="LIVE daily loss protection notice">
+        LIVE loss protection remains active.{" "}
+        <button type="button" className="btn btn--sm" onClick={() => setDecision(null)}>
+          View notice
+        </button>
+      </div>
+    );
+  }
+
   return (
-    <div className="portfolio-brake-alert" role={acknowledged ? "status" : "alert"}
+    <div className="portfolio-brake-alert" role={acknowledged && current ? "status" : "alert"}
       aria-label="LIVE daily loss protection notice">
-      <strong>LIVE daily loss protection — {acknowledged ? "acknowledged" : "review required"}</strong>
+      <strong>{acknowledged && current ? "LIVE loss protection kept active" : "LIVE daily loss limit reached"}</strong>
       <p>
-        {current ? "Recorded losses have reached the equity-based allocation threshold."
-          : "Last available snapshot reached the allocation threshold. Current status is unverified."}
-        {" "}USD {snapshot.grossRealisedLossUsd} gross realised losses;
-        {" "}USD {snapshot.snapshotCapUsd} snapshot threshold ({snapshot.capPercent}%).
+        {current ? "Recorded losses:" : "Current status is unverified. Last recorded losses:"}
+        {" "}USD {snapshot.grossRealisedLossUsd}. Limit: USD {snapshot.snapshotCapUsd} ({snapshot.capPercent}%).
       </p>
-      <p>
-        Snapshot: {snapshot.observedAt}. Allocation period ends {snapshot.periodEnd}
-        {" "}({snapshot.timeZone} database day; timestamps in UTC).
-        {" "}An active session does not establish entry eligibility.
-      </p>
-      <p>Acknowledging this notice does not reset losses, resume trading or change protection.</p>
-      {!acknowledged && (
-        <button type="button" className="btn btn--sm"
-          onClick={() => setAcknowledgedPeriod(snapshot.periodEnd)}>
-          Acknowledge — keep protection active
+      <p>Daily loss protection still applies to new entries.</p>
+      {(!acknowledged || !current) && (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn btn--sm btn--primary"
+            onClick={() => setDecision({ periodEnd: snapshot.periodEnd, action: "keep" })}>
+            Keep protection
+          </button>
+          <button type="button" className="btn btn--sm"
+            onClick={() => setDecision({ periodEnd: snapshot.periodEnd, action: "dismiss" })}>
+            Dismiss notice
+          </button>
+        </div>
+      )}
+      {acknowledged && current && (
+        <button type="button" className="btn btn--sm" onClick={() => setDecision(null)}>
+          View notice
         </button>
       )}
-      {" "}<a className="ai-text-link" href="#live-account-risk-policy">Review risk settings</a>
-      {acknowledged && <p>Notice acknowledged for this view. Server safeguards are unchanged.</p>}
     </div>
   );
 }
