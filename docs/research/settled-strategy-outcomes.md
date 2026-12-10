@@ -36,3 +36,41 @@ Sharpe, independent fold coverage, drawdown or model qualification. Those
 require independently reviewed sample construction, complete economics and
 a defined prospective or untouched validation cohort. This reporting module
 does not alter any LIVE or DEMO policy.
+
+## Chronological validation readiness checklist
+
+This inventory is retrospective. Dividing previously inspected trades by date
+does not make either segment an untouched test set. A historical closed-trade
+sample also omits abstentions and unexecuted decisions, so its win rate cannot
+be substituted for directional balanced accuracy.
+
+Before interpreting a research validation report, record the following in a
+private, immutable manifest:
+
+| Required record | Verification |
+| --- | --- |
+| Model identity | Exact artifact digest and training/configuration provenance |
+| Account provenance | Exact owner/account and source environment, with PAPER explicitly distinguished from broker DEMO |
+| Time bounds | UTC training, validation, embargo and independent test intervals |
+| Observation identity | Deduplicated observations and independent episode accounting |
+| As-of evidence | Feature availability timestamps no later than prediction time |
+| Outcome provenance | Outcome definition, resolution timestamp, completeness and ambiguity |
+| Economics | Verified signed fees, quote provenance, cost assumptions and currency |
+| Coverage | Distinct market days, instruments, direction classes and missing observations |
+| Independence | Test interval was neither fitted nor inspected during model selection |
+| Result status | Not assessed, insufficient evidence, or independently reviewed result |
+
+Keep the manifest, data hashes, and all account-specific results private.
+Missing provenance remains unknown; it is not replaced by an inferred value.
+
+The historical temporal challenger report dated 2026-11-06 requires at least
+12 separate market days before considering candidate promotion, in addition
+to independent walk-forward, complete cost/path reconstruction and stress
+validation. The 2026-11-17 candle-expert pilot reports a separate three-class
+directional test. Its balanced accuracy and spread-only economics must not be
+confused with settled trade profitability or a new prospective test.
+
+Neither this checklist nor the settled-outcome inventory grants trading
+authority or changes any admission criteria. An independent validation
+review must be based on actual frozen evidence, not a reconstructed claim
+of readiness.
