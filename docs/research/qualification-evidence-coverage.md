@@ -44,3 +44,32 @@ This inventory deliberately does not modify any of these runtime paths.
 Further evidence review must verify provenance, chronological coverage, independent
 episodes and complete after-cost economics without pooling accounts, model versions
 or unresolved outcomes. Any model qualification conclusion is outside this tool.
+
+## Interpretation of scheduler diagnostics
+
+Source reviewed at main revision `95c9bd54806fdd11afd2364b05779921a4503791`:
+
+- `m1-tactical-scheduler.service.ts`: `runOnce` builds a shared scan order
+  from the rollout phase and DEMO focus configuration before iterating
+  FULL_AUTO account targets. This establishes shared scan scope; it is not
+  evidence that any otherwise excluded instrument would qualify.
+- `evaluateDemoMultimodel` calls `evaluateEnsembleGovernance` without
+  `sleeveEvidence`. A resulting COLLECTING state therefore cannot distinguish
+  insufficient historical outcomes from the missing evaluator input.
+- The DEMO-labelled reliability evaluator is selected by rollout phase, not
+  account type, at its call site. Its persisted reason should be audited as
+  a phase-scoped diagnostic rather than assumed to be an account-isolated
+  policy. This observation does not authorize removing the restriction.
+- `ensemble-governance.ts` distinguishes paper execution eligibility from
+  promotion eligibility. COLLECTING alone is not a paper execution veto.
+  `multimodel-authority.ts` also examines paper admission, paper governance
+  and timing consistency. Do not attribute every withheld decision solely
+  to COLLECTING, or infer readiness from any single blocker disappearing.
+- A completed M5 candle's opening bucket time is not its last sample time.
+  Compare the latest completed interval and actual sample timestamps when
+  investigating feed freshness, without treating delayed storage as proof
+  of the exact feed used by an earlier model evaluation.
+
+A production diagnostic should report observed decision counts and actual
+order/intent counts separately, preserving unknown and unavailable states.
+This document records architectural evidence and interpretation limits only.
