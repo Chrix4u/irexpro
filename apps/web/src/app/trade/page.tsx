@@ -34,6 +34,7 @@ import { api } from "@/lib/api";
 import { LotSizingEvidence, PositionLotSize } from "@/components/trading/LotSizingEvidence";
 import { AccountLiveRiskPolicy } from "@/components/trading/AccountLiveRiskPolicy";
 import { LiveAllocationLossNotice } from "@/components/trading/LiveAllocationLossNotice";
+import { LiveSessionTelemetry } from "@/components/trading/LiveSessionTelemetry";
 import { readBrokerPreference, rememberBrokerPreference, resolveWorkspaceBrokerId } from "@/lib/trader-broker-preference";
 import { formatAgeSeconds } from "@/lib/duration";
 import { mapApiError } from "@/lib/error-mapping";
@@ -3875,6 +3876,15 @@ export default function AiTradingPage() {
                             ? "Stop AI Trading"
                             : "Start AI Trading"}
                 </Button>
+                {selectedBroker?.accountType === "LIVE" ? (
+                  <LiveSessionTelemetry
+                    brokerConnectionId={selectedBroker.id}
+                    sessionKnown={terminal?.sessionStateKnown === true}
+                    session={terminal?.session ?? null}
+                    runtime={automationRuntime}
+                    refreshFailed={Boolean(automationRuntimeWarning)}
+                  />
+                ) : null}
                 <details className="ai-dashboard-details ai-control-advanced">
                   <summary>Trading diagnostics</summary>
                   <div className="ai-dashboard-details__body">
