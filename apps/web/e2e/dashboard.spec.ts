@@ -31,6 +31,13 @@ test.describe('Dashboard', () => {
     await expect(page.getByRole('link', { name: /view all activity/i })).toHaveAttribute('href', '/live-account');
   });
 
+  test('separates account setup from execution authority', async ({ page }) => {
+    const summary = page.locator('.dashboard-setup-summary');
+    await expect(summary).toBeVisible();
+    await expect(summary.getByText(/not proof of an active trading session/)).toBeVisible();
+    await expect(summary.getByRole('button')).toHaveCount(0);
+  });
+
   test('uses the simplified three-step readiness model', async ({ page }) => {
     const checklist = page.locator('.checklist').first();
     await expect(checklist).toBeVisible();
