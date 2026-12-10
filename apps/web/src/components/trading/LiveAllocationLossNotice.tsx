@@ -139,7 +139,7 @@ function AccountNotice({ brokerConnectionId }: { brokerConnectionId: string }) {
         {current ? "Recorded losses:" : "Current status is unverified. Last recorded losses:"}
         {" "}USD {snapshot.grossRealisedLossUsd}. Limit: USD {snapshot.snapshotCapUsd} ({snapshot.capPercent}%).
       </p>
-      <p>New entries remain subject to the server's daily loss protection.</p>
+      <p>Daily loss protection still applies to new entries.</p>
       {(!acknowledged || !current) && (
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn btn--sm btn--primary"
