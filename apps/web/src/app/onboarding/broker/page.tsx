@@ -12,6 +12,8 @@ import { api } from '@/lib/api';
 import { IREXPRO_BROKER_OAUTH_FLOW_KEY } from '@/lib/broker-oauth-flow';
 import { deriveProviderCertificationState, formatEnumLabel, isBrokerConnectionRuntimeReady } from '@irexpro/types';
 import { connectionVerificationLabel } from '@/lib/trader-session';
+import { BrokerConnectionOverview } from '@/components/trading/BrokerConnectionOverview';
+import './broker-overview.css';
 import type {
   SupportedBroker,
   BrokerConnectionView,
@@ -89,6 +91,7 @@ export default function OnboardingBrokerPage() {
   const [supportedBrokers, setSupportedBrokers] = useState<SupportedBroker[]>([]);
   const [registryEntries, setRegistryEntries] = useState<BrokerRegistryEntry[]>([]);
   const [connections, setConnections] = useState<BrokerConnectionView[]>([]);
+  const [connectionsSnapshotOwnerId, setConnectionsSnapshotOwnerId] = useState<string | null>(null);
 
   const [selectedBrokerId, setSelectedBrokerId] = useState('');
   const [accountId, setAccountId] = useState('');
@@ -122,6 +125,7 @@ export default function OnboardingBrokerPage() {
         if (cancelled) return;
         setSupportedBrokers(brokers);
         setConnections(conns);
+        setConnectionsSnapshotOwnerId(userId);
         if (registry) {
           setRegistryEntries(registry.brokers);
           const selectable = registry.brokers.filter(
@@ -141,6 +145,7 @@ export default function OnboardingBrokerPage() {
         }
       } catch (err) {
         if (!cancelled) {
+          setConnectionsSnapshotOwnerId(null);
           const message = mapApiError(err).message;
           setError(message);
           notify.error(message);
@@ -709,6 +714,9 @@ export default function OnboardingBrokerPage() {
       )}
 
       {error && <Alert variant="error">{error}</Alert>}
+
+      <BrokerConnectionOverview connections={connections} ownerId={user.id}
+        loadedForUserId={connectionsSnapshotOwnerId} />
 
       {/* ── Existing connections ──────────────────────────────────────────── */}
       <Card>
