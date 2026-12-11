@@ -495,6 +495,27 @@ test.describe("focused four-pair trader charts", () => {
 });
 
 test.describe("Simple Mode presentation", () => {
+  test("animates only decorative ring layers and respects reduced motion", async ({page}) => {
+    let writes=0;
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    await gotoAiTrader(page,{active:true,onStart:()=>{writes+=1;},onStop:()=>{writes+=1;}});
+    await page.getByRole("button",{name:"Simple Mode",exact:true}).click();
+    const dial=page.locator(".simple-trader__dial");
+    await expect(dial).toHaveAttribute("data-active","true");
+    const arc=dial.locator(".simple-trader__arc");
+    const ticks=dial.locator(".simple-trader__ticks");
+    const inner=dial.locator(".simple-trader__inner");
+    await expect(arc).toHaveCSS("animation-name","simple-ring-orbit, simple-session-breathe");
+    await expect(ticks).toHaveCSS("animation-name","simple-ring-ticks");
+    await expect(inner).toHaveCSS("animation-name","simple-ring-inner");
+    await expect(dial.locator(".simple-trader__dial-content")).toHaveCSS("animation-name","none");
+    await page.emulateMedia({reducedMotion:"reduce"});
+    for(const layer of [arc,ticks,inner]) await expect(layer).toHaveCSS("animation-name","none");
+    expect(writes).toBe(0);
+    await assertNoHorizontalOverflow(page);
+    assertNoExternalRequests(page);
+  });
+
   test("persists view preference without issuing trading mutations", async ({page}) => {
     let writes = 0;
     await gotoAiTrader(page, { onStart: () => { writes += 1; }, onStop: () => { writes += 1; } });
