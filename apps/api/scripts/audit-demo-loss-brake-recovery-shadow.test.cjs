@@ -247,5 +247,26 @@ test('existing weekday research workflow runs a separate read-only recovery audi
   assert.match(yaml, /cron: '20 16 \* \* 1-5'/);
   assert.match(yaml, /node scripts\/audit-demo-loss-brake-recovery-shadow\.cjs/);
   assert.match(yaml, /StrictHostKeyChecking=yes/);
+  const steps = yaml.split(/^      - name: /m).slice(1);
+  const names = [
+    "Export bounded OOD research evidence",
+    "Generate DEMO admission research report",
+    "Audit exact DEMO loss-brake scope",
+  ];
+  const expected = [
+    "run_ood_shadow_training.sh",
+    "run_demo_admission_rejected_shadow.sh",
+    "node scripts/audit-demo-loss-brake-recovery-shadow.cjs",
+  ];
+  const indexes = names.map((name, i) => {
+    const index = steps.findIndex(step => step.startsWith(name + "\n"));
+    assert.ok(index >= 0);
+    assert.ok(steps[index].includes(expected[i]));
+    assert.match(steps[index], /StrictHostKeyChecking=yes/);
+    assert.doesNotMatch(steps[index], /continue-on-error:|if:.*always|\|\| true/);
+    assert.equal(expected.filter(command => steps[index].includes(command)).length, 1);
+    return index;
+  });
+  assert.ok(indexes[0] < indexes[1] && indexes[1] < indexes[2]);
   assert.doesNotMatch(yaml, /workflow_dispatch.*?auto[_-]?promot/i);
 });
