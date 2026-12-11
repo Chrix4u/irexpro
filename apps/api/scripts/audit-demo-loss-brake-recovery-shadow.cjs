@@ -20,6 +20,10 @@ const START_WINDOW_HOURS = 3,
   MAX_SHADOW = 1200,
   MAX_FEES = 3000;
 
+// Research-only identity binding; never infer another account from a missing match.
+const SCOPE_SQL = "SELECT id,account_currency AS \"accountCurrency\" FROM broker.broker_connections WHERE user_id=$1 AND id=$2 AND broker_id IN ('ctrader','pepperstone-ctrader') AND account_type='DEMO' AND deleted_at IS NULL";
+const SUPPORTED_CURRENCIES = new Set(['EUR', 'USD']);
+
 const RECENT_SQL = [
   'SELECT d.created_at AS "createdAt",d.instrument,d.direction,d.route,d.policy_version AS "policyVersion",',
   " d.governance->'reliability' AS reliability",
@@ -38,7 +42,7 @@ const LOSSES_SQL = [
   ' AND d.user_id=t.user_id AND d.broker_connection_id=t.broker_connection_id',
   'WHERE t.user_id=$1 AND t.broker_connection_id=$2 AND t.instrument=$3 AND t.direction=$4',
   ' AND d.route=$5 AND d.policy_version=$6',
-  " AND t.status='CLOSED' AND t.account_currency='EUR'",
+  " AND t.status='CLOSED' AND t.account_currency=$9",
   ' AND t.closed_at >= $7::timestamptz AND t.closed_at <= $8::timestamptz',
   ' AND t.realised_pnl IS NOT NULL AND t.commission IS NOT NULL AND t.swap IS NOT NULL',
   'ORDER BY t.id,t.closed_at DESC LIMIT 101',
@@ -62,7 +66,7 @@ const FEES_SQL = [
   ' t.realised_pnl AS gross,t.commission,t.swap,t.lot_size AS "lotSize"',
   'FROM trading.trades t',
   'WHERE t.user_id=$1 AND t.broker_connection_id=$2',
-  " AND t.status='CLOSED' AND t.account_currency='EUR'",
+  " AND t.status='CLOSED' AND t.account_currency=$5",
   ' AND t.closed_at >= $3::timestamptz AND t.closed_at <= $4::timestamptz',
   'ORDER BY t.closed_at ASC LIMIT 3001',
 ].join('\n');
@@ -77,7 +81,8 @@ function time(x) {
   const n = new Date(x).getTime();
   return Number.isFinite(n) ? n : null;
 }
-function historyStatus(rows, asOf) {
+function historyStatus(rows, asOf, accountCurrency = 'EUR') {
+  if (!SUPPORTED_CURRENCIES.has(accountCurrency)) throw Error('UNSUPPORTED_DEMO_ACCOUNT_CURRENCY');
   const recent = [...rows].sort((a, b) => time(b.closedAt) - time(a.closedAt));
   const latest = recent.slice(0, 3);
   const allComplete = latest.every(
@@ -97,20 +102,19 @@ function historyStatus(rows, asOf) {
         finiteNumber(x.gross) + finiteNumber(x.commission) + finiteNumber(x.swap) < 0,
     )
   )
-    return { confirmed: false, latestThreeNetEUR: null, lastLossAt: null, ageOutAt: null };
+    return { confirmed: false, accountCurrency, latestThreeNet: null, latestThreeNetEUR: null, lastLossAt: null, ageOutAt: null };
   const lastLossAt = time(latest[0].closedAt);
   const thirdOldest = time(latest[2].closedAt);
+  const latestThreeNet = Number(
+    latest.reduce((sum, x) =>
+      sum + finiteNumber(x.gross) + finiteNumber(x.commission) + finiteNumber(x.swap), 0).toFixed(2),
+  );
   return {
     confirmed: true,
-    latestThreeNetEUR: Number(
-      latest
-        .reduce(
-          (sum, x) =>
-            sum + finiteNumber(x.gross) + finiteNumber(x.commission) + finiteNumber(x.swap),
-          0,
-        )
-        .toFixed(2),
-    ),
+    accountCurrency,
+    latestThreeNet,
+    // Preserve the legacy field for EUR readers; never label USD amounts EUR.
+    latestThreeNetEUR: accountCurrency === 'EUR' ? latestThreeNet : null,
     lastLossAt: new Date(lastLossAt).toISOString(),
     ageOutAt: new Date(thirdOldest + 7 * 24 * 60 * 60_000).toISOString(),
   };
@@ -247,11 +251,10 @@ async function runAudit({ client, userId, connectionId, asOf = new Date() }) {
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
   try {
     await client.query("SET LOCAL statement_timeout='45s'");
-    const scope = await client.query(
-      "SELECT id FROM broker.broker_connections WHERE user_id=$1 AND id=$2 AND broker_id='ctrader' AND account_type='DEMO' AND deleted_at IS NULL",
-      [userId, connectionId],
-    );
+    const scope = await client.query(SCOPE_SQL, [userId, connectionId]);
     if (scope.rows.length !== 1) throw Error('EXACT_CTRADER_DEMO_SCOPE_NOT_FOUND');
+    const accountCurrency = scope.rows[0].accountCurrency;
+    if (!SUPPORTED_CURRENCIES.has(accountCurrency)) throw Error('UNSUPPORTED_DEMO_ACCOUNT_CURRENCY');
     const recent = await client.query(RECENT_SQL, [
       userId,
       connectionId,
@@ -273,6 +276,7 @@ async function runAudit({ client, userId, connectionId, asOf = new Date() }) {
       connectionId,
       new Date(at.getTime() - 30 * 86400_000).toISOString(),
       stamp,
+      accountCurrency,
     ]);
     if (feeRows.rows.length > MAX_FEES) throw Error('TRUNCATED_COMMISSION_HISTORY');
     const allFees = feeRows.rows.map(feeRiskSample).filter(Boolean);
@@ -288,9 +292,9 @@ async function runAudit({ client, userId, connectionId, asOf = new Date() }) {
         new Date(at.getTime() - 7 * 86400_000).toISOString(),
         stamp,
       ];
-      const trades = await client.query(LOSSES_SQL, args);
+      const trades = await client.query(LOSSES_SQL, [...args, accountCurrency]);
       if (trades.rows.length > 100) throw Error('TRUNCATED_ROUTE_TRADE_HISTORY');
-      const losses = historyStatus(trades.rows, at.getTime());
+      const losses = historyStatus(trades.rows, at.getTime(), accountCurrency);
       let fresh = null;
       if (losses.confirmed) {
         const obs = await client.query(SHADOW_SQL, [...args.slice(0, 6), losses.lastLossAt, stamp]);
@@ -321,6 +325,7 @@ async function runAudit({ client, userId, connectionId, asOf = new Date() }) {
       artifact: ARTIFACT,
       asOf: stamp,
       scope: 'EXACT_CTRADER_DEMO_USER_BROKER',
+      accountCurrency,
       authority: 'RESEARCH_ONLY',
       modifiesExecution: false,
       canReactivate: false,
@@ -385,6 +390,7 @@ async function main() {
 }
 module.exports = {
   ARTIFACT,
+  SCOPE_SQL,
   RECENT_SQL,
   LOSSES_SQL,
   SHADOW_SQL,
