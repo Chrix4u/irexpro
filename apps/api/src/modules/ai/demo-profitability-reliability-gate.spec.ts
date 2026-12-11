@@ -185,5 +185,36 @@ describe('evaluateDemoProfitabilityReliabilityGate', () => {
       });
       expect(result.blockers).toEqual(['M1_DEMO_RELIABILITY_EARLY_LOSS_STREAK']);
     });
+
+    it('never lets unresolved scope bypass the cold-start veto (independent review 347dca30 follow-up)', () => {
+      // A verified LIVE cold start is vetoed; an unresolved-scope cold start
+      // must not escape the same protection via a lookup failure.
+      for (const accountScope of ['UNVERIFIED', undefined] as const) {
+        const result = evaluateDemoProfitabilityReliabilityGate({
+          m1Route: 'M1_EARLY_TRANSITION',
+          m1ReliabilityReason: 'POSITIVE_EXPECTANCY',
+          pairSideReliability: { eligible: false, reason: 'INSUFFICIENT_MEANINGFUL_EVIDENCE' },
+          ...(accountScope === undefined ? {} : { accountScope }),
+        });
+        expect(result.executable).toBe(false);
+        expect(result.insufficientScoutEvidenceVeto).toBe(true);
+        // The code must not claim an environment it could not verify:
+        expect(result.blockers).toEqual(['M1_SCOUT_EVIDENCE_INSUFFICIENT']);
+        expect(result.blockers.join(',')).not.toContain('M1_LIVE_');
+        expect(result.blockers.join(',')).not.toContain('M1_DEMO_');
+      }
+    });
+
+    it('keeps verified-DEMO cold-start semantics untouched (scanner bootstrap available by design)', () => {
+      const result = evaluateDemoProfitabilityReliabilityGate({
+        m1Route: 'M1_EARLY_TRANSITION',
+        m1ReliabilityReason: 'POSITIVE_EXPECTANCY',
+        pairSideReliability: { eligible: false, reason: 'INSUFFICIENT_PROVISIONAL_EVIDENCE' },
+        accountScope: 'DEMO',
+      });
+      expect(result.executable).toBe(true);
+      expect(result.insufficientScoutEvidenceVeto).toBe(false);
+      expect(result.blockers).toEqual([]);
+    });
   });
 });

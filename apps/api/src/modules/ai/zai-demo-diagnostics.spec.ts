@@ -59,6 +59,22 @@ describe('z.ai DEMO diagnostic telemetry (never changes execution)', () => {
     expect(classifyZaiBlocker('MULTIMODEL_REVERSAL_NOT_M1_CONFIRMED')).toBe('ENTRY_TIMING');
   });
 
+  it('classifies LIVE-labelled reliability vetoes identically to their DEMO twins (347dca30 follow-up)', () => {
+    // Strategy-scoped reliability signals are NOT account-level risk, in
+    // either environment. The LIVE codes must reach the RELIABILITY group
+    // BEFORE the RISK_OR_ACCOUNT LOSS_STREAK/POSITION rules can grab them.
+    expect(classifyZaiBlocker('M1_LIVE_RELIABILITY_EARLY_LOSS_STREAK')).toBe('RELIABILITY');
+    expect(classifyZaiBlocker('M1_LIVE_EARLY_TRANSITION_PAIR_SIDE_DEGRADED')).toBe('RELIABILITY');
+    expect(classifyZaiBlocker('M1_LIVE_SCOUT_EVIDENCE_INSUFFICIENT')).toBe('RELIABILITY');
+    expect(classifyZaiBlocker('M1_SCOUT_EVIDENCE_INSUFFICIENT')).toBe('RELIABILITY');
+  });
+
+  it('still routes genuine account-level risk codes to RISK_OR_ACCOUNT', () => {
+    expect(classifyZaiBlocker('M1_PORTFOLIO_NET_LOSS_STREAK_BRAKE')).toBe('RISK_OR_ACCOUNT');
+    expect(classifyZaiBlocker('ACCOUNT_RISK_EXPOSURE')).toBe('RISK_OR_ACCOUNT');
+    expect(classifyZaiBlocker('SESSION_INACTIVE')).toBe('RISK_OR_ACCOUNT');
+  });
+
   it('does not mislabel news-calendar safety as an account-risk restriction', () => {
     const reasons = attributeZaiDemoBlockers([
       'MULTIMODEL_PLAN_B_NOT_ADMITTED',
