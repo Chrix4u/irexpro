@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   ARTIFACT,
+  SCOPE_SQL,
   RECENT_SQL,
   LOSSES_SQL,
   SHADOW_SQL,
@@ -225,6 +226,38 @@ test('exact scoped owner is mandatory and no database writes can occur', async (
   assert.equal(calls.at(-1), 'ROLLBACK');
   assert.ok(!calls.some((x) => /^\s*(INSERT|UPDATE|DELETE|EXECUTE)\b/i.test(x)));
 });
+test('exact DEMO research scope recognizes both cTrader provider identifiers', () => {
+  assert.match(SCOPE_SQL, /broker_id IN \('ctrader','pepperstone-ctrader'\)/);
+  assert.match(SCOPE_SQL, /user_id=\$1 AND id=\$2/);
+  assert.match(SCOPE_SQL, /account_type='DEMO' AND deleted_at IS NULL/);
+});
+test('unknown account currency fails closed before reading economics', async () => {
+  const calls=[];
+  const client={query:async(sql,params)=>{calls.push({sql,params});return {rows:sql===SCOPE_SQL?[{accountCurrency:null}]:[]}}};
+  await assert.rejects(runAudit({client,userId:UUID_A,connectionId:UUID_B,asOf}),/UNSUPPORTED_DEMO_ACCOUNT_CURRENCY/);
+  assert.equal(calls.at(-1).sql,'ROLLBACK');
+  assert.ok(!calls.some(c=>c.sql===FEES_SQL||c.sql===LOSSES_SQL));
+});
+test('USD exact scope uses USD-only economics and never relabels USD as EUR', async () => {
+  const calls=[];
+  const client={query:async(sql,params)=>{
+    calls.push({sql,params});
+    if(sql===SCOPE_SQL)return {rows:[{accountCurrency:'USD'}]};
+    if(sql===RECENT_SQL)return {rows:[{instrument:'EURUSD',direction:'BUY',route:'M1_TREND_CONTINUATION',policyVersion:'v2',createdAt:asOf,reliability:{reason:'EARLY_LOSS_STREAK'}}]};
+    if(sql===LOSSES_SQL)return {rows:[trade('2026-11-09T11:59:44Z'),trade('2026-11-09T10:30:48Z'),trade('2026-11-05T07:19:06Z')]};
+    return {rows:[]};
+  }};
+  const report=await runAudit({client,userId:UUID_A,connectionId:UUID_B,asOf});
+  assert.equal(report.accountCurrency,'USD');
+  assert.equal(report.canReactivate,false);
+  assert.equal(report.modifiesExecution,false);
+  assert.equal(report.watchers[0].lossHistory.latestThreeNet,-15);
+  assert.equal(report.watchers[0].lossHistory.latestThreeNetEUR,null);
+  assert.deepEqual(calls.find(c=>c.sql===SCOPE_SQL).params,[UUID_A,UUID_B]);
+  assert.equal(calls.find(c=>c.sql===FEES_SQL).params.at(-1),'USD');
+  assert.equal(calls.find(c=>c.sql===LOSSES_SQL).params.at(-1),'USD');
+  assert.equal(calls.at(-1).sql,'COMMIT');
+});
 test('all database reads are bounded by same user, broker, route and settlement time', () => {
   for (const sql of [RECENT_SQL, LOSSES_SQL, SHADOW_SQL, FEES_SQL]) {
     assert.match(sql, /user_id=\$1/);
@@ -233,7 +266,8 @@ test('all database reads are bounded by same user, broker, route and settlement 
   }
   assert.match(SHADOW_SQL, /created_at > \$7::timestamptz/);
   assert.match(SHADOW_SQL, /route=\$5 AND d.policy_version=\$6/);
-  assert.match(LOSSES_SQL, /t.account_currency='EUR'/);
+  assert.match(LOSSES_SQL, /t.account_currency=\$9/);
+  assert.match(FEES_SQL, /t.account_currency=\$5/);
   assert.match(ARTIFACT, /loss-brake/);
 });
 
