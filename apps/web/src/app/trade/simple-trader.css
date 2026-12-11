@@ -84,6 +84,15 @@
 .simple-trader__capital>strong { font-size:13px; }
 .simple-trader__capital small { color:var(--simple-muted); font-size:12px; }
 .simple-trader__capital .simple-trader__metrics>div { background:#142338; }
+/* These full-width panels have different metric counts. Use their actual
+   content width, not just viewport width, to accommodate desktop sidebars. */
+.simple-trader__capital { container-type:inline-size; container-name:simple-financial; }
+.simple-trader__capital .simple-trader__metrics span { overflow-wrap:anywhere; }
+@container simple-financial (min-width:720px) {
+  .simple-trader__metrics--allocation { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .simple-trader__metrics--quality { grid-template-columns:repeat(4,minmax(0,1fr)); }
+}
+
 
 
 /* AI Pulse-inspired visual refinement; keep all trading actions in the

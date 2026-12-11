@@ -72,7 +72,11 @@ describe("Simple Mode broker-scoped presentation",()=>{
     expect(screen.queryByText("2026-12-03T20:02:00Z")).toBeNull();
   });
   it("displays exact account allocation and server reported costs without inventing a return",()=>{
-    render(<SimpleTraderOverview {...base} allocation={{...allocation!,hasAllocation:true,allocatedCapital:"250.00",committedCapital:"70.00",availableCapital:"180.00"}} report={{...report!,summary:{...report!.summary,totalExplicitCosts:"6.40",grossProfit:"25.00",grossLoss:"31.00",expectancyPerTrade:"-1.77"}}}/>);
+    const {container}=render(<SimpleTraderOverview {...base} allocation={{...allocation!,hasAllocation:true,allocatedCapital:"250.00",committedCapital:"70.00",availableCapital:"180.00"}} report={{...report!,summary:{...report!.summary,totalExplicitCosts:"6.40",grossProfit:"25.00",grossLoss:"31.00",expectancyPerTrade:"-1.77"}}}/>);
+    const capital=container.querySelector(".simple-trader__metrics--allocation");
+    const quality=container.querySelector(".simple-trader__metrics--quality");
+    expect(Array.from(capital!.children).map(card=>card.querySelector("span")?.textContent)).toEqual(["Allocated","Committed","Available"]);
+    expect(Array.from(quality!.children).map(card=>card.querySelector("span")?.textContent)).toEqual(["Gross profit","Gross loss","Net explicit costs","Net expectancy / trade"]);
     expect(screen.getByText("250.00 USD")).toBeTruthy();
     expect(screen.getByText("70.00 USD")).toBeTruthy();
     expect(screen.getByText("6.40 USD")).toBeTruthy();

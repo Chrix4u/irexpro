@@ -155,7 +155,7 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
       {allocation?.hasAllocation && (
         <div className="simple-trader__capital">
           <strong>AI capital allocation</strong>
-          <div className="simple-trader__metrics">
+          <div className="simple-trader__metrics simple-trader__metrics--allocation">
             <div><span>Allocated</span><strong>{formatMoney(allocation.allocatedCapital, allocation.accountCurrency)}</strong></div>
             <div><span>Committed</span><strong>{formatMoney(allocation.committedCapital, allocation.accountCurrency)}</strong></div>
             <div><span>Available</span><strong>{formatMoney(allocation.availableCapital, allocation.accountCurrency)}</strong></div>
@@ -188,7 +188,7 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
       {completePnl != null && summary?.accountCurrency && (
         <div className="simple-trader__capital">
           <strong>{report?.refreshFailed ? "Last known profit quality · 24h" : "Profit quality · 24h"}</strong>
-          <div className="simple-trader__metrics">
+          <div className="simple-trader__metrics simple-trader__metrics--quality">
             <div><span>Gross profit</span><strong>{formatMoney(summary.grossProfit, summary.accountCurrency)}</strong></div>
             <div><span>Gross loss</span><strong>{formatMoney(summary.grossLoss, summary.accountCurrency)}</strong></div>
             <div><span>Net explicit costs</span><strong>{formatSignedMoney(summary.totalExplicitCosts, summary.accountCurrency)}</strong></div>
