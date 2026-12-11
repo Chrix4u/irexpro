@@ -156,6 +156,7 @@ import {
   type M1PortfolioNetLossBrakeDecision,
 } from './m1-portfolio-net-loss-brake';
 import { evaluateDemoProfitabilityReliabilityGate } from './demo-profitability-reliability-gate';
+import { demoScoutBootstrapAllowed } from './m1-scout-bootstrap-scope';
 import { evaluateDemoPrimaryOnlyProbation } from './demo-primary-only-route-probation';
 import { classifyForexSessionClock, isForexPreRolloverHour } from './forex-session-clock';
 import { evaluateIndependentM1OpportunityShadow } from './independent-m1-opportunity-shadow';
@@ -1633,6 +1634,22 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       decisionTime,
     );
     timings.reliabilityMs = Date.now() - reliabilityStartedAt;
+    // Verified account environment of the connection being evaluated. DEMO
+    // and LIVE are independent evidence domains: scout bootstrap, authority
+    // evidence and reliability-veto labels are all scoped by this verified
+    // scope, never by rollout-policy naming (see m1-scout-bootstrap-scope).
+    let targetAccountScope: 'DEMO' | 'LIVE' | null = null;
+    try {
+      targetAccountScope = await this.evidence.getBrokerConnectionAccountScope({
+        userId,
+        brokerConnectionId,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `M1 account scope verification unavailable ${candidate.instrument} ${candidate.direction}: ${(error as Error).message}`,
+      );
+      targetAccountScope = null;
+    }
     const expectancy = evaluateM1TacticalExpectancy({
       targetR: candidate.grossExpectedR,
       confidence: candidate.confidence,
@@ -1657,6 +1674,7 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       candidate,
       routeDecision,
       decisionTime,
+      targetAccountScope,
     );
     timings.scoutMs = Date.now() - scoutStartedAt;
     const professionalDemoPhase = this.rolloutPolicy.phase === 'DEMO_EARLY_TRANSITION_PROFESSIONAL';
@@ -1716,6 +1734,7 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
                 reason: shadowPairSideReliability.reason,
               }
             : null,
+          accountScope: targetAccountScope ?? 'UNVERIFIED',
         })
       : null;
     // Only a fully admitted independent Plan-B reversal may escape the
@@ -2175,6 +2194,7 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       try {
         m5EarlyTransitionEvidence = await this.evidence.loadLatestM5EarlyTransitionEvidence({
           userId,
+          brokerConnectionId,
           instrument: candidate.instrument,
           direction: candidate.direction,
           asOf: decisionTime,
@@ -2222,6 +2242,7 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       const reliability = extensionExhaustionShadow.candidate
         ? await this.evidence.loadExtensionExhaustionShadowReliability({
             userId,
+            brokerConnectionId,
             instrument: candidate.instrument,
             direction: candidate.direction,
             asOf: decisionTime,
@@ -4737,6 +4758,7 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
     candidate: M1TacticalCandidate,
     routeDecision: M1TacticalRouteDecision,
     evaluatedAt: Date,
+    targetAccountScope: 'DEMO' | 'LIVE' | null = null,
   ): Promise<M1ScoutPairSideReliabilityDecision | null> {
     const earlyTransitionScoutPhase =
       this.rolloutPolicy.phase === 'PAPER_EARLY_TRANSITION_MICRO' ||
@@ -4773,24 +4795,49 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
         .trim();
       if (fallbackConnectionId && fallbackConnectionId !== brokerConnectionId) {
         try {
-          const fallbackOutcomes = await this.evidence.loadShadowPairSideOutcomes({
-            userId,
-            brokerConnectionId: fallbackConnectionId,
-            route: 'M1_EARLY_TRANSITION',
-            instrument: candidate.instrument,
-            direction: candidate.direction,
-            policyVersion: candidate.policyVersion,
-            evaluatedAt,
-          });
-          const needed = Math.max(
-            0,
-            M1_PROVISIONAL_SCOUT_MIN_SAMPLES - brokerNativeOutcomes.length,
-          );
-          const bootstrapOutcomes = fallbackOutcomes.slice(0, needed);
-          if (bootstrapOutcomes.length > 0) {
-            outcomes = [...brokerNativeOutcomes, ...bootstrapOutcomes];
-            bootstrapSampleCount = bootstrapOutcomes.length;
-            evidenceConnectionIds.push(fallbackConnectionId);
+          // Account-environment isolation: the cold-start bootstrap may only
+          // merge evidence when BOTH the evaluated connection and the
+          // bootstrap source are verified DEMO rows. A LIVE (or unverifiable)
+          // target never inherits DEMO-recorded outcomes; its evaluation
+          // proceeds on connection-local evidence only, and the reliability
+          // gate fails closed for it (see evaluateDemoProfitabilityReliabilityGate).
+          let fallbackAccountScope: 'DEMO' | 'LIVE' | null = null;
+          try {
+            fallbackAccountScope = await this.evidence.getBrokerConnectionAccountScope({
+              userId,
+              brokerConnectionId: fallbackConnectionId,
+            });
+          } catch (scopeError) {
+            this.logger.warn(
+              `M1 scout bootstrap scope verification unavailable ${candidate.instrument} ${candidate.direction}: ${(scopeError as Error).message}`,
+            );
+            fallbackAccountScope = null;
+          }
+          if (
+            demoScoutBootstrapAllowed({
+              targetAccountScope,
+              fallbackAccountScope,
+            })
+          ) {
+            const fallbackOutcomes = await this.evidence.loadShadowPairSideOutcomes({
+              userId,
+              brokerConnectionId: fallbackConnectionId,
+              route: 'M1_EARLY_TRANSITION',
+              instrument: candidate.instrument,
+              direction: candidate.direction,
+              policyVersion: candidate.policyVersion,
+              evaluatedAt,
+            });
+            const needed = Math.max(
+              0,
+              M1_PROVISIONAL_SCOUT_MIN_SAMPLES - brokerNativeOutcomes.length,
+            );
+            const bootstrapOutcomes = fallbackOutcomes.slice(0, needed);
+            if (bootstrapOutcomes.length > 0) {
+              outcomes = [...brokerNativeOutcomes, ...bootstrapOutcomes];
+              bootstrapSampleCount = bootstrapOutcomes.length;
+              evidenceConnectionIds.push(fallbackConnectionId);
+            }
           }
         } catch (error) {
           this.logger.warn(
