@@ -6,6 +6,8 @@ import { useAuth } from '@/context/auth-context';
 import { DashboardShell, Card, Badge, EmptyState, LoadingSpinner, Alert } from '@/components/ui';
 import { useNotification } from '@/hooks/useNotification';
 import { MotionStatusOrb } from '@/components/ui/motion-status-orb';
+import { DashboardReadinessOverview, dashboardReadiness } from '@/components/trading/DashboardReadinessOverview';
+import './dashboard-setup.css';
 import { mapApiError } from '@/lib/error-mapping';
 import { api } from '@/lib/api';
 import { formatEnumLabel } from '@irexpro/types';
@@ -16,17 +18,25 @@ import { loadLiveAccountActivity } from '@/lib/live-account';
 export default function DashboardPage() {
   const { user, logout, restoring } = useAuth();
   const notify = useNotification();
-  const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null);
-  const [onboardingLoading, setOnboardingLoading] = useState(true);
-  const [onboardingError, setOnboardingError] = useState<string | null>(null);
-  const [activity, setActivity] = useState<LiveAccountActivityPage | null>(null);
-  const [activityLoading, setActivityLoading] = useState(true);
-  const [activityError, setActivityError] = useState<string | null>(null);
+  const userId = user?.id;
+  const [storedOnboarding, setOnboarding] = useState<OnboardingStatus | null>(null);
+  const [storedOnboardingLoading, setOnboardingLoading] = useState(true);
+  const [storedOnboardingError, setOnboardingError] = useState<string | null>(null);
+  const [storedActivity, setActivity] = useState<LiveAccountActivityPage | null>(null);
+  const [storedActivityLoading, setActivityLoading] = useState(true);
+  const [storedActivityError, setActivityError] = useState<string | null>(null);
   const onboardingErrorShownRef = useRef(false);
+  const [onboardingOwner, setOnboardingOwner] = useState<string | null>(null);
+  const [activityOwner, setActivityOwner] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!user) return;
+    if (restoring || !userId) return;
     let cancelled = false;
+    setOnboardingLoading(true);
+    setOnboarding(null);
+    setOnboardingError(null);
+    setOnboardingOwner(userId);
+    onboardingErrorShownRef.current = false;
     (async () => {
       try {
         const status = await api.getOnboardingStatus();
@@ -44,14 +54,21 @@ export default function DashboardPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, [user, notify]);
+  }, [userId, restoring, notify]);
 
   useEffect(() => {
-    if (!user) return;
+    if (restoring || !userId) return;
     let cancelled = false;
+    let refreshing = false;
+    setActivity(null);
+    setActivityError(null);
+    setActivityLoading(true);
+    setActivityOwner(userId);
 
     const refreshActivity = async (initial = false) => {
-      if (initial && !cancelled) setActivityLoading(true);
+      if (cancelled || refreshing) return;
+      refreshing = true;
+      if (initial) setActivityLoading(true);
       try {
         const nextActivity = await loadLiveAccountActivity(8, 0);
         if (!cancelled) {
@@ -63,6 +80,7 @@ export default function DashboardPage() {
           setActivityError(mapApiError(err).message);
         }
       } finally {
+        refreshing = false;
         if (initial && !cancelled) setActivityLoading(false);
       }
     };
@@ -73,7 +91,16 @@ export default function DashboardPage() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [user]);
+  }, [userId, restoring]);
+
+  const onboardingLoading = onboardingOwner !== userId || storedOnboardingLoading;
+  const candidateOnboarding = onboardingOwner === userId && !onboardingLoading && !storedOnboardingError ? storedOnboarding : null;
+  const readiness = dashboardReadiness(candidateOnboarding, onboardingLoading);
+  const onboarding = readiness.completed === null ? null : candidateOnboarding;
+  const onboardingError = onboardingOwner === userId ? storedOnboardingError : null;
+  const activityLoading = activityOwner !== userId || storedActivityLoading;
+  const activity = activityOwner === userId && !activityLoading && !storedActivityError ? storedActivity : null;
+  const activityError = activityOwner === userId ? storedActivityError : null;
 
   if (restoring) {
     return <div style={{ padding: '3rem' }}><LoadingSpinner text="Restoring session…" /></div>;
@@ -109,15 +136,17 @@ export default function DashboardPage() {
           </div>
           <div className="workspace-hero__actions dashboard-motion__status">
             <MotionStatusOrb
-              tone={onboarding?.canStartTrading ? 'success' : 'info'}
-              active={!onboardingLoading}
-              label={onboarding?.canStartTrading ? 'Trading ready' : 'Setup in progress'}
+              tone={readiness.tone}
+              active={readiness.completed !== null}
+              label={readiness.label}
             />
-            <Badge variant={onboarding?.canStartTrading ? 'success' : 'info'}>
-              {onboarding?.canStartTrading ? 'Trading ready' : 'Setup in progress'}
+            <Badge variant={readiness.tone === 'success' ? 'success' : 'info'}>
+              {readiness.label}
             </Badge>
           </div>
         </section>
+
+        <DashboardReadinessOverview status={candidateOnboarding} loading={onboardingLoading} />
 
         {onboardingLoading ? (
           <Card title="Onboarding checklist">
@@ -149,8 +178,10 @@ export default function DashboardPage() {
           <Card className="dashboard-motion__card">
             <span className="stat-card__icon" aria-hidden="true">🔌</span>
             <h2 className="card__title">Broker connection</h2>
-            {onboarding?.brokerConnected ? (
-              <EmptyState icon="✓" title="Broker connected" description="Your broker account is connected and available to the trading workflow." />
+            {!onboarding ? (
+              <EmptyState icon="◎" title="Broker status unavailable" description="Broker connectivity has not been confirmed for this account." />
+            ) : onboarding.brokerConnected ? (
+              <EmptyState icon="✓" title="Broker connected" description="The server reports a connected broker. This is not proof of trading authorization." />
             ) : (
               <EmptyState icon="◎" title="No broker connected" description="Connect a paper/demo broker account to continue setup." />
             )}
