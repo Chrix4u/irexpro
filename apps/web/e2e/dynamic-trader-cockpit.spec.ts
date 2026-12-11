@@ -136,6 +136,7 @@ async function gotoAiTrader(
     failAllocationRead?: boolean;
     recentClosedTradeAt?: string;
     incompleteSettlement?: boolean;
+    completeProfitReport?: boolean;
     marketClosed?: boolean;
     marketClosedReads?: number;
     onMarketRead?: (instrument: string, timeframe: string, limit: string | null) => Promise<void>;
@@ -238,6 +239,20 @@ async function gotoAiTrader(
                 }
               : closedExecution,
           ]);
+    }
+    if (apiPath === "execution/trades/closed/report" && options.completeProfitReport) {
+      return fulfill(200, {
+        trades: [closedExecution], page: 1, pageSize: 25, total: 1, totalPages: 1,
+        summary: {
+          totalTrades: 1, pnlTradeCount: 1, unresolvedPnlCount: 0,
+          wins: 1, losses: 0, flats: 0, winRate: 1, accountCurrency: "USD",
+          grossProfit: "16.70", grossLoss: "0", grossRealisedPnl: "16.70",
+          netRealisedPnl: "16.50", averageWin: "16.50", averageLoss: null,
+          expectancyPerTrade: "16.50", profitFactor: null, largestWin: "16.50",
+          largestLoss: null, totalCommission: "0.20", totalSwap: "0",
+          totalExplicitCosts: "0.20", averageHoldMinutes: 4, currencyBreakdown: [],
+        },
+      });
     }
     if (apiPath === "execution/trades/closed") {
       return options.failExecutionReads
@@ -495,6 +510,35 @@ test.describe("focused four-pair trader charts", () => {
 });
 
 test.describe("Simple Mode presentation", () => {
+  test("fits allocation and profit quality in separate single rows when their panels are wide", async ({ page }) => {
+    let writes = 0;
+    await gotoAiTrader(page, { completeProfitReport: true, onStart: () => { writes++; }, onStop: () => { writes++; } });
+    await page.getByRole("button", { name: "Simple Mode", exact: true }).click();
+    for (const [modifier, count] of [["allocation", 3], ["quality", 4]] as const) {
+      const grid = page.locator(".simple-trader__metrics--" + modifier);
+      await expect(grid).toBeVisible();
+      await expect(grid.locator(":scope > div")).toHaveCount(count);
+      const layout = await grid.evaluate((el) => {
+        const style = getComputedStyle(el.parentElement!);
+        const contentWidth = el.parentElement!.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const rects = Array.from(el.children, (card) => card.getBoundingClientRect());
+        return {
+          contentWidth,
+          columns: getComputedStyle(el).gridTemplateColumns.split(" ").length,
+          firstRowCount: rects.filter(r => Math.abs(r.top - rects[0].top) < 1).length,
+          fits: el.scrollWidth <= el.clientWidth + 1,
+        };
+      });
+      const expected = layout.contentWidth >= 720 ? count : 2;
+      expect(layout.columns).toBe(expected);
+      expect(layout.firstRowCount).toBe(expected);
+      expect(layout.fits).toBe(true);
+    }
+    expect(writes).toBe(0);
+    await assertNoHorizontalOverflow(page);
+    assertNoExternalRequests(page);
+  });
+
   test("animates only decorative ring layers and respects reduced motion", async ({page}) => {
     let writes=0;
     await page.emulateMedia({reducedMotion:"no-preference"});
