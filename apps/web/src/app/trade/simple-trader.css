@@ -19,8 +19,15 @@
 .simple-trader__track { stroke:#32445a; stroke-width:13; }
 .simple-trader__arc { stroke:var(--ring); stroke-width:9; stroke-dasharray:23 2; stroke-linecap:round; transform:rotate(-90deg); transform-origin:50% 50%; filter:drop-shadow(0 0 8px var(--ring)); }
 .simple-trader__inner { stroke:#72b8e5; stroke-width:2; opacity:.7; }
-.simple-trader__dial[data-active="true"] .simple-trader__arc { animation:simple-session-breathe 3s ease-in-out infinite; }
-@keyframes simple-session-breathe { 0%,100% { opacity:.68; } 50% { opacity:1; } }
+/* Decorative motion only; the center amount, labels and status stay still.
+   A full dash period is 25 path units, so the loop has no visible jump. */
+.simple-trader__dial[data-active="true"] .simple-trader__arc { animation:simple-ring-orbit 6s linear infinite,simple-session-breathe 3s ease-in-out infinite; }
+.simple-trader__dial[data-active="true"] .simple-trader__ticks { transform-origin:50% 50%; animation:simple-ring-ticks 36s linear infinite; }
+.simple-trader__dial[data-active="true"] .simple-trader__inner { animation:simple-ring-inner 4s ease-in-out infinite; }
+@keyframes simple-ring-orbit { from { stroke-dashoffset:0; } to { stroke-dashoffset:-25; } }
+@keyframes simple-ring-ticks { from { transform:rotate(0deg); } to { transform:rotate(-360deg); } }
+@keyframes simple-session-breathe { 0%,100% { opacity:.76; } 50% { opacity:1; } }
+@keyframes simple-ring-inner { 0%,100% { opacity:.6; } 50% { opacity:.9; } }
 .simple-trader__dial-content { display:grid; justify-items:center; align-content:center; text-align:center; width:64%; gap:6px; overflow-wrap:anywhere; }
 .simple-trader__dial-content strong { color:var(--ring); font-size:clamp(20px,5.6vw,34px); line-height:1.12; font-variant-numeric:tabular-nums; max-width:100%; }
 .simple-trader__dial-content span,.simple-trader__dial-content small { color:var(--simple-muted); font-size:11px; }
@@ -41,7 +48,9 @@
 .ai-trader--simple .ai-control-card--automation .ai-automation-action { min-height:52px; }
 @media(min-width:860px) { .simple-trader { grid-template-columns:minmax(0,1fr) minmax(250px,1fr); align-items:center; } .simple-trader__header,.simple-trader__footer { grid-column:1/-1; } .simple-trader__equity { grid-column:1; grid-row:2; } .simple-trader__dial { grid-column:2; grid-row:2/5; } .simple-trader__status,.simple-trader__metrics { grid-column:1; } .ai-trader--simple .ai-control-deck { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } }
 @media(max-width:420px) { .simple-trader-mode { width:100%; } .simple-trader-mode button { flex:1; padding:8px; font-size:13px; } .simple-trader { border-radius:18px; padding:14px; } .simple-trader__dial-content strong { font-size:clamp(17px,6vw,27px); } }
-@media(prefers-reduced-motion:reduce) { .simple-trader__arc { animation:none!important; } }
+@media(prefers-reduced-motion:reduce) {
+  .simple-trader__arc,.simple-trader__ticks,.simple-trader__inner { animation:none!important; }
+}
 
 /* Verified closed-trade distribution; no generated price or equity series. */
 .simple-trader__outcomes { grid-column:1/-1; display:grid; gap:8px; padding:12px; border:1px solid #34465e; border-radius:13px; background:#111d2d; }
