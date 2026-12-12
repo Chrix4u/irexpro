@@ -116,8 +116,8 @@ export default function BrokerOAuthCallbackClient({ code }: { code: string | nul
         setLinkedConnection(connection);
         setPhase('done');
         notify.success(account.isLive
-          ? 'LIVE account linked for monitoring. Real-money AI trading remains disabled.'
-          : 'DEMO account linked.');
+          ? 'LIVE credentials saved. Broker connectivity is not yet verified.'
+          : 'DEMO credentials saved. Verify connectivity from the broker page.');
       } catch (err) {
         setPhase('error');
         setError(mapApiError(err).message);
@@ -246,8 +246,8 @@ export default function BrokerOAuthCallbackClient({ code }: { code: string | nul
         <Card title="Account linked">
           <Alert variant="success">
             <span style={{ flex: 1 }}>
-              ✅ {linkedConnection.brokerName} account {linkedConnection.accountId} is linked
-              (credentials encrypted).
+              {linkedConnection.brokerName} account {linkedConnection.accountId}: credentials saved
+              and encrypted. Account linking does not establish a connected broker session.
               {linkedConnection.accountType === 'LIVE'
                 ? ' Real-money AI trading stays disabled until independently certified. You can view and connect this account from the broker page.'
                 : ' Next: connect it and run the DEMO validation checklist from the broker connections page.'}

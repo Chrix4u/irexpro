@@ -564,12 +564,12 @@ export default function OnboardingBrokerPage() {
    * only the OAuth authorization code comes back via the registered
    * redirect (handled on /onboarding/broker/callback).
    */
-  async function handleAuthorizeOAuth() {
+  async function handleAuthorizeOAuth(brokerId = selectedBrokerId) {
     setError(null);
-    if (!selectedBrokerId) return;
+    if (!brokerId) return;
     setAction('saving');
     try {
-      const start = await api.startBrokerOAuth(selectedBrokerId);
+      const start = await api.startBrokerOAuth(brokerId);
       sessionStorage.setItem(IREXPRO_BROKER_OAUTH_FLOW_KEY, start.flowId);
       window.location.assign(start.authorizationUrl);
     } catch (err) {
@@ -806,6 +806,11 @@ export default function OnboardingBrokerPage() {
                       {connectionRuntimeMessage(conn) ?? 'Broker reconnection is awaiting platform configuration.'}
                     </div>
                   )}
+                  {conn.credentialStatus === 'ROTATED' && conn.status !== 'CONNECTED' && (
+                    <div className="text-sm" style={{ color: 'var(--warning)', marginTop: 'var(--space-2)' }}>
+                      Credentials updated. Provider connectivity still needs verification using Connect.
+                    </div>
+                  )}
                   {conn.lastErrorMessage && (
                     <div className="text-sm" style={{ color: 'var(--error)', marginTop: 'var(--space-2)' }}>
                       Last error: {conn.lastErrorMessage}
@@ -843,6 +848,17 @@ export default function OnboardingBrokerPage() {
                         : action === 'connecting' && pendingConnectionId === conn.id
                           ? 'Connecting…'
                           : 'Connect'}
+                    </Button>
+                  )}
+                  {conn.status !== 'CONNECTED' &&
+                    registryEntries.some((entry) => entry.id === conn.brokerId && entry.authenticationType === 'OAUTH') && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void handleAuthorizeOAuth(conn.brokerId)}
+                      disabled={loading || !connectionRuntimeReady(conn)}
+                    >
+                      Reauthorize
                     </Button>
                   )}
                   <Button
@@ -945,7 +961,7 @@ export default function OnboardingBrokerPage() {
               <Button
                 type="button"
                 variant="primary"
-                onClick={handleAuthorizeOAuth}
+                onClick={() => void handleAuthorizeOAuth()}
                 disabled={loading || !selectedConnectionReady}
                 loading={action === 'saving'}
               >
