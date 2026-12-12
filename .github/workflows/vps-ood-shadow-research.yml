@@ -29,6 +29,12 @@ jobs:
       SSH_KNOWN_HOSTS: ${{ secrets.STAGING_SSH_KNOWN_HOSTS }}
 
     steps:
+      - name: Checkout exact workflow revision for read-only audit
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Check pinned read-only SSH target
         shell: bash
         run: |
@@ -77,11 +83,25 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          ssh \
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          # Send only reviewed research scripts; reuse installed dependencies and
+          # private configuration without altering the legacy checkout.
+          tar -C apps/api -cf - \
+            scripts/audit-demo-loss-brake-recovery-shadow.cjs \
+            scripts/audit-wednesday-six-pair-policy-shadow.cjs | ssh \
             -i "$HOME/.ssh/irexpro_ood_research" \
             -p "$STAGING_SSH_PORT" \
             -o BatchMode=yes \
             -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes \
             "$STAGING_SSH_USER@$STAGING_SSH_HOST" \
-            'cd /home/lightworld/webapps/irexpro-staging/apps/api && node scripts/audit-demo-loss-brake-recovery-shadow.cjs'
+            'set -Eeuo pipefail
+            umask 077
+            legacy=/home/lightworld/webapps/irexpro-staging/apps/api
+            work=$(mktemp -d /tmp/irexpro-ood-audit.XXXXXX)
+            trap "rm -rf -- \"$work\"" EXIT
+            tar -xf - -C "$work"
+            ln -s "$legacy/node_modules" "$work/node_modules"
+            ln -s "$legacy/dist" "$work/dist"
+            cd "$work"
+            IREXPRO_API_ENV_PATH="$legacy/.env" node scripts/audit-demo-loss-brake-recovery-shadow.cjs'
