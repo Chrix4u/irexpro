@@ -42,9 +42,13 @@ export function classifyZaiBlocker(code: string): ZaiBlockerGroup {
   // A calendar embargo is NOT an account balance or exposure rejection.
   if (code === 'EVENT_RISK_HIGH_IMPACT_BLOCK') return 'NEWS_EVENT';
   // Strategy-scoped loss-streak and pair/side reliability signals are NOT
-  // evidence of an account-level loss limit or exposure rejection.
+  // evidence of an account-level loss limit or exposure rejection. The rule
+  // is environment-agnostic: LIVE-labelled reliability vetoes (introduced by
+  // the LIVE admission account-isolation fix) must classify identically to
+  // their DEMO twins, and the environment-neutral scout cold-start code must
+  // stay out of the account-level RISK_OR_ACCOUNT bucket below.
   if (
-    /M1_DEMO_RELIABILITY_|M1_MULTIMODEL_LOSS_STREAK_BRAKE|M1_DEMO_EARLY_TRANSITION_PAIR_SIDE_DEGRADED/.test(
+    /M1_(DEMO|LIVE)_RELIABILITY_|M1_MULTIMODEL_LOSS_STREAK_BRAKE|M1_(DEMO|LIVE)_EARLY_TRANSITION_PAIR_SIDE_DEGRADED|M1_(LIVE_)?SCOUT_EVIDENCE_INSUFFICIENT/.test(
       code,
     )
   )

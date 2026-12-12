@@ -955,6 +955,8 @@ function phase2Harness(
     evidenceByRoute?: Record<string, any[]>;
     shadowPairSideOutcomes?: Array<{ observedAt: Date; netR: number }>;
     shadowPairSideOutcomesByConnection?: Record<string, Array<{ observedAt: Date; netR: number }>>;
+    /** Verified broker account environment per connection id (default DEMO). */
+    accountScopesByConnection?: Record<string, 'DEMO' | 'LIVE' | null>;
     openPositions?: any[];
     duplicateOppositeIntent?: boolean;
     duplicateSameDirectionIntent?: boolean;
@@ -1186,6 +1188,11 @@ function phase2Harness(
   const markDriftCounterfactual15m = jest.fn().mockResolvedValue(undefined);
   const loadMatureLowVolRangeLeaders = jest.fn().mockResolvedValue([]);
   const markLowVolRangeShadowOutcome = jest.fn().mockResolvedValue(undefined);
+  const getBrokerConnectionAccountScope = jest.fn(async (request: any) =>
+    request?.brokerConnectionId
+      ? (options.accountScopesByConnection?.[request.brokerConnectionId] ?? 'DEMO')
+      : null,
+  );
   const evidence = {
     recordDecision,
     loadRoutePairSideEvidence,
@@ -1218,6 +1225,7 @@ function phase2Harness(
     markDriftCounterfactual15m,
     loadMatureLowVolRangeLeaders,
     markLowVolRangeShadowOutcome,
+    getBrokerConnectionAccountScope,
   } as unknown as M1TacticalEvidenceService;
   const receiveSignal = jest.fn(async (candidate: any) => ({
     outcome: options.signalOutcome ?? 'EXECUTION_SUCCEEDED',
@@ -1328,6 +1336,7 @@ function phase2Harness(
     loadPortfolioNetLossStreakBrake,
     loadMultimodelLossStreakBrake,
     hasRecentM1RecoveryCanary,
+    getBrokerConnectionAccountScope,
     isActiveConnectedOwnerDemoBroker,
     loadQualifiedM1ContinuationAfterFeeEvidence,
     hasRecentM1QualifiedContinuationCanary,
@@ -2609,6 +2618,93 @@ describe('M1 professional v8 DEMO promotion', () => {
     );
   });
 
+  it('never bootstraps a LIVE evaluation with DEMO outcomes and fails closed on insufficient LIVE scout evidence', async () => {
+    const bootstrapOutcomes = [
+      { observedAt: new Date('2026-10-15T10:20:00.000Z'), netR: 0.6 },
+      { observedAt: new Date('2026-10-15T10:10:00.000Z'), netR: 0.4 },
+      { observedAt: new Date('2026-10-15T10:00:00.000Z'), netR: -0.1 },
+    ];
+    const h = phase2Harness({
+      rollout: M1_TACTICAL_ROLLOUT_POLICY_V8,
+      session: {
+        id: 'session-live-1',
+        executionMode: ExecutionMode.FULL_AUTO,
+        brokerConnectionId: 'live-conn-1',
+      },
+      accountScopesByConnection: { 'live-conn-1': 'LIVE', 'conn-1': 'DEMO' },
+      shadowPairSideOutcomesByConnection: {
+        'live-conn-1': [],
+        'conn-1': bootstrapOutcomes,
+      },
+      evidenceByRoute: { M1_EARLY_TRANSITION: [] },
+    });
+
+    await driveFeatures(h, transitionFeatures(), { brokerConnectionId: 'live-conn-1' });
+
+    // The LIVE target's scout evidence stays connection-local: the DEMO
+    // scanner connection's outcomes are never merged into a LIVE admission
+    // decision, in either direction.
+    expect(h.getBrokerConnectionAccountScope).toHaveBeenCalledWith({
+      userId: 'user-1',
+      brokerConnectionId: 'live-conn-1',
+    });
+    expect(h.loadShadowPairSideOutcomes).toHaveBeenCalledTimes(1);
+    expect(h.loadShadowPairSideOutcomes).toHaveBeenCalledWith(
+      expect.objectContaining({ brokerConnectionId: 'live-conn-1' }),
+    );
+    expect(h.loadShadowPairSideOutcomes).not.toHaveBeenCalledWith(
+      expect.objectContaining({ brokerConnectionId: 'conn-1' }),
+    );
+    // LIVE cold start fails closed with an explicit LIVE-labelled veto.
+    const decision = h.recordDecision.mock.calls.at(-1)![0] as any;
+    expect(decision.blockers).toContain('M1_LIVE_SCOUT_EVIDENCE_INSUFFICIENT');
+    expect(decision.blockers.join(',')).not.toContain('M1_DEMO_');
+    expect(h.receiveSignal).not.toHaveBeenCalled();
+  });
+
+  it('does not let a scope-verification outage bypass the LIVE cold-start veto (347dca30 follow-up)', async () => {
+    // The DEMO scanner holds outcomes that must NOT flow into the LIVE
+    // evaluation, and the scope lookups fail with a simulated outage. The
+    // evaluation then runs with an UNRESOLVED scope and connection-local
+    // evidence only — which must still fail closed, not silently pass the
+    // reliability gate the way a verified-LIVE lookup would have prevented.
+    const bootstrapOutcomes = [
+      { observedAt: new Date('2026-10-15T10:20:00.000Z'), netR: 0.6 },
+      { observedAt: new Date('2026-10-15T10:10:00.000Z'), netR: 0.4 },
+      { observedAt: new Date('2026-10-15T10:00:00.000Z'), netR: -0.1 },
+    ];
+    const h = phase2Harness({
+      rollout: M1_TACTICAL_ROLLOUT_POLICY_V8,
+      session: {
+        id: 'session-live-2',
+        executionMode: ExecutionMode.FULL_AUTO,
+        brokerConnectionId: 'live-conn-2',
+      },
+      accountScopesByConnection: { 'live-conn-2': 'LIVE', 'conn-1': 'DEMO' },
+      shadowPairSideOutcomesByConnection: {
+        'live-conn-2': [],
+        'conn-1': bootstrapOutcomes,
+      },
+      evidenceByRoute: { M1_EARLY_TRANSITION: [] },
+    });
+    h.getBrokerConnectionAccountScope.mockRejectedValue(
+      new Error('simulated scope verification outage'),
+    );
+
+    await driveFeatures(h, transitionFeatures(), { brokerConnectionId: 'live-conn-2' });
+
+    // Bootstrap refused (no DEMO outcomes merged) and the cold start is
+    // vetoed with the environment-neutral unresolved-scope code: the veto
+    // must not vanish just because the scope lookup failed.
+    expect(h.loadShadowPairSideOutcomes).not.toHaveBeenCalledWith(
+      expect.objectContaining({ brokerConnectionId: 'conn-1' }),
+    );
+    const decision = h.recordDecision.mock.calls.at(-1)![0] as any;
+    expect(decision.blockers).toContain('M1_SCOUT_EVIDENCE_INSUFFICIENT');
+    expect(decision.blockers.join(',')).not.toContain('M1_DEMO_');
+    expect(h.receiveSignal).not.toHaveBeenCalled();
+  });
+
   it('stops using paper bootstrap evidence once cTrader has three native reliability samples', async () => {
     const nativeOutcomes = [
       { observedAt: new Date('2026-10-15T10:20:00.000Z'), netR: 0.6 },
@@ -3110,6 +3206,7 @@ describe('M1 V8 multi-model DEMO authority', () => {
     expect(route.route).toBe('M1_TREND_CONTINUATION');
     expect(h.loadLatestM5EarlyTransitionEvidence).toHaveBeenCalledWith({
       userId: 'user-1',
+      brokerConnectionId: 'demo-conn-2',
       instrument: 'EURUSD',
       direction: 'BUY',
       asOf: new Date('2026-10-15T10:30:00.000Z'),

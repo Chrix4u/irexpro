@@ -706,38 +706,62 @@ export class M1TacticalEvidenceService {
 
   async loadLatestM5EarlyTransitionEvidence(input: {
     userId: string;
+    brokerConnectionId: string;
     instrument: string;
     direction: 'BUY' | 'SELL';
     asOf: Date;
   }): Promise<M5EarlyTransitionEvidence | null> {
     const instrument = input.instrument.trim().toUpperCase();
+    // Account-environment isolation: M5 handoff authority evidence may only
+    // come from rows recorded under a connection in the SAME account
+    // environment as the connection being evaluated. When the evaluated
+    // connection row is missing or unknown, the COALESCE yields '' which
+    // matches no account_type, so the reader returns no evidence (fail
+    // closed) instead of silently crossing the DEMO/LIVE boundary.
     const rows = (await this.dataSource.query(
       `
         SELECT
-          instrument, direction, market_bar_time, evaluated_at,
-          components ->> 'strategyRoute' AS strategy_route,
-          COALESCE((components ->> 'paperAdmitted')::boolean, false) AS paper_admitted,
+          esd.instrument, esd.direction, esd.market_bar_time, esd.evaluated_at,
+          esd.components ->> 'strategyRoute' AS strategy_route,
+          COALESCE((esd.components ->> 'paperAdmitted')::boolean, false) AS paper_admitted,
           COALESCE(
-            (components -> 'governance' ->> 'paperExecutionEligible')::boolean,
+            (esd.components -> 'governance' ->> 'paperExecutionEligible')::boolean,
             false
           ) AS paper_execution_eligible,
-          COALESCE(components -> 'governance' ->> 'eventRisk', 'UNVERIFIED') AS event_risk,
-          COALESCE(components -> 'governance' ->> 'driftState', 'UNKNOWN') AS drift_state,
+          COALESCE(esd.components -> 'governance' ->> 'eventRisk', 'UNVERIFIED') AS event_risk,
+          COALESCE(esd.components -> 'governance' ->> 'driftState', 'UNKNOWN') AS drift_state,
           COALESCE(
-            NULLIF(components -> 'governance' ->> 'netExpectedR', '')::numeric,
-            expected_r
+            NULLIF(esd.components -> 'governance' ->> 'netExpectedR', '')::numeric,
+            esd.expected_r
           ) AS net_expected_r,
-          ensemble_score, consensus_passed, consensus_required
-        FROM trading.ensemble_shadow_decisions
-        WHERE user_id = $1
-          AND instrument = $2
-          AND direction = $3
-          AND components ->> 'strategyRoute' = 'EARLY_TRANSITION'
-          AND evaluated_at <= $4::timestamptz
-        ORDER BY evaluated_at DESC, created_at DESC
+          esd.ensemble_score, esd.consensus_passed, esd.consensus_required
+        FROM trading.ensemble_shadow_decisions esd
+        JOIN broker.broker_connections src
+          ON src.id = esd.broker_connection_id
+         AND src.deleted_at IS NULL
+        WHERE esd.user_id = $1
+          AND esd.instrument = $2
+          AND esd.direction = $3
+          AND esd.components ->> 'strategyRoute' = 'EARLY_TRANSITION'
+          AND esd.evaluated_at <= $4::timestamptz
+          AND src.account_type = COALESCE(
+            (
+              SELECT b.account_type FROM broker.broker_connections b
+              WHERE b.id = $5 AND b.user_id = $1 AND b.deleted_at IS NULL
+              LIMIT 1
+            ),
+            ''
+          )
+        ORDER BY esd.evaluated_at DESC, esd.created_at DESC
         LIMIT 1
       `,
-      [input.userId, instrument, input.direction, input.asOf.toISOString()],
+      [
+        input.userId,
+        instrument,
+        input.direction,
+        input.asOf.toISOString(),
+        input.brokerConnectionId,
+      ],
     )) as Array<{
       instrument: string;
       direction: 'BUY' | 'SELL';
@@ -780,33 +804,53 @@ export class M1TacticalEvidenceService {
 
   async loadExtensionExhaustionShadowReliability(input: {
     userId: string;
+    brokerConnectionId: string;
     instrument: string;
     direction: 'BUY' | 'SELL';
     asOf: Date;
   }): Promise<ExtensionExhaustionShadowReliability> {
     const instrument = input.instrument.trim().toUpperCase();
+    // Account-environment isolation, same rule as the M5 early-transition
+    // reader: extension-exhaustion scout reliability may only be built from
+    // rows recorded under connections in the SAME account environment as the
+    // evaluated connection. Unknown/missing evaluated connection yields no
+    // rows (fail closed), never cross-environment evidence.
     const rows = (await this.dataSource.query(
       `
-        WITH candidates AS (
+        WITH target_scope AS (
+          SELECT COALESCE(
+            (
+              SELECT b.account_type FROM broker.broker_connections b
+              WHERE b.id = $6 AND b.user_id = $1 AND b.deleted_at IS NULL
+              LIMIT 1
+            ),
+            ''
+          ) AS account_type
+        ), candidates AS (
           SELECT
-            evaluated_at,
-            components -> 'outcome' ->> 'status' AS status,
-            NULLIF(components -> 'outcome' ->> 'netR', '')::numeric AS net_r,
-            FLOOR(EXTRACT(EPOCH FROM evaluated_at) / 900)::bigint AS episode_15m
-          FROM trading.ensemble_shadow_decisions
-          WHERE user_id = $1
-            AND instrument = $2
-            AND direction = $3
-            AND evaluated_at <= $4::timestamptz
-            AND evaluated_at >= $4::timestamptz - INTERVAL '7 days'
-            AND components -> 'extensionExhaustionShadow' ->> 'artifact' = $5
+            esd.evaluated_at,
+            esd.components -> 'outcome' ->> 'status' AS status,
+            NULLIF(esd.components -> 'outcome' ->> 'netR', '')::numeric AS net_r,
+            FLOOR(EXTRACT(EPOCH FROM esd.evaluated_at) / 900)::bigint AS episode_15m
+          FROM trading.ensemble_shadow_decisions esd
+          JOIN broker.broker_connections src
+            ON src.id = esd.broker_connection_id
+           AND src.deleted_at IS NULL
+          CROSS JOIN target_scope ts
+          WHERE esd.user_id = $1
+            AND esd.instrument = $2
+            AND esd.direction = $3
+            AND esd.evaluated_at <= $4::timestamptz
+            AND esd.evaluated_at >= $4::timestamptz - INTERVAL '7 days'
+            AND esd.components -> 'extensionExhaustionShadow' ->> 'artifact' = $5
             AND COALESCE(
-              (components -> 'extensionExhaustionShadow' ->> 'candidate')::boolean,
+              (esd.components -> 'extensionExhaustionShadow' ->> 'candidate')::boolean,
               false
             ) = true
-            AND components ? 'outcome'
-            AND components -> 'outcome' ->> 'status' IN ('WIN', 'LOSS')
-            AND NULLIF(components -> 'outcome' ->> 'netR', '') IS NOT NULL
+            AND esd.components ? 'outcome'
+            AND esd.components -> 'outcome' ->> 'status' IN ('WIN', 'LOSS')
+            AND NULLIF(esd.components -> 'outcome' ->> 'netR', '') IS NOT NULL
+            AND src.account_type = ts.account_type
         ), deduplicated AS (
           SELECT evaluated_at, status, net_r
           FROM (
@@ -824,7 +868,14 @@ export class M1TacticalEvidenceService {
         FROM deduplicated
         ORDER BY evaluated_at DESC
       `,
-      [input.userId, instrument, input.direction, input.asOf, EXTENSION_EXHAUSTION_SHADOW_ARTIFACT],
+      [
+        input.userId,
+        instrument,
+        input.direction,
+        input.asOf,
+        EXTENSION_EXHAUSTION_SHADOW_ARTIFACT,
+        input.brokerConnectionId,
+      ],
     )) as Array<{
       evaluated_at: string | Date;
       status: 'WIN' | 'LOSS';
@@ -1789,6 +1840,33 @@ export class M1TacticalEvidenceService {
     )) as Array<{ broker_id: string; account_type: string }>;
     if (rows.length !== 1) throw new Error('BROKER_ACCOUNT_SCOPE_UNAVAILABLE');
     return rows[0].broker_id === 'pepperstone-ctrader' && rows[0].account_type === 'DEMO';
+  }
+
+  /**
+   * Verified account environment ('DEMO'/'LIVE') of an owned, non-deleted
+   * broker connection; null when the row is missing or carries an unknown
+   * account type. Admission evidence consumers use this to keep DEMO and
+   * LIVE evidence domains independent. Never infer the scope from rollout
+   * policy naming.
+   */
+  async getBrokerConnectionAccountScope(input: {
+    userId: string;
+    brokerConnectionId: string;
+  }): Promise<'DEMO' | 'LIVE' | null> {
+    const rows = (await this.dataSource.query(
+      `
+        SELECT b.account_type AS account_type
+        FROM broker.broker_connections b
+        WHERE b.user_id=$1 AND b.id=$2 AND b.deleted_at IS NULL
+        LIMIT 1
+      `,
+      [input.userId, input.brokerConnectionId],
+    )) as Array<{ account_type: string }>;
+    if (rows.length !== 1) return null;
+    const accountType = String(rows[0].account_type ?? '')
+      .trim()
+      .toUpperCase();
+    return accountType === 'DEMO' || accountType === 'LIVE' ? accountType : null;
   }
 
   /**

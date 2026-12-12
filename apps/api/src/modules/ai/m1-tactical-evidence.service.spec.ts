@@ -276,6 +276,7 @@ describe('M1 M5 early-transition handoff evidence', () => {
     await expect(
       service.loadLatestM5EarlyTransitionEvidence({
         userId: input().userId,
+        brokerConnectionId: 'conn-live-1',
         instrument: 'usdchf',
         direction: 'BUY',
         asOf: new Date('2026-10-29T17:10:00.000Z'),
@@ -299,9 +300,19 @@ describe('M1 M5 early-transition handoff evidence', () => {
     const [sql, params] = query.mock.calls[0]!;
     expect(String(sql)).toContain('FROM trading.ensemble_shadow_decisions');
     expect(String(sql)).toContain('user_id = $1');
-    expect(String(sql)).not.toContain('broker_connection_id =');
-    expect(String(sql)).toContain('strategyRoute');
-    expect(params).toEqual([input().userId, 'USDCHF', 'BUY', '2026-10-29T17:10:00.000Z']);
+    // Account-environment isolation: handoff authority evidence must come
+    // from connections in the SAME account environment as the evaluated
+    // connection, and the evaluated connection's own scope is resolved
+    // inside the query (fail-closed when unknown).
+    expect(String(sql)).toContain('JOIN broker.broker_connections src');
+    expect(String(sql)).toContain('src.account_type = COALESCE');
+    expect(params).toEqual([
+      input().userId,
+      'USDCHF',
+      'BUY',
+      '2026-10-29T17:10:00.000Z',
+      'conn-live-1',
+    ]);
   });
 
   it('returns null when no durable M5 early-transition decision exists', async () => {
@@ -311,6 +322,7 @@ describe('M1 M5 early-transition handoff evidence', () => {
     await expect(
       service.loadLatestM5EarlyTransitionEvidence({
         userId: input().userId,
+        brokerConnectionId: 'conn-live-1',
         instrument: 'USDCHF',
         direction: 'BUY',
         asOf: new Date('2026-10-29T17:10:00.000Z'),
@@ -1997,5 +2009,54 @@ describe('low-vol range research evidence boundary', () => {
       executionAuthority: 'NONE',
       outcome: 'TP',
     });
+  });
+});
+
+describe('getBrokerConnectionAccountScope (DEMO/LIVE evidence isolation)', () => {
+  it.each([
+    ['DEMO', 'DEMO'],
+    ['LIVE', 'LIVE'],
+    ['demo', 'DEMO'],
+  ])(
+    'returns the verified account scope %s for an owned non-deleted connection',
+    async (accountType, expected) => {
+      const query = jest.fn().mockResolvedValue([{ account_type: accountType }]);
+      const service = new M1TacticalEvidenceService({ query } as unknown as DataSource);
+      await expect(
+        service.getBrokerConnectionAccountScope({
+          userId: 'user-1',
+          brokerConnectionId: 'conn-1',
+        }),
+      ).resolves.toBe(expected);
+      const [sql, params] = query.mock.calls[0]!;
+      expect(String(sql)).toContain('FROM broker.broker_connections');
+      expect(String(sql)).toContain('deleted_at IS NULL');
+      expect(String(sql)).toContain('user_id=$1');
+      expect(params).toEqual(['user-1', 'conn-1']);
+    },
+  );
+
+  it('returns null when the connection row is missing (fail-closed scope)', async () => {
+    const service = new M1TacticalEvidenceService({
+      query: jest.fn().mockResolvedValue([]),
+    } as unknown as DataSource);
+    await expect(
+      service.getBrokerConnectionAccountScope({
+        userId: 'user-1',
+        brokerConnectionId: 'missing-conn',
+      }),
+    ).resolves.toBeNull();
+  });
+
+  it('returns null for unknown account types instead of guessing an environment', async () => {
+    const service = new M1TacticalEvidenceService({
+      query: jest.fn().mockResolvedValue([{ account_type: 'PAPER' }]),
+    } as unknown as DataSource);
+    await expect(
+      service.getBrokerConnectionAccountScope({
+        userId: 'user-1',
+        brokerConnectionId: 'conn-1',
+      }),
+    ).resolves.toBeNull();
   });
 });

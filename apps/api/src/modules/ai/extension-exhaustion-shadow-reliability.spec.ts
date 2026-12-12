@@ -21,6 +21,7 @@ describe('M1TacticalEvidenceService extension exhaustion reliability', () => {
 
     const result = await service.loadExtensionExhaustionShadowReliability({
       userId: 'user-1',
+      brokerConnectionId: 'conn-1',
       instrument: 'audusd',
       direction: 'SELL',
       asOf,
@@ -42,7 +43,19 @@ describe('M1TacticalEvidenceService extension exhaustion reliability', () => {
     expect(String(sql)).toContain("INTERVAL '7 days'");
     expect(String(sql)).toMatch(/components\s*->\s*'extensionExhaustionShadow'\s*->>\s*'artifact'/);
     expect(String(sql)).toContain("components ? 'outcome'");
-    expect(params).toEqual(['user-1', 'AUDUSD', 'SELL', asOf, 'extension-exhaustion-shadow-v1']);
+    // Account-environment isolation: evidence rows must come from a
+    // broker connection whose account_type equals the evaluated
+    // connection's own account_type (fail-closed when unknown).
+    expect(String(sql)).toContain('src.account_type = ts.account_type');
+    expect(String(sql)).toContain('JOIN broker.broker_connections src');
+    expect(params).toEqual([
+      'user-1',
+      'AUDUSD',
+      'SELL',
+      asOf,
+      'extension-exhaustion-shadow-v1',
+      'conn-1',
+    ]);
   });
 
   it('returns an empty fail-closed evidence snapshot when no resolved episodes exist', async () => {
@@ -52,6 +65,7 @@ describe('M1TacticalEvidenceService extension exhaustion reliability', () => {
     await expect(
       service.loadExtensionExhaustionShadowReliability({
         userId: 'user-1',
+        brokerConnectionId: 'conn-1',
         instrument: 'GBPUSD',
         direction: 'BUY',
         asOf: new Date('2026-11-02T06:05:00Z'),
