@@ -281,6 +281,12 @@ test('existing weekday research workflow runs a separate read-only recovery audi
   assert.match(yaml, /cron: '20 16 \* \* 1-5'/);
   assert.match(yaml, /node scripts\/audit-demo-loss-brake-recovery-shadow\.cjs/);
   assert.match(yaml, /StrictHostKeyChecking=yes/);
+  assert.match(yaml, /ref: \$\{\{ github\.sha \}\}/);
+  assert.match(yaml, /persist-credentials: false/);
+  assert.ok(yaml.includes('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"'));
+  assert.match(yaml, /tar -C apps\/api -cf -/);
+  assert.match(yaml, /mktemp -d \/tmp\/irexpro-ood-audit\.XXXXXX/);
+  assert.doesNotMatch(yaml, /cd \/home\/lightworld\/webapps\/irexpro-staging\/apps\/api && node scripts\/audit-demo-loss-brake/);
   const steps = yaml.split(/^      - name: /m).slice(1);
   const names = [
     "Export bounded OOD research evidence",
