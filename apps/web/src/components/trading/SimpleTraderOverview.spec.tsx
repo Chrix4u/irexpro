@@ -26,6 +26,32 @@ describe("Simple Mode broker-scoped presentation",()=>{
     expect(screen.queryByText("10000.00 USD")).toBeNull();
     expect(screen.queryByText("57.1%")).toBeNull();
   });
+  it("shows $0.00 for a verified empty LIVE report in the selected broker currency",()=>{
+    const live = {...broker!, id:"live-b", accountType:"LIVE" as const, accountCurrency:"USD"};
+    const empty = {...report!, brokerConnectionId:"live-b", summary:{...report!.summary,
+      totalTrades:0,pnlTradeCount:0,unresolvedPnlCount:0,wins:0,losses:0,flats:0,
+      netRealisedPnl:null,accountCurrency:null,currencyBreakdown:[],winRate:null}};
+    const {rerender}=render(<SimpleTraderOverview {...base} broker={live} allocation={null} report={empty}/>);
+    expect(screen.getByTestId("simple-realised-pnl").textContent).toBe("$0.00");
+    expect(screen.getByText("No closed trades · 24h")).toBeTruthy();
+    rerender(<SimpleTraderOverview {...base} broker={live} allocation={null} report={{...empty,refreshFailed:true}}/>);
+    expect(screen.getByTestId("simple-realised-pnl").textContent).toBe("$0.00");
+    expect(screen.getByText("Refresh failed · previous report only")).toBeTruthy();
+    rerender(<SimpleTraderOverview {...base} broker={{...live,accountCurrency:null}} allocation={null} report={empty}/>);
+    expect(screen.getByTestId("simple-realised-pnl").textContent).toBe("Unavailable");
+    rerender(<SimpleTraderOverview {...base} broker={live} allocation={null} report={null}/>);
+    expect(screen.getByTestId("simple-realised-pnl").textContent).toBe("Unavailable");
+    rerender(<SimpleTraderOverview {...base} broker={live} allocation={null} report={{...empty,summary:{...empty.summary,totalTrades:1,unresolvedPnlCount:1}}}/>);
+    expect(screen.getByTestId("simple-realised-pnl").textContent).toBe("Unavailable");
+    rerender(<SimpleTraderOverview {...base} broker={live} allocation={{...allocation!,brokerConnectionId:"live-b",accountCurrency:"EUR"}} report={empty}/>);
+    expect(screen.getByTestId("simple-realised-pnl").textContent).toBe("Unavailable");
+  });
+  it("shows exact zero after completed trades without treating missing P&L as zero",()=>{
+    const {rerender}=render(<SimpleTraderOverview {...base} report={{...report!,summary:{...report!.summary,netRealisedPnl:"0.0000"}}}/>);
+    expect(screen.getByTestId("simple-realised-pnl").textContent).toBe("$0.00");
+    rerender(<SimpleTraderOverview {...base} report={{...report!,summary:{...report!.summary,netRealisedPnl:null}}}/>);
+    expect(screen.getByTestId("simple-realised-pnl").textContent).toBe("Unavailable");
+  });
   it("does not show complete profit when broker settlement is unresolved",()=>{
     render(<SimpleTraderOverview {...base} report={{...report!,summary:{...report!.summary,unresolvedPnlCount:1}}}/>);
     expect(screen.getByTestId("simple-realised-pnl").textContent).toBe("Unavailable");

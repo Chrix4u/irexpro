@@ -99,6 +99,7 @@ import {
   shouldOfferRiskResetAfterEndedSession,
 } from "@/lib/trader-session";
 import { SimpleTraderOverview } from "@/components/trading/SimpleTraderOverview";
+import { formatVerifiedZero, isExactZero, verifiedEmptyPnlCurrency } from "@/lib/verified-empty-pnl";
 import "./ai-trader.css";
 import "./simple-trader.css";
 
@@ -3319,12 +3320,19 @@ export default function AiTradingPage() {
     realised24hReport && realised24hReport.brokerConnectionId === selectedBroker?.id
       ? realised24hReport.summary
       : null;
+  const verifiedEmptyCurrency = verifiedEmptyPnlCurrency(
+    authoritative24hSummary, selectedBroker?.accountCurrency,
+    allocation?.brokerConnectionId === selectedBroker?.id && !allocationWarning ? allocation?.accountCurrency : null,
+  );
   const realisedCurrency =
-    authoritative24hSummary?.accountCurrency ??
+    verifiedEmptyCurrency ?? authoritative24hSummary?.accountCurrency ??
     recentExecutionActivity.accountCurrency ??
     allocation?.accountCurrency;
   const realised24hNetPnl =
-    authoritative24hSummary?.netRealisedPnl ?? recentExecutionActivity.netRealisedPnl;
+    verifiedEmptyCurrency ? "0" : authoritative24hSummary
+      ? authoritative24hSummary.totalTrades > 0 && authoritative24hSummary.unresolvedPnlCount === 0 && authoritative24hSummary.accountCurrency
+        ? authoritative24hSummary.netRealisedPnl : null
+      : recentExecutionActivity.netRealisedPnl;
   const realised24hGrossProfit =
     authoritative24hSummary?.grossProfit ?? recentExecutionActivity.grossProfit;
   const realised24hGrossLoss =
@@ -3702,7 +3710,7 @@ export default function AiTradingPage() {
               <FinancialKpi
                 label="24h Net P&L"
                 loading={!realised24hReport && !execution && !activityWarning}
-                value={signedMoney(realised24hNetPnl, realisedCurrency)}
+                value={authoritative24hSummary && isExactZero(realised24hNetPnl) && realisedCurrency && /^[A-Z]{3}$/.test(realisedCurrency) ? formatVerifiedZero(realisedCurrency) : signedMoney(realised24hNetPnl, realisedCurrency)}
                 hint={`${realised24hWins} wins · ${realised24hLosses} losses`}
                 tone={netPnlTone}
               />
