@@ -92,6 +92,9 @@ jobs:
         run: |
           node scripts/deployment/maintenance-verify.cjs --self-test
           node scripts/deployment/production-maintenance-orchestrator.cjs --self-test
+      - name: Reject malformed reviewed supervision bind hosts
+        run: python3 scripts/deployment/test-render-runtime-supervision.py
+
       - name: Plan and phase-machine unit tests against real validators
         run: |
           node --test scripts/deployment/test-production-maintenance-rehearsal.cjs
