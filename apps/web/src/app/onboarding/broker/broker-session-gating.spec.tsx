@@ -157,6 +157,7 @@ describe('broker auth restoration gating', () => {
       });
     });
     expect(await screen.findByText(/Real-money AI trading stays disabled/)).not.toBeNull();
+    expect(screen.getByText(/Account linking does not establish a connected broker session/)).not.toBeNull();
   });
 
   it('automatically links the only discovered DEMO account after authorization', async () => {

@@ -1476,14 +1476,38 @@ export class BrokerService {
       (newCredentials as unknown as Record<string, unknown>)[k] = null;
     });
 
-    await this.connectionRepo.update(connectionId, {
-      encryptedCredentials: encrypted.ciphertext,
-      credentialIv: encrypted.iv,
-      credentialTag: encrypted.tag,
-      encryptionKeyId: encrypted.keyId,
-      accountId: dto.accountId,
-      credentialStatus: BrokerCredentialStatus.ROTATED,
-    });
+    // Manual OAuth consent must fence any refresh which still holds the
+    // previous token pair. Never overwrite a concurrent credential winner.
+    const isCtraderRotation = CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId);
+    const observedGeneration = connection.credentialGeneration ?? 0;
+    const rotation = await this.connectionRepo.update(
+      isCtraderRotation
+        ? {
+            id: connectionId,
+            userId,
+            deletedAt: IsNull(),
+            credentialGeneration: observedGeneration,
+          }
+        : connectionId,
+      {
+        encryptedCredentials: encrypted.ciphertext,
+        credentialIv: encrypted.iv,
+        credentialTag: encrypted.tag,
+        encryptionKeyId: encrypted.keyId,
+        accountId: dto.accountId,
+        credentialStatus: BrokerCredentialStatus.ROTATED,
+        ...(isCtraderRotation
+          ? {
+              credentialGeneration: observedGeneration + 1,
+              credentialRefreshLeaseExpiresAt: null,
+              credentialRefreshLeaseOwner: null,
+            }
+          : {}),
+      },
+    );
+    if (isCtraderRotation && rotation.affected !== 1) {
+      throw new ConflictException('Credentials changed concurrently; retry authorization.');
+    }
 
     // Round 6 live-execution completion (§1b): the credential GENERATION
     // changed (manual rotation) — prior NEW-exposure authority bound to the
@@ -1494,6 +1518,32 @@ export class BrokerService {
       'BROKER_CREDENTIAL_ROTATED',
       `credentials manually rotated for connection ${connectionId}`,
     );
+
+    // A rejected/disconnected cTrader context can retain a stale provider
+    // session lease. Release only this connection's context after persistence;
+    // do not tear down healthy connections or change suspension/authorization.
+    if (
+      isCtraderRotation &&
+      [
+        BrokerConnectionStatus.ERROR,
+        BrokerConnectionStatus.SUSPENDED,
+        BrokerConnectionStatus.DISCONNECTED,
+      ].includes(connection.status)
+    ) {
+      try {
+        const staleAdapter = this.adapterRegistry.getAdapterForConnection(
+          connection.id,
+          connection.brokerId,
+        );
+        await staleAdapter.disconnect();
+      } catch {
+        this.logger.warn(
+          'Unable to dispose previous cTrader adapter context after credential rotation',
+        );
+      } finally {
+        this.adapterRegistry.releaseAdapterForConnection(connectionId);
+      }
+    }
 
     await this.auditService.log({
       actorUserId: userId,

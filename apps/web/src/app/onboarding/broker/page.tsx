@@ -806,6 +806,11 @@ export default function OnboardingBrokerPage() {
                       {connectionRuntimeMessage(conn) ?? 'Broker reconnection is awaiting platform configuration.'}
                     </div>
                   )}
+                  {conn.credentialStatus === 'ROTATED' && conn.status !== 'CONNECTED' && (
+                    <div className="text-sm" style={{ color: 'var(--warning)', marginTop: 'var(--space-2)' }}>
+                      Credentials updated. Provider connectivity still needs verification using Connect.
+                    </div>
+                  )}
                   {conn.lastErrorMessage && (
                     <div className="text-sm" style={{ color: 'var(--error)', marginTop: 'var(--space-2)' }}>
                       Last error: {conn.lastErrorMessage}
@@ -843,6 +848,20 @@ export default function OnboardingBrokerPage() {
                         : action === 'connecting' && pendingConnectionId === conn.id
                           ? 'Connecting…'
                           : 'Connect'}
+                    </Button>
+                  )}
+                  {conn.status !== 'CONNECTED' &&
+                    registryEntries.some((entry) => entry.id === conn.brokerId && entry.authenticationType === 'OAUTH') && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setSelectedBrokerId(conn.brokerId);
+                        document.getElementById('broker-select')?.focus();
+                      }}
+                      disabled={loading || !connectionRuntimeReady(conn)}
+                    >
+                      Reauthorize
                     </Button>
                   )}
                   <Button
