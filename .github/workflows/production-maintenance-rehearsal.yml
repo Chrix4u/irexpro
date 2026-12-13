@@ -95,6 +95,9 @@ jobs:
       - name: Reject malformed reviewed supervision bind hosts
         run: python3 scripts/deployment/test-render-runtime-supervision.py
 
+      - name: Test review-only subsequent release input preparation
+        run: python3 scripts/deployment/test-prepare-subsequent-release-inputs.py
+
       - name: Plan and phase-machine unit tests against real validators
         run: |
           node --test scripts/deployment/test-production-maintenance-rehearsal.cjs
