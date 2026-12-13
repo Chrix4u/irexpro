@@ -30,6 +30,7 @@
 @keyframes simple-ring-inner { 0%,100% { opacity:.6; } 50% { opacity:.9; } }
 .simple-trader__dial-content { display:grid; justify-items:center; align-content:center; text-align:center; width:64%; gap:6px; overflow-wrap:anywhere; }
 .simple-trader__dial-content strong { color:var(--ring); font-size:clamp(20px,5.6vw,34px); line-height:1.12; font-variant-numeric:tabular-nums; max-width:100%; }
+.simple-trader__dial-content strong[data-unavailable="true"] { font-size:clamp(14px,4vw,22px); overflow-wrap:normal; }
 .simple-trader__dial-content span,.simple-trader__dial-content small { color:var(--simple-muted); font-size:11px; }
 .simple-trader__status { display:flex; align-items:flex-start; gap:12px; border:1px solid #45566e; background:#121e2d; border-radius:14px; padding:13px; }
 .simple-trader__status strong { text-transform:none; }
