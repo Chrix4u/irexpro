@@ -53,6 +53,25 @@ class SupervisionProposalTests(unittest.TestCase):
         self.assertIn("8011", ai["args"])
         self.assertIn("127.0.0.1", ai["args"])
 
+    def test_explicit_bare_bind_hosts_remain_inert(self):
+        result = proposal.render(self.root, self.sha, api_host="0.0.0.0",
+                                 web_host="vps.example.com", admin_host="192.0.2.10")
+        self.assertEqual(result["status"], "REVIEW_REQUIRED_NOT_DEPLOYABLE")
+        api, web, admin, ai = result["proposedEcosystem"]["apps"]
+        self.assertEqual(api["env"]["APP_HOST"], "0.0.0.0")
+        self.assertEqual(web["env"]["HOSTNAME"], "vps.example.com")
+        self.assertEqual(admin["env"]["HOSTNAME"], "192.0.2.10")
+        self.assertIn("127.0.0.1", ai["args"])
+
+    def test_reject_url_scheme_port_and_invalid_names(self):
+        for host in ("https", "http", "https://vps.example.com", "vps.example.com:3005",
+                     " vps.example.com", "vps.example.com/", "bad..example.com",
+                     "user@vps.example.com", "999.999.999.999", ""):
+            for key in ("api_host", "web_host", "admin_host"):
+                with self.subTest(host=host, key=key):
+                    with self.assertRaisesRegex(ValueError, "bare bind"):
+                        proposal.render(self.root, self.sha, **{key: host})
+
     def test_no_secret_values_or_trading_overrides(self):
         (self.root / "api/.env").write_text("PRIVATE_SYNTHETIC_SENTINEL=fixture")
         out = json.dumps(self.render()["proposedEcosystem"])

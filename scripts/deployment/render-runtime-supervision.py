@@ -4,6 +4,7 @@ No PM2 calls, no deployment, no reading secret values, no trading settings.
 The output is deliberately not an executable PM2 ecosystem file.
 """
 import argparse
+import ipaddress
 import json
 import re
 from pathlib import Path
@@ -17,7 +18,30 @@ SERVICES = {
 }
 
 
-def render(root, sha):
+def validate_bind_host(host):
+    """Accept a bare IP, localhost or qualified DNS name; never a URL.
+
+    A reviewed host is not proof of DNS or reverse proxy compatibility.
+    Do not silently trim, split, resolve or replace malformed input.
+    """
+    if not isinstance(host, str) or not host or host != host.strip() or len(host) > 253:
+        raise ValueError("bare bind hostname or IP required")
+    try:
+        ipaddress.ip_address(host)
+        return host
+    except ValueError:
+        pass
+    if host == "localhost":
+        return host
+    labels = host.split(".")
+    if len(labels) < 2 or any(not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) for label in labels) or all(label.isdigit() for label in labels):
+        raise ValueError("bare bind hostname or IP required")
+    return host
+
+
+def render(root, sha, *, api_host="127.0.0.1", web_host="127.0.0.1", admin_host="127.0.0.1"):
+    bind_hosts = {name: validate_bind_host(host) for name, host in
+                  (("api", api_host), ("web", web_host), ("admin", admin_host))}
     root = Path(root)
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("full candidate revision required")
@@ -48,9 +72,9 @@ def render(root, sha):
         }
         if name == "api":
             service["env"]["APP_PORT"] = str(port)
-            service["env"]["APP_HOST"] = "127.0.0.1"
+            service["env"]["APP_HOST"] = bind_hosts[name]
         elif name in {"web", "admin"}:
-            service["env"].update({"HOSTNAME": "127.0.0.1", "PORT": str(port)})
+            service["env"].update({"HOSTNAME": bind_hosts[name], "PORT": str(port)})
         else:
             deps = cwd / "deps"
             if not deps.is_dir() or deps.resolve() != deps:
@@ -84,8 +108,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release", type=Path, required=True)
     parser.add_argument("--sha", required=True)
+    for name in ("api", "web", "admin"):
+        parser.add_argument("--" + name + "-host", default="127.0.0.1",
+                            help="Independently reviewed bare bind host (not URL)")
     args = parser.parse_args()
-    print(json.dumps(render(args.release, args.sha), indent=2))
+    print(json.dumps(render(args.release, args.sha, api_host=args.api_host,
+                            web_host=args.web_host, admin_host=args.admin_host), indent=2))
 
 
 if __name__ == "__main__":
