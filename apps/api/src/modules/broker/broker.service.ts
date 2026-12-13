@@ -1482,7 +1482,12 @@ export class BrokerService {
     const observedGeneration = connection.credentialGeneration ?? 0;
     const rotation = await this.connectionRepo.update(
       isCtraderRotation
-        ? { id: connectionId, userId, deletedAt: IsNull(), credentialGeneration: observedGeneration }
+        ? {
+            id: connectionId,
+            userId,
+            deletedAt: IsNull(),
+            credentialGeneration: observedGeneration,
+          }
         : connectionId,
       {
         encryptedCredentials: encrypted.ciphertext,
@@ -1491,11 +1496,13 @@ export class BrokerService {
         encryptionKeyId: encrypted.keyId,
         accountId: dto.accountId,
         credentialStatus: BrokerCredentialStatus.ROTATED,
-        ...(isCtraderRotation ? {
-          credentialGeneration: observedGeneration + 1,
-          credentialRefreshLeaseExpiresAt: null,
-          credentialRefreshLeaseOwner: null,
-        } : {}),
+        ...(isCtraderRotation
+          ? {
+              credentialGeneration: observedGeneration + 1,
+              credentialRefreshLeaseExpiresAt: null,
+              credentialRefreshLeaseOwner: null,
+            }
+          : {}),
       },
     );
     if (isCtraderRotation && rotation.affected !== 1) {
@@ -1515,18 +1522,24 @@ export class BrokerService {
     // A rejected/disconnected cTrader context can retain a stale provider
     // session lease. Release only this connection's context after persistence;
     // do not tear down healthy connections or change suspension/authorization.
-    if (isCtraderRotation && [
-      BrokerConnectionStatus.ERROR,
-      BrokerConnectionStatus.SUSPENDED,
-      BrokerConnectionStatus.DISCONNECTED,
-    ].includes(connection.status)) {
+    if (
+      isCtraderRotation &&
+      [
+        BrokerConnectionStatus.ERROR,
+        BrokerConnectionStatus.SUSPENDED,
+        BrokerConnectionStatus.DISCONNECTED,
+      ].includes(connection.status)
+    ) {
       try {
         const staleAdapter = this.adapterRegistry.getAdapterForConnection(
-          connection.id, connection.brokerId,
+          connection.id,
+          connection.brokerId,
         );
         await staleAdapter.disconnect();
       } catch {
-        this.logger.warn('Unable to dispose previous cTrader adapter context after credential rotation');
+        this.logger.warn(
+          'Unable to dispose previous cTrader adapter context after credential rotation',
+        );
       } finally {
         this.adapterRegistry.releaseAdapterForConnection(connectionId);
       }

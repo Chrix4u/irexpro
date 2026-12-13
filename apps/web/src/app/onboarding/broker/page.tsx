@@ -564,12 +564,12 @@ export default function OnboardingBrokerPage() {
    * only the OAuth authorization code comes back via the registered
    * redirect (handled on /onboarding/broker/callback).
    */
-  async function handleAuthorizeOAuth(brokerId = selectedBrokerId) {
+  async function handleAuthorizeOAuth() {
     setError(null);
-    if (!brokerId) return;
+    if (!selectedBrokerId) return;
     setAction('saving');
     try {
-      const start = await api.startBrokerOAuth(brokerId);
+      const start = await api.startBrokerOAuth(selectedBrokerId);
       sessionStorage.setItem(IREXPRO_BROKER_OAUTH_FLOW_KEY, start.flowId);
       window.location.assign(start.authorizationUrl);
     } catch (err) {
@@ -855,7 +855,10 @@ export default function OnboardingBrokerPage() {
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={() => void handleAuthorizeOAuth(conn.brokerId)}
+                      onClick={() => {
+                        setSelectedBrokerId(conn.brokerId);
+                        document.getElementById('broker-select')?.focus();
+                      }}
                       disabled={loading || !connectionRuntimeReady(conn)}
                     >
                       Reauthorize
@@ -961,7 +964,7 @@ export default function OnboardingBrokerPage() {
               <Button
                 type="button"
                 variant="primary"
-                onClick={() => void handleAuthorizeOAuth()}
+                onClick={handleAuthorizeOAuth}
                 disabled={loading || !selectedConnectionReady}
                 loading={action === 'saving'}
               >

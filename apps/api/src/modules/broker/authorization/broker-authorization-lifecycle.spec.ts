@@ -631,17 +631,29 @@ describe('BrokerService — Sprint 50 authorization lifecycle', () => {
     it.each([BrokerConnectionStatus.ERROR, BrokerConnectionStatus.SUSPENDED])(
       'rotates a rejected cTrader credential generation and disposes the old context without restoring authority (%s)',
       async (status) => {
-        connectionRepo.findOne.mockResolvedValue(baseConnection({
-          brokerId: 'pepperstone-ctrader',
-          status,
-          authorizationStatus: status === BrokerConnectionStatus.ERROR
-            ? BrokerAuthorizationStatus.ERROR : BrokerAuthorizationStatus.SUSPENDED,
-          credentialGeneration: 4,
-        }));
-        adapter.testConnection.mockResolvedValue({ success: true, accountId: '123', accountType: BrokerMode.LIVE });
+        connectionRepo.findOne.mockResolvedValue(
+          baseConnection({
+            brokerId: 'pepperstone-ctrader',
+            status,
+            authorizationStatus:
+              status === BrokerConnectionStatus.ERROR
+                ? BrokerAuthorizationStatus.ERROR
+                : BrokerAuthorizationStatus.SUSPENDED,
+            credentialGeneration: 4,
+          }),
+        );
+        adapter.testConnection.mockResolvedValue({
+          success: true,
+          accountId: '123',
+          accountType: BrokerMode.LIVE,
+        });
         await service.rotateCredentials(
           'conn-1',
-          { brokerId: 'pepperstone-ctrader', accountType: BrokerMode.LIVE, accountId: '123' } as never,
+          {
+            brokerId: 'pepperstone-ctrader',
+            accountType: BrokerMode.LIVE,
+            accountId: '123',
+          } as never,
           'user-1',
         );
         const [criteria, patch] = connectionRepo.update.mock.calls[0];
@@ -662,16 +674,30 @@ describe('BrokerService — Sprint 50 authorization lifecycle', () => {
     );
 
     it('does not dispose a cTrader context or invalidate authority when a concurrent rotation wins', async () => {
-      connectionRepo.findOne.mockResolvedValue(baseConnection({
-        brokerId: 'pepperstone-ctrader', status: BrokerConnectionStatus.ERROR, credentialGeneration: 4,
-      }));
-      adapter.testConnection.mockResolvedValue({ success: true, accountId: '123', accountType: BrokerMode.LIVE });
+      connectionRepo.findOne.mockResolvedValue(
+        baseConnection({
+          brokerId: 'pepperstone-ctrader',
+          status: BrokerConnectionStatus.ERROR,
+          credentialGeneration: 4,
+        }),
+      );
+      adapter.testConnection.mockResolvedValue({
+        success: true,
+        accountId: '123',
+        accountType: BrokerMode.LIVE,
+      });
       connectionRepo.update.mockResolvedValueOnce({ affected: 0 });
-      await expect(service.rotateCredentials(
-        'conn-1',
-        { brokerId: 'pepperstone-ctrader', accountType: BrokerMode.LIVE, accountId: '123' } as never,
-        'user-1',
-      )).rejects.toThrow(ConflictException);
+      await expect(
+        service.rotateCredentials(
+          'conn-1',
+          {
+            brokerId: 'pepperstone-ctrader',
+            accountType: BrokerMode.LIVE,
+            accountId: '123',
+          } as never,
+          'user-1',
+        ),
+      ).rejects.toThrow(ConflictException);
       expect(adapter.disconnect).not.toHaveBeenCalled();
       expect(authorityInvalidate).not.toHaveBeenCalled();
     });
