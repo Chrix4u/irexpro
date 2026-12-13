@@ -72,7 +72,7 @@ export type TerminalBrokerView = Pick<
   | "logicalAccountKey"
   | "lastHealthCheckAt"
   | "lastErrorMessage"
->;
+> & { accountCurrency?: string | null };
 
 export interface TraderTerminalStatus {
   /** Null means the authoritative risk read could not be validated. */
@@ -326,6 +326,8 @@ function normalizeTerminalBroker(value: unknown): TerminalBrokerView | null {
     displayName:
       typeof value.displayName === "string" ? value.displayName : null,
     accountType: value.accountType,
+    accountCurrency: typeof value.accountCurrency === "string" && /^[A-Z]{3}$/.test(value.accountCurrency)
+      ? value.accountCurrency : null,
     status: value.status,
     authorizationStatus,
     demoValidated:

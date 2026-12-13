@@ -10,6 +10,7 @@ import type {
 import type { LivePositionRowView } from "@irexpro/types/live-account";
 import type { TerminalBrokerView } from "@/lib/trader-terminal-status";
 import { describeOpenPositionFeed, type PositionFeedStatus } from "@/lib/open-position-feed";
+import { formatVerifiedZero, isExactZero, verifiedEmptyPnlCurrency } from "@/lib/verified-empty-pnl";
 
 type MoneyFormatter = (value: string | null | undefined, currency: string | null | undefined) => string;
 
@@ -43,8 +44,13 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
   const allocation = id && props.allocation?.brokerConnectionId === id ? props.allocation : null;
   const report = id && props.report?.brokerConnectionId === id ? props.report : null;
   const summary = report?.summary;
-  const completePnl = summary && summary.unresolvedPnlCount === 0 && summary.accountCurrency
+  const emptyCurrency = verifiedEmptyPnlCurrency(summary, broker?.accountCurrency, allocation?.accountCurrency);
+  const completePnl = emptyCurrency ? "0" : summary && summary.totalTrades > 0 && summary.unresolvedPnlCount === 0 && summary.accountCurrency
     ? summary.netRealisedPnl : null;
+  const pnlCurrency = emptyCurrency ?? summary?.accountCurrency;
+  const pnlDisplay = completePnl == null ? "Unavailable"
+    : isExactZero(completePnl) && pnlCurrency && /^[A-Z]{3}$/.test(pnlCurrency)
+      ? formatVerifiedZero(pnlCurrency) : formatSignedMoney(completePnl, pnlCurrency);
   const outcomeCounts = summary && completePnl != null
     && [summary.wins, summary.losses, summary.totalTrades].every(
       (value) => Number.isSafeInteger(value) && value >= 0,
@@ -118,8 +124,8 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
         </svg>
         <div className="simple-trader__dial-content">
           <span className="simple-trader__label">{report?.refreshFailed ? "Last known net P&L · 24h" : "Realized net P&L · 24h"}</span>
-          <strong data-testid="simple-realised-pnl">{completePnl == null ? "Unavailable" : formatSignedMoney(completePnl, summary?.accountCurrency)}</strong>
-          <span>{summary?.unresolvedPnlCount ? "Broker settlement pending" : report ? "Broker-scoped report" : "Waiting for verified report"}</span>
+          <strong data-testid="simple-realised-pnl" data-unavailable={completePnl == null}>{pnlDisplay}</strong>
+          <span>{summary?.unresolvedPnlCount ? "Broker settlement pending" : emptyCurrency ? "No closed trades · 24h" : report ? "Broker-scoped report" : "Waiting for verified report"}</span>
           <small>{report ? "Through " + formatTimestamp(report.windowEnd) : "No estimate substituted"}</small>
           {report?.refreshFailed && <small role="status">Refresh failed · previous report only</small>}
         </div>
