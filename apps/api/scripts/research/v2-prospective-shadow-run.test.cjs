@@ -195,3 +195,31 @@ test('SIGTERM during matured quote settlement query leaves the settlement pendin
   assert.equal(report.settlementDiagnostics.deferredByShutdown,1);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+
+test('ledger operations validate the opened descriptor and reject symlinks, hardlinks and broad permissions',()=>{
+ const {readLedger,appendLedger}=require('./v2-prospective-shadow-run.cjs');
+ const dir=privateTempDir(),ledger=path.join(dir,'observations.jsonl'),other=path.join(dir,'other.jsonl');
+ const events=[],keys=new Set(),event={kind:'DECISION',key:'test'};
+ const append=()=>appendLedger({ledger,stateDir:dir,events,keys,event});
+ try{
+  assert.deepEqual(readLedger(ledger),[]);
+  fs.writeFileSync(other,'{\"sentinel\":true}\n',{mode:0o600});
+  fs.symlinkSync(other,ledger);assert.throws(()=>readLedger(ledger));assert.throws(append);
+  assert.equal(fs.readFileSync(other,'utf8'),'{\"sentinel\":true}\n');fs.unlinkSync(ledger);
+  fs.linkSync(other,ledger);assert.throws(()=>readLedger(ledger),/LEDGER_INVALID/);assert.throws(append,/LEDGER_INVALID/);fs.unlinkSync(ledger);
+  fs.writeFileSync(ledger,'',{mode:0o644});fs.chmodSync(ledger,0o644);
+  assert.throws(()=>readLedger(ledger),/LEDGER_INVALID/);assert.throws(append,/LEDGER_INVALID/);fs.chmodSync(ledger,0o600);
+  assert.equal(append(),true);assert.equal(append(),false);assert.deepEqual(readLedger(ledger),[event]);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('descriptor-validated append refuses the ledger size cap without modifying evidence',()=>{
+ const {readLedger,appendLedger}=require('./v2-prospective-shadow-run.cjs');
+ const dir=privateTempDir(),ledger=path.join(dir,'observations.jsonl');
+ try{
+  fs.writeFileSync(ledger,'',{mode:0o600});fs.truncateSync(ledger,16*1024*1024);
+  const events=[],keys=new Set();assert.throws(()=>appendLedger({ledger,stateDir:dir,events,keys,event:{kind:'DECISION',key:'test'}}),/LEDGER_CAP_REACHED/);
+  assert.equal(fs.statSync(ledger).size,16*1024*1024);assert.equal(events.length,0);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
