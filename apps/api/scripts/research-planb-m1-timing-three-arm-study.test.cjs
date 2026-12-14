@@ -538,3 +538,57 @@ test('an empty eligible decision window is explicitly unavailable rather than ze
   assert.equal(result.dataCoverage.USDCHF.observedQuoteCandles, 0);
   assert.equal(result.dataCoverage.USDCHF.missingMinutesWithinCoverage, null);
 });
+
+test('fixed historical windows bind decision and quote cutoffs to the selected date and version', async () => {
+  const client = fakeClient();
+  const since = '2026-12-01T10:00:00Z';
+  const observationThrough = '2026-12-01T14:00:00Z';
+  const driftModelVersion = 'triple-route-direction-aligned-momentum-v5';
+  const report = await runPlanBM1TimingThreeArmStudy(
+    baseInput(client, { since, observationThrough, driftModelVersion }),
+  );
+  assert.equal(report.windowMode, 'FIXED_HISTORICAL');
+  assert.equal(report.generatedAt, new Date(SNAPSHOT).toISOString());
+  assert.equal(report.observationThrough, new Date(observationThrough).toISOString());
+  assert.equal(report.through, '2026-12-01T13:44:00.000Z');
+  assert.equal(report.driftModelVersion, driftModelVersion);
+  const decisions = client.calls.find((c) => c.sql.includes('FROM trading.m1_tactical_decisions'));
+  assert.equal(decisions.params[4], report.through);
+  assert.equal(decisions.params[6], driftModelVersion);
+  const candles = client.calls.find((c) =>
+    c.sql.includes('FROM market_data.provider_quote_candles'),
+  );
+  assert.equal(candles.params[2], report.observationThrough);
+});
+
+test('historical windows require explicit scope, valid bounds and one supported drift version', async () => {
+  for (const overrides of [
+    { observationThrough: 'bad' },
+    { observationThrough: '2026-12-10T10:05:00Z' },
+    { observationThrough: '2026-12-14T10:00:00Z' },
+    { observationThrough: '2026-12-10T12:00:00Z', connectionId: undefined },
+    { driftModelVersion: 'all' },
+  ]) {
+    const client = fakeClient();
+    await assert.rejects(
+      runPlanBM1TimingThreeArmStudy(baseInput(client, overrides)),
+      /INVALID_FIXED_AUDIT_WINDOW|INVALID_DRIFT_MODEL_VERSION/,
+    );
+    assert.equal(client.calls.length, 0);
+  }
+});
+
+test('future observation cutoff fails closed before reading decisions', async () => {
+  const client = fakeClient();
+  await assert.rejects(
+    runPlanBM1TimingThreeArmStudy(
+      baseInput(client, { observationThrough: '2026-12-11T00:00:00Z' }),
+    ),
+    /INVALID_AUDIT_WINDOW/,
+  );
+  assert.equal(client.calls.at(-1).sql, 'ROLLBACK');
+  assert.equal(
+    client.calls.some((c) => c.sql.includes('FROM trading.m1_tactical_decisions')),
+    false,
+  );
+});

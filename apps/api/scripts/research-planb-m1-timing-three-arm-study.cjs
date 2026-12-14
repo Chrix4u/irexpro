@@ -18,7 +18,12 @@
 // differences come from entry timing on identical market paths, not from
 // different outcome definitions. DEMO scope only; LIVE is never read.
 
-const ARTIFACT = 'planb-m1-timing-three-arm-study-v2';
+const ARTIFACT = 'planb-m1-timing-three-arm-study-v3';
+const DEFAULT_DRIFT_MODEL = 'triple-route-direction-aligned-momentum-v4';
+const SUPPORTED_DRIFT_MODELS = new Set([
+  DEFAULT_DRIFT_MODEL,
+  'triple-route-direction-aligned-momentum-v5',
+]);
 const POLICY = 'm1-tactical-v2-m5-lifecycle';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -65,7 +70,7 @@ const DECISIONS_SQL = `
     AND evaluated_at >= $4::timestamptz
     AND evaluated_at <= $5::timestamptz
     AND governance #>> '{multimodelEnsemble,artifact}' = 'plan-b-multimodel-shadow-v4'
-    AND governance #>> '{multimodelGovernance,driftModelVersion}' = 'triple-route-direction-aligned-momentum-v4'
+    AND governance #>> '{multimodelGovernance,driftModelVersion}' = $7
   ORDER BY evaluated_at, bar_time, id
   LIMIT $6::int
 `;
@@ -474,6 +479,8 @@ function validateStudyInput({
   userId,
   connectionId,
   since,
+  observationThrough,
+  driftModelVersion = DEFAULT_DRIFT_MODEL,
   evaluateOutcome,
   maxDecisions = 8000,
   holdoutFraction = DEFAULT_HOLDOUT_FRACTION,
@@ -483,6 +490,19 @@ function validateStudyInput({
   if (connectionId != null && !UUID.test(connectionId)) throw new Error('INVALID_AUDIT_SCOPE');
   const from = new Date(since);
   if (!Number.isFinite(from.getTime())) throw new Error('INVALID_AUDIT_WINDOW');
+  if (!SUPPORTED_DRIFT_MODELS.has(driftModelVersion))
+    throw new Error('INVALID_DRIFT_MODEL_VERSION');
+  const fixedThrough = observationThrough === undefined ? null : new Date(observationThrough);
+  if (
+    fixedThrough &&
+    (!connectionId ||
+      typeof observationThrough !== 'string' ||
+      !Number.isFinite(fixedThrough.getTime()) ||
+      fixedThrough.getTime() - from.getTime() < OBSERVATION_HORIZON_MS ||
+      fixedThrough.getTime() - from.getTime() > 72 * 3600_000)
+  ) {
+    throw new Error('INVALID_FIXED_AUDIT_WINDOW');
+  }
   if (typeof evaluateOutcome !== 'function') throw new Error('MISSING_CAUSAL_EVALUATOR');
   if (!Number.isInteger(maxDecisions) || invalidMaxDecisions(maxDecisions))
     throw new Error('INVALID_AUDIT_LIMIT');
@@ -490,7 +510,7 @@ function validateStudyInput({
     throw new Error('INVALID_HOLDOUT_FRACTION');
   if (!LINKAGE_SENSITIVITY_MINUTES.includes(linkageMinutes))
     throw new Error('INVALID_LINKAGE_MINUTES');
-  return { from, maxDecisions, holdoutFraction, linkageMinutes };
+  return { from, fixedThrough, driftModelVersion, maxDecisions, holdoutFraction, linkageMinutes };
 }
 
 function invalidMaxDecisions(maxDecisions) {
@@ -502,6 +522,8 @@ async function runPlanBM1TimingThreeArmStudy({
   userId,
   connectionId,
   since,
+  observationThrough,
+  driftModelVersion = DEFAULT_DRIFT_MODEL,
   evaluateOutcome,
   maxDecisions = 8000,
   holdoutFraction = DEFAULT_HOLDOUT_FRACTION,
@@ -511,6 +533,8 @@ async function runPlanBM1TimingThreeArmStudy({
     userId,
     connectionId,
     since,
+    observationThrough,
+    driftModelVersion,
     evaluateOutcome,
     maxDecisions,
     holdoutFraction,
@@ -529,7 +553,10 @@ async function runPlanBM1TimingThreeArmStudy({
     }
     const scope = (await client.query(SCOPE_SQL, [resolvedConnectionId, userId])).rows[0];
     if (!scope) throw new Error('CTRADER_DEMO_SCOPE_UNAVAILABLE');
-    const through = new Date(scope.snapshotAt);
+    const snapshotAt = new Date(scope.snapshotAt);
+    const through = validated.fixedThrough ?? snapshotAt;
+    if (!Number.isFinite(snapshotAt.getTime()) || through > snapshotAt)
+      throw new Error('INVALID_AUDIT_WINDOW');
     const latestEvaluated = new Date(through.getTime() - OBSERVATION_HORIZON_MS);
     if (
       !Number.isFinite(through.getTime()) ||
@@ -547,6 +574,7 @@ async function runPlanBM1TimingThreeArmStudy({
         from.toISOString(),
         latestEvaluated.toISOString(),
         validated.maxDecisions + 1,
+        validated.driftModelVersion,
       ])
     ).rows;
 
@@ -673,7 +701,9 @@ async function runPlanBM1TimingThreeArmStudy({
       primaryEngineCode: 'irexpro-multimodel-ensemble-v1',
       brokerId: scope.brokerId,
       brokerScope: 'ACTIVE_OR_EXPLICIT_USER_OWNED_CTRADER_DEMO',
-      generatedAt: through.toISOString(),
+      generatedAt: snapshotAt.toISOString(),
+      observationThrough: through.toISOString(),
+      windowMode: validated.fixedThrough ? 'FIXED_HISTORICAL' : 'ROLLING',
       from: from.toISOString(),
       through: latestEvaluated.toISOString(),
       executionAuthority: 'NONE',
@@ -694,7 +724,7 @@ async function runPlanBM1TimingThreeArmStudy({
       dataStatus: rows.length === 0 ? 'NO_MATCHING_DECISIONS' : 'OBSERVATIONAL_DATA_AVAILABLE',
       evaluatedDecisionRows: rows.length,
       truncatedDecisionWindow: false,
-      driftModelVersion: 'triple-route-direction-aligned-momentum-v4',
+      driftModelVersion: validated.driftModelVersion,
       incompleteDecisionEvidence: episodes.incompleteEvidence,
       observedQuoteCandles: candles.length,
       dataCoverage,
@@ -785,6 +815,9 @@ async function main() {
       since:
         process.env.PLANB_M1_TIMING_STUDY_SINCE ??
         new Date(Date.now() - 24 * 3600_000).toISOString(),
+      observationThrough: process.env.PLANB_M1_TIMING_STUDY_OBSERVATION_THROUGH,
+      driftModelVersion:
+        process.env.PLANB_M1_TIMING_STUDY_DRIFT_MODEL_VERSION ?? DEFAULT_DRIFT_MODEL,
       evaluateOutcome: evaluateM1CausalOutcome15m,
       maxDecisions: process.env.PLANB_M1_TIMING_STUDY_MAX_DECISIONS
         ? Number(process.env.PLANB_M1_TIMING_STUDY_MAX_DECISIONS)
