@@ -10,21 +10,33 @@ function fsyncDirectory(dir){
   const fd=fs.openSync(dir,fs.constants.O_RDONLY|(fs.constants.O_DIRECTORY||0));
   try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
 }
+function privateLedgerStat(fd){
+  const st=fs.fstatSync(fd);
+  if(!st.isFile()||st.nlink!==1||(st.mode&0o077)!==0||st.uid!==process.getuid()||st.size>MAX_LEDGER)throw Error('LEDGER_INVALID_OR_FULL');
+  return st;
+}
 function readLedger(p){
-  if(!fs.existsSync(p))return [];
-  const st=fs.lstatSync(p);
-  if(!st.isFile()||st.isSymbolicLink()||(st.mode&0o077)!==0||st.uid!==process.getuid()||st.size>MAX_LEDGER)throw Error('LEDGER_INVALID_OR_FULL');
-  return fs.readFileSync(p,'utf8').split('\n').filter(Boolean).map(JSON.parse);
+  let fd;
+  try{fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);}
+  catch(e){if(e.code==='ENOENT')return [];throw e;}
+  try{
+    const st=privateLedgerStat(fd),buf=Buffer.alloc(st.size+1);
+    let bytes=0;
+    while(bytes<buf.length){const n=fs.readSync(fd,buf,bytes,buf.length-bytes,null);if(n===0)break;bytes+=n;}
+    if(bytes!==st.size||privateLedgerStat(fd).size!==st.size)throw Error('LEDGER_CHANGED_DURING_READ');
+    return buf.subarray(0,bytes).toString('utf8').split('\n').filter(Boolean).map(JSON.parse);
+  }finally{fs.closeSync(fd);}
 }
 function appendLedger({ledger,stateDir,events,keys,event}){
   if(keys.has(event.kind+':'+event.key))return false;
   const line=JSON.stringify(event)+'\n';
-  const current=fs.existsSync(ledger)?fs.statSync(ledger).size:0;
-  if(current+Buffer.byteLength(line)>MAX_LEDGER)throw Error('LEDGER_CAP_REACHED');
-  const existed=fs.existsSync(ledger);
-  const fd=fs.openSync(ledger,fs.constants.O_WRONLY|fs.constants.O_APPEND|fs.constants.O_CREAT|(fs.constants.O_NOFOLLOW||0),0o600);
-  try{fs.writeFileSync(fd,line);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
-  if(!existed)fsyncDirectory(stateDir);
+  const fd=fs.openSync(ledger,fs.constants.O_WRONLY|fs.constants.O_APPEND|fs.constants.O_CREAT|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK,0o600);
+  try{
+    const st=privateLedgerStat(fd);
+    if(st.size+Buffer.byteLength(line)>MAX_LEDGER)throw Error('LEDGER_CAP_REACHED');
+    fs.writeFileSync(fd,line);fs.fsyncSync(fd);
+  }finally{fs.closeSync(fd);}
+  fsyncDirectory(stateDir);
   events.push(event);keys.add(event.kind+':'+event.key);return true;
 }
 function writeDurableReport(stateDir,report,result){
@@ -185,4 +197,4 @@ async function main(options={}){
 }
 if(require.main===module)main().catch(()=>{console.error('V2_SHADOW_RUN_FAILED');process.exitCode=1;});
 
-module.exports={selectSettlementWork,installSignalHandlers,run,main,writeDurableReport};
+module.exports={selectSettlementWork,installSignalHandlers,run,main,writeDurableReport,readLedger,appendLedger};
