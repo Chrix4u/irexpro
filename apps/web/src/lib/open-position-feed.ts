@@ -30,3 +30,11 @@ export function describeOpenPositionFeed(
           : 'Unverified',
   };
 }
+
+/** Fingerprint position membership and size, not its moving marks. A report
+ * spanning an entry/close/partial close must catch up before combining P&L. */
+export function positionSetIdentity(rows: readonly LivePositionRowView[], brokerId: string) {
+  return JSON.stringify(rows.filter(row => row.brokerConnectionId === brokerId)
+    .map(row => JSON.stringify([row.id, row.status, row.direction, row.lotSize]))
+    .sort());
+}

@@ -40,7 +40,8 @@ import { formatAgeSeconds } from "@/lib/duration";
 import { mapApiError } from "@/lib/error-mapping";
 import { loadLiveAccountPositions } from "@/lib/live-account";
 import { resolveAiOpenPositionRows } from "@/lib/ai-open-positions";
-import { describeOpenPositionFeed, type PositionFeedStatus } from "@/lib/open-position-feed";
+import { describeOpenPositionFeed, positionSetIdentity, type PositionFeedStatus } from "@/lib/open-position-feed";
+import { sumDecimalStrings } from "@/lib/exact-decimal-sum";
 import { estimatePepperstoneDemoRoundTripCommission } from "@/lib/open-commission-presentation";
 import { closedTradePathPresentation } from "@/lib/trade-path-diagnostics";
 import { hasPendingClosedTradeSettlement, missingClosedTradeSettlementFields, isSettlementDecimal } from "@/lib/closed-trade-settlement";
@@ -971,45 +972,6 @@ function executionReasonLabel(code: string | null | undefined): string | null {
   return labels[code] ?? "The order did not establish an active position.";
 }
 
-function sumDecimalStrings(
-  values: Array<string | null | undefined>,
-): string | null {
-  if (values.length === 0) return "0";
-  if (values.some((value) => !value?.trim())) return null;
-
-  const parsed = values.map((value) => {
-    const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(value!.trim());
-    if (!match) return null;
-    return {
-      negative: match[1] === "-",
-      whole: match[2],
-      fraction: match[3] ?? "",
-    };
-  });
-  if (parsed.some((value) => value === null)) return null;
-
-  const decimals = parsed as Array<{
-    negative: boolean;
-    whole: string;
-    fraction: string;
-  }>;
-  const scale = Math.max(...decimals.map((value) => value.fraction.length), 0);
-  const factor = 10n ** BigInt(scale);
-  const total = decimals.reduce((acc, value) => {
-    const fraction = value.fraction.padEnd(scale, "0") || "0";
-    const scaled =
-      BigInt(value.whole) * factor + (scale ? BigInt(fraction) : 0n);
-    return acc + (value.negative ? -scaled : scaled);
-  }, 0n);
-
-  const negative = total < 0n;
-  const absolute = negative ? -total : total;
-  const whole = absolute / factor;
-  const fraction = scale
-    ? (absolute % factor).toString().padStart(scale, "0").replace(/0+$/, "")
-    : "";
-  return `${negative ? "-" : ""}${whole.toString()}${fraction ? `.${fraction}` : ""}`;
-}
 
 function PositionCard({
   position,
@@ -1928,9 +1890,12 @@ export default function AiTradingPage() {
     summary: ClosedTradeReportSummaryView;
     windowEnd: string;
     refreshFailed: boolean;
+    positionSetAtWindowEnd: string | null;
   } | null>(null);
   const [livePositions, setLivePositions] = useState<LivePositionRowView[]>([]);
   const [positionFeedStatus, setPositionFeedStatus] = useState<PositionFeedStatus>("PENDING");
+  const [positionReadAt, setPositionReadAt] = useState<string | null>(null);
+  const positionSnapshotRef = useRef<{ rows: LivePositionRowView[]; startedAt: number } | null>(null);
   const [market, setMarket] = useState<(MarketIntelligenceView & { chartBrokerConnectionId: string }) | null>(null);
   const [chartInstrument, setChartInstrument] = useState("EURUSD");
   const previousAiFocusRef = useRef<string | null>(null);
@@ -2008,14 +1973,17 @@ export default function AiTradingPage() {
   const positionRequestSequence = useRef(0);
   const positionAppliedSequence = useRef(0);
   const applyPositionRead = useCallback(
-    (sequence: number, rows: LivePositionRowView[] | null) => {
+    (sequence: number, rows: LivePositionRowView[] | null, startedAt: number = Date.now()) => {
       if (sequence < positionAppliedSequence.current) return;
       positionAppliedSequence.current = sequence;
-      if (rows === null) {
+      if (rows === null || Date.now() - startedAt > 10_000) {
+        positionSnapshotRef.current = null;
         setPositionFeedStatus("STALE");
         return;
       }
+      positionSnapshotRef.current = { rows, startedAt };
       setLivePositions(rows);
+      setPositionReadAt(new Date().toISOString());
       setPositionFeedStatus("CURRENT");
     },
     [],
@@ -2455,6 +2423,9 @@ export default function AiTradingPage() {
         }
 
         const realisedWindowEnd = new Date();
+        const beforeReport = positionSnapshotRef.current;
+        const positionSetAtWindowEnd = brokerId && beforeReport && realisedWindowEnd.getTime() - beforeReport.startedAt <= 10_000
+          ? positionSetIdentity(beforeReport.rows, brokerId) : null;
         const realisedWindowStart = new Date(
           realisedWindowEnd.getTime() - 24 * 60 * 60_000,
         );
@@ -2468,6 +2439,7 @@ export default function AiTradingPage() {
             })
           : Promise.resolve(null);
         const positionReadSequence = ++positionRequestSequence.current;
+        const positionReadStartedAt = Date.now();
         const [executionResult, positionsResult, realisedReportResult] =
           await Promise.allSettled([
             brokerId ? loadTraderExecutionSnapshot(brokerId) : Promise.resolve(null),
@@ -2493,13 +2465,14 @@ export default function AiTradingPage() {
           setExecution(snapshot);
           setExecutionScopedBrokerId(brokerId || null);
         }
-        applyPositionRead(positionReadSequence, positions);
+        applyPositionRead(positionReadSequence, positions, positionReadStartedAt);
         if (brokerId && realisedReport && selectedBrokerIdRef.current === brokerId) {
           setRealised24hReport({
             brokerConnectionId: brokerId,
             summary: realisedReport.summary,
             windowEnd: realisedWindowEnd.toISOString(),
             refreshFailed: false,
+            positionSetAtWindowEnd,
           });
         } else if (brokerId && selectedBrokerIdRef.current === brokerId) {
           setRealised24hReport(previous => previous?.brokerConnectionId === brokerId
@@ -2558,6 +2531,12 @@ export default function AiTradingPage() {
     // A slow activity feed must not leave a previously verified state displayed
     // as current indefinitely. Unknown is neither RUNNING nor STOPPED.
     const freshnessTimer = window.setInterval(() => {
+      if (positionSnapshotRef.current && Date.now() - positionSnapshotRef.current.startedAt > 10_000) {
+        positionSnapshotRef.current = null;
+        setPositionFeedStatus("STALE");
+      }
+      setRealised24hReport(previous => previous && !previous.refreshFailed && Date.now() - Date.parse(previous.windowEnd) > 15_000
+        ? { ...previous, refreshFailed: true } : previous);
       if (Date.now() - sessionReadStartedAt.current > 15_000) {
         setTerminal((previous) => previous?.sessionStateKnown
           ? { ...previous, sessionStateKnown: false }
@@ -2888,9 +2867,10 @@ export default function AiTradingPage() {
       if (positionsRefreshInFlight.current) return;
       positionsRefreshInFlight.current = true;
       const sequence = ++positionRequestSequence.current;
+      const startedAt = Date.now();
       try {
         const next = await loadLiveAccountPositions();
-        if (!disposed) applyPositionRead(sequence, next.positions);
+        if (!disposed) applyPositionRead(sequence, next.positions, startedAt);
       } catch {
         if (!disposed) applyPositionRead(sequence, null);
         // Retain last-known positions and label them as stale.
@@ -3112,6 +3092,8 @@ export default function AiTradingPage() {
         // authoritative positions endpoint says they are gone.
         if (summary.state === "COMPLETE" && summary.targetCount !== null) {
           positionAppliedSequence.current = ++positionRequestSequence.current;
+          positionSnapshotRef.current = null;
+          setPositionFeedStatus("STALE");
           setLivePositions((current) => {
             const brokerPositions = current.filter(
               (position) => position.brokerConnectionId === selectedBroker.id,
@@ -3127,6 +3109,7 @@ export default function AiTradingPage() {
         // solely on the broader workspace refresh, which can briefly retain its
         // pre-stop snapshot. A short second read absorbs provider persistence lag.
         const immediateSequence = ++positionRequestSequence.current;
+        const immediateStartedAt = Date.now();
         try {
           const immediate = await loadLiveAccountPositions();
           const remainingForBroker = immediate.positions.filter(
@@ -3136,13 +3119,14 @@ export default function AiTradingPage() {
             summary.state === "COMPLETE" && summary.unresolvedCount === 0;
 
           if (!closureShouldBeComplete || remainingForBroker.length === 0) {
-            applyPositionRead(immediateSequence, immediate.positions);
+            applyPositionRead(immediateSequence, immediate.positions, immediateStartedAt);
           } else {
             applyPositionRead(immediateSequence, null);
             window.setTimeout(() => {
               const sequence = ++positionRequestSequence.current;
+              const startedAt = Date.now();
               void loadLiveAccountPositions()
-                .then((latest) => applyPositionRead(sequence, latest.positions))
+                .then((latest) => applyPositionRead(sequence, latest.positions, startedAt))
                 .catch(() => applyPositionRead(sequence, null));
             }, 500);
           }
@@ -3682,6 +3666,7 @@ export default function AiTradingPage() {
                 sessionRuntime={automationRuntime}
                 positions={aiOpenPositions}
                 positionFeedStatus={positionFeedStatus}
+                positionReadAt={positionReadAt}
                 paperExecutionScope={executionScopedBrokerId}
                 formatMoney={money}
                 formatSignedMoney={signedMoney}
