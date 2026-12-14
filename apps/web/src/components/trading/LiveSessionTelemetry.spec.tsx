@@ -16,6 +16,28 @@ describe("LIVE session telemetry", () => {
     expect(region).toHaveTextContent("does not establish an executed trade");
   });
 
+  it("shows the known reason and market-data timestamp only for a verified session", () => {
+    const evidence = { ...runtime, last_reason: "confidence_below_threshold", last_market_data_at: "2026-12-10T10:04:00Z" };
+    const { rerender } = render(<LiveSessionTelemetry {...props} runtime={evidence} />);
+    expect(screen.getByText(/Session model confidence did not meet/)).toBeInTheDocument();
+    expect(screen.getByText("2026-12-10T10:04:00.000Z")).toBeInTheDocument();
+    rerender(<LiveSessionTelemetry {...props} runtime={evidence} brokerConnectionId="other-account" />);
+    expect(screen.queryByText(/Session model confidence did not meet/)).not.toBeInTheDocument();
+    expect(screen.queryByText("2026-12-10T10:04:00.000Z")).not.toBeInTheDocument();
+    rerender(<LiveSessionTelemetry {...props} runtime={evidence} refreshFailed />);
+    expect(screen.queryByText(/Session model confidence did not meet/)).not.toBeInTheDocument();
+  });
+
+  it("does not display arbitrary or inconsistent reasons and future market timestamps", () => {
+    const { rerender } = render(<LiveSessionTelemetry {...props} runtime={{ ...runtime, last_reason: "unexpected_internal_message", last_market_data_at: "2026-12-10T10:06:00Z" }} />);
+    expect(screen.queryByText(/unexpected_internal_message/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Session market data through/)).not.toBeInTheDocument();
+    rerender(<LiveSessionTelemetry {...props} runtime={{ ...runtime, last_reason: "confidence_threshold_passed" }} />);
+    expect(screen.queryByText(/Session model confidence passed/)).not.toBeInTheDocument();
+    rerender(<LiveSessionTelemetry {...props} runtime={{ ...runtime, last_decision: "NO_NEW_MARKET_DATA", last_reason: "market_data_unchanged" }} />);
+    expect(screen.getByText(/no new market-data revision/)).toBeInTheDocument();
+  });
+
   it("never treats a published signal as a fill", () => {
     render(<LiveSessionTelemetry {...props} runtime={{ ...runtime, last_decision: "SIGNAL_PUBLISHED" }} />);
     expect(screen.getByRole("status")).toHaveTextContent("Signal published (not a confirmed fill)");
