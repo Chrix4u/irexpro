@@ -176,6 +176,11 @@ jobs:
         env:
           NODE_ENV: test
 
+      - name: Verify read-only V1 three-arm timing study isolation and cohort integrity
+        run: node --test apps/api/scripts/research-planb-m1-timing-three-arm-study.test.cjs
+        env:
+          NODE_ENV: test
+
       - name: Verify OOD broker-native path research scopes active Pepperstone DEMO
         run: node --test apps/api/scripts/audit-ood-regime-shadow.test.cjs
         env:
