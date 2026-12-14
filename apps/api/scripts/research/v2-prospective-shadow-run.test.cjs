@@ -14,15 +14,25 @@ function privateTempDir(){
  return dir;
 }
 
+function readPrivateReport(reportPath){
+ const fd=fs.openSync(reportPath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+ try{
+  const st=fs.fstatSync(fd);
+  assert.equal(st.isFile(),true);
+  assert.equal(st.nlink,1);
+  assert.equal(st.mode&0o777,0o600);
+  assert.equal(st.uid,process.getuid());
+  return JSON.parse(fs.readFileSync(fd,'utf8'));
+ }finally{fs.closeSync(fd);}
+}
 test('report is private, atomically installed and leaves no temporary file',()=>{
  const dir=privateTempDir();
  const report=path.join(dir,'report.json');
- writeDurableReport(dir,report,{authority:'NONE',researchOnly:true,sourceStatus:'NO_UNIQUE_ACTIVE_SOURCE'});
- const st=fs.statSync(report);
- assert.equal(st.mode&0o777,0o600);
- assert.deepEqual(fs.readdirSync(dir),['report.json']);
- assert.equal(JSON.parse(fs.readFileSync(report,'utf8')).authority,'NONE');
- fs.rmSync(dir,{recursive:true,force:true});
+ try{
+  writeDurableReport(dir,report,{authority:'NONE',researchOnly:true,sourceStatus:'NO_UNIQUE_ACTIVE_SOURCE'});
+  assert.deepEqual(fs.readdirSync(dir),['report.json']);
+  assert.equal(readPrivateReport(report).authority,'NONE');
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
 test('SIGTERM waits for the active read-only query, rolls back, closes DB and durably reports drain',async()=>{
@@ -72,7 +82,7 @@ test('SIGTERM waits for the active read-only query, rolls back, closes DB and du
   assert.ok(index('FAKE_DB_END')>index('FAKE_ROLLBACK'),output);
   assert.ok(index('V2_SHADOW_DRAINED')>index('FAKE_DB_END'),output);
   assert.equal(output.includes('UNEXPECTED_QUERY'),false,output);
-  const report=JSON.parse(fs.readFileSync(path.join(dir,'report.json'),'utf8'));
+  const report=readPrivateReport(path.join(dir,'report.json'));
   assert.equal(report.shutdownRequested,true);
   assert.equal(report.stopReason,'SIGTERM');
   assert.equal(report.authority,'NONE');
@@ -91,7 +101,7 @@ test('a drain already requested before startup prevents new database admission',
   assert.equal(connected,false);
   assert.equal(result.shutdownRequested,true);
   assert.equal(result.stopReason,'SIGTERM');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'report.json'),'utf8')).shutdownRequested,true);
+  assert.equal(readPrivateReport(path.join(dir,'report.json')).shutdownRequested,true);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -139,7 +149,7 @@ test('SIGINT during the final decision-count query does not append a new decisio
   assert.ok(output.indexOf('FAKE_DB_END')>output.indexOf('ACTUAL_COUNT_FINISHED'),output);
   assert.ok(output.includes('V2_SHADOW_DRAINED'),output);
   assert.equal(fs.existsSync(path.join(dir,'observations.jsonl')),false,'must not register decision after drain request');
-  const report=JSON.parse(fs.readFileSync(path.join(dir,'report.json'),'utf8'));
+  const report=readPrivateReport(path.join(dir,'report.json'));
   assert.equal(report.stopReason,'SIGINT');assert.equal(report.deferredInstruments,4);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
@@ -189,7 +199,7 @@ test('SIGTERM during matured quote settlement query leaves the settlement pendin
   assert.ok(output.includes('V2_SHADOW_DRAINED'),output);
   const ledger=fs.readFileSync(path.join(dir,'observations.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(ledger.length,1);assert.equal(ledger[0].kind,'DECISION');
-  const report=JSON.parse(fs.readFileSync(path.join(dir,'report.json'),'utf8'));
+  const report=readPrivateReport(path.join(dir,'report.json'));
   assert.equal(report.stopReason,'SIGTERM');assert.equal(report.deferredSettlementWork,1);
   assert.equal(report.settlementDiagnostics.processed,0);
   assert.equal(report.settlementDiagnostics.deferredByShutdown,1);
@@ -247,8 +257,7 @@ test('report replacement rejects unsafe existing entries without touching their 
   assert.equal(fs.readFileSync(report,'utf8'),'old');
   fs.chmodSync(report,0o600);
   writeDurableReport(dir,report,result);
-  assert.deepEqual(JSON.parse(fs.readFileSync(report,'utf8')),result);
-  assert.equal(fs.statSync(report).mode&0o777,0o600);
+  assert.deepEqual(readPrivateReport(report),result);
   assert.deepEqual(fs.readdirSync(dir).sort(),['report.json','sentinel.json']);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
