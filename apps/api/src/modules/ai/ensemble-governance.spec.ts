@@ -626,42 +626,53 @@ describe('ensemble drift diagnostics', () => {
   });
 });
 
-
 describe('V1 drift feature validity', () => {
   const early = {
     ...base,
-    ensemble: { ...ensemble, regime: 'TRANSITION_EARLY' as const,
-      strategyRoute: 'EARLY_TRANSITION' as const, admitted: false },
+    ensemble: {
+      ...ensemble,
+      regime: 'TRANSITION_EARLY' as const,
+      strategyRoute: 'EARLY_TRANSITION' as const,
+      admitted: false,
+    },
     mtfStrength: 0.08,
     shortHorizonMomentumAtr: 0.8,
     eventRisk: 'CLEAR' as const,
   };
   const reversal = {
     ...base,
-    ensemble: { ...ensemble, regime: 'REVERSAL_CONFIRMED' as const,
-      strategyRoute: 'CONFIRMED_REVERSAL' as const },
+    ensemble: {
+      ...ensemble,
+      regime: 'REVERSAL_CONFIRMED' as const,
+      strategyRoute: 'CONFIRMED_REVERSAL' as const,
+    },
     shortHorizonMomentumAtr: 0.8,
     eventRisk: 'CLEAR' as const,
   };
-  it.each(['confidence', 'extensionAtr', 'volatilityScore', 'emaSeparation', 'mtfStrength', 'rsi14', 'shortHorizonMomentumAtr'] as const)(
-    'rejects non-finite %s consistently in route-specific drift checks',
-    (feature) => {
-      for (const input of [early, reversal]) {
-        for (const value of [NaN, Infinity, -Infinity]) {
-          const result = evaluateEnsembleGovernance({ ...input, [feature]: value });
-          expect(result.driftState).toBe('OUT_OF_DISTRIBUTION');
-          expect(result.driftQuality).toBe(0.1);
-          expect(result.paperDriftPassed).toBe(false);
-          expect(result.paperExecutionEligible).toBe(false);
-          expect(result.paperExecutionBlockers).toContain('DRIFT_FEATURE_INVALID');
-          expect(result.blockers).toContain('DRIFT_FEATURE_INVALID');
-          expect(result.driftDiagnostics).toContain(
-            (feature === 'shortHorizonMomentumAtr' ? 'directionalMomentumAtr' : feature) + ':INVALID',
-          );
-        }
+  it.each([
+    'confidence',
+    'extensionAtr',
+    'volatilityScore',
+    'emaSeparation',
+    'mtfStrength',
+    'rsi14',
+    'shortHorizonMomentumAtr',
+  ] as const)('rejects non-finite %s consistently in route-specific drift checks', (feature) => {
+    for (const input of [early, reversal]) {
+      for (const value of [NaN, Infinity, -Infinity]) {
+        const result = evaluateEnsembleGovernance({ ...input, [feature]: value });
+        expect(result.driftState).toBe('OUT_OF_DISTRIBUTION');
+        expect(result.driftQuality).toBe(0.1);
+        expect(result.paperDriftPassed).toBe(false);
+        expect(result.paperExecutionEligible).toBe(false);
+        expect(result.paperExecutionBlockers).toContain('DRIFT_FEATURE_INVALID');
+        expect(result.blockers).toContain('DRIFT_FEATURE_INVALID');
+        expect(result.driftDiagnostics).toContain(
+          (feature === 'shortHorizonMomentumAtr' ? 'directionalMomentumAtr' : feature) + ':INVALID',
+        );
       }
-    },
-  );
+    }
+  });
   it('distinguishes missing momentum from observed zero on momentum-dependent routes', () => {
     for (const input of [early, reversal]) {
       const result = evaluateEnsembleGovernance({ ...input, shortHorizonMomentumAtr: undefined });
@@ -670,19 +681,25 @@ describe('V1 drift feature validity', () => {
     }
   });
 
-  it.each(['confidence', 'extensionAtr', 'volatilityScore', 'emaSeparation', 'mtfStrength', 'rsi14'] as const)(
-    'keeps non-finite continuation feature %s explicitly invalid',
-    (feature) => {
-      const result = evaluateEnsembleGovernance({ ...base, eventRisk: 'CLEAR', [feature]: NaN });
-      expect(result.driftState).toBe('OUT_OF_DISTRIBUTION');
-      expect(result.paperExecutionBlockers).toContain('DRIFT_FEATURE_INVALID');
-      expect(result.driftDiagnostics).toContain(feature + ':INVALID');
-    },
-  );
+  it.each([
+    'confidence',
+    'extensionAtr',
+    'volatilityScore',
+    'emaSeparation',
+    'mtfStrength',
+    'rsi14',
+  ] as const)('keeps non-finite continuation feature %s explicitly invalid', (feature) => {
+    const result = evaluateEnsembleGovernance({ ...base, eventRisk: 'CLEAR', [feature]: NaN });
+    expect(result.driftState).toBe('OUT_OF_DISTRIBUTION');
+    expect(result.paperExecutionBlockers).toContain('DRIFT_FEATURE_INVALID');
+    expect(result.driftDiagnostics).toContain(feature + ':INVALID');
+  });
 
   it('preserves valid route inputs and explicit zero momentum', () => {
     expect(evaluateEnsembleGovernance(early).driftState).toBe('NORMAL');
-    expect(evaluateEnsembleGovernance({ ...early, shortHorizonMomentumAtr: 0 }).driftState).toBe('NORMAL');
+    expect(evaluateEnsembleGovernance({ ...early, shortHorizonMomentumAtr: 0 }).driftState).toBe(
+      'NORMAL',
+    );
     expect(evaluateEnsembleGovernance(reversal).driftState).toBe('NORMAL');
     expect(evaluateEnsembleGovernance({ ...base, eventRisk: 'CLEAR' }).driftState).toBe('NORMAL');
   });

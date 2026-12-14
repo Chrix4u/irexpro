@@ -441,7 +441,9 @@ export function evaluateEnsembleGovernance(
   const netExpectedRPassed =
     Number.isFinite(netExpectedR) && netExpectedR >= ENSEMBLE_NET_EXPECTED_R_FLOOR;
   const driftDiagnostics = routeDriftDiagnostics(input);
-  const invalidDriftFeatures = driftDiagnostics.some((diagnostic) => diagnostic.endsWith(':INVALID'));
+  const invalidDriftFeatures = driftDiagnostics.some((diagnostic) =>
+    diagnostic.endsWith(':INVALID'),
+  );
   // Invalid inputs are not statistical drift and must not be treated as a
   // valid in-range observation (or as a relaxable drift-only research case).
   const drift = invalidDriftFeatures
