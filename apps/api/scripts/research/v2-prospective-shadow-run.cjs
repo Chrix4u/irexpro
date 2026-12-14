@@ -40,10 +40,11 @@ function appendLedger({ledger,stateDir,events,keys,event}){
   events.push(event);keys.add(event.kind+':'+event.key);return true;
 }
 function writeDurableReport(stateDir,report,result){
-  if(fs.existsSync(report)){
-    const existing=fs.lstatSync(report);
-    if(!existing.isFile()||existing.isSymbolicLink()||(existing.mode&0o077)!==0||existing.uid!==process.getuid())throw Error('REPORT_INVALID_OR_NOT_PRIVATE');
-  }
+  // One non-following lookup, including dangling links. The eventual rename
+  // replaces the directory entry atomically; it never opens the old target.
+  // The state directory is private to the single observation writer.
+  const existing=fs.lstatSync(report,{throwIfNoEntry:false});
+  if(existing&&(!existing.isFile()||existing.isSymbolicLink()||existing.nlink!==1||(existing.mode&0o077)!==0||existing.uid!==process.getuid()))throw Error('REPORT_INVALID_OR_NOT_PRIVATE');
   const tmp=report+'.'+process.pid+'.'+crypto.randomBytes(8).toString('hex')+'.tmp';
   const fd=fs.openSync(tmp,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);
   try{fs.writeFileSync(fd,JSON.stringify(result,null,2)+'\n');fs.fsyncSync(fd);}catch(e){

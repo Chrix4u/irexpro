@@ -223,3 +223,32 @@ test('descriptor-validated append refuses the ledger size cap without modifying 
   assert.equal(fs.statSync(ledger).size,16*1024*1024);assert.equal(events.length,0);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+
+test('report replacement rejects unsafe existing entries without touching their targets',()=>{
+ const dir=privateTempDir(),report=path.join(dir,'report.json'),other=path.join(dir,'sentinel.json');
+ const result={authority:'NONE',researchOnly:true};
+ try{
+  fs.writeFileSync(other,'sentinel',{mode:0o600});
+  fs.symlinkSync(other,report);
+  assert.throws(()=>writeDurableReport(dir,report,result),/REPORT_INVALID_OR_NOT_PRIVATE/);
+  assert.equal(fs.readFileSync(other,'utf8'),'sentinel');
+  fs.unlinkSync(report);
+  fs.symlinkSync(path.join(dir,'absent.json'),report);
+  assert.throws(()=>writeDurableReport(dir,report,result),/REPORT_INVALID_OR_NOT_PRIVATE/);
+  fs.unlinkSync(report);
+  fs.linkSync(other,report);
+  assert.throws(()=>writeDurableReport(dir,report,result),/REPORT_INVALID_OR_NOT_PRIVATE/);
+  assert.equal(fs.readFileSync(other,'utf8'),'sentinel');
+  fs.unlinkSync(report);
+  fs.writeFileSync(report,'old',{mode:0o600});
+  fs.chmodSync(report,0o644);
+  assert.throws(()=>writeDurableReport(dir,report,result),/REPORT_INVALID_OR_NOT_PRIVATE/);
+  assert.equal(fs.readFileSync(report,'utf8'),'old');
+  fs.chmodSync(report,0o600);
+  writeDurableReport(dir,report,result);
+  assert.deepEqual(JSON.parse(fs.readFileSync(report,'utf8')),result);
+  assert.equal(fs.statSync(report).mode&0o777,0o600);
+  assert.deepEqual(fs.readdirSync(dir).sort(),['report.json','sentinel.json']);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
