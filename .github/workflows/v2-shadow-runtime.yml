@@ -21,7 +21,7 @@ jobs:
       - name: Verify isolated runtime
         run: |
           node --check apps/api/scripts/research/v2-prospective-shadow-run.cjs
-          node --test apps/api/scripts/research/v2-prospective-shadow.test.cjs apps/api/scripts/research/v2-prospective-shadow-run.test.cjs
+          node --test apps/api/scripts/research/v2-prospective-shadow.test.cjs apps/api/scripts/research/v2-prospective-shadow-run.test.cjs apps/api/scripts/research/v2-prospective-shadow-four-way.test.cjs
       - name: Package only verified runtime files
         run: |
           mkdir -p "$RUNNER_TEMP/v2-shadow-runtime"
