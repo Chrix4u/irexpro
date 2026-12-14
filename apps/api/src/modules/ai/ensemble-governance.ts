@@ -3,7 +3,7 @@ import { PlanBEnsembleScore } from './plan-b-multimodel-shadow';
 export const ENSEMBLE_GOVERNANCE_VERSION = 'ensemble-governance-v3';
 export const ENSEMBLE_COST_MODEL_VERSION =
   'broker-observed-robust-tail-or-current-spread-plus-25pct-slippage-v5';
-export const ENSEMBLE_DRIFT_MODEL_VERSION = 'triple-route-direction-aligned-momentum-v4';
+export const ENSEMBLE_DRIFT_MODEL_VERSION = 'triple-route-direction-aligned-momentum-v5';
 export const ENSEMBLE_NET_EXPECTED_R_FLOOR = 0.08;
 /**
  * Shared research policy (DEMO/PAPER/LIVE): a predicted after-cost return
@@ -160,12 +160,11 @@ const DRIFT_ENVELOPE = Object.freeze({
   },
 });
 
-function finite(value: number): number {
-  return Number.isFinite(value) ? value : 0;
-}
-
 function directionalMomentum(input: EnsembleGovernanceInput): number {
-  const rawMomentum = finite(input.shortHorizonMomentumAtr ?? 0);
+  // Route-specific envelopes need an actual finite observation. Do not turn
+  // missing or malformed momentum into an apparently valid zero.
+  const rawMomentum = input.shortHorizonMomentumAtr;
+  if (typeof rawMomentum !== 'number' || !Number.isFinite(rawMomentum)) return NaN;
   return input.direction === 'SELL' ? -rawMomentum : rawMomentum;
 }
 
@@ -309,12 +308,12 @@ function driftOf(input: EnsembleGovernanceInput): { state: EnsembleDriftState; q
   if (input.ensemble.regime === 'REVERSAL_CONFIRMED') return reversalDriftOf(input);
   if (input.ensemble.strategyRoute === 'EARLY_TRANSITION') return earlyTransitionDriftOf(input);
   const values = {
-    confidence: finite(input.confidence),
-    extensionAtr: finite(input.extensionAtr),
-    volatilityScore: finite(input.volatilityScore),
-    emaSeparation: finite(input.emaSeparation),
-    mtfStrength: finite(input.mtfStrength),
-    rsi14: finite(input.rsi14),
+    confidence: input.confidence,
+    extensionAtr: input.extensionAtr,
+    volatilityScore: input.volatilityScore,
+    emaSeparation: input.emaSeparation,
+    mtfStrength: input.mtfStrength,
+    rsi14: input.rsi14,
   };
 
   let stressed = 0;
@@ -441,8 +440,13 @@ export function evaluateEnsembleGovernance(
     Number.isFinite(netExpectedR) && netExpectedR >= paperNetExpectedRFloor;
   const netExpectedRPassed =
     Number.isFinite(netExpectedR) && netExpectedR >= ENSEMBLE_NET_EXPECTED_R_FLOOR;
-  const drift = driftOf(input);
   const driftDiagnostics = routeDriftDiagnostics(input);
+  const invalidDriftFeatures = driftDiagnostics.some((diagnostic) => diagnostic.endsWith(':INVALID'));
+  // Invalid inputs are not statistical drift and must not be treated as a
+  // valid in-range observation (or as a relaxable drift-only research case).
+  const drift = invalidDriftFeatures
+    ? { state: 'OUT_OF_DISTRIBUTION' as const, quality: 0.1 }
+    : driftOf(input);
   const driftPassed = drift.state === 'NORMAL';
   // PAPER and eventual promotion share the same drift envelope. A stressed or
   // out-of-distribution vector can still be observed in shadow mode, but it is
@@ -464,6 +468,7 @@ export function evaluateEnsembleGovernance(
   // and projected after-cost profit never authorize or reject an order.
   // Retain paperNetExpectedRPassed and the counterfactual below for analysis.
   if (!paperDriftPassed) paperExecutionBlockers.push(`DRIFT_${drift.state}`);
+  if (invalidDriftFeatures) paperExecutionBlockers.push('DRIFT_FEATURE_INVALID');
   if (sleeveState === 'BLOCKED') paperExecutionBlockers.push('SLEEVE_BLOCKED');
   if (eventRisk !== 'CLEAR') paperExecutionBlockers.push(`EVENT_RISK_${eventRisk}`);
 
@@ -474,6 +479,7 @@ export function evaluateEnsembleGovernance(
   // The promotion path also uses the same shadow-only forecast rule.
   // No DEMO-only bypass, and no hidden LIVE-only predicted-profit veto.
   if (!driftPassed) blockers.push(`DRIFT_${drift.state}`);
+  if (invalidDriftFeatures) blockers.push('DRIFT_FEATURE_INVALID');
   if (sleeveState !== 'CORE') blockers.push(`SLEEVE_${sleeveState}`);
   if (eventRisk !== 'CLEAR') blockers.push(`EVENT_RISK_${eventRisk}`);
 
