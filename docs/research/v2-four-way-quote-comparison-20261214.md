@@ -53,3 +53,22 @@ allowing a later outcome to replace it. Return selection exclusions separately
 from selected quote exclusions. For an independent future test, preserve the
 plan and source revision before the window begins, and acquire the complete
 registered ledger and quotes from the authorized read-only source afterwards.
+
+
+## Offline browser-readable performance dashboard
+
+Use a privately prepared JSON object containing `records` and `plan`, with
+the existing frozen-input and independent provenance requirements:
+
+```sh
+umask 077
+node apps/api/scripts/research/v2-prospective-shadow-four-way-report.cjs --json < research-input.json > four-way-report.json
+node apps/api/scripts/research/v2-prospective-shadow-four-way-report.cjs --html < research-input.json > four-way-report.html
+```
+
+Open the HTML locally in a browser. The report has no external dependencies,
+network calls, executable scripts, or broker integration. It shows four arms
+per account scope and instrument, sample coverage, exclusions, explicit costs,
+and plan/source provenance. Input export remains private; do not commit it
+or upload it as a public CI artifact. No production UI route or deployment is
+introduced by this research component.
