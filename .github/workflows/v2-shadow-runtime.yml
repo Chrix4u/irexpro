@@ -1,0 +1,37 @@
+name: V2 prospective shadow runtime
+on:
+  pull_request:
+    paths:
+      - 'apps/api/scripts/research/v2-prospective-shadow*.cjs'
+      - 'apps/api/scripts/research/v2-engine-features.cjs'
+      - 'apps/api/scripts/research/v2-intelligence-engine.cjs'
+      - 'apps/api/scripts/research/v2-exit-intelligence-contract.cjs'
+      - '.github/workflows/v2-shadow-runtime.yml'
+permissions:
+  contents: read
+jobs:
+  shadow-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Verify isolated runtime
+        run: |
+          node --check apps/api/scripts/research/v2-prospective-shadow-run.cjs
+          node --test apps/api/scripts/research/v2-prospective-shadow.test.cjs
+      - name: Package only verified runtime files
+        run: |
+          mkdir -p "$RUNNER_TEMP/v2-shadow-runtime"
+          cp apps/api/scripts/research/{v2-prospective-shadow.cjs,v2-prospective-shadow-run.cjs,v2-engine-features.cjs,v2-intelligence-engine.cjs,v2-exit-intelligence-contract.cjs} "$RUNNER_TEMP/v2-shadow-runtime/"
+          cd "$RUNNER_TEMP/v2-shadow-runtime"
+          printf '%s\n' "${{ github.event.pull_request.head.sha }}" > SOURCE_COMMIT
+          sha256sum *.cjs SOURCE_COMMIT > SHA256SUMS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: v2-shadow-runtime
+          path: ${{ runner.temp }}/v2-shadow-runtime/
+          if-no-files-found: error
+          retention-days: 14
