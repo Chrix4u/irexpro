@@ -46,3 +46,35 @@ test('duplicates are excluded and DEMO/LIVE, different connections and pairs are
  assert.equal(report.attempted,6);assert.equal(report.measured,4);assert.equal(report.exclusions.DUPLICATE_REGISTERED_KEY,2);
  assert.equal(report.groups.length,4);assert.ok(report.groups.every(g=>g.measured===1));
 });
+
+
+const {runPlannedFourWay}=require('./v2-prospective-shadow-four-way.cjs');
+function plan(overrides={}){
+ return {studyType:'EXPLORATORY',sourceCommit:'a'.repeat(40),startAt:end,endAt:end+180*MINUTE,
+  scopes:[{scopeHash:hash(['account-a']),accountType:'DEMO'}],instruments:['EURUSD'],roundTripExtraPips:{EURUSD:.5},...overrides};
+}
+test('chronological selection reserves missing-mark horizons before considering later outcomes',()=>{
+ const first=fixture();first.last.quote=null;
+ const overlapping=fixture({shift:1}),next=fixture({shift:7});
+ const out=runPlannedFourWay([next,overlapping,first],plan());
+ assert.equal(out.inputCount,3);assert.equal(out.selectedCount,2);assert.equal(out.selectionExcluded,1);
+ assert.equal(out.selectionExclusions.OVERLAPPING_HORIZON,1);
+ assert.equal(out.measured,1);assert.equal(out.exclusions.MISSING_FORWARD_QUOTE,1);
+ assert.deepEqual(out.selectedKeys,[first.decision.key,next.decision.key]);
+ assert.equal(out.preregistrationAuthenticated,false);
+});
+test('fixed plan rejects retrospective holdout, outside scope, incomplete horizon and cost mismatches',()=>{
+ assert.throws(()=>runPlannedFourWay([],plan({studyType:'FORWARD_HOLDOUT',preregisteredAt:end})),/HOLDOUT_PLAN_MUST_PRECEDE_WINDOW/);
+ const cost=fixture({cost:1}),outside=fixture({scope:'different'}),late=fixture({shift:32});
+ const out=runPlannedFourWay([cost,outside,late],plan());
+ assert.equal(out.selectionExclusions.OUTSIDE_PLAN_SCOPE,1);assert.equal(out.selectionExclusions.OUTSIDE_PLAN_WINDOW,1);
+ assert.equal(out.selectedCount,1);assert.equal(out.measured,0);assert.equal(out.exclusions.MISSING_OR_INVALID_COST_ASSUMPTION,1);
+});
+test('independent scope watermarks and plan hash are deterministic',()=>{
+ const a=fixture(),b=fixture({scope:'account-b',accountType:'LIVE'}),s1=plan({scopes:[
+  {scopeHash:b.decision.scopeHash,accountType:'LIVE'},{scopeHash:a.decision.scopeHash,accountType:'DEMO'}]});
+ const s2={...s1,scopes:s1.scopes.slice().reverse()};
+ const x=runPlannedFourWay([a,b],s1),y=runPlannedFourWay([b,a],s2);
+ assert.equal(x.selectedCount,2);assert.equal(x.measured,2);assert.equal(x.groups.length,2);
+ assert.equal(x.planSha256,y.planSha256);assert.deepEqual(x.selectedKeys,y.selectedKeys);
+});

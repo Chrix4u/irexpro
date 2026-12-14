@@ -35,3 +35,21 @@ drawdown, Sharpe or qualification on overlapping quote marks; those require
 time-aligned capital/equity and execution-cost evidence. The eventual dashboard
 must label research mirror versus actual V1 and DEMO versus LIVE market source,
 and never claim actual broker profit from this component.
+
+
+## Deterministic study plan
+
+`runPlannedFourWay(records, plan)` accepts a fixed study window (UTC epoch
+milliseconds), source commit, explicit scope hashes/account types, instrument
+list and per-instrument extra round-trip costs. A forward holdout requires
+`preregisteredAt < startAt`; a historical run must be labelled EXPLORATORY.
+The normalized plan hash supports independent retention; the module cannot
+authenticate a supplied preregistration timestamp or source export.
+
+Select the first chronological registered opportunity per scope/instrument
+whose full mark horizon fits the window, then skip overlapping horizons.
+A missing mark or cost mismatch consumes its selected time slot rather than
+allowing a later outcome to replace it. Return selection exclusions separately
+from selected quote exclusions. For an independent future test, preserve the
+plan and source revision before the window begins, and acquire the complete
+registered ledger and quotes from the authorized read-only source afterwards.
