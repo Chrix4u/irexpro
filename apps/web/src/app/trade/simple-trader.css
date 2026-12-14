@@ -119,3 +119,14 @@
   .simple-trader__dial { width:min(100%,270px); }
   .simple-trader-nav a { font-size:11px; }
 }
+
+/* Account P&L is a genuine data update, not a generated price animation. */
+.simple-trader__live-breakdown { grid-column:1/-1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.simple-trader__live-breakdown>div,.simple-trader__live-breakdown>a { display:grid; align-content:start; gap:6px; border:1px solid #34465e; border-radius:13px; padding:12px; background:#111d2d; min-width:0; color:inherit; text-decoration:none; }
+.simple-trader__live-breakdown span,.simple-trader__live-breakdown small { color:var(--simple-muted); font-size:12px; line-height:1.4; overflow-wrap:anywhere; }
+.simple-trader__live-breakdown strong { font-variant-numeric:tabular-nums; font-size:clamp(15px,3vw,22px); overflow-wrap:anywhere; }
+.simple-trader__live-breakdown [data-tone="positive"] { color:var(--simple-gain); }
+.simple-trader__live-breakdown [data-tone="negative"] { color:var(--simple-loss); }
+.simple-trader__live-breakdown>a:hover { background:#20334a; border-color:#73b9e0; }
+.simple-trader__live-breakdown>a:focus-visible { outline:3px solid #60b8ff; outline-offset:2px; }
+@media(min-width:860px) { .simple-trader__live-breakdown { grid-template-columns:repeat(4,minmax(0,1fr)); grid-row:4; } }

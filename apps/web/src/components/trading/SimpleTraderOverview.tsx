@@ -9,7 +9,7 @@ import type {
 } from "@irexpro/types/execution";
 import type { LivePositionRowView } from "@irexpro/types/live-account";
 import type { TerminalBrokerView } from "@/lib/trader-terminal-status";
-import { describeOpenPositionFeed, type PositionFeedStatus } from "@/lib/open-position-feed";
+import { describeOpenPositionFeed, positionSetIdentity, type PositionFeedStatus } from "@/lib/open-position-feed";
 import { formatVerifiedZero, isExactZero, verifiedEmptyPnlCurrency } from "@/lib/verified-empty-pnl";
 
 type MoneyFormatter = (value: string | null | undefined, currency: string | null | undefined) => string;
@@ -23,11 +23,12 @@ export interface SimpleTraderOverviewProps {
   runtimeWarning: string | null;
   brokerAuthorizationRequired: boolean;
   allocation: UserCapitalAllocationView | null;
-  report: { brokerConnectionId: string; summary: ClosedTradeReportSummaryView; windowEnd: string; refreshFailed?: boolean } | null;
+  report: { brokerConnectionId: string; summary: ClosedTradeReportSummaryView; windowEnd: string; refreshFailed?: boolean; positionSetAtWindowEnd?: string | null } | null;
   lastEngineEvaluationAt?: string | null;
   sessionRuntime?: Pick<AiAutomationRuntimeStatusView, "trading_session_id" | "registered" | "enabled" | "active" | "last_run_at" | "last_market_data_at" | "last_decision" | "last_publish_failed" | "research_uat"> | null;
   positions: readonly LivePositionRowView[];
   positionFeedStatus: PositionFeedStatus;
+  positionReadAt?: string | null;
   paperExecutionScope: string | null;
   formatMoney: MoneyFormatter;
   formatSignedMoney: MoneyFormatter;
@@ -58,7 +59,6 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
     ? { wins: summary.wins, losses: summary.losses,
         other: summary.totalTrades - summary.wins - summary.losses }
     : null;
-  const pnlTone = completePnl == null || report?.refreshFailed ? "neutral" : Number(completePnl) < 0 ? "negative" : Number(completePnl) > 0 ? "positive" : "neutral";
   const scopedSession = id && session?.brokerConnectionId === id ? session : null;
   const status = !sessionKnown ? "Status unverified"
     : !broker ? "Connect a broker"
@@ -93,9 +93,36 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
   const feedStatus = !id || (paper && props.paperExecutionScope !== id)
     ? "PENDING" : props.positionFeedStatus;
   const position = describeOpenPositionFeed(rows, feedStatus);
-  const openPnl = position.emptyConfirmed ? "0" : !position.lastKnown && position.currency
+  // The API supplies broker marks; never estimate money from chart prices.
+  const unsettledPositions = rows.some(row => row.status !== "OPEN");
+  const duplicatePositions = new Set(rows.map(row => row.id)).size !== rows.length;
+  const validCurrency = (value: string | null | undefined): value is string => Boolean(value && /^[A-Z]{3}$/.test(value));
+  const openCurrency = position.emptyConfirmed
+    ? broker?.accountCurrency ?? allocation?.accountCurrency ?? pnlCurrency : position.currency;
+  const allMarksPresent = rows.every(row => row.markSource != null && row.markObservedAt != null
+    && Number.isFinite(Date.parse(row.markObservedAt)));
+  const openPnl = position.emptyConfirmed ? "0" : !position.lastKnown && !unsettledPositions
+    && !duplicatePositions && allMarksPresent && validCurrency(openCurrency)
     ? props.sumDecimalStrings(rows.map((row) => row.unrealisedPnl)) : null;
-  const openDisplay = openPnl == null ? "Unavailable" : formatSignedMoney(openPnl, position.currency ?? allocation?.accountCurrency);
+  const openDisplay = openPnl == null || !validCurrency(openCurrency) ? "Unavailable"
+    : isExactZero(openPnl) ? formatVerifiedZero(openCurrency) : formatSignedMoney(openPnl, openCurrency);
+  const currenciesAgree = validCurrency(pnlCurrency) && openCurrency === pnlCurrency
+    && [broker?.accountCurrency, allocation?.accountCurrency].every(value => value == null || value === pnlCurrency);
+  const reportMatchesPositions = Boolean(id && report?.positionSetAtWindowEnd != null
+    && report.positionSetAtWindowEnd === positionSetIdentity(rows, id));
+  const combinedPnl = completePnl != null && openPnl != null && !report?.refreshFailed
+    && currenciesAgree && reportMatchesPositions && props.positionReadAt
+    ? props.sumDecimalStrings([completePnl, openPnl]) : null;
+  const combinedDisplay = combinedPnl == null ? "Unavailable"
+    : isExactZero(combinedPnl) && validCurrency(pnlCurrency) ? formatVerifiedZero(pnlCurrency)
+      : formatSignedMoney(combinedPnl, pnlCurrency);
+  const pnlTone = combinedPnl == null ? "neutral" : Number(combinedPnl) < 0 ? "negative" : Number(combinedPnl) > 0 ? "positive" : "neutral";
+  const combinedStatus = report?.refreshFailed ? "Closed report refresh pending"
+    : unsettledPositions ? "Position reconciliation pending"
+    : !reportMatchesPositions && report && openPnl != null ? "Synchronizing position changes"
+    : combinedPnl == null ? "Waiting for verified account values" : "Realized 24h + open now";
+  const oldestMark = openPnl != null && rows.length > 0
+    ? rows.reduce((oldest, row) => Math.min(oldest, Date.parse(row.markObservedAt!)), Infinity) : null;
   const equity = allocation?.brokerEquity && allocation.accountCurrency
     ? formatMoney(allocation.brokerEquity, allocation.accountCurrency) : "Unavailable";
 
@@ -123,11 +150,35 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
           <circle cx="140" cy="140" r="105" className="simple-trader__inner" />
         </svg>
         <div className="simple-trader__dial-content">
-          <span className="simple-trader__label">{report?.refreshFailed ? "Last known net P&L · 24h" : "Realized net P&L · 24h"}</span>
-          <strong data-testid="simple-realised-pnl" data-unavailable={completePnl == null}>{pnlDisplay}</strong>
-          <span>{summary?.unresolvedPnlCount ? "Broker settlement pending" : emptyCurrency ? "No closed trades · 24h" : report ? "Broker-scoped report" : "Waiting for verified report"}</span>
+          <span className="simple-trader__label">Combined net P&amp;L</span>
+          <strong data-testid="simple-combined-pnl" data-unavailable={combinedPnl == null}>{combinedDisplay}</strong>
+          <span>{combinedStatus}</span>
+          <small>{combinedPnl != null ? "Updates with verified broker marks" : "No estimate substituted"}</small>
+        </div>
+      </div>
+      <div className="simple-trader__live-breakdown" aria-label="Account profit and open positions">
+        <div>
+          <span>{report?.refreshFailed ? "Last known net P&L · 24h" : "Realized net P&L · 24h"}</span>
+          <strong data-testid="simple-realised-pnl">{pnlDisplay}</strong>
+          <small>{summary?.unresolvedPnlCount ? "Broker settlement pending" : emptyCurrency ? "No closed trades · 24h" : report ? "Broker-scoped report" : "Waiting for verified report"}</small>
           <small>{report ? "Through " + formatTimestamp(report.windowEnd) : "No estimate substituted"}</small>
           {report?.refreshFailed && <small role="status">Refresh failed · previous report only</small>}
+        </div>
+        <div>
+          <span>Open net P&amp;L · now</span>
+          <strong data-testid="simple-open-pnl" data-tone={openPnl == null ? "neutral" : Number(openPnl) < 0 ? "negative" : Number(openPnl) > 0 ? "positive" : "neutral"}>{openDisplay}</strong>
+          <small>{oldestMark != null && Number.isFinite(oldestMark) ? "Oldest mark " + formatTimestamp(new Date(oldestMark).toISOString())
+            : position.emptyConfirmed ? "No tracked open positions" : "Awaiting verified broker marks"}</small>
+        </div>
+        <a href="#simple-open-positions">
+          <span>Open positions</span>
+          <strong data-testid="simple-open-position-count">{position.countLabel}</strong>
+          <small>{unsettledPositions ? "Includes unresolved exposure" : "View position details ↗"}</small>
+        </a>
+        <div>
+          <span>Position feed</span>
+          <strong>{feedStatus === "CURRENT" ? "Current" : feedStatus === "PENDING" ? "Checking" : "Delayed"}</strong>
+          <small>{props.positionReadAt ? "Received " + formatTimestamp(props.positionReadAt) : "Awaiting snapshot"}</small>
         </div>
       </div>
       <div className="simple-trader__status" role="status" data-testid="simple-session-status">
@@ -172,8 +223,6 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
       <div className="simple-trader__metrics">
         <div><span>{report?.refreshFailed ? "Last known closed · 24h" : "Closed · 24h"}</span><strong>{summary?.totalTrades ?? "—"}</strong></div>
         <div><span>{report?.refreshFailed ? "Last known win rate · 24h" : "Win rate · 24h"}</span><strong>{summary?.unresolvedPnlCount === 0 && summary.winRate != null ? (summary.winRate * 100).toFixed(1) + "%" : "—"}</strong></div>
-        <div><span>Positions</span><strong>{position.countLabel}</strong></div>
-        <div><span>Open P&amp;L</span><strong>{openDisplay}</strong></div>
       </div>
       {outcomeCounts && summary && (
         <div className="simple-trader__outcomes">
@@ -204,7 +253,7 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
         </div>
       )}
       <div className="simple-trader__footer">
-        <span>Realized and open P&amp;L are separate. Ring is decorative, not a confidence or progress meter.</span>
+        <span>Combined P&amp;L adds the rolling 24-hour realized net and currently verified open net values for tracked positions in this account. These are separate refreshed snapshots, not a lifetime return or a broker equity total. Ring motion is decorative.</span>
         <Link href={props.historyHref} prefetch={false}>View trade history</Link>
       </div>
     </section>

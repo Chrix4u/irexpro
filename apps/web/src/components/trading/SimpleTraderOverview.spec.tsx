@@ -1,14 +1,17 @@
 import { render, screen } from "@testing-library/react";
+import type { LivePositionRowView } from "@irexpro/types/live-account";
+import { sumDecimalStrings } from "@/lib/exact-decimal-sum";
+import { positionSetIdentity } from "@/lib/open-position-feed";
 import { SimpleTraderOverview, type SimpleTraderOverviewProps } from "./SimpleTraderOverview";
 
 const broker = { id:"demo-a", brokerId:"pepperstone-ctrader", brokerName:"Pepperstone", displayName:"Demo", accountType:"DEMO" } as SimpleTraderOverviewProps["broker"];
 const allocation = { brokerConnectionId:"demo-a", brokerEquity:"10000.00", accountCurrency:"USD" } as SimpleTraderOverviewProps["allocation"];
-const report = { brokerConnectionId:"demo-a", windowEnd:"2026-12-03T20:00:00Z", summary:{ netRealisedPnl:"-12.40", accountCurrency:"USD", totalTrades:7, wins:4, losses:3, unresolvedPnlCount:0, winRate:4/7 } } as SimpleTraderOverviewProps["report"];
+const report = { brokerConnectionId:"demo-a", windowEnd:"2026-12-03T20:00:00Z", positionSetAtWindowEnd:"[]", summary:{ netRealisedPnl:"-12.40", accountCurrency:"USD", totalTrades:7, wins:4, losses:3, unresolvedPnlCount:0, winRate:4/7 } } as SimpleTraderOverviewProps["report"];
 const base: SimpleTraderOverviewProps = {
   broker, allocation, report, sessionKnown:true, session:null, controlsVerified:true, protectionMessage:null, runtimeWarning:null,
-  brokerAuthorizationRequired:false, positions:[], positionFeedStatus:"CURRENT", paperExecutionScope:null,
+  brokerAuthorizationRequired:false, positions:[], positionFeedStatus:"CURRENT", positionReadAt:"2026-12-03T20:00:02Z", paperExecutionScope:null,
   formatMoney:(v,c)=>v==null?"—":v+" "+c, formatSignedMoney:(v,c)=>v==null?"—":v+" "+c,
-  formatTimestamp:(v)=>v??"—", sumDecimalStrings:()=>null, historyHref:"/trade/history?brokerConnectionId=demo-a",
+  formatTimestamp:(v)=>v??"—", sumDecimalStrings, historyHref:"/trade/history?brokerConnectionId=demo-a",
 };
 describe("Simple Mode broker-scoped presentation",()=>{
   it("shows negative realized result, verified equity and individual-trade win rate",()=>{
@@ -118,6 +121,57 @@ describe("Simple Mode broker-scoped presentation",()=>{
     render(<SimpleTraderOverview {...base} report={{...report!,refreshFailed:true}}/>);
     expect(screen.getByText("Last known closed · 24h")).toBeTruthy();
     expect(screen.getByText("Last known win rate · 24h")).toBeTruthy();
+  });
+  const positionRow = (overrides: Partial<LivePositionRowView> = {}): LivePositionRowView => ({
+    id:"position-a",brokerConnectionId:"demo-a",brokerName:"Pepperstone",environment:"DEMO",
+    instrument:"EURUSD",direction:"BUY",lotSize:"0.01",requestedEntryPrice:"1.1",fillPrice:"1.1",
+    accountCurrency:"USD",currentPrice:"1.101",markSource:"PROVIDER",markObservedAt:"2026-12-03T20:00:01Z",
+    markIsStale:false,unrealisedPnl:"10.00",commission:"0",swap:"0",stopLoss:"1.09",takeProfit:"1.11",
+    trailingStopPips:null,status:"OPEN",openedAt:"2026-12-03T19:58:00Z",createdAt:"2026-12-03T19:57:59Z",...overrides,
+  });
+  const pnlReport = (rows: LivePositionRowView[]) => ({
+    ...report!, positionSetAtWindowEnd:positionSetIdentity(rows,"demo-a"),
+    summary:{...report!.summary,netRealisedPnl:"30.20"},
+  });
+  it("adds closed and open net P&L and follows moving marks without changing the realized total",()=>{
+    const rows=[positionRow()];
+    const {rerender}=render(<SimpleTraderOverview {...base} positions={rows} report={pnlReport(rows)}/>);
+    expect(screen.getByTestId("simple-combined-pnl").textContent).toBe("40.2 USD");
+    expect(screen.getByTestId("simple-realised-pnl").textContent).toBe("30.20 USD");
+    expect(screen.getByTestId("simple-open-position-count").textContent).toBe("1 open");
+    rerender(<SimpleTraderOverview {...base} positions={[positionRow({unrealisedPnl:"-5.23"})]} report={pnlReport(rows)}/>);
+    expect(screen.getByTestId("simple-combined-pnl").textContent).toBe("24.97 USD");
+  });
+  it("adds multiple verified positions of the selected account only and links their details",()=>{
+    const rows=[positionRow(),positionRow({id:"position-b",unrealisedPnl:"-2.15"}),positionRow({id:"other",brokerConnectionId:"live-b",unrealisedPnl:"9999"})];
+    render(<SimpleTraderOverview {...base} positions={rows} report={pnlReport(rows)}/>);
+    expect(screen.getByTestId("simple-combined-pnl").textContent).toBe("38.05 USD");
+    expect(screen.getByTestId("simple-open-position-count").textContent).toBe("2 open");
+    expect(screen.getByTestId("simple-open-position-count").closest("a")?.getAttribute("href")).toBe("#simple-open-positions");
+  });
+  it("withholds the combined figure until the closed report catches up with a closure or partial close",()=>{
+    const rows=[positionRow()];
+    const {rerender}=render(<SimpleTraderOverview {...base} positions={rows} report={pnlReport(rows)}/>);
+    rerender(<SimpleTraderOverview {...base} positions={[]} report={pnlReport(rows)}/>);
+    expect(screen.getByTestId("simple-combined-pnl").textContent).toBe("Unavailable");
+    expect(screen.getByText("Synchronizing position changes")).toBeTruthy();
+    rerender(<SimpleTraderOverview {...base} positions={[positionRow({lotSize:"0.005"})]} report={pnlReport(rows)}/>);
+    expect(screen.getByTestId("simple-combined-pnl").textContent).toBe("Unavailable");
+    rerender(<SimpleTraderOverview {...base} positions={[]} report={pnlReport([])}/>);
+    expect(screen.getByTestId("simple-combined-pnl").textContent).toBe("30.2 USD");
+  });
+  it("does not mix currencies or invent marks or settled positions",()=>{
+    const rows=[positionRow()];
+    const {rerender}=render(<SimpleTraderOverview {...base} positions={rows} report={pnlReport(rows)}/>);
+    for(const override of [{markIsStale:true},{unrealisedPnl:null},{markSource:null},{markObservedAt:null},{accountCurrency:"EUR"},{status:"RECONCILIATION_PENDING" as const}]){
+      const changed=[positionRow(override)];
+      rerender(<SimpleTraderOverview {...base} positions={changed} report={pnlReport(changed)}/>);
+      expect(screen.getByTestId("simple-combined-pnl").textContent).toBe("Unavailable");
+    }
+    rerender(<SimpleTraderOverview {...base} positions={rows} report={{...pnlReport(rows),refreshFailed:true}}/>);
+    expect(screen.getByTestId("simple-combined-pnl").textContent).toBe("Unavailable");
+    rerender(<SimpleTraderOverview {...base} positions={rows} report={pnlReport(rows)} positionFeedStatus="STALE"/>);
+    expect(screen.getByTestId("simple-combined-pnl").textContent).toBe("Unavailable");
   });
   it("keeps blocked active sessions visually non-active",()=>{
     const session={brokerConnectionId:"demo-a",status:"ACTIVE"} as SimpleTraderOverviewProps["session"];

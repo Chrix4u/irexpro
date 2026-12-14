@@ -229,6 +229,13 @@ describe('loadLiveAccountPositions runtime guards', () => {
     expect(requestMock).toHaveBeenCalledWith('/live-account/positions?connectionId=conn-other');
   });
 
+  it('rejects incomplete and duplicate position snapshots', async () => {
+    requestMock.mockResolvedValue({ positions: [positionRow()], total: 2 });
+    await expect(loadLiveAccountPositions()).rejects.toThrow('Live account positions contract mismatch');
+    requestMock.mockResolvedValue({ positions: [positionRow(), positionRow()], total: 2 });
+    await expect(loadLiveAccountPositions()).rejects.toThrow('Live account positions contract mismatch');
+  });
+
   it('accepts position rows with environment UNKNOWN', async () => {
     requestMock.mockResolvedValue({ positions: [positionRow()], total: 1 });
 

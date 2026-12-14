@@ -487,7 +487,8 @@ function isLiveAccountPositionsView(
   return (
     Array.isArray(value.positions) &&
     value.positions.every(isLivePositionRowView) &&
-    isNonNegativeInteger(value.total)
+    isNonNegativeInteger(value.total) && value.total === value.positions.length &&
+    new Set(value.positions.map(position => position.id)).size === value.positions.length
   );
 }
 
