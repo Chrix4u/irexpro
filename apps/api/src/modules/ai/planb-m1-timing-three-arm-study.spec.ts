@@ -52,9 +52,7 @@ const runner = require('../../../scripts/research-planb-m1-timing-three-arm-stud
     timingAndOtherGates: Array<Record<string, unknown>>;
     infrastructureUnavailable: number;
   };
-  runPlanBM1TimingThreeArmStudy: (
-    input: Record<string, unknown>,
-  ) => Promise<ThreeArmStudyReport>;
+  runPlanBM1TimingThreeArmStudy: (input: Record<string, unknown>) => Promise<ThreeArmStudyReport>;
 };
 
 const userId = '11111111-1111-4111-8111-111111111111';
@@ -178,10 +176,7 @@ describe('Plan-B / M1 timing three-arm entry-timing research study', () => {
 
   it('links delayed entries to strictly later timing-consistent decisions on the same market path', async () => {
     const client = new FakeClient(
-      [
-        decision('2026-12-10T12:00:00Z'),
-        armA('2026-12-10T12:35:00Z'),
-      ],
+      [decision('2026-12-10T12:00:00Z'), armA('2026-12-10T12:35:00Z')],
       [
         ...quoteBars('2026-12-10T12:01:00.000Z', 15), // immediate hypothetical path
         ...quoteBars('2026-12-10T12:36:00.000Z', 15), // delayed actual path
@@ -209,17 +204,14 @@ describe('Plan-B / M1 timing three-arm entry-timing research study', () => {
     );
     const report = await study(client);
     expect(new Date(report.holdout.splitAt).getTime()).toBe(
-      new Date(since).getTime() + 0.75 * (new Date(snapshotAt).getTime() - new Date(since).getTime()),
+      new Date(since).getTime() +
+        0.75 * (new Date(snapshotAt).getTime() - new Date(since).getTime()),
     );
-    const evaluated = [
-      '2026-12-10T12:00:00Z',
-      '2026-12-10T18:00:00Z',
-      '2026-12-10T19:40:00Z',
-    ].map((t) => new Date(t).getTime());
+    const evaluated = ['2026-12-10T12:00:00Z', '2026-12-10T18:00:00Z', '2026-12-10T19:40:00Z'].map(
+      (t) => new Date(t).getTime(),
+    );
     const splitAt = new Date(report.holdout.splitAt).getTime();
-    const crossing = evaluated.filter(
-      (t) => t < splitAt && t + 16 * 60_000 > splitAt,
-    ).length;
+    const crossing = evaluated.filter((t) => t < splitAt && t + 16 * 60_000 > splitAt).length;
     expect(report.holdout.purgedEpisodes).toBe(crossing);
     const scoredEpisodes =
       report.holdout.development.armA.episodes +

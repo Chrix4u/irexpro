@@ -55,9 +55,7 @@ function timingBlockersOf(row) {
 }
 
 function governanceBlockersOf(row) {
-  return blockersOf(row).filter(
-    (v) => !TIMING_REJECT.has(v) && !INFRA_BLOCKERS.has(v),
-  );
+  return blockersOf(row).filter((v) => !TIMING_REJECT.has(v) && !INFRA_BLOCKERS.has(v));
 }
 
 function infraBlockersOf(row) {
@@ -116,9 +114,7 @@ function selectStudyEpisodes(rows) {
   const armA = selectEpisodeLeadersGeneric(rows, (row) => {
     if (!isPlanBAdmitted(row)) return false;
     if (infraBlockersOf(row).length > 0) return false;
-    return (
-      timingBlockersOf(row).length === 0 && governanceBlockersOf(row).length === 0
-    );
+    return timingBlockersOf(row).length === 0 && governanceBlockersOf(row).length === 0;
   });
 
   const timingRejected = selectEpisodeLeadersGeneric(rows, (row) => {
@@ -130,9 +126,7 @@ function selectStudyEpisodes(rows) {
   const armB = timingRejected.filter(
     (row) => timingBlockersOf(row).length > 0 && governanceBlockersOf(row).length === 0,
   );
-  const timingAndOtherGates = timingRejected.filter(
-    (row) => governanceBlockersOf(row).length > 0,
-  );
+  const timingAndOtherGates = timingRejected.filter((row) => governanceBlockersOf(row).length > 0);
 
   return { armA, armB, timingAndOtherGates, infrastructureUnavailable };
 }
@@ -165,9 +159,7 @@ function linkDelayedEntries(armBLeaders, armALeaders, linkageMinutes) {
 
 function maxDrawdownR(netRSequence) {
   const ordered = netRSequence
-    .map((item) =>
-      typeof item === 'object' && item !== null ? item : { at: null, netR: item },
-    )
+    .map((item) => (typeof item === 'object' && item !== null ? item : { at: null, netR: item }))
     .filter((item) => Number.isFinite(item.netR))
     .sort((a, b) => new Date(a.at ?? 0).getTime() - new Date(b.at ?? 0).getTime());
   if (ordered.length < 2) return null;
@@ -357,12 +349,7 @@ function differentialOf(links, outcomesByLeader) {
   for (const link of links) {
     const immediate = outcomesByLeader.get(link.origin);
     const delayed = link.delayed ? outcomesByLeader.get(link.delayed) : null;
-    if (
-      immediate &&
-      immediate.state === 'OBSERVED' &&
-      delayed &&
-      delayed.state === 'OBSERVED'
-    ) {
+    if (immediate && immediate.state === 'OBSERVED' && delayed && delayed.state === 'OBSERVED') {
       const diff = delayed.netR - immediate.netR;
       diffs.push(diff);
       group.totalDelayedMinusImmediateR += diff;
@@ -376,9 +363,7 @@ function differentialOf(links, outcomesByLeader) {
     group.meanDelayedMinusImmediateR = Number(
       (group.totalDelayedMinusImmediateR / diffs.length).toFixed(4),
     );
-    group.totalDelayedMinusImmediateR = Number(
-      group.totalDelayedMinusImmediateR.toFixed(4),
-    );
+    group.totalDelayedMinusImmediateR = Number(group.totalDelayedMinusImmediateR.toFixed(4));
   }
   return group;
 }
@@ -487,8 +472,7 @@ async function runPlanBM1TimingThreeArmStudy({
             .filter(Number.isFinite)
             .sort((a, b) => a - b);
           let gaps = 0;
-          for (let i = 1; i < times.length; i += 1)
-            if (times[i] - times[i - 1] > 60_000) gaps += 1;
+          for (let i = 1; i < times.length; i += 1) if (times[i] - times[i - 1] > 60_000) gaps += 1;
           return [
             instrument,
             {
@@ -591,20 +575,14 @@ async function runPlanBM1TimingThreeArmStudy({
         purgeHorizonMinutes: OBSERVATION_HORIZON_MS / 60_000,
         purgedEpisodes: split.purged.length,
         development: {
-          armA: summarizeOutcomes(
-            devOutcomes.filter((o) => o && o.timingBlockers.length === 0),
-          ),
-          armB: summarizeOutcomes(
-            devOutcomes.filter((o) => o && o.timingBlockers.length > 0),
-          ),
+          armA: summarizeOutcomes(devOutcomes.filter((o) => o && o.timingBlockers.length === 0)),
+          armB: summarizeOutcomes(devOutcomes.filter((o) => o && o.timingBlockers.length > 0)),
         },
         untouchedHoldout: {
           armA: summarizeOutcomes(
             holdoutOutcomes.filter((o) => o && o.timingBlockers.length === 0),
           ),
-          armB: summarizeOutcomes(
-            holdoutOutcomes.filter((o) => o && o.timingBlockers.length > 0),
-          ),
+          armB: summarizeOutcomes(holdoutOutcomes.filter((o) => o && o.timingBlockers.length > 0)),
         },
       },
       limitations: [
@@ -700,8 +678,6 @@ module.exports = {
 };
 if (require.main === module)
   main().catch(() => {
-    console.error(
-      'PLANB_M1_TIMING_THREE_ARM_STUDY_FAILED read-only study could not be completed',
-    );
+    console.error('PLANB_M1_TIMING_THREE_ARM_STUDY_FAILED read-only study could not be completed');
     process.exitCode = 1;
   });

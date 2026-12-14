@@ -71,7 +71,9 @@ function fakeClient({ rows = [], candles = [], demoScope = true } = {}) {
     query: async (sql, params) => {
       calls.push({ sql, params });
       if (sql.includes('CURRENT_TIMESTAMP AS "snapshotAt"'))
-        return { rows: demoScope ? [{ snapshotAt: SNAPSHOT, brokerId: 'pepperstone-ctrader' }] : [] };
+        return {
+          rows: demoScope ? [{ snapshotAt: SNAPSHOT, brokerId: 'pepperstone-ctrader' }] : [],
+        };
       if (sql.includes('FROM trading.m1_tactical_decisions')) return { rows };
       if (sql.includes('FROM market_data.provider_quote_candles')) return { rows: candles };
       return { rows: [] };
@@ -102,10 +104,7 @@ test('study is research-only and can never authorize broker orders', async () =>
   const executedSql = client.calls.map((c) => c.sql);
   assert.match(executedSql[0], /REPEATABLE READ READ ONLY/);
   assert.equal(executedSql.at(-1), 'COMMIT');
-  assert.doesNotMatch(
-    executedSql.join(' '),
-    /\b(?:INSERT|UPDATE|DELETE|ALTER|DROP|GRANT)\b/i,
-  );
+  assert.doesNotMatch(executedSql.join(' '), /\b(?:INSERT|UPDATE|DELETE|ALTER|DROP|GRANT)\b/i);
   // The runner must only touch the three read-only evidence sources.
   for (const sql of executedSql.filter((s) => s.includes('FROM trading.')))
     assert.ok(sql.includes('m1_tactical_decisions'));
@@ -121,7 +120,10 @@ test('DEMO-only scope is enforced and LIVE accounts are unreachable', async () =
     runPlanBM1TimingThreeArmStudy(baseInput(client)),
     /CTRADER_DEMO_SCOPE_UNAVAILABLE/,
   );
-  assert.equal(client.calls.some((c) => c.sql.includes('FROM trading.m1_tactical_decisions')), false);
+  assert.equal(
+    client.calls.some((c) => c.sql.includes('FROM trading.m1_tactical_decisions')),
+    false,
+  );
   assert.equal(client.calls.at(-1).sql, 'ROLLBACK');
 });
 
@@ -250,19 +252,21 @@ test('outcome evaluation is strictly causal: bars begin after the decision minut
   const armB = report.arms.ARM_B_OBSERVATIONAL;
   assert.equal(armB.observed, 1);
   assert.equal(armB.netR, 0.5);
-  assert.ok(candles.every((c) => new Date(c.timestamp).getTime() > new Date(evaluatedAt).getTime()));
+  assert.ok(
+    candles.every((c) => new Date(c.timestamp).getTime() > new Date(evaluatedAt).getTime()),
+  );
 });
 
 test('missing or incomplete candles are unobservable, never wins or losses', async () => {
-  const rows = [
-    decision('2026-12-10T12:00:00Z'),
-    decision('2026-12-10T13:00:00Z'),
-  ];
+  const rows = [decision('2026-12-10T12:00:00Z'), decision('2026-12-10T13:00:00Z')];
   const base = new Date('2026-12-10T13:00:00Z').getTime();
   const shortCandles = Array.from({ length: 14 }, (_, i) => ({
     instrument: 'EURUSD',
     timestamp: new Date(base + 60_000 + i * 60_000).toISOString(),
-    open: 1.1, high: 1.1, low: 1.1, close: 1.1,
+    open: 1.1,
+    high: 1.1,
+    low: 1.1,
+    close: 1.1,
   }));
   const client = fakeClient({ rows, candles: shortCandles });
   const report = await runPlanBM1TimingThreeArmStudy(
@@ -328,7 +332,14 @@ test('metrics are computed only from observed episodes, chronologically', () => 
   assert.equal(profitFactorOf([1, 2, -1]), 3);
   assert.equal(profitFactorOf([1, 1]), null);
   assert.equal(profitFactorOf([]), null);
-  assert.equal(maxDrawdownR([{ at: 1, netR: 1 }, { at: 2, netR: -3 }, { at: 3, netR: 1 }]), 3);
+  assert.equal(
+    maxDrawdownR([
+      { at: 1, netR: 1 },
+      { at: 2, netR: -3 },
+      { at: 3, netR: 1 },
+    ]),
+    3,
+  );
   assert.equal(maxDrawdownR([1]), null);
   const sharpe = perEpisodeSharpeOf([1, -1, 1, -1]);
   assert.equal(sharpe, 0);
@@ -371,7 +382,10 @@ test('full-window report separates arms, holdout and coverage with synthetic evi
     candles.push({
       instrument: 'EURUSD',
       timestamp: new Date(base + i * 60_000).toISOString(),
-      open: 1.1, high: 1.1002, low: 1.0998, close: 1.1001,
+      open: 1.1,
+      high: 1.1002,
+      low: 1.0998,
+      close: 1.1001,
     });
   const client = fakeClient({ rows, candles });
   const report = await runPlanBM1TimingThreeArmStudy(
