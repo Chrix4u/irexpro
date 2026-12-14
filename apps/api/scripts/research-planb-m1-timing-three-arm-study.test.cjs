@@ -38,6 +38,12 @@ function decision(evaluatedAt, overrides = {}) {
     planBRoute: 'TREND_CONTINUATION',
     planBRegimeAllowed: 'true',
     authorityBlockers: ['MULTIMODEL_CONTINUATION_TIMING_NOT_READY'],
+    finalBlockers: ['MULTIMODEL_CONTINUATION_TIMING_NOT_READY'],
+    authorityExecutable: false,
+    authorityPath: 'BLOCKED',
+    governanceEligible: true,
+    portfolioSnapshotAvailable: true,
+    executionAuthority: 'NONE',
     stopDistance: '0.0010',
     targetDistance: '0.0020',
     estimatedCostR: '0.05',
@@ -50,6 +56,10 @@ function armA(evaluatedAt, overrides = {}) {
     m1Route: 'M1_TREND_CONTINUATION',
     m1Reason: 'FRESH_M5_CONTINUATION',
     authorityBlockers: [],
+    finalBlockers: [],
+    authorityExecutable: true,
+    authorityPath: 'PRIMARY_PLAN_B',
+    executionAuthority: 'BROKER_NATIVE',
     ...overrides,
   });
 }
@@ -327,7 +337,7 @@ test('metrics are computed only from observed episodes, chronologically', () => 
   assert.equal(group.expectancyR, 0.5);
   assert.equal(group.profitFactor, 3); // 3.0 won / 1.0 lost
   assert.equal(group.maxDrawdownR, 1); // peak +1.0 -> trough -0.0? verified below
-  assert.equal(typeof group.perEpisodeSharpe, 'number');
+  assert.equal(group.perEpisodeSharpe, null);
 
   assert.equal(profitFactorOf([1, 2, -1]), 3);
   assert.equal(profitFactorOf([1, 1]), null);
@@ -409,4 +419,122 @@ test('full-window report separates arms, holdout and coverage with synthetic evi
   assert.ok(report.holdout.purgedEpisodes >= 0);
   assert.ok(Array.isArray(report.limitations) && report.limitations.length >= 5);
   assert.equal(report.holdout.untouchedHoldout.armA.episodes >= 0, true);
+});
+
+test('malformed or incomplete authority evidence never becomes an authorized observation', () => {
+  const rows = [
+    armA('2026-12-10T12:00:00Z', { finalBlockers: null }),
+    armA('2026-12-10T13:00:00Z', { authorityBlockers: null }),
+    decision('2026-12-10T14:00:00Z', { portfolioSnapshotAvailable: null }),
+    decision('2026-12-10T15:00:00Z', { governanceEligible: undefined }),
+  ];
+  const result = selectStudyEpisodes(rows);
+  assert.equal(result.incompleteEvidence, 4);
+  assert.equal(result.armA.length, 0);
+  assert.equal(result.armB.length, 0);
+});
+
+test('final scheduler blockers and authority outcomes are checked in addition to model blockers', () => {
+  const rows = [
+    armA('2026-12-10T12:00:00Z', {
+      finalBlockers: ['SESSION_INACTIVE'],
+      executionAuthority: 'NONE',
+    }),
+    decision('2026-12-10T13:00:00Z', {
+      finalBlockers: ['MULTIMODEL_CONTINUATION_TIMING_NOT_READY', 'EVENT_RISK_HIGH_IMPACT_BLOCK'],
+    }),
+    decision('2026-12-10T14:00:00Z', { governanceEligible: false }),
+    armA('2026-12-10T15:00:00Z', { authorityPath: 'HIGH_CONVICTION_RESCUE' }),
+    decision('2026-12-10T16:00:00Z', { executionAuthority: 'BROKER_NATIVE' }),
+    armA('2026-12-10T17:00:00Z'),
+  ];
+  const result = selectStudyEpisodes(rows);
+  assert.equal(result.armA.length, 1);
+  assert.equal(result.armB.length, 0);
+  assert.equal(result.timingAndOtherGates.length, 2);
+});
+
+test('same-instrument outcomes in each cohort cannot overlap across route or direction', () => {
+  const rows = [
+    decision('2026-12-10T12:00:00Z'),
+    decision('2026-12-10T12:07:00Z', { direction: 'SELL' }),
+    decision('2026-12-10T12:16:00Z', { direction: 'BUY', planBRoute: 'EARLY_TRANSITION' }),
+  ];
+  assert.deepEqual(
+    selectStudyEpisodes(rows).armB.map((x) => x.evaluatedAt),
+    ['2026-12-10T12:00:00Z', '2026-12-10T12:16:00Z'],
+  );
+});
+
+test('a delayed authorized leader cannot be reused for multiple origins', () => {
+  const b = [decision('2026-12-10T12:00:00Z'), decision('2026-12-10T12:30:00Z')];
+  const a = [armA('2026-12-10T13:00:00Z')];
+  const links = linkDelayedEntries(b, a, 120);
+  assert.equal(links[0].delayed, a[0]);
+  assert.equal(links[1].delayed, null);
+});
+
+test('delayed holdout comparisons exclude origin windows that can cross the fold or remain immature', async () => {
+  const rows = [
+    decision('2026-12-10T12:00:00Z'),
+    armA('2026-12-10T12:35:00Z'),
+    decision('2026-12-10T19:00:00Z'),
+    armA('2026-12-10T20:00:00Z'),
+    decision('2026-12-10T22:00:00Z'),
+  ];
+  const result = await runPlanBM1TimingThreeArmStudy(baseInput(fakeClient({ rows })));
+  assert.equal(result.holdout.delayedExcludedBoundaryOrImmature, 2);
+  assert.equal(result.holdout.delayedDevelopment.linkedPairs, 1);
+  assert.equal(result.holdout.delayedHoldout.linkedPairs, 0);
+  assert.equal(result.arms.ARM_C_DELAYED_UNTIL_M1.episodes, 1);
+});
+
+test('truncated decision windows fail closed rather than reporting a partial comparison', async () => {
+  const client = fakeClient({ rows: [armA('2026-12-10T12:00:00Z'), armA('2026-12-10T13:00:00Z')] });
+  await assert.rejects(
+    runPlanBM1TimingThreeArmStudy(baseInput(client, { maxDecisions: 1 })),
+    /TRUNCATED_DECISION_WINDOW/,
+  );
+  assert.equal(client.calls.at(-1).sql, 'ROLLBACK');
+  assert.equal(
+    client.calls.some((c) => c.sql.includes('FROM market_data.provider_quote_candles')),
+    false,
+  );
+});
+
+test('unsupported linkage values fail closed, not silently produce an empty arm', async () => {
+  const client = fakeClient();
+  await assert.rejects(
+    runPlanBM1TimingThreeArmStudy(baseInput(client, { linkageMinutes: 45 })),
+    /INVALID_LINKAGE_MINUTES/,
+  );
+  assert.equal(client.calls.length, 0);
+});
+
+test('invalid OHLC ordering is unobservable even if a supplied evaluator would return a result', async () => {
+  const client = fakeClient({
+    rows: [decision('2026-12-10T12:00:00Z')],
+    candles: [
+      {
+        instrument: 'EURUSD',
+        timestamp: '2026-12-10T12:01:00Z',
+        open: 1.1,
+        high: 1.09,
+        low: 1.08,
+        close: 1.1,
+      },
+    ],
+  });
+  const result = await runPlanBM1TimingThreeArmStudy(
+    baseInput(client, { evaluateOutcome: () => observable(2) }),
+  );
+  assert.equal(result.arms.ARM_B_OBSERVATIONAL.unobservable, 1);
+});
+
+test('an empty eligible decision window is explicitly unavailable rather than zero-loss evidence', async () => {
+  const result = await runPlanBM1TimingThreeArmStudy(baseInput(fakeClient()));
+  assert.equal(result.dataStatus, 'NO_MATCHING_DECISIONS');
+  assert.equal(result.arms.ARM_A_MANDATORY_M1.expectancyR, null);
+  assert.equal(result.dataCoverage.USDCHF.observedQuoteCandles, 0);
+  assert.equal(result.dataCoverage.USDCHF.missingMinutesWithinCoverage, null);
 });

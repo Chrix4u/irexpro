@@ -12,13 +12,13 @@
 //                          authority blocker (hypothetical immediate entry).
 //   ARM_C_DELAYED_UNTIL_M1 — same episode key as an ARM-B leader, entered at
 //                          the first later decision where timing is consistent
-//                          (the trade the current system actually takes, later).
+//                          (a later recorded authorized decision).
 //
 // All three arms share the causal 15-bar completed-M1 outcome evaluator so
 // differences come from entry timing on identical market paths, not from
 // different outcome definitions. DEMO scope only; LIVE is never read.
 
-const ARTIFACT = 'planb-m1-timing-three-arm-study-v1';
+const ARTIFACT = 'planb-m1-timing-three-arm-study-v2';
 const POLICY = 'm1-tactical-v2-m5-lifecycle';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -36,9 +36,68 @@ const {
   TIMING_REJECT,
   SCOPE_SQL,
   ACTIVE_DEMO_CONNECTION_SQL,
-  DECISIONS_SQL,
   CANDLES_SQL,
 } = require('./audit-planb-m1-timing-counterfactual.cjs');
+
+// The shipped audit only selects authority-level blockers. This study also
+// needs the final recorded scheduler blockers and execution decision.
+const DECISIONS_SQL = `
+  SELECT id, bar_time AS "barTime", evaluated_at AS "evaluatedAt",
+    instrument, direction, route, execution_authority AS "executionAuthority",
+    blockers AS "finalBlockers",
+    candidate->>'stopDistance' AS "stopDistance",
+    candidate->>'targetDistance' AS "targetDistance",
+    governance #>> '{multimodelGovernance,estimatedExecutionCostR}' AS "estimatedCostR",
+    governance #>> '{multimodelEnsemble,paperAdmitted}' AS "planBAdmitted",
+    governance #>> '{multimodelEnsemble,regime}' AS "planBRegime",
+    governance #>> '{multimodelEnsemble,strategyRoute}' AS "planBRoute",
+    governance #>> '{multimodelEnsemble,regimeAllowed}' AS "planBRegimeAllowed",
+    governance #>> '{routeDecision,reason}' AS "m1Reason",
+    governance #>> '{multimodelAuthority,m1TimingRoute}' AS "m1Route",
+    governance #> '{multimodelAuthority,blockers}' AS "authorityBlockers",
+    governance #> '{multimodelAuthority,executable}' AS "authorityExecutable",
+    governance #>> '{multimodelAuthority,authorityPath}' AS "authorityPath",
+    governance #> '{multimodelGovernance,paperExecutionEligible}' AS "governanceEligible",
+    governance -> 'multimodelPortfolioSnapshotAvailable' AS "portfolioSnapshotAvailable"
+  FROM trading.m1_tactical_decisions
+  WHERE user_id = $1 AND broker_connection_id = $2
+    AND policy_version = $3
+    AND evaluated_at >= $4::timestamptz
+    AND evaluated_at <= $5::timestamptz
+    AND governance #>> '{multimodelEnsemble,artifact}' = 'plan-b-multimodel-shadow-v4'
+    AND governance #>> '{multimodelGovernance,driftModelVersion}' = 'triple-route-direction-aligned-momentum-v4'
+  ORDER BY evaluated_at, bar_time, id
+  LIMIT $6::int
+`;
+
+function validBlockers(values) {
+  return (
+    Array.isArray(values) && values.every((value) => typeof value === 'string' && value.length > 0)
+  );
+}
+
+function validEvidence(row) {
+  return (
+    validBlockers(row.authorityBlockers) &&
+    validBlockers(row.finalBlockers) &&
+    typeof row.authorityExecutable === 'boolean' &&
+    typeof row.governanceEligible === 'boolean' &&
+    typeof row.portfolioSnapshotAvailable === 'boolean' &&
+    ['NONE', 'BROKER_NATIVE', 'PAPER_ONLY_RESEARCH'].includes(row.executionAuthority)
+  );
+}
+
+function nonOverlapping(leaders) {
+  const until = new Map();
+  return [...leaders]
+    .sort((a, b) => new Date(a.evaluatedAt) - new Date(b.evaluatedAt))
+    .filter((row) => {
+      const at = new Date(row.evaluatedAt).getTime();
+      if (!Number.isFinite(at) || at < (until.get(row.instrument) ?? -Infinity)) return false;
+      until.set(row.instrument, at + OBSERVATION_HORIZON_MS);
+      return true;
+    });
+}
 
 function validNumber(value) {
   if (value == null || value === '') return null;
@@ -47,7 +106,9 @@ function validNumber(value) {
 }
 
 function blockersOf(row) {
-  return Array.isArray(row.authorityBlockers) ? row.authorityBlockers : [];
+  return validEvidence(row)
+    ? [...new Set([...row.authorityBlockers, ...row.finalBlockers])]
+    : ['MISSING_DECISION_EVIDENCE'];
 }
 
 function timingBlockersOf(row) {
@@ -108,43 +169,61 @@ function selectEpisodeLeadersGeneric(rows, admit) {
  */
 function selectStudyEpisodes(rows) {
   const infrastructureUnavailable = rows.filter(
-    (row) => isPlanBAdmitted(row) && infraBlockersOf(row).length > 0,
+    (row) =>
+      isPlanBAdmitted(row) &&
+      (row.portfolioSnapshotAvailable === false || infraBlockersOf(row).length > 0),
   ).length;
-
-  const armA = selectEpisodeLeadersGeneric(rows, (row) => {
-    if (!isPlanBAdmitted(row)) return false;
-    if (infraBlockersOf(row).length > 0) return false;
-    return timingBlockersOf(row).length === 0 && governanceBlockersOf(row).length === 0;
-  });
-
-  const timingRejected = selectEpisodeLeadersGeneric(rows, (row) => {
-    if (!isPlanBAdmitted(row)) return false;
-    if (infraBlockersOf(row).length > 0) return false;
-    return timingBlockersOf(row).length > 0;
-  });
-
-  const armB = timingRejected.filter(
-    (row) => timingBlockersOf(row).length > 0 && governanceBlockersOf(row).length === 0,
+  const incompleteEvidence = rows.filter(
+    (row) => isPlanBAdmitted(row) && !validEvidence(row),
+  ).length;
+  const complete = rows.filter(
+    (row) => isPlanBAdmitted(row) && validEvidence(row) && row.portfolioSnapshotAvailable === true,
   );
-  const timingAndOtherGates = timingRejected.filter((row) => governanceBlockersOf(row).length > 0);
-
-  return { armA, armB, timingAndOtherGates, infrastructureUnavailable };
+  const clean = (row) =>
+    row.authorityExecutable === true &&
+    row.authorityPath === 'PRIMARY_PLAN_B' &&
+    row.governanceEligible === true &&
+    row.executionAuthority === 'BROKER_NATIVE' &&
+    blockersOf(row).length === 0;
+  const rejected = (row) =>
+    row.authorityExecutable === false &&
+    row.executionAuthority === 'NONE' &&
+    timingBlockersOf(row).length > 0 &&
+    infraBlockersOf(row).length === 0;
+  const armA = nonOverlapping(selectEpisodeLeadersGeneric(complete, clean));
+  const armB = nonOverlapping(
+    selectEpisodeLeadersGeneric(
+      complete,
+      (row) =>
+        rejected(row) && row.governanceEligible === true && governanceBlockersOf(row).length === 0,
+    ),
+  );
+  const timingAndOtherGates = nonOverlapping(
+    selectEpisodeLeadersGeneric(
+      complete,
+      (row) =>
+        rejected(row) && (row.governanceEligible !== true || governanceBlockersOf(row).length > 0),
+    ),
+  );
+  return { armA, armB, timingAndOtherGates, infrastructureUnavailable, incompleteEvidence };
 }
 
 /**
  * ARM C linkage: for each scored ARM-B leader, the first strictly later,
- * timing-consistent, governance-clean episode of the same key (i.e. the row
- * the current system actually entered) within the predeclared linkage window.
+ * timing-consistent, governance-clean episode of the same key (i.e. a later recorded authorized decision) within the predeclared linkage window.
  * Only decision-time information recorded before the later evaluation is used.
  */
 function linkDelayedEntries(armBLeaders, armALeaders, linkageMinutes) {
   const linkageMs = linkageMinutes * 60_000;
   const links = [];
-  for (const origin of armBLeaders) {
+  const used = new Set();
+  for (const origin of [...armBLeaders].sort(
+    (a, b) => new Date(a.evaluatedAt) - new Date(b.evaluatedAt),
+  )) {
     const originAt = new Date(origin.evaluatedAt).getTime();
     let best = null;
     for (const candidate of armALeaders) {
-      if (!sameEpisodeKey(origin, candidate)) continue;
+      if (used.has(candidate) || !sameEpisodeKey(origin, candidate)) continue;
       const candidateAt = new Date(candidate.evaluatedAt).getTime();
       if (!(candidateAt > originAt)) continue;
       if (candidateAt - originAt > linkageMs) continue;
@@ -152,6 +231,7 @@ function linkDelayedEntries(armBLeaders, armALeaders, linkageMinutes) {
         best = candidate;
       }
     }
+    if (best) used.add(best);
     links.push({ origin, delayed: best });
   }
   return links;
@@ -269,8 +349,10 @@ function summarizeOutcomes(outcomes) {
     group.expectancyR = Number((group.netR / group.observed).toFixed(4));
     group.profitFactor = profitFactorOf(scored.map((s) => s.netR));
     group.maxDrawdownR = maxDrawdownR(scored);
-    group.perEpisodeSharpe = perEpisodeSharpeOf(scored.map((s) => s.netR));
-    group.statisticallyMeaningful = group.observed >= 30;
+    group.perEpisodeSharpe =
+      group.observed >= 30 ? perEpisodeSharpeOf(scored.map((s) => s.netR)) : null;
+    // A sample-count threshold alone is not statistical significance.
+    group.statisticallyMeaningful = false;
   }
   return group;
 }
@@ -316,6 +398,24 @@ function observeLeader(leader, candlesByInstrument, evaluateOutcome) {
   const stopDistance = validNumber(leader.stopDistance);
   const targetDistance = validNumber(leader.targetDistance);
   const cost = validNumber(leader.estimatedCostR);
+  const bars = candlesByInstrument.get(leader.instrument) || [];
+  const at = new Date(leader.evaluatedAt).getTime();
+  const window = bars.filter((bar) => {
+    const t = new Date(bar.timestamp).getTime();
+    return t >= at + 60_000 && t < at + OBSERVATION_HORIZON_MS;
+  });
+  if (
+    window.some((bar) => {
+      const [o, h, l, c] = [bar.open, bar.high, bar.low, bar.close].map(validNumber);
+      return (
+        ![o, h, l, c].every((v) => v !== null && v > 0) ||
+        l > Math.min(o, c) ||
+        h < Math.max(o, c) ||
+        l > h
+      );
+    })
+  )
+    return null;
   if (
     (leader.direction === 'BUY' || leader.direction === 'SELL') &&
     stopDistance > 0 &&
@@ -337,7 +437,9 @@ function observeLeader(leader, candlesByInstrument, evaluateOutcome) {
 
 function differentialOf(links, outcomesByLeader) {
   const group = {
-    linkedPairs: links.length,
+    linkedPairs: links.length, // legacy field: number of mature eligible origins, not matched fills
+    matchedOrigins: links.filter((link) => link.delayed !== null).length,
+    unmatchedOrigins: links.filter((link) => link.delayed === null).length,
     bothObservable: 0,
     delayedBetter: 0,
     immediateBetter: 0,
@@ -386,7 +488,7 @@ function validateStudyInput({
     throw new Error('INVALID_AUDIT_LIMIT');
   if (!Number.isFinite(holdoutFraction) || holdoutFraction <= 0 || holdoutFraction > 0.5)
     throw new Error('INVALID_HOLDOUT_FRACTION');
-  if (!Number.isInteger(linkageMinutes) || linkageMinutes < 15 || linkageMinutes > 720)
+  if (!LINKAGE_SENSITIVITY_MINUTES.includes(linkageMinutes))
     throw new Error('INVALID_LINKAGE_MINUTES');
   return { from, maxDecisions, holdoutFraction, linkageMinutes };
 }
@@ -444,10 +546,11 @@ async function runPlanBM1TimingThreeArmStudy({
         POLICY,
         from.toISOString(),
         latestEvaluated.toISOString(),
-        validated.maxDecisions,
+        validated.maxDecisions + 1,
       ])
     ).rows;
 
+    if (rows.length > validated.maxDecisions) throw new Error('TRUNCATED_DECISION_WINDOW');
     const episodes = selectStudyEpisodes(rows);
     const candles = (
       await client.query(CANDLES_SQL, [
@@ -472,7 +575,9 @@ async function runPlanBM1TimingThreeArmStudy({
             .filter(Number.isFinite)
             .sort((a, b) => a - b);
           let gaps = 0;
-          for (let i = 1; i < times.length; i += 1) if (times[i] - times[i - 1] > 60_000) gaps += 1;
+          for (let i = 1; i < times.length; i += 1)
+            if (times[i] - times[i - 1] > 60_000)
+              gaps += Math.max(0, Math.floor((times[i] - times[i - 1]) / 60_000) - 1);
           return [
             instrument,
             {
@@ -484,6 +589,16 @@ async function runPlanBM1TimingThreeArmStudy({
           ];
         }),
     );
+
+    for (const instrument of ['EURUSD', 'AUDUSD', 'USDCAD', 'USDJPY', 'USDCHF']) {
+      if (!Object.hasOwn(dataCoverage, instrument))
+        dataCoverage[instrument] = {
+          observedQuoteCandles: 0,
+          firstCandle: null,
+          lastCandle: null,
+          missingMinutesWithinCoverage: null,
+        };
+    }
 
     const outcomesByLeader = new Map();
     // Score arm leaders and the timing-and-other-gates reference group (same
@@ -498,12 +613,48 @@ async function runPlanBM1TimingThreeArmStudy({
     const armAOutcomes = episodes.armA.map((l) => outcomesByLeader.get(l));
     const armBOutcomes = episodes.armB.map((l) => outcomesByLeader.get(l));
 
+    const split = chronologicalSplit(
+      [...episodes.armA, ...episodes.armB],
+      from.getTime(),
+      through.getTime(),
+      validated.holdoutFraction,
+    );
     const sensitivity = {};
     let primaryLinks = [];
+    const linkCohorts = {};
     for (const minutes of LINKAGE_SENSITIVITY_MINUTES) {
-      const links = linkDelayedEntries(episodes.armB, episodes.armA, minutes);
+      const horizon = minutes * 60_000 + OBSERVATION_HORIZON_MS;
+      const devOrigins = split.development.filter(
+        (row) =>
+          episodes.armB.includes(row) &&
+          new Date(row.evaluatedAt).getTime() + horizon <= split.splitAt,
+      );
+      const holdOrigins = split.holdout.filter(
+        (row) =>
+          episodes.armB.includes(row) &&
+          new Date(row.evaluatedAt).getTime() + horizon <= through.getTime(),
+      );
+      const development = linkDelayedEntries(
+        devOrigins,
+        split.development.filter((row) => episodes.armA.includes(row)),
+        minutes,
+      );
+      const holdout = linkDelayedEntries(
+        holdOrigins,
+        split.holdout.filter((row) => episodes.armA.includes(row)),
+        minutes,
+      );
+      const links = [...development, ...holdout];
+      linkCohorts[minutes] = {
+        development,
+        holdout,
+        excludedBoundaryOrImmature: episodes.armB.length - links.length,
+      };
       if (minutes === validated.linkageMinutes) primaryLinks = links;
-      sensitivity[`${minutes}m`] = differentialOf(links, outcomesByLeader);
+      sensitivity[`${minutes}m`] = {
+        ...differentialOf(links, outcomesByLeader),
+        excludedBoundaryOrImmature: linkCohorts[minutes].excludedBoundaryOrImmature,
+      };
     }
 
     const armCOutcomes = primaryLinks
@@ -511,13 +662,7 @@ async function runPlanBM1TimingThreeArmStudy({
       .map((link) => outcomesByLeader.get(link.delayed));
     const armCDifferential = differentialOf(primaryLinks, outcomesByLeader);
 
-    const split = chronologicalSplit(
-      [...episodes.armA, ...episodes.armB],
-      from.getTime(),
-      through.getTime(),
-      validated.holdoutFraction,
-    );
-    const splitKeys = new Set(split.development.concat(split.holdout));
+    const primaryCohorts = linkCohorts[validated.linkageMinutes];
     const devOutcomes = split.development.map((l) => outcomesByLeader.get(l));
     const holdoutOutcomes = split.holdout.map((l) => outcomesByLeader.get(l));
 
@@ -546,8 +691,11 @@ async function runPlanBM1TimingThreeArmStudy({
         linkageSensitivityMinutes: LINKAGE_SENSITIVITY_MINUTES,
         maxDecisions: validated.maxDecisions,
       },
+      dataStatus: rows.length === 0 ? 'NO_MATCHING_DECISIONS' : 'OBSERVATIONAL_DATA_AVAILABLE',
       evaluatedDecisionRows: rows.length,
-      truncatedDecisionWindow: rows.length === validated.maxDecisions,
+      truncatedDecisionWindow: false,
+      driftModelVersion: 'triple-route-direction-aligned-momentum-v4',
+      incompleteDecisionEvidence: episodes.incompleteEvidence,
       observedQuoteCandles: candles.length,
       dataCoverage,
       arms: {
@@ -573,6 +721,9 @@ async function runPlanBM1TimingThreeArmStudy({
       holdout: {
         splitAt: new Date(split.splitAt).toISOString(),
         purgeHorizonMinutes: OBSERVATION_HORIZON_MS / 60_000,
+        delayedExcludedBoundaryOrImmature: primaryCohorts.excludedBoundaryOrImmature,
+        delayedDevelopment: differentialOf(primaryCohorts.development, outcomesByLeader),
+        delayedHoldout: differentialOf(primaryCohorts.holdout, outcomesByLeader),
         purgedEpisodes: split.purged.length,
         development: {
           armA: summarizeOutcomes(devOutcomes.filter((o) => o && o.timingBlockers.length === 0)),
@@ -589,9 +740,11 @@ async function runPlanBM1TimingThreeArmStudy({
         'Single-window retrospective study; run across non-overlapping windows and multiple regimes before drawing conclusions.',
         'Outcomes are 15-minute completed-M1 causal replays with the recorded execution-cost estimate, not actual fills.',
         'ARM-B entries never happened; their outcomes measure the market path, not realized execution quality.',
-        'Episode leaders share 5-minute de-duplication semantics with the shipped audit; minute rows are not independent trades.',
+        'Five-minute leaders are additionally filtered to non-overlapping 16-minute windows per instrument within each cohort. Cross-instrument dependence remains.',
+        'Arm A and B are distinct descriptive cohorts, not a full paired policy comparison. Delayed links are one-to-one later authorized leaders, not verified executions; unlinked origins are not counted as fills.',
+        'Delayed comparisons purge the full linkage plus outcome window at fold boundaries and exclude immature origins.',
         'Unobservable and ambiguous episodes are preserved, never scored as wins, losses or zeros.',
-        'Per-episode Sharpe is non-annualized and reported only for observed >= 30; it is not a portfolio Sharpe.',
+        'Per-episode Sharpe is non-annualized and reported only for observed >= 30; it is not a portfolio Sharpe or proof of statistical significance.',
         'Linkage sensitivity is disclosed but acceptance criteria apply only to the predeclared primary linkage window.',
       ],
     };

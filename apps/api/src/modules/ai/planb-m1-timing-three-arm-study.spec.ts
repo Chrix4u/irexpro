@@ -77,6 +77,12 @@ function decision(
     planBRoute: 'TREND_CONTINUATION',
     planBRegimeAllowed: 'true',
     authorityBlockers: ['MULTIMODEL_CONTINUATION_TIMING_NOT_READY'],
+    finalBlockers: ['MULTIMODEL_CONTINUATION_TIMING_NOT_READY'],
+    authorityExecutable: false,
+    authorityPath: 'BLOCKED',
+    governanceEligible: true,
+    portfolioSnapshotAvailable: true,
+    executionAuthority: 'NONE',
     stopDistance: '0.0010',
     targetDistance: '0.0020',
     estimatedCostR: '0.05',
@@ -89,6 +95,10 @@ function armA(evaluatedAt: string, overrides: Record<string, unknown> = {}) {
     m1Route: 'M1_TREND_CONTINUATION',
     m1Reason: 'FRESH_M5_CONTINUATION',
     authorityBlockers: [],
+    finalBlockers: [],
+    authorityExecutable: true,
+    authorityPath: 'PRIMARY_PLAN_B',
+    executionAuthority: 'BROKER_NATIVE',
     ...overrides,
   });
 }
@@ -237,7 +247,7 @@ describe('Plan-B / M1 timing three-arm entry-timing research study', () => {
       decision('2026-12-10T12:11:00Z'),
     ];
     const episodes = runner.selectStudyEpisodes(rows);
-    expect(episodes.armA).toHaveLength(2);
+    expect(episodes.armA).toHaveLength(1);
     expect(episodes.armB).toHaveLength(1);
   });
 });

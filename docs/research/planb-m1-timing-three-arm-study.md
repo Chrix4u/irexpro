@@ -2,15 +2,12 @@
 
 ## Purpose
 
-`planb-m1-timing-three-arm-study-v1` extends the shipped missed-entry audit
+`planb-m1-timing-three-arm-study-v2` extends the shipped missed-entry audit
 (`audit-planb-m1-timing-counterfactual.cjs`, see
 `planb-m1-timing-missed-entry-audit.md`) from a two-group description to a
-predeclared **three-arm comparison** of entry-timing policies for V1
+descriptive **three-arm comparison** of recorded entry-timing decisions for V1
 (`plan-b-multimodel-shadow-v4` + `m1-tactical-v2-m5-lifecycle`), using
-identical decision-time inputs and identical subsequent broker-native market
-paths. It answers one question: **does mandatory M1 timing confirmation add
-measurable entry-quality value (loss avoidance, expectancy) relative to
-entering at Plan-B admission or waiting for M1 confirmation?**
+recorded decision-time inputs and subsequent broker-native market paths. A and B are distinct selected cohorts, not a complete paired policy simulation. C is a one-to-one later authorized-leader comparison of mature B origins. This tool is exploratory, and cannot by itself establish the causal value of M1 or qualify a change.
 
 The runner is standalone, manually invoked and READ-ONLY. It never modifies
 trading decisions, promotion state, broker authorization, open positions or
@@ -22,9 +19,9 @@ report row carries `executionAuthority: 'NONE'`, `modifiesExecution: false`,
 
 | Arm | Definition | Recorded blockers used |
 | --- | --- | --- |
-| `ARM_A_MANDATORY_M1` | Current V1: Plan-B paper-admitted AND multi-model authority timing-consistent | authority blockers empty at decision time |
-| `ARM_B_OBSERVATIONAL` | Hypothetical immediate entry at Plan-B admission when **M1 timing was the only** authority blocker | timing blockers only; no other governance blocker |
-| `ARM_C_DELAYED_UNTIL_M1` | Same episode key as an ARM-B leader, entered at the first strictly later timing-consistent decision within the linkage window | the later row's own recorded geometry and cost |
+| `ARM_A_MANDATORY_M1` | Recorded primary Plan-B broker-native authorization (not proof of a fill) | authority and final scheduler blockers empty; valid affirmative governance and portfolio evidence |
+| `ARM_B_OBSERVATIONAL` | Hypothetical immediate entry at Plan-B admission when **M1 timing was the only** authority blocker | timing blockers only across authority and final scheduler; valid governance and portfolio evidence; no execution authority |
+| `ARM_C_DELAYED_UNTIL_M1` | Same episode key as an ARM-B leader, entered at the first available strictly later timing-consistent authorized leader within the linkage window and fold | the later row's own recorded geometry and cost |
 
 Timing blocker set: `MULTIMODEL_CONTINUATION_TIMING_NOT_READY`,
 `MULTIMODEL_REVERSAL_NOT_M1_CONFIRMED`,
@@ -41,12 +38,12 @@ as `infrastructureUnavailableEpisodes` and excluded from every arm.
    accounts are unreachable by construction: `SCOPE_SQL` requires
    `account_type = 'DEMO'`, and no LIVE code path exists in the runner.
 2. Read all decisions for the policy `m1-tactical-v2-m5-lifecycle` in a bounded
-   window (max 72 h per invocation, ≤ 20000 rows) inside
+   window (max 72 h per invocation, ≤ 20000 rows; fail closed if truncated; exact Plan-B v4 and drift v4 provenance) inside
    `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`.
 3. Deduplicate minute-level evaluations into **episode leaders** with the
    shipped 5-minute, instrument+direction+Plan-B-route semantics. Minute rows
    are never treated as independent trades; `selectStudyEpisodes` is unit-tested
-   to produce identical leaders to the shipped `selectEpisodeLeaders`.
+   to reproduce the shipped generic selection. Each scored cohort additionally retains only the first non-overlapping 16-minute episode per instrument across directions/routes. Different cohorts and instruments may overlap; no portfolio or independence claim.
 4. For each scored leader with valid recorded stop/target geometry and a
    nonnegative recorded execution-cost estimate, replay the repository's
    `evaluateM1CausalOutcome15m` on the first 15 **consecutive completed M1
@@ -58,15 +55,14 @@ as `infrastructureUnavailableEpisodes` and excluded from every arm.
    decision minute. Incomplete or stale coverage is **UNOBSERVABLE**, never a
    zero or a loss. Both TP and SL in one bar is AMBIGUOUS.
 5. ARM C linkage uses only decision rows evaluated **after** the rejected
-   leader (no look-ahead) with the same episode key; the linked entry's
+   leader (no look-ahead) with the same episode key; each later leader is used at most once; the linked entry's
    outcome is measured from the linked row's own decision minute. A linkage
    sensitivity table (30/60/120 minutes) is disclosed; **acceptance criteria
    apply only to the predeclared primary linkage of 120 minutes**.
 6. Chronological holdout: the last `holdoutFraction` (default 0.25) of the
    window is the untouched holdout fold. A leader whose 15-bar observation
    horizon crosses the split boundary is **purged** (counted, never scored in
-   either fold). Development-fold results are exploratory; holdout results are
-   the only confirmatory numbers.
+   either fold). Delayed comparisons additionally require the complete linkage plus 16-minute outcome horizon to mature within the same fold. Unlinked and boundary/immature origins are disclosed. Both folds remain exploratory without authenticated prospective preregistration.
 
 ## Metrics
 
@@ -75,8 +71,7 @@ M1 rejection reason): episodes, observed, unobservable, ambiguous, wins,
 losses, net R, win rate, expectancy R (net R per observed episode, after the
 recorded cost), profit factor, chronological max drawdown of the arm's R
 stream, and a non-annualized per-episode Sharpe reported only when
-`observed >= 30` (flagged `statisticallyMeaningful`; it is not a portfolio
-Sharpe). Instruments with insufficient verified coverage (EURUSD, AUDUSD,
+`observed >= 30` (not a portfolio Sharpe; sample size is not significance and `statisticallyMeaningful` remains false). Instruments with insufficient verified coverage (EURUSD, AUDUSD,
 USDCAD, USDJPY, USDCHF as available) surface through `dataCoverage` (candle
 counts, first/last candle, missing-minute gaps) and elevated unobservable
 rates; they must be reported as excluded, never silently dropped.
@@ -135,10 +130,17 @@ windows and do not re-run with shifted boundaries until a result "looks good"
 - ARM-B entries never happened; their "outcomes" measure market paths, not
   execution quality, and carry selection bias from what the scanner recorded.
 - ARM-C delayed entries share rows with ARM A by construction (they are the
-  trades the system actually took); arm-level aggregates are therefore not
+  recorded authorized leaders, not verified fills); arm-level aggregates are therefore not
   independent samples and must not be combined into one portfolio simulation.
 - Max drawdown treats each arm's chronological R stream as a toy portfolio; it
   is an approximation without exposure, sizing or overlap handling.
 - Single-window runs are descriptive only; the Nov-2026 staging observation in
   the missed-entry audit (timing-rejected episodes net −15.04 R over 53
   observable episodes) is historical context, not proof.
+
+
+## Integration review corrections (2026-12-14)
+
+The original four-commit handover is preserved. The integration adds strict validation of both final and authority blockers, explicit recorded execution state, portfolio and governance validity, a fixed version cohort, fail-closed row limits, valid OHLC geometry, non-overlapping within-cohort windows, one-to-one delayed matching, and a full linkage-horizon fold purge. Delayed linkage is restricted to 30/60/120 minutes. A and B are descriptive cohorts and C is a selected paired comparison, not a proof of full strategy performance. Missing and invalid evidence cannot confer authority. The tool remains manual, DEMO-scoped and non-executing. New regression tests exercise these specific defects. No production trading files are changed.
+
+A successful empty-window query reports `NO_MATCHING_DECISIONS`, not a zero-loss result. Missing focus-pair coverage is explicit. The legacy differential field `linkedPairs` counts mature origins; use `matchedOrigins` and `unmatchedOrigins` for linkage counts.
