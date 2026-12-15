@@ -172,7 +172,7 @@ jobs:
           NODE_ENV: test
 
       - name: Verify offline DEMO and LIVE decision funnel parity diagnostics
-        run: node --test apps/api/scripts/validation/demo-live-funnel-parity-ro.test.cjs apps/api/scripts/validation/demo-live-account-parity-ro.test.cjs
+        run: node --test apps/api/scripts/validation/demo-live-funnel-parity-ro.test.cjs apps/api/scripts/validation/demo-live-account-parity-ro.test.cjs apps/api/scripts/validation/m1-shadow-evidence-audit-ro.test.cjs
         env:
           NODE_ENV: test
 
