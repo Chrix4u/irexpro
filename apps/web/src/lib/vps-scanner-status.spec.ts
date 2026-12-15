@@ -1246,6 +1246,32 @@ describe("active multi-model execution presentation", () => {
     expect(state.detail).toContain("shadow-only");
   });
 
+  it("distinguishes same-side route disagreement from opposite expert evidence and reliability veto", () => {
+    const blocked = JSON.parse(JSON.stringify(status));
+    Object.assign(blocked.latestDecision, {
+      instrument: "EURUSD", direction: "SELL", planBRoute: "CONFIRMED_REVERSAL",
+      planBPaperAdmitted: true, m1TimingRoute: "M1_EARLY_TRANSITION",
+      m1TimingReason: "EARLY_TRANSITION_IMPULSE", multimodelExecutable: false,
+      executionAuthority: "NONE", primaryBlockerGroup: "ENTRY_TIMING",
+      trainedExpertDirection: "BUY", trainedExpertState: "ABSTAIN",
+      blockers: ["M1_LIVE_EARLY_TRANSITION_PAIR_SIDE_DEGRADED", "MULTIMODEL_REVERSAL_NOT_M1_CONFIRMED"],
+    });
+    const derive = () => deriveTradeReadinessUiState({automationOn: true, scannerStatus: VALID_STATUS, m1TacticalStatus: blocked, fastMarkState: "LIVE"});
+    const view = derive();
+    expect(view.headline).toBe("Same side, different entry routes — trade blocked");
+    expect(view.tradeExpected).toBe(false);
+    expect(view.detail).toContain("same proposed side as an early transition");
+    expect(view.detail).toContain("BUY, opposite the proposed SELL");
+    expect(view.detail).toContain("independent early-transition pair/side reliability");
+    blocked.latestDecision.trainedExpertDirection = "SELL";
+    expect(derive().detail).toContain("does not establish the required corroboration");
+    blocked.latestDecision.trainedExpertDirection = null;
+    expect(derive().detail).not.toContain("recorded trained-expert side");
+    blocked.latestDecision.blockers.push("EVENT_RISK_HIGH_IMPACT_BLOCK");
+    expect(derive().headline).toBe("High-impact news — new entries paused");
+    expect(derive().tradeExpected).toBe(false);
+  });
+
   it("explains an M1 timing rejection without turning Plan-B admission into execution approval", () => {
     const waiting = {
       ...status,
