@@ -171,6 +171,11 @@ jobs:
         env:
           NODE_ENV: test
 
+      - name: Verify offline DEMO and LIVE decision funnel parity diagnostics
+        run: node --test apps/api/scripts/validation/demo-live-funnel-parity-ro.test.cjs
+        env:
+          NODE_ENV: test
+
       - name: Verify active-DEMO M1 timing audit scope and fail-closed behavior
         run: node --test apps/api/scripts/audit-planb-m1-timing-counterfactual.test.cjs
         env:
