@@ -1040,6 +1040,16 @@ describe("production trade-readiness presentation", () => {
     });
   });
 
+  it("distinguishes an unverified session from a confirmed stopped session and never grants readiness", () => {
+    const input = {automationOn: false, scannerStatus: VALID_STATUS, fastMarkState: "LIVE" as const};
+    expect(deriveTradeReadinessUiState({...input, sessionStatusKnown: false})).toMatchObject({
+      headline: "Verifying AI session — status unknown", scoreUnavailable: true,
+      tradeExpected: false, band: "WAITING", instrument: null,
+    });
+    expect(deriveTradeReadinessUiState({...input, automationOn: true, sessionStatusKnown: false})).toMatchObject({scoreUnavailable: true, tradeExpected: false});
+    expect(deriveTradeReadinessUiState({...input, sessionStatusKnown: true})).toMatchObject({score: 0, headline: "AI Trading is stopped", tradeExpected: false});
+  });
+
   it("shows AI stopped instead of implying a setup can execute", () => {
     expect(
       derive({

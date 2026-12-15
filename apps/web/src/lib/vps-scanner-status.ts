@@ -120,6 +120,8 @@ export function explainTradeReadinessScore(score: number, tradeExpected: boolean
 
 export interface TradeReadinessUiState {
   score: number;
+  /** Unknown is not a measured zero; consumers must hide the numeric dial. */
+  scoreUnavailable?: boolean;
   band: TradeReadinessBand;
   headline: string;
   detail: string;
@@ -634,6 +636,8 @@ export function deriveActiveModelUiState(value: unknown): ActiveModelUiState {
 
 export interface TradeReadinessUiInput {
   automationOn: boolean;
+  /** False means the authoritative session read is pending, failed or stale. */
+  sessionStatusKnown?: boolean;
   // The exact selected session broker's server-reported automation authority.
   // A RUNNING UI session is not sufficient when provider authorization is CONNECTED.
   brokerAccountType?: string | null;
@@ -683,6 +687,13 @@ export function deriveTradeReadinessUiState(
     instrument,
     direction,
   });
+
+  if (input.sessionStatusKnown === false) {
+    return {
+      ...waiting(0, "Verifying AI session — status unknown", "The session status could not be verified yet. This is a dashboard data delay, not confirmation that trading has stopped. Current readiness is unavailable until a verified response returns. Server-side protections and existing Start/Stop requirements remain unchanged."),
+      scoreUnavailable: true,
+    };
+  }
 
   if (!input.automationOn) {
     return waiting(

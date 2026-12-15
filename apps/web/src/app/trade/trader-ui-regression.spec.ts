@@ -198,6 +198,13 @@ describe('authoritative session status and Stop identity', () => {
     expect(source).toContain('"Session status unverified"');
     expect(source).toContain('sessionStateKnown: false');
   });
+  it('does not display a false zero or stopped label during unknown session verification', () => {
+    expect(source).toContain('sessionStatusKnown: !sessionStatusUnverified');
+    expect(source).toContain('aria-valuenow={scoreUnavailable ? undefined : score}');
+    expect(source).toContain('scoreUnavailable ? "—" : score');
+    expect(source).toContain('scoreUnavailable ? "Verifying session"');
+    expect(source).toContain('}, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps');
+  });
   it('pins the confirmed Stop target and checks it independently before requesting Stop', () => {
     expect(source).toContain('const confirmedSessionId = stopTargetRef.current');
     expect(source).toContain('const fresh = await loadVerifiedTradingSession()');
