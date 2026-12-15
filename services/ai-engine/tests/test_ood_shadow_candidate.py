@@ -382,3 +382,16 @@ def test_ood_collectors_use_exact_demo_connection_quotes() -> None:
         assert query.count("c.connection_id = d.broker_connection_id") == 2
         assert query.count("c.positive_quote_sample_count > 0") == 2
         assert query.count("c.source = 'ctrader-broker-native'") == 2
+
+
+def test_postgres_mixed_timestamp_precision_preserves_causal_records() -> None:
+    first = example()
+    second = example(direction="SELL")
+    first["entry_observed_at_utc"] = "2026-11-05 11:59:45"
+    second["entry_observed_at_utc"] = "2026-11-05 11:59:45.123456"
+    second["future_observed_at_utc"] = "2026-11-05 12:15:30.123456"
+    records, quality = prepare_cohort(pd.DataFrame([first, second]))
+    assert len(records) == quality["causally_verified_records"] == 2
+    second["entry_observed_at_utc"] = "invalid timestamp"
+    records, quality = prepare_cohort(pd.DataFrame([first, second]))
+    assert len(records) == quality["causally_verified_records"] == 1

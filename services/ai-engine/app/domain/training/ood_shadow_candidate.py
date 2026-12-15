@@ -121,7 +121,7 @@ def prepare_cohort(
         "entry_observed_at_utc",
         "future_observed_at_utc",
     ):
-        records[name] = pd.to_datetime(records[name], utc=True, errors="coerce")
+        records[name] = pd.to_datetime(records[name], utc=True, errors="coerce", format="ISO8601")
     for name in (
         *NUMERIC_FEATURES,
         *ENVELOPE_NUMERIC_FEATURES,
