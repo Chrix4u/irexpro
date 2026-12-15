@@ -1059,6 +1059,32 @@ export function deriveTradeReadinessUiState(
       researchNote =
         "Historical broker-fee research does not yet have sufficient verified evidence. This does not block the entry.";
     }
+    const reversalEarlyTransitionDisagreement =
+      m1Decision.planBPaperAdmitted === true &&
+      m1Decision.planBRoute === "CONFIRMED_REVERSAL" &&
+      m1Decision.m1TimingRoute === "M1_EARLY_TRANSITION" &&
+      blockers.includes("MULTIMODEL_REVERSAL_NOT_M1_CONFIRMED");
+    const earlyTransitionReliabilityVeto = blockers.some((blocker) =>
+      blocker === "M1_LIVE_EARLY_TRANSITION_PAIR_SIDE_DEGRADED" ||
+      blocker === "M1_DEMO_EARLY_TRANSITION_PAIR_SIDE_DEGRADED",
+    );
+    const explainRouteDisagreement = reversalEarlyTransitionDisagreement &&
+      !accountRiskPrimary && !newsPrimary && !afterCostRejected &&
+      !planBBlocked && !driftBlocked &&
+      m1Decision.primaryBlockerGroup !== "MODEL_EXPECTANCY";
+    if (explainRouteDisagreement) {
+      detail = `Plan B classified the ${m1Decision.direction} setup as a confirmed reversal; M1 classified the same proposed side as an early transition. The reversal timing confirmation is not satisfied. These route labels describe different entry conditions, not opposite directions.`;
+      const expertSide = m1Decision.trainedExpertDirection;
+      if (expertSide === "BUY" || expertSide === "SELL") {
+        detail += expertSide === m1Decision.direction
+          ? ` The recorded trained-expert side is also ${expertSide}, but this alone does not establish the required corroboration.`
+          : ` The recorded trained-expert side is ${expertSide}, opposite the proposed ${m1Decision.direction}.`;
+      }
+      if (earlyTransitionReliabilityVeto) {
+        detail += " An independent early-transition pair/side reliability check also blocked this setup.";
+      }
+      detail += " Directional agreement does not grant execution authority.";
+    }
     const planBAdmittedM1HtfConflict =
       m1Decision.planBPaperAdmitted === true &&
       m1Decision.m1TimingRoute === "ABSTAIN" &&
@@ -1082,6 +1108,8 @@ export function deriveTradeReadinessUiState(
               ? "Model drift — execution blocked"
               : planBAdmittedM1HtfConflict
                 ? "Plan-B admitted — M1 timing conflict"
+                : explainRouteDisagreement
+                  ? "Same side, different entry routes — trade blocked"
                 : rounded >= 40
                   ? "Setup forming — not yet executable"
                   : "Waiting for a stronger setup",
