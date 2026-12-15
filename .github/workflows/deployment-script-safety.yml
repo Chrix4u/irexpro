@@ -91,5 +91,10 @@ jobs:
       - name: Test advisory full-range release scope review
         run: node --test scripts/deployment/test-review-release-scope.mjs
 
+      - name: Test review-only release preparation and backup retention
+        run: |
+          node --test scripts/deployment/test-plan-release-review.mjs
+          python3 scripts/deployment/test-review-backup-retention.py
+
       - name: Test exact-main staging release gate policy
         run: node scripts/deployment/main-staging-release-gate.mjs --self-test

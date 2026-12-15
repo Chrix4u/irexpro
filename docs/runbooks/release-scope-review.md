@@ -36,3 +36,28 @@ tests against the running API, tests for visible trading/risk controls,
 version-specific health probes, and a verified frontend rollback.
 Existing trading runtime and maintenance protection remain in force.
 This proposal is not a production fast lane or an authorization mechanism.
+
+## Consolidated release preparation
+
+Run `node scripts/deployment/plan-release-review.mjs DEPLOYED_SHA CANDIDATE_SHA`
+against the complete immutable ancestor range. This emits an ordered advisory
+checklist and distinguishes an isolated presentation rehearsal candidate from a
+full release. Reuse completed CI and delivery verification only for the exact
+revision, while still valid. Prepare supervision and the operator window before
+creating the time-limited backup. Documentation-only changes should be reviewed
+for whether a runtime deployment is necessary at all. This tool does not create
+an automatic production fast lane; it cannot waive an existing requirement.
+
+## Backup retention review
+
+On the trusted host, use `python3 scripts/deployment/review-backup-retention.py
+--root /root --active-sha ACTIVE_SHA --rollback-sha ROLLBACK_SHA`. The tool
+checks private dump files against the original restore proofs, matching manifests
+and SHA-256 hashes. It retains at least three verified recovery points for each
+database identity and any backups explicitly bound to either retained runtime.
+If either active or rollback recovery evidence is missing, older backups are
+held. Incomplete evidence is held rather than assumed redundant. Candidate
+bytes are not guaranteed recoverable: review legal/operational retention,
+external references, and independent backup availability before explicit
+operator deletion approval. Keep audit receipts even when a dump is retired.
+No file is removed by this report or by CI.
