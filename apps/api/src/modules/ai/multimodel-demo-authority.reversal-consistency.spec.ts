@@ -61,6 +61,8 @@ function bridgingInput() {
     ...base,
     trainedExpert: {
       ...base.trainedExpert,
+      state: 'CONFIRM' as const,
+      admitted: true,
       ensembleConfidence: 0.73,
       longVotes: 0,
       shortVotes: 3,
@@ -90,7 +92,8 @@ describe('Plan-B confirmed-reversal timing consistency', () => {
       ...input,
       trainedExpert: {
         ...input.trainedExpert,
-        state: 'ABSTAIN',
+        state: 'CONFIRM',
+        admitted: true,
         ensembleConfidence: 0.71,
         longVotes: 0,
         shortVotes: 3,
@@ -100,6 +103,47 @@ describe('Plan-B confirmed-reversal timing consistency', () => {
     expect(result.authorityPath).toBe('PRIMARY_PLAN_B');
     expect(result.blockers).toEqual([]);
     expect(result.reversalTimingBridge).toBe(false);
+  });
+
+  it('rejects invalid expert evidence on both existing reversal bridges, for either direction', () => {
+    for (const direction of ['BUY', 'SELL'] as const) {
+      for (const route of ['M1_EARLY_TRANSITION', 'M1_TREND_CONTINUATION'] as const) {
+        const base = bridgingInput();
+        const valid = {
+          ...base,
+          candidateDirection: direction,
+          m1TimingRoute: route,
+          trainedExpert: {
+            ...base.trainedExpert,
+            direction,
+            longVotes: direction === 'BUY' ? 3 : 0,
+            shortVotes: direction === 'SELL' ? 3 : 0,
+          },
+        };
+        expect(evaluateMultimodelDemoAuthority(valid).executable).toBe(true);
+        for (const change of [
+          { state: 'ABSTAIN' as const, admitted: false },
+          { state: 'STALE' as const },
+          { admitted: false },
+          { freshnessSeconds: 121 },
+          { freshnessSeconds: null },
+          { freshnessSeconds: -1 },
+          { freshnessSeconds: NaN },
+          { ensembleConfidence: Infinity },
+          { ensembleConfidence: 1.1 },
+          { longVotes: -1 },
+          { shortVotes: 0.5 },
+          { allBrokerNative: false },
+        ]) {
+          const rejected = evaluateMultimodelDemoAuthority({
+            ...valid,
+            trainedExpert: { ...valid.trainedExpert, ...change },
+          });
+          expect(rejected.executable).toBe(false);
+          expect(rejected.blockers).toContain('MULTIMODEL_REVERSAL_NOT_M1_CONFIRMED');
+        }
+      }
+    }
   });
 
   it('keeps a Plan-B confirmed reversal executable when M1 independently confirms reversal', () => {
