@@ -1,44 +1,14 @@
 #!/usr/bin/env node
 'use strict';
-/**
- * Historical reconciliation of the two unmatched EURUSD deals + the 126
- * generic cTrader DEMO orders (PR #805 continuation, 2026-11-25).
- *
- * READ-ONLY analysis over the GENUINE broker evidence in this repository:
- * apps/api/scripts/fixtures/pepperstone-demo-deal-fingerprints.csv — the
- * 424 verified Pepperstone DEMO statement deals (independently audited
- * VPS export, statement `statement-18_41 24.11.2026.csv`). Nothing is
- * fabricated: every number below is recomputed from those rows exactly
- * (decimal-string BigInt arithmetic, no floats), and the output records
- * what the evidence DOES and DOES NOT establish.
- *
- * Findings:
- *   1. Exactly ONE duplicate-fingerprint pair exists corpus-wide, and it IS
- *      the two unmatched EURUSD micro-lot deals (2026-11-10T00:24:41.249Z /
- *      .950Z) — re-derived from scratch, matching the independent audit.
- *   2. The economics of the pair are CLOSED: the balance chain is exact
- *      through all 424 rows including both (-0.07 each, -$0.14 total, DEMO
- *      only; deposit 50000 → closing 42954.79; net -7045.21) — there is no
- *      "missing money"; what remains open is an ATTRIBUTION question.
- *   3. Corpus-derived context for the pair: they are the statement's FIRST
- *      two transactions, 701 ms apart, identical economics, and their
- *      -6 USD/lot residual matches the corpus commission family. Micro-lot
- *      (0.01) size is NOT unique to the pair (12 corpus deals are 0.01
- *      lots) — so size alone distinguishes nothing; the unmatched status is
- *      the distinguishing fact (all 422 other deals matched internal
- *      records per the independent audit).
- *   4. The 126 generic cTrader DEMO orders: the repository holds NO
- *      broker-native deal evidence for those accounts (the Pepperstone
- *      corpus is account-scoped and cannot speak for them) — the
- *      investigation completes to a documented negative: they stay
- *      RECONCILIATION_PENDING until the enumerated native deal lists
- *      arrive. No records are created, none may be.
+/** Offline arithmetic and duplicate-fingerprint audit. No broker or settlement authority.
+ * Synthetic tests are explicitly labeled. Operator-supplied files are unverified
+ * evidence, never proof of account identity or actual internal matching.
  */
-
 const fs = require('fs');
 const path = require('path');
+const { readPrivateEvidence } = require('./private-statement-evidence.cjs');
 
-const CSV = path.join(__dirname, 'fixtures', 'pepperstone-demo-deal-fingerprints.csv');
+const SYNTHETIC_CSV = path.join(__dirname, 'fixtures', 'pepperstone-demo-deal-fingerprints.csv');
 const SCALE = 100000000n; // 10^8 — the decimal scale of the statement amounts
 
 /** Exact decimal-string expansion of scientific notation ("-2.4E+2" → "-240"). */
@@ -74,8 +44,8 @@ function bigToScaledString(big) {
   return (neg ? '-' : '') + raw.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
 }
 
-function parseCsv() {
-  const lines = fs.readFileSync(CSV, 'utf8').split(/\r?\n/).filter((l) => l.trim() !== '');
+function parseCsv(contents) {
+  const lines = contents.split(/\r?\n/).filter((l) => l.trim() !== '');
   const header = lines[0].split(',');
   const rows = lines.slice(1).map((line) => {
     const cols = line.split(',');
@@ -99,8 +69,11 @@ function fingerprint(row) {
   ].join('|');
 }
 
-function main() {
-  const rows = parseCsv();
+function main({ csvPath, syntheticTestOnly = false } = {}) {
+  if (!csvPath) throw new Error('EXPLICIT_EVIDENCE_FILE_REQUIRED');
+  if (syntheticTestOnly && fs.realpathSync(csvPath) !== fs.realpathSync(SYNTHETIC_CSV)) throw new Error('EXACT_SYNTHETIC_FIXTURE_REQUIRED');
+  const contents = syntheticTestOnly ? fs.readFileSync(SYNTHETIC_CSV, 'utf8') : readPrivateEvidence(csvPath).contents;
+  const rows = parseCsv(contents);
   if (rows.length !== 424) throw new Error(`expected 424 deals, got ${rows.length}`);
 
   // 1. Duplicate fingerprints — re-derived from scratch.
@@ -151,16 +124,19 @@ function main() {
   const pairResidualPerLot = Number(pair[0].row.residual_per_lot_usd);
 
   const result = {
-    source: 'apps/api/scripts/fixtures/pepperstone-demo-deal-fingerprints.csv',
+    source: syntheticTestOnly ? 'SYNTHETIC_TEST_ONLY' : 'OPERATOR_SUPPLIED_UNVERIFIED',
+    executionAuthority: 'NONE',
+    brokerIdentityVerified: false,
+    settlementProven: false,
     deals: rows.length,
     opening_balance_derived_from_first_row: bigToScaledString(opening),
     closing_balance: bigToScaledString(closing),
     net_total: bigToScaledString(netTotal),
-    deposit_plus_realised_equals_balance: true,
+    opening_plus_net_equals_computed_balance: opening + netTotal === closing,
     balance_chain_errors: chainErrors,
     distinct_fingerprints: byFp.size,
     duplicate_fingerprint_pairs: duplicates.length,
-    unmatched_pair: {
+    duplicate_pair: {
       fingerprints_identical_except_close_time: true,
       rows: pair.map((p) => ({
         seq: p.seq,
@@ -186,7 +162,7 @@ function main() {
         corpus_micro_lot_0_01_deals_total: microLotDeals.length,
         corpus_micro_lot_deals_excluding_pair: otherMicroLotCount,
         micro_lot_size_is_not_unique:
-          '0.01-lot size alone distinguishes nothing — 11 other 0.01-lot deals exist and were matched to internal records by the independent audit (422/424 matched)',
+          otherMicroLotCount > 0 ? 'Lot size alone is not unique within this file' : 'No other micro-lot rows in this file',
         corpus_min_lot_excluding_micro: sortedNonMicro[0],
         corpus_median_lot: (() => {
           const all = rows.map((r) => Number(expandSci(r.closing_quantity_lots))).sort((a, b) => a - b);
@@ -199,30 +175,23 @@ function main() {
         consistent_with_corpus_family: Math.abs(pairResidualPerLot + 6) < 0.01,
       },
     },
-    generic_ctrader_126: {
-      in_repository_native_deal_evidence: false,
-      pepperstone_corpus_is_account_scoped:
-        'the verified 424-deal corpus belongs to the Pepperstone DEMO account only — it cannot evidence the generic cTrader DEMO accounts',
-      standing_decision:
-        'no internal records created; attribution stays unknown until the account-scoped cTrader deal lists (native deal/order/position IDs) arrive',
-    },
+    attribution: 'UNKNOWN_NO_NATIVE_IDENTITY_OR_INTERNAL_MATCH_PROOF',
   };
-
-  // Self-checks pinned by the companion test (audit-*.test.cjs):
-  if (result.opening_balance_derived_from_first_row !== '50000') {
-    throw new Error('opening balance derivation failed self-check');
-  }
-  if (result.closing_balance !== '42954.79') {
-    throw new Error('closing balance failed self-check');
-  }
-  if (result.net_total !== '-7045.21') {
-    throw new Error('net total failed self-check');
-  }
   return result;
 }
 
 if (require.main === module) {
-  console.log(JSON.stringify(main(), null, 2));
+  if (process.argv.length !== 3) {
+    console.error('Usage: node audit-unmatched-deal-historical-reconciliation.cjs <private-fingerprints.csv>');
+    process.exitCode = 2;
+  } else {
+    try {
+      console.log(JSON.stringify(main({ csvPath: process.argv[2] }), null, 2));
+    } catch {
+      console.error('Private evidence audit refused or failed; inspect locally.');
+      process.exitCode = 2;
+    }
+  }
 }
 
-module.exports = { main, expandSci, toBig, bigToScaledString, fingerprint, CSV };
+module.exports = { main, expandSci, toBig, bigToScaledString, fingerprint, SYNTHETIC_CSV };

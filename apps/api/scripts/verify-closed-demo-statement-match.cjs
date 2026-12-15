@@ -9,6 +9,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { readPrivateEvidence } = require('./private-statement-evidence.cjs');
 
 // ─── exact decimal comparison (BigInt, no floats) ────────────────────────────
 const { decimalToScaled, compareDecimal, normalizeDecimals, parseFingerprints, parseStatementInput, economicKey } = require('../../../packages/types/src/statement-consistency.cjs');
@@ -209,7 +210,7 @@ function utcDayBoundary(value) {
   return iso;
 }
 
-async function inspect(db, options) {
+function prepareInspection(options) {
   const from = utcDayBoundary(options.from);
   const to = utcDayBoundary(options.to);
   if (from && to && from >= to) throw new Error('INVALID_UTC_WINDOW');
@@ -226,6 +227,15 @@ async function inspect(db, options) {
     from ? `AND t.closed_at >= ${bind(from)}::timestamptz` : '',
     to ? `AND t.closed_at < ${bind(to)}::timestamptz` : '',
   ].join(' ');
+  const statementRows = parseStatementInput(readPrivateEvidence(options.fingerprints).contents);
+  return { params, filters, statementRows };
+}
+
+async function inspect(db, options) {
+  return inspectPrepared(db, prepareInspection(options));
+}
+
+async function inspectPrepared(db, { params, filters, statementRows }) {
   await db.query('BEGIN READ ONLY');
   try {
     const stranded = (
@@ -260,7 +270,6 @@ async function inspect(db, options) {
       )
     ).rows;
 
-    const statementRows = parseStatementInput(fs.readFileSync(options.fingerprints, 'utf-8'));
     const strandedMatch = matchStranded(stranded, statementRows);
     const closedMatch = matchClosedTrades(closed, statementRows);
     const pnl = checkPnlComposition(closed, statementRows);
@@ -295,10 +304,10 @@ async function inspect(db, options) {
 function selfTest() {
   const csv = [
     'seq,symbol,opening_direction,closing_order_direction,closing_time_utc,entry_price,closing_price,closing_quantity_lots,net_usd,running_balance_usd',
-    '1,EURUSD,Buy,Sell,2026-11-10T00:24:41.249Z,1.12194,1.12193,0.01,-0.07,49999.93',
-    '2,EURUSD,Buy,Sell,2026-11-10T00:24:41.950Z,1.12194,1.12193,0.01,-0.07,49999.86',
-    '3,USDJPY,Buy,Sell,2026-11-10T00:32:11.061Z,158.053,158.011,4,-130.32,49869.54',
-    '4,GBPUSD,Sell,Buy,2026-11-10T08:41:30.794Z,1.34564,1.34547,4,-92.00,49324.29',
+    '1,EURUSD,Buy,Sell,2025-09-08T08:00:00.000Z,1.08423,1.08420,0.01,-0.09,99999.91',
+    '2,EURUSD,Buy,Sell,2025-09-08T08:00:00.652Z,1.08423,1.08420,0.01,-0.09,99999.82',
+    '3,USDJPY,Buy,Sell,2025-09-08T09:30:00.000Z,150.040,150.000,4,-130.67,99869.15',
+    '4,GBPUSD,Sell,Buy,2025-09-08T10:00:00.000Z,1.26000,1.25980,4,56.00,99925.15',
   ].join('\n');
   const statementRows = parseFingerprints(csv);
   if (new Set(statementRows.map(economicKey)).size !== 3) throw new Error('SELFTEST_KEY_COUNT');
@@ -307,23 +316,23 @@ function selfTest() {
 
   const strandedDb = [
     { order_id: 'o-1', instrument: 'EURUSD', trade_direction: 'BUY', order_direction: 'SELL',
-      fill_price: '1.12194', exit_price: '1.12193', lot_size: '0.01',
-      closed_at: '2026-11-10T00:24:41.500Z', fill: null },
+      fill_price: '1.08423', exit_price: '1.08420', lot_size: '0.01',
+      closed_at: '2025-09-08T08:00:00.300Z', fill: null },
     { order_id: 'o-2', instrument: 'USDJPY', trade_direction: 'BUY', order_direction: 'SELL',
-      fill_price: '158.053', exit_price: '158.111', lot_size: '4',
-      closed_at: '2026-11-10T00:32:11.061Z' },
+      fill_price: '150.040', exit_price: '150.100', lot_size: '4',
+      closed_at: '2025-09-08T09:30:00.000Z' },
   ];
   const m = matchStranded(strandedDb, statementRows);
   if (m.ambiguous.length !== 1 || m.ambiguous[0].db.order_id !== 'o-1') throw new Error('SELFTEST_AMBIGUOUS');
   if (m.unmatched.length !== 1 || m.unmatched[0].db.order_id !== 'o-2') throw new Error('SELFTEST_UNMATCHED');
 
   const closedDb = [
-    { id: 't-1', instrument: 'EURUSD', direction: 'BUY', lot_size: '0.01', fill_price: '1.12194',
-      exit_price: '1.12193', realised_pnl: '-0.01', commission: '-0.06', swap: '0',
-      closed_at: '2026-11-10T00:24:41.249Z' },
-    { id: 't-3', instrument: 'USDJPY', direction: 'BUY', lot_size: '4', fill_price: '158.053',
-      exit_price: '158.011', realised_pnl: '-106.32', commission: '-24.00', swap: '0',
-      closed_at: '2026-11-10T00:32:11.061Z' },
+    { id: 't-1', instrument: 'EURUSD', direction: 'BUY', lot_size: '0.01', fill_price: '1.08423',
+      exit_price: '1.08420', realised_pnl: '-0.03', commission: '-0.06', swap: '0',
+      closed_at: '2025-09-08T08:00:00.000Z' },
+    { id: 't-3', instrument: 'USDJPY', direction: 'BUY', lot_size: '4', fill_price: '150.040',
+      exit_price: '150.000', realised_pnl: '-106.67', commission: '-24.00', swap: '0',
+      closed_at: '2025-09-08T09:30:00.000Z' },
   ];
   const b = matchClosedTrades(closedDb, statementRows);
   // Duplicate EURUSD economics remain ambiguous; only USDJPY matches.
@@ -365,6 +374,8 @@ async function main() {
     process.exitCode = 2;
     return;
   }
+  // Refuse repository fixtures and copied known synthetic evidence before DB setup.
+  const prepared = prepareInspection(options);
   const api = path.join(process.env.IREXPRO_AUDIT_ROOT || path.resolve(__dirname, '..', '..', '..'), 'apps/api');
   const env = require(path.join(api, 'node_modules/dotenv')).parse(fs.readFileSync(path.join(api, '.env')));
   const { Client } = require(path.join(api, 'node_modules/pg'));
@@ -377,7 +388,7 @@ async function main() {
   });
   try {
     await db.connect();
-    const result = await inspect(db, options);
+    const result = await inspectPrepared(db, prepared);
     console.log(JSON.stringify(result, null, 2));
     if (result.report.status !== 'FULLY_MATCHED') process.exitCode = 10;
   } finally {
