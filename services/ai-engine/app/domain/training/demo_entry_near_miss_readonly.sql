@@ -6,17 +6,17 @@
 -- Historical samples may have been scored under different earlier policies.
 WITH ranked AS (
   SELECT
-    d.user_id, d.instrument, d.direction, d.route, d.bar_time,
+    d.user_id, d.broker_connection_id, d.instrument, d.direction, d.route, d.bar_time,
     d.evaluated_at, d.governance, d.blockers,
     ROW_NUMBER() OVER (
-      PARTITION BY d.user_id, d.instrument, d.direction, d.route, d.bar_time
+      PARTITION BY d.user_id, d.broker_connection_id, d.instrument, d.direction, d.route, d.bar_time
       ORDER BY d.evaluated_at ASC, d.id ASC
     ) AS same_bar_rank
   FROM trading.m1_tactical_decisions d
   JOIN broker.broker_connections bc
     ON bc.id = d.broker_connection_id
     AND bc.user_id = d.user_id
-    AND bc.broker_id = 'ctrader'
+    AND bc.broker_id = 'pepperstone-ctrader' AND bc.deleted_at IS NULL
     AND bc.account_type = 'DEMO'
   WHERE d.user_id::text = :'scanner_user'
     AND d.evaluated_at >= NOW() - INTERVAL '35 days'
@@ -58,7 +58,11 @@ FROM cohort c
 JOIN LATERAL (
   SELECT q.bid_close,q.ask_close,q.last_quote_sample_at
   FROM market_data.provider_quote_candles q
-  WHERE q.instrument = c.instrument AND q.timeframe='M1'
+  WHERE q.connection_id = c.broker_connection_id
+    AND q.positive_quote_sample_count > 0
+    AND q.last_quote_sample_at >= q.bucket_time
+    AND q.last_quote_sample_at < q.bucket_time + INTERVAL '1 minute'
+    AND q.instrument = c.instrument AND q.timeframe='M1'
     AND q.source = 'ctrader-broker-native'
     AND q.bucket_time < date_trunc('minute', c.evaluated_at)
     AND q.bucket_time >= date_trunc('minute',c.evaluated_at) - INTERVAL '3 minutes'
@@ -69,7 +73,11 @@ JOIN LATERAL (
 JOIN LATERAL (
   SELECT q.bid_close,q.ask_close,q.last_quote_sample_at
   FROM market_data.provider_quote_candles q
-  WHERE q.instrument = c.instrument AND q.timeframe='M1'
+  WHERE q.connection_id = c.broker_connection_id
+    AND q.positive_quote_sample_count > 0
+    AND q.last_quote_sample_at >= q.bucket_time
+    AND q.last_quote_sample_at < q.bucket_time + INTERVAL '1 minute'
+    AND q.instrument = c.instrument AND q.timeframe='M1'
     AND q.source = 'ctrader-broker-native'
     AND q.bucket_time >= c.evaluated_at + INTERVAL '5 minutes'
     AND q.bucket_time <= c.evaluated_at + INTERVAL '8 minutes'
@@ -80,7 +88,11 @@ JOIN LATERAL (
 JOIN LATERAL (
   SELECT q.bid_close,q.ask_close,q.last_quote_sample_at
   FROM market_data.provider_quote_candles q
-  WHERE q.instrument = c.instrument AND q.timeframe='M1'
+  WHERE q.connection_id = c.broker_connection_id
+    AND q.positive_quote_sample_count > 0
+    AND q.last_quote_sample_at >= q.bucket_time
+    AND q.last_quote_sample_at < q.bucket_time + INTERVAL '1 minute'
+    AND q.instrument = c.instrument AND q.timeframe='M1'
     AND q.source = 'ctrader-broker-native'
     AND q.bucket_time >= c.evaluated_at + INTERVAL '15 minutes'
     AND q.bucket_time <= c.evaluated_at + INTERVAL '18 minutes'

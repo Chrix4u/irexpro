@@ -454,7 +454,27 @@ def run_study(frame: pd.DataFrame) -> dict:
 
 
 def study_from_csv(source: Path) -> dict:
-    records, quality = prepare_cohort(pd.read_csv(source))
+    raw = pd.read_csv(source)
+    # A header-only, schema-valid export is a legitimate absence of evidence.
+    # Malformed schemas and nonempty invalid evidence still raise normally.
+    if raw.empty and set(REQUIRED).issubset(raw.columns):
+        return {
+            "version": SHADOW_VERSION,
+            "authority": "RESEARCH_ONLY_NO_EXECUTION",
+            "auto_promotion": False,
+            "promotion_allowed": False,
+            "model_fitted": False,
+            "label_is_verified_broker_net_pnl": False,
+            "readiness": "BLOCKED_NO_OOD_OBSERVATIONS",
+            "readiness_blockers": ["No causally exported OOD observations"],
+            "data_quality": {
+                "raw_records": 0,
+                "causally_verified_records": 0,
+                "distinct_utc_days": 0,
+                "precise_envelope_records": 0,
+            },
+        }
+    records, quality = prepare_cohort(raw)
     reasons = Counter(
         (route, code)
         for route, values in zip(records["route"], records["diagnostic_set"])

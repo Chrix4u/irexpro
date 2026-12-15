@@ -353,3 +353,32 @@ def test_ood_condition_report_excludes_unrecognized_input_tags(tmp_path) -> None
     assert report["model_fitted"] is False
     assert report["promotion_allowed"] is False
     assert report["auto_promotion"] is False
+
+
+def test_header_only_export_is_explicitly_unqualified(tmp_path) -> None:
+    from app.domain.training.ood_shadow_candidate import REQUIRED
+
+    source = tmp_path / "empty.csv"
+    pd.DataFrame(columns=REQUIRED).to_csv(source, index=False)
+    report = study_from_csv(source)
+    assert report["readiness"] == "BLOCKED_NO_OOD_OBSERVATIONS"
+    assert report["data_quality"]["causally_verified_records"] == 0
+    assert report["model_fitted"] is False
+    assert report["promotion_allowed"] is False
+    pd.DataFrame(columns=["invalid"]).to_csv(source, index=False)
+    with pytest.raises(ValueError, match="Missing required columns"):
+        study_from_csv(source)
+
+
+def test_ood_collectors_use_exact_demo_connection_quotes() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "app/domain/training"
+    for name in ("ood_shadow_cohort_readonly.sql", "ood_six_pair_cohort_readonly.sql"):
+        query = (root / name).read_text()
+        assert "bc.broker_id = 'pepperstone-ctrader'" in query
+        assert "bc.account_type = 'DEMO'" in query
+        assert "bc.deleted_at IS NULL" in query
+        assert query.count("c.connection_id = d.broker_connection_id") == 2
+        assert query.count("c.positive_quote_sample_count > 0") == 2
+        assert query.count("c.source = 'ctrader-broker-native'") == 2
