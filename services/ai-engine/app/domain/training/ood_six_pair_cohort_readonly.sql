@@ -27,7 +27,7 @@ WITH observed AS (
   FROM trading.m1_tactical_decisions d
   JOIN broker.broker_connections bc
     ON bc.id = d.broker_connection_id AND bc.user_id = d.user_id
-   AND bc.broker_id = 'ctrader' AND bc.account_type = 'DEMO'
+   AND bc.broker_id = 'pepperstone-ctrader' AND bc.deleted_at IS NULL AND bc.account_type = 'DEMO'
   WHERE d.user_id::text = :'scanner_user'
     AND d.evaluated_at >= NOW() - INTERVAL '35 days'
     AND d.evaluated_at < NOW() - INTERVAL '20 minutes'
@@ -89,6 +89,10 @@ JOIN LATERAL (
   SELECT c.bid_close, c.ask_close, c.last_quote_sample_at, c.source
   FROM market_data.provider_quote_candles c
   WHERE c.connection_id = d.broker_connection_id
+    AND c.source = 'ctrader-broker-native'
+    AND c.positive_quote_sample_count > 0
+    AND c.last_quote_sample_at >= c.bucket_time
+    AND c.last_quote_sample_at < c.bucket_time + INTERVAL '1 minute'
     AND c.instrument = d.instrument AND c.timeframe = 'M1'
     AND c.bucket_time < date_trunc('minute', d.evaluated_at)
     AND c.bucket_time >= date_trunc('minute', d.evaluated_at) - INTERVAL '3 minutes'
@@ -102,6 +106,10 @@ JOIN LATERAL (
   SELECT c.bid_close, c.ask_close, c.last_quote_sample_at, c.source
   FROM market_data.provider_quote_candles c
   WHERE c.connection_id = d.broker_connection_id
+    AND c.source = 'ctrader-broker-native'
+    AND c.positive_quote_sample_count > 0
+    AND c.last_quote_sample_at >= c.bucket_time
+    AND c.last_quote_sample_at < c.bucket_time + INTERVAL '1 minute'
     AND c.instrument = d.instrument AND c.timeframe = 'M1'
     AND c.bucket_time >= d.evaluated_at + INTERVAL '15 minutes'
     AND c.bucket_time <= d.evaluated_at + INTERVAL '18 minutes'
