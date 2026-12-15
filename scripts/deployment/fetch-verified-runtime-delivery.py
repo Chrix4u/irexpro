@@ -78,6 +78,22 @@ def digest(path):
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
+def open_private(path, text=False):
+    # A parent default POSIX ACL can override umask on file creation.
+    # Request owner-only mode explicitly and verify the open descriptor.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        meta = os.fstat(fd)
+        require(stat.S_ISREG(meta.st_mode) and meta.st_uid == os.geteuid()
+                and meta.st_nlink == 1 and stat.S_IMODE(meta.st_mode) == 0o600,
+                "unsafe delivery file")
+        return os.fdopen(fd, "w" if text else "wb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def extract_zip(archive, target, metadata, kind):
     require(archive.is_file() and not archive.is_symlink(), "invalid downloaded archive")
     require(archive.stat().st_size == metadata["size_in_bytes"]
@@ -95,7 +111,7 @@ def extract_zip(archive, target, metadata, kind):
                     "archive member is not a regular file")
         target.mkdir(mode=0o700)
         for item in infos:
-            with z.open(item) as source, (target / item.filename).open("xb") as output:
+            with z.open(item) as source, open_private(target / item.filename) as output:
                 shutil.copyfileobj(source, output)
 
 
@@ -129,7 +145,7 @@ def deliver(sha, run_id, root):
     for kind in ("manifest", "node", "ai"):
         meta = artifacts[kind]
         archive = root / (kind + ".zip")
-        with archive.open("xb") as stream:
+        with open_private(archive) as stream:
             subprocess.run(["gh", "api", f"repos/{REPO}/actions/artifacts/{meta['id']}/zip"],
                            stdout=stream, stderr=subprocess.DEVNULL, check=True, timeout=900)
         extract_zip(archive, root / kind, meta, kind)
@@ -148,7 +164,7 @@ def deliver(sha, run_id, root):
     receipt = {"sourceSha": sha, "runId": run_id,
                "artifacts": {k: {"id": a["id"], "digest": a["digest"]} for k, a in artifacts.items()},
                "status": "AUTHENTICATED_DELIVERY_NOT_ACTIVATED"}
-    with (root / "DELIVERY.json").open("x") as handle:
+    with open_private(root / "DELIVERY.json", text=True) as handle:
         json.dump(receipt, handle, indent=2, sort_keys=True)
         handle.write("\n")
     return receipt
