@@ -1425,6 +1425,7 @@ function FinancialKpi({
 
 function TradeReadinessGauge({
   score,
+  scoreUnavailable = false,
   band,
   headline,
   detail,
@@ -1436,6 +1437,7 @@ function TradeReadinessGauge({
   entryDiagnostic,
 }: {
   score: number;
+  scoreUnavailable?: boolean;
   band: "WAITING" | "FORMING" | "READY";
   headline: string;
   detail: string;
@@ -1450,7 +1452,7 @@ function TradeReadinessGauge({
   const tone = band === "READY" ? "ready" : band === "FORMING" ? "forming" : "waiting";
   const entryEvidence = summarizeDemoEntryEvidence(entryDiagnostic);
   const evidenceDelayed = entryEvidence?.delayed === true;
-  const scanActive = scanFrame.stageIndex >= 0 && !evidenceDelayed;
+  const scanActive = !scoreUnavailable && scanFrame.stageIndex >= 0 && !evidenceDelayed;
   const scanAngle = -180 + Math.max(0, Math.min(100, scanFrame.sweepPercent)) * 1.8;
   const lastRunAge = lastRunAt
     ? Math.max(0, Math.floor((Date.now() - new Date(lastRunAt).getTime()) / 1000))
@@ -1464,17 +1466,17 @@ function TradeReadinessGauge({
           <h2 id="trade-readiness-title">Trade Readiness</h2>
         </div>
         <Badge variant={band === "READY" ? "success" : band === "FORMING" ? "warning" : "info"}>
-          {band === "READY" ? "TRADE READY" : band === "FORMING" ? "ENTRY NOT QUALIFIED" : "WAITING"}
+          {scoreUnavailable ? "VERIFYING" : band === "READY" ? "TRADE READY" : band === "FORMING" ? "ENTRY NOT QUALIFIED" : "WAITING"}
         </Badge>
       </div>
       <div
         className="ai-readiness__meter"
-        role="meter"
-        aria-label="Current model entry score, not trade formation progress"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={score}
-        aria-valuetext={`${headline}. ${explainTradeReadinessScore(score, tradeExpected)}`}
+        role={scoreUnavailable ? "status" : "meter"}
+        aria-label={scoreUnavailable ? "Current readiness unavailable" : "Current model entry score, not trade formation progress"}
+        aria-valuemin={scoreUnavailable ? undefined : 0}
+        aria-valuemax={scoreUnavailable ? undefined : 100}
+        aria-valuenow={scoreUnavailable ? undefined : score}
+        aria-valuetext={scoreUnavailable ? undefined : `${headline}. ${explainTradeReadinessScore(score, tradeExpected)}`}
       >
         <svg className="ai-readiness__dial" viewBox="0 0 320 174" aria-hidden="true">
           {[
@@ -1505,28 +1507,30 @@ function TradeReadinessGauge({
               <path d="M 226 150 L 251 154 L 226 158 Z" fill="#34d399" stroke="#059669" strokeWidth="1" />
             </g>
           )}
-          <g className="ai-readiness__dial-pointer" style={{ transform: `rotate(${angle}deg)` }}>
-            <path d="M 160 151 L 268 154 L 160 157 Z" fill="currentColor" />
-          </g>
+          {!scoreUnavailable && (
+            <g className="ai-readiness__dial-pointer" style={{ transform: `rotate(${angle}deg)` }}>
+              <path d="M 160 151 L 268 154 L 160 157 Z" fill="currentColor" />
+            </g>
+          )}
           <circle cx="160" cy="154" r="6" fill="var(--bg-card)" stroke="currentColor" strokeWidth="2" />
         </svg>
-        <strong className="ai-readiness__score">{score}</strong>
+        <strong className="ai-readiness__score">{scoreUnavailable ? "—" : score}</strong>
         <span className="ai-readiness__score-label">/ 100</span>
       </div>
-      <div className="ai-readiness__simple-status"><strong>{headline}</strong><span>{instrument ? `${instrument}${direction ? ` · ${direction}` : ""}` : scanFrame.stageIndex < 0 ? "AI stopped" : evidenceDelayed ? "Data delayed" : "Scanning markets"}</span></div>
+      <div className="ai-readiness__simple-status"><strong>{headline}</strong><span>{instrument ? `${instrument}${direction ? ` · ${direction}` : ""}` : scoreUnavailable ? "Verifying session" : scanFrame.stageIndex < 0 ? "AI stopped" : evidenceDelayed ? "Data delayed" : "Scanning markets"}</span></div>
       <details className="ai-dashboard-details ai-readiness__advanced">
         <summary>Readiness details</summary>
       <p className="ai-readiness__score-caption" tabIndex={0}>
-        {explainTradeReadinessScore(score, tradeExpected)}
+        {scoreUnavailable ? "Current model score unavailable while session status is verified." : explainTradeReadinessScore(score, tradeExpected)}
       </p>
       <div className={`ai-readiness__scan-live${evidenceDelayed ? " ai-readiness__scan-live--delayed" : ""}`}>
         <span className="ai-readiness__scan-pulse" aria-hidden="true" />
         <div className="ai-readiness__scan-copy" tabIndex={0}>
-          <span>{evidenceDelayed ? "Scan evidence delayed" : "Scanner activity"}</span>
-          <strong>{evidenceDelayed ? "Awaiting fresh model decisions" : scanFrame.stage.label}</strong>
+          <span>{scoreUnavailable ? "Session verification" : evidenceDelayed ? "Scan evidence delayed" : "Scanner activity"}</span>
+          <strong>{scoreUnavailable ? "Awaiting verified session status" : evidenceDelayed ? "Awaiting fresh model decisions" : scanFrame.stage.label}</strong>
           <small>
-            {scanFrame.stage.detail}
-            {lastRunAge != null && Number.isFinite(lastRunAge)
+            {scoreUnavailable ? "Current scanner activity cannot be verified." : scanFrame.stage.detail}
+            {!scoreUnavailable && lastRunAge != null && Number.isFinite(lastRunAge)
               ? ` · Last model decision ${lastRunAge}s ago`
               : ""}
           </small>
@@ -1536,7 +1540,7 @@ function TradeReadinessGauge({
         {LIVE_SCAN_STAGES.map((stage, index) => (
           <div
             key={stage.id}
-            className={!evidenceDelayed && index === scanFrame.stageIndex ? "is-active" : ""}
+            className={scanActive && index === scanFrame.stageIndex ? "is-active" : ""}
             title={stage.detail}
           >
             <i aria-hidden="true" />
@@ -2519,10 +2523,12 @@ export default function AiTradingPage() {
     [user, emitActivityToasts, applyPositionRead],
   );
 
+  // A refreshed auth profile object for the same user must not remount the
+  // trading workspace skeleton. Identity changes still trigger initial loading.
   useEffect(() => {
     if (!user) return;
     void refreshTradingData(true);
-  }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!user) return;
@@ -3385,6 +3391,7 @@ export default function AiTradingPage() {
           : `${positionDisplay.lastKnown ? "Last known · " : ""}${signedMoney(totalUnrealisedPnl, positionCurrency)}`;
   const tradeReadiness = deriveTradeReadinessUiState({
     automationOn,
+    sessionStatusKnown: !sessionStatusUnverified,
     brokerAccountType: selectedBroker?.accountType ?? null,
     brokerId: selectedBroker?.brokerId ?? null,
     brokerAuthorizationStatus: selectedBroker?.authorizationStatus ?? null,
@@ -5944,7 +5951,7 @@ export default function AiTradingPage() {
                     ) : null}
                     <div className="ai-market-readiness__score">
                       <span>Readiness</span>
-                      <b>{tradeReadiness.score}/100</b>
+                      <b>{tradeReadiness.scoreUnavailable ? "—" : `${tradeReadiness.score}/100`}</b>
                     </div>
                     {tradeReadiness.instrument ? (
                       <div className="ai-market-readiness__focus">
