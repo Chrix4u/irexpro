@@ -89,6 +89,39 @@ describe('multimodel demo timing consistency', () => {
     expect(result.blockers).toContain('MULTIMODEL_CONTINUATION_TIMING_NOT_READY');
   });
 
+  it('does not let an abstaining expert rescue failed Plan-B admission', () => {
+    // An ABSTAIN overlay means the expert's own admission pipeline rejected
+    // the setup; raw vote geometry alone must not rescue a candidate whose
+    // Plan-B admission failed.
+    const base = qualifiedInput();
+    const result = evaluateMultimodelDemoAuthority({
+      ...base,
+      ensemble: { ...base.ensemble, paperAdmitted: false },
+      governance: {
+        ...base.governance,
+        paperExecutionEligible: false,
+        paperExecutionBlockers: ['ENSEMBLE_NOT_PAPER_ADMITTED'],
+      },
+      trainedExpert: {
+        ...base.trainedExpert,
+        state: 'ABSTAIN' as const,
+        allBrokerNative: true,
+        direction: 'SELL' as const,
+        admitted: false,
+        ensembleConfidence: 0.82,
+        meanOpportunityProbability: 0.79,
+        longVotes: 0,
+        shortVotes: 3,
+        regime: 'TREND' as const,
+      },
+      m1TimingRoute: 'M1_EARLY_TRANSITION',
+    });
+
+    expect(result.executable).toBe(false);
+    expect(result.authorityPath).toBe('BLOCKED');
+    expect(result.authorityPath === 'HIGH_CONVICTION_RESCUE').toBe(false);
+  });
+
   it('keeps a qualified Plan-B trend continuation executable when M1 timing is ready', () => {
     const result = evaluateMultimodelDemoAuthority({
       ...qualifiedInput(),
