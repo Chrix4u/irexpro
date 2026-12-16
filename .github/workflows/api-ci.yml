@@ -188,6 +188,31 @@ jobs:
         env:
           NODE_ENV: test
 
+      - name: Test offline Plan B extended-trend classification arms and policy study
+        run: node --test apps/api/scripts/research-planb-extended-trend.test.cjs
+        env:
+          NODE_ENV: test
+
+      - name: Test offline stop-loss geometry decomposition, rebase candidate and regression matrix
+        run: node --test apps/api/scripts/research-stop-loss-geometry.test.cjs
+        env:
+          NODE_ENV: test
+
+      - name: Test offline rejection-cause consolidation (primary vs consequential wrappers)
+        run: node --test apps/api/scripts/research-rejection-consolidation.test.cjs
+        env:
+          NODE_ENV: test
+
+      - name: Test offline DEMO/LIVE parity inventory audit
+        run: node --test apps/api/scripts/research-demo-live-parity.test.cjs
+        env:
+          NODE_ENV: test
+
+      - name: Test offline rejected-opportunity replay harness (look-ahead and selective-reporting guards)
+        run: node --test apps/api/scripts/research-rejected-opportunity-replay.test.cjs
+        env:
+          NODE_ENV: test
+
       - name: Verify OOD broker-native path research scopes active Pepperstone DEMO
         run: node --test apps/api/scripts/audit-ood-regime-shadow.test.cjs
         env:
