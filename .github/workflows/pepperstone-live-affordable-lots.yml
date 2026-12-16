@@ -7,6 +7,8 @@ on:
       - 'apps/api/src/modules/execution/services/pepperstone-live-micro-risk*'
       - 'apps/api/src/modules/execution/services/position-sizing.service.ts'
       - 'apps/api/src/modules/execution/services/allocation.service.ts'
+      - 'apps/api/src/modules/execution/services/allocation-live-concurrent-positions.spec.ts'
+      - 'apps/api/src/modules/risk/account-live-risk-policy*'
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,4 +32,4 @@ jobs:
       - name: Type check complete API
         run: pnpm --filter @irexpro/api exec tsc --noEmit --incremental false -p tsconfig.build.json
       - name: Verify broker LIVE risk and DEMO sizing isolation
-        run: pnpm --filter @irexpro/api exec jest src/modules/execution/services/pepperstone-live-micro-risk.spec.ts src/modules/execution/services/position-sizing.dynamic-small-account.spec.ts src/modules/execution/services/position-sizing.service.spec.ts src/modules/execution/services/position-sizing.paper-allocation.spec.ts src/modules/execution/services/allocation.service.spec.ts --runInBand --silent --no-coverage
+        run: pnpm --filter @irexpro/api exec jest src/modules/execution/services/pepperstone-live-micro-risk.spec.ts src/modules/execution/services/position-sizing.dynamic-small-account.spec.ts src/modules/execution/services/position-sizing.service.spec.ts src/modules/execution/services/position-sizing.paper-allocation.spec.ts src/modules/execution/services/allocation.service.spec.ts src/modules/execution/services/allocation-live-concurrent-positions.spec.ts src/modules/risk/account-live-risk-policy.spec.ts src/modules/risk/account-live-risk-policy-concurrency.spec.ts src/modules/risk/account-live-risk-policy-approval.spec.ts --runInBand --silent --no-coverage
