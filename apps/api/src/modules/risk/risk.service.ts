@@ -1416,16 +1416,23 @@ export class RiskService {
       entry = this.parseOrderDecimal(trade.entryPrice, 'entryPrice');
     }
 
-    // Allocation-aware PAPER MARKET signals carry geometry generated from a
-    // closed-bar/model reference. Re-anchor the exact intended stop/target
+    // DEMO MARKET signals that carry a model reference entry (closed-bar or
+    // explicit model price) anchor their geometry to that reference. Re-anchor the exact intended stop/target
     // distances to THIS fresh executable quote before validating them. This
     // prevents harmless quote movement from shrinking a valid 5.1-pip stop
     // below the 5-pip policy while preserving both risk distance and R:R.
+    // The rebase applies to every DEMO MARKET proposal that carries a model
+    // reference entry. Historically it was gated on the allocation-aware
+    // paper sizing flag alone, which left every other DEMO path measuring a
+    // candle-anchored stop against executable quote movement - the source of
+    // the verified 4.0-4.9 pip at-floor rejections of qualified decisions.
+    // LIVE behaviour is deliberately unchanged here; extending the rebase to
+    // LIVE is a separately reviewed admission-policy candidate
+    // (docs/proposals/20261216-stop-geometry-rebase-policy.md).
     if (
       marketEntry &&
       entry &&
       connection.accountType === BrokerMode.DEMO &&
-      trade.allocationAwarePaperSizing === true &&
       trade.paperMarketReferenceEntryPrice
     ) {
       const referenceEntry = ExactDecimal.tryParse(trade.paperMarketReferenceEntryPrice);
