@@ -16,6 +16,18 @@ export const PEPPERSTONE_LIVE_PILOT_EQUITY_RISK_PERCENT = '2';
 export const PEPPERSTONE_LIVE_PILOT_COST_RESERVE_PER_LOT_USD = '8';
 export const PEPPERSTONE_LIVE_PILOT_FIXED_SLIPPAGE_RESERVE_USD = '0.20';
 export const PEPPERSTONE_LIVE_PILOT_STOP_BUFFER_MULTIPLIER = '1.20';
+/**
+ * Concurrent open/pending/in-flight position limit in force WITHOUT an
+ * approved LIVE risk policy — the certified single-position micro pilot.
+ * Raising it requires the independently reviewed account policy path
+ * (maxConcurrentPositions on an approved record); it is never a default.
+ */
+export const PEPPERSTONE_LIVE_PILOT_MAX_CONCURRENT_POSITIONS = 1;
+/**
+ * Platform ceiling for any reviewed LIVE concurrent-position policy. The
+ * approved policy may choose 1..5 slots; nothing above 5 is validatable.
+ */
+export const LIVE_CONCURRENT_POSITIONS_CEILING = 5;
 
 export function pepperstoneLivePilotIsScoped(input: {
   brokerId: string;

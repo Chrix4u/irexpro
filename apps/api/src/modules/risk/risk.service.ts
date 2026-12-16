@@ -2278,6 +2278,9 @@ export class RiskService {
       if (ownerProposal) {
         // Self-service is confined to the already-certified pilot/profile envelope.
         // Widening those platform ceilings is a separate system-level release decision.
+        // Concurrent-position capacity above the certified single position is
+        // part of that envelope: only the independently reviewed ADMIN_REVIEW
+        // approval path (release-gated, fingerprint-pinned) may widen it.
         const ceiling = currentLiveRiskPolicy(profile);
         if (
           ExactDecimal.parse(proposal.maxTradeRiskPercent).gt(
@@ -2289,7 +2292,8 @@ export class RiskService {
           proposal.maxEffectiveLeverage >
             Math.min(ceiling.maxEffectiveLeverage, snapshot.leverage!) ||
           proposal.currencyExposureReducePercent > M1_ALIGNED_CURRENCY_REDUCE_PERCENT ||
-          proposal.currencyExposureBlockPercent > M1_ALIGNED_CURRENCY_BLOCK_PERCENT
+          proposal.currencyExposureBlockPercent > M1_ALIGNED_CURRENCY_BLOCK_PERCENT ||
+          (proposal.maxConcurrentPositions ?? 1) > (ceiling.maxConcurrentPositions ?? 1)
         ) {
           throw new BadRequestException(
             'Selected settings exceed current platform, profile or verified broker limits',
