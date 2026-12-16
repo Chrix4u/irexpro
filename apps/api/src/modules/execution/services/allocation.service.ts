@@ -20,6 +20,10 @@ import {
   normalizeLiveRiskProposal,
   PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT,
 } from '../../risk/account-live-risk-policy';
+import {
+  LIVE_CONCURRENT_POSITIONS_CEILING,
+  PEPPERSTONE_LIVE_PILOT_MAX_CONCURRENT_POSITIONS,
+} from './pepperstone-live-micro-risk';
 import type { AccountLiveRiskPolicyProposalDto } from '../../risk/dto/account-live-risk-policy.dto';
 
 /**
@@ -45,6 +49,9 @@ export type AllocationFailureCode =
    *  decision may not re-allocate capital. */
   | 'ALLOCATION_ALREADY_RELEASED'
   | 'ALLOCATION_LIVE_MICRO_ONE_POSITION'
+  /** A reviewed multi-position LIVE policy is at its concurrent
+   *  open/pending/in-flight capacity — the next candidate does not fit. */
+  | 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY'
   | 'ALLOCATION_LIVE_MICRO_DAILY_LOSS'
   | 'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE'
   /** The server-approved LIVE policy record no longer matches the current
@@ -492,11 +499,12 @@ export class AllocationService {
           }
         }
 
-        // 6.7 USD Pepperstone LIVE micro pilot: transaction-scoped single-
-        // position authority. A candidate is admitted only with zero active
-        // allocations AND a fresh provider account observation showing no
-        // open positions. Existing orders in uncertain states also block.
-        // The account advisory lock serializes competing simultaneous intents.
+        // 6.7 USD Pepperstone LIVE micro pilot: transaction-scoped
+        // concurrent-position authority. The certified default capacity is 1
+        // (single position); a reviewed approved policy may raise it to at
+        // most LIVE_CONCURRENT_POSITIONS_CEILING. The account advisory lock
+        // serializes competing simultaneous intents, so the count-check-INSERT
+        // below is atomic across open/pending/in-flight states.
         // This is a safety condition, NOT production-LIVE verification.
         if (
           sized.inputs.liveMicroPilotEnvelope?.artifact === 'pepperstone-usd-live-micro-pilot-v1'
@@ -511,11 +519,22 @@ export class AllocationService {
               where: { id: intent.brokerConnectionId, userId: intent.userId },
             });
             if (profile && connection) {
-              approvedLivePolicy = resolveApprovedLiveExecutionPolicy(
-                profile,
-                connection,
-                currentCurrency,
-              );
+              try {
+                approvedLivePolicy = resolveApprovedLiveExecutionPolicy(
+                  profile,
+                  connection,
+                  currentCurrency,
+                );
+              } catch (error) {
+                // A stale/corrupted approved record fails closed with the
+                // typed allocation code — never an unhandled 500 (same
+                // contract as getUserCapitalAllocationState).
+                throw new AllocationError(
+                  'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
+                  `Approved LIVE risk policy is unprovable at allocation time ` +
+                    `(${(error as Error).message})`,
+                );
+              }
             }
             if (
               !approvedLivePolicy ||
@@ -538,10 +557,40 @@ export class AllocationService {
               );
             }
           }
-          if (committed.isPositive()) {
+          // Reviewed capacity, fail-closed: absent policy = certified 1; a
+          // resolved policy is already validated to 1..ceiling, the min() is
+          // a belt-and-braces clamp that can never EXCEED the platform ceiling.
+          const rawCapacity =
+            approvedLivePolicy?.maxConcurrentPositions ??
+            PEPPERSTONE_LIVE_PILOT_MAX_CONCURRENT_POSITIONS;
+          const capacity = Math.min(rawCapacity, LIVE_CONCURRENT_POSITIONS_CEILING);
+          if (!Number.isInteger(capacity) || capacity < 1) {
             throw new AllocationError(
-              'ALLOCATION_LIVE_MICRO_ONE_POSITION',
-              'Pepperstone LIVE micro account allows only one open/pending/in-flight position',
+              'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
+              'LIVE concurrent-position capacity cannot be proven',
+            );
+          }
+          const activeCount = aggregate.activeCount;
+          if (!Number.isInteger(activeCount) || activeCount < 0) {
+            throw new AllocationError(
+              'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
+              'LIVE active open/pending/in-flight allocation count cannot be verified',
+            );
+          }
+          if (capacity === 1) {
+            // Certified single-position pilot — checks kept verbatim.
+            if (committed.isPositive()) {
+              throw new AllocationError(
+                'ALLOCATION_LIVE_MICRO_ONE_POSITION',
+                'Pepperstone LIVE micro account allows only one open/pending/in-flight position',
+              );
+            }
+          } else if (activeCount + 1 > capacity) {
+            throw new AllocationError(
+              'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY',
+              `Pepperstone LIVE account is at its reviewed concurrent-position ` +
+                `capacity: ${activeCount} open/pending/in-flight allocations ` +
+                `already hold the ${capacity} reviewed slots`,
             );
           }
           const stateRows = await manager.query(
@@ -555,33 +604,83 @@ export class AllocationService {
             observed?.synced_at != null
               ? Date.now() - new Date(String(observed.synced_at)).getTime()
               : NaN;
-          if (
-            observed?.open_positions_count == null ||
-            Number(observed.open_positions_count) !== 0 ||
-            !Number.isFinite(ageMs) ||
-            ageMs < -5_000 ||
-            ageMs > 45_000
-          ) {
-            throw new AllocationError(
-              'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
-              'LIVE micro account requires a recent provider snapshot of zero open positions',
-            );
+          if (capacity === 1) {
+            if (
+              observed?.open_positions_count == null ||
+              Number(observed.open_positions_count) !== 0 ||
+              !Number.isFinite(ageMs) ||
+              ageMs < -5_000 ||
+              ageMs > 45_000
+            ) {
+              throw new AllocationError(
+                'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
+                'LIVE micro account requires a recent provider snapshot of zero open positions',
+              );
+            }
+          } else {
+            const providerOpen = Number(observed?.open_positions_count);
+            if (
+              observed?.open_positions_count == null ||
+              !Number.isInteger(providerOpen) ||
+              providerOpen < 0 ||
+              !Number.isFinite(ageMs) ||
+              ageMs < -5_000 ||
+              ageMs > 45_000
+            ) {
+              throw new AllocationError(
+                'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
+                'LIVE account requires a recent provider snapshot of open positions',
+              );
+            }
+            if (providerOpen + 1 > capacity) {
+              throw new AllocationError(
+                'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY',
+                `provider snapshot already shows ${providerOpen} open positions ` +
+                  `against the reviewed capacity of ${capacity}`,
+              );
+            }
           }
-          const unresolved = await manager.query(
-            `SELECT 1 FROM trading.orders o
-             LEFT JOIN trading.trades t ON t.id=o.trade_id
-             WHERE o.broker_connection_id=$1
-               AND o.status IN ('CREATED','SUBMITTED','DISPATCH_COMMITTED',
-                 'ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING')
-               AND (t.id IS NULL OR t.status <> 'CLOSED')
-             LIMIT 1`,
-            [intent.brokerConnectionId],
-          );
-          if (unresolved.length > 0) {
-            throw new AllocationError(
-              'ALLOCATION_LIVE_MICRO_ONE_POSITION',
-              'LIVE micro account has an unfinished broker order; no second order',
+          if (capacity === 1) {
+            const unresolved = await manager.query(
+              `SELECT 1 FROM trading.orders o
+               LEFT JOIN trading.trades t ON t.id=o.trade_id
+               WHERE o.broker_connection_id=$1
+                 AND o.status IN ('CREATED','SUBMITTED','DISPATCH_COMMITTED',
+                   'ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING')
+                 AND (t.id IS NULL OR t.status <> 'CLOSED')
+               LIMIT 1`,
+              [intent.brokerConnectionId],
             );
+            if (unresolved.length > 0) {
+              throw new AllocationError(
+                'ALLOCATION_LIVE_MICRO_ONE_POSITION',
+                'LIVE micro account has an unfinished broker order; no second order',
+              );
+            }
+          } else {
+            const unresolved = await manager.query(
+              `SELECT COUNT(*)::int AS unresolved_count FROM trading.orders o
+               LEFT JOIN trading.trades t ON t.id=o.trade_id
+               WHERE o.broker_connection_id=$1
+                 AND o.status IN ('CREATED','SUBMITTED','DISPATCH_COMMITTED',
+                   'ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING')
+                 AND (t.id IS NULL OR t.status <> 'CLOSED')`,
+              [intent.brokerConnectionId],
+            );
+            const unresolvedCount = Number(unresolved[0]?.unresolved_count);
+            if (!Number.isInteger(unresolvedCount) || unresolvedCount < 0) {
+              throw new AllocationError(
+                'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
+                'LIVE unfinished broker order count cannot be verified',
+              );
+            }
+            if (unresolvedCount + 1 > capacity) {
+              throw new AllocationError(
+                'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY',
+                `LIVE account has ${unresolvedCount} unfinished broker orders ` +
+                  `against the reviewed capacity of ${capacity}`,
+              );
+            }
           }
           const losses = await manager.query(
             `SELECT COALESCE(SUM(GREATEST(0, -(
@@ -977,7 +1076,7 @@ export class AllocationService {
     manager: { query: (sql: string, params?: unknown[]) => Promise<Record<string, unknown>[]> },
     userId: string,
     logicalAccountKey: string,
-  ): Promise<{ committed: string } & AggregateBuckets> {
+  ): Promise<{ committed: string; activeCount: number } & AggregateBuckets> {
     const rows = await manager.query(
       `SELECT
          a.allocated_capital AS allocated_capital,
@@ -1004,6 +1103,9 @@ export class AllocationService {
       byStrategy: new Map(),
       byDirection: new Map(),
     };
+    // Count of ACTIVE allocations occupying a concurrent-position slot —
+    // exactly the rows whose capital counts (in-flight + pending + open).
+    let activeCount = 0;
 
     for (const row of rows) {
       const capital = String(row.allocated_capital);
@@ -1031,6 +1133,7 @@ export class AllocationService {
       }
 
       if (counts) {
+        activeCount += 1;
         const instrumentBucket = buckets.byInstrument.get(String(row.instrument)) ?? {
           ...EMPTY_BUCKET,
         };
@@ -1052,7 +1155,7 @@ export class AllocationService {
       .add(ExactDecimal.parse(buckets.openPositions))
       .toString();
 
-    return { committed, ...buckets };
+    return { committed, activeCount, ...buckets };
   }
 
   private hydrateAllocation(row: Record<string, unknown>): CapitalAllocation {
