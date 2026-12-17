@@ -95,6 +95,8 @@ class BrokerAccountSnapshotMirror {
   leverage: number | null;
   @Column({ name: 'open_positions_count', type: 'integer', nullable: true })
   openPositionsCount: number | null;
+  @Column({ name: 'provider_position_ids', type: 'text', nullable: true })
+  providerPositionIdsJson: string | null;
   @Column({ name: 'currency', type: 'varchar', length: 3, nullable: true })
   currency: string | null;
   @Column({ name: 'source', type: 'varchar', length: 30 })
@@ -313,6 +315,25 @@ describe('BrokerAccountSnapshotService (Round 6, 6-c — #297/#312)', () => {
       expect(outcome.snapshot.providerAccountIdentity).toBe('metaapi:12345');
       expect(outcome.snapshot.providerObservedAt?.getTime()).toBe(observedAt.getTime());
       expect(await countSnapshots()).toBe(1);
+    });
+
+    it('persists only complete unique provider identities with the counted generation', async () => {
+      const first = await service.acceptSnapshot(
+        observation({ providerPositionIds: ['p1', 'p2'] }),
+      );
+      expect(first.accepted && first.snapshot.providerPositionIdsJson).toBe('["p1","p2"]');
+      const latest = await service.readLatestAcceptedSnapshot(CONN);
+      expect(latest?.providerPositionIdsJson).toBe('["p1","p2"]');
+      const duplicate = await service.acceptSnapshot(
+        observation({ providerPositionIds: ['p1', 'p1'] }),
+      );
+      expect(duplicate.accepted && duplicate.snapshot.providerPositionIdsJson).toBeNull();
+      const missing = await service.acceptSnapshot(observation());
+      expect(missing.accepted && missing.snapshot.providerPositionIdsJson).toBeNull();
+      const zero = await service.acceptSnapshot(
+        observation({ openPositionsCount: 0, providerPositionIds: [] }),
+      );
+      expect(zero.accepted && zero.snapshot.providerPositionIdsJson).toBe('[]');
     });
 
     it('advances the generation monotonically on the second accept', async () => {

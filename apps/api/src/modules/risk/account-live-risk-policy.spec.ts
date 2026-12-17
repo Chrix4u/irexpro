@@ -18,7 +18,13 @@ const draft = {
 describe('Account-local LIVE risk policy proposal', () => {
   it('normalizes the proposal but never substitutes it for the active policy', () => {
     const proposal = validateAccountLiveRiskPolicy(draft);
-    expect(proposal).toEqual({ ...draft, preferredLots: '0.1', version: 1 });
+    expect(proposal).toEqual({
+      ...draft,
+      preferredLots: '0.1',
+      version: 1,
+      // Absent concurrency normalizes to the certified single position.
+      maxConcurrentPositions: 1,
+    });
     expect(
       accountLiveRiskPolicyView({
         max_trade_risk_percent: '2.00',

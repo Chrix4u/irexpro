@@ -795,7 +795,7 @@ jobs:
           psql() { PGPASSWORD="$DB_PASSWORD" command psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d irexpro_maintenance_rehearsal_upgrade -At -v ON_ERROR_STOP=1 -c "$1"; }
           # The upgrade window ended on the pending-mismatch negative, which
           # leaves the representative predecessor ledger (86 records, orphan
-          # record included) untouched; window B proved 86 -> 92 first.
+          # record included) untouched; window B proved 86 -> the exact reviewed compiled ledger first.
           test "$(psql "SELECT count(*) FROM migrations")" -eq 86
           test "$(psql "SELECT count(*) FROM migrations WHERE name='BackfillBrokerCloseBarrierReasons1793495100000'")" -eq 1
 
@@ -872,6 +872,6 @@ jobs:
           psql() { PGPASSWORD="$DB_PASSWORD" command psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d irexpro_maintenance_rehearsal_upgrade -At -v ON_ERROR_STOP=1 -c "$1"; }
           # The upgrade window ended on the pending-mismatch negative, which
           # leaves the representative predecessor ledger (86 records, orphan
-          # record included) untouched; window B proved 86 -> 92 first.
+          # record included) untouched; window B proved 86 -> the exact reviewed compiled ledger first.
           test "$(psql "SELECT count(*) FROM migrations")" -eq 86
           test "$(psql "SELECT count(*) FROM migrations WHERE name='BackfillBrokerCloseBarrierReasons1793495100000'")" -eq 1

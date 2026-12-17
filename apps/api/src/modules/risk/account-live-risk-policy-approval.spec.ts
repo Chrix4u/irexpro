@@ -257,6 +257,10 @@ describe('release-gated account policy approval', () => {
     { currencyExposureReducePercent: 2.1 },
     { currencyExposureBlockPercent: 3.1 },
     { expectedProfileRevision: 6 },
+    // Widening concurrent-position capacity above the certified single
+    // position is reserved for the independently reviewed approval path.
+    { maxConcurrentPositions: 2 },
+    { maxConcurrentPositions: 5 },
   ])(
     'rejects self-service settings outside the certified envelope or current revision: %p',
     async (edit) => {
@@ -269,6 +273,65 @@ describe('release-gated account policy approval', () => {
       expect(f.auditInTransaction).not.toHaveBeenCalled();
     },
   );
+
+  it('keeps owner self-service at the certified single-position capacity', async () => {
+    const f = fixture();
+    const single = await f.service.authorizeAccountLiveRiskPolicy(owner, {
+      ...ownerDto,
+      maxConcurrentPositions: 1,
+    });
+    expect(single.approvedPolicy).toMatchObject({ maxConcurrentPositions: 1 });
+  });
+
+  it('approves a reviewed five-position capacity only through the pinned admin path', async () => {
+    const f = fixture();
+    // The independently reviewed proposal at capacity 5 carries a distinct
+    // v2-concurrency fingerprint and is approvable through the release gate.
+    const reviewedProposal = readReviewableLiveRiskProposal({
+      version: 1,
+      maxTradeRiskPercent: '10',
+      maxDailyLossPercent: '10',
+      maxEffectiveLeverage: 500,
+      preferredLots: '0.1',
+      currencyExposureReducePercent: 8,
+      currencyExposureBlockPercent: 12,
+      acknowledgeRisk: true,
+      maxConcurrentPositions: 5,
+    })!;
+    const reviewedFingerprint = liveRiskProposalFingerprint(
+      { userId: owner, connectionId, logicalAccountKey: key, profileRevision: 7 },
+      reviewedProposal,
+    );
+    // A capacity change must move the fingerprint — it is review-bound.
+    expect(reviewedFingerprint).not.toBe(
+      liveRiskProposalFingerprint(
+        { userId: owner, connectionId, logicalAccountKey: key, profileRevision: 7 },
+        { ...reviewedProposal, maxConcurrentPositions: 1 },
+      ),
+    );
+    process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_ENABLED = 'enabled';
+    process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_FINGERPRINT = reviewedFingerprint;
+    // The saved account proposal must carry the exact reviewed capacity.
+    const budgetRow = await (
+      f.em.getRepository(CapitalBudget) as unknown as {
+        findOne: () => Promise<Record<string, unknown>>;
+      }
+    ).findOne();
+    budgetRow.liveRiskPolicyProposal = reviewedProposal;
+    const approved = await f.service.approveAccountLiveRiskPolicy(admin, {
+      userId: owner,
+      brokerConnectionId: connectionId,
+      expectedProfileRevision: 7,
+      reviewFingerprint: reviewedFingerprint,
+    });
+    expect(approved).toMatchObject({
+      sessionStarted: false,
+      approvedPolicy: { maxConcurrentPositions: 5 },
+    });
+    expect(f.profile.approvedLiveRiskPolicy).toMatchObject({
+      authorizationKind: 'ADMIN_REVIEW',
+    });
+  });
 
   it('rejects missing consent before touching the broker', async () => {
     const f = fixture();

@@ -791,6 +791,7 @@ async function main() {
       "CreateAccountPerformanceReportingPeriods1796270003000",
       "AddProviderClosedUnattributedOrderDisposition1796270004000",
       "RestoreOrderStatusConstraint1796270005000",
+      "AddCountedBrokerPositionIdentities1796270006000",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),
@@ -874,6 +875,17 @@ async function main() {
     );
     assert(applied.ledgerBefore === PREDECESSOR_COUNT, "ledger before");
     assert(applied.ledgerAfter === files.length, "ledger after");
+    const migratedSnapshot = await connectTo(UPGRADE_DB);
+    const positionIdentityColumn = await migratedSnapshot.query(
+      "SELECT data_type, is_nullable FROM information_schema.columns WHERE table_schema='broker' AND table_name='broker_account_snapshots' AND column_name='provider_position_ids'",
+    );
+    await migratedSnapshot.end();
+    assert(
+      positionIdentityColumn.rows.length === 1 &&
+        positionIdentityColumn.rows[0].data_type === "text" &&
+        positionIdentityColumn.rows[0].is_nullable === "YES",
+      "counted position identity migration must be present and nullable",
+    );
     await releaseFence();
 
     // Negative: a tampered (non-prefix) ledger refuses the upgrade.

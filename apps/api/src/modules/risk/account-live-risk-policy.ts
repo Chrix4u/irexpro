@@ -7,6 +7,7 @@ import {
   M1_ALIGNED_CURRENCY_BLOCK_PERCENT,
 } from '../ai/m1-tactical-currency-exposure';
 import {
+  LIVE_CONCURRENT_POSITIONS_CEILING,
   PEPPERSTONE_LIVE_PILOT_EQUITY_RISK_PERCENT,
   PEPPERSTONE_LIVE_PILOT_PREFERRED_MIN_LOTS,
 } from '../execution/services/pepperstone-live-micro-risk';
@@ -20,6 +21,14 @@ export interface AccountLiveRiskPolicy {
   maxDailyLossPercent: string;
   maxEffectiveLeverage: number;
   preferredLots: string;
+  /**
+   * Reviewed LIVE concurrent open/pending/in-flight position capacity.
+   * ALWAYS normalized to an integer 1..LIVE_CONCURRENT_POSITIONS_CEILING;
+   * absent means the certified single-position pilot (1). Values above 1
+   * require the independently reviewed ADMIN_REVIEW approval path — owner
+   * self-service can never widen this.
+   */
+  maxConcurrentPositions?: number;
 }
 
 export function validateAccountLiveRiskPolicy(input: {
@@ -27,6 +36,8 @@ export function validateAccountLiveRiskPolicy(input: {
   maxDailyLossPercent: string;
   maxEffectiveLeverage: number;
   preferredLots: string;
+  /** Optional reviewed concurrency capacity; absent = certified single position. */
+  maxConcurrentPositions?: number;
 }): AccountLiveRiskPolicy {
   const bounded = (value: string, min: string, max: string): ExactDecimal => {
     if (typeof value !== 'string' || !/^\d{1,3}(\.\d{1,2})?$/.test(value)) {
@@ -49,12 +60,21 @@ export function validateAccountLiveRiskPolicy(input: {
   ) {
     throw new Error('ACCOUNT_RISK_POLICY_LEVERAGE_OUT_OF_RANGE');
   }
+  const concurrency = input.maxConcurrentPositions ?? 1;
+  if (
+    !Number.isInteger(concurrency) ||
+    concurrency < 1 ||
+    concurrency > LIVE_CONCURRENT_POSITIONS_CEILING
+  ) {
+    throw new Error('ACCOUNT_RISK_POLICY_CONCURRENCY_OUT_OF_RANGE');
+  }
   return {
     version: 1,
     maxTradeRiskPercent: trade.toString(),
     maxDailyLossPercent: daily.toString(),
     maxEffectiveLeverage: input.maxEffectiveLeverage,
     preferredLots: preferred.toString(),
+    maxConcurrentPositions: concurrency,
   };
 }
 
@@ -69,12 +89,18 @@ export function readAccountLiveRiskPolicy(value: unknown): AccountLiveRiskPolicy
     typeof row.preferredLots !== 'string'
   )
     return null;
+  // Legacy records predate the concurrency field; absent stays the certified 1.
+  if (row.maxConcurrentPositions !== undefined && typeof row.maxConcurrentPositions !== 'number')
+    return null;
   try {
     return validateAccountLiveRiskPolicy({
       maxTradeRiskPercent: row.maxTradeRiskPercent,
       maxDailyLossPercent: row.maxDailyLossPercent,
       maxEffectiveLeverage: row.maxEffectiveLeverage,
       preferredLots: row.preferredLots,
+      ...(row.maxConcurrentPositions !== undefined
+        ? { maxConcurrentPositions: row.maxConcurrentPositions }
+        : {}),
     });
   } catch {
     return null;
@@ -97,6 +123,9 @@ export function currentLiveRiskPolicy(
     ).toString(),
     maxEffectiveLeverage: profile.maxLeverageAllowed,
     preferredLots: ExactDecimal.parse(PEPPERSTONE_LIVE_PILOT_PREFERRED_MIN_LOTS).toString(),
+    // The baseline IS the certified single-position micro pilot. Widening
+    // concurrency is exclusively the independently reviewed policy path.
+    maxConcurrentPositions: 1,
   };
 }
 
@@ -167,6 +196,7 @@ export function accountLiveRiskPolicyView(row: Record<string, unknown>) {
       maxEffectiveLeverage: baseline.maxEffectiveLeverage,
       maxCurrencyExposureReducePercent: M1_ALIGNED_CURRENCY_REDUCE_PERCENT,
       maxCurrencyExposureBlockPercent: M1_ALIGNED_CURRENCY_BLOCK_PERCENT,
+      maxConcurrentPositions: baseline.maxConcurrentPositions ?? 1,
     },
     authorizationKind: approved
       ? (row.approved_live_risk_policy as Record<string, unknown> | null)?.authorizationKind ===
@@ -196,6 +226,7 @@ export function accountLiveRiskPolicyView(row: Record<string, unknown>) {
       currencyExposureBlockPercent: String(
         approved?.currencyExposureBlockPercent ?? M1_ALIGNED_CURRENCY_BLOCK_PERCENT,
       ),
+      maxConcurrentPositions: approved?.maxConcurrentPositions ?? 1,
       brokerMarginRequired: true,
       stopLossRequired: true,
     },
@@ -349,22 +380,28 @@ export function liveRiskProposalFingerprint(
   },
   proposal: ReviewableLiveRiskProposal,
 ): string {
-  return createHash('sha256')
-    .update(
-      JSON.stringify([
-        'account-live-risk-policy-review-v1',
-        scope.userId,
-        scope.connectionId,
-        scope.logicalAccountKey,
-        scope.profileRevision,
-        proposal.maxTradeRiskPercent,
-        proposal.maxDailyLossPercent,
-        proposal.maxEffectiveLeverage,
-        proposal.preferredLots,
-        proposal.currencyExposureReducePercent,
-        proposal.currencyExposureBlockPercent,
-        proposal.acknowledgeRisk,
-      ]),
-    )
-    .digest('hex');
+  // FINGERPRINT COMPATIBILITY CONTRACT: a proposal at the certified
+  // single-position capacity (absent or 1) hashes with the EXACT legacy v1
+  // tuple — every operator-pinned fingerprint stays valid. A reviewed
+  // capacity above 1 switches to the v2-concurrency domain and appends the
+  // capacity, so it can never collide with any v1 fingerprint.
+  const concurrency = proposal.maxConcurrentPositions ?? 1;
+  const core = [
+    scope.userId,
+    scope.connectionId,
+    scope.logicalAccountKey,
+    scope.profileRevision,
+    proposal.maxTradeRiskPercent,
+    proposal.maxDailyLossPercent,
+    proposal.maxEffectiveLeverage,
+    proposal.preferredLots,
+    proposal.currencyExposureReducePercent,
+    proposal.currencyExposureBlockPercent,
+    proposal.acknowledgeRisk,
+  ];
+  const payload =
+    concurrency > 1
+      ? ['account-live-risk-policy-review-v2-concurrency', ...core, concurrency]
+      : ['account-live-risk-policy-review-v1', ...core];
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }

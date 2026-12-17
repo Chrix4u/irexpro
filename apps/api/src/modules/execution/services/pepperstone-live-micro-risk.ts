@@ -16,6 +16,42 @@ export const PEPPERSTONE_LIVE_PILOT_EQUITY_RISK_PERCENT = '2';
 export const PEPPERSTONE_LIVE_PILOT_COST_RESERVE_PER_LOT_USD = '8';
 export const PEPPERSTONE_LIVE_PILOT_FIXED_SLIPPAGE_RESERVE_USD = '0.20';
 export const PEPPERSTONE_LIVE_PILOT_STOP_BUFFER_MULTIPLIER = '1.20';
+/**
+ * Concurrent open/pending/in-flight position limit in force WITHOUT an
+ * approved LIVE risk policy — the certified single-position micro pilot.
+ * Raising it requires the independently reviewed account policy path
+ * (maxConcurrentPositions on an approved record); it is never a default.
+ */
+export const PEPPERSTONE_LIVE_PILOT_MAX_CONCURRENT_POSITIONS = 1;
+/**
+ * Platform ceiling for any reviewed LIVE concurrent-position policy. The
+ * approved policy may choose 1..5 slots; nothing above 5 is validatable.
+ */
+export const LIVE_CONCURRENT_POSITIONS_CEILING = 5;
+/**
+ * Maximum age of the OBSERVATION INSTANT (provider_observed_at ?? accepted_at
+ * of the latest counted authority snapshot) for a reviewed multi-position
+ * LIVE admission. The state-reconciliation sweep that produces counted
+ * snapshots runs on a 60s cadence (plus per-run duration), so the honest
+ * observation instant is routinely older than the certified capacity-1
+ * 45s-on-synced_at window — which the legacy compat view keeps refreshing
+ * via health checks that carry no position count. 90s covers one full
+ * reconciliation cycle plus run duration with margin; anything older fails
+ * closed (ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE).
+ */
+export const LIVE_MULTI_POSITION_SNAPSHOT_MAX_AGE_MS = 90_000;
+/**
+ * Safety margin (ms) subtracted from the provider observation instant
+ * before a local OPEN trade's fill time is accepted as PROOF that the
+ * position was included in the provider's counted snapshot. opened_at and
+ * provider_observed_at are both server-clock readings; the margin only has
+ * to absorb clock wobble between the two readings (NTP discipline), NOT
+ * network latency: the fill necessarily precedes the server's processing
+ * of its notification, and the provider dispatch necessarily precedes the
+ * provider's list computation. 1s is orders of magnitude beyond observed
+ * NTP step corrections on a disciplined host.
+ */
+export const LIVE_MIRROR_PROOF_MARGIN_MS = 1_000;
 
 export function pepperstoneLivePilotIsScoped(input: {
   brokerId: string;

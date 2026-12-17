@@ -59,6 +59,21 @@ export class AccountLiveRiskPolicyProposalDto {
 
   @ApiProperty({
     required: false,
+    minimum: 1,
+    maximum: 5,
+    description:
+      'Reviewed LIVE concurrent open/pending/in-flight position capacity. ' +
+      'Absent or 1 is the certified single-position pilot; values above 1 are ' +
+      'validatable only through the independently reviewed approval path.',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  maxConcurrentPositions?: number;
+
+  @ApiProperty({
+    required: false,
     description: 'Explicit acknowledgement of the exact proposed automated-trading limits',
   })
   @IsOptional()

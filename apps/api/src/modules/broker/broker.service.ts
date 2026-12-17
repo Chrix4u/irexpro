@@ -2901,6 +2901,14 @@ export class BrokerService {
     connectionId: string,
     account: BrokerAccountInfo,
     openPositionsCount: number,
+    /**
+     * Server-clock instant the provider fetch was DISPATCHED (the caller
+     * captures it before the network call). Recorded as providerObservedAt
+     * for freshness and conservative timing checks. Membership also
+     * requires exact identities from the same provider list.
+     */
+    observedAt?: Date | null,
+    providerPositionIds?: readonly string[] | null,
   ): Promise<void> {
     // Round 6 live-execution completion (§1a): the reconciliation run's
     // provider account observation is accepted into the AUTHORITATIVE
@@ -2917,8 +2925,9 @@ export class BrokerService {
         marginLevel: account.marginLevel,
         leverage: account.leverage,
         openPositionsCount,
+        providerPositionIds,
         currency: account.currency,
-        providerObservedAt: null,
+        providerObservedAt: observedAt ?? null,
         providerAccountIdentity: account.accountId ?? null,
         source: 'state-reconciliation',
       });

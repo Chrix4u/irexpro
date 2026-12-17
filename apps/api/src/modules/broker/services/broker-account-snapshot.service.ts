@@ -6,6 +6,7 @@ import { BrokerAccountSnapshot } from '../entities/broker-account-snapshot.entit
 import { BrokerAccount } from '../entities/broker-account.entity';
 import { ExactDecimal } from '../../../common/utils/exact-decimal';
 import { isUniqueViolation } from '../../broker/utils/db-unique-violation';
+import { validateCountedPositionIds } from '../utils/counted-position-identities';
 
 /**
  * BrokerAccountSnapshotService — the versioned, monotonic financial snapshot
@@ -69,6 +70,8 @@ export interface ProviderAccountObservation {
   marginLevel: string | null;
   leverage: number | null;
   openPositionsCount: number | null;
+  /** Only provided by a writer with the complete counted provider list. */
+  providerPositionIds?: readonly string[] | null;
   currency: string | null;
   providerObservedAt: Date | null;
   providerAccountIdentity: string | null;
@@ -449,14 +452,18 @@ export class BrokerAccountSnapshotService {
     const id = randomUUID();
     const acceptedAt = new Date();
     const acceptedAtIso = acceptedAt.toISOString();
+    const positionIds = validateCountedPositionIds(
+      observation.providerPositionIds,
+      observation.openPositionsCount,
+    );
 
     await em.query(
       `INSERT INTO ${this.snapshotsTableName()}
          (id, connection_id, generation, provider_observed_at, accepted_at,
           balance, equity, margin, free_margin, margin_level, leverage,
           open_positions_count, currency, source, provider_account_identity,
-          created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16)`,
+          created_at, updated_at, provider_position_ids)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, $17)`,
       [
         id,
         observation.connectionId,
@@ -474,6 +481,7 @@ export class BrokerAccountSnapshotService {
         observation.source,
         observation.providerAccountIdentity,
         acceptedAtIso,
+        positionIds === null ? null : JSON.stringify([...positionIds]),
       ],
     );
 
@@ -503,6 +511,7 @@ export class BrokerAccountSnapshotService {
       marginLevel: str(row.margin_level),
       leverage: num(row.leverage),
       openPositionsCount: num(row.open_positions_count),
+      providerPositionIdsJson: str(row.provider_position_ids),
       currency: str(row.currency),
       source: String(row.source),
       providerAccountIdentity: str(row.provider_account_identity),

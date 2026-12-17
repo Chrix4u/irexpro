@@ -120,9 +120,14 @@ describe('Execution authority schema reconciliation (round 5)', () => {
 
   it('every BrokerAccountSnapshot entity column exists in the authority migration', () => {
     const cols = extractEntityColumnNames(entitySources.accountSnapshot);
-    expect(cols.length).toBeGreaterThanOrEqual(15);
+    const identityMigrationSource = fs.readFileSync(
+      path.resolve(__dirname, './migrations/1796270006000-AddCountedBrokerPositionIdentities.ts'),
+      'utf-8',
+    );
+    expect(identityMigrationSource).toContain('ADD COLUMN provider_position_ids TEXT');
+    expect(cols.length).toBeGreaterThanOrEqual(16);
     for (const col of cols) {
-      expect(migrationSource).toContain(col);
+      expect(migrationSource + identityMigrationSource).toContain(col);
     }
   });
 
