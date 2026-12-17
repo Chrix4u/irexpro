@@ -35,6 +35,7 @@ MIGRATIONS = (
     "1796270003000-CreateAccountPerformanceReportingPeriods.js",
     "1796270004000-AddProviderClosedUnattributedOrderDisposition.js",
     "1796270005000-RestoreOrderStatusConstraint.js",
+    "1796270006000-AddCountedBrokerPositionIdentities.js",
 )
 MAINTENANCE_REQUIRED = (
     "production-maintenance-orchestrator.cjs",
