@@ -172,7 +172,7 @@ identity relationships only**:
 | --- | --- | --- |
 | `orders.trade_id → trades.id` | internal provenance (both durable iRexPro rows) | an unfinished order is the SAME slot as its counted local trade — never two |
 | `orders.provider_position_id → trades.external_position_id` | broker-native position identity | an order without a trade row deduplicates to the counted position it belongs to |
-| `trades.external_position_id` present AND `trades.opened_at ≤ snapshot.synced_at` | broker-open ≤ opened_at ≤ synced_at: the position necessarily existed when the broker produced its count | a local OPEN trade is counted ONCE, inside the provider count (proven mirror) |
+| `trades.external_position_id` present AND `trades.opened_at ≤ snapshot.synced_at` | broker-open ≤ opened_at ≤ synced_at: the position necessarily existed when the broker produced its count *(SUPERSEDED by §9 finding F1 — the synced_at comparison does NOT prove count membership; the corrected proof uses the provider fetch dispatch instant)* | a local OPEN trade is counted ONCE, inside the provider count (proven mirror) |
 
 **Conservative treatment of unprovable overlap** (each occupies its own
 slot, so the union is an upper bound and can never under-count): in-flight
@@ -218,3 +218,99 @@ and the committed total stay byte-identical for all existing consumers.
    over-utilizes it?
 8. Is the snapshot-contradiction fail-closed guard the right response, or
    should a contradiction additionally page an operator?
+
+## 9. Addendum — r3 (2026-12-17): independent review corrections
+
+**Series update:** commits on `policy/live-concurrent-positions` above
+`2ac5baf4` (r3). The independent senior-architect review of the PR candidate
+(`0a53f9b7`) identified one HIGH soundness defect in the r2 mirror proof and
+one MEDIUM verification gap; both are corrected in r3. Everything else in
+this package — the policy field, fingerprint domains, approval path,
+protection inventory (§3), r1 capacity-1 certification — is unchanged.
+
+### 9.1 Finding F1 (HIGH — corrected): `opened_at ≤ synced_at` does not prove count membership
+
+The r2 proof assumed the snapshot's `synced_at` postdates everything the
+provider count contains. Tracing the writers shows this is false:
+
+- `broker.broker_accounts.synced_at` is the ACCEPT time of the observation
+  (`BrokerAccountSnapshot.projectToLegacyAccount` writes `acceptedAt`), and
+  the state-reconciliation writer accepts the snapshot in Phase 8 — after
+  Phases 4–7 of discrepancy processing — while the provider count was
+  FETCHED in Phase 3. `providerSnapshotStartedAt` (Phase 3) and the accept
+  write are separated by the entire run, typically seconds.
+- A trade FILLED inside that fetch→accept window has
+  `opened_at ≤ synced_at` but is NOT inside the counted snapshot. The r2
+  union classified it as a proven mirror and silently under-counted real
+  exposure — over-admission beyond the reviewed capacity whenever the
+  contradiction guard was masked (e.g. a manual position also inside the
+  count). Reproduced by class-7 regression 1 and by the real-PostgreSQL
+  window test; both fail on r2 and pass on r3.
+
+**Correction (three coordinated changes):**
+
+1. `state-reconciliation.service.ts` Phase 8 now passes
+   `providerSnapshotStartedAt` (captured BEFORE the Phase 3 fetch) into
+   `applyProviderAccountSnapshot`, and `broker.service.ts` records it as the
+   snapshot's `provider_observed_at` — the honest server-clock instant the
+   provider request was dispatched.
+2. The §6.7 multi-capacity gate reads the COUNTED AUTHORITY snapshot
+   (`broker.broker_account_snapshots`, latest generation with a non-null
+   `open_positions_count`) instead of the legacy compat view, so the count
+   and the membership-proof instant come from ONE observation. Freshness is
+   enforced on that instant (`LIVE_MULTI_POSITION_SNAPSHOT_MAX_AGE_MS =
+   90_000`, covering the 60 s reconciliation cadence plus run duration;
+   the certified capacity-1 45 s-on-synced_at semantics are untouched).
+3. A local OPEN trade is a PROVEN mirror only when
+   `opened_at + LIVE_MIRROR_PROOF_MARGIN_MS (1 s) ≤ provider_observed_at`.
+   The soundness argument no longer involves any accept-time timestamp: the
+   broker fill necessarily precedes the server's processing of the fill
+   notification (`opened_at`), the dispatch necessarily precedes the
+   provider's list computation, so a fill proven before dispatch existed
+   when the count was produced. Snapshots that carry no
+   `provider_observed_at` (pre-r3 rows) prove NOTHING — all local slots
+   count conservatively until the first r3-era reconciliation lands
+   (≤ 60 s after deploy).
+
+### 9.2 Finding F2 (MEDIUM — corrected): no real-PostgreSQL coverage of the new accounting
+
+The r2 accounting was exercised exclusively through the mocked-repository
+spec; `*.pg-integration.spec.ts` covered none of §6.7. Corrected with
+`allocation-live-concurrent-positions.pg-integration.spec.ts` — the REAL
+service against REAL PostgreSQL transactions on the disposable CI database:
+racing allocations serialize on the actual `pg_advisory_xact_lock` and admit
+exactly the reviewed capacity; the F1 window is reproduced against real
+snapshot tables; pre-dispatch fills deduplicate; a CLOSED trade releases its
+slot; the certified capacity-1 rejection holds. Verified green on
+PostgreSQL 16.9 AND 18.1 (full `jest-pg.json` suite: 126 passed / 9
+fixture-DB skips on each, plus the three fixture databases' specs 3/3 each
+on both versions).
+
+### 9.3 Updated evidence (r3)
+
+- `allocation-live-concurrent-positions.spec.ts`: 33/33 (28 r2 + 5 new
+  class-7 regressions: fetch→accept window, pre-dispatch mirror, exact
+  1 s margin boundary, accept-time-only row proves nothing, missing counted
+  snapshot fails closed while capacity-1 stays on the certified path).
+- Class-7 regressions verified to FAIL on the r2 code (defect reproduction)
+  and pass on r3.
+- Full API suite 7664 passed / 13 skipped / 0 failures; tsc clean; eslint
+  and prettier clean; `git diff --check` clean.
+- Real PostgreSQL 16.9: `jest-pg.json` 17 suites / 126 tests passed (+ new
+  spec 5/5); real PostgreSQL 18.1: same result — version compatibility
+  confirmed.
+
+### 9.4 Residual risks (r3, updated)
+
+- Provider-internal state lag (a fill the broker has not yet reflected in a
+  fetch) remains outside what any snapshot-based gate can prove — unchanged
+  in kind from the certified capacity-1 pilot, bounded by the per-trade
+  capital and daily-loss controls.
+- Within one 90 s multi-position freshness window, broker-side changes not
+  yet observed (e.g. a manual position opened seconds ago) are invisible
+  until the next counted snapshot — same class of residual the certified
+  45 s window carries; capacity is the only parameter widened.
+- After deploying r3, multi-position mirror proofs stay disabled (all local
+  slots count conservatively) until the first state-reconciliation run
+  writes a `provider_observed_at`-bearing counted snapshot — at most one
+  60 s cycle. Capacity-1 admission is unaffected.

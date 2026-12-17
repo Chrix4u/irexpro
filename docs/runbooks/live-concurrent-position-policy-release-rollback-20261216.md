@@ -62,14 +62,23 @@ pnpm --filter @irexpro/api exec jest \
   src/modules/risk/account-live-risk-policy-approval.spec.ts \
   --runInBand --silent --no-coverage
 pnpm --filter @irexpro/api exec jest --forceExit   # full suite
+# real-PostgreSQL proof (disposable database, CI parity — risk-concurrency.yml):
+DB_HOST=... DB_PORT=5432 DB_USER=... DB_PASSWORD=... DB_NAME=irexpro_risk_concurrency \
+NODE_ENV=test pnpm --filter @irexpro/api exec jest --config ./test/jest-pg.json --runInBand
 ```
 
-Local verification of this series: full API suite **7659 passed / 13 skipped
+Local verification of this series: full API suite **7664 passed / 13 skipped
 (2 pre-existing skipped suites)**, tsc clean, prettier clean, eslint clean.
 The r2 addendum (2026-12-17, `docs/security/…review-20261216.md` §8) replaced
 the capacity>1 admission logic with the deduplicated combined-exposure union
-(commit `f63e4dd3`); the targeted suite is 28/28. The candidate was
-additionally verified on the simulated PR merge with `main` @ `86855e8f`.
+(commit `f63e4dd3`); the targeted suite is 28/28. The r3 corrections
+(2026-12-17, §9 of the same document) prove snapshot membership from the
+provider fetch dispatch instant (`provider_observed_at`) instead of the
+accept-time `synced_at` (finding F1) and add the real-PostgreSQL integration
+suite (finding F2): targeted suite 33/33, `jest-pg.json` green on PostgreSQL
+16.9 AND 18.1 (17 suites / 126 tests each, plus the three fixture databases'
+specs on both versions). The candidate was additionally verified on the
+simulated PR merge with `main` @ `86855e8f`.
 
 ## 3. Activation of a reviewed capacity (operator procedure)
 
@@ -96,7 +105,12 @@ merged and deployed:
    capacity under all unchanged protections (margin, budget, per-trade risk,
    daily loss, drawdown, SL/TP, duplicate prevention, freshness,
    reconciliation, kill switch). The owner then starts the trading session
-   through the ordinary session flow when desired.
+   through the ordinary session flow when desired. NOTE (r3): after deploying
+   the r3 candidate, wait for ONE state-reconciliation cycle (≤ 60 s) before
+   exercising multi-position admission — the first r3-era counted snapshot
+   must land (it carries `provider_observed_at`) before mirror proofs are
+   possible; until then multi-position candidates count conservatively
+   (some legitimate admissions are deferred, none over-admitted).
 5. **Post-activation observation.** Monitor for the new typed rejection
    `ALLOCATION_LIVE_MICRO_POSITION_CAPACITY` (expected at the fifth slot) and
    confirm no `ALLOCATION_LIVE_MICRO_ONE_POSITION` rejections remain while
