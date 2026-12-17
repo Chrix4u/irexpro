@@ -125,6 +125,24 @@ interface AggregateBuckets {
   byDirection: Map<string, string>;
 }
 
+/**
+ * One durable concurrent-position slot in the §6.7 combined-exposure
+ * accounting. Identity fields drive deduplication against unfinished
+ * broker orders and the provider snapshot; they are NULL for legacy rows
+ * and in-flight decisions, which then count conservatively as their own
+ * slot (never merged on speculation).
+ */
+interface LiveActiveAllocationSlot {
+  /** Internal trades.id — provenance key shared with trading.orders.trade_id (null = in-flight). */
+  tradeId: string | null;
+  /** Slot lifecycle kind derived from durable trade/intent status. */
+  kind: 'IN_FLIGHT' | 'PENDING' | 'OPEN' | 'RECONCILIATION_PENDING';
+  /** Broker position identity (trades.external_position_id) when reconciliation learned it. */
+  externalPositionId: string | null;
+  /** trades.opened_at in epoch ms — set when the broker confirmed the fill. */
+  openedAtMs: number | null;
+}
+
 const EMPTY_BUCKET: { capital: string; lots: string } = { capital: '0', lots: '0' };
 const ZERO = '0';
 
@@ -503,8 +521,13 @@ export class AllocationService {
         // concurrent-position authority. The certified default capacity is 1
         // (single position); a reviewed approved policy may raise it to at
         // most LIVE_CONCURRENT_POSITIONS_CEILING. The account advisory lock
-        // serializes competing simultaneous intents, so the count-check-INSERT
-        // below is atomic across open/pending/in-flight states.
+        // serializes competing simultaneous intents, so the
+        // count-check-INSERT below is atomic across open/pending/in-flight
+        // states. Capacity 1 keeps its certified per-dimension checks
+        // verbatim; reviewed multi-capacity combines the local, provider and
+        // unfinished-order dimensions into ONE deduplicated exposure count
+        // (computeCombinedLiveExposure) — never a naive sum or per-dimension
+        // maximum, and conservative wherever overlap is unprovable.
         // This is a safety condition, NOT production-LIVE verification.
         if (
           sized.inputs.liveMicroPilotEnvelope?.artifact === 'pepperstone-usd-live-micro-pilot-v1'
@@ -577,6 +600,12 @@ export class AllocationService {
               'LIVE active open/pending/in-flight allocation count cannot be verified',
             );
           }
+          if (capacity > 1 && !Array.isArray(aggregate.activeSlots)) {
+            throw new AllocationError(
+              'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
+              'LIVE active allocation slot identities cannot be verified',
+            );
+          }
           if (capacity === 1) {
             // Certified single-position pilot — checks kept verbatim.
             if (committed.isPositive()) {
@@ -585,14 +614,15 @@ export class AllocationService {
                 'Pepperstone LIVE micro account allows only one open/pending/in-flight position',
               );
             }
-          } else if (activeCount + 1 > capacity) {
-            throw new AllocationError(
-              'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY',
-              `Pepperstone LIVE account is at its reviewed concurrent-position ` +
-                `capacity: ${activeCount} open/pending/in-flight allocations ` +
-                `already hold the ${capacity} reviewed slots`,
-            );
           }
+          // For reviewed multi-capacity the three durable dimensions (local
+          // active allocations, provider-snapshot open positions, unfinished
+          // broker orders) are combined into ONE deduplicated exposure count
+          // after all evidence is collected below — per-dimension max checks
+          // cannot express mirrored identities and would both over- and
+          // under-count (see computeCombinedLiveExposure).
+          let providerOpen = -1;
+          let snapshotSyncedAtMs = Number.NaN;
           const stateRows = await manager.query(
             `SELECT open_positions_count, synced_at
              FROM broker.broker_accounts
@@ -618,7 +648,7 @@ export class AllocationService {
               );
             }
           } else {
-            const providerOpen = Number(observed?.open_positions_count);
+            providerOpen = Number(observed?.open_positions_count);
             if (
               observed?.open_positions_count == null ||
               !Number.isInteger(providerOpen) ||
@@ -632,13 +662,7 @@ export class AllocationService {
                 'LIVE account requires a recent provider snapshot of open positions',
               );
             }
-            if (providerOpen + 1 > capacity) {
-              throw new AllocationError(
-                'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY',
-                `provider snapshot already shows ${providerOpen} open positions ` +
-                  `against the reviewed capacity of ${capacity}`,
-              );
-            }
+            snapshotSyncedAtMs = new Date(String(observed.synced_at)).getTime();
           }
           if (capacity === 1) {
             const unresolved = await manager.query(
@@ -658,8 +682,11 @@ export class AllocationService {
               );
             }
           } else {
-            const unresolved = await manager.query(
-              `SELECT COUNT(*)::int AS unresolved_count FROM trading.orders o
+            // Unfinished broker orders WITH identity — the deduplication
+            // evidence for the combined-exposure union below.
+            const unfinished = await manager.query(
+              `SELECT o.trade_id AS trade_id, o.provider_position_id AS provider_position_id
+               FROM trading.orders o
                LEFT JOIN trading.trades t ON t.id=o.trade_id
                WHERE o.broker_connection_id=$1
                  AND o.status IN ('CREATED','SUBMITTED','DISPATCH_COMMITTED',
@@ -667,18 +694,43 @@ export class AllocationService {
                  AND (t.id IS NULL OR t.status <> 'CLOSED')`,
               [intent.brokerConnectionId],
             );
-            const unresolvedCount = Number(unresolved[0]?.unresolved_count);
-            if (!Number.isInteger(unresolvedCount) || unresolvedCount < 0) {
+            if (!Array.isArray(unfinished)) {
               throw new AllocationError(
                 'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
-                'LIVE unfinished broker order count cannot be verified',
+                'LIVE unfinished broker order evidence cannot be verified',
               );
             }
-            if (unresolvedCount + 1 > capacity) {
+            const exposure = this.computeCombinedLiveExposure({
+              providerOpenCount: providerOpen,
+              snapshotSyncedAtMs,
+              localSlots: aggregate.activeSlots,
+              unfinishedOrders: unfinished.map((row) => ({
+                tradeId: row.trade_id == null ? null : String(row.trade_id),
+                providerPositionId:
+                  row.provider_position_id == null || String(row.provider_position_id).trim() === ''
+                    ? null
+                    : String(row.provider_position_id),
+              })),
+            });
+            if (exposure.snapshotContradiction) {
+              // Durable truth claims more snapshot-time positions than the
+              // provider counted — the account state is contradictory and
+              // the gate fails closed rather than guessing.
+              throw new AllocationError(
+                'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
+                `LIVE durable truth shows ${exposure.providerMirrored} open positions ` +
+                  `that existed at snapshot time but the provider snapshot counts only ` +
+                  `${providerOpen} — contradictory account state fails closed`,
+              );
+            }
+            if (exposure.combinedExposure + 1 > capacity) {
               throw new AllocationError(
                 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY',
-                `LIVE account has ${unresolvedCount} unfinished broker orders ` +
-                  `against the reviewed capacity of ${capacity}`,
+                `Pepperstone LIVE account combined exposure ${exposure.combinedExposure} ` +
+                  `(provider ${providerOpen} incl. ${exposure.providerMirrored} proven ` +
+                  `mirrors + ${exposure.unprovenLocal} unproven local + ` +
+                  `${exposure.orphanOrders} unmatched unfinished orders) already holds ` +
+                  `the ${capacity} reviewed slots`,
               );
             }
           }
@@ -1076,7 +1128,13 @@ export class AllocationService {
     manager: { query: (sql: string, params?: unknown[]) => Promise<Record<string, unknown>[]> },
     userId: string,
     logicalAccountKey: string,
-  ): Promise<{ committed: string; activeCount: number } & AggregateBuckets> {
+  ): Promise<
+    {
+      committed: string;
+      activeCount: number;
+      activeSlots: LiveActiveAllocationSlot[];
+    } & AggregateBuckets
+  > {
     const rows = await manager.query(
       `SELECT
          a.allocated_capital AS allocated_capital,
@@ -1085,7 +1143,10 @@ export class AllocationService {
          a.direction         AS direction,
          a.strategy_code     AS strategy_code,
          i.status            AS intent_status,
-         t.status            AS trade_status
+         t.status            AS trade_status,
+         t.id                AS trade_id,
+         t.external_position_id AS external_position_id,
+         t.opened_at         AS opened_at
        FROM trading.capital_allocations a
        LEFT JOIN trading.trade_intents i ON i.id = a.trade_intent_id
        LEFT JOIN trading.trades t ON t.trade_intent_id = a.trade_intent_id
@@ -1106,6 +1167,9 @@ export class AllocationService {
     // Count of ACTIVE allocations occupying a concurrent-position slot —
     // exactly the rows whose capital counts (in-flight + pending + open).
     let activeCount = 0;
+    // Identity-bearing view of the same rows for the §6.7 combined-exposure
+    // deduplication (broker position identity + fill timing per slot).
+    const activeSlots: LiveActiveAllocationSlot[] = [];
 
     for (const row of rows) {
       const capital = String(row.allocated_capital);
@@ -1114,22 +1178,41 @@ export class AllocationService {
       const intentStatus = row.intent_status as string | null;
 
       let counts = false;
+      let slotKind: LiveActiveAllocationSlot['kind'] | null = null;
       if (tradeStatus === 'PENDING') {
         buckets.pendingOrders = ExactDecimal.parse(buckets.pendingOrders)
           .add(ExactDecimal.parse(capital))
           .toString();
         counts = true;
+        slotKind = 'PENDING';
       } else if (tradeStatus === 'OPEN' || tradeStatus === 'RECONCILIATION_PENDING') {
         buckets.openPositions = ExactDecimal.parse(buckets.openPositions)
           .add(ExactDecimal.parse(capital))
           .toString();
         counts = true;
+        slotKind = tradeStatus === 'OPEN' ? 'OPEN' : 'RECONCILIATION_PENDING';
       } else if (tradeStatus === null && intentStatus === 'CREATED') {
         // In flight: the decision holds capital but no trade exists yet.
         buckets.inFlight = ExactDecimal.parse(buckets.inFlight)
           .add(ExactDecimal.parse(capital))
           .toString();
         counts = true;
+        slotKind = 'IN_FLIGHT';
+      }
+
+      if (counts && slotKind !== null) {
+        const externalPositionId =
+          row.external_position_id == null || String(row.external_position_id).trim() === ''
+            ? null
+            : String(row.external_position_id);
+        const openedAtMs =
+          row.opened_at == null ? null : new Date(row.opened_at as string | Date).getTime();
+        activeSlots.push({
+          tradeId: row.trade_id == null ? null : String(row.trade_id),
+          kind: slotKind,
+          externalPositionId,
+          openedAtMs: openedAtMs !== null && Number.isFinite(openedAtMs) ? openedAtMs : null,
+        });
       }
 
       if (counts) {
@@ -1155,7 +1238,91 @@ export class AllocationService {
       .add(ExactDecimal.parse(buckets.openPositions))
       .toString();
 
-    return { committed, activeCount, ...buckets };
+    return { committed, activeCount, activeSlots, ...buckets };
+  }
+
+  /**
+   * §6.7 combined LIVE exposure — ONE deduplicated slot count across the
+   * three durable dimensions, replacing independent per-dimension maximum
+   * checks. The three sources overlap: the same economic position is
+   * routinely a local trade row, a provider-snapshot count entry AND an
+   * unfinished order simultaneously. Summing the three counts over-counts
+   * those mirrors (false rejections); taking the per-dimension maximum
+   * under-counts when records live in different dimensions (e.g. unfinished
+   * orders with no counted local trade → over-admission).
+   *
+   * Deduplication uses PROVEN identity relationships only:
+   *  1. trading.orders.trade_id → trades.id → the counted local slot is the
+   *     SAME slot as its unfinished order (internal provenance identity).
+   *  2. trading.orders.provider_position_id → trades.external_position_id
+   *     identifies the SAME broker position (broker-native identity).
+   *  3. A local OPEN trade with a broker position identity whose opened_at
+   *     ≤ snapshot time PROVABLY existed when the broker produced its count
+   *     (the position cannot be learned before it exists: broker-open ≤
+   *     opened_at ≤ synced_at) — such mirrored trades are counted once,
+   *     inside the provider count.
+   *
+   * Uncertainty is handled conservatively: any local slot whose overlap
+   * with the provider count cannot be proven (in-flight decisions, PENDING
+   * trades, RECONCILIATION_PENDING trades per the #314 uncertain-exposure
+   * rule, OPEN trades without broker identity or opened after the
+   * snapshot), every unfinished order without a counted local counterpart,
+   * and every external position hidden inside the provider count each
+   * occupy their own slot. The result is therefore an upper bound on
+   * distinct current-or-future positions — it can never under-count.
+   *
+   * Pure function; the admission decision itself stays in §6.7.
+   */
+  private computeCombinedLiveExposure(input: {
+    providerOpenCount: number;
+    snapshotSyncedAtMs: number;
+    localSlots: LiveActiveAllocationSlot[];
+    unfinishedOrders: Array<{ tradeId: string | null; providerPositionId: string | null }>;
+  }): {
+    combinedExposure: number;
+    providerMirrored: number;
+    unprovenLocal: number;
+    orphanOrders: number;
+    snapshotContradiction: boolean;
+  } {
+    const slotsByTradeId = new Map<string, LiveActiveAllocationSlot>();
+    const openBrokerPositionIds = new Set<string>();
+    for (const slot of input.localSlots) {
+      if (slot.tradeId !== null) slotsByTradeId.set(slot.tradeId, slot);
+      if (slot.kind === 'OPEN' && slot.externalPositionId !== null) {
+        openBrokerPositionIds.add(slot.externalPositionId);
+      }
+    }
+    let providerMirrored = 0;
+    let unprovenLocal = 0;
+    for (const slot of input.localSlots) {
+      const provablyInsideSnapshot =
+        slot.kind === 'OPEN' &&
+        slot.externalPositionId !== null &&
+        slot.openedAtMs !== null &&
+        Number.isFinite(slot.openedAtMs) &&
+        slot.openedAtMs <= input.snapshotSyncedAtMs;
+      if (provablyInsideSnapshot) providerMirrored += 1;
+      else unprovenLocal += 1;
+    }
+    let orphanOrders = 0;
+    for (const order of input.unfinishedOrders) {
+      if (order.tradeId !== null && slotsByTradeId.has(order.tradeId)) continue;
+      if (
+        order.providerPositionId !== null &&
+        openBrokerPositionIds.has(order.providerPositionId)
+      ) {
+        continue;
+      }
+      orphanOrders += 1;
+    }
+    return {
+      combinedExposure: input.providerOpenCount + unprovenLocal + orphanOrders,
+      providerMirrored,
+      unprovenLocal,
+      orphanOrders,
+      snapshotContradiction: providerMirrored > input.providerOpenCount,
+    };
   }
 
   private hydrateAllocation(row: Record<string, unknown>): CapitalAllocation {

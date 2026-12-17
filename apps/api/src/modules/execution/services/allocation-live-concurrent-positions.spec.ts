@@ -1,5 +1,5 @@
 import { DataSource } from 'typeorm';
-import { AllocationError, AllocationService } from './allocation.service';
+import { AllocationService } from './allocation.service';
 import { BrokerService } from '../../broker/broker.service';
 import type { PositionSizingInputs, SizedPosition } from './position-sizing.service';
 
@@ -20,6 +20,13 @@ import type { PositionSizingInputs, SizedPosition } from './position-sizing.serv
  *      capacity, and never both when capacity is 1.
  *   5. CLOSURE RELEASES CAPACITY — a CLOSED trade (or a RELEASED allocation)
  *      stops counting; the freed slot is allocatable again.
+ *   6. COMBINED-EXPOSURE DEDUPLICATION — the local, provider and
+ *      unfinished-order dimensions are ONE deduplicated union keyed by
+ *      proven identities (orders.trade_id, provider_position_id ↔
+ *      external_position_id, opened_at ≤ snapshot time). Mirrored positions
+ *      count once; external positions and unprovable overlaps count
+ *      conservatively; contradictory snapshots fail closed. The certified
+ *      capacity-1 path keeps its original per-dimension checks verbatim.
  *
  * The fake manager implements the exact SQL contract against in-memory rows
  * (same seam as allocation.service.spec.ts); the transaction callback queue
@@ -136,8 +143,17 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
     budgets: Array<Record<string, unknown>>;
     /** Durable trade status per intent id (null = no trade yet → in-flight). */
     trades: Record<string, string | undefined>;
+    /** Broker identity per intent id's trade (dedup evidence for class 6). */
+    tradeIdentities: Record<
+      string,
+      {
+        tradeId?: string;
+        externalPositionId?: string | null;
+        openedAtIso?: string | null;
+      }
+    >;
     /** Broker order rows for the unresolved-order dimension. */
-    orders: Array<{ status: string; tradeId: string | null }>;
+    orders: Array<{ status: string; tradeId: string | null; providerPositionId?: string | null }>;
     providerOpenPositions: number | null;
     providerSnapshotStaleMs: number;
     dailyLoss: string;
@@ -168,15 +184,24 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
               a.user_id === params?.[0] &&
               a.logical_account_key === params?.[1],
           )
-          .map((a) => ({
-            allocated_capital: a.allocated_capital,
-            allocated_lots: a.allocated_lots,
-            instrument: a.instrument,
-            direction: a.direction,
-            strategy_code: a.strategy_code,
-            intent_status: 'CREATED',
-            trade_status: store.trades[String(a.trade_intent_id)] ?? null,
-          }));
+          .map((a) => {
+            const status = store.trades[String(a.trade_intent_id)] ?? null;
+            const identity = store.tradeIdentities[String(a.trade_intent_id)] ?? {};
+            // LEFT JOIN semantics: no trade row → no trade identity at all.
+            return {
+              allocated_capital: a.allocated_capital,
+              allocated_lots: a.allocated_lots,
+              instrument: a.instrument,
+              direction: a.direction,
+              strategy_code: a.strategy_code,
+              intent_status: 'CREATED',
+              trade_status: status,
+              trade_id:
+                status === null ? null : (identity.tradeId ?? `trade-${String(a.trade_intent_id)}`),
+              external_position_id: status === null ? null : (identity.externalPositionId ?? null),
+              opened_at: status === null ? null : (identity.openedAtIso ?? null),
+            };
+          });
       }
       if (sql.includes('INSERT INTO trading.capital_allocations')) {
         if (store.nextUniqueViolation) {
@@ -249,7 +274,12 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
             (o.tradeId === null || store.trades[o.tradeId] !== 'CLOSED'),
         );
         if (sql.includes('COUNT(*)')) return [{ unresolved_count: unresolved.length }];
-        return unresolved.length > 0 ? [{}] : [];
+        if (sql.includes('SELECT 1')) return unresolved.length > 0 ? [{}] : [];
+        // Identity rows for the combined-exposure union (class 6).
+        return unresolved.map((o) => ({
+          trade_id: o.tradeId ?? null,
+          provider_position_id: o.providerPositionId ?? null,
+        }));
       }
       if (sql.includes('daily_loss')) return [{ daily_loss: store.dailyLoss }];
       return [];
@@ -360,6 +390,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
         },
       ],
       trades: {},
+      tradeIdentities: {},
       orders: [],
       providerOpenPositions: 0,
       providerSnapshotStaleMs: 1_000,
@@ -772,6 +803,342 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
         sized: sizedPosition,
       });
       expect(freed.status).toBe('ACTIVE');
+    });
+  });
+
+  // ─── 6. Combined-exposure deduplication (identity union) ──────────────────
+
+  describe('class 6 — combined-exposure deduplication', () => {
+    /**
+     * Mark an intent's trade OPEN with a broker position identity that
+     * provably existed at snapshot time (opened well before synced_at, which
+     * defaults to 1 s ago) — the proven-mirror evidence for deduplication.
+     */
+    const provenOpenTrade = (intentId: string, positionId: string, openedAgoMs = 30_000) => {
+      store.trades[intentId] = 'OPEN';
+      store.tradeIdentities[intentId] = {
+        tradeId: `trade-${intentId}`,
+        externalPositionId: positionId,
+        openedAtIso: new Date(Date.now() - openedAgoMs).toISOString(),
+      };
+    };
+
+    it('counts mirrored local OPEN positions once — never a naive per-source sum', async () => {
+      const sizedPosition = reviewedCapacity(4);
+      // The provider count reflects all mirrors from the start (snapshot
+      // freshness is 1 s; the positions opened 30 s ago).
+      store.providerOpenPositions = 3;
+      for (const id of ['m1', 'm2', 'm3']) {
+        await service.resolveOrAllocate({
+          intent: intent(id),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        });
+        provenOpenTrade(id, `pos-${id}`);
+      }
+      // Union: provider 3 (includes all proven mirrors) + 0 unproven = 3.
+      const fourth = await service.resolveOrAllocate({
+        intent: intent('m4'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      expect(fourth.status).toBe('ACTIVE');
+      // A naive sum (3 local + 3 provider + 1) would have rejected at 7 > 4;
+      // the union admits exactly the reviewed fourth slot and rejects the 5th.
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('m5'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+    });
+
+    it('mixed external provider positions consume capacity beyond local mirrors', async () => {
+      const sizedPosition = reviewedCapacity(3);
+      await service.resolveOrAllocate({
+        intent: intent('ours'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      provenOpenTrade('ours', 'pos-ours');
+      // One manual/external position sits on the account beside ours.
+      store.providerOpenPositions = 2;
+      const second = await service.resolveOrAllocate({
+        intent: intent('second'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      expect(second.status).toBe('ACTIVE'); // 2 + 1 = 3 ≤ 3
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('third'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+    });
+
+    it('combines local opens with orphan unfinished orders — the per-dimension-maximum over-admission flaw', async () => {
+      const sizedPosition = reviewedCapacity(5);
+      store.providerOpenPositions = 3;
+      for (const id of ['o1', 'o2', 'o3']) {
+        await service.resolveOrAllocate({
+          intent: intent(id),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        });
+        provenOpenTrade(id, `pos-${id}`);
+      }
+      // Two unfinished broker orders with NO counted local trade (e.g.
+      // placed outside the allocation pipeline, or their trades are not in
+      // a counted state). Per-dimension maxima (3+1≤5, 3+1≤5, 2+1≤5) would
+      // ADMIT a sixth position; the deduplicated union must reject: 3+0+2+1.
+      store.orders = [
+        { status: 'SUBMITTED', tradeId: null },
+        { status: 'ACKNOWLEDGED', tradeId: null },
+      ];
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('over-union'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+      // One orphan order fits: 3 + 0 + 1 + 1 = 5 ≤ 5.
+      store.orders = [{ status: 'SUBMITTED', tradeId: null }];
+      const fits = await service.resolveOrAllocate({
+        intent: intent('fits'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      expect(fits.status).toBe('ACTIVE');
+    });
+
+    it('deduplicates an unfinished order to its counted trade via the trade_id provenance link', async () => {
+      const sizedPosition = reviewedCapacity(2);
+      await service.resolveOrAllocate({
+        intent: intent('pending-one'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      store.trades['pending-one'] = 'PENDING';
+      // The submitted order belongs to that exact trade — one slot, not two.
+      store.orders = [{ status: 'SUBMITTED', tradeId: 'trade-pending-one' }];
+      const second = await service.resolveOrAllocate({
+        intent: intent('second'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      expect(second.status).toBe('ACTIVE'); // 0 provider + 1 local + 0 orphans + 1 = 2 ≤ 2
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('third'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+    });
+
+    it('a partially filled order is the same slot as its position (no double count)', async () => {
+      const sizedPosition = reviewedCapacity(2);
+      await service.resolveOrAllocate({
+        intent: intent('partial'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      provenOpenTrade('partial', 'pos-partial');
+      store.providerOpenPositions = 1;
+      // The PARTIALLY_FILLED order row for the same economic position.
+      store.orders = [{ status: 'PARTIALLY_FILLED', tradeId: 'trade-partial' }];
+      const second = await service.resolveOrAllocate({
+        intent: intent('after-partial'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      expect(second.status).toBe('ACTIVE'); // 1 (provider incl. mirror) + 0 + 0 + 1 = 2 ≤ 2
+    });
+
+    it('deduplicates an order without a trade link via the broker position identity', async () => {
+      const sizedPosition = reviewedCapacity(2);
+      await service.resolveOrAllocate({
+        intent: intent('linked'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      provenOpenTrade('linked', 'pos-9');
+      store.providerOpenPositions = 1;
+      // An unfinished order whose trade_id is unknown but whose broker
+      // position identity provably matches our counted OPEN trade.
+      store.orders = [{ status: 'PARTIALLY_FILLED', tradeId: null, providerPositionId: 'pos-9' }];
+      const second = await service.resolveOrAllocate({
+        intent: intent('second'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      expect(second.status).toBe('ACTIVE'); // 1 + 0 + 0 + 1 = 2 ≤ 2
+    });
+
+    it('a RECONCILIATION_PENDING trade holds its slot while its unfinished order deduplicates to it', async () => {
+      const sizedPosition = reviewedCapacity(2);
+      await service.resolveOrAllocate({
+        intent: intent('recon-hold'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      store.trades['recon-hold'] = 'RECONCILIATION_PENDING';
+      store.orders = [{ status: 'RECONCILIATION_PENDING', tradeId: 'trade-recon-hold' }];
+      const second = await service.resolveOrAllocate({
+        intent: intent('recon-second'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      expect(second.status).toBe('ACTIVE'); // 0 + 1 (recon slot) + 0 + 1 = 2 ≤ 2
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('recon-third'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+    });
+
+    it('an OPEN trade without broker identity counts conservatively beside the provider count', async () => {
+      const sizedPosition = reviewedCapacity(2);
+      await service.resolveOrAllocate({
+        intent: intent('legacy'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      store.trades['legacy'] = 'OPEN'; // no external_position_id, no opened_at
+      store.providerOpenPositions = 1; // very likely the same position — unprovable
+      // Conservative: the unprovable overlap counts as its own slot.
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('next'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+    });
+
+    it('an OPEN trade learned after the snapshot counts outside the provider count', async () => {
+      const sizedPosition = reviewedCapacity(2);
+      await service.resolveOrAllocate({
+        intent: intent('fresh'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      // Filled AFTER the snapshot was taken (opened 0 s ago vs synced 1 s
+      // ago) — the provider count of 1 genuinely does not include it yet.
+      provenOpenTrade('fresh', 'pos-fresh', 0);
+      store.providerOpenPositions = 1;
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('next'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+    });
+
+    it('a snapshot that contradicts proven mirrors fails closed as unprovable', async () => {
+      const sizedPosition = reviewedCapacity(5);
+      store.providerOpenPositions = 2;
+      for (const id of ['c1', 'c2']) {
+        await service.resolveOrAllocate({
+          intent: intent(id),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        });
+        provenOpenTrade(id, `pos-${id}`);
+      }
+      // Durable truth proves two positions existed at snapshot time, but the
+      // provider count shows only one — contradictory state fails closed.
+      store.providerOpenPositions = 1;
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('contradiction'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE' });
+    });
+
+    it('mixed-state racing signals fill the union exactly within capacity', async () => {
+      const sizedPosition = reviewedCapacity(4);
+      // Pre-existing exposure: one proven-mirrored OPEN, one PENDING trade
+      // with its submitted order (deduplicated), one in-flight decision.
+      await service.resolveOrAllocate({
+        intent: intent('mix-open'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      provenOpenTrade('mix-open', 'pos-mix');
+      store.providerOpenPositions = 1; // the snapshot mirrors mix-open
+      await service.resolveOrAllocate({
+        intent: intent('mix-pending'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      store.trades['mix-pending'] = 'PENDING';
+      store.orders = [{ status: 'SUBMITTED', tradeId: 'trade-mix-pending' }];
+      await service.resolveOrAllocate({
+        intent: intent('mix-inflight'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      // Union = 1 (provider incl. mirror) + 2 (pending + in-flight) = 3.
+      const results = await Promise.allSettled([
+        service.resolveOrAllocate({
+          intent: intent('mix-race-1'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+        service.resolveOrAllocate({
+          intent: intent('mix-race-2'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+      expect(
+        (results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason,
+      ).toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+    });
+
+    it('keeps the certified capacity-1 checks untouched beside identity evidence', async () => {
+      // Capacity 1 + a mirrored OPEN trade → the certified ONE_POSITION
+      // rejection fires from committed capital, before any union logic.
+      const one = sized('100'); // no approved policy → certified 1
+      await service.resolveOrAllocate({
+        intent: intent('cert-open'),
+        logicalAccountKey: KEY,
+        sized: one,
+      });
+      provenOpenTrade('cert-open', 'pos-cert');
+      store.providerOpenPositions = 1;
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('cert-second'),
+          logicalAccountKey: KEY,
+          sized: one,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_ONE_POSITION' });
+      // Capacity 1 + empty local + an orphan unfinished order → the
+      // certified unfinished-order rejection keeps its original code.
+      store.trades['cert-open'] = 'CLOSED';
+      store.tradeIdentities['cert-open'] = {};
+      store.providerOpenPositions = 0;
+      store.orders = [{ status: 'SUBMITTED', tradeId: null }];
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('cert-orders'),
+          logicalAccountKey: KEY,
+          sized: one,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_ONE_POSITION' });
     });
   });
 });
