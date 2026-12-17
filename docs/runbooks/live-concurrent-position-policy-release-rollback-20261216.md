@@ -148,3 +148,16 @@ fails closed with the typed stale/unprovable code.
   broker state and an explicit approval call are all required.
 - The existing LIVE session and open positions are never disturbed by the
   code change (the gate only evaluates NEW allocation requests).
+
+### r4 snapshot-evidence prerequisite (2026-12-17)
+
+The counted observation now records exact provider position identities.
+Apply additive migration 1796270006000 through the certified maintenance
+workflow before delivering the new runtime. Older count-only rows do not
+prove membership: the gate counts unresolved overlap separately until a fresh
+counted reconciliation observation includes valid IDs. Verify that the
+new snapshot column is present and fresh reconciliation generations carry
+valid complete ID evidence, without exposing account credentials or enabling
+LIVE policy. On rollback, retain the nullable column and evidence; do not
+revert migrations as a routine runtime rollback. Existing authorization,
+backup, drain, fence and health gates still apply.

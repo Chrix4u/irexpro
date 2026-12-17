@@ -28,7 +28,7 @@ import type { PositionSizingInputs, SizedPosition } from './position-sizing.serv
  *      unprovable overlaps count conservatively; contradictory snapshots
  *      fail closed. The certified capacity-1 path keeps its original
  *      per-dimension checks verbatim.
- *   7. HONEST OBSERVATION INSTANT — snapshot membership is PROVEN from the
+ *   7. HONEST OBSERVATION INSTANT — snapshot membership requires exact position IDs and the
  *      provider fetch dispatch instant (provider_observed_at on the counted
  *      authority snapshot), never inferred from accept-time timestamps; a
  *      fill inside the fetch→accept window is NOT a mirror (r2 under-count
@@ -154,6 +154,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
       string,
       {
         tradeId?: string;
+        brokerConnectionId?: string;
         externalPositionId?: string | null;
         openedAtIso?: string | null;
       }
@@ -161,6 +162,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
     /** Broker order rows for the unresolved-order dimension. */
     orders: Array<{ status: string; tradeId: string | null; providerPositionId?: string | null }>;
     providerOpenPositions: number | null;
+    providerPositionIdsJson: string | null;
     providerSnapshotStaleMs: number;
     /** Counted authority snapshot (multi-capacity evidence): present by default. */
     authoritySnapshotExists: boolean;
@@ -210,6 +212,8 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
               trade_status: status,
               trade_id:
                 status === null ? null : (identity.tradeId ?? `trade-${String(a.trade_intent_id)}`),
+              trade_broker_connection_id:
+                status === null ? null : (identity.brokerConnectionId ?? CONN),
               external_position_id: status === null ? null : (identity.externalPositionId ?? null),
               opened_at: status === null ? null : (identity.openedAtIso ?? null),
             };
@@ -271,6 +275,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
         return [
           {
             open_positions_count: store.providerOpenPositions,
+            provider_position_ids: store.providerPositionIdsJson,
             provider_observed_at:
               store.authorityProviderObservedAgoMs == null
                 ? null
@@ -420,6 +425,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
       tradeIdentities: {},
       orders: [],
       providerOpenPositions: 0,
+      providerPositionIdsJson: null,
       providerSnapshotStaleMs: 1_000,
       authoritySnapshotExists: true,
       // Default evidence models the fixed writer: the provider fetch was
@@ -866,6 +872,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
       // The provider count reflects all mirrors from the start (snapshot
       // freshness is 1 s; the positions opened 30 s ago).
       store.providerOpenPositions = 3;
+      store.providerPositionIdsJson = JSON.stringify(['pos-m1', 'pos-m2', 'pos-m3']);
       for (const id of ['m1', 'm2', 'm3']) {
         await service.resolveOrAllocate({
           intent: intent(id),
@@ -902,6 +909,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
       provenOpenTrade('ours', 'pos-ours');
       // One manual/external position sits on the account beside ours.
       store.providerOpenPositions = 2;
+      store.providerPositionIdsJson = JSON.stringify(['pos-ours', 'manual']);
       const second = await service.resolveOrAllocate({
         intent: intent('second'),
         logicalAccountKey: KEY,
@@ -920,6 +928,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
     it('combines local opens with orphan unfinished orders — the per-dimension-maximum over-admission flaw', async () => {
       const sizedPosition = reviewedCapacity(5);
       store.providerOpenPositions = 3;
+      store.providerPositionIdsJson = JSON.stringify(['pos-o1', 'pos-o2', 'pos-o3']);
       for (const id of ['o1', 'o2', 'o3']) {
         await service.resolveOrAllocate({
           intent: intent(id),
@@ -987,6 +996,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
       });
       provenOpenTrade('partial', 'pos-partial');
       store.providerOpenPositions = 1;
+      store.providerPositionIdsJson = JSON.stringify(['pos-partial']);
       // The PARTIALLY_FILLED order row for the same economic position.
       store.orders = [{ status: 'PARTIALLY_FILLED', tradeId: 'trade-partial' }];
       const second = await service.resolveOrAllocate({
@@ -1006,6 +1016,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
       });
       provenOpenTrade('linked', 'pos-9');
       store.providerOpenPositions = 1;
+      store.providerPositionIdsJson = JSON.stringify(['pos-9']);
       // An unfinished order whose trade_id is unknown but whose broker
       // position identity provably matches our counted OPEN trade.
       store.orders = [{ status: 'PARTIALLY_FILLED', tradeId: null, providerPositionId: 'pos-9' }];
@@ -1080,9 +1091,10 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
       ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
     });
 
-    it('a snapshot that contradicts proven mirrors fails closed as unprovable', async () => {
+    it('more older local OPEN claims than the provider count fails closed as unprovable', async () => {
       const sizedPosition = reviewedCapacity(5);
       store.providerOpenPositions = 2;
+      store.providerPositionIdsJson = JSON.stringify(['pos-c1', 'pos-c2']);
       for (const id of ['c1', 'c2']) {
         await service.resolveOrAllocate({
           intent: intent(id),
@@ -1114,6 +1126,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
       });
       provenOpenTrade('mix-open', 'pos-mix');
       store.providerOpenPositions = 1; // the snapshot mirrors mix-open
+      store.providerPositionIdsJson = JSON.stringify(['pos-mix']);
       await service.resolveOrAllocate({
         intent: intent('mix-pending'),
         logicalAccountKey: KEY,
@@ -1182,6 +1195,97 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
 
   // ─── 7. Honest observation instant (independent review finding F1) ────────
 
+  describe('class 8 — exact broker snapshot identity', () => {
+    it.each([
+      ['different position with same count', '["other"]'],
+      ['missing identity evidence', null],
+      ['malformed JSON', 'not json'],
+      ['count mismatch', '["pos-old","other"]'],
+      ['blank ID', '[""]'],
+    ])('does not infer a mirror from timing alone: %s', async (_label, raw) => {
+      const sizedPosition = reviewedCapacity(2);
+      await service.resolveOrAllocate({
+        intent: intent('old'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      provenOpenTrade('old', 'pos-old');
+      store.providerOpenPositions = 1;
+      store.providerPositionIdsJson = raw;
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('next'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+    });
+
+    it('rejects duplicate provider list IDs as membership evidence', async () => {
+      const sizedPosition = reviewedCapacity(3);
+      await service.resolveOrAllocate({
+        intent: intent('old'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      provenOpenTrade('old', 'pos-old');
+      store.providerOpenPositions = 2;
+      store.providerPositionIdsJson = '["pos-old","pos-old"]';
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('next'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+    });
+
+    it('consumes each provider identity at most once for duplicate local claims', async () => {
+      const sizedPosition = reviewedCapacity(3);
+      store.providerOpenPositions = 2;
+      store.providerPositionIdsJson = '["shared","external"]';
+      await service.resolveOrAllocate({
+        intent: intent('old1'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      provenOpenTrade('old1', 'shared');
+      await service.resolveOrAllocate({
+        intent: intent('old2'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      provenOpenTrade('old2', 'shared');
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('next'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+    });
+
+    it('does not match a native ID from another connection', async () => {
+      const sizedPosition = reviewedCapacity(2);
+      await service.resolveOrAllocate({
+        intent: intent('old'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      provenOpenTrade('old', 'pos-old');
+      store.tradeIdentities.old.brokerConnectionId = 'different-connection';
+      store.providerOpenPositions = 1;
+      store.providerPositionIdsJson = '["pos-old"]';
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('next'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+    });
+  });
+
   describe('class 7 — snapshot membership must be PROVEN, never inferred from accept time', () => {
     /**
      * The provider count is produced by a fetch DISPATCHED at
@@ -1190,7 +1294,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
      * of processing. A fill that lands inside that dispatch→accept window
      * satisfies opened_at ≤ synced_at (the r2 proof) but is NOT inside the
      * counted snapshot — the r2 union silently under-counted it. These
-     * regressions pin the corrected proof: membership requires
+     * regressions pin the corrected proof: membership requires exact identities plus
      * opened_at + margin ≤ provider_observed_at (the dispatch instant).
      */
     const dispatchAgoMs = 5_000;
@@ -1219,6 +1323,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
       // The provider counted 2 positions at dispatch time (both genuinely
       // pre-dispatch positions — the window fill is NOT among them).
       store.providerOpenPositions = 2;
+      store.providerPositionIdsJson = JSON.stringify(['other-1', 'other-2']);
       await expect(
         service.resolveOrAllocate({
           intent: intent('next'),
@@ -1228,7 +1333,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
       ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
     });
 
-    it('a fill before the fetch dispatch IS a proven mirror (dedup still works)', async () => {
+    it('a matching ID and fill before the fetch dispatch prove a mirror (dedup still works)', async () => {
       const sizedPosition = reviewedCapacity(3);
       await service.resolveOrAllocate({
         intent: intent('pre-dispatch'),
@@ -1238,6 +1343,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
       // Filled 10 s ago — at least the 1 s margin before the 5 s-ago dispatch.
       provenOpenTrade('pre-dispatch', 'pos-pre', 10_000);
       store.providerOpenPositions = 2; // both mirrors included at dispatch
+      store.providerPositionIdsJson = JSON.stringify(['pos-pre', 'manual']);
       const second = await service.resolveOrAllocate({
         intent: intent('second'),
         logicalAccountKey: KEY,
@@ -1254,35 +1360,41 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
     });
 
     it('the mirror-proof margin is enforced exactly (fill margin-before dispatch proven, 1 ms later not)', async () => {
-      const sizedPosition = reviewedCapacity(2);
-      await service.resolveOrAllocate({
-        intent: intent('edge-proven'),
-        logicalAccountKey: KEY,
-        sized: sizedPosition,
-      });
-      // Filled exactly margin (1 s) before the 5 s-ago dispatch — 6 s ago —
-      // the provable boundary (opened_at + margin == dispatch instant).
-      provenOpenTrade('edge-proven', 'pos-edge', dispatchAgoMs + 1_000);
-      store.providerOpenPositions = 1; // pos-edge is inside the count
-      const second = await service.resolveOrAllocate({
-        intent: intent('edge-second'),
-        logicalAccountKey: KEY,
-        sized: sizedPosition,
-      });
-      expect(second.status).toBe('ACTIVE'); // 1 + 0 unproven = 1, +1 ≤ 2
-      // Free edge-second's slot (its trade closed) so only the boundary
-      // evidence remains, then slide the SAME fill 1 ms past the boundary:
-      // membership becomes unprovable and the slot must count beside the
-      // provider count — the next candidate no longer fits.
-      store.trades['edge-second'] = 'CLOSED';
-      provenOpenTrade('edge-proven', 'pos-edge', dispatchAgoMs + 999);
-      await expect(
-        service.resolveOrAllocate({
-          intent: intent('edge-third'),
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+      try {
+        const sizedPosition = reviewedCapacity(2);
+        await service.resolveOrAllocate({
+          intent: intent('edge-proven'),
           logicalAccountKey: KEY,
           sized: sizedPosition,
-        }),
-      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+        });
+        // Filled exactly margin (1 s) before the 5 s-ago dispatch — 6 s ago —
+        // the provable boundary (opened_at + margin == dispatch instant).
+        provenOpenTrade('edge-proven', 'pos-edge', dispatchAgoMs + 1_000);
+        store.providerOpenPositions = 1; // pos-edge is inside the count
+        store.providerPositionIdsJson = JSON.stringify(['pos-edge']);
+        const second = await service.resolveOrAllocate({
+          intent: intent('edge-second'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        });
+        expect(second.status).toBe('ACTIVE'); // 1 + 0 unproven = 1, +1 ≤ 2
+        // Free edge-second's slot (its trade closed) so only the boundary
+        // evidence remains, then slide the SAME fill 1 ms past the boundary:
+        // membership becomes unprovable and the slot must count beside the
+        // provider count — the next candidate no longer fits.
+        store.trades['edge-second'] = 'CLOSED';
+        provenOpenTrade('edge-proven', 'pos-edge', dispatchAgoMs + 999);
+        await expect(
+          service.resolveOrAllocate({
+            intent: intent('edge-third'),
+            logicalAccountKey: KEY,
+            sized: sizedPosition,
+          }),
+        ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+      } finally {
+        clock.mockRestore();
+      }
     });
 
     it('an accept-time-only counted row (legacy pre-wiring snapshot) proves NO mirrors', async () => {
@@ -1299,6 +1411,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
       store.authorityProviderObservedAgoMs = null; // accept-time-only row
       store.authorityAcceptedAgoMs = 1_000;
       store.providerOpenPositions = 1; // the position IS in the count, but unprovably
+      store.providerPositionIdsJson = JSON.stringify(['pos-legacy']);
       await expect(
         service.resolveOrAllocate({
           intent: intent('next'),

@@ -2904,11 +2904,11 @@ export class BrokerService {
     /**
      * Server-clock instant the provider fetch was DISPATCHED (the caller
      * captures it before the network call). Recorded as providerObservedAt
-     * so downstream gates can prove that positions filled before the
-     * dispatch were included in the counted snapshot. Absent (null) keeps
-     * the legacy accept-time row, which proves nothing about membership.
+     * for freshness and conservative timing checks. Membership also
+     * requires exact identities from the same provider list.
      */
     observedAt?: Date | null,
+    providerPositionIds?: readonly string[] | null,
   ): Promise<void> {
     // Round 6 live-execution completion (§1a): the reconciliation run's
     // provider account observation is accepted into the AUTHORITATIVE
@@ -2925,6 +2925,7 @@ export class BrokerService {
         marginLevel: account.marginLevel,
         leverage: account.leverage,
         openPositionsCount,
+        providerPositionIds,
         currency: account.currency,
         providerObservedAt: observedAt ?? null,
         providerAccountIdentity: account.accountId ?? null,

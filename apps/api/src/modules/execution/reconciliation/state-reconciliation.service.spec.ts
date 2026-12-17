@@ -1106,6 +1106,7 @@ describe('StateReconciliationService', () => {
         expect.objectContaining({ balance: '10000.00', marginLevel: '0.00' }),
         0,
         expect.any(Date),
+        [],
       );
     });
   });

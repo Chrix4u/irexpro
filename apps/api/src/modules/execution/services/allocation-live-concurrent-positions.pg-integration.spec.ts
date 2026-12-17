@@ -1,10 +1,14 @@
 import { DataSource } from 'typeorm';
+import { AddCountedBrokerPositionIdentities1796270006000 } from '../../../database/migrations/1796270006000-AddCountedBrokerPositionIdentities';
 import { AllocationService } from './allocation.service';
 import { BrokerService } from '../../broker/broker.service';
 import { CapitalAllocation } from '../entities/capital-allocation.entity';
 import { CapitalBudget } from '../entities/capital-budget.entity';
 import { RiskProfile } from '../../risk/entities/risk-profile.entity';
 import { BrokerConnection } from '../../broker/entities/broker-connection.entity';
+import { BrokerAccountSnapshot } from '../../broker/entities/broker-account-snapshot.entity';
+import { BrokerAccount } from '../../broker/entities/broker-account.entity';
+import { BrokerAccountSnapshotService } from '../../broker/services/broker-account-snapshot.service';
 import type { PositionSizingInputs, SizedPosition } from './position-sizing.service';
 
 /**
@@ -160,7 +164,14 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
       username: process.env.DB_USER ?? 'irexpro',
       password: process.env.DB_PASSWORD ?? 'test_password',
       database: process.env.DB_NAME ?? 'irexpro_test',
-      entities: [CapitalAllocation, CapitalBudget, RiskProfile, BrokerConnection],
+      entities: [
+        CapitalAllocation,
+        CapitalBudget,
+        RiskProfile,
+        BrokerConnection,
+        BrokerAccountSnapshot,
+        BrokerAccount,
+      ],
       synchronize: false,
       logging: false,
     });
@@ -359,6 +370,13 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE (connection_id, generation))`);
 
+    const migrationRunner = dataSource.createQueryRunner();
+    try {
+      await new AddCountedBrokerPositionIdentities1796270006000().up(migrationRunner);
+    } finally {
+      await migrationRunner.release();
+    }
+
     // ── Durable truth seed: budget, LIVE connection, risk profile ──────
     await dataSource.query(
       `INSERT INTO trading.capital_budgets
@@ -453,13 +471,14 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
     count: number,
     observedAtSql: string,
     acceptedAtSql: string,
+    positionIdsJson: string | null = null,
   ) => {
     await dataSource.query(
       `INSERT INTO broker.broker_account_snapshots
          (connection_id, generation, provider_observed_at, accepted_at,
-          balance, equity, currency, open_positions_count, source)
-       VALUES ($1, $2, ${observedAtSql}, ${acceptedAtSql}, '1000.00', '1000.00', 'USD', $3, 'state-reconciliation')`,
-      [CONN, generation, count],
+          balance, equity, currency, open_positions_count, source, provider_position_ids)
+       VALUES ($1, $2, ${observedAtSql}, ${acceptedAtSql}, '1000.00', '1000.00', 'USD', $3, 'state-reconciliation', $4)`,
+      [CONN, generation, count, positionIdsJson],
     );
   };
 
@@ -579,6 +598,7 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
       2,
       `NOW() - interval '5 seconds'`,
       `NOW() - interval '100 milliseconds'`,
+      '["external-1","external-2"]',
     );
     await dataSource.query(
       `UPDATE broker.broker_accounts
@@ -589,6 +609,87 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
     await expect(
       service.resolveOrAllocate({
         intent: intent('w2'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      }),
+    ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+  });
+
+  it('the actual snapshot writer persists exact identity evidence in the migrated PostgreSQL table', async () => {
+    const snapshots = new BrokerAccountSnapshotService(
+      dataSource.getRepository(BrokerAccountSnapshot),
+      dataSource.getRepository(BrokerAccount),
+      dataSource,
+    );
+    const observed = {
+      connectionId: CONN,
+      balance: '1000.00',
+      equity: '1000.00',
+      margin: '0.00',
+      freeMargin: '1000.00',
+      marginLevel: '0.00',
+      leverage: 30,
+      openPositionsCount: 2,
+      currency: 'USD',
+      providerObservedAt: new Date(),
+      providerAccountIdentity: 'account-pg',
+      source: 'state-reconciliation',
+    };
+    const accepted = await snapshots.acceptSnapshot({
+      ...observed,
+      providerPositionIds: ['p-one', 'p-two'],
+    });
+    expect(accepted.accepted && accepted.snapshot.providerPositionIdsJson).toBe(
+      '["p-one","p-two"]',
+    );
+    const duplicate = await snapshots.acceptSnapshot({
+      ...observed,
+      providerPositionIds: ['p-one', 'p-one'],
+    });
+    expect(duplicate.accepted && duplicate.snapshot.providerPositionIdsJson).toBeNull();
+    const rows = await dataSource.query(
+      'SELECT generation, provider_position_ids FROM broker.broker_account_snapshots WHERE connection_id=$1 ORDER BY generation',
+      [CONN],
+    );
+    expect(rows).toEqual([
+      { generation: 1, provider_position_ids: '["p-one","p-two"]' },
+      { generation: 2, provider_position_ids: null },
+    ]);
+  });
+
+  it('old local OPEN with different same-count broker ID consumes an independent real PG slot', async () => {
+    await dataSource.query(
+      `INSERT INTO trading.risk_profiles
+         (user_id, risk_acknowledgement_accepted, revision, approved_live_risk_policy)
+       VALUES ($1, true, 7, $2)`,
+      [USER, JSON.stringify(approvedPolicyRecord(2))],
+    );
+    const sizedPosition = sized('100', 7);
+    await seedIntent('wrong-id');
+    await seedCountedSnapshot(
+      1,
+      0,
+      `NOW() - interval '1 second'`,
+      `NOW() - interval '1 second'`,
+      '[]',
+    );
+    await service.resolveOrAllocate({
+      intent: intent('wrong-id'),
+      logicalAccountKey: KEY,
+      sized: sizedPosition,
+    });
+    await seedOpenTrade('wrong-id', 'local-pos', `NOW() - interval '10 seconds'`);
+    await seedCountedSnapshot(
+      2,
+      1,
+      `NOW() - interval '5 seconds'`,
+      `NOW() - interval '100 milliseconds'`,
+      '["other-pos"]',
+    );
+    await seedIntent('wrong-next');
+    await expect(
+      service.resolveOrAllocate({
+        intent: intent('wrong-next'),
         logicalAccountKey: KEY,
         sized: sizedPosition,
       }),
@@ -617,6 +718,7 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
       2,
       `NOW() - interval '5 seconds'`,
       `NOW() - interval '100 milliseconds'`,
+      '["pos-p1","external"]',
     );
     await dataSource.query(
       `UPDATE broker.broker_accounts
@@ -662,6 +764,7 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
       1,
       `NOW() - interval '5 seconds'`,
       `NOW() - interval '100 milliseconds'`,
+      '["pos-x1"]',
     );
     await dataSource.query(
       `UPDATE broker.broker_accounts

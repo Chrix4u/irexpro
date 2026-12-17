@@ -1774,13 +1774,14 @@ export class StateReconciliationService {
       // fetch) is the honest observation-instant evidence: the counted
       // open-positions number was produced by a provider request dispatched
       // at that server-clock instant. The §6.7 multi-position allocation
-      // gate uses it to PROVE snapshot membership of local mirrors — an
-      // accept-time timestamp alone cannot (independent review finding F1).
+      // gate uses it for freshness. Membership requires the exact identities
+      // from this same list (cTrader externalOrderId is the position ID).
       await this.brokerService.applyProviderAccountSnapshot(
         connection.id,
         providerAccount,
         providerPositions.length,
         providerSnapshotStartedAt,
+        providerPositions.map((position) => position.externalOrderId),
       );
       // The account drift (if any) converged by the sync above.
       if (candidates.some((c) => c.type === ReconciliationDiscrepancyType.ACCOUNT_STATE_MISMATCH)) {

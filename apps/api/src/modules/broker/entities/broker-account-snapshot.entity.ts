@@ -70,6 +70,10 @@ export class BrokerAccountSnapshot {
   @Column({ name: 'open_positions_count', type: 'integer', nullable: true })
   openPositionsCount: number | null;
 
+  /** JSON array from the SAME counted provider list; NULL means membership is unknown. */
+  @Column({ name: 'provider_position_ids', type: 'text', nullable: true })
+  providerPositionIdsJson: string | null;
+
   @Column({ name: 'currency', type: 'varchar', length: 3, nullable: true })
   currency: string | null;
 

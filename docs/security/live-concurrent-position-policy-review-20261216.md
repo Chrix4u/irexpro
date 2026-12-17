@@ -314,3 +314,35 @@ on both versions).
   slots count conservatively) until the first state-reconciliation run
   writes a `provider_observed_at`-bearing counted snapshot — at most one
   60 s cycle. Capacity-1 admission is unaffected.
+
+## 10. r4 follow-up — exact counted position identities (2026-12-17)
+
+The r3 observation-time correction remains necessary for freshness and the
+pre-dispatch guard, but temporal precedence does not establish membership in
+a returned list. A locally OPEN position missing from a count-only snapshot
+can be masked by an unrelated provider position. This supersedes any r3
+statement that timing alone proves membership.
+
+- Reconciliation supplies the native position IDs from the same provider list
+  as the count (cTrader's position-list externalOrderId is the position ID).
+  The immutable broker snapshot generation persists the complete list in the
+  new nullable provider_position_ids column. No backfill fabricates evidence.
+- Admission matches only exact IDs from a complete, unique, well-formed list
+  for the same connection and retains the r3 timing guard. A provider ID
+  can cover at most one local slot. Null/invalid/count-mismatched lists and
+  unmatched local positions are counted conservatively; the older-local
+  count contradiction still fails closed.
+- Capacity-1, existing risk policy/approval, capital accounting, advisory
+  serialization and order lifecycle rules are not relaxed. Position IDs are
+  treated as connection-scoped evidence, not cross-connection identities.
+- Unit regressions exercise wrong-ID equal-count, legacy and malformed
+  evidence, duplicate IDs, cross-connection matching and exact membership.
+  PostgreSQL regression reproduces the equal-count wrong-ID counterexample.
+- Residual risk: the provider may omit a wholly unknown external position
+  or accept external activity between snapshots. No snapshot-only gate
+  guarantees an absolute broker-side cap against unobserved external activity.
+
+Migration 1796270006000 is additive and must be applied before the r4 runtime
+is activated. Rollback to the prior runtime can retain the nullable column.
+Do not drop evidence during routine rollback. Final merge and deployment
+require green exact-head CI and independent review of the r4 correction.

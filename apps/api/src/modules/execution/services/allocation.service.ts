@@ -9,6 +9,7 @@ import { BrokerService } from '../../broker/broker.service';
 import { RiskProfile } from '../../risk/entities/risk-profile.entity';
 import { BrokerConnection } from '../../broker/entities/broker-connection.entity';
 import { isUniqueViolation } from '../../broker/utils/db-unique-violation';
+import { readCountedPositionIds } from '../../broker/utils/counted-position-identities';
 import type { SizedPosition } from './position-sizing.service';
 import type { TradeIntent } from '../entities/trade-intent.entity';
 import { ExecutionMode } from '../interfaces/execution-authority';
@@ -137,6 +138,8 @@ interface AggregateBuckets {
 interface LiveActiveAllocationSlot {
   /** Internal trades.id — provenance key shared with trading.orders.trade_id (null = in-flight). */
   tradeId: string | null;
+  /** Native position IDs are scoped to the connection that observed the trade. */
+  brokerConnectionId: string | null;
   /** Slot lifecycle kind derived from durable trade/intent status. */
   kind: 'IN_FLIGHT' | 'PENDING' | 'OPEN' | 'RECONCILIATION_PENDING';
   /** Broker position identity (trades.external_position_id) when reconciliation learned it. */
@@ -633,6 +636,7 @@ export class AllocationService {
           // snapshot membership (independent review finding F1).
           let providerOpen = -1;
           let providerObservationInstantMs: number | null = null;
+          let providerPositionIds: Set<string> | null = null;
           const stateRows = await manager.query(
             `SELECT open_positions_count, synced_at
              FROM broker.broker_accounts
@@ -664,7 +668,7 @@ export class AllocationService {
             // count), never from the legacy compat projection whose
             // synced_at advances on health checks that carry no count.
             const countedRows = await manager.query(
-              `SELECT open_positions_count, provider_observed_at, accepted_at
+              `SELECT open_positions_count, provider_observed_at, accepted_at, provider_position_ids
                FROM broker.broker_account_snapshots
                WHERE connection_id=$1 AND open_positions_count IS NOT NULL
                ORDER BY generation DESC
@@ -711,6 +715,10 @@ export class AllocationService {
             // Mirror proofs require the honest dispatch instant; accept-time
             // fallback rows (pre-wiring) can never prove membership.
             providerObservationInstantMs = observedAtMs;
+            providerPositionIds = readCountedPositionIds(
+              counted.provider_position_ids,
+              providerOpen,
+            );
           }
           if (capacity === 1) {
             const unresolved = await manager.query(
@@ -750,6 +758,8 @@ export class AllocationService {
             }
             const exposure = this.computeCombinedLiveExposure({
               providerOpenCount: providerOpen,
+              providerPositionIds,
+              brokerConnectionId: intent.brokerConnectionId,
               observationInstantMs: providerObservationInstantMs,
               mirrorProofMarginMs: LIVE_MIRROR_PROOF_MARGIN_MS,
               localSlots: aggregate.activeSlots,
@@ -762,14 +772,13 @@ export class AllocationService {
               })),
             });
             if (exposure.snapshotContradiction) {
-              // Durable truth claims more snapshot-time positions than the
-              // provider counted — the account state is contradictory and
-              // the gate fails closed rather than guessing.
+              // More older local OPEN claims than the snapshot count is
+              // uncertain account state. Retain the existing fail-closed gate.
               throw new AllocationError(
                 'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
-                `LIVE durable truth shows ${exposure.providerMirrored} open positions ` +
-                  `that existed at snapshot time but the provider snapshot counts only ` +
-                  `${providerOpen} — contradictory account state fails closed`,
+                `LIVE durable truth has more older local OPEN positions ` +
+                  `than the provider snapshot counts (` +
+                  `${providerOpen}) — uncertain account state fails closed`,
               );
             }
             if (exposure.combinedExposure + 1 > capacity) {
@@ -1194,6 +1203,7 @@ export class AllocationService {
          i.status            AS intent_status,
          t.status            AS trade_status,
          t.id                AS trade_id,
+         t.broker_connection_id AS trade_broker_connection_id,
          t.external_position_id AS external_position_id,
          t.opened_at         AS opened_at
        FROM trading.capital_allocations a
@@ -1258,6 +1268,8 @@ export class AllocationService {
           row.opened_at == null ? null : new Date(row.opened_at as string | Date).getTime();
         activeSlots.push({
           tradeId: row.trade_id == null ? null : String(row.trade_id),
+          brokerConnectionId:
+            row.trade_broker_connection_id == null ? null : String(row.trade_broker_connection_id),
           kind: slotKind,
           externalPositionId,
           openedAtMs: openedAtMs !== null && Number.isFinite(openedAtMs) ? openedAtMs : null,
@@ -1305,22 +1317,13 @@ export class AllocationService {
    *     SAME slot as its unfinished order (internal provenance identity).
    *  2. trading.orders.provider_position_id → trades.external_position_id
    *     identifies the SAME broker position (broker-native identity).
-   *  3. A local OPEN trade with a broker position identity whose fill was
-   *     processed at least mirrorProofMarginMs BEFORE the provider fetch
-   *     dispatch (observationInstantMs, server clock) PROVABLY existed when
-   *     the provider produced its count: the broker fill necessarily
-   *     precedes the server's processing of its fill notification
-   *     (opened_at), and the dispatch necessarily precedes the provider's
-   *     list computation — so opened_at + margin ≤ dispatch ⇒ the position
-   *     was already open when the count was produced. The margin absorbs
-   *     clock wobble between the two server readings only. Snapshot
-   *     membership is NEVER inferred from accept-time timestamps alone
-   *     (independent review finding F1: the count is produced at fetch
-   *     dispatch, which can precede the accept write by the entire
-   *     reconciliation run — fills inside that window are NOT inside the
-   *     count). observationInstantMs null (accept-time-only legacy rows)
-   *     disables ALL mirror proofs for that evidence.
-   *
+   * 3. A local OPEN trade is mirrored only by an exact native position ID
+   *     in the same connection's counted observation, with the existing
+   *     pre-dispatch timing guard. Each provider ID can be consumed once.
+   *     Earlier opening time alone does not prove membership: the list may
+   *     omit a locally OPEN position and include unrelated positions instead.
+   *     Missing, malformed, duplicate or count-mismatched lists provide
+   *     no mirror proof; old count-only snapshots remain conservative.
    * Uncertainty is handled conservatively: any local slot whose overlap
    * with the provider count cannot be proven (in-flight decisions, PENDING
    * trades, RECONCILIATION_PENDING trades per the #314 uncertain-exposure
@@ -1328,12 +1331,14 @@ export class AllocationService {
    * instant), every unfinished order without a counted local counterpart,
    * and every external position hidden inside the provider count each
    * occupy their own slot. The result is therefore an upper bound on
-   * distinct current-or-future positions — it can never under-count.
+   * distinct evidenced positions; unobserved external broker activity remains a residual risk.
    *
    * Pure function; the admission decision itself stays in §6.7.
    */
   private computeCombinedLiveExposure(input: {
     providerOpenCount: number;
+    providerPositionIds: ReadonlySet<string> | null;
+    brokerConnectionId: string;
     /** Provider fetch dispatch instant (server clock) or NULL when only an accept-time row exists (no mirror proofs). */
     observationInstantMs: number | null;
     /** Margin (ms) subtracted from the dispatch instant before a fill is proven inside the count. */
@@ -1350,6 +1355,7 @@ export class AllocationService {
     const slotsByTradeId = new Map<string, LiveActiveAllocationSlot>();
     const openBrokerPositionIds = new Set<string>();
     for (const slot of input.localSlots) {
+      if (slot.brokerConnectionId !== input.brokerConnectionId) continue;
       if (slot.tradeId !== null) slotsByTradeId.set(slot.tradeId, slot);
       if (slot.kind === 'OPEN' && slot.externalPositionId !== null) {
         openBrokerPositionIds.add(slot.externalPositionId);
@@ -1357,20 +1363,30 @@ export class AllocationService {
     }
     let providerMirrored = 0;
     let unprovenLocal = 0;
+    const consumedIds = new Set<string>();
+    let olderLocalOpen = 0;
     for (const slot of input.localSlots) {
-      // PROOF of membership in the counted snapshot: broker identity known,
-      // fill processed before the provider fetch dispatch (minus the clock
-      // wobble margin). A null observation instant (accept-time-only row)
-      // proves nothing — the slot stays unproven.
-      const provablyInsideSnapshot =
+      const olderLocalPosition =
+        slot.brokerConnectionId === input.brokerConnectionId &&
         slot.kind === 'OPEN' &&
         slot.externalPositionId !== null &&
         slot.openedAtMs !== null &&
         Number.isFinite(slot.openedAtMs) &&
         input.observationInstantMs !== null &&
         slot.openedAtMs + input.mirrorProofMarginMs <= input.observationInstantMs;
-      if (provablyInsideSnapshot) providerMirrored += 1;
-      else unprovenLocal += 1;
+      if (olderLocalPosition) olderLocalOpen += 1;
+      const id = slot.externalPositionId;
+      if (
+        olderLocalPosition &&
+        id !== null &&
+        input.providerPositionIds?.has(id) &&
+        !consumedIds.has(id)
+      ) {
+        consumedIds.add(id);
+        providerMirrored += 1;
+      } else {
+        unprovenLocal += 1;
+      }
     }
     let orphanOrders = 0;
     for (const order of input.unfinishedOrders) {
@@ -1388,7 +1404,7 @@ export class AllocationService {
       providerMirrored,
       unprovenLocal,
       orphanOrders,
-      snapshotContradiction: providerMirrored > input.providerOpenCount,
+      snapshotContradiction: olderLocalOpen > input.providerOpenCount,
     };
   }
 
