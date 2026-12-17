@@ -111,7 +111,7 @@ def clean_cohort(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
         return empty_cohort(records), {"raw": 0, "causally_verified": 0, "excluded": 0}
 
     for field in TIME_FIELDS:
-        records[field] = pd.to_datetime(records[field], errors="coerce", utc=True)
+        records[field] = pd.to_datetime(records[field], errors="coerce", utc=True, format="ISO8601")
     for field in PRICE_FIELDS:
         records[field] = pd.to_numeric(records[field], errors="coerce")
     eligible = (

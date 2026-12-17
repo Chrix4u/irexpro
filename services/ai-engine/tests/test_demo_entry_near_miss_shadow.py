@@ -167,7 +167,10 @@ def test_sql_and_existing_scheduled_runner_are_private_readonly_scoped() -> None
     runner = (root / "scripts/research/run_ood_shadow_training.sh").read_text()
     assert "d.user_id::text = :'scanner_user'" in query
     assert "bc.account_type = 'DEMO'" in query
-    assert "bc.broker_id = 'ctrader'" in query
+    assert "bc.broker_id = 'pepperstone-ctrader'" in query
+    assert query.count("q.connection_id = c.broker_connection_id") == 3
+    assert query.count("q.positive_quote_sample_count > 0") == 3
+    assert "bc.deleted_at IS NULL" in query
     assert "d.execution_authority = 'NONE'" in query
     assert "paperAdmitted" in query
     assert "'ABSTAIN'" not in query
@@ -185,3 +188,17 @@ def test_sql_and_existing_scheduled_runner_are_private_readonly_scoped() -> None
     assert "demo_entry_near_miss_readonly.sql" in runner
     assert "demo_entry_near_miss_shadow" in runner
     assert "latest-near-miss-report.json" in runner
+
+
+def test_mixed_postgres_quote_timestamp_precision_preserves_valid_rows() -> None:
+    first = example()
+    second = example(minute=20, direction="SELL")
+    first["entry_seen_utc"] = "2026-11-05 13:39:48"
+    second["entry_seen_utc"] = "2026-11-05 13:59:48.123456"
+    second["future_seen_5m_utc"] = "2026-11-05 14:05:30.123456"
+    second["future_seen_15m_utc"] = "2026-11-05 14:15:30.123456"
+    records, quality = clean_cohort(pd.DataFrame([first, second]))
+    assert len(records) == quality["causally_verified"] == 2
+    second["entry_seen_utc"] = "2026-11-05 14:00:01.123456"
+    records, quality = clean_cohort(pd.DataFrame([first, second]))
+    assert len(records) == quality["causally_verified"] == 1

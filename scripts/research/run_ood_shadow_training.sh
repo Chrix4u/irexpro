@@ -55,7 +55,7 @@ trap 'rm -f "$tmp_cohort" "$tmp_report" "$tmp_near_cohort" "$tmp_near_report"' E
 
 # psql CSV contains only sanitized model features and two observed quote pairs,
 # not users, session keys, connector IDs, broker credentials, or raw trade logs.
-PGPASSWORD="$DB_PASSWORD" psql -X --csv \
+PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=90000' PGPASSWORD="$DB_PASSWORD" psql -X --csv \
   -h "$DB_HOST" -p "${DB_PORT:-5432}" -U "$DB_USER" -d "$db_name" \
   -v ON_ERROR_STOP=1 -v scanner_user="$VPS_FOREX_SCANNER_USER_ID" \
   -f "$sql" > "$tmp_cohort"
@@ -67,7 +67,7 @@ PYTHONPATH="$repo/services/ai-engine" "$python_bin" \
 # Independently research *non-ABSTAIN*, Plan-B-admitted DEMO entries that
 # were still denied broker authority. Never re-run this cohort as orders.
 # Keep the exact previous OOD collector intact and account-scoped.
-PGPASSWORD="$DB_PASSWORD" psql -X --csv \
+PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=90000' PGPASSWORD="$DB_PASSWORD" psql -X --csv \
   -h "$DB_HOST" -p "${DB_PORT:-5432}" -U "$DB_USER" -d "$db_name" \
   -v ON_ERROR_STOP=1 -v scanner_user="$VPS_FOREX_SCANNER_USER_ID" \
   -f "$near_sql" > "$tmp_near_cohort"

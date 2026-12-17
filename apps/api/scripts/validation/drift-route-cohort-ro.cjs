@@ -6,6 +6,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const VERSION = 'm1-ood-asof-envelope-v1';
 const DRIFT = 'triple-route-direction-aligned-momentum-v4';
+const CURRENT_DRIFT = 'triple-route-direction-aligned-momentum-v5';
+const KNOWN_DRIFT = new Set([DRIFT, CURRENT_DRIFT]);
+const DRIFT_STATES = new Set(['NORMAL', 'STRESSED', 'OUT_OF_DISTRIBUTION']);
+const REGIMES = new Set(['TREND_HEALTHY', 'TREND_EXTENDED', 'TREND_WEAK', 'REVERSAL_CONFIRMED', 'TRANSITION_EARLY', 'VOLATILE', 'ROLLOVER_RISK']);
 const MAX_ROWS = 10000;
 const clamp = (x) => Math.max(0, Math.min(1, x));
 const number = (x) => typeof x === 'number' && Number.isFinite(x);
@@ -17,9 +21,16 @@ function summarize(rows) {
     if (!['DEMO', 'LIVE'].includes(row.account_type)) throw Error('INVALID_ACCOUNT_TYPE');
     const m1 = row.route || 'UNKNOWN';
     const plan = row.plan_route || 'UNKNOWN';
-    const key = JSON.stringify([row.account_type, m1, plan]);
+    // A persisted strategy label is not proof of admission; e.g. rollover
+    // and rejected weak trends can carry TREND_CONTINUATION as a default.
+    // Never pool incompatible drift versions or market regimes.
+    const regime = REGIMES.has(row.plan_regime) ? row.plan_regime : 'UNKNOWN';
+    const version = KNOWN_DRIFT.has(row.drift_version) ? row.drift_version : 'UNKNOWN';
+    const key = JSON.stringify([row.account_type, m1, plan, regime, version]);
     if (!groups.has(key)) groups.set(key, {
       accountType: row.account_type, m1Route: m1, planBRoute: plan,
+      planBRegime: regime, driftVersion: version,
+      driftStateUnavailable: 0, crossVersionDriftUnavailable: 0,
       evaluated: 0, admitted: 0, authorized: 0, outOfDistribution: 0,
       oodAndAdmitted: 0, comparableDrift: 0, driftDisagreements: 0,
       featureComparable: 0, featureUnavailable: 0,
@@ -30,16 +41,16 @@ function summarize(rows) {
     const admitted = row.plan_admitted === 'true';
     if (admitted) g.admitted++;
     if (row.execution_authority === 'BROKER_NATIVE') g.authorized++;
-    if (row.drift_version === DRIFT && row.plan_drift === 'OUT_OF_DISTRIBUTION') {
+    if (version === 'UNKNOWN' || !DRIFT_STATES.has(row.plan_drift)) g.driftStateUnavailable++;
+    if (version !== 'UNKNOWN' && row.plan_drift === 'OUT_OF_DISTRIBUTION') {
       g.outOfDistribution++;
       if (admitted) g.oodAndAdmitted++;
     }
-    const states = ['NORMAL', 'STRESSED', 'OUT_OF_DISTRIBUTION'];
-    if (row.drift_version === DRIFT && row.generic_drift_version === DRIFT &&
-        states.includes(row.plan_drift) && states.includes(row.generic_drift)) {
+    if (version !== 'UNKNOWN' && row.generic_drift_version === version &&
+        DRIFT_STATES.has(row.plan_drift) && DRIFT_STATES.has(row.generic_drift)) {
       g.comparableDrift++;
       if (row.plan_drift !== row.generic_drift) g.driftDisagreements++;
-    }
+    } else g.crossVersionDriftUnavailable++;
     const c = row.candidate || {};
     const f = row.features || {};
     if (f.version !== VERSION || !['BUY', 'SELL'].includes(row.direction) ||
@@ -55,8 +66,8 @@ function summarize(rows) {
       c.alignedMomentum1Atr)) g.momentumMismatch++;
   }
   return [...groups.values()].sort((a, b) =>
-    (a.accountType + a.m1Route + a.planBRoute).localeCompare(
-      b.accountType + b.m1Route + b.planBRoute));
+    JSON.stringify([a.accountType, a.m1Route, a.planBRoute, a.planBRegime, a.driftVersion]).localeCompare(
+      JSON.stringify([b.accountType, b.m1Route, b.planBRoute, b.planBRegime, b.driftVersion])));
 }
 
 function selfTest() {
@@ -83,6 +94,19 @@ function selfTest() {
   assert.equal(g.momentumMismatch, 0);
   assert.equal(summarize([base, { ...base, account_type: 'DEMO' }]).length, 2);
   assert.throws(() => summarize([{ ...base, account_type: 'PAPER' }]));
+  const modern = { ...base, drift_version: CURRENT_DRIFT, generic_drift_version: CURRENT_DRIFT, plan_regime: 'ROLLOVER_RISK' };
+  const byEpoch = summarize([base, modern, { ...modern, generic_drift_version: DRIFT }, { ...modern, plan_regime: 'TREND_WEAK' }, { ...modern, drift_version: 'unrecognized' }]);
+  assert.equal(byEpoch.length, 4);
+  const rollover = byEpoch.find(x => x.planBRegime === 'ROLLOVER_RISK' && x.driftVersion === CURRENT_DRIFT);
+  assert.equal(rollover.evaluated, 2);
+  assert.equal(rollover.admitted, 0);
+  assert.equal(rollover.outOfDistribution, 2);
+  assert.equal(rollover.comparableDrift, 1);
+  assert.equal(rollover.crossVersionDriftUnavailable, 1);
+  const unknown = byEpoch.find(x => x.driftVersion === 'UNKNOWN');
+  assert.equal(unknown.driftStateUnavailable, 1);
+  assert.equal(unknown.outOfDistribution, 0);
+  assert.equal(unknown.comparableDrift, 0);
   console.log('drift-route cohort self-test passed');
 }
 
@@ -111,6 +135,7 @@ async function main() {
     const r = await db.query(`
       SELECT b.account_type,d.route,d.direction,d.execution_authority,
         d.governance->'multimodelEnsemble'->>'strategyRoute' plan_route,
+        d.governance->'multimodelEnsemble'->>'regime' plan_regime,
         d.governance->'multimodelEnsemble'->>'paperAdmitted' plan_admitted,
         d.governance->'multimodelGovernance'->>'driftModelVersion' drift_version,
         d.governance->'genericGovernance'->>'driftModelVersion' generic_drift_version,
@@ -120,13 +145,14 @@ async function main() {
       FROM trading.m1_tactical_decisions d
       JOIN broker.broker_connections b ON b.id=d.broker_connection_id AND b.user_id=d.user_id
       WHERE d.user_id=$1 AND b.broker_id='pepperstone-ctrader'
+        AND b.provider_broker_identity='pepperstone' AND b.deleted_at IS NULL
         AND b.account_type IN ('DEMO','LIVE') AND d.evaluated_at >= $2 AND d.evaluated_at <= $3
       ORDER BY d.evaluated_at,d.id LIMIT $4`,
       [owner, new Date(since), new Date(now), MAX_ROWS + 1]);
     if (r.rows.length > MAX_ROWS) throw Error('WINDOW_TOO_LARGE');
     console.log(JSON.stringify({ since: new Date(since), until: new Date(now),
       rows: r.rows.length, researchOnly: true, modifiesExecution: false,
-      interpretation: 'Different route semantics and observation windows are not an identical-market performance comparison.',
+      interpretation: 'Plan B route labels are not proof of admission. Regimes and supported drift versions are separate cohorts; unknown evidence is not a healthy state. Different observation windows are not identical-market performance comparisons.',
       groups: summarize(r.rows) }, null, 2));
     await db.query('ROLLBACK');
   } finally { await db.end().catch(() => {}); }

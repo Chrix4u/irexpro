@@ -135,15 +135,17 @@ jobs:
     permissions:
       contents: read
       actions: read
+      attestations: read
     env:
       CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-      # Exact previously green PR artifact, not a production release. This
-      # branch-only rehearsal must be repinned if its retained artifacts expire.
-      PRIOR_SHA: ${{ github.event_name == 'pull_request' && github.head_ref == 'ops/runtime-candidate-binding-rehearsal-20261128' && github.event.pull_request.head.repo.full_name == github.repository && 'bc55f64c661ebed4b8d66143ddf7ba5ac26c1d53' || '' }}
-      PRIOR_RUN: '46198478044'
-      # Exact source observed on the current VPS. Repin following approved cutover.
-      # Only exercise this for the designated PR and its eventual main build.
-      PRIOR_LEGACY_SHA: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && (github.head_ref == 'ops/exact-prior-runtime-rehearsal-20261201' || github.head_ref == 'ops/legacy-schema-upgrade-rehearsal-20261201' || github.head_ref == 'fix/hosted-legacy-ledger-compatibility-20261203') && github.event.pull_request.head.repo.full_name == github.repository) && '975eb2e71b9ad45e866b4519d04765f5ff7d6167' || '' }}
+      # Exact deployed hosted predecessor, verified after the 15 Dec cutover.
+      # Repin SHA and run together after a subsequent approved cutover; missing
+      # artifacts must fail closed, never silently fall back to legacy source.
+      HOSTED_PRIOR: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Chrix4u/irexpro') || (github.event_name == 'pull_request' && github.head_ref == 'fix/hosted-predecessor-rehearsal-20261215' && github.event.pull_request.head.repo.full_name == github.repository) }}
+      PRIOR_SHA: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Chrix4u/irexpro') || (github.event_name == 'pull_request' && github.head_ref == 'fix/hosted-predecessor-rehearsal-20261215' && github.event.pull_request.head.repo.full_name == github.repository)) && '6d46e0ede87f38a1c6fb47a0ee74bb16f0d49092' || (github.event_name == 'pull_request' && github.head_ref == 'ops/runtime-candidate-binding-rehearsal-20261128' && github.event.pull_request.head.repo.full_name == github.repository && 'bc55f64c661ebed4b8d66143ddf7ba5ac26c1d53') || '' }}
+      PRIOR_RUN: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Chrix4u/irexpro') || (github.event_name == 'pull_request' && github.head_ref == 'fix/hosted-predecessor-rehearsal-20261215' && github.event.pull_request.head.repo.full_name == github.repository)) && '49407428543' || '46198478044' }}
+      # Historical legacy-source fixture is only for the designated old PRs.
+      PRIOR_LEGACY_SHA: ${{ (github.event_name == 'pull_request' && (github.head_ref == 'ops/exact-prior-runtime-rehearsal-20261201' || github.head_ref == 'ops/legacy-schema-upgrade-rehearsal-20261201' || github.head_ref == 'fix/hosted-legacy-ledger-compatibility-20261203') && github.event.pull_request.head.repo.full_name == github.repository) && '975eb2e71b9ad45e866b4519d04765f5ff7d6167' || '' }}
       # Source-advancing era (since #914): the legacy rollback rehearsal still
       # requires a byte-identical AI-engine source and an unchanged (append-
       # only) deployed migration prefix, but intentionally allows a reviewed
@@ -192,9 +194,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR_RUN" | jq -e --arg sha "$PRIOR_SHA" --arg repo "$GITHUB_REPOSITORY" --arg run "$PRIOR_RUN" '
+          if [[ "$HOSTED_PRIOR" == true ]]; then
+            expected_event=push
+          else
+            expected_event=pull_request
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR_RUN" | jq -e --arg sha "$PRIOR_SHA" --arg repo "$GITHUB_REPOSITORY" --arg run "$PRIOR_RUN" --arg event "$expected_event" '
             (.id|tostring) == $run and .head_sha == $sha and
-            .head_repository.full_name == $repo and .event == "pull_request" and
+            .head_repository.full_name == $repo and .event == $event and
+            (if $event == "push" then .head_branch == "main" else true end) and
             .path == ".github/workflows/hosted-runtime-build.yml" and
             .status == "completed" and .conclusion == "success"
           ' >/dev/null
@@ -222,6 +230,25 @@ jobs:
           path: ${{ runner.temp }}/prior-manifest
           github-token: ${{ github.token }}
           run-id: ${{ env.PRIOR_RUN }}
+      - name: Verify signed hosted predecessor and its exact component digests
+        if: env.HOSTED_PRIOR == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$PRIOR_SHA" && test -z "$PRIOR_LEGACY_SHA"
+          for file in runtime-manifest.json packaged-schema-evidence.txt; do
+            gh attestation verify "$RUNNER_TEMP/prior-manifest/$file" \
+              --repo Chrix4u/irexpro \
+              --signer-workflow Chrix4u/irexpro/.github/workflows/hosted-runtime-build.yml \
+              --source-ref refs/heads/main --source-digest "$PRIOR_SHA" \
+              --deny-self-hosted-runners
+          done
+          python3 scripts/deployment/bind-runtime-candidates.py \
+            --sha "$PRIOR_SHA" --node "$RUNNER_TEMP/prior-node" \
+            --ai "$RUNNER_TEMP/prior-ai" \
+            --verify-manifest "$RUNNER_TEMP/prior-manifest/runtime-manifest.json" \
+            --evidence "$RUNNER_TEMP/prior-manifest/packaged-schema-evidence.txt"
       - name: Fetch and build exact previous legacy source off VPS
         if: env.PRIOR_LEGACY_SHA != ''
         shell: bash
