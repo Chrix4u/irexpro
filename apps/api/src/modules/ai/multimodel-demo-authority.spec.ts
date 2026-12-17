@@ -93,7 +93,19 @@ describe('historical 04-Nov primary Plan B compatibility (NO execution promotion
               });
               const actual = evaluateMultimodelDemoAuthority(input);
               expect(legacy.valid).toBe(true);
-              expect(actual.authorityPath === 'PRIMARY_PLAN_B').toBe(legacy.eligible);
+              const corrected =
+                strategyRoute === 'CONFIRMED_REVERSAL' &&
+                m1TimingRoute === 'M1_EARLY_TRANSITION' &&
+                expertState === 'ABSTAIN' &&
+                paperAdmitted &&
+                paperExecutionEligible;
+              if (corrected) {
+                expect(legacy.eligible).toBe(true);
+                expect(actual.authorityPath).toBe('BLOCKED');
+                expect(actual.blockers).toContain('MULTIMODEL_REVERSAL_NOT_M1_CONFIRMED');
+              } else {
+                expect(actual.authorityPath === 'PRIMARY_PLAN_B').toBe(legacy.eligible);
+              }
               compared++;
             }
           }
@@ -249,7 +261,7 @@ describe('evaluateMultimodelDemoAuthority', () => {
         paperNetExpectedRPassed: true,
         driftState: 'OUT_OF_DISTRIBUTION',
       }),
-      trainedExpert: { ...overlay('ABSTAIN'), ensembleConfidence: 0.714 },
+      trainedExpert: { ...overlay('CONFIRM'), ensembleConfidence: 0.714 },
       candidateDirection: 'BUY',
       m1TimingRoute: 'M1_EARLY_TRANSITION',
     });
@@ -276,11 +288,29 @@ describe('evaluateMultimodelDemoAuthority', () => {
         netExpectedR: 0.04,
         paperNetExpectedRPassed: false,
       }),
-      trainedExpert: { ...overlay('ABSTAIN'), ensembleConfidence: 0.714 },
+      trainedExpert: { ...overlay('CONFIRM'), ensembleConfidence: 0.714 },
       candidateDirection: 'BUY' as const,
       m1TimingRoute: 'M1_EARLY_TRANSITION' as const,
     };
     expect(evaluateMultimodelDemoAuthority(candidate).authorityPath).toBe('HIGH_CONVICTION_RESCUE');
+    for (const change of [
+      { state: 'ABSTAIN' as const, admitted: false },
+      { state: 'STALE' as const },
+      { admitted: false },
+      { freshnessSeconds: 121 },
+      { freshnessSeconds: null },
+      { freshnessSeconds: -1 },
+      { ensembleConfidence: Infinity },
+      { longVotes: -1 },
+    ]) {
+      expect(
+        evaluateMultimodelDemoAuthority({
+          ...candidate,
+          trainedExpert: { ...candidate.trainedExpert, ...change },
+        }).authorityPath,
+      ).toBe('BLOCKED');
+    }
+
     expect(
       evaluateMultimodelDemoAuthority({
         ...candidate,
@@ -314,7 +344,7 @@ describe('evaluateMultimodelDemoAuthority', () => {
         netExpectedR: 0.52,
         paperNetExpectedRPassed: true,
       }),
-      trainedExpert: { ...overlay('ABSTAIN'), ensembleConfidence: 0.738 },
+      trainedExpert: { ...overlay('CONFIRM'), ensembleConfidence: 0.738 },
       candidateDirection: 'BUY' as const,
       m1TimingRoute: 'M1_EARLY_TRANSITION' as const,
     };
@@ -486,7 +516,7 @@ describe('multimodelDemoExecutionVolumeCap', () => {
         netExpectedR: 0.52,
         paperNetExpectedRPassed: true,
       }),
-      trainedExpert: { ...overlay('ABSTAIN'), ensembleConfidence: 0.78 },
+      trainedExpert: { ...overlay('CONFIRM'), ensembleConfidence: 0.78 },
       candidateDirection: 'BUY',
       m1TimingRoute: 'M1_EARLY_TRANSITION',
     });

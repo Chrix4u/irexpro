@@ -68,6 +68,38 @@ const HIGH_CONVICTION_RESCUE_ALLOWED_BLOCKERS = new Set([
   'DRIFT_OUT_OF_DISTRIBUTION',
 ]);
 
+/** Corroboration is evidence validation, never a standalone admission. */
+function expertCorroborates(input: MultimodelAuthorityInput): boolean {
+  const e = input.trainedExpert;
+  const long = e.longVotes;
+  const short = e.shortVotes;
+  const confidence = e.ensembleConfidence;
+  const age = e.freshnessSeconds;
+  return (
+    e.state === 'CONFIRM' &&
+    e.admitted === true &&
+    e.allBrokerNative === true &&
+    e.direction === input.candidateDirection &&
+    long != null &&
+    short != null &&
+    Number.isSafeInteger(long) &&
+    Number.isSafeInteger(short) &&
+    long >= 0 &&
+    short >= 0 &&
+    Number.isSafeInteger(long + short) &&
+    long + short >= 3 &&
+    (input.candidateDirection === 'BUY' ? long : short) === long + short &&
+    confidence != null &&
+    Number.isFinite(confidence) &&
+    confidence >= HIGH_CONVICTION_RESCUE_CONFIDENCE_FLOOR &&
+    confidence <= 1 &&
+    age != null &&
+    Number.isFinite(age) &&
+    age >= 0 &&
+    age <= 120
+  );
+}
+
 function unique(values: string[]): string[] {
   return [...new Set(values)];
 }
@@ -89,24 +121,7 @@ function reversalTimingBridgeEligible(input: MultimodelAuthorityInput): boolean 
     return false;
   const c = input.m1ReversalEvidence;
   if (!c || c.failedBreakoutAgainstDirection !== false) return false;
-  const votesLong = input.trainedExpert.longVotes ?? 0;
-  const votesShort = input.trainedExpert.shortVotes ?? 0;
-  const votes = votesLong + votesShort;
-  const alignedVotes = input.candidateDirection === 'BUY' ? votesLong : votesShort;
-  const expertAge = input.trainedExpert.freshnessSeconds;
-  if (
-    input.trainedExpert.allBrokerNative !== true ||
-    input.trainedExpert.direction !== input.candidateDirection ||
-    votes < 3 ||
-    votes !== alignedVotes ||
-    !Number.isFinite(input.trainedExpert.ensembleConfidence) ||
-    (input.trainedExpert.ensembleConfidence ?? 0) < 0.7 ||
-    !Number.isFinite(expertAge) ||
-    expertAge == null ||
-    expertAge < 0 ||
-    expertAge > 120
-  )
-    return false;
+  if (!expertCorroborates(input)) return false;
 
   const values = [
     c.directionQuality,
@@ -152,19 +167,7 @@ function confirmedReversalTimingConsistent(input: MultimodelAuthorityInput): boo
   // M1 early-transition label as reversal timing confirmation only when the
   // broker-native trained experts are unanimously aligned at high confidence.
   // This bridges a semantic label mismatch without weakening risk/economics.
-  const longVotes = input.trainedExpert.longVotes ?? 0;
-  const shortVotes = input.trainedExpert.shortVotes ?? 0;
-  const totalVotes = longVotes + shortVotes;
-  const directionalVotes = input.candidateDirection === 'BUY' ? longVotes : shortVotes;
-  const confidence = input.trainedExpert.ensembleConfidence ?? 0;
-
-  return (
-    input.trainedExpert.allBrokerNative === true &&
-    input.trainedExpert.direction === input.candidateDirection &&
-    totalVotes >= 3 &&
-    directionalVotes === totalVotes &&
-    confidence >= HIGH_CONVICTION_RESCUE_CONFIDENCE_FLOOR
-  );
+  return expertCorroborates(input);
 }
 
 function trainedExpertStronglyOpposes(input: MultimodelAuthorityInput): boolean {
@@ -206,11 +209,6 @@ function highConvictionRescueEligible(input: MultimodelAuthorityInput): boolean 
   // trained-expert unanimity to bypass failed admission/drift.
   if (input.ensemble.strategyRoute !== 'EARLY_TRANSITION') return false;
 
-  const longVotes = input.trainedExpert.longVotes ?? 0;
-  const shortVotes = input.trainedExpert.shortVotes ?? 0;
-  const totalVotes = longVotes + shortVotes;
-  const directionalVotes = input.candidateDirection === 'BUY' ? longVotes : shortVotes;
-  const confidence = input.trainedExpert.ensembleConfidence ?? 0;
   const onlyRelaxableBlockers = input.governance.paperExecutionBlockers.every((blocker) =>
     HIGH_CONVICTION_RESCUE_ALLOWED_BLOCKERS.has(blocker),
   );
@@ -220,11 +218,7 @@ function highConvictionRescueEligible(input: MultimodelAuthorityInput): boolean 
     earlyTransitionTimingConsistent(input) &&
     trendContinuationTimingConsistent(input) &&
     input.m1TimingRoute !== 'ABSTAIN' &&
-    input.trainedExpert.allBrokerNative === true &&
-    input.trainedExpert.direction === input.candidateDirection &&
-    totalVotes >= 3 &&
-    directionalVotes === totalVotes &&
-    confidence >= HIGH_CONVICTION_RESCUE_CONFIDENCE_FLOOR &&
+    expertCorroborates(input) &&
     // Broker cost geometry must be provable, but the forecasted return
     // magnitude is research-only, even for the existing capped rescue path.
     Number.isFinite(input.governance.netExpectedR) &&
