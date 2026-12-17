@@ -64,8 +64,12 @@ pnpm --filter @irexpro/api exec jest \
 pnpm --filter @irexpro/api exec jest --forceExit   # full suite
 ```
 
-Local verification of this series: full API suite **7647 passed / 13 skipped
-(2 pre-existing skipped suites)**, tsc clean, prettier clean.
+Local verification of this series: full API suite **7659 passed / 13 skipped
+(2 pre-existing skipped suites)**, tsc clean, prettier clean, eslint clean.
+The r2 addendum (2026-12-17, `docs/security/…review-20261216.md` §8) replaced
+the capacity>1 admission logic with the deduplicated combined-exposure union
+(commit `f63e4dd3`); the targeted suite is 28/28. The candidate was
+additionally verified on the simulated PR merge with `main` @ `86855e8f`.
 
 ## 3. Activation of a reviewed capacity (operator procedure)
 

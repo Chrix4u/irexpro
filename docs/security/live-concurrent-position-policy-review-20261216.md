@@ -136,3 +136,85 @@ full `api-ci.yml` jest run includes them unconditionally.
 4. Is the self-service cap at 1 the correct authorization boundary?
 5. Are the residual risks in §6 acceptable for the owner's five-position
    objective, and what monitoring should accompany activation?
+
+## 8. Addendum — r2 (2026-12-17): combined-exposure deduplication
+
+**Series update:** commit `f63e4dd3` on `policy/live-concurrent-positions`
+(above the r1 three commits). It replaces the capacity>1 admission logic
+described in §2; everything else in this package (policy field, fingerprint
+domains, approval path, protection inventory §3) is unchanged.
+
+### 8.1 Why r1's per-dimension maxima were wrong in BOTH directions
+
+The r1 gate required each dimension independently to fit
+(`activeCount+1 ≤ N`, `providerOpen+1 ≤ N`, `unresolved+1 ≤ N`) — a
+per-dimension maximum. Both failure modes are real:
+
+- **Over-counting (false rejections).** The same economic position is
+  routinely a local trade row, a provider-snapshot count entry AND an
+  unfinished order at the same time. With three mirrored open positions,
+  provider count three and capacity four, the true exposure is 3 — but a
+  naive sum of the dimensions reads 6+ and must reject a legitimate fourth
+  slot.
+- **Under-counting (over-admission).** Dimensions can hold records the other
+  dimensions never see. Three proven opens (local 3, provider 3) plus two
+  unfinished broker orders with no counted local trade (unresolved 2) and
+  capacity 5 passed every r1 check (3+1≤5, 3+1≤5, 2+1≤5) and admitted a
+  SIXTH position — the true combined exposure was already 5. This is the
+  regression that motivated r2.
+
+### 8.2 The r2 accounting (commit `f63e4dd3`)
+
+One deduplicated union across the three dimensions, keyed by **proven
+identity relationships only**:
+
+| Identity link | Proof | Effect |
+| --- | --- | --- |
+| `orders.trade_id → trades.id` | internal provenance (both durable iRexPro rows) | an unfinished order is the SAME slot as its counted local trade — never two |
+| `orders.provider_position_id → trades.external_position_id` | broker-native position identity | an order without a trade row deduplicates to the counted position it belongs to |
+| `trades.external_position_id` present AND `trades.opened_at ≤ snapshot.synced_at` | broker-open ≤ opened_at ≤ synced_at: the position necessarily existed when the broker produced its count | a local OPEN trade is counted ONCE, inside the provider count (proven mirror) |
+
+**Conservative treatment of unprovable overlap** (each occupies its own
+slot, so the union is an upper bound and can never under-count): in-flight
+decisions; PENDING trades; RECONCILIATION_PENDING trades (the #314
+uncertain-exposure rule is preserved — no relaxation); OPEN trades without
+broker identity or opened after the snapshot; unfinished orders with no
+counted counterpart; and external positions hidden inside the provider
+count (they are what the count minus proven mirrors represents).
+
+**Integrity guard:** if proven mirrors exceed the provider count, durable
+truth and the snapshot contradict each other — the gate fails closed with
+`ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE` instead of guessing.
+
+**Unchanged:** the certified capacity-1 path keeps every r1 check verbatim
+(committed-capital, zero-position snapshot, unfinished-order existence, same
+typed codes); capital sufficiency §5, concentration caps, approved-policy
+resolution and revision binding, daily-loss gate, advisory lock and the
+UNIQUE(trade_intent_id) backstop are untouched; `aggregateActiveAllocations`
+additionally returns identity-bearing `activeSlots`
+(`t.id`, `t.external_position_id`, `t.opened_at`) while every capital bucket
+and the committed total stay byte-identical for all existing consumers.
+
+### 8.3 Updated evidence
+
+- `allocation-live-concurrent-positions.spec.ts`: 28/28 (16 r1 + 12 new
+  class-6 regressions: mirrored dedup, external positions, the
+  over-admission flaw, both dedup links, partial fills,
+  reconciliation-pending holds, unproven-overlap conservatism,
+  post-snapshot fills, snapshot contradiction, mixed-state races,
+  certified capacity-1 beside identity evidence).
+- Full API suite: **7659 passed / 13 skipped (2 pre-existing skipped
+  suites) / 0 failures**; tsc clean; eslint + prettier clean.
+- Verified additionally on the simulated PR merge with `main` @
+  `86855e8f` (see the delivery evidence for the merge SHA).
+
+### 8.4 Additional review questions (r2)
+
+6. Are the three identity links (§8.2) the correct provenance boundaries, and
+   is requiring broker position identity + `opened_at ≤ synced_at` for
+   mirror proof appropriately strict?
+7. Is the conservative counting of every unprovable overlap acceptable,
+   given it can transiently under-utilize reviewed capacity but never
+   over-utilizes it?
+8. Is the snapshot-contradiction fail-closed guard the right response, or
+   should a contradiction additionally page an operator?
