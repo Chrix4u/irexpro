@@ -153,6 +153,39 @@ class BindingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid prior-runtime rollback evidence"):
                 binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
 
+    def test_prior_packaged_upgrade_rehearsal_evidence(self):
+        manifest, evidence = self.write_bound()
+        original = evidence.read_text()
+        valid = (
+            "prior_source_sha=" + "b" * 40 + "\n"
+            "prior_runtime_rollback=PASS\n"
+            "prior_compiled_migration_prefix=PASS\n"
+            "prior_schema_upgrade=PASS\n"
+            "prior_upgrade_matches_fresh_install=PASS\n"
+            "prior_upgraded_backup_restore=PASS\n"
+            "prior_preupgrade_PACKAGED_MIGRATIONS=81:" + "c" * 64 + "\n"
+            "prior_upgraded_backup_sha256=" + "d" * 64 + "\n"
+        )
+        for accepted in (valid, valid.replace("81:" + "c" * 64, "82:" + "b" * 64)):
+            evidence.write_text(original + accepted)
+            binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
+        for invalid in (
+            valid.replace("prior_compiled_migration_prefix=PASS\n", ""),
+            valid.replace("prior_schema_upgrade=PASS\n", ""),
+            valid.replace("prior_upgrade_matches_fresh_install=PASS\n", ""),
+            valid.replace("prior_upgraded_backup_restore=PASS\n", ""),
+            valid.replace("81:" + "c" * 64, "83:" + "c" * 64),
+            valid.replace("81:" + "c" * 64, "82:" + "c" * 64),
+            valid.replace("81:" + "c" * 64, "81:" + "b" * 64),
+            valid.replace("d" * 64, "invalid"),
+            valid + "prior_compiled_migrations_identical=PASS\n",
+            valid + "legacy_source_sha=" + "c" * 40 + "\n",
+        ):
+            with self.subTest(invalid=invalid):
+                evidence.write_text(original + invalid)
+                with self.assertRaises(ValueError):
+                    binder.verify_bound(self.sha, self.node, self.ai, manifest, evidence)
+
     def test_legacy_rebuilt_rollback_evidence_is_complete_and_honest(self):
         manifest, evidence = self.write_bound()
         original = evidence.read_text()

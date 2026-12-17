@@ -9,6 +9,8 @@ sha="$1"; artifact="$2"; manifest="$3"; evidence="$4"
 test "$(git rev-parse HEAD)" = "$sha"
 # Optional exact legacy source rebuilt off-server; not an archive of the VPS.
 legacy_sha="${PRIOR_LEGACY_SHA:-}"
+prior_sha="${PRIOR_SHA:-}"
+core_db=irexpro_candidate_restore
 legacy_root="${PRIOR_LEGACY_ROOT:-}"
 legacy_active=false
 if [[ -n "$legacy_sha" || -n "$legacy_root" ]]; then
@@ -127,7 +129,8 @@ run_migrations() {
     -v "$(realpath scripts/deployment/migration-ledger-contract.cjs):/migration-ledger-contract.cjs:ro" \
     -w "$api_cwd" -e HOME=/tmp -e DB_HOST=disposable-db -e DB_PORT=5432 \
     -e DB_USER=postgres -e DB_PASSWORD -e DB_NAME="$db_name" -e DB_SSL=false \
-    -e DB_LOGGING=false -e OPERATION="$operation" -e LEGACY_REHEARSAL_SHA="$legacy_sha" "$node_image" node - <<'NODE'
+    -e DB_LOGGING=false -e OPERATION="$operation" -e LEGACY_REHEARSAL_SHA="$legacy_sha" \
+    -e PACKAGED_PRIOR_SHA="$prior_sha" "$node_image" node - <<'NODE'
 const assert = require('node:assert/strict');
 const { AppDataSource: ds } = require('./dist/database/data-source.js');
 (async () => {
@@ -137,12 +140,12 @@ const { AppDataSource: ds } = require('./dist/database/data-source.js');
   assert.equal(ds.options.synchronize, false);
   await ds.initialize();
   try {
-    const { migrationInventory, assertLedger, planLegacyRehearsalUpgrade, assertLegacyRehearsalRollbackLedger } = require('/migration-ledger-contract.cjs');
+    const { migrationInventory, assertLedger, planUpgrade, planLegacyRehearsalUpgrade, assertLegacyRehearsalRollbackLedger } = require('/migration-ledger-contract.cjs');
     assert.ok(ds.migrations.length >= 20, 'complete migration chain expected');
     const inventory = migrationInventory(ds.migrations);
     const readLedger = () => ds.query('SELECT timestamp::text, name FROM migrations ORDER BY timestamp, name');
     const operation = process.env.OPERATION;
-    assert.ok(['install', 'verify', 'upgrade', 'verify-predecessor'].includes(operation));
+    assert.ok(['install', 'verify', 'upgrade', 'verify-predecessor', 'upgrade-packaged', 'verify-packaged-predecessor'].includes(operation));
     if (operation === 'install') {
       const applied = await ds.runMigrations({ transaction: 'each' });
       assert.deepEqual(migrationInventory(applied), inventory, 'fresh install must apply complete inventory');
@@ -152,12 +155,21 @@ const { AppDataSource: ds } = require('./dist/database/data-source.js');
       console.log('LEGACY_REHEARSAL_PENDING=' + JSON.stringify(pending));
       const applied = await ds.runMigrations({ transaction: 'each' });
       assert.deepEqual(migrationInventory(applied), pending, 'upgrade must apply exactly the appended migrations');
+    } else if (operation === 'upgrade-packaged') {
+      assert.match(process.env.PACKAGED_PRIOR_SHA || '', /^[0-9a-f]{40}$/);
+      const pending = planUpgrade(inventory, await readLedger());
+      console.log('PACKAGED_REHEARSAL_PENDING=' + JSON.stringify(pending));
+      const applied = await ds.runMigrations({ transaction: 'each' });
+      assert.deepEqual(migrationInventory(applied), pending, 'upgrade must apply exactly the appended migrations');
     }
     assert.equal(await ds.showMigrations(), false, 'unexpected pending migrations');
     const rows = await readLedger();
     if (operation === 'verify-predecessor') {
       assert.match(process.env.LEGACY_REHEARSAL_SHA || '', /^[0-9a-f]{40}$/);
       assertLegacyRehearsalRollbackLedger(inventory, rows);
+    } else if (operation === 'verify-packaged-predecessor') {
+      assert.match(process.env.PACKAGED_PRIOR_SHA || '', /^[0-9a-f]{40}$/);
+      assertLedger(inventory, rows, true);
     } else {
       assertLedger(inventory, rows);
     }
@@ -213,7 +225,7 @@ api="$(docker run -d --network "$network" --cap-drop ALL \
   -w "$api_cwd" -e HOME=/tmp -e NODE_ENV=production \
   -e APP_HOST=127.0.0.1 -e APP_PORT=19054 -e API_PREFIX=api/v1 \
   -e DB_HOST=disposable-db -e DB_PORT=5432 -e DB_USER=postgres \
-  -e DB_PASSWORD -e DB_NAME=irexpro_candidate_restore -e DB_SSL=false \
+  -e DB_PASSWORD -e DB_NAME="$core_db" -e DB_SSL=false \
   -e DB_SYNCHRONIZE=false -e DB_LOGGING=false \
   -e REDIS_HOST=disposable-redis -e REDIS_PORT=6379 \
   -e JWT_SECRET -e COOKIE_SECRET -e MFA_ENCRYPTION_KEY \
@@ -408,7 +420,6 @@ if [[ -n "$legacy_sha" ]]; then
   start_core
   verify_core_services
 fi
-prior_sha="${PRIOR_SHA:-}"
 if [[ -n "$prior_sha" ]]; then
   [[ "$prior_sha" =~ ^[0-9a-f]{40}$ && "$prior_sha" != "$sha" ]]
   candidate_release="$release"
@@ -416,36 +427,58 @@ if [[ -n "$prior_sha" ]]; then
   python3 scripts/deployment/stage-runtime-candidate.py \
     --sha "$prior_sha" --node "$RUNNER_TEMP/prior-node" --ai "$RUNNER_TEMP/prior-ai" \
     --manifest "$RUNNER_TEMP/prior-manifest/runtime-manifest.json" --release "$prior_release"
-  # Require identical compiled migration bytes, not merely identical names.
-  python3 - "$candidate_release" "$prior_release" <<'PY'
-import hashlib, sys
-from pathlib import Path
-def migrations(root):
-    directory = Path(root) / "api/dist/database/migrations"
-    records = {str(p.relative_to(directory)): hashlib.sha256(p.read_bytes()).hexdigest()
-               for p in directory.rglob("*.js") if p.is_file()}
-    if len(records) < 20:
-        raise SystemExit("incomplete rollback migration inventory")
-    return records
-if migrations(sys.argv[1]) != migrations(sys.argv[2]):
-    raise SystemExit("rollback migration contents differ")
-print("Previous and candidate compiled migrations identical")
-PY
+  # Every predecessor migration must exist byte-for-byte in timestamp order;
+  # only a strictly later, append-only suffix is permitted.
+  python3 scripts/deployment/verify-packaged-migration-prefix.py "$prior_release" "$candidate_release"
   for service in api web admin ai; do
     python3 scripts/deployment/candidate-service-contract.py \
       --release "$prior_release" --sha "$prior_sha" --service "$service" > "$scratch/prior-$service.argv"
     cmp "$scratch/$service.argv" "$scratch/prior-$service.argv"
   done
-  # Prove the previous compiled DataSource accepts the restored schema.
-  release="$prior_release"
-  run_migrations irexpro_candidate_restore verify | tee "$scratch/prior-verify.log"
-  test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/prior-verify.log")" = "$source_state"
+  # Rehearse the actual migration from the authenticated predecessor package,
+  # not simply a candidate database already installed from scratch.
   stop_core
+  release="$prior_release"
+  docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'CREATE DATABASE irexpro_candidate_prior'
+  docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -d irexpro_candidate_prior -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"'
+  run_migrations irexpro_candidate_prior install | tee "$scratch/prior-install.log"
+  prior_state="$(grep '^PACKAGED_MIGRATIONS=' "$scratch/prior-install.log")"
+  docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -d irexpro_candidate_prior -c 'CREATE TABLE public.ci_runtime_restore_probe(id integer PRIMARY KEY, amount integer NOT NULL CHECK(amount > 0)); INSERT INTO public.ci_runtime_restore_probe VALUES (1, 125), (2, 375);'
+  docker exec "$db" pg_dump -U postgres -d irexpro_candidate_prior --format=custom --no-owner --no-privileges > "$scratch/prior.dump"
+  test -s "$scratch/prior.dump"
+  core_db=irexpro_candidate_prior_upgrade
+  docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c "CREATE DATABASE $core_db"
+  docker exec -i "$db" pg_restore -U postgres -d "$core_db" --no-owner --no-privileges --exit-on-error < "$scratch/prior.dump"
+  run_migrations "$core_db" verify | tee "$scratch/prior-verify.log"
+  test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/prior-verify.log")" = "$prior_state"
+  test "$(docker exec "$db" psql -At -v ON_ERROR_STOP=1 -U postgres -d "$core_db" -c 'SELECT count(*) || chr(58) || sum(amount) FROM public.ci_runtime_restore_probe')" = '2:500'
   ln -s "$prior_sha" "$scratch/current"
   test "$(realpath "$scratch/current")" = "$prior_release"
   start_core
   verify_core_services
   stop_core
+  run_migrations "$core_db" verify | tee "$scratch/prior-preupgrade.log"
+  test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/prior-preupgrade.log")" = "$prior_state"
+  release="$candidate_release"
+  run_migrations "$core_db" upgrade-packaged | tee "$scratch/prior-upgrade.log"
+  test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/prior-upgrade.log")" = "$source_state"
+  # Compare actual schema DDL too, not only the migration ledger. pg_dump
+  # can emit randomized restrict/unrestrict tokens; ignore just those lines.
+  for name in irexpro_candidate_schema "$core_db"; do
+    docker exec "$db" pg_dump -U postgres -d "$name" --schema-only --no-owner --no-privileges |
+      sed '/^\\restrict /d; /^\\unrestrict /d' > "$scratch/$name.schema.sql"
+    test -s "$scratch/$name.schema.sql"
+  done
+  diff -u "$scratch/irexpro_candidate_schema.schema.sql" "$scratch/$core_db.schema.sql"
+  test "$(docker exec "$db" psql -At -v ON_ERROR_STOP=1 -U postgres -d "$core_db" -c 'SELECT count(*) || chr(58) || sum(amount) FROM public.ci_runtime_restore_probe')" = '2:500'
+  docker exec "$db" pg_dump -U postgres -d "$core_db" --format=custom --no-owner --no-privileges > "$scratch/prior-upgraded.dump"
+  test -s "$scratch/prior-upgraded.dump"
+  core_db=irexpro_candidate_prior_upgraded_restore
+  docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c "CREATE DATABASE $core_db"
+  docker exec -i "$db" pg_restore -U postgres -d "$core_db" --no-owner --no-privileges --exit-on-error < "$scratch/prior-upgraded.dump"
+  run_migrations "$core_db" verify | tee "$scratch/prior-upgraded-restore.log"
+  test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/prior-upgraded-restore.log")" = "$source_state"
+  test "$(docker exec "$db" psql -At -v ON_ERROR_STOP=1 -U postgres -d "$core_db" -c 'SELECT count(*) || chr(58) || sum(amount) FROM public.ci_runtime_restore_probe')" = '2:500'
   # Atomic pointer change in the disposable fixture, then launch the candidate.
   ln -s "$sha" "$scratch/.next-runtime"
   mv -T "$scratch/.next-runtime" "$scratch/current"
@@ -465,9 +498,9 @@ PY
   test "$release" = "$prior_release"
   start_core
   verify_core_services
-  run_migrations irexpro_candidate_restore verify | tee "$scratch/prior-restored.log"
+  run_migrations "$core_db" verify-packaged-predecessor | tee "$scratch/prior-restored.log"
   test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/prior-restored.log")" = "$source_state"
-  test "$(docker exec "$db" psql -At -v ON_ERROR_STOP=1 -U postgres -d irexpro_candidate_restore -c 'SELECT count(*) || chr(58) || sum(amount) FROM public.ci_runtime_restore_probe')" = '2:500'
+  test "$(docker exec "$db" psql -At -v ON_ERROR_STOP=1 -U postgres -d "$core_db" -c 'SELECT count(*) || chr(58) || sum(amount) FROM public.ci_runtime_restore_probe')" = '2:500'
   echo 'Previous packaged revision restored and all four services healthy; synthetic data preserved'
 fi
 {
@@ -482,7 +515,10 @@ fi
   fi
   if [[ -n "$prior_sha" ]]; then
     printf 'prior_source_sha=%s\n' "$prior_sha"
-    printf '%s\n' 'prior_runtime_rollback=PASS' 'prior_compiled_migrations_identical=PASS'
+    printf '%s\n' 'prior_runtime_rollback=PASS' 'prior_compiled_migration_prefix=PASS'
+    printf 'prior_preupgrade_%s\n' "$prior_state"
+    printf '%s\n' 'prior_schema_upgrade=PASS' 'prior_upgrade_matches_fresh_install=PASS' 'prior_upgraded_backup_restore=PASS'
+    printf 'prior_upgraded_backup_sha256=%s\n' "$(sha256sum "$scratch/prior-upgraded.dump" | awk '{print $1}')"
   fi
   printf '%s\n' 'launch_contract=PASS' 'auxiliary_core_restart_rehearsal=PASS' 'observation_runtime_static_closure=PASS'
   printf '%s\n' 'clean_candidate_layout=PASS' 'concurrent_core_services=PASS' 'ai_paper_scheduler_disabled=PASS' 'web_login=PASS' 'admin_route=PASS'
