@@ -130,12 +130,38 @@ def verify_bound(sha, node, ai, manifest, evidence):
     }
     if any(fields.get(key) != value for key, value in required.items()):
         raise ValueError("rehearsal evidence mismatch")
-    prior_keys = {"prior_source_sha", "prior_runtime_rollback", "prior_compiled_migrations_identical"}
+    prior_upgrade_checks = {
+        "prior_compiled_migration_prefix": "PASS",
+        "prior_schema_upgrade": "PASS",
+        "prior_upgrade_matches_fresh_install": "PASS",
+        "prior_upgraded_backup_restore": "PASS",
+    }
+    prior_upgrade_keys = set(prior_upgrade_checks) | {
+        "prior_preupgrade_PACKAGED_MIGRATIONS", "prior_upgraded_backup_sha256",
+    }
+    prior_keys = prior_upgrade_keys | {
+        "prior_source_sha", "prior_runtime_rollback", "prior_compiled_migrations_identical",
+    }
     if prior_keys.intersection(fields):
         previous = fields.get("prior_source_sha", "")
         if (not re.fullmatch(r"[0-9a-f]{40}", previous) or previous == sha
-                or fields.get("prior_runtime_rollback") != "PASS"
-                or fields.get("prior_compiled_migrations_identical") != "PASS"):
+                or fields.get("prior_runtime_rollback") != "PASS"):
+            raise ValueError("invalid prior-runtime rollback evidence")
+        if prior_upgrade_keys.intersection(fields):
+            if ("prior_compiled_migrations_identical" in fields
+                    or any(fields.get(k) != v for k, v in prior_upgrade_checks.items())
+                    or not re.fullmatch(r"[0-9a-f]{64}", fields.get("prior_upgraded_backup_sha256", ""))):
+                raise ValueError("invalid prior-runtime upgrade evidence")
+            before = re.fullmatch(r"([1-9][0-9]*):([0-9a-f]{64})",
+                                  fields.get("prior_preupgrade_PACKAGED_MIGRATIONS", ""))
+            after = re.fullmatch(r"([1-9][0-9]*):([0-9a-f]{64})",
+                                 fields.get("PACKAGED_MIGRATIONS", ""))
+            if (not before or not after or int(before[1]) < 20 or int(before[1]) > int(after[1])
+                    or ((before[1] == after[1]) != (before[2] == after[2]))):
+                raise ValueError("invalid prior-runtime upgrade ledger evidence")
+        elif fields.get("prior_compiled_migrations_identical") != "PASS":
+            # Backwards compatibility for already signed predecessor artifacts.
+            # The current hosted workflow separately requires the full new evidence.
             raise ValueError("invalid prior-runtime rollback evidence")
     legacy_checks = {
         "legacy_source_rebuilt_rollback": "PASS",
