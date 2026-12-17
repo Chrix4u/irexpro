@@ -23,10 +23,16 @@ import type { PositionSizingInputs, SizedPosition } from './position-sizing.serv
  *   6. COMBINED-EXPOSURE DEDUPLICATION — the local, provider and
  *      unfinished-order dimensions are ONE deduplicated union keyed by
  *      proven identities (orders.trade_id, provider_position_id ↔
- *      external_position_id, opened_at ≤ snapshot time). Mirrored positions
- *      count once; external positions and unprovable overlaps count
- *      conservatively; contradictory snapshots fail closed. The certified
- *      capacity-1 path keeps its original per-dimension checks verbatim.
+ *      external_position_id, fill proven before the provider fetch
+ *      dispatch). Mirrored positions count once; external positions and
+ *      unprovable overlaps count conservatively; contradictory snapshots
+ *      fail closed. The certified capacity-1 path keeps its original
+ *      per-dimension checks verbatim.
+ *   7. HONEST OBSERVATION INSTANT — snapshot membership is PROVEN from the
+ *      provider fetch dispatch instant (provider_observed_at on the counted
+ *      authority snapshot), never inferred from accept-time timestamps; a
+ *      fill inside the fetch→accept window is NOT a mirror (r2 under-count
+ *      flaw, independent review finding F1).
  *
  * The fake manager implements the exact SQL contract against in-memory rows
  * (same seam as allocation.service.spec.ts); the transaction callback queue
@@ -156,6 +162,12 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
     orders: Array<{ status: string; tradeId: string | null; providerPositionId?: string | null }>;
     providerOpenPositions: number | null;
     providerSnapshotStaleMs: number;
+    /** Counted authority snapshot (multi-capacity evidence): present by default. */
+    authoritySnapshotExists: boolean;
+    /** Provider fetch DISPATCH age (ms) recorded on the counted snapshot; null = accept-time-only legacy row. */
+    authorityProviderObservedAgoMs: number | null;
+    /** Accept-write age (ms) of the counted snapshot. */
+    authorityAcceptedAgoMs: number;
     dailyLoss: string;
     profileRevision: number;
     approvedCapacity: number | null;
@@ -251,6 +263,21 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
         };
         store.allocations.push(row);
         return [row];
+      }
+      if (sql.includes('FROM broker.broker_account_snapshots')) {
+        // The counted AUTHORITY snapshot — the multi-capacity evidence
+        // source (latest generation with a non-null count).
+        if (!store.authoritySnapshotExists) return [];
+        return [
+          {
+            open_positions_count: store.providerOpenPositions,
+            provider_observed_at:
+              store.authorityProviderObservedAgoMs == null
+                ? null
+                : new Date(Date.now() - store.authorityProviderObservedAgoMs).toISOString(),
+            accepted_at: new Date(Date.now() - store.authorityAcceptedAgoMs).toISOString(),
+          },
+        ];
       }
       if (sql.includes('FROM broker.broker_accounts')) {
         return [
@@ -394,6 +421,11 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
       orders: [],
       providerOpenPositions: 0,
       providerSnapshotStaleMs: 1_000,
+      authoritySnapshotExists: true,
+      // Default evidence models the fixed writer: the provider fetch was
+      // dispatched and accepted providerSnapshotStaleMs ago.
+      authorityProviderObservedAgoMs: 1_000,
+      authorityAcceptedAgoMs: 1_000,
       dailyLoss: '0',
       profileRevision: 7,
       approvedCapacity: null,
@@ -424,6 +456,20 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
   const reviewedCapacity = (capacity: number) => {
     store.approvedCapacity = capacity;
     return sized('100', store.profileRevision);
+  };
+
+  /**
+   * Mark an intent's trade OPEN with a broker position identity whose fill
+   * was processed `openedAgoMs` ago (default: well before the default 1 s
+   * provider fetch dispatch — the proven-mirror evidence for dedup).
+   */
+  const provenOpenTrade = (intentId: string, positionId: string, openedAgoMs = 30_000) => {
+    store.trades[intentId] = 'OPEN';
+    store.tradeIdentities[intentId] = {
+      tradeId: `trade-${intentId}`,
+      externalPositionId: positionId,
+      openedAtIso: new Date(Date.now() - openedAgoMs).toISOString(),
+    };
   };
 
   // ─── 1. Concurrent allocation within the reviewed capacity ────────────────
@@ -524,7 +570,11 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
 
     it('requires a fresh provider snapshot in multi-position mode (fail closed)', async () => {
       const sizedPosition = reviewedCapacity(3);
-      store.providerSnapshotStaleMs = 60_000;
+      // Beyond the 90s multi-position window on the honest observation
+      // instant (60s reconciliation cadence + run duration + margin).
+      store.providerSnapshotStaleMs = 120_000;
+      store.authorityProviderObservedAgoMs = 120_000;
+      store.authorityAcceptedAgoMs = 120_000;
       await expect(
         service.resolveOrAllocate({
           intent: intent('stale'),
@@ -534,6 +584,8 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
       ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE' });
       store.providerOpenPositions = null;
       store.providerSnapshotStaleMs = 1_000;
+      store.authorityProviderObservedAgoMs = 1_000;
+      store.authorityAcceptedAgoMs = 1_000;
       await expect(
         service.resolveOrAllocate({
           intent: intent('missing'),
@@ -809,20 +861,6 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
   // ─── 6. Combined-exposure deduplication (identity union) ──────────────────
 
   describe('class 6 — combined-exposure deduplication', () => {
-    /**
-     * Mark an intent's trade OPEN with a broker position identity that
-     * provably existed at snapshot time (opened well before synced_at, which
-     * defaults to 1 s ago) — the proven-mirror evidence for deduplication.
-     */
-    const provenOpenTrade = (intentId: string, positionId: string, openedAgoMs = 30_000) => {
-      store.trades[intentId] = 'OPEN';
-      store.tradeIdentities[intentId] = {
-        tradeId: `trade-${intentId}`,
-        externalPositionId: positionId,
-        openedAtIso: new Date(Date.now() - openedAgoMs).toISOString(),
-      };
-    };
-
     it('counts mirrored local OPEN positions once — never a naive per-source sum', async () => {
       const sizedPosition = reviewedCapacity(4);
       // The provider count reflects all mirrors from the start (snapshot
@@ -1139,6 +1177,156 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
           sized: one,
         }),
       ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_ONE_POSITION' });
+    });
+  });
+
+  // ─── 7. Honest observation instant (independent review finding F1) ────────
+
+  describe('class 7 — snapshot membership must be PROVEN, never inferred from accept time', () => {
+    /**
+     * The provider count is produced by a fetch DISPATCHED at
+     * provider_observed_at; the snapshot row is ACCEPTED (written) later —
+     * for the state-reconciliation writer, seconds later, after Phases 4–7
+     * of processing. A fill that lands inside that dispatch→accept window
+     * satisfies opened_at ≤ synced_at (the r2 proof) but is NOT inside the
+     * counted snapshot — the r2 union silently under-counted it. These
+     * regressions pin the corrected proof: membership requires
+     * opened_at + margin ≤ provider_observed_at (the dispatch instant).
+     */
+    const dispatchAgoMs = 5_000;
+    const acceptedAgoMs = 100;
+
+    beforeEach(() => {
+      // Counted authority snapshot: dispatched 5 s ago, accepted 100 ms ago
+      // (a reconciliation run that spent ~5 s between fetch and accept), and
+      // the legacy compat view carries the accept time as synced_at.
+      store.authorityProviderObservedAgoMs = dispatchAgoMs;
+      store.authorityAcceptedAgoMs = acceptedAgoMs;
+      store.providerSnapshotStaleMs = acceptedAgoMs;
+    });
+
+    it('a fill inside the fetch→accept window is NOT a proven mirror (the r2 under-count flaw)', async () => {
+      const sizedPosition = reviewedCapacity(3);
+      // One position filled 2 s ago — AFTER the 5 s-ago dispatch, well
+      // BEFORE the 100 ms-ago accept. r2 (opened_at ≤ synced_at) treated it
+      // as mirrored inside the provider count and under-counted exposure.
+      await service.resolveOrAllocate({
+        intent: intent('window-fill'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      provenOpenTrade('window-fill', 'pos-window', 2_000);
+      // The provider counted 2 positions at dispatch time (both genuinely
+      // pre-dispatch positions — the window fill is NOT among them).
+      store.providerOpenPositions = 2;
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('next'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+    });
+
+    it('a fill before the fetch dispatch IS a proven mirror (dedup still works)', async () => {
+      const sizedPosition = reviewedCapacity(3);
+      await service.resolveOrAllocate({
+        intent: intent('pre-dispatch'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      // Filled 10 s ago — at least the 1 s margin before the 5 s-ago dispatch.
+      provenOpenTrade('pre-dispatch', 'pos-pre', 10_000);
+      store.providerOpenPositions = 2; // both mirrors included at dispatch
+      const second = await service.resolveOrAllocate({
+        intent: intent('second'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      expect(second.status).toBe('ACTIVE'); // 2 + 0 unproven = 2, +1 ≤ 3
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('third'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+    });
+
+    it('the mirror-proof margin is enforced exactly (fill margin-before dispatch proven, 1 ms later not)', async () => {
+      const sizedPosition = reviewedCapacity(2);
+      await service.resolveOrAllocate({
+        intent: intent('edge-proven'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      // Filled exactly margin (1 s) before the 5 s-ago dispatch — 6 s ago —
+      // the provable boundary (opened_at + margin == dispatch instant).
+      provenOpenTrade('edge-proven', 'pos-edge', dispatchAgoMs + 1_000);
+      store.providerOpenPositions = 1; // pos-edge is inside the count
+      const second = await service.resolveOrAllocate({
+        intent: intent('edge-second'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      expect(second.status).toBe('ACTIVE'); // 1 + 0 unproven = 1, +1 ≤ 2
+      // Free edge-second's slot (its trade closed) so only the boundary
+      // evidence remains, then slide the SAME fill 1 ms past the boundary:
+      // membership becomes unprovable and the slot must count beside the
+      // provider count — the next candidate no longer fits.
+      store.trades['edge-second'] = 'CLOSED';
+      provenOpenTrade('edge-proven', 'pos-edge', dispatchAgoMs + 999);
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('edge-third'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+    });
+
+    it('an accept-time-only counted row (legacy pre-wiring snapshot) proves NO mirrors', async () => {
+      const sizedPosition = reviewedCapacity(2);
+      await service.resolveOrAllocate({
+        intent: intent('legacy-row'),
+        logicalAccountKey: KEY,
+        sized: sizedPosition,
+      });
+      // Opened 30 s ago with identity — under r2 semantics (opened_at ≤
+      // synced_at) this was a proven mirror; the row carries NO dispatch
+      // instant, so membership is unprovable and the slot must count.
+      provenOpenTrade('legacy-row', 'pos-legacy', 30_000);
+      store.authorityProviderObservedAgoMs = null; // accept-time-only row
+      store.authorityAcceptedAgoMs = 1_000;
+      store.providerOpenPositions = 1; // the position IS in the count, but unprovably
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('next'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_POSITION_CAPACITY' });
+    });
+
+    it('no counted authority snapshot fails closed in multi-position mode; capacity 1 stays on the certified legacy view', async () => {
+      const sizedPosition = reviewedCapacity(3);
+      store.authoritySnapshotExists = false;
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('no-counted'),
+          logicalAccountKey: KEY,
+          sized: sizedPosition,
+        }),
+      ).rejects.toMatchObject({ code: 'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE' });
+      // The certified capacity-1 pilot reads ONLY the legacy compat view —
+      // a missing authority row never blocks it.
+      const one = sized('100');
+      const certified = await service.resolveOrAllocate({
+        intent: intent('certified-ok'),
+        logicalAccountKey: KEY,
+        sized: one,
+      });
+      expect(certified.status).toBe('ACTIVE');
     });
   });
 });

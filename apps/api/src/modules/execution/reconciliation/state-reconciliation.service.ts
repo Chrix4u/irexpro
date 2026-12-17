@@ -1770,10 +1770,17 @@ export class StateReconciliationService {
       }
 
       // ── Phase 8: account snapshot sync ──────────────────────────────────
+      // providerSnapshotStartedAt (captured BEFORE the Phase 3 provider
+      // fetch) is the honest observation-instant evidence: the counted
+      // open-positions number was produced by a provider request dispatched
+      // at that server-clock instant. The §6.7 multi-position allocation
+      // gate uses it to PROVE snapshot membership of local mirrors — an
+      // accept-time timestamp alone cannot (independent review finding F1).
       await this.brokerService.applyProviderAccountSnapshot(
         connection.id,
         providerAccount,
         providerPositions.length,
+        providerSnapshotStartedAt,
       );
       // The account drift (if any) converged by the sync above.
       if (candidates.some((c) => c.type === ReconciliationDiscrepancyType.ACCOUNT_STATE_MISMATCH)) {

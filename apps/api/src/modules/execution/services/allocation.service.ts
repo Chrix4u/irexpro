@@ -22,6 +22,8 @@ import {
 } from '../../risk/account-live-risk-policy';
 import {
   LIVE_CONCURRENT_POSITIONS_CEILING,
+  LIVE_MIRROR_PROOF_MARGIN_MS,
+  LIVE_MULTI_POSITION_SNAPSHOT_MAX_AGE_MS,
   PEPPERSTONE_LIVE_PILOT_MAX_CONCURRENT_POSITIONS,
 } from './pepperstone-live-micro-risk';
 import type { AccountLiveRiskPolicyProposalDto } from '../../risk/dto/account-live-risk-policy.dto';
@@ -621,8 +623,16 @@ export class AllocationService {
           // after all evidence is collected below — per-dimension max checks
           // cannot express mirrored identities and would both over- and
           // under-count (see computeCombinedLiveExposure).
+          // Capacity 1 keeps reading the legacy compat view (broker.broker_
+          // accounts) exactly as certified. Multi-capacity reads the COUNTED
+          // AUTHORITY snapshot (broker.broker_account_snapshots, latest
+          // generation with a non-null open_positions_count) so the count and
+          // the mirror-proof instant come from ONE observation — the legacy
+          // view's synced_at is the accept/health-check write time, NOT the
+          // instant the provider produced the count, so it can never prove
+          // snapshot membership (independent review finding F1).
           let providerOpen = -1;
-          let snapshotSyncedAtMs = Number.NaN;
+          let providerObservationInstantMs: number | null = null;
           const stateRows = await manager.query(
             `SELECT open_positions_count, synced_at
              FROM broker.broker_accounts
@@ -648,21 +658,59 @@ export class AllocationService {
               );
             }
           } else {
-            providerOpen = Number(observed?.open_positions_count);
+            // Reviewed multi-capacity — the provider count and its honest
+            // observation instant come from the snapshot AUTHORITY (the
+            // generation that actually carried a counted open_positions_
+            // count), never from the legacy compat projection whose
+            // synced_at advances on health checks that carry no count.
+            const countedRows = await manager.query(
+              `SELECT open_positions_count, provider_observed_at, accepted_at
+               FROM broker.broker_account_snapshots
+               WHERE connection_id=$1 AND open_positions_count IS NOT NULL
+               ORDER BY generation DESC
+               LIMIT 1`,
+              [intent.brokerConnectionId],
+            );
+            const counted = countedRows[0];
+            if (!counted || counted.open_positions_count == null || counted.accepted_at == null) {
+              throw new AllocationError(
+                'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
+                'LIVE account has no counted provider snapshot to prove open-position exposure',
+              );
+            }
+            providerOpen = Number(counted.open_positions_count);
+            // The observation instant is the provider fetch DISPATCH when the
+            // writer recorded it (server clock — reconciliation Phase 3);
+            // rows written before that wiring carry only the accept time and
+            // therefore prove NOTHING about count membership (mirrors stay
+            // disabled for them: observationInstant null).
+            const observedAtRaw = counted.provider_observed_at ?? null;
+            const observedAtMs =
+              observedAtRaw == null ? null : new Date(String(observedAtRaw)).getTime();
+            const acceptedAtMs = new Date(String(counted.accepted_at)).getTime();
+            const instantMs =
+              observedAtMs !== null && Number.isFinite(observedAtMs) ? observedAtMs : acceptedAtMs;
             if (
-              observed?.open_positions_count == null ||
               !Number.isInteger(providerOpen) ||
               providerOpen < 0 ||
-              !Number.isFinite(ageMs) ||
-              ageMs < -5_000 ||
-              ageMs > 45_000
+              !Number.isFinite(instantMs)
             ) {
               throw new AllocationError(
                 'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
-                'LIVE account requires a recent provider snapshot of open positions',
+                'LIVE account requires a provable counted provider snapshot of open positions',
               );
             }
-            snapshotSyncedAtMs = new Date(String(observed.synced_at)).getTime();
+            const countedAgeMs = Date.now() - instantMs;
+            if (countedAgeMs < -5_000 || countedAgeMs > LIVE_MULTI_POSITION_SNAPSHOT_MAX_AGE_MS) {
+              throw new AllocationError(
+                'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
+                `LIVE account counted provider snapshot is not recent enough ` +
+                  `(age ${countedAgeMs}ms, limit ${LIVE_MULTI_POSITION_SNAPSHOT_MAX_AGE_MS}ms)`,
+              );
+            }
+            // Mirror proofs require the honest dispatch instant; accept-time
+            // fallback rows (pre-wiring) can never prove membership.
+            providerObservationInstantMs = observedAtMs;
           }
           if (capacity === 1) {
             const unresolved = await manager.query(
@@ -702,7 +750,8 @@ export class AllocationService {
             }
             const exposure = this.computeCombinedLiveExposure({
               providerOpenCount: providerOpen,
-              snapshotSyncedAtMs,
+              observationInstantMs: providerObservationInstantMs,
+              mirrorProofMarginMs: LIVE_MIRROR_PROOF_MARGIN_MS,
               localSlots: aggregate.activeSlots,
               unfinishedOrders: unfinished.map((row) => ({
                 tradeId: row.trade_id == null ? null : String(row.trade_id),
@@ -1256,17 +1305,27 @@ export class AllocationService {
    *     SAME slot as its unfinished order (internal provenance identity).
    *  2. trading.orders.provider_position_id → trades.external_position_id
    *     identifies the SAME broker position (broker-native identity).
-   *  3. A local OPEN trade with a broker position identity whose opened_at
-   *     ≤ snapshot time PROVABLY existed when the broker produced its count
-   *     (the position cannot be learned before it exists: broker-open ≤
-   *     opened_at ≤ synced_at) — such mirrored trades are counted once,
-   *     inside the provider count.
+   *  3. A local OPEN trade with a broker position identity whose fill was
+   *     processed at least mirrorProofMarginMs BEFORE the provider fetch
+   *     dispatch (observationInstantMs, server clock) PROVABLY existed when
+   *     the provider produced its count: the broker fill necessarily
+   *     precedes the server's processing of its fill notification
+   *     (opened_at), and the dispatch necessarily precedes the provider's
+   *     list computation — so opened_at + margin ≤ dispatch ⇒ the position
+   *     was already open when the count was produced. The margin absorbs
+   *     clock wobble between the two server readings only. Snapshot
+   *     membership is NEVER inferred from accept-time timestamps alone
+   *     (independent review finding F1: the count is produced at fetch
+   *     dispatch, which can precede the accept write by the entire
+   *     reconciliation run — fills inside that window are NOT inside the
+   *     count). observationInstantMs null (accept-time-only legacy rows)
+   *     disables ALL mirror proofs for that evidence.
    *
    * Uncertainty is handled conservatively: any local slot whose overlap
    * with the provider count cannot be proven (in-flight decisions, PENDING
    * trades, RECONCILIATION_PENDING trades per the #314 uncertain-exposure
-   * rule, OPEN trades without broker identity or opened after the
-   * snapshot), every unfinished order without a counted local counterpart,
+   * rule, OPEN trades without broker identity or filled after the dispatch
+   * instant), every unfinished order without a counted local counterpart,
    * and every external position hidden inside the provider count each
    * occupy their own slot. The result is therefore an upper bound on
    * distinct current-or-future positions — it can never under-count.
@@ -1275,7 +1334,10 @@ export class AllocationService {
    */
   private computeCombinedLiveExposure(input: {
     providerOpenCount: number;
-    snapshotSyncedAtMs: number;
+    /** Provider fetch dispatch instant (server clock) or NULL when only an accept-time row exists (no mirror proofs). */
+    observationInstantMs: number | null;
+    /** Margin (ms) subtracted from the dispatch instant before a fill is proven inside the count. */
+    mirrorProofMarginMs: number;
     localSlots: LiveActiveAllocationSlot[];
     unfinishedOrders: Array<{ tradeId: string | null; providerPositionId: string | null }>;
   }): {
@@ -1296,12 +1358,17 @@ export class AllocationService {
     let providerMirrored = 0;
     let unprovenLocal = 0;
     for (const slot of input.localSlots) {
+      // PROOF of membership in the counted snapshot: broker identity known,
+      // fill processed before the provider fetch dispatch (minus the clock
+      // wobble margin). A null observation instant (accept-time-only row)
+      // proves nothing — the slot stays unproven.
       const provablyInsideSnapshot =
         slot.kind === 'OPEN' &&
         slot.externalPositionId !== null &&
         slot.openedAtMs !== null &&
         Number.isFinite(slot.openedAtMs) &&
-        slot.openedAtMs <= input.snapshotSyncedAtMs;
+        input.observationInstantMs !== null &&
+        slot.openedAtMs + input.mirrorProofMarginMs <= input.observationInstantMs;
       if (provablyInsideSnapshot) providerMirrored += 1;
       else unprovenLocal += 1;
     }
