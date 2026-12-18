@@ -1,0 +1,88 @@
+{
+ "scenario": "USDJPY_240M_RECENCY_LOGISTIC_FRESH2_REPLICATION",
+ "runDate": "2026-11-29",
+ "protocol": "docs/research/AI_ENGINE_V2_HX_USDJPY_FRESH2_REPLICATION_PROTOCOL_20261129.md",
+ "amendment": "docs/research/AI_ENGINE_V2_HX_USDJPY_FRESH2_AMENDMENT1_20261129.md",
+ "frozen": {
+  "symbol": "USDJPY",
+  "horizonMinutes": 240,
+  "modelId": "recency-logistic",
+  "threshold": 0.05,
+  "sigmaRet240": 0.0026058214673987984,
+  "entryPrice": 156.6945,
+  "costRet": 0.00008934582898570146,
+  "roundTripPipsBaseline": 1.4,
+  "nBoot": 9999,
+  "seed": 20261129,
+  "nRows": {
+   "dev": 25139,
+   "val": 2038,
+   "test": 3140
+  },
+  "untouchedBoundarySec": 1794607140,
+  "minTrades": 30
+ },
+ "verified": {
+  "sigmaRet240Exact": true,
+  "costRetExact": true,
+  "trainingRowCountsExact": true,
+  "trainingPoolRows": 30317
+ },
+ "viewProvenance": {
+  "monthsLoaded": 61,
+  "m1Bars": 1841298,
+  "lastCorpusBarEndUtc": "2026-11-13T21:59:00Z",
+  "untouchedSegment": {
+   "rows": 239,
+   "firstT": "2026-11-15T22:10:00.000Z",
+   "lastT": "2026-11-27T21:10:00.000Z"
+  },
+  "fresh1WarmupOverlapRows": 239
+ },
+ "decision": {
+  "rule": "nTrades >= 30 AND meanR > 0 AND 9999-replicate MBB 95% CI lower bound > 0",
+  "nTrades": 86,
+  "meanR": -0.024112483866804767,
+  "ci95": [
+   -0.14921178176230684,
+   0.08623212714919554
+  ],
+  "hitRate": 0.46511627906976744,
+  "lag1": 0.4166676011834375,
+  "blockLength": 8,
+  "aucUntouchedRows": 0.4593666806781561,
+  "closureSpanningSignals": 9,
+  "verdict": "REPLICATION_NOT_ESTABLISHED"
+ },
+ "secondaryNonDecisional": {
+  "pooledFresh1PlusFresh2": {
+   "nTrades": 150,
+   "meanR": 0.06012548701205013,
+   "ci95": [
+    -0.04657939929890454,
+    0.17971061793820933
+   ],
+   "auc": 0.5117159971811135
+  },
+  "otherModelsExploratory": {
+   "prior": {
+    "exploratory": true,
+    "nTrades": 0,
+    "auc": 0.5,
+    "meanR": null
+   },
+   "logistic-l2": {
+    "exploratory": true,
+    "nTrades": 20,
+    "auc": 0.5111391340899538,
+    "meanR": -0.001205381657381353
+   },
+   "logistic-vol": {
+    "exploratory": true,
+    "nTrades": 0,
+    "auc": 0.5627014151604316,
+    "meanR": null
+   }
+  }
+ }
+}

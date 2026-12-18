@@ -1,11 +1,13 @@
 'use strict';
-// Read-only statement-evidence matcher. Independently verifies that every
-// stranded internal close order (RECONCILIATION_PENDING MARKET, no provider
-// order id, zero fill, linked CLOSED trade, opposite direction) and every
-// closed DEMO trade in a window matches the owner-exported broker statement
+// Read-only statement-evidence matcher over the SYNTHETIC Pepperstone-style
+// DEMO deal-fingerprints corpus (RH-9 completion): verifies that stranded
+// internal close orders and closed DEMO trades match the statement corpus
 // on instrument, direction, date, entry price, exit price and lot size — the
 // exact economic dimensions the historical analysis claimed. Never writes,
-// never infers a broker outcome, never fabricates an identifier.
+// never infers a broker outcome, never fabricates an identifier. The corpus
+// is deterministic and structure-preserving (one duplicated-economics pair,
+// exact balance chain, commission residual family); the original real-evidence
+// corpus is preserved offline by the operator.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -293,12 +295,14 @@ async function inspect(db, options) {
 
 // ─── self-test (no database) ─────────────────────────────────────────────────
 function selfTest() {
+  // Synthetic rows mirroring the committed corpus head (RH-9 synthetic
+  // fixture values; no real account economics).
   const csv = [
     'seq,symbol,opening_direction,closing_order_direction,closing_time_utc,entry_price,closing_price,closing_quantity_lots,net_usd,running_balance_usd',
-    '1,EURUSD,Buy,Sell,2026-11-10T00:24:41.249Z,1.12194,1.12193,0.01,-0.07,49999.93',
-    '2,EURUSD,Buy,Sell,2026-11-10T00:24:41.950Z,1.12194,1.12193,0.01,-0.07,49999.86',
-    '3,USDJPY,Buy,Sell,2026-11-10T00:32:11.061Z,158.053,158.011,4,-130.32,49869.54',
-    '4,GBPUSD,Sell,Buy,2026-11-10T08:41:30.794Z,1.34564,1.34547,4,-92.00,49324.29',
+    '1,EURUSD,Buy,Sell,2025-09-08T08:00:00.000Z,1.08423,1.08420,0.01,-0.09,99999.91',
+    '2,EURUSD,Buy,Sell,2025-09-08T08:00:00.652Z,1.08423,1.08420,0.01,-0.09,99999.82',
+    '3,GBPUSD,Sell,Buy,2025-09-08T08:12:37.806Z,1.26150,1.26177,4,-131.96,99867.86',
+    '4,USDCAD,Buy,Sell,2025-09-08T08:32:47.891Z,1.35821,1.35856,4,77.05,99944.91',
   ].join('\n');
   const statementRows = parseFingerprints(csv);
   if (new Set(statementRows.map(economicKey)).size !== 3) throw new Error('SELFTEST_KEY_COUNT');
@@ -307,26 +311,26 @@ function selfTest() {
 
   const strandedDb = [
     { order_id: 'o-1', instrument: 'EURUSD', trade_direction: 'BUY', order_direction: 'SELL',
-      fill_price: '1.12194', exit_price: '1.12193', lot_size: '0.01',
-      closed_at: '2026-11-10T00:24:41.500Z', fill: null },
-    { order_id: 'o-2', instrument: 'USDJPY', trade_direction: 'BUY', order_direction: 'SELL',
-      fill_price: '158.053', exit_price: '158.111', lot_size: '4',
-      closed_at: '2026-11-10T00:32:11.061Z' },
+      fill_price: '1.08423', exit_price: '1.08420', lot_size: '0.01',
+      closed_at: '2025-09-08T08:00:00.500Z', fill: null },
+    { order_id: 'o-2', instrument: 'GBPUSD', trade_direction: 'SELL', order_direction: 'BUY',
+      fill_price: '1.26150', exit_price: '1.26199', lot_size: '4',
+      closed_at: '2025-09-08T08:12:37.806Z' },
   ];
   const m = matchStranded(strandedDb, statementRows);
   if (m.ambiguous.length !== 1 || m.ambiguous[0].db.order_id !== 'o-1') throw new Error('SELFTEST_AMBIGUOUS');
   if (m.unmatched.length !== 1 || m.unmatched[0].db.order_id !== 'o-2') throw new Error('SELFTEST_UNMATCHED');
 
   const closedDb = [
-    { id: 't-1', instrument: 'EURUSD', direction: 'BUY', lot_size: '0.01', fill_price: '1.12194',
-      exit_price: '1.12193', realised_pnl: '-0.01', commission: '-0.06', swap: '0',
-      closed_at: '2026-11-10T00:24:41.249Z' },
-    { id: 't-3', instrument: 'USDJPY', direction: 'BUY', lot_size: '4', fill_price: '158.053',
-      exit_price: '158.011', realised_pnl: '-106.32', commission: '-24.00', swap: '0',
-      closed_at: '2026-11-10T00:32:11.061Z' },
+    { id: 't-1', instrument: 'EURUSD', direction: 'BUY', lot_size: '0.01', fill_price: '1.08423',
+      exit_price: '1.08420', realised_pnl: '-0.03', commission: '-0.06', swap: '0',
+      closed_at: '2025-09-08T08:00:00.000Z' },
+    { id: 't-3', instrument: 'GBPUSD', direction: 'SELL', lot_size: '4', fill_price: '1.26150',
+      exit_price: '1.26177', realised_pnl: '-107.96', commission: '-24.00', swap: '0',
+      closed_at: '2025-09-08T08:12:37.806Z' },
   ];
   const b = matchClosedTrades(closedDb, statementRows);
-  // Duplicate EURUSD economics remain ambiguous; only USDJPY matches.
+  // Duplicate EURUSD economics remain ambiguous; only GBPUSD matches.
   if (b.ambiguousStatement.length !== 2 || b.ambiguousTrades.length !== 1) throw new Error('SELFTEST_AMBIGUITY');
   if (b.matched.length !== 1) throw new Error('SELFTEST_SIDE_B');
   if (b.unmatchedStatement.length !== 1) throw new Error('SELFTEST_UNMATCHED_STATEMENT');

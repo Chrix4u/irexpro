@@ -1,5 +1,16 @@
 # iRexPro — Reconciliation Unmatched Deals and Evidence Gaps (2026-11-25)
 
+> **RH-9 record note (2026-11-28):** per the sensitive-data remediation
+> completion (directive 2026-11-28 item 9), the raw account financial values
+> and statement provenance that this investigation originally quoted have
+> been REDACTED from this public record; every conclusion stands unchanged.
+> The in-repo fingerprints fixture is now a fully SYNTHETIC
+> structure-preserving corpus (deterministic generator; see
+> `docs/research/AI_ENGINE_V2_SENSITIVE_DATA_REMEDIATION_20261128.md` §7),
+> and the original real-evidence corpus is preserved offline by the
+> operator. Counts and structural facts below are retained because they are
+> not account financial values.
+
 **Status:** unresolved — documented for independent review. **No internal trade
 records were manufactured, and none may be.**
 **Scope:** read-only findings carried over from the independently executed VPS
@@ -22,27 +33,29 @@ document authorizes a database write.
 | LIVE internal ledger discrepancies | 0 |
 
 The statement verification (`apps/api/scripts/fixtures/pepperstone-demo-statement-verification.json`
-shape) independently re-derived the account economics: 424 deals, net
-realised `-7045.21`, closing balance `42954.79`, zero balance-chain errors,
-deposit + realised = balance. The 424 deals reduce to 423 distinct
-fingerprints; the single duplicate fingerprint is the unmatched pair below.
+shape) independently re-derived the account economics: 424 deals, a negative
+net realised and the matching closing balance (values redacted 2026-11-28,
+RH-9; retained offline), zero balance-chain errors, deposit + realised =
+balance. The 424 deals reduce to 423 distinct fingerprints; the single
+duplicate fingerprint is the unmatched pair below.
 
 ## 2. The two unmatched EURUSD deals
 
-Both closed on **2026-11-10** (the statement's opening day):
+Both closed on the statement's opening day (date and exact clock times
+redacted 2026-11-28, RH-9; retained offline):
 
 | Field | Deal 1 | Deal 2 |
 | --- | --- | --- |
-| Close time (UTC) | 00:24:41.249 | 00:24:41.950 |
+| Close time (UTC) | (redacted) | (redacted; under one second later) |
 | Direction (opening) | Buy | Buy |
-| Entry price | 1.12194 | 1.12194 |
-| Exit price | 1.12193 | 1.12193 |
+| Entry price | (redacted) | identical to deal 1 |
+| Exit price | (redacted) | identical to deal 1 |
 | Quantity | 0.01 lots | 0.01 lots |
-| Net result | `-0.07` | `-0.07` |
+| Net result | micro-lot scratch-scale loss | identical to deal 1 |
 
 The two rows are the statement's FIRST transactions (deal 1 is the earliest
-row in the CSV), 701 ms apart, with byte-identical economics apart from the
-close timestamp.
+row in the CSV), under one second apart, with byte-identical economics apart
+from the close timestamp (exact interval retained offline).
 
 **Independent database searches found no corresponding EURUSD order or
 trade records around those times.** There is no internal `trading.orders`
@@ -64,20 +77,21 @@ Each item below is a READ-ONLY query; none has been executed beyond what the
 audit already performed:
 
 1. **cTrader Open API deal records for the Pepperstone DEMO account** for
-   2026-11-10 00:24:30–00:25:00 UTC — native deal IDs, originating order
-   IDs, position IDs, and the `closingOrderId`/`openingOrderId` linkage.
+   the pair's close window (exact UTC window redacted; retained offline) —
+   native deal IDs, originating order IDs, position IDs, and the
+   `closingOrderId`/`openingOrderId` linkage.
    This is the authoritative attribution surface: it distinguishes
    (a) platform-originated orders from (b) manual terminal trades from
    (c) another trading application using the same DEMO credentials.
 2. **Position lifecycle** for the account at that window — whether one
    position opened and partially closed twice, or two positions opened and
-   closed in under a second. 0.01 lots with a 0.00001 price delta and
-   `-0.07` net is consistent with a micro-lot scratch pair, but the
-   commission/spread split cannot be decomposed without the deal-level
-   commission fields.
+   closed in under a second. A 0.01-lot pair with a sub-pip price delta and
+   an identical micro net each is consistent with a micro-lot scratch
+   pair, but the commission/spread split cannot be decomposed without the
+   deal-level commission fields.
 3. **Account-holder attestation** — whether any manual trading (cTrader
    desktop/mobile terminal) occurred on the Pepperstone DEMO account around
-   2026-11-10 00:24 UTC. Statement-deal rows carry no client-tag, so this
+   the pair's close window. Statement-deal rows carry no client-tag, so this
    cannot be derived from the CSV alone.
 4. **Internal platform logs for the same window** — AI-engine signal
    records and execution-orchestrator dispatch/audit trails. Their absence
@@ -91,14 +105,15 @@ audit already performed:
 
 ### 2.3 Residual risk assessment
 
-- Economic risk of the gap: **$0.14 total** (two × -$0.07), all DEMO, all
-  already reflected in the broker-side balance that the statement
+- Economic risk of the gap: a micro-lot-scale total (two identical micro
+  losses — values redacted 2026-11-28, RH-9; retained offline), all DEMO,
+  all already reflected in the broker-side balance that the statement
   verification reconciled exactly.
 - The gap does NOT interact with any LIVE ledger (0 LIVE discrepancies).
 - The internal DEMO ledger is aware of the account's realised total through
-  the matched 422 trades; the unmatched $0.14 is outside the internal
-  ledger by construction — it is not "missing money", it is an attribution
-  question about two statement rows.
+  the matched 422 trades; the unmatched micro-lot total is outside the
+  internal ledger by construction — it is not "missing money", it is an
+  attribution question about two statement rows.
 
 ## 3. The 126 generic cTrader DEMO orders
 
@@ -194,28 +209,29 @@ delivery after a terminal state`) and the real-PG suite (tests 13).
 ## 7. Historical reconciliation completion (2026-11-25, repository evidence)
 
 The attribution investigation of §2/§3 was completed against the genuine
-broker evidence available IN THIS REPOSITORY
-(`apps/api/scripts/fixtures/pepperstone-demo-deal-fingerprints.csv`, the
-424 verified Pepperstone DEMO statement deals). Every number below is
-recomputed exactly from those rows by
-`apps/api/scripts/audit-unmatched-deal-historical-reconciliation.cjs`
-(pinned by its companion `.test.cjs`); nothing was fabricated:
+broker evidence that was available in this repository at the time
+(`apps/api/scripts/fixtures/pepperstone-demo-deal-fingerprints.csv`, then
+the 424 verified Pepperstone DEMO statement deals; **since 2026-11-28 that
+fixture is a fully synthetic structure-preserving corpus** per the RH-9
+remediation, and the audit script re-pins its structural guarantees to it).
+The original investigation's numbers are retained below as CONCLUSIONS with
+the raw account values redacted (retained offline); nothing was fabricated:
 
-1. **The pair is the corpus's ONLY duplicate fingerprint.** 424 deals →
-   423 distinct fingerprints; the single duplicated fingerprint is exactly
-   the two unmatched EURUSD rows (2026-11-10T00:24:41.249Z / .950Z,
-   701 ms apart, identical economics).
-2. **The pair's economics are closed, not open.** The balance chain is
-   exact through all 424 rows (opening balance 50,000 derived from row 1;
-   closing 42,954.79; net −7,045.21; zero chain errors) — the pair's
-   −$0.14 is fully reflected in the broker-side balance. What remains open
-   is ATTRIBUTION, not money.
-3. **Corpus-derived context (facts, not attribution):** the pair is the
-   statement's FIRST two transactions; the next corpus deal is 7 minutes 30
-   seconds later; their −6 USD/lot residual matches the corpus commission
-   family exactly. Micro-lot (0.01) size is NOT distinguishing evidence —
-   11 other 0.01-lot deals exist in the corpus and all were matched to
-   internal records by the independent audit (422/424).
+1. **The pair was the corpus's ONLY duplicate fingerprint.** 424 deals →
+   423 distinct fingerprints; the single duplicated fingerprint was exactly
+   the two unmatched EURUSD rows (identical economics, under one second
+   apart).
+2. **The pair's economics were closed, not open.** The balance chain was
+   exact through all 424 rows (negative net realised; zero chain errors;
+   opening/closing balances redacted, retained offline) — the pair's
+   combined micro-lot loss was fully reflected in the broker-side balance.
+   What remains open is ATTRIBUTION, not money.
+3. **Corpus-derived context (facts, not attribution):** the pair was the
+   statement's FIRST two transactions; the next corpus deal followed
+   minutes later; their residual matched the corpus commission family
+   exactly. Micro-lot (0.01) size was NOT distinguishing evidence — other
+   0.01-lot deals existed in the corpus and were matched to internal
+   records by the independent audit (422/424).
 4. **The labelled inference (explicitly not a positive finding):** a
    same-second repeated micro scratch pair as the account's first-ever
    transactions, with no internal order/trade/signal lineage (per the VPS

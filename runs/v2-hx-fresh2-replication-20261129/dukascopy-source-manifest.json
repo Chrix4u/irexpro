@@ -1,0 +1,42 @@
+{
+ "scenario": "FRESH2_DUKASCOPY_SOURCE",
+ "created": "2026-11-29",
+ "purpose": "genuinely untouched USDJPY segment for the pre-registered replication (amendment #1)",
+ "source": "Dukascopy SA public tick datafeed (datafeed.dukascopy.com), USDJPY hourly .bi5 archives",
+ "fetch_window_utc": [
+  "2026-11-01T00:00:00+00:00",
+  "2026-11-29T00:00:00+00:00"
+ ],
+ "fetched_utc": "2026-11-29T03:53:39.658907+00:00",
+ "hours_fetched": {
+  "ok": 487,
+  "failed_rate_limited": 5
+ },
+ "bar_construction": "M1 mid basis ((ask+bid)/2, 4 decimals), volume=tick count, spread_points=minute median (ask-bid); zero-tick minutes omitted (no interpolation); Saturdays and Sunday pre-reopen hours skipped as closed",
+ "bars": 28620,
+ "span_utc": [
+  "2026-11-01T22:01:00+00:00",
+  "2026-11-27T21:59:00+00:00"
+ ],
+ "untouched_boundary_utc": "2026-11-13T21:59:00Z",
+ "untouched_bars": 14319,
+ "price_range": [
+  157.264,
+  160.185
+ ],
+ "median_spread_pips": 0.4,
+ "overlap_vs_histdata_fresh1": {
+  "minutes_compared": 14301,
+  "close_diff_points_median": 0.0,
+  "close_diff_points_iqr": 0.0,
+  "close_diff_points_mean": -0.0,
+  "minute_return_correlation": 0.999974,
+  "n_minute_returns": 14300
+ },
+ "offline_csv": {
+  "path": "sandbox /home/z/my-project/data/m1-fresh2-view/USDJPY_202611_M1.csv (not in-repo)",
+  "sha256": "c4af041c3ab71713dc992dc80258125d422a689eca7d083fbb2ee123e34c87e2",
+  "rows": 28620
+ },
+ "state_file": "sandbox data/hx-dukascopy-usdjpy-state.json (hour-level provenance)"
+}

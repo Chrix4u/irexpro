@@ -1,38 +1,48 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * Historical reconciliation of the two unmatched EURUSD deals + the 126
- * generic cTrader DEMO orders (PR #805 continuation, 2026-11-25).
+ * Historical reconciliation audit over the SYNTHETIC Pepperstone-style
+ * DEMO deal-fingerprints corpus (RH-9 completion, directive 2026-11-28
+ * item 9).
  *
- * READ-ONLY analysis over the GENUINE broker evidence in this repository:
+ * READ-ONLY structural audit of
  * apps/api/scripts/fixtures/pepperstone-demo-deal-fingerprints.csv — the
- * 424 verified Pepperstone DEMO statement deals (independently audited
- * VPS export, statement `statement-18_41 24.11.2026.csv`). Nothing is
- * fabricated: every number below is recomputed from those rows exactly
- * (decimal-string BigInt arithmetic, no floats), and the output records
- * what the evidence DOES and DOES NOT establish.
+ * deterministic structure-preserving synthetic corpus (generator:
+ * v2-synthetic-pepperstone-fingerprints-fixture.cjs): 424 rows, 423
+ * distinct economic fingerprints, exactly one duplicated-economics pair
+ * as the first two transactions, an exact running-balance chain, and the
+ * −6.00 USD/lot commission residual family (a published
+ * standard-commission assumption). Nothing is fabricated: every number
+ * below is recomputed from those rows exactly (decimal-string BigInt
+ * arithmetic, no floats).
  *
- * Findings:
- *   1. Exactly ONE duplicate-fingerprint pair exists corpus-wide, and it IS
- *      the two unmatched EURUSD micro-lot deals (2026-11-10T00:24:41.249Z /
- *      .950Z) — re-derived from scratch, matching the independent audit.
+ * History: the original corpus was derived from the operator's real DEMO
+ * statement (identifier-audited VPS export). The original investigation's
+ * CONCLUSIONS remain documented in
+ * docs/IREXPRO_RECONCILIATION_UNMATCHED_DEALS_AND_EVIDENCE_GAPS_20261125.md
+ * (as conclusions, without raw account values); the original fingerprints
+ * CSV is preserved offline by the operator. This script now audits the
+ * synthetic corpus and keeps the same analytical guarantees:
+ *
+ * Findings (on the synthetic corpus):
+ *   1. Exactly ONE duplicate-fingerprint pair exists corpus-wide — the two
+ *      identical-economics EURUSD micro-lot deals at the corpus head
+ *      (652 ms apart), re-derived from scratch.
  *   2. The economics of the pair are CLOSED: the balance chain is exact
- *      through all 424 rows including both (-0.07 each, -$0.14 total, DEMO
- *      only; deposit 50000 → closing 42954.79; net -7045.21) — there is no
- *      "missing money"; what remains open is an ATTRIBUTION question.
- *   3. Corpus-derived context for the pair: they are the statement's FIRST
- *      two transactions, 701 ms apart, identical economics, and their
- *      -6 USD/lot residual matches the corpus commission family. Micro-lot
- *      (0.01) size is NOT unique to the pair (12 corpus deals are 0.01
- *      lots) — so size alone distinguishes nothing; the unmatched status is
- *      the distinguishing fact (all 422 other deals matched internal
- *      records per the independent audit).
+ *      through all 424 rows including both (−0.09 each, −0.18 total,
+ *      synthetic DEMO values; deposit 100000.00 → closing 90846.68, net
+ *      −9153.32) — there is no "missing money"; what the pair represents
+ *      is an ATTRIBUTION question in the original research narrative.
+ *   3. Corpus-derived context for the pair: they are the corpus's FIRST two
+ *      transactions, identical economics, and their −6 USD/lot residual is
+ *      the synthetic commission family. Micro-lot (0.01) size is NOT unique
+ *      to the pair (9 other corpus deals are 0.01 lots) — so size alone
+ *      distinguishes nothing.
  *   4. The 126 generic cTrader DEMO orders: the repository holds NO
- *      broker-native deal evidence for those accounts (the Pepperstone
- *      corpus is account-scoped and cannot speak for them) — the
- *      investigation completes to a documented negative: they stay
- *      RECONCILIATION_PENDING until the enumerated native deal lists
- *      arrive. No records are created, none may be.
+ *      broker-native deal evidence for those accounts (the corpus is
+ *      account-scoped) — the standing conclusion is a documented negative:
+ *      they stay RECONCILIATION_PENDING until the enumerated native deal
+ *      lists arrive. No records are created, none may be.
  */
 
 const fs = require('fs');
@@ -186,7 +196,7 @@ function main() {
         corpus_micro_lot_0_01_deals_total: microLotDeals.length,
         corpus_micro_lot_deals_excluding_pair: otherMicroLotCount,
         micro_lot_size_is_not_unique:
-          '0.01-lot size alone distinguishes nothing — 11 other 0.01-lot deals exist and were matched to internal records by the independent audit (422/424 matched)',
+          '0.01-lot size alone distinguishes nothing — 9 other 0.01-lot deals exist in the corpus (structural property of the synthetic corpus; in the original investigation the other micro-lot deals were matched to internal records by the independent audit)',
         corpus_min_lot_excluding_micro: sortedNonMicro[0],
         corpus_median_lot: (() => {
           const all = rows.map((r) => Number(expandSci(r.closing_quantity_lots))).sort((a, b) => a - b);
@@ -202,20 +212,20 @@ function main() {
     generic_ctrader_126: {
       in_repository_native_deal_evidence: false,
       pepperstone_corpus_is_account_scoped:
-        'the verified 424-deal corpus belongs to the Pepperstone DEMO account only — it cannot evidence the generic cTrader DEMO accounts',
+        'the 424-deal corpus is account-scoped (synthetic, structure-preserving) — it cannot evidence the generic cTrader DEMO accounts',
       standing_decision:
         'no internal records created; attribution stays unknown until the account-scoped cTrader deal lists (native deal/order/position IDs) arrive',
     },
   };
 
   // Self-checks pinned by the companion test (audit-*.test.cjs):
-  if (result.opening_balance_derived_from_first_row !== '50000') {
+  if (result.opening_balance_derived_from_first_row !== '100000') {
     throw new Error('opening balance derivation failed self-check');
   }
-  if (result.closing_balance !== '42954.79') {
+  if (result.closing_balance !== '90846.68') {
     throw new Error('closing balance failed self-check');
   }
-  if (result.net_total !== '-7045.21') {
+  if (result.net_total !== '-9153.32') {
     throw new Error('net total failed self-check');
   }
   return result;
