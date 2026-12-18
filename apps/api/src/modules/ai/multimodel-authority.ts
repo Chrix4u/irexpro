@@ -68,6 +68,55 @@ const HIGH_CONVICTION_RESCUE_ALLOWED_BLOCKERS = new Set([
   'DRIFT_OUT_OF_DISTRIBUTION',
 ]);
 
+/**
+ * Maximum accepted age of trained-expert evidence used as timing
+ * corroboration, identical for every expert-consuming path (the
+ * confirmed-reversal/trend-continuation bridge, the
+ * confirmed-reversal/early-transition semantic bridge and the
+ * high-conviction rescue). The overlay labels evidence STALE beyond the
+ * broker-native MTF alignment window, so corroboration must never rely on
+ * an expert observation that is older than this bound.
+ */
+const EXPERT_CORROBORATION_MAX_AGE_SECONDS = 120;
+
+/**
+ * Single shared definition of "the trained experts corroborate this
+ * candidate". Every expert-consuming escape path must use exactly this
+ * predicate so the three V1 strategies handle expert evidence identically
+ * for BUY and SELL.
+ *
+ * Corroboration requires the overlay's own CONFIRM state: the expert
+ * ensemble admitted its own signal, the direction matches the candidate,
+ * at least three broker-native votes are unanimous in the candidate
+ * direction with high confidence, and the observation is fresh. An
+ * ABSTAIN overlay means the expert's own admission pipeline rejected the
+ * setup, and STALE means the observation failed the alignment window —
+ * neither may confirm (or rescue) an execution path. This is strictly
+ * fail-closed: it can only remove corroborations, never add them.
+ */
+function expertCorroborates(input: MultimodelAuthorityInput): boolean {
+  const expert = input.trainedExpert;
+  const votesLong = expert.longVotes ?? 0;
+  const votesShort = expert.shortVotes ?? 0;
+  const totalVotes = votesLong + votesShort;
+  const alignedVotes = input.candidateDirection === 'BUY' ? votesLong : votesShort;
+  const confidence = expert.ensembleConfidence;
+  const ageSeconds = expert.freshnessSeconds;
+  return (
+    expert.state === 'CONFIRM' &&
+    expert.allBrokerNative === true &&
+    expert.direction === input.candidateDirection &&
+    totalVotes >= 3 &&
+    alignedVotes === totalVotes &&
+    Number.isFinite(confidence) &&
+    (confidence ?? 0) >= HIGH_CONVICTION_RESCUE_CONFIDENCE_FLOOR &&
+    Number.isFinite(ageSeconds) &&
+    ageSeconds != null &&
+    ageSeconds >= 0 &&
+    ageSeconds <= EXPERT_CORROBORATION_MAX_AGE_SECONDS
+  );
+}
+
 function unique(values: string[]): string[] {
   return [...new Set(values)];
 }
@@ -89,24 +138,10 @@ function reversalTimingBridgeEligible(input: MultimodelAuthorityInput): boolean 
     return false;
   const c = input.m1ReversalEvidence;
   if (!c || c.failedBreakoutAgainstDirection !== false) return false;
-  const votesLong = input.trainedExpert.longVotes ?? 0;
-  const votesShort = input.trainedExpert.shortVotes ?? 0;
-  const votes = votesLong + votesShort;
-  const alignedVotes = input.candidateDirection === 'BUY' ? votesLong : votesShort;
-  const expertAge = input.trainedExpert.freshnessSeconds;
-  if (
-    input.trainedExpert.allBrokerNative !== true ||
-    input.trainedExpert.direction !== input.candidateDirection ||
-    votes < 3 ||
-    votes !== alignedVotes ||
-    !Number.isFinite(input.trainedExpert.ensembleConfidence) ||
-    (input.trainedExpert.ensembleConfidence ?? 0) < 0.7 ||
-    !Number.isFinite(expertAge) ||
-    expertAge == null ||
-    expertAge < 0 ||
-    expertAge > 120
-  )
-    return false;
+  // Shared expert-corroboration predicate: CONFIRM-state, unanimous,
+  // broker-native, high-confidence, fresh. An ABSTAIN or STALE overlay can
+  // never bridge reversal timing (see expertCorroborates).
+  if (!expertCorroborates(input)) return false;
 
   const values = [
     c.directionQuality,
@@ -150,24 +185,23 @@ function confirmedReversalTimingConsistent(input: MultimodelAuthorityInput): boo
   // Plan-B and M1 intentionally use independent reversal definitions. When
   // Plan-B has already passed full admission/governance, accept a same-side
   // M1 early-transition label as reversal timing confirmation only when the
-  // broker-native trained experts are unanimously aligned at high confidence.
-  // This bridges a semantic label mismatch without weakening risk/economics.
-  const longVotes = input.trainedExpert.longVotes ?? 0;
-  const shortVotes = input.trainedExpert.shortVotes ?? 0;
-  const totalVotes = longVotes + shortVotes;
-  const directionalVotes = input.candidateDirection === 'BUY' ? longVotes : shortVotes;
-  const confidence = input.trainedExpert.ensembleConfidence ?? 0;
-
-  return (
-    input.trainedExpert.allBrokerNative === true &&
-    input.trainedExpert.direction === input.candidateDirection &&
-    totalVotes >= 3 &&
-    directionalVotes === totalVotes &&
-    confidence >= HIGH_CONVICTION_RESCUE_CONFIDENCE_FLOOR
-  );
+  // broker-native trained experts are unanimously aligned at high confidence
+  // in the overlay's own CONFIRM state and within the same freshness bound
+  // as the trend-continuation bridge. An expert whose own admission pipeline
+  // rejected the setup (ABSTAIN) or whose observation missed the alignment
+  // window (STALE) must not confirm reversal timing. This bridges a semantic
+  // label mismatch without weakening risk/economics, and uses the identical
+  // evidence contract for both directions and for every expert-consuming
+  // path (see expertCorroborates).
+  return expertCorroborates(input);
 }
 
 function trainedExpertStronglyOpposes(input: MultimodelAuthorityInput): boolean {
+  // Deliberate conservative conflation (retained): strong opposite-side vote
+  // geometry caps volume regardless of the overlay state, so an ABSTAIN or
+  // STALE expert leaning against the candidate still shrinks the cap. The
+  // reconciliation research layer classifies abstention and stale evidence
+  // separately; relaxing this would allow more volume and is out of scope.
   const direction = input.trainedExpert.direction;
   if (!direction || direction === input.candidateDirection) return false;
 
@@ -206,11 +240,6 @@ function highConvictionRescueEligible(input: MultimodelAuthorityInput): boolean 
   // trained-expert unanimity to bypass failed admission/drift.
   if (input.ensemble.strategyRoute !== 'EARLY_TRANSITION') return false;
 
-  const longVotes = input.trainedExpert.longVotes ?? 0;
-  const shortVotes = input.trainedExpert.shortVotes ?? 0;
-  const totalVotes = longVotes + shortVotes;
-  const directionalVotes = input.candidateDirection === 'BUY' ? longVotes : shortVotes;
-  const confidence = input.trainedExpert.ensembleConfidence ?? 0;
   const onlyRelaxableBlockers = input.governance.paperExecutionBlockers.every((blocker) =>
     HIGH_CONVICTION_RESCUE_ALLOWED_BLOCKERS.has(blocker),
   );
@@ -220,11 +249,12 @@ function highConvictionRescueEligible(input: MultimodelAuthorityInput): boolean 
     earlyTransitionTimingConsistent(input) &&
     trendContinuationTimingConsistent(input) &&
     input.m1TimingRoute !== 'ABSTAIN' &&
-    input.trainedExpert.allBrokerNative === true &&
-    input.trainedExpert.direction === input.candidateDirection &&
-    totalVotes >= 3 &&
-    directionalVotes === totalVotes &&
-    confidence >= HIGH_CONVICTION_RESCUE_CONFIDENCE_FLOOR &&
+    // Rescue is an explicitly documented bypass of failed Plan-B
+    // admission/drift. The rescuing expert must itself have admitted its own
+    // signal (CONFIRM state, fresh) — an ABSTAIN expert means the expert's
+    // own pipeline rejected the setup too, and then nothing admitted the
+    // trade except raw vote geometry.
+    expertCorroborates(input) &&
     // Broker cost geometry must be provable, but the forecasted return
     // magnitude is research-only, even for the existing capped rescue path.
     Number.isFinite(input.governance.netExpectedR) &&

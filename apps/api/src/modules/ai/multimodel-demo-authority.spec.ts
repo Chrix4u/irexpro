@@ -84,6 +84,17 @@ describe('historical 04-Nov primary Plan B compatibility (NO execution promotion
                 candidateDirection: 'BUY' as const,
                 m1TimingRoute,
               };
+              // Corrected evidence handling carve-out: a same-side ABSTAIN
+              // expert no longer confirms a Plan-B CONFIRMED_REVERSAL through
+              // the early-transition semantic bridge. The frozen 04-Nov
+              // replay predates this correction and must not force the old
+              // (defective) agreement for exactly this combination.
+              const correctedCombination =
+                strategyRoute === 'CONFIRMED_REVERSAL' &&
+                m1TimingRoute === 'M1_EARLY_TRANSITION' &&
+                expertState === 'ABSTAIN' &&
+                paperAdmitted &&
+                paperExecutionEligible;
               const legacy = frozen.nov04PrimaryAuthority({
                 ensemble: input.ensemble,
                 strategy_governance: input.governance,
@@ -93,7 +104,13 @@ describe('historical 04-Nov primary Plan B compatibility (NO execution promotion
               });
               const actual = evaluateMultimodelDemoAuthority(input);
               expect(legacy.valid).toBe(true);
-              expect(actual.authorityPath === 'PRIMARY_PLAN_B').toBe(legacy.eligible);
+              if (correctedCombination) {
+                expect(legacy.eligible).toBe(true);
+                expect(actual.authorityPath).toBe('BLOCKED');
+                expect(actual.blockers).toContain('MULTIMODEL_REVERSAL_NOT_M1_CONFIRMED');
+              } else {
+                expect(actual.authorityPath === 'PRIMARY_PLAN_B').toBe(legacy.eligible);
+              }
               compared++;
             }
           }
@@ -249,7 +266,7 @@ describe('evaluateMultimodelDemoAuthority', () => {
         paperNetExpectedRPassed: true,
         driftState: 'OUT_OF_DISTRIBUTION',
       }),
-      trainedExpert: { ...overlay('ABSTAIN'), ensembleConfidence: 0.714 },
+      trainedExpert: { ...overlay('CONFIRM'), ensembleConfidence: 0.714 },
       candidateDirection: 'BUY',
       m1TimingRoute: 'M1_EARLY_TRANSITION',
     });
@@ -264,6 +281,31 @@ describe('evaluateMultimodelDemoAuthority', () => {
     );
   });
 
+  it('does not rescue with an abstaining expert even when vote geometry is unanimous', () => {
+    // Corrected evidence handling: a rescue requires the expert to have
+    // admitted its own signal (CONFIRM). An ABSTAIN expert means the
+    // expert's own pipeline rejected the setup too.
+    const result = evaluateMultimodelDemoAuthority({
+      ensemble: { ...ensemble(false), strategyRoute: 'EARLY_TRANSITION' as const },
+      governance: governance(false, {
+        paperExecutionBlockers: [
+          'ENSEMBLE_NOT_PAPER_ADMITTED',
+          'ENSEMBLE_NOT_PROMOTABLE_ADMISSION',
+          'DRIFT_OUT_OF_DISTRIBUTION',
+        ],
+        netExpectedR: 0.52,
+        paperNetExpectedRPassed: true,
+        driftState: 'OUT_OF_DISTRIBUTION',
+      }),
+      trainedExpert: { ...overlay('ABSTAIN'), ensembleConfidence: 0.714 },
+      candidateDirection: 'BUY',
+      m1TimingRoute: 'M1_EARLY_TRANSITION',
+    });
+
+    expect(result.executable).toBe(false);
+    expect(result.authorityPath).toBe('BLOCKED');
+  });
+
   it('retains unanimous expert and real broker-risk requirements when old rescue cost estimate is below floor', () => {
     const candidate = {
       ensemble: { ...ensemble(false), strategyRoute: 'EARLY_TRANSITION' as const },
@@ -276,7 +318,7 @@ describe('evaluateMultimodelDemoAuthority', () => {
         netExpectedR: 0.04,
         paperNetExpectedRPassed: false,
       }),
-      trainedExpert: { ...overlay('ABSTAIN'), ensembleConfidence: 0.714 },
+      trainedExpert: { ...overlay('CONFIRM'), ensembleConfidence: 0.714 },
       candidateDirection: 'BUY' as const,
       m1TimingRoute: 'M1_EARLY_TRANSITION' as const,
     };
@@ -285,6 +327,12 @@ describe('evaluateMultimodelDemoAuthority', () => {
       evaluateMultimodelDemoAuthority({
         ...candidate,
         trainedExpert: { ...candidate.trainedExpert, allBrokerNative: false },
+      }).authorityPath,
+    ).toBe('BLOCKED');
+    expect(
+      evaluateMultimodelDemoAuthority({
+        ...candidate,
+        trainedExpert: { ...candidate.trainedExpert, state: 'ABSTAIN' as const, admitted: false },
       }).authorityPath,
     ).toBe('BLOCKED');
     expect(
@@ -314,7 +362,7 @@ describe('evaluateMultimodelDemoAuthority', () => {
         netExpectedR: 0.52,
         paperNetExpectedRPassed: true,
       }),
-      trainedExpert: { ...overlay('ABSTAIN'), ensembleConfidence: 0.738 },
+      trainedExpert: { ...overlay('CONFIRM'), ensembleConfidence: 0.738 },
       candidateDirection: 'BUY' as const,
       m1TimingRoute: 'M1_EARLY_TRANSITION' as const,
     };
@@ -486,7 +534,7 @@ describe('multimodelDemoExecutionVolumeCap', () => {
         netExpectedR: 0.52,
         paperNetExpectedRPassed: true,
       }),
-      trainedExpert: { ...overlay('ABSTAIN'), ensembleConfidence: 0.78 },
+      trainedExpert: { ...overlay('CONFIRM'), ensembleConfidence: 0.78 },
       candidateDirection: 'BUY',
       m1TimingRoute: 'M1_EARLY_TRANSITION',
     });
