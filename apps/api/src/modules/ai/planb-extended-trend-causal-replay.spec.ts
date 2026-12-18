@@ -1,0 +1,264 @@
+// Causality, conservatism and arm-isolation tests for the offline extended-trend
+// causal replay. These tests run on deterministic synthetic candle data only:
+// they verify that the replay engine never looks ahead, counts every excluded
+// record, resolves outcomes conservatively (stop first) and separates the
+// predeclared arms exactly. They never touch a database, broker or network.
+import {
+  EXTENDED_TREND_REPLAY_COMMISSION_R_P50,
+  EXTENDED_TREND_REPLAY_COMMISSION_R_P90,
+  EXTENDED_TREND_REPLAY_OUTCOME_WINDOW_MINUTES,
+  resolveExtendedTrendOutcome,
+  runExtendedTrendCausalReplay,
+  type ExtendedTrendReplayCandle,
+  type ExtendedTrendReplayInstrumentData,
+} from './planb-extended-trend-causal-replay';
+import { PLAN_B_EXTENDED_CONTINUATION_MAX_EXTENSION_ATR } from './plan-b-multimodel-shadow';
+
+// Deterministic seeded PRNG so every CI run sees identical candles.
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const PIP = 0.0001;
+
+/**
+ * Synthetic phased M1 series: alternating trend and consolidation phases with
+ * small oscillation, warm enough (M1 plus M5/M15/H1/H4 context bars) for the
+ * production feature builder. The phases produce decision-time extensions
+ * spanning the <= 1.15, (1.15, 1.4] and > 1.4 regions so every predeclared
+ * arm has a non-empty cohort on deterministic data.
+ */
+function buildPhasedSeries(options: {
+  seed: number;
+  phaseBars: number;
+  trendPipsPerPhase: number[];
+}): ExtendedTrendReplayCandle[] {
+  const random = mulberry32(options.seed);
+  const candles: ExtendedTrendReplayCandle[] = [];
+  const start = Date.UTC(2026, 10, 16, 0, 0, 0);
+  let price = 1.15;
+  let bar = 0;
+  for (const trendPips of options.trendPipsPerPhase) {
+    for (let index = 0; index < options.phaseBars; index += 1) {
+      const drift = trendPips * PIP;
+      const oscillation = (random() - 0.5) * 2 * PIP;
+      const open = price;
+      const close = price + drift + oscillation;
+      const high = Math.max(open, close) + random() * 0.6 * PIP;
+      const low = Math.min(open, close) - random() * 0.6 * PIP;
+      candles.push({
+        openTime: new Date(start + bar * 60_000).toISOString(),
+        open,
+        high,
+        low,
+        close,
+      });
+      price = close;
+      bar += 1;
+    }
+  }
+  return candles;
+}
+
+describe('resolveExtendedTrendOutcome conservatism', () => {
+  const base = {
+    direction: 'BUY' as const,
+    entryPrice: 1.2,
+    stopLoss: 1.1995,
+    takeProfit: 1.2008,
+    decisionTimeMs: Date.UTC(2026, 11, 16, 8, 42, 0),
+    maxBars: EXTENDED_TREND_REPLAY_OUTCOME_WINDOW_MINUTES,
+  };
+  const candle = (minute: number, open: number, high: number, low: number, close: number) => ({
+    openTime: new Date(base.decisionTimeMs + minute * 60_000).toISOString(),
+    open,
+    high,
+    low,
+    close,
+  });
+
+  it('assumes the stop fills first when one candle touches both stop and target', () => {
+    const outcome = resolveExtendedTrendOutcome({
+      ...base,
+      subsequentM1: [candle(1, 1.2001, 1.2010, 1.1990, 1.2005)],
+    });
+    expect(outcome.outcome.status).toBe('STOP');
+    expect(outcome.outcome.grossR).toBe(-1);
+  });
+
+  it('resolves a target win only when the stop is untouched', () => {
+    const outcome = resolveExtendedTrendOutcome({
+      ...base,
+      subsequentM1: [candle(1, 1.2001, 1.2009, 1.2000, 1.2006)],
+    });
+    expect(outcome.outcome.status).toBe('TARGET');
+    expect(outcome.outcome.grossR).toBeCloseTo(1.6, 6);
+  });
+
+  it('excludes and counts candles that do not open strictly after the decision', () => {
+    const outcome = resolveExtendedTrendOutcome({
+      ...base,
+      subsequentM1: [candle(0, 1.2001, 1.2009, 1.2, 1.2006)],
+    });
+    expect(outcome.outcome.status).toBe('UNOBSERVABLE_DATA_GAP');
+    expect(outcome.outcome.grossR).toBeNull();
+  });
+
+  it('treats an incomplete outcome window as unobservable rather than guessing', () => {
+    const outcome = resolveExtendedTrendOutcome({
+      ...base,
+      subsequentM1: [candle(1, 1.2001, 1.2002, 1.2, 1.2001)],
+    });
+    expect(outcome.outcome.status).toBe('UNOBSERVABLE_DATA_GAP');
+  });
+
+  it('resolves a timeout at the window-end close with signed excursion reporting', () => {
+    const candles: ExtendedTrendReplayCandle[] = [];
+    for (let minute = 1; minute <= 15; minute += 1) {
+      candles.push(candle(minute, 1.2001, 1.2004, 1.1999, 1.2002 + minute * 0.00001));
+    }
+    const outcome = resolveExtendedTrendOutcome({ ...base, subsequentM1: candles });
+    expect(outcome.outcome.status).toBe('TIMEOUT');
+    expect(outcome.outcome.resolvedBars).toBe(15);
+    expect(outcome.outcome.directionalPipsAtWindowEnd).toBeGreaterThan(0);
+    expect(outcome.outcome.mfePips).toBeGreaterThanOrEqual(outcome.outcome.maePips!);
+  });
+});
+
+describe('runExtendedTrendCausalReplay over synthetic broker-native candles', () => {
+  // Deterministic phased series (seed 42): seven 1200-bar phases of
+  // [0.30, 0.10, 0.35, 0.05, 0.40, 0.12, 0.30] pips per bar produce a mix of
+  // healthy continuations, the (1.15, 1.4] band and stretched trends.
+  const series = buildPhasedSeries({
+    seed: 42,
+    phaseBars: 1200,
+    trendPipsPerPhase: [0.3, 0.1, 0.35, 0.05, 0.4, 0.12, 0.3],
+  });
+  const totalBars = series.length;
+  const t0 = Date.UTC(2026, 10, 16, 0, 0, 0);
+  const data: ExtendedTrendReplayInstrumentData[] = [
+    { instrument: 'EURUSD', m1: series, spreadByMinute: {} },
+  ];
+  // Stride 3 keeps this CI spec bounded (~380 evaluated slots) while still
+  // covering every arm cohort; the full-window production replay runs the
+  // same engine with stride 1 over real broker-native candles offline.
+  const report = runExtendedTrendCausalReplay(data, {
+    decisionStartTime: new Date(t0 + (totalBars - 1200) * 60_000).toISOString(),
+    decisionEndTime: new Date(t0 + (totalBars - 60) * 60_000).toISOString(),
+    holdoutStartTime: new Date(t0 + (totalBars - 360) * 60_000).toISOString(),
+    fallbackSpreadPrice: 0.0001,
+    decisionStrideMinutes: 3,
+  });
+
+  it('is research-only with no execution authority', () => {
+    expect(report.artifact).toBe('planb-extended-trend-causal-replay-v1');
+    expect(report.researchOnly).toBe(true);
+    expect(report.executionAuthority).toBe('NONE');
+    expect(report.modifiesExecution).toBe(false);
+    expect(report.config.commissionRP50).toBe(EXTENDED_TREND_REPLAY_COMMISSION_R_P50);
+    expect(report.config.commissionRP90).toBe(EXTENDED_TREND_REPLAY_COMMISSION_R_P90);
+  });
+
+  it('counts every evaluated slot and never silently drops records', () => {
+    expect(report.evaluatedDecisionSlots).toBeGreaterThan(0);
+    expect(report.featureReadySlots).toBeGreaterThan(0);
+    expect(report.m1TimingEligibleSlots).toBeGreaterThanOrEqual(
+      report.armAFalseRejections.length,
+    );
+    const admittedA = report.arms.ARM_A_PRODUCTION_THRESHOLD.admitted;
+    const blockedByA = report.excludedCounts.regimeBlockedUnderArmA;
+    const coreFailed = report.excludedCounts.coreAdmissionFailed;
+    expect(admittedA + blockedByA + coreFailed).toBe(report.m1TimingEligibleSlots);
+  });
+
+  it('keeps the predeclared arms ordered: A is a strict subset of B and C', () => {
+    // Arm A admits nothing beyond 1.15 ATR, so any A admission is also a B/C
+    // admission; the deployed policy equals B semantics with the extra
+    // fail-closed momentum-presence and weak-first routing strengthenings.
+    expect(report.arms.ARM_A_PRODUCTION_THRESHOLD.admitted).toBeGreaterThan(0);
+    expect(report.arms.ARM_B_STRUCTURE_AWARE.admitted).toBeGreaterThan(
+      report.arms.ARM_A_PRODUCTION_THRESHOLD.admitted,
+    );
+    expect(report.arms.ARM_C_EXHAUSTION_EVIDENCE.admitted).toBeGreaterThan(
+      report.arms.ARM_B_STRUCTURE_AWARE.admitted,
+    );
+    // Every Arm A admission is contained in Arms B, C and the deployed policy.
+    const admittedA = report.deployedBandCohort.filter((record) => record.armAWouldAdmit);
+    expect(admittedA.length).toBe(report.arms.ARM_A_PRODUCTION_THRESHOLD.admitted);
+    for (const record of admittedA) {
+      expect(record.armBWouldAdmit).toBe(true);
+      expect(record.armCWouldAdmit).toBe(true);
+      expect(record.deployedWouldAdmit).toBe(true);
+    }
+    // The deployed policy admits at least one record inside the band that
+    // Arm A rejected (the false-rejection repair this policy implements).
+    const bandRepairs = report.deployedBandCohort.filter(
+      (record) => !record.armAWouldAdmit && record.extensionAtr > 1.15,
+    );
+    expect(bandRepairs.length).toBeGreaterThan(0);
+    for (const record of bandRepairs) {
+      expect(record.extensionAtr).toBeLessThanOrEqual(1.4);
+    }
+  });
+
+  it('never admits extension beyond the continuation cap or exhausted trends under the deployed policy', () => {
+    for (const record of report.deployedBandCohort) {
+      expect(record.extensionAtr).toBeLessThanOrEqual(PLAN_B_EXTENDED_CONTINUATION_MAX_EXTENSION_ATR);
+      expect(record.exhausted).toBe(false);
+      expect(record.shortHorizonMomentumAtr).not.toBeNull();
+      expect(record.coreAdmissionPassed).toBe(true);
+    }
+  });
+
+  it('resolves every deployed cohort outcome causally (candles strictly after decision)', () => {
+    for (const record of report.deployedBandCohort) {
+      expect(new Date(record.decisionTime).getTime()).toBeGreaterThan(0);
+      if (record.outcome.status !== 'UNOBSERVABLE_DATA_GAP') {
+        expect(record.outcome.resolvedBars).toBeGreaterThan(0);
+        expect(record.outcome.resolvedBars).toBeLessThanOrEqual(
+          EXTENDED_TREND_REPLAY_OUTCOME_WINDOW_MINUTES,
+        );
+      }
+    }
+  });
+
+  it('reports per-arm economics with both commission scenarios and a holdout split', () => {
+    for (const arm of Object.values(report.arms)) {
+      expect(arm.netRCommissionP50).toBeLessThanOrEqual(arm.netRGrossOfCommission);
+      expect(arm.netRCommissionP90).toBeLessThanOrEqual(arm.netRCommissionP50);
+    }
+    expect(report.armsHoldout.ARM_B_STRUCTURE_AWARE.decisions).toBeLessThanOrEqual(
+      report.arms.ARM_B_STRUCTURE_AWARE.decisions,
+    );
+    for (const record of report.deployedBandCohort) {
+      expect(typeof record.holdout).toBe('boolean');
+    }
+  });
+
+  it('stratifies the deployed cohort by instrument, direction, session and timing', () => {
+    expect(Object.keys(report.byInstrument)).toContain('EURUSD');
+    for (const bucket of Object.values(report.byDirection)) {
+      expect(bucket.admitted).toBeGreaterThan(0);
+    }
+    for (const session of Object.keys(report.bySession)) {
+      expect(['LONDON', 'LONDON_NEWYORK_OVERLAP', 'NEWYORK', 'ASIA_OFFPEAK']).toContain(session);
+    }
+    for (const timing of Object.keys(report.byStrategyTiming)) {
+      expect(['TREND_STRUCTURE_ALIGNED', 'FRESH_M5_CONTINUATION']).toContain(timing);
+    }
+  });
+
+  it('identifies the Arm A false-rejection cohort solely beyond the 1.15 threshold', () => {
+    for (const record of report.armAFalseRejections) {
+      expect(record.extensionAtr).toBeGreaterThan(1.15);
+      expect(record.coreAdmissionPassed).toBe(true);
+      expect(record.armAWouldAdmit).toBe(false);
+    }
+  });
+});

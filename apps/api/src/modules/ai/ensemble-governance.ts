@@ -463,7 +463,16 @@ export function evaluateEnsembleGovernance(
   // CORE remains mandatory for promotion beyond PAPER.
   const paperExecutionBlockers: string[] = [];
   if (!input.ensemble.paperAdmitted) paperExecutionBlockers.push('ENSEMBLE_NOT_PAPER_ADMITTED');
-  if (!input.ensemble.admitted && input.ensemble.strategyRoute !== 'EARLY_TRANSITION')
+  // The PAPER-only sleeves (early transition and the structure-aware
+  // extended-continuation band) intentionally carry admitted=false while they
+  // collect realised evidence; that must not block PAPER execution itself.
+  // Promotion beyond PAPER remains governed by the blockers list below, which
+  // still requires admitted=true.
+  if (
+    !input.ensemble.admitted &&
+    input.ensemble.strategyRoute !== 'EARLY_TRANSITION' &&
+    input.ensemble.admissionSleeve !== 'EXTENDED_CONTINUATION_BAND'
+  )
     paperExecutionBlockers.push('ENSEMBLE_NOT_PROMOTABLE_ADMISSION');
   if (!executionCost.paperCostUsable) paperExecutionBlockers.push('EXECUTION_SPREAD_UNAVAILABLE');
   // Forecast-only veto is SHADOW: historical commission, estimated slippage

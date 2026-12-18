@@ -27,6 +27,7 @@ const ensemble: PlanBEnsembleScore = {
   ensembleScore: 0.7,
   paperAdmitted: true,
   admitted: true,
+  coreAdmissionPassed: true,
   reasons: ['ADMIT'],
 };
 
@@ -702,5 +703,77 @@ describe('V1 drift feature validity', () => {
     );
     expect(evaluateEnsembleGovernance(reversal).driftState).toBe('NORMAL');
     expect(evaluateEnsembleGovernance({ ...base, eventRisk: 'CLEAR' }).driftState).toBe('NORMAL');
+  });
+});
+
+describe('extended-continuation band governance (paper evidence, no promotion)', () => {
+  // A paper-admitted (1.15, 1.4] band record: paperAdmitted=true, admitted=false
+  // (deliberately not promotable), admissionSleeve=EXTENDED_CONTINUATION_BAND.
+  const bandEnsemble: PlanBEnsembleScore = {
+    ...ensemble,
+    regime: 'TREND_EXTENDED',
+    regimeAllowed: true,
+    strategyRoute: 'TREND_CONTINUATION',
+    paperAdmitted: true,
+    admitted: false,
+    admissionSleeve: 'EXTENDED_CONTINUATION_BAND',
+    reasons: ['PAPER_ADMIT_EXTENDED_CONTINUATION_BAND'],
+  };
+  const bandInput = { ...base, ensemble: bandEnsemble, eventRisk: 'CLEAR' as const };
+
+  it('allows PAPER execution for the band so the sleeve can collect realised evidence', () => {
+    const decision = evaluateEnsembleGovernance(bandInput);
+    expect(decision.paperExecutionEligible).toBe(true);
+    expect(decision.paperExecutionBlockers).not.toContain('ENSEMBLE_NOT_PROMOTABLE_ADMISSION');
+    expect(decision.paperExecutionBlockers).toEqual([]);
+  });
+
+  it('never marks the band promotion-eligible while admitted stays false', () => {
+    const decision = evaluateEnsembleGovernance(bandInput);
+    expect(decision.paperPromotionEligible).toBe(false);
+    expect(decision.blockers).toContain('ENSEMBLE_NOT_ADMITTED');
+  });
+
+  it('keeps every other governance veto binding on the band', () => {
+    // Drift veto (beyond the drift envelope hard high)
+    const drifted = evaluateEnsembleGovernance({
+      ...bandInput,
+      ensemble: { ...bandEnsemble, expectedR: 0.32 },
+      extensionAtr: 1.9,
+    });
+    expect(drifted.paperExecutionEligible).toBe(false);
+    expect(drifted.paperExecutionBlockers).toContain('DRIFT_OUT_OF_DISTRIBUTION');
+
+    // Event risk veto
+    const event = evaluateEnsembleGovernance({ ...bandInput, eventRisk: 'HIGH_IMPACT_BLOCK' });
+    expect(event.paperExecutionBlockers).toContain('EVENT_RISK_HIGH_IMPACT_BLOCK');
+
+    // Spread evidence veto
+    const noSpread = evaluateEnsembleGovernance({ ...bandInput, executionSpreadEvidence: null });
+    expect(noSpread.paperExecutionBlockers).toContain('EXECUTION_SPREAD_UNAVAILABLE');
+
+    // Empirically BLOCKED sleeve veto
+    const blockedSleeve = evaluateEnsembleGovernance({
+      ...bandInput,
+      sleeveEvidence: { closedTrades: 250, profitFactor: 0.8, sharpe: 0.2, maxDrawdown: 0.3, positiveWindowFraction: 0.3 },
+    });
+    expect(blockedSleeve.paperExecutionBlockers).toContain('SLEEVE_BLOCKED');
+    expect(blockedSleeve.paperExecutionEligible).toBe(false);
+  });
+
+  it('keeps the promotable blocker for legacy records that lack the sleeve marker', () => {
+    const legacy = { ...bandInput, ensemble: { ...bandEnsemble, admissionSleeve: undefined } };
+    const decision = evaluateEnsembleGovernance(legacy);
+    expect(decision.paperExecutionBlockers).toContain('ENSEMBLE_NOT_PROMOTABLE_ADMISSION');
+    expect(decision.paperExecutionEligible).toBe(false);
+  });
+
+  it('keeps the promotable blocker for non-band records that are not promotable', () => {
+    const coreNotPromotable = evaluateEnsembleGovernance({
+      ...base,
+      eventRisk: 'CLEAR',
+      ensemble: { ...ensemble, admitted: false, admissionSleeve: 'CORE' },
+    });
+    expect(coreNotPromotable.paperExecutionBlockers).toContain('ENSEMBLE_NOT_PROMOTABLE_ADMISSION');
   });
 });

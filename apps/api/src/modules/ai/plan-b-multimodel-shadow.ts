@@ -13,25 +13,41 @@ export const PLAN_B_PRE_RAW_MOMENTUM_POLICY_VERSION =
 export const PLAN_B_PRE_CALIBRATION_POLICY_VERSION = 'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1';
 export const PLAN_B_PRE_M5_TIMING_POLICY_VERSION =
   'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal1';
-export const PLAN_B_ACTIVE_MODEL_POLICY_VERSION =
+export const PLAN_B_PRE_STRUCTURE_AWARE_EXTENDED_TREND_POLICY_VERSION =
   'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1';
+export const PLAN_B_ACTIVE_MODEL_POLICY_VERSION =
+  'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1-etx1';
+// Separately versioned admission policy for the structure-aware extended-trend
+// classification (docs/proposals/20261216-planb-extended-trend-admission-policy.md).
+// Persisted alongside every ensemble score so the (1.15, 1.4] continuation sleeve
+// keeps an isolated, independently auditable cohort identity.
+export const PLAN_B_EXTENDED_TREND_ADMISSION_POLICY_VERSION =
+  'planb-extended-trend-structure-aware-v1';
 // Entry authority changed materially when completed-M5 reversal confirmation and
-// fresh/exhausted continuation timing became authoritative. Prediction calibration
-// must therefore learn prospectively from this epoch instead of vetoing it with
-// outcomes generated under the pre-M5-timing execution semantics.
+// fresh/exhausted continuation timing became authoritative, and again when the
+// structure-aware extended-trend admission opened the paper-only (1.15, 1.4]
+// continuation sleeve. Prediction calibration must therefore learn prospectively
+// from this epoch instead of vetoing it with outcomes generated under earlier
+// execution semantics.
 export const PLAN_B_PREDICTION_CALIBRATION_EVIDENCE_POLICY_VERSIONS = Object.freeze([
   PLAN_B_ACTIVE_MODEL_POLICY_VERSION,
 ]);
 // Research-route payoff reliability remains deliberately conservative across the
-// timing-policy bump. This lineage is separate from prediction calibration so
-// resetting stale probability authority does not erase realised loss brakes.
+// timing-policy bump and the extended-trend admission bump. This lineage is
+// separate from prediction calibration so resetting stale probability authority
+// does not erase realised loss brakes.
 export const PLAN_B_RESEARCH_RELIABILITY_EVIDENCE_POLICY_VERSIONS = Object.freeze([
   PLAN_B_PRE_CALIBRATION_POLICY_VERSION,
   PLAN_B_PRE_M5_TIMING_POLICY_VERSION,
+  PLAN_B_PRE_STRUCTURE_AWARE_EXTENDED_TREND_POLICY_VERSION,
   PLAN_B_ACTIVE_MODEL_POLICY_VERSION,
 ]);
+// Reversal and early-transition admission outcomes are unchanged by the
+// structure-aware extended-trend policy (their own extension caps still bind),
+// so their realised reliability evidence carries across the version bump.
 export const PLAN_B_REVERSAL_RELIABILITY_EVIDENCE_POLICY_VERSIONS = Object.freeze([
   PLAN_B_PRE_CALIBRATION_POLICY_VERSION,
+  PLAN_B_PRE_STRUCTURE_AWARE_EXTENDED_TREND_POLICY_VERSION,
   PLAN_B_ACTIVE_MODEL_POLICY_VERSION,
 ]);
 export const PLAN_B_ROUTE_RELIABILITY_EVIDENCE_POLICY_VERSIONS = Object.freeze([
@@ -44,6 +60,7 @@ export const PLAN_B_ROUTE_RELIABILITY_EVIDENCE_POLICY_VERSIONS = Object.freeze([
   PLAN_B_PRE_RAW_MOMENTUM_POLICY_VERSION,
   PLAN_B_PRE_CALIBRATION_POLICY_VERSION,
   PLAN_B_PRE_M5_TIMING_POLICY_VERSION,
+  PLAN_B_PRE_STRUCTURE_AWARE_EXTENDED_TREND_POLICY_VERSION,
   PLAN_B_ACTIVE_MODEL_POLICY_VERSION,
 ]);
 export const PLAN_B_ENSEMBLE_MODE = 'PROSPECTIVE_SHADOW_ONLY';
@@ -59,6 +76,30 @@ export const PLAN_B_EARLY_TRANSITION_MAX_MTF_STRENGTH = 0.12;
 export const PLAN_B_EARLY_TRANSITION_MIN_MOMENTUM_ATR = -0.5;
 export const PLAN_B_EARLY_TRANSITION_MAX_MOMENTUM_ATR = 1.5;
 export const PLAN_B_PORTFOLIO_QUALITY_FLOOR = 0.35;
+// ---------------------------------------------------------------------------
+// Structure-aware extended-trend admission policy (separately versioned above).
+//
+// Extension <= 1.15 ATR keeps the historical classification and admission
+// behaviour exactly. Extension beyond 1.15 ATR is no longer a blanket
+// continuation block: the (1.15, 1.4] research band is admitted as a PAPER-only
+// continuation sleeve unless multi-factor exhaustion evidence is present, while
+// extension beyond the M1-aligned continuation cap (1.4 ATR) or the absolute
+// safety cap (2.0 ATR) always blocks continuation. A single feature can never
+// mark a trend exhausted.
+// ---------------------------------------------------------------------------
+/** Historical single-threshold extended-trend boundary (unchanged). */
+export const PLAN_B_EXTENDED_TREND_REGIME_THRESHOLD_ATR = 1.15;
+/** M1-aligned fresh-continuation tolerance; continuation beyond it is blocked. */
+export const PLAN_B_EXTENDED_CONTINUATION_MAX_EXTENSION_ATR = 1.4;
+/** Hard absolute safety cap binding every admission path. */
+export const PLAN_B_EXTENDED_TREND_ABSOLUTE_SAFETY_CAP_ATR = 2.0;
+/** Direction-aligned short-horizon momentum below this many ATR is fading. */
+export const PLAN_B_EXTENDED_TREND_FADING_MOMENTUM_ATR = 0.1;
+/** Multi-factor exhaustion requires at least this many independent votes. */
+export const PLAN_B_EXTENDED_TREND_EXHAUSTION_MIN_VOTES = 2;
+/** Production trend-weakness thresholds, promoted to named policy constants. */
+export const PLAN_B_TREND_WEAK_EMA_SEPARATION = 0.16;
+export const PLAN_B_TREND_WEAK_MTF_STRENGTH = 0.12;
 
 const NEW_YORK_HOUR = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York',
@@ -106,18 +147,123 @@ export interface PlanBEnsembleScore {
   ensembleScore: number;
   paperAdmitted: boolean;
   admitted: boolean;
+  /** True when every non-regime admission gate passed (consensus, confidence,
+   *  meta expected value, portfolio quality). Exposed so offline research can
+   *  compare regime policies without re-deriving the vote logic. */
+  coreAdmissionPassed: boolean;
   reasons: string[];
+  /** Separately versioned structure-aware extended-trend admission policy. */
+  admissionPolicyVersion?: typeof PLAN_B_EXTENDED_TREND_ADMISSION_POLICY_VERSION;
+  /**
+   * EXTENDED_CONTINUATION_BAND marks a paper-admitted (1.15, 1.4] continuation
+   * sleeve record. Such records are deliberately NOT promotable (`admitted` is
+   * false) until the sleeve earns positive realised reliability and passes the
+   * independent review chain. Absent on legacy stored decisions.
+   */
+  admissionSleeve?: 'CORE' | 'EXTENDED_CONTINUATION_BAND';
+  /** Decision-time exhaustion evidence snapshot for extension > 1.15 records. */
+  extendedTrendExhaustion?: PlanBExtendedTrendExhaustionEvidence | null;
 }
+
+export interface PlanBExtendedTrendExhaustionEvidence {
+  /** Extension beyond the historical regime threshold (>= 1.15 ATR). */
+  stretched: boolean;
+  /** Weak EMA separation or weak MTF strength (structure vote). */
+  weakStructure: boolean;
+  /** Direction-aligned short-horizon momentum fading (< 0.1 ATR) or missing. */
+  momentumFading: boolean;
+  /** Directional RSI component opposing the proposed direction. */
+  rsiAgainst: boolean;
+  /** Number of independent exhaustion votes among the three features. */
+  exhaustionVotes: number;
+  /** stretched AND at least PLAN_B_EXTENDED_TREND_EXHAUSTION_MIN_VOTES votes. */
+  exhausted: boolean;
+  /** Direction-aligned short-horizon momentum in ATR, or null when missing. */
+  alignedMomentumAtr: number | null;
+}
+
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
+}
+
+/**
+ * Multi-factor exhaustion assessment over decision-time Plan B features,
+ * mirroring the M1 exhaustion philosophy (mature + contracting + slowing +
+ * stretched) using only the Plan B feature space. No single feature can mark
+ * a trend exhausted on its own: exhaustion requires the stretched condition
+ * AND at least two independent votes (weak structure, fading direction-aligned
+ * momentum, RSI opposing the proposed direction). Missing momentum evidence
+ * counts as a fading vote so the assessment fails closed.
+ */
+export function assessExtendedTrendExhaustion(
+  input: Pick<V8ShadowMetaInput, 'direction' | 'rsi14' | 'emaSeparation' | 'mtfStrength'> & {
+    extensionAtr: number;
+    shortHorizonMomentumAtr?: number;
+  },
+): PlanBExtendedTrendExhaustionEvidence {
+  const momentum =
+    typeof input.shortHorizonMomentumAtr === 'number' &&
+    Number.isFinite(input.shortHorizonMomentumAtr)
+      ? input.shortHorizonMomentumAtr
+      : null;
+  const directionSign = input.direction === 'BUY' ? 1 : -1;
+  const alignedMomentumAtr = momentum == null ? null : directionSign * momentum;
+  const rsiDirectional =
+    input.direction === 'BUY' ? (input.rsi14 - 50) / 22 : (50 - input.rsi14) / 22;
+
+  const stretched = input.extensionAtr >= PLAN_B_EXTENDED_TREND_REGIME_THRESHOLD_ATR;
+  const weakStructure =
+    input.emaSeparation < PLAN_B_TREND_WEAK_EMA_SEPARATION ||
+    input.mtfStrength < PLAN_B_TREND_WEAK_MTF_STRENGTH;
+  const momentumFading =
+    alignedMomentumAtr == null || alignedMomentumAtr < PLAN_B_EXTENDED_TREND_FADING_MOMENTUM_ATR;
+  const rsiAgainst = rsiDirectional < 0;
+
+  const exhaustionVotes = [weakStructure, momentumFading, rsiAgainst].filter(Boolean).length;
+  return {
+    stretched,
+    weakStructure,
+    momentumFading,
+    rsiAgainst,
+    exhaustionVotes,
+    exhausted: stretched && exhaustionVotes >= PLAN_B_EXTENDED_TREND_EXHAUSTION_MIN_VOTES,
+    alignedMomentumAtr,
+  };
 }
 
 function regimeOf(input: V8ShadowMetaInput): PlanBRegime {
   const newYorkHour = Number(NEW_YORK_HOUR.format(input.scanTime));
   if (newYorkHour === 17) return 'ROLLOVER_RISK';
   if (input.volatilityScore >= 0.65) return 'VOLATILE';
-  if (input.extensionAtr > 1.15) return 'TREND_EXTENDED';
-  if (input.emaSeparation < 0.16 || input.mtfStrength < 0.12) return 'TREND_WEAK';
+  // Trend weakness is now evaluated on its own structural evidence BEFORE the
+  // extension check, so a weak-structure candidate at high extension is no
+  // longer blanket-classified as extended and remains routable to the
+  // reversal/early-transition classifiers (which apply their own, stricter
+  // extension caps). Continuation admission for such candidates stays blocked.
+  if (
+    input.emaSeparation < PLAN_B_TREND_WEAK_EMA_SEPARATION ||
+    input.mtfStrength < PLAN_B_TREND_WEAK_MTF_STRENGTH
+  ) {
+    return 'TREND_WEAK';
+  }
+  // Non-finite extension evidence can never authorize the extended band.
+  if (!Number.isFinite(input.extensionAtr)) return 'TREND_EXTENDED';
+  // Hard absolute safety cap: no admission path may treat an extension beyond
+  // 2.0 ATR as a healthy continuation, independent of any other evidence.
+  if (input.extensionAtr > PLAN_B_EXTENDED_TREND_ABSOLUTE_SAFETY_CAP_ATR) {
+    return 'TREND_EXTENDED';
+  }
+  // M1-aligned continuation cap: extension beyond 1.4 ATR always blocks.
+  if (input.extensionAtr > PLAN_B_EXTENDED_CONTINUATION_MAX_EXTENSION_ATR) {
+    return 'TREND_EXTENDED';
+  }
+  // Extension in (1.15, 1.4] keeps the factual TREND_EXTENDED regime label;
+  // whether it may be admitted as a continuation is decided by the
+  // structure-aware sleeve in scorePlanBMultimodelShadow (multi-factor
+  // exhaustion evidence, never the extension level alone).
+  if (input.extensionAtr > PLAN_B_EXTENDED_TREND_REGIME_THRESHOLD_ATR) {
+    return 'TREND_EXTENDED';
+  }
   return 'TREND_HEALTHY';
 }
 
@@ -376,8 +522,34 @@ export function scorePlanBMultimodelShadow(
     : earlyTransition
       ? 'EARLY_TRANSITION'
       : 'TREND_CONTINUATION';
+  // Structure-aware extended-trend sleeve: a candidate in the (1.15, 1.4]
+  // research band with healthy structure may be admitted as a continuation
+  // ONLY when multi-factor exhaustion evidence is absent. The sleeve is
+  // computed from decision-time features exclusively and fails closed on
+  // missing or non-finite evidence. Extension <= 1.15 and extension > 1.4
+  // never enter the sleeve, so their behaviour is unchanged.
+  const extendedTrendExhaustion =
+    Number.isFinite(input.extensionAtr) && input.extensionAtr > PLAN_B_EXTENDED_TREND_REGIME_THRESHOLD_ATR
+      ? assessExtendedTrendExhaustion(input)
+      : null;
+  const extendedContinuationBand =
+    !confirmedReversal &&
+    !earlyTransition &&
+    regime === 'TREND_EXTENDED' &&
+    Number.isFinite(input.extensionAtr) &&
+    input.extensionAtr > PLAN_B_EXTENDED_TREND_REGIME_THRESHOLD_ATR &&
+    input.extensionAtr <= PLAN_B_EXTENDED_CONTINUATION_MAX_EXTENSION_ATR &&
+    extendedTrendExhaustion != null &&
+    // Fail closed: the band additionally requires present, finite momentum
+    // evidence. Production feature builders always supply it; a direct call
+    // with missing momentum can never open the extended band.
+    extendedTrendExhaustion.alignedMomentumAtr != null &&
+    !extendedTrendExhaustion.exhausted;
   const regimeAllowed =
-    regime === 'TREND_HEALTHY' || regime === 'REVERSAL_CONFIRMED' || regime === 'TRANSITION_EARLY';
+    regime === 'TREND_HEALTHY' ||
+    regime === 'REVERSAL_CONFIRMED' ||
+    regime === 'TRANSITION_EARLY' ||
+    (regime === 'TREND_EXTENDED' && extendedContinuationBand);
   const direction = confirmedReversal
     ? reversalDirectionQuality(input)
     : earlyTransition
@@ -448,9 +620,15 @@ export function scorePlanBMultimodelShadow(
     portfolio.quality >= PLAN_B_PORTFOLIO_QUALITY_FLOOR;
   const paperAdmitted = regimeAllowed && coreAdmissionPassed;
   // Early transitions are deliberately PAPER-only until their independent
-  // episode ledger qualifies them. Continuation and confirmed-reversal routes
-  // retain the existing promotable admission semantics.
-  const admitted = paperAdmitted && strategyRoute !== 'EARLY_TRANSITION';
+  // episode ledger qualifies them. The structure-aware extended-continuation
+  // band is likewise PAPER-only: it must earn positive realised reliability
+  // and pass the independent review chain before any promotion beyond PAPER.
+  // Continuation and confirmed-reversal routes outside the band retain the
+  // existing promotable admission semantics.
+  const admitted =
+    paperAdmitted &&
+    strategyRoute !== 'EARLY_TRANSITION' &&
+    !extendedContinuationBand;
 
   return {
     artifact: PLAN_B_ENSEMBLE_ARTIFACT,
@@ -477,10 +655,16 @@ export function scorePlanBMultimodelShadow(
     ensembleScore,
     paperAdmitted,
     admitted,
+    coreAdmissionPassed,
+    admissionPolicyVersion: PLAN_B_EXTENDED_TREND_ADMISSION_POLICY_VERSION,
+    admissionSleeve: extendedContinuationBand ? 'EXTENDED_CONTINUATION_BAND' : 'CORE',
+    extendedTrendExhaustion,
     reasons: admitted
       ? ['ADMIT']
       : paperAdmitted && strategyRoute === 'EARLY_TRANSITION'
         ? ['PAPER_ADMIT_EARLY_TRANSITION']
-        : reasons,
+        : paperAdmitted && extendedContinuationBand
+          ? ['PAPER_ADMIT_EXTENDED_CONTINUATION_BAND']
+          : reasons,
   };
 }
