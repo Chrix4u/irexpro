@@ -81,6 +81,10 @@ export interface ExtendedTrendReplayConfig {
   holdoutStartTime: string | null;
   /** Fixed fallback spread (price units) when no spread sample exists. */
   fallbackSpreadPrice: number;
+  /** Per-instrument fallback spreads (price units), mirroring the production
+   *  PAPER_MARKET_SPECS conservative cost assumptions when no broker-native
+   *  bid/ask evidence is available for a record. */
+  fallbackSpreadByInstrument?: Record<string, number>;
   /** Evaluate every Nth minute (1 = every completed M1 bar). */
   decisionStrideMinutes?: number;
 }
@@ -645,7 +649,9 @@ export function runExtendedTrendCausalReplay(
         // let the evaluator's strict grid validation do the selection.
         const subsequent = m1Sorted.slice(index + 1, index + 20);
         const spreadPrice =
-          instrumentData.spreadByMinute?.[m1Sorted[index]!.openTime] ?? config.fallbackSpreadPrice;
+          instrumentData.spreadByMinute?.[m1Sorted[index]!.openTime] ??
+          config.fallbackSpreadByInstrument?.[instrument] ??
+          config.fallbackSpreadPrice;
         const stopDistance = Math.abs(candidate.entry - candidate.stopLoss);
         const spreadCostR = (1.25 * spreadPrice) / stopDistance;
         const { outcome } = resolveExtendedTrendOutcome({

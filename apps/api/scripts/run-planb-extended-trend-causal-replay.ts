@@ -82,6 +82,15 @@ function main(): void {
     decisionEndTime: args.decisionEnd,
     holdoutStartTime: args.holdoutStart || null,
     fallbackSpreadPrice: 0.00012,
+    // Production PAPER_MARKET_SPECS conservative per-pair spread assumptions.
+    fallbackSpreadByInstrument: {
+      EURUSD: 0.0001,
+      GBPUSD: 0.00012,
+      USDJPY: 0.01,
+      AUDUSD: 0.0001,
+      USDCAD: 0.00012,
+      USDCHF: 0.00012,
+    },
     decisionStrideMinutes: args.stride,
   });
 
