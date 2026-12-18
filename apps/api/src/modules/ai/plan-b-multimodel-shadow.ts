@@ -529,7 +529,8 @@ export function scorePlanBMultimodelShadow(
   // missing or non-finite evidence. Extension <= 1.15 and extension > 1.4
   // never enter the sleeve, so their behaviour is unchanged.
   const extendedTrendExhaustion =
-    Number.isFinite(input.extensionAtr) && input.extensionAtr > PLAN_B_EXTENDED_TREND_REGIME_THRESHOLD_ATR
+    Number.isFinite(input.extensionAtr) &&
+    input.extensionAtr > PLAN_B_EXTENDED_TREND_REGIME_THRESHOLD_ATR
       ? assessExtendedTrendExhaustion(input)
       : null;
   const extendedContinuationBand =
@@ -626,9 +627,7 @@ export function scorePlanBMultimodelShadow(
   // Continuation and confirmed-reversal routes outside the band retain the
   // existing promotable admission semantics.
   const admitted =
-    paperAdmitted &&
-    strategyRoute !== 'EARLY_TRANSITION' &&
-    !extendedContinuationBand;
+    paperAdmitted && strategyRoute !== 'EARLY_TRANSITION' && !extendedContinuationBand;
 
   return {
     artifact: PLAN_B_ENSEMBLE_ARTIFACT,

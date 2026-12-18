@@ -621,14 +621,22 @@ describe('Plan B structure-aware extended-trend admission policy', () => {
 
   it('never weakens the non-regime admission gates inside the band', () => {
     // Confidence below the floor: band membership must not rescue it.
-    const lowConfidence = scorePlanBMultimodelShadow({ ...healthy, extensionAtr: 1.25, confidence: 0.63 });
+    const lowConfidence = scorePlanBMultimodelShadow({
+      ...healthy,
+      extensionAtr: 1.25,
+      confidence: 0.63,
+    });
     expect(lowConfidence.admissionSleeve).toBe('EXTENDED_CONTINUATION_BAND');
     expect(lowConfidence.regimeAllowed).toBe(true);
     expect(lowConfidence.paperAdmitted).toBe(false);
     expect(lowConfidence.reasons).toContain('CONFIDENCE_FLOOR');
 
     // Volatile conditions keep the volatile regime precedence.
-    const volatile = scorePlanBMultimodelShadow({ ...healthy, extensionAtr: 1.25, volatilityScore: 0.7 });
+    const volatile = scorePlanBMultimodelShadow({
+      ...healthy,
+      extensionAtr: 1.25,
+      volatilityScore: 0.7,
+    });
     expect(volatile.regime).toBe('VOLATILE');
     expect(volatile.regimeAllowed).toBe(false);
 

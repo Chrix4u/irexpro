@@ -23,6 +23,7 @@
 //     (P50 0.202R, P90 0.284R over 157 complete trades).
 
 import { LivePaperCandleInput } from '../broker/services/live-paper-market-data.service';
+import { evaluateM1CausalOutcome15m } from './m1-causal-outcome';
 import {
   buildM1TacticalCandidates,
   M1_TACTICAL_POLICY_V2,
@@ -85,8 +86,11 @@ export interface ExtendedTrendReplayConfig {
 }
 
 export interface ExtendedTrendReplayRecordOutcome {
-  status: 'TARGET' | 'STOP' | 'TIMEOUT' | 'UNOBSERVABLE_DATA_GAP';
+  status: 'TP' | 'SL' | 'MTM' | 'AMBIGUOUS' | 'UNOBSERVABLE_DATA_GAP';
+  /** Production-convention gross R (null for AMBIGUOUS/unobservable). */
   grossR: number | null;
+  /** Conservative stop-first sensitivity gross R (both-touch = stop). */
+  conservativeGrossR: number | null;
   /** Directional pips at the end of the outcome window (signed, favourable > 0). */
   directionalPipsAtWindowEnd: number | null;
   /** Maximum favourable excursion in directional pips within the window. */
@@ -196,7 +200,10 @@ function toCandleInput(candle: ExtendedTrendReplayCandle): LivePaperCandleInput 
 }
 
 /** Aggregate M1 candles into N-minute candles aligned to UTC boundaries. */
-function aggregateM1(m1: ExtendedTrendReplayCandle[], minutes: number): ExtendedTrendReplayCandle[] {
+function aggregateM1(
+  m1: ExtendedTrendReplayCandle[],
+  minutes: number,
+): ExtendedTrendReplayCandle[] {
   const bucketMs = minutes * 60_000;
   const buckets = new Map<number, ExtendedTrendReplayCandle>();
   for (const candle of m1) {
@@ -219,9 +226,7 @@ function aggregateM1(m1: ExtendedTrendReplayCandle[], minutes: number): Extended
       existing.close = candle.close;
     }
   }
-  return [...buckets.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([, candle]) => candle);
+  return [...buckets.entries()].sort((a, b) => a[0] - b[0]).map(([, candle]) => candle);
 }
 
 function sessionOfUtcHour(hour: number): string {
@@ -285,88 +290,107 @@ interface OutcomeResolution {
   outcome: ExtendedTrendReplayRecordOutcome;
 }
 
+/**
+ * Resolve the outcome of one admitted record using the ACTUAL production
+ * 15-minute causal outcome evaluator (m1-causal-outcome.ts): the entry is the
+ * open of the first bar starting one minute after the decision, the window is
+ * the next 15 consecutive M1 bars, a candle touching both stop and target is
+ * AMBIGUOUS (excluded from economics), and an incomplete window is
+ * unobservable. A conservative stop-first sensitivity gross R is additionally
+ * computed over the same window, and directional movement (pips at window
+ * end, MFE, MAE) is observed for every record independently of the fill
+ * simulation.
+ */
 export function resolveExtendedTrendOutcome(input: {
+  instrument: string;
   direction: 'BUY' | 'SELL';
-  entryPrice: number;
-  stopLoss: number;
-  takeProfit: number;
   decisionTimeMs: number;
+  stopDistance: number;
+  targetDistance: number;
+  executionCostR: number;
   subsequentM1: ExtendedTrendReplayCandle[];
   maxBars: number;
 }): OutcomeResolution {
-  const pip = 1; // caller normalizes pips
-  void pip;
-  const sign = input.direction === 'BUY' ? 1 : -1;
-  const statusOf = (): ExtendedTrendReplayRecordOutcome => ({
+  const unobservable = (): ExtendedTrendReplayRecordOutcome => ({
     status: 'UNOBSERVABLE_DATA_GAP',
     grossR: null,
+    conservativeGrossR: null,
     directionalPipsAtWindowEnd: null,
     mfePips: null,
     maePips: null,
     resolvedBars: null,
   });
-  if (input.subsequentM1.length === 0) return { outcome: statusOf() };
+  if (input.subsequentM1.length === 0) return { outcome: unobservable() };
 
+  // Production evaluator: bars are matched against the exact 15-minute grid
+  // starting one minute after the decision time.
+  const bars: LivePaperCandleInput[] = input.subsequentM1.map((candle) => ({
+    timestamp: new Date(candle.openTime),
+    open: String(candle.open),
+    high: String(candle.high),
+    low: String(candle.low),
+    close: String(candle.close),
+  }));
+  const production = evaluateM1CausalOutcome15m({
+    direction: input.direction,
+    evaluatedAt: new Date(input.decisionTimeMs),
+    stopDistance: input.stopDistance,
+    targetDistance: input.targetDistance,
+    executionCostR: input.executionCostR,
+    bars,
+  });
+  if (!production) return { outcome: unobservable() };
+
+  // Conservative stop-first sensitivity over the same production window.
+  const windowStartMs = input.decisionTimeMs + 60_000;
+  const windowBars = input.subsequentM1.filter((candle) => {
+    const openMs = new Date(candle.openTime).getTime();
+    return (
+      Number.isFinite(openMs) &&
+      openMs >= windowStartMs &&
+      openMs < windowStartMs + input.maxBars * 60_000
+    );
+  });
+  const entryPrice = Number(production.entryPrice);
+  const stopLoss = Number(production.stopLoss);
+  const takeProfit = Number(production.takeProfit);
+  const sign = input.direction === 'BUY' ? 1 : -1;
+  let conservativeGrossR: number | null = null;
   let mfe = Number.NEGATIVE_INFINITY;
   let mae = Number.NEGATIVE_INFINITY;
-  for (let index = 0; index < Math.min(input.subsequentM1.length, input.maxBars); index += 1) {
-    const candle = input.subsequentM1[index]!;
-    const openMs = new Date(candle.openTime).getTime();
-    if (!Number.isFinite(openMs) || openMs <= input.decisionTimeMs) {
-      return { outcome: statusOf() };
-    }
+  let windowEndClose: number | null = null;
+  for (const candle of windowBars) {
     const favourable = input.direction === 'BUY' ? candle.high : candle.low;
     const adverse = input.direction === 'BUY' ? candle.low : candle.high;
-    mfe = Math.max(mfe, sign * (favourable - input.entryPrice));
-    mae = Math.max(mae, sign * (input.entryPrice - adverse));
-    const stopTouched = input.direction === 'BUY' ? candle.low <= input.stopLoss : candle.high >= input.stopLoss;
+    mfe = Math.max(mfe, sign * (favourable - entryPrice));
+    mae = Math.max(mae, sign * (entryPrice - adverse));
+    windowEndClose = candle.close;
+    const stopTouched =
+      input.direction === 'BUY' ? candle.low <= stopLoss : candle.high >= stopLoss;
     const targetTouched =
-      input.direction === 'BUY' ? candle.high >= input.takeProfit : candle.low <= input.takeProfit;
-    // Conservative: when both are touched inside one candle, the stop fills first.
-    if (stopTouched) {
-      return {
-        outcome: {
-          status: 'STOP',
-          grossR: -1,
-          directionalPipsAtWindowEnd: null,
-          mfePips: null,
-          maePips: null,
-          resolvedBars: index + 1,
-        },
-      };
-    }
-    if (targetTouched) {
-      const grossR =
-        Math.abs(input.takeProfit - input.entryPrice) / Math.abs(input.entryPrice - input.stopLoss);
-      return {
-        outcome: {
-          status: 'TARGET',
-          grossR,
-          directionalPipsAtWindowEnd: null,
-          mfePips: null,
-          maePips: null,
-          resolvedBars: index + 1,
-        },
-      };
+      input.direction === 'BUY' ? candle.high >= takeProfit : candle.low <= takeProfit;
+    if (conservativeGrossR === null && (stopTouched || targetTouched)) {
+      conservativeGrossR = stopTouched ? -1 : input.targetDistance / input.stopDistance;
     }
   }
-  const observed = Math.min(input.subsequentM1.length, input.maxBars);
-  if (observed < input.maxBars) {
-    // The outcome window is incomplete (data gap): the record is unobservable.
-    return { outcome: statusOf() };
+  if (windowBars.length < input.maxBars || windowEndClose == null) {
+    // The production evaluator already validated the window; a mismatch here
+    // means our own slice disagreed, which must stay unobservable.
+    return { outcome: unobservable() };
   }
-  const last = input.subsequentM1[input.maxBars - 1]!;
-  const windowEndClose = last.close;
-  const netMove = sign * (windowEndClose - input.entryPrice);
-  const stopDistance = Math.abs(input.entryPrice - input.stopLoss);
+  if (conservativeGrossR === null) {
+    conservativeGrossR = (sign * (windowEndClose - entryPrice)) / input.stopDistance;
+  }
+
   return {
     outcome: {
-      status: 'TIMEOUT',
-      grossR: netMove / stopDistance,
-      directionalPipsAtWindowEnd: netMove,
-      mfePips: mfe,
-      maePips: mae,
-      resolvedBars: input.maxBars,
+      status: production.outcome,
+      grossR: production.grossRMultiple,
+      conservativeGrossR,
+      directionalPipsAtWindowEnd: sign * (Number(production.terminalPrice) - entryPrice),
+      mfePips: mfe === Number.NEGATIVE_INFINITY ? null : mfe,
+      maePips: mae === Number.NEGATIVE_INFINITY ? null : mae,
+      resolvedBars: windowBars.length,
     },
   };
 }
@@ -429,7 +453,10 @@ function summarizeAdmitted(
         );
       }
     }
-    if (record.outcome.status === 'UNOBSERVABLE_DATA_GAP') {
+    if (
+      record.outcome.status === 'UNOBSERVABLE_DATA_GAP' ||
+      record.outcome.status === 'AMBIGUOUS'
+    ) {
       summary.unobservable += 1;
       continue;
     }
@@ -501,9 +528,7 @@ export function runExtendedTrendCausalReplay(
   const stride = Math.max(1, config.decisionStrideMinutes ?? 1);
   const startMs = new Date(config.decisionStartTime).getTime();
   const endMs = new Date(config.decisionEndTime).getTime();
-  const holdoutMs = config.holdoutStartTime
-    ? new Date(config.holdoutStartTime).getTime()
-    : null;
+  const holdoutMs = config.holdoutStartTime ? new Date(config.holdoutStartTime).getTime() : null;
 
   const records: ExtendedTrendReplayRecord[] = [];
   const excluded = {
@@ -526,10 +551,42 @@ export function runExtendedTrendCausalReplay(
     const m15 = aggregateM1(m1Sorted, 15);
     const h1 = aggregateM1(m1Sorted, 60);
     const h4 = aggregateM1(m1Sorted, 240);
+    // Production history depth (m1-tactical-market-data.service.ts): the
+    // scheduler computes features over the trailing M1_HISTORY_COUNT = 60 M1
+    // bars and CONTEXT_HISTORY_COUNT = 30 bars per context timeframe. The
+    // replay uses the exact same windows so decision-time features match the
+    // production computation instead of an unbounded full-history variant.
+    const M1_WINDOW = 60;
+    const CONTEXT_WINDOW = 30;
     const m1Inputs = m1Sorted.map(toCandleInput);
+    const m5Inputs = m5.map(toCandleInput);
+    const m15Inputs = m15.map(toCandleInput);
+    const h1Inputs = h1.map(toCandleInput);
+    const h4Inputs = h4.map(toCandleInput);
+    const m1Open = m1Sorted.map((candle) => new Date(candle.openTime).getTime());
+    const m5Open = m5.map((candle) => new Date(candle.openTime).getTime());
+    const m15Open = m15.map((candle) => new Date(candle.openTime).getTime());
+    const h1Open = h1.map((candle) => new Date(candle.openTime).getTime());
+    const h4Open = h4.map((candle) => new Date(candle.openTime).getTime());
+    // Forward cursors: decision times are monotonically non-decreasing inside
+    // the instrument loop, so each completed-bar boundary only ever advances.
+    const cursors = { m1: 0, m5: 0, m15: 0, h1: 0, h4: 0 };
+    const trailingWindow = (
+      rows: LivePaperCandleInput[],
+      opens: number[],
+      durationMs: number,
+      decisionMs: number,
+      cursorKey: keyof typeof cursors,
+    ): LivePaperCandleInput[] => {
+      let hi = cursors[cursorKey];
+      while (hi < opens.length && opens[hi]! + durationMs <= decisionMs) hi += 1;
+      cursors[cursorKey] = hi;
+      const windowSize = durationMs === 60_000 ? M1_WINDOW : CONTEXT_WINDOW;
+      return rows.slice(Math.max(0, hi - windowSize), hi);
+    };
 
     for (let index = 0; index < m1Sorted.length; index += 1) {
-      const barOpenMs = new Date(m1Sorted[index]!.openTime).getTime();
+      const barOpenMs = m1Open[index]!;
       const decisionMs = barOpenMs + 60_000;
       if (decisionMs < startMs || decisionMs > endMs) continue;
       if ((decisionMs / 60_000) % stride !== 0) continue;
@@ -539,11 +596,11 @@ export function runExtendedTrendCausalReplay(
       const features = buildM1TacticalFeatures({
         instrument,
         decisionTime,
-        m1: m1Inputs,
-        m5: m5.map(toCandleInput),
-        m15: m15.map(toCandleInput),
-        h1: h1.map(toCandleInput),
-        h4: h4.map(toCandleInput),
+        m1: trailingWindow(m1Inputs, m1Open, 60_000, decisionMs, 'm1'),
+        m5: trailingWindow(m5Inputs, m5Open, 300_000, decisionMs, 'm5'),
+        m15: trailingWindow(m15Inputs, m15Open, 900_000, decisionMs, 'm15'),
+        h1: trailingWindow(h1Inputs, h1Open, 3_600_000, decisionMs, 'h1'),
+        h4: trailingWindow(h4Inputs, h4Open, 14_400_000, decisionMs, 'h4'),
       });
       if (!features) {
         excluded.featuresUnavailable += 1;
@@ -551,13 +608,21 @@ export function runExtendedTrendCausalReplay(
       }
       featureReadySlots += 1;
 
-      const [buyCandidate, sellCandidate] = buildM1TacticalCandidates(features, M1_TACTICAL_POLICY_V2);
+      const [buyCandidate, sellCandidate] = buildM1TacticalCandidates(
+        features,
+        M1_TACTICAL_POLICY_V2,
+      );
       const candidates: Array<[M1TacticalCandidate, M1TacticalCandidate]> = [
         [buyCandidate!, sellCandidate!],
         [sellCandidate!, buyCandidate!],
       ];
       for (const [candidate, opposite] of candidates) {
-        const routeDecision = classifyM1TacticalRoute(candidate, opposite, features, M1_TACTICAL_POLICY_V2);
+        const routeDecision = classifyM1TacticalRoute(
+          candidate,
+          opposite,
+          features,
+          M1_TACTICAL_POLICY_V2,
+        );
         if (routeDecision.route !== 'M1_TREND_CONTINUATION') continue;
         timingEligibleSlots += 1;
 
@@ -575,19 +640,21 @@ export function runExtendedTrendCausalReplay(
         // axis differs between arms).
         const corePassed = score.coreAdmissionPassed;
 
-        const subsequent = m1Sorted
-          .filter((candle) => new Date(candle.openTime).getTime() > decisionMs)
-          .slice(0, EXTENDED_TREND_REPLAY_OUTCOME_WINDOW_MINUTES);
+        // The production 15m evaluator needs the bars from one minute after
+        // the decision through the end of its window; slice generously and
+        // let the evaluator's strict grid validation do the selection.
+        const subsequent = m1Sorted.slice(index + 1, index + 20);
         const spreadPrice =
           instrumentData.spreadByMinute?.[m1Sorted[index]!.openTime] ?? config.fallbackSpreadPrice;
         const stopDistance = Math.abs(candidate.entry - candidate.stopLoss);
         const spreadCostR = (1.25 * spreadPrice) / stopDistance;
         const { outcome } = resolveExtendedTrendOutcome({
+          instrument,
           direction: candidate.direction,
-          entryPrice: candidate.entry,
-          stopLoss: candidate.stopLoss,
-          takeProfit: candidate.takeProfit,
           decisionTimeMs: decisionMs,
+          stopDistance,
+          targetDistance: Math.abs(candidate.takeProfit - candidate.entry),
+          executionCostR: spreadCostR,
           subsequentM1: subsequent,
           maxBars: EXTENDED_TREND_REPLAY_OUTCOME_WINDOW_MINUTES,
         });
@@ -640,14 +707,16 @@ export function runExtendedTrendCausalReplay(
 
   records.sort((a, b) => new Date(a.decisionTime).getTime() - new Date(b.decisionTime).getTime());
 
-  const armRecordFilter: Record<ExtendedTrendReplayArm, (record: ExtendedTrendReplayRecord) => boolean> =
-    {
-      ARM_A_PRODUCTION_THRESHOLD: (record) => record.armAWouldAdmit && record.coreAdmissionPassed,
-      ARM_B_STRUCTURE_AWARE: (record) => record.armBWouldAdmit && record.coreAdmissionPassed,
-      ARM_C_EXHAUSTION_EVIDENCE: (record) => record.armCWouldAdmit && record.coreAdmissionPassed,
-      DEPLOYED_STRUCTURE_AWARE_POLICY: (record) =>
-        record.deployedWouldAdmit && record.coreAdmissionPassed,
-    };
+  const armRecordFilter: Record<
+    ExtendedTrendReplayArm,
+    (record: ExtendedTrendReplayRecord) => boolean
+  > = {
+    ARM_A_PRODUCTION_THRESHOLD: (record) => record.armAWouldAdmit && record.coreAdmissionPassed,
+    ARM_B_STRUCTURE_AWARE: (record) => record.armBWouldAdmit && record.coreAdmissionPassed,
+    ARM_C_EXHAUSTION_EVIDENCE: (record) => record.armCWouldAdmit && record.coreAdmissionPassed,
+    DEPLOYED_STRUCTURE_AWARE_POLICY: (record) =>
+      record.deployedWouldAdmit && record.coreAdmissionPassed,
+  };
 
   const arms = {} as Record<ExtendedTrendReplayArm, ExtendedTrendReplayArmSummary>;
   const armsHoldout = {} as Record<ExtendedTrendReplayArm, ExtendedTrendReplayArmSummary>;

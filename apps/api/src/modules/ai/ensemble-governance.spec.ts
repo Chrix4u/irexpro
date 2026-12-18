@@ -755,7 +755,13 @@ describe('extended-continuation band governance (paper evidence, no promotion)',
     // Empirically BLOCKED sleeve veto
     const blockedSleeve = evaluateEnsembleGovernance({
       ...bandInput,
-      sleeveEvidence: { closedTrades: 250, profitFactor: 0.8, sharpe: 0.2, maxDrawdown: 0.3, positiveWindowFraction: 0.3 },
+      sleeveEvidence: {
+        closedTrades: 250,
+        profitFactor: 0.8,
+        sharpe: 0.2,
+        maxDrawdown: 0.3,
+        positiveWindowFraction: 0.3,
+      },
     });
     expect(blockedSleeve.paperExecutionBlockers).toContain('SLEEVE_BLOCKED');
     expect(blockedSleeve.paperExecutionEligible).toBe(false);

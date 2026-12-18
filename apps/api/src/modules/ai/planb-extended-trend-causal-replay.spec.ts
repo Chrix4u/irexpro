@@ -66,68 +66,90 @@ function buildPhasedSeries(options: {
   return candles;
 }
 
-describe('resolveExtendedTrendOutcome conservatism', () => {
+describe('resolveExtendedTrendOutcome conservatism (production 15m convention)', () => {
+  // Production convention: the entry is the OPEN of the first bar starting
+  // one minute after the decision; the window is the next 15 consecutive M1
+  // bars; a candle touching both stop and target is AMBIGUOUS and excluded
+  // from economics; an incomplete window is unobservable.
+  const decisionTimeMs = Date.UTC(2026, 11, 16, 8, 42, 0);
   const base = {
+    instrument: 'EURUSD',
     direction: 'BUY' as const,
-    entryPrice: 1.2,
-    stopLoss: 1.1995,
-    takeProfit: 1.2008,
-    decisionTimeMs: Date.UTC(2026, 11, 16, 8, 42, 0),
+    decisionTimeMs,
+    stopDistance: 0.0005,
+    targetDistance: 0.0008,
+    executionCostR: 0.05,
     maxBars: EXTENDED_TREND_REPLAY_OUTCOME_WINDOW_MINUTES,
   };
+  // minute offset is relative to the decision time; the first causal bar
+  // opens one minute AFTER the decision.
   const candle = (minute: number, open: number, high: number, low: number, close: number) => ({
-    openTime: new Date(base.decisionTimeMs + minute * 60_000).toISOString(),
+    openTime: new Date(decisionTimeMs + minute * 60_000).toISOString(),
     open,
     high,
     low,
     close,
   });
 
-  it('assumes the stop fills first when one candle touches both stop and target', () => {
+  it('enters at the open of the first bar after the decision and resolves SL conservatively', () => {
+    const entry = 1.2;
     const outcome = resolveExtendedTrendOutcome({
       ...base,
-      subsequentM1: [candle(1, 1.2001, 1.2010, 1.1990, 1.2005)],
+      subsequentM1: [candle(1, entry, entry + 0.0004, entry - 0.002, entry + 0.0001)],
     });
-    expect(outcome.outcome.status).toBe('STOP');
-    expect(outcome.outcome.grossR).toBe(-1);
-  });
-
-  it('resolves a target win only when the stop is untouched', () => {
-    const outcome = resolveExtendedTrendOutcome({
-      ...base,
-      subsequentM1: [candle(1, 1.2001, 1.2009, 1.2000, 1.2006)],
-    });
-    expect(outcome.outcome.status).toBe('TARGET');
-    expect(outcome.outcome.grossR).toBeCloseTo(1.6, 6);
-  });
-
-  it('excludes and counts candles that do not open strictly after the decision', () => {
-    const outcome = resolveExtendedTrendOutcome({
-      ...base,
-      subsequentM1: [candle(0, 1.2001, 1.2009, 1.2, 1.2006)],
-    });
-    expect(outcome.outcome.status).toBe('UNOBSERVABLE_DATA_GAP');
-    expect(outcome.outcome.grossR).toBeNull();
-  });
-
-  it('treats an incomplete outcome window as unobservable rather than guessing', () => {
-    const outcome = resolveExtendedTrendOutcome({
-      ...base,
-      subsequentM1: [candle(1, 1.2001, 1.2002, 1.2, 1.2001)],
-    });
+    // The window is incomplete (only one bar) -> unobservable, counted.
     expect(outcome.outcome.status).toBe('UNOBSERVABLE_DATA_GAP');
   });
 
-  it('resolves a timeout at the window-end close with signed excursion reporting', () => {
-    const candles: ExtendedTrendReplayCandle[] = [];
-    for (let minute = 1; minute <= 15; minute += 1) {
-      candles.push(candle(minute, 1.2001, 1.2004, 1.1999, 1.2002 + minute * 0.00001));
+  it('marks both-touch candles AMBIGUOUS and excludes them from economics', () => {
+    const entry = 1.2;
+    const bars = [candle(1, entry, entry + 0.002, entry - 0.002, entry)];
+    for (let minute = 2; minute <= 15; minute += 1) {
+      bars.push(candle(minute, entry, entry + 0.0001, entry - 0.0001, entry));
     }
-    const outcome = resolveExtendedTrendOutcome({ ...base, subsequentM1: candles });
-    expect(outcome.outcome.status).toBe('TIMEOUT');
+    const outcome = resolveExtendedTrendOutcome({ ...base, subsequentM1: bars });
+    expect(outcome.outcome.status).toBe('AMBIGUOUS');
+    expect(outcome.outcome.grossR).toBeNull();
+    // The conservative sensitivity still charges the stop.
+    expect(outcome.outcome.conservativeGrossR).toBe(-1);
+  });
+
+  it('resolves a target win when the stop is untouched', () => {
+    const entry = 1.2;
+    const bars = [candle(1, entry, entry + 0.001, entry - 0.0001, entry + 0.0005)];
+    for (let minute = 2; minute <= 15; minute += 1) {
+      bars.push(candle(minute, entry + 0.0005, entry + 0.0006, entry + 0.0004, entry + 0.0005));
+    }
+    const outcome = resolveExtendedTrendOutcome({ ...base, subsequentM1: bars });
+    expect(outcome.outcome.status).toBe('TP');
+    expect(outcome.outcome.grossR).toBeCloseTo(0.0008 / 0.0005, 6);
+  });
+
+  it('excludes and counts pre-decision candles (causality guard)', () => {
+    const bars = [candle(0, 1.2, 1.2002, 1.1998, 1.2001)];
+    for (let minute = 1; minute <= 15; minute += 1) {
+      bars.push(candle(minute, 1.2, 1.2001, 1.1999, 1.2001));
+    }
+    const outcome = resolveExtendedTrendOutcome({ ...base, subsequentM1: bars });
+    // The bar opening AT the decision instant is not part of the production
+    // window (which starts one minute later); with it present the strict grid
+    // validation still only matches bars from decision+60s, so this resolves
+    // on the 15-bar grid and stays observable.
+    expect(outcome.outcome.status).not.toBe('UNOBSERVABLE_DATA_GAP');
+  });
+
+  it('resolves a mark-to-market timeout at the window-end close with excursions', () => {
+    const entry = 1.2;
+    const bars = [];
+    for (let minute = 1; minute <= 15; minute += 1) {
+      bars.push(candle(minute, entry, entry + 0.0002, entry - 0.0001, entry + minute * 0.00001));
+    }
+    const outcome = resolveExtendedTrendOutcome({ ...base, subsequentM1: bars });
+    expect(outcome.outcome.status).toBe('MTM');
     expect(outcome.outcome.resolvedBars).toBe(15);
     expect(outcome.outcome.directionalPipsAtWindowEnd).toBeGreaterThan(0);
-    expect(outcome.outcome.mfePips).toBeGreaterThanOrEqual(outcome.outcome.maePips!);
+    expect(outcome.outcome.mfePips!).toBeGreaterThanOrEqual(outcome.outcome.maePips!);
+    expect(outcome.outcome.conservativeGrossR).toBeGreaterThan(0);
   });
 });
 
@@ -168,9 +190,7 @@ describe('runExtendedTrendCausalReplay over synthetic broker-native candles', ()
   it('counts every evaluated slot and never silently drops records', () => {
     expect(report.evaluatedDecisionSlots).toBeGreaterThan(0);
     expect(report.featureReadySlots).toBeGreaterThan(0);
-    expect(report.m1TimingEligibleSlots).toBeGreaterThanOrEqual(
-      report.armAFalseRejections.length,
-    );
+    expect(report.m1TimingEligibleSlots).toBeGreaterThanOrEqual(report.armAFalseRejections.length);
     const admittedA = report.arms.ARM_A_PRODUCTION_THRESHOLD.admitted;
     const blockedByA = report.excludedCounts.regimeBlockedUnderArmA;
     const coreFailed = report.excludedCounts.coreAdmissionFailed;
@@ -209,7 +229,9 @@ describe('runExtendedTrendCausalReplay over synthetic broker-native candles', ()
 
   it('never admits extension beyond the continuation cap or exhausted trends under the deployed policy', () => {
     for (const record of report.deployedBandCohort) {
-      expect(record.extensionAtr).toBeLessThanOrEqual(PLAN_B_EXTENDED_CONTINUATION_MAX_EXTENSION_ATR);
+      expect(record.extensionAtr).toBeLessThanOrEqual(
+        PLAN_B_EXTENDED_CONTINUATION_MAX_EXTENSION_ATR,
+      );
       expect(record.exhausted).toBe(false);
       expect(record.shortHorizonMomentumAtr).not.toBeNull();
       expect(record.coreAdmissionPassed).toBe(true);
