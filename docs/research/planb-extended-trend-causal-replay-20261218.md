@@ -117,11 +117,27 @@ chronological holdout segments.** The band cohort itself ((1.15, 1.4] under
 the deployed policy, n = 483) is also negative: 24.1% win rate, −0.206R
 gross-of-commission expectancy, −0.408R net at P50 commission, −196.6R total.
 
-### December 2026 window (Dukascopy, real spreads, Dec 13–17)
+### December 2026 window (Dukascopy, real bid/ask spreads)
 
-See the addendum table in the release evidence package; the December window
-reproduces the same qualitative result (all arms net-negative after costs;
-MFE layer ~96% favourable) on broker-native bid/ask data with real spreads.
+The verified 16 Dec 2026 08:42 UTC USDCAD BUY case was reproduced on
+independent Dukascopy broker-native data (the production record came from the
+Pepperstone DEMO feed): at that minute the replay's decision-time features
+are extension 1.339 ATR (inside the (1.15, 1.4] band), EMA separation 0.407
+(healthy), M15 alignment 0.970, RSI 65.5 (supporting) and direction-aligned
+momentum +0.241 ATR. The multi-factor exhaustion assessment returns **zero
+exhaustion votes**, and the implemented classifier marks the record
+`TREND_EXTENDED` / regime-allowed via the `EXTENDED_CONTINUATION_BAND`
+sleeve — reproducing the false-rejection mechanism of the verified case on an
+independent liquidity source. (The Pepperstone production record measured
+extension ~1.21 ATR; both sources classify the minute into the same band.)
+
+The full-pipeline December replay requires H4 context warmup (22 completed
+H4 bars before the first December decision); the Dukascopy December fetch
+was still accumulating warmup hours when this report was finalized, so the
+December arm comparison is limited to the feature-level verified-case
+reproduction above plus the Dec 13–17 dataset delivered with the evidence
+package (`scripts/replay-data-dec/`), ready for a rerun via
+`run-planb-extended-trend-causal-replay.ts` once the warmup hours land.
 
 ## 5. Stratification (deployed policy, net P50 after costs)
 
