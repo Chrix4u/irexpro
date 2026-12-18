@@ -4101,7 +4101,7 @@ describe('VpsForexSignalCollectorService', () => {
   });
 
   it('loads pair-side research reliability only from the active episode-guarded research artifact', async () => {
-    const activePolicy = 'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1';
+    const activePolicy = 'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1-etx1';
     const query = jest.fn().mockResolvedValue([
       {
         policy_version: activePolicy,
@@ -4179,6 +4179,7 @@ describe('VpsForexSignalCollectorService', () => {
         [
           'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1',
           'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal1',
+          'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1',
           activePolicy,
         ],
         activePolicy,
@@ -5318,13 +5319,14 @@ describe('scheduled scan recovery', () => {
       'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1',
       'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal1',
       'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1',
+      'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1-etx1',
     ]);
-    expect(params[6]).toBe('planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1');
+    expect(params[6]).toBe('planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1-etx1');
   });
 
   it('uses the current policy sample history once it is self-sufficient and ignores predecessor losses', async () => {
-    const currentPolicy = 'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1';
-    const previousPolicy = 'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal1';
+    const currentPolicy = 'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1-etx1';
+    const previousPolicy = 'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1';
     const query = jest.fn().mockResolvedValue([
       {
         policy_version: currentPolicy,
@@ -5380,7 +5382,7 @@ describe('scheduled scan recovery', () => {
   });
 
   it('derives realised-R payoff from the selected pair-side trade geometry', async () => {
-    const currentPolicy = 'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1';
+    const currentPolicy = 'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1-etx1';
     const rows = [
       ...Array.from({ length: 3 }, (_, index) => ({
         policy_version: currentPolicy,
@@ -5433,7 +5435,7 @@ describe('scheduled scan recovery', () => {
   });
 
   it('caps self-sufficient current-policy pair-side evidence at twenty samples', async () => {
-    const currentPolicy = 'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1';
+    const currentPolicy = 'planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1-etx1';
     const rows = Array.from({ length: 21 }, (_, index) => ({
       policy_version: currentPolicy,
       realised_pnl: 1,

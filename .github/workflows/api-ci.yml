@@ -184,6 +184,12 @@ jobs:
       - name: Verify read-only V1 three-arm timing study isolation and cohort integrity
         run: node --test apps/api/scripts/research-planb-m1-timing-three-arm-study.test.cjs
 
+      - name: Verify read-only Plan B extended-trend study arms and cohort integrity
+        run: node --test apps/api/scripts/research-planb-extended-trend.test.cjs
+
+      - name: Verify rejected-opportunity replay stays causal, counted and order-free
+        run: node --test apps/api/scripts/research-rejected-opportunity-replay.test.cjs
+
       - name: Test offline V1 route reconciliation
         run: node --test apps/api/scripts/research-v1-route-reconciliation.test.cjs
         env:

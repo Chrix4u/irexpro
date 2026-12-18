@@ -33,6 +33,8 @@ export const DEMO_PLANB_REASON_LABELS: Readonly<Record<string, string>> = Object
   EXPECTED_R: 'Expected reward-to-risk too low',
   REGIME_ROLLOVER_RISK: 'Rollover regime unsuitable',
   SESSION_QUALITY: 'Session quality below requirement',
+  PAPER_ADMIT_EXTENDED_CONTINUATION_BAND:
+    'Admitted to the paper-only extended-continuation research band',
 });
 
 export interface DemoFocusedEntryDiagnostic {

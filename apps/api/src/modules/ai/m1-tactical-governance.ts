@@ -94,6 +94,7 @@ function ensembleScore(input: M1TacticalGovernanceInput): PlanBEnsembleScore {
     ensembleScore: input.candidate.score,
     paperAdmitted: input.routeDecision.eligible,
     admitted: input.routeDecision.eligible && semantics.admitted,
+    coreAdmissionPassed: input.routeDecision.eligible,
     reasons: [input.routeDecision.reason],
   };
 }
