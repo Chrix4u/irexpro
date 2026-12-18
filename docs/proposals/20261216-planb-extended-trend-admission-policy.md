@@ -1,5 +1,13 @@
 # Policy Proposal — Structure-Aware Plan B Extended-Trend Admission
 
+> **HOLD — comparative evidence superseded.** The v1 replay mixes Plan B routes,
+> miscounts arm-local non-overlap and can bypass independent vetoes in its
+> counterfactual arms. The original results below are preserved for audit only.
+> They are not release or promotion certification. See the
+> [v2 corrective review](../research/planb-extended-trend-replay-v2-corrective-review-20261218.md).
+> The extension remains non-promotable and no LIVE change is authorized.
+
+
 **Status: IMPLEMENTED as a PAPER-only admission sleeve on
 `feat/planb-structure-aware-extended-trend-v1` (policy version
 `planb-v4-bi2-et2-nm2-hp3-dmw2-ts1-trr1-psrr1-cal2-m5tim1-etx1`, admission

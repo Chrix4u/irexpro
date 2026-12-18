@@ -14,7 +14,7 @@
 //     result, never to modify the decision.
 //   - Outcome candles must open strictly after the decision time; a record
 //     whose path starts at or before the decision is excluded and COUNTED.
-//   - When a single candle touches both stop and target, the STOP fills first.
+//   - Both-touch candles are ambiguous; stop-first is a separate sensitivity.
 //   - Records are processed in strict chronological order; drawdown never sees
 //     the future.
 //   - Costs are charged per record: (1.25 x decision-time spread)/stopDistance
@@ -42,8 +42,9 @@ import {
   scorePlanBMultimodelShadow,
 } from './plan-b-multimodel-shadow';
 import type { V8ShadowMetaInput } from './v8-shadow-meta-scorer';
+import { scorePlanBMultimodelShadow as scoreFrozenProductionBaseline } from './research-fixtures/plan-b-multimodel-shadow';
 
-export const EXTENDED_TREND_CAUSAL_REPLAY_ARTIFACT = 'planb-extended-trend-causal-replay-v1';
+export const EXTENDED_TREND_CAUSAL_REPLAY_ARTIFACT = 'planb-extended-trend-causal-replay-v2';
 /** Production shadow-outcome convention: 15-minute resolution window. */
 export const EXTENDED_TREND_REPLAY_OUTCOME_WINDOW_MINUTES = 15;
 /** Realized Pepperstone commission audit (157 complete trades), in R units. */
@@ -95,11 +96,11 @@ export interface ExtendedTrendReplayRecordOutcome {
   grossR: number | null;
   /** Conservative stop-first sensitivity gross R (both-touch = stop). */
   conservativeGrossR: number | null;
-  /** Directional pips at the end of the outcome window (signed, favourable > 0). */
+  /** Directional price movement at the full window close (divide by instrument pip size). */
   directionalPipsAtWindowEnd: number | null;
-  /** Maximum favourable excursion in directional pips within the window. */
+  /** Maximum favourable excursion in price units within the window. */
   mfePips: number | null;
-  /** Maximum adverse excursion in directional pips within the window. */
+  /** Maximum adverse excursion in price units within the window. */
   maePips: number | null;
   resolvedBars: number | null;
 }
@@ -111,6 +112,10 @@ export interface ExtendedTrendReplayRecord {
   m1Route: string;
   m1TimingReason: string;
   planBRegime: string;
+  baselinePlanBRegime: string;
+  planBStrategyRoute: 'TREND_CONTINUATION';
+  baselinePlanBStrategyRoute: 'TREND_CONTINUATION';
+  admissionSleeve: 'CORE' | 'EXTENDED_CONTINUATION_BAND';
   extensionAtr: number;
   emaSeparation: number;
   mtfStrength: number;
@@ -172,6 +177,7 @@ export interface ExtendedTrendReplayReport {
   excludedCounts: {
     featuresUnavailable: number;
     m1TimingNotContinuation: number;
+    planBRouteNotContinuation: number;
     outcomeUnobservable: number;
     coreAdmissionFailed: number;
     regimeBlockedUnderArmA: number;
@@ -179,8 +185,15 @@ export interface ExtendedTrendReplayReport {
   /** Records that passed every non-regime gate and were rejected by Arm A
    * solely on the extension threshold (the false-rejection cohort). */
   armAFalseRejections: ExtendedTrendReplayRecord[];
-  /** All band-admissible records under the deployed policy (paper sleeve cohort). */
+  /** All continuation admissions under the candidate, including the core. */
+  deployedContinuationCohort: ExtendedTrendReplayRecord[];
+  /** Only actual candidate PAPER admissions explicitly tagged as the extension band. */
   deployedBandCohort: ExtendedTrendReplayRecord[];
+  deployedBandSummary: ExtendedTrendReplayArmSummary;
+  deployedBandHoldoutSummary: ExtendedTrendReplayArmSummary;
+  /** Fixed-window, per-arm non-overlapping simulated opportunities (not account P&L). */
+  armsNonOverlapping: Record<ExtendedTrendReplayArm, ExtendedTrendReplayArmSummary>;
+  armsHoldoutNonOverlapping: Record<ExtendedTrendReplayArm, ExtendedTrendReplayArmSummary>;
   arms: Record<ExtendedTrendReplayArm, ExtendedTrendReplayArmSummary>;
   armsHoldout: Record<ExtendedTrendReplayArm, ExtendedTrendReplayArmSummary>;
   byInstrument: Record<string, ExtendedTrendReplayArmSummary>;
@@ -241,53 +254,60 @@ function sessionOfUtcHour(hour: number): string {
 }
 
 /**
- * Arm A: exact mirror of the pre-change production classifier (single static
- * threshold, extension checked BEFORE weakness), so the study's baseline is
- * the deployed status quo, not an approximation of it.
+ * Compare a frozen, byte-for-byte production scorer from e0dae426 against
+ * the proposed scorer on the same decision-time input. M1 continuation is
+ * necessary but insufficient: both Plan B routes must also be continuation.
+ * No arm may remove a non-extension veto. Arm A uses the actual historical
+ * paperAdmitted result; B/C differ only in their extension cap. The current
+ * production scorer is NOT modified by this research helper.
  */
-function armAWouldAdmit(planBInput: V8ShadowMetaInput): boolean {
-  const newYorkHour = Number(
-    new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/New_York',
-      hour: '2-digit',
-      hourCycle: 'h23',
-    }).format(planBInput.scanTime),
-  );
-  if (newYorkHour === 17) return false;
-  if (planBInput.volatilityScore >= 0.65) return false;
-  if (planBInput.extensionAtr > PLAN_B_EXTENDED_TREND_REGIME_THRESHOLD_ATR) return false;
-  if (
-    planBInput.emaSeparation < PLAN_B_TREND_WEAK_EMA_SEPARATION ||
-    planBInput.mtfStrength < PLAN_B_TREND_WEAK_MTF_STRENGTH
-  ) {
-    return false;
-  }
-  return true;
-}
-
-/** Arm B: (1.15, 1.4] blocked only with multi-factor exhaustion evidence. */
-function armBWouldAdmit(planBInput: V8ShadowMetaInput): boolean {
-  if (!armAWouldAdmit(planBInput)) {
-    if (planBInput.extensionAtr > PLAN_B_EXTENDED_TREND_ABSOLUTE_SAFETY_CAP_ATR) return false;
-    if (planBInput.extensionAtr > PLAN_B_EXTENDED_CONTINUATION_MAX_EXTENSION_ATR) return false;
-    const evidence = assessExtendedTrendExhaustion(planBInput);
-    return !evidence.exhausted;
-  }
-  return true;
-}
-
-/** Arm C: block only on explicit exhaustion evidence with the 2.0 ATR hard cap. */
-function armCWouldAdmit(planBInput: V8ShadowMetaInput): boolean {
-  if (planBInput.extensionAtr > PLAN_B_EXTENDED_TREND_ABSOLUTE_SAFETY_CAP_ATR) return false;
+export function compareExtendedTrendAdmissionArms(planBInput: V8ShadowMetaInput) {
+  const baseline = scoreFrozenProductionBaseline(planBInput, []);
+  const score = scorePlanBMultimodelShadow(planBInput, []);
   const evidence = assessExtendedTrendExhaustion(planBInput);
-  if (evidence.exhausted) return false;
+  const comparable =
+    baseline.strategyRoute === 'TREND_CONTINUATION' && score.strategyRoute === 'TREND_CONTINUATION';
+  const armA = comparable && baseline.paperAdmitted;
+  const healthyStructure =
+    planBInput.emaSeparation >= PLAN_B_TREND_WEAK_EMA_SEPARATION &&
+    planBInput.mtfStrength >= PLAN_B_TREND_WEAK_MTF_STRENGTH;
+  const extensionOnlyRejection =
+    comparable &&
+    baseline.regime === 'TREND_EXTENDED' &&
+    healthyStructure &&
+    Number.isFinite(planBInput.extensionAtr) &&
+    planBInput.extensionAtr > PLAN_B_EXTENDED_TREND_REGIME_THRESHOLD_ATR &&
+    score.coreAdmissionPassed;
+  const healthyExtension =
+    extensionOnlyRejection && evidence.alignedMomentumAtr != null && !evidence.exhausted;
+  const armB =
+    armA ||
+    (healthyExtension && planBInput.extensionAtr <= PLAN_B_EXTENDED_CONTINUATION_MAX_EXTENSION_ATR);
+  const armC =
+    armA ||
+    (healthyExtension && planBInput.extensionAtr <= PLAN_B_EXTENDED_TREND_ABSOLUTE_SAFETY_CAP_ATR);
+  const deployed = comparable && score.paperAdmitted;
+  // An unexpected change to non-extension decisions is an invalid study,
+  // never a silent change to the baseline or cohort.
   if (
-    planBInput.emaSeparation < PLAN_B_TREND_WEAK_EMA_SEPARATION ||
-    planBInput.mtfStrength < PLAN_B_TREND_WEAK_MTF_STRENGTH
+    comparable &&
+    planBInput.extensionAtr <= PLAN_B_EXTENDED_TREND_REGIME_THRESHOLD_ATR &&
+    armA !== deployed
   ) {
-    return false;
+    throw new Error('non-extension admission drift between baseline and candidate');
   }
-  return true;
+  if (deployed && !armB) throw new Error('candidate admission outside comparable Arm B');
+  return {
+    baseline,
+    score,
+    evidence,
+    comparable,
+    armA,
+    armB,
+    armC,
+    deployed,
+    extensionOnlyRejection,
+  };
 }
 
 interface OutcomeResolution {
@@ -391,7 +411,7 @@ export function resolveExtendedTrendOutcome(input: {
       status: production.outcome,
       grossR: production.grossRMultiple,
       conservativeGrossR,
-      directionalPipsAtWindowEnd: sign * (Number(production.terminalPrice) - entryPrice),
+      directionalPipsAtWindowEnd: sign * (windowEndClose - entryPrice),
       mfePips: mfe === Number.NEGATIVE_INFINITY ? null : mfe,
       maePips: mae === Number.NEGATIVE_INFINITY ? null : mae,
       resolvedBars: windowBars.length,
@@ -419,6 +439,29 @@ function emptySummary(): ExtendedTrendReplayArmSummary {
   };
 }
 
+/**
+ * Independently reserve each arm's completed 15-minute outcome window.
+ * The simulated entry is decision+1m; release at decision+16m.
+ * Ambiguous/missing outcomes still reserve the same conservative window.
+ */
+export function selectNonOverlapping(
+  records: ExtendedTrendReplayRecord[],
+): ExtendedTrendReplayRecord[] {
+  const busyUntil = new Map<string, number>();
+  const selected: ExtendedTrendReplayRecord[] = [];
+  const ordered = [...records].sort(
+    (a, b) => new Date(a.decisionTime).getTime() - new Date(b.decisionTime).getTime(),
+  );
+  for (const record of ordered) {
+    const key = record.instrument + '|' + record.direction;
+    const decision = new Date(record.decisionTime).getTime();
+    if (decision < (busyUntil.get(key) ?? Number.NEGATIVE_INFINITY)) continue;
+    selected.push(record);
+    busyUntil.set(key, decision + (1 + EXTENDED_TREND_REPLAY_OUTCOME_WINDOW_MINUTES) * 60_000);
+  }
+  return selected;
+}
+
 function summarizeAdmitted(
   records: ExtendedTrendReplayRecord[],
   commissionRP50: number,
@@ -441,22 +484,7 @@ function summarizeAdmitted(
   let peak = 0;
   let maxDd = 0;
   const directional: number[] = [];
-  const busyUntil = new Map<string, number>();
   for (const record of records) {
-    if (record.coreAdmissionPassed && record.deployedWouldAdmit) {
-      // Non-overlapping accounting: at most one open sleeve opportunity per
-      // instrument+direction at a time; overlapping signals are counted.
-      const key = `${record.instrument}|${record.direction}`;
-      const busy = busyUntil.get(key) ?? 0;
-      if (new Date(record.decisionTime).getTime() >= busy) {
-        summary.admittedNonOverlapping += 1;
-        busyUntil.set(
-          key,
-          new Date(record.decisionTime).getTime() +
-            EXTENDED_TREND_REPLAY_OUTCOME_WINDOW_MINUTES * 60_000,
-        );
-      }
-    }
     if (
       record.outcome.status === 'UNOBSERVABLE_DATA_GAP' ||
       record.outcome.status === 'AMBIGUOUS'
@@ -485,6 +513,7 @@ function summarizeAdmitted(
     }
   }
   summary.admitted = records.length;
+  summary.admittedNonOverlapping = selectNonOverlapping(records).length;
   const observed = netP50.length;
   if (observed > 0) {
     summary.winRate = summary.wins / observed;
@@ -538,6 +567,7 @@ export function runExtendedTrendCausalReplay(
   const excluded = {
     featuresUnavailable: 0,
     m1TimingNotContinuation: 0,
+    planBRouteNotContinuation: 0,
     outcomeUnobservable: 0,
     coreAdmissionFailed: 0,
     regimeBlockedUnderArmA: 0,
@@ -627,21 +657,19 @@ export function runExtendedTrendCausalReplay(
           features,
           M1_TACTICAL_POLICY_V2,
         );
-        if (routeDecision.route !== 'M1_TREND_CONTINUATION') continue;
+        if (routeDecision.route !== 'M1_TREND_CONTINUATION') {
+          excluded.m1TimingNotContinuation += 1;
+          continue;
+        }
         timingEligibleSlots += 1;
 
         const planBInput = m1CandidateToPlanBInput(candidate, features, decisionTime);
-        const score = scorePlanBMultimodelShadow(planBInput, []);
-        const evidence = assessExtendedTrendExhaustion(planBInput);
-        const armA = armAWouldAdmit(planBInput);
-        const armB = armBWouldAdmit(planBInput);
-        const armC = armCWouldAdmit(planBInput);
-        const deployed = score.regimeAllowed;
-
-        // The study cohort: records that reached the Plan B stage with the M1
-        // continuation timing gate passed. Core admission is read from the
-        // production scorer itself (identical for every arm; only the regime
-        // axis differs between arms).
+        const { baseline, score, evidence, comparable, armA, armB, armC, deployed } =
+          compareExtendedTrendAdmissionArms(planBInput);
+        if (!comparable) {
+          excluded.planBRouteNotContinuation += 1;
+          continue;
+        }
         const corePassed = score.coreAdmissionPassed;
 
         // The production 15m evaluator needs the bars from one minute after
@@ -673,6 +701,10 @@ export function runExtendedTrendCausalReplay(
           m1Route: routeDecision.route,
           m1TimingReason: routeDecision.reason,
           planBRegime: score.regime,
+          baselinePlanBRegime: baseline.regime,
+          planBStrategyRoute: 'TREND_CONTINUATION',
+          baselinePlanBStrategyRoute: 'TREND_CONTINUATION',
+          admissionSleeve: score.admissionSleeve ?? 'CORE',
           extensionAtr: planBInput.extensionAtr,
           emaSeparation: planBInput.emaSeparation,
           mtfStrength: planBInput.mtfStrength,
@@ -726,11 +758,24 @@ export function runExtendedTrendCausalReplay(
 
   const arms = {} as Record<ExtendedTrendReplayArm, ExtendedTrendReplayArmSummary>;
   const armsHoldout = {} as Record<ExtendedTrendReplayArm, ExtendedTrendReplayArmSummary>;
+  const armsNonOverlapping = {} as Record<ExtendedTrendReplayArm, ExtendedTrendReplayArmSummary>;
+  const armsHoldoutNonOverlapping = {} as Record<
+    ExtendedTrendReplayArm,
+    ExtendedTrendReplayArmSummary
+  >;
   for (const [arm, filter] of Object.entries(armRecordFilter) as Array<
     [ExtendedTrendReplayArm, (record: ExtendedTrendReplayRecord) => boolean]
   >) {
     const admitted = records.filter(filter);
     arms[arm] = summarizeAdmitted(admitted, commissionRP50, commissionRP90);
+    const nonOverlapping = selectNonOverlapping(admitted);
+    armsNonOverlapping[arm] = summarizeAdmitted(nonOverlapping, commissionRP50, commissionRP90);
+    // Keep pre-holdout occupancy: do not restart the simulated sleeve at the split.
+    armsHoldoutNonOverlapping[arm] = summarizeAdmitted(
+      nonOverlapping.filter((record) => record.holdout),
+      commissionRP50,
+      commissionRP90,
+    );
     armsHoldout[arm] = summarizeAdmitted(
       admitted.filter((record) => record.holdout),
       commissionRP50,
@@ -740,6 +785,9 @@ export function runExtendedTrendCausalReplay(
 
   const deployedFilter = armRecordFilter.DEPLOYED_STRUCTURE_AWARE_POLICY;
   const deployedAdmitted = records.filter(deployedFilter);
+  const bandAdmitted = deployedAdmitted.filter(
+    (record) => record.admissionSleeve === 'EXTENDED_CONTINUATION_BAND',
+  );
   excluded.coreAdmissionFailed = records.filter((record) => !record.coreAdmissionPassed).length;
   excluded.regimeBlockedUnderArmA = records.filter(
     (record) => record.coreAdmissionPassed && !record.armAWouldAdmit,
@@ -749,6 +797,9 @@ export function runExtendedTrendCausalReplay(
     (record) =>
       record.coreAdmissionPassed &&
       !record.armAWouldAdmit &&
+      record.baselinePlanBRegime === 'TREND_EXTENDED' &&
+      record.emaSeparation >= PLAN_B_TREND_WEAK_EMA_SEPARATION &&
+      record.mtfStrength >= PLAN_B_TREND_WEAK_MTF_STRENGTH &&
       record.extensionAtr > PLAN_B_EXTENDED_TREND_REGIME_THRESHOLD_ATR,
   );
 
@@ -769,7 +820,16 @@ export function runExtendedTrendCausalReplay(
     m1TimingEligibleSlots: timingEligibleSlots,
     excludedCounts: excluded,
     armAFalseRejections: falseRejections,
-    deployedBandCohort: deployedAdmitted,
+    deployedContinuationCohort: deployedAdmitted,
+    deployedBandCohort: bandAdmitted,
+    deployedBandSummary: summarizeAdmitted(bandAdmitted, commissionRP50, commissionRP90),
+    deployedBandHoldoutSummary: summarizeAdmitted(
+      bandAdmitted.filter((record) => record.holdout),
+      commissionRP50,
+      commissionRP90,
+    ),
+    armsNonOverlapping,
+    armsHoldoutNonOverlapping,
     arms,
     armsHoldout,
     byInstrument: stratify(

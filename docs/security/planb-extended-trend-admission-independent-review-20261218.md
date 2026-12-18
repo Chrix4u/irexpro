@@ -1,5 +1,13 @@
 # Independent Review — Structure-Aware Extended-Trend Admission (PAPER-only sleeve)
 
+> **HOLD — comparative evidence superseded.** The v1 replay mixes Plan B routes,
+> miscounts arm-local non-overlap and can bypass independent vetoes in its
+> counterfactual arms. The original results below are preserved for audit only.
+> They are not release or promotion certification. See the
+> [v2 corrective review](../research/planb-extended-trend-replay-v2-corrective-review-20261218.md).
+> The extension remains non-promotable and no LIVE change is authorized.
+
+
 - Reviewer role: independent senior architect / quant risk engineer
 - Candidate: `feat/planb-structure-aware-extended-trend-v1` (based on deployed
   main `e0dae426395742720cfbe141b3557e69ca822860`)

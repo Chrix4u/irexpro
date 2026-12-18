@@ -4,6 +4,8 @@
 // record, resolves outcomes conservatively (stop first) and separates the
 // predeclared arms exactly. They never touch a database, broker or network.
 import {
+  compareExtendedTrendAdmissionArms,
+  selectNonOverlapping,
   EXTENDED_TREND_REPLAY_COMMISSION_R_P50,
   EXTENDED_TREND_REPLAY_COMMISSION_R_P90,
   EXTENDED_TREND_REPLAY_OUTCOME_WINDOW_MINUTES,
@@ -125,6 +127,18 @@ describe('resolveExtendedTrendOutcome conservatism (production 15m convention)',
     expect(outcome.outcome.grossR).toBeCloseTo(0.0008 / 0.0005, 6);
   });
 
+  it('keeps actual window-end movement separate from an early target fill', () => {
+    const entry = 1.2;
+    const bars = [candle(1, entry, entry + 0.001, entry - 0.0001, entry + 0.0005)];
+    for (let minute = 2; minute <= 15; minute += 1) {
+      bars.push(candle(minute, entry, entry + 0.0001, entry - 0.0004, entry - 0.0003));
+    }
+    const result = resolveExtendedTrendOutcome({ ...base, subsequentM1: bars }).outcome;
+    expect(result.status).toBe('TP');
+    expect(result.grossR).toBeGreaterThan(0);
+    expect(result.directionalPipsAtWindowEnd).toBeCloseTo(-0.0003, 8);
+  });
+
   it('excludes and counts pre-decision candles (causality guard)', () => {
     const bars = [candle(0, 1.2, 1.2002, 1.1998, 1.2001)];
     for (let minute = 1; minute <= 15; minute += 1) {
@@ -179,7 +193,7 @@ describe('runExtendedTrendCausalReplay over synthetic broker-native candles', ()
   });
 
   it('is research-only with no execution authority', () => {
-    expect(report.artifact).toBe('planb-extended-trend-causal-replay-v1');
+    expect(report.artifact).toBe('planb-extended-trend-causal-replay-v2');
     expect(report.researchOnly).toBe(true);
     expect(report.executionAuthority).toBe('NONE');
     expect(report.modifiesExecution).toBe(false);
@@ -194,7 +208,9 @@ describe('runExtendedTrendCausalReplay over synthetic broker-native candles', ()
     const admittedA = report.arms.ARM_A_PRODUCTION_THRESHOLD.admitted;
     const blockedByA = report.excludedCounts.regimeBlockedUnderArmA;
     const coreFailed = report.excludedCounts.coreAdmissionFailed;
-    expect(admittedA + blockedByA + coreFailed).toBe(report.m1TimingEligibleSlots);
+    expect(
+      admittedA + blockedByA + coreFailed + report.excludedCounts.planBRouteNotContinuation,
+    ).toBe(report.m1TimingEligibleSlots);
   });
 
   it('keeps the predeclared arms ordered: A is a strict subset of B and C', () => {
@@ -205,11 +221,11 @@ describe('runExtendedTrendCausalReplay over synthetic broker-native candles', ()
     expect(report.arms.ARM_B_STRUCTURE_AWARE.admitted).toBeGreaterThan(
       report.arms.ARM_A_PRODUCTION_THRESHOLD.admitted,
     );
-    expect(report.arms.ARM_C_EXHAUSTION_EVIDENCE.admitted).toBeGreaterThan(
+    expect(report.arms.ARM_C_EXHAUSTION_EVIDENCE.admitted).toBeGreaterThanOrEqual(
       report.arms.ARM_B_STRUCTURE_AWARE.admitted,
     );
     // Every Arm A admission is contained in Arms B, C and the deployed policy.
-    const admittedA = report.deployedBandCohort.filter((record) => record.armAWouldAdmit);
+    const admittedA = report.deployedContinuationCohort.filter((record) => record.armAWouldAdmit);
     expect(admittedA.length).toBe(report.arms.ARM_A_PRODUCTION_THRESHOLD.admitted);
     for (const record of admittedA) {
       expect(record.armBWouldAdmit).toBe(true);
@@ -282,5 +298,75 @@ describe('runExtendedTrendCausalReplay over synthetic broker-native candles', ()
       expect(record.coreAdmissionPassed).toBe(true);
       expect(record.armAWouldAdmit).toBe(false);
     }
+  });
+});
+
+describe('comparability and immutable baseline regression', () => {
+  const base = {
+    instrument: 'USDCAD',
+    direction: 'BUY' as const,
+    scanTime: new Date('2026-12-16T08:42:00Z'),
+    extensionAtr: 1.21,
+    confidence: 0.85,
+    volatilityScore: 0.2,
+    emaSeparation: 0.6,
+    mtfStrength: 0.8,
+    rsi14: 65,
+    shortHorizonMomentumAtr: 0.35,
+  };
+  it('allows only extension-specific changes to a healthy continuation', () => {
+    const core = compareExtendedTrendAdmissionArms({ ...base, extensionAtr: 1.15 });
+    expect(core.comparable).toBe(true);
+    expect(core.armA).toBe(core.baseline.paperAdmitted);
+    expect(core.armB).toBe(core.armA);
+    expect(core.armC).toBe(core.armA);
+    expect(core.deployed).toBe(core.armA);
+    const extension = compareExtendedTrendAdmissionArms(base);
+    expect(extension.armA).toBe(false);
+    expect(extension.armB).toBe(extension.deployed);
+    expect(extension.deployed).toBe(true);
+    expect(extension.score.admitted).toBe(false);
+  });
+  it.each([
+    { scanTime: new Date('2026-12-16T22:15:00Z') },
+    { volatilityScore: 0.8 },
+    { emaSeparation: 0.05, mtfStrength: 0.05 },
+    { shortHorizonMomentumAtr: undefined },
+    { extensionAtr: 2.01 },
+  ])('never allows a counterfactual to bypass veto %j', (override) => {
+    const result = compareExtendedTrendAdmissionArms({ ...base, ...override });
+    expect(result.armA).toBe(false);
+    expect(result.armB).toBe(false);
+    expect(result.armC).toBe(false);
+    expect(result.deployed).toBe(false);
+  });
+  it('excludes mixed Plan B reversal/transition routes for every arm', () => {
+    const result = compareExtendedTrendAdmissionArms({
+      ...base,
+      extensionAtr: 0.8,
+      emaSeparation: 0.15,
+      mtfStrength: 0.05,
+      shortHorizonMomentumAtr: 0.8,
+    });
+    expect(result.baseline.strategyRoute).not.toBe('TREND_CONTINUATION');
+    expect(result.comparable).toBe(false);
+    expect([result.armA, result.armB, result.armC, result.deployed]).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+  it('keeps non-overlap accounting arm-local and includes entry latency', () => {
+    const event = (minute: number, direction: 'BUY' | 'SELL' = 'BUY') =>
+      ({
+        instrument: 'EURUSD',
+        direction,
+        decisionTime: new Date(Date.UTC(2026, 10, 18, 12, minute)).toISOString(),
+        coreAdmissionPassed: true,
+        deployedWouldAdmit: false,
+      }) as unknown as import('./planb-extended-trend-causal-replay').ExtendedTrendReplayRecord;
+    const rows = [event(0), event(15), event(16), event(1, 'SELL')];
+    expect(selectNonOverlapping(rows)).toEqual([rows[0], rows[3], rows[2]]);
   });
 });

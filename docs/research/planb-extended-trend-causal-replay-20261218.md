@@ -1,5 +1,13 @@
 # Plan B Structure-Aware Extended-Trend Admission — Causal Historical Replay
 
+> **HOLD — comparative evidence superseded.** The v1 replay mixes Plan B routes,
+> miscounts arm-local non-overlap and can bypass independent vetoes in its
+> counterfactual arms. The original results below are preserved for audit only.
+> They are not release or promotion certification. See the
+> [v2 corrective review](../research/planb-extended-trend-replay-v2-corrective-review-20261218.md).
+> The extension remains non-promotable and no LIVE change is authorized.
+
+
 **Status: independent historical validation of the implemented PAPER-only
 admission sleeve. Execution authority NONE. No number in this document is an
 authorization to trade, and favourable price movements are NOT represented as
