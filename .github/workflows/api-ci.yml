@@ -4,27 +4,27 @@ on:
   push:
     branches: [main, develop, feat/native-mobile-onboarding-20260930]
     paths:
-      - 'apps/api/**'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - 'package.json'
-      - '.github/workflows/api-ci.yml'
+      - "apps/api/**"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "package.json"
+      - ".github/workflows/api-ci.yml"
 
   pull_request:
     branches: [main, develop, feat/native-mobile-onboarding-20260930]
     paths:
-      - 'apps/api/**'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - 'package.json'
-      - '.github/workflows/api-ci.yml'
+      - "apps/api/**"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "package.json"
+      - ".github/workflows/api-ci.yml"
 
 permissions:
   contents: read
 
 env:
-  NODE_VERSION: '22'
-  PNPM_VERSION: '10.34.5'
+  NODE_VERSION: "22"
+  PNPM_VERSION: "10.34.5"
   CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
   BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
 
@@ -55,7 +55,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'pnpm'
+          cache: "pnpm"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -112,7 +112,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'pnpm'
+          cache: "pnpm"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -148,7 +148,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'pnpm'
+          cache: "pnpm"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -164,7 +164,6 @@ jobs:
           DB_USER: irexpro
           DB_PASSWORD: test_password
           COOKIE_SECRET: test_cookie_secret_min_16
-
 
       - name: Verify read-only six-pair cadence research
         run: node --test apps/api/scripts/audit-demo-six-pair-cadence.test.cjs
@@ -186,6 +185,36 @@ jobs:
 
       - name: Test offline V1 route reconciliation
         run: node --test apps/api/scripts/research-v1-route-reconciliation.test.cjs
+        env:
+          NODE_ENV: test
+
+      - name: Test offline V1 strategy reconciliation taxonomy and policy study
+        run: node --test apps/api/scripts/research-v1-reconciliation-policy.test.cjs
+        env:
+          NODE_ENV: test
+
+      - name: Test offline Plan B extended-trend classification arms and policy study
+        run: node --test apps/api/scripts/research-planb-extended-trend.test.cjs
+        env:
+          NODE_ENV: test
+
+      - name: Test offline stop-loss geometry decomposition, rebase candidate and regression matrix
+        run: node --test apps/api/scripts/research-stop-loss-geometry.test.cjs
+        env:
+          NODE_ENV: test
+
+      - name: Test offline rejection-cause consolidation (primary vs consequential wrappers)
+        run: node --test apps/api/scripts/research-rejection-consolidation.test.cjs
+        env:
+          NODE_ENV: test
+
+      - name: Test offline DEMO/LIVE parity inventory audit
+        run: node --test apps/api/scripts/research-demo-live-parity.test.cjs
+        env:
+          NODE_ENV: test
+
+      - name: Test offline rejected-opportunity replay harness (look-ahead and selective-reporting guards)
+        run: node --test apps/api/scripts/research-rejected-opportunity-replay.test.cjs
         env:
           NODE_ENV: test
 
@@ -255,7 +284,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: 'pnpm'
+          cache: "pnpm"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

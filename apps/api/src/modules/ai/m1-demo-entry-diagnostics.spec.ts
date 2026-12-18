@@ -40,6 +40,7 @@ describe('user-scoped, fail-closed focused DEMO no-trade evidence', () => {
       operatingState: 'NO_ACTIVE_SESSION',
       leadingBlockers: [],
       leadingPlanBReasons: [],
+      consolidatedLeadingCauses: [],
       onlyCurrentSession: true,
     });
   });
@@ -282,5 +283,112 @@ describe('user-scoped, fail-closed focused DEMO no-trade evidence', () => {
     expect(sql).toContain("'MULTIMODEL_REVERSAL_NOT_M1_CONFIRMED'");
     expect(sql).toContain("'EVENT_RISK_HIGH_IMPACT_BLOCK'");
     expect(sql).not.toMatch(/\bUPDATE\b|\bINSERT\b|\bDELETE\b|\bEXECUTE\b/i);
+  });
+
+  it('consolidates one regime rejection with four dependent codes into a single primary cause', () => {
+    const output = toDemoFocusedEntryDiagnostic({
+      active_session_count: '1',
+      evaluated_decisions: '300',
+      candidate_decisions: 45,
+      broker_authorized_decisions: '0',
+      execution_succeeded: '0',
+      session_inactive_decisions: '0',
+      session_age_minutes: '396',
+      last_decision_age_seconds: '15',
+      planb_admitted_decisions: '0',
+      primary_path_decisions: '0',
+      primary_reliability_veto_decisions: '0',
+      eligible_fallback_probation_veto_decisions: '0',
+      leading_planb_reasons: [{ code: 'REGIME_TREND_EXTENDED', count: 37 }],
+      leading_blockers: [
+        { code: 'MULTIMODEL_PLAN_B_NOT_ADMITTED', count: 41 },
+        { code: 'MULTIMODEL_GOVERNANCE_BLOCKED', count: 40 },
+        { code: 'ENSEMBLE_NOT_PAPER_ADMITTED', count: 39 },
+        { code: 'ENSEMBLE_NOT_PROMOTABLE_ADMISSION', count: 38 },
+      ],
+    });
+    expect(output.scope).toBe('ACTIVE_CTRADER_DEMO');
+    // The raw lists still present every code (no evidence is removed)...
+    expect(output.leadingBlockers).toHaveLength(3);
+    expect(output.leadingPlanBReasons).toEqual([
+      { code: 'REGIME_TREND_EXTENDED', label: 'Trend extended beyond permitted regime', count: 37 },
+    ]);
+    // ...but the consolidated view names ONE primary cause with the four
+    // dependent wrapper codes folded into it, capped by candidate count.
+    expect(output.consolidatedLeadingCauses[0]).toMatchObject({
+      code: 'REGIME_TREND_EXTENDED',
+      label: 'Trend extended beyond permitted regime',
+      count: 37,
+    });
+    expect(output.consolidatedLeadingCauses[0].dependentCodes.sort()).toEqual([
+      'ENSEMBLE_NOT_PAPER_ADMITTED',
+      'ENSEMBLE_NOT_PROMOTABLE_ADMISSION',
+      'MULTIMODEL_GOVERNANCE_BLOCKED',
+      'MULTIMODEL_PLAN_B_NOT_ADMITTED',
+    ]);
+    expect(output.consolidatedLeadingCauses).toHaveLength(1);
+  });
+
+  it('keeps reliability and drift blockers independent in the consolidated view', () => {
+    const output = toDemoFocusedEntryDiagnostic({
+      active_session_count: '1',
+      evaluated_decisions: '300',
+      candidate_decisions: 45,
+      broker_authorized_decisions: '0',
+      execution_succeeded: '0',
+      session_inactive_decisions: '0',
+      session_age_minutes: '396',
+      last_decision_age_seconds: '15',
+      planb_admitted_decisions: '0',
+      primary_path_decisions: '0',
+      primary_reliability_veto_decisions: '0',
+      eligible_fallback_probation_veto_decisions: '0',
+      leading_planb_reasons: [{ code: 'REGIME_TREND_EXTENDED', count: 30 }],
+      leading_blockers: [
+        { code: 'MULTIMODEL_PLAN_B_NOT_ADMITTED', count: 35 },
+        { code: 'M1_DEMO_RELIABILITY_EARLY_LOSS_STREAK', count: 9 },
+        { code: 'DRIFT_OUT_OF_DISTRIBUTION', count: 8 },
+      ],
+    });
+    const codes = output.consolidatedLeadingCauses.map((cause) => cause.code);
+    expect(codes).toContain('REGIME_TREND_EXTENDED');
+    expect(codes).toContain('M1_DEMO_RELIABILITY_EARLY_LOSS_STREAK');
+    expect(codes).toContain('DRIFT_OUT_OF_DISTRIBUTION');
+    const regime = output.consolidatedLeadingCauses.find(
+      (cause) => cause.code === 'REGIME_TREND_EXTENDED',
+    );
+    expect(regime?.dependentCodes).toEqual(['MULTIMODEL_PLAN_B_NOT_ADMITTED']);
+    const reliability = output.consolidatedLeadingCauses.find(
+      (cause) => cause.code === 'M1_DEMO_RELIABILITY_EARLY_LOSS_STREAK',
+    );
+    expect(reliability?.dependentCodes).toEqual([]);
+  });
+
+  it('consolidated causes are capped at three and never exceed the candidate count', () => {
+    const output = toDemoFocusedEntryDiagnostic({
+      active_session_count: '1',
+      evaluated_decisions: '300',
+      candidate_decisions: 5,
+      broker_authorized_decisions: '0',
+      execution_succeeded: '0',
+      session_inactive_decisions: '0',
+      session_age_minutes: '396',
+      last_decision_age_seconds: '15',
+      planb_admitted_decisions: '0',
+      primary_path_decisions: '0',
+      primary_reliability_veto_decisions: '0',
+      eligible_fallback_probation_veto_decisions: '0',
+      leading_planb_reasons: [{ code: 'REGIME_TREND_EXTENDED', count: 4 }],
+      leading_blockers: [
+        { code: 'MULTIMODEL_PLAN_B_NOT_ADMITTED', count: 5 },
+        { code: 'M1_DEMO_RELIABILITY_EARLY_LOSS_STREAK', count: 3 },
+        { code: 'DRIFT_OUT_OF_DISTRIBUTION', count: 2 },
+        { code: 'EVENT_RISK_HIGH_IMPACT_BLOCK', count: 1 },
+      ],
+    });
+    expect(output.consolidatedLeadingCauses).toHaveLength(3);
+    for (const cause of output.consolidatedLeadingCauses) {
+      expect(cause.count).toBeLessThanOrEqual(5);
+    }
   });
 });

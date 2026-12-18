@@ -61,6 +61,10 @@ function bridgingInput() {
     ...base,
     trainedExpert: {
       ...base.trainedExpert,
+      // Corroboration now requires the overlay's own CONFIRM state: the
+      // expert ensemble admitted its own signal (see expertCorroborates).
+      state: 'CONFIRM' as const,
+      admitted: true,
       ensembleConfidence: 0.73,
       longVotes: 0,
       shortVotes: 3,
@@ -84,7 +88,10 @@ describe('Plan-B confirmed-reversal timing consistency', () => {
     expect(result.blockers).toContain('MULTIMODEL_REVERSAL_NOT_M1_CONFIRMED');
   });
 
-  it('accepts same-direction M1 early-transition timing when three broker-native experts unanimously confirm the Plan-B reversal', () => {
+  it('does not let an abstaining expert confirm same-direction early-transition timing', () => {
+    // Corrected evidence handling: state ABSTAIN means the expert's own
+    // admission pipeline rejected the setup. Unanimous vote geometry alone
+    // must not confirm reversal timing (was previously accepted).
     const input = reversalAuthorityInput('M1_EARLY_TRANSITION');
     const result = evaluateMultimodelDemoAuthority({
       ...input,
@@ -96,10 +103,77 @@ describe('Plan-B confirmed-reversal timing consistency', () => {
         shortVotes: 3,
       },
     });
+    expect(result.executable).toBe(false);
+    expect(result.authorityPath).toBe('BLOCKED');
+    expect(result.blockers).toContain('MULTIMODEL_REVERSAL_NOT_M1_CONFIRMED');
+  });
+
+  it('does not let a stale expert confirm same-direction early-transition timing', () => {
+    const input = reversalAuthorityInput('M1_EARLY_TRANSITION');
+    const result = evaluateMultimodelDemoAuthority({
+      ...input,
+      trainedExpert: {
+        ...input.trainedExpert,
+        state: 'STALE',
+        ensembleConfidence: 0.71,
+        longVotes: 0,
+        shortVotes: 3,
+      },
+    });
+    expect(result.executable).toBe(false);
+    expect(result.blockers).toContain('MULTIMODEL_REVERSAL_NOT_M1_CONFIRMED');
+  });
+
+  it('accepts same-direction M1 early-transition timing when three broker-native experts admitted their own signal', () => {
+    const input = reversalAuthorityInput('M1_EARLY_TRANSITION');
+    const result = evaluateMultimodelDemoAuthority({
+      ...input,
+      trainedExpert: {
+        ...input.trainedExpert,
+        state: 'CONFIRM',
+        admitted: true,
+        ensembleConfidence: 0.71,
+        longVotes: 0,
+        shortVotes: 3,
+      },
+    });
     expect(result.executable).toBe(true);
     expect(result.authorityPath).toBe('PRIMARY_PLAN_B');
     expect(result.blockers).toEqual([]);
     expect(result.reversalTimingBridge).toBe(false);
+  });
+
+  it('applies the identical semantic-bridge evidence contract to a BUY candidate', () => {
+    const buyBase = reversalAuthorityInput('M1_EARLY_TRANSITION');
+    const confirmed = evaluateMultimodelDemoAuthority({
+      ...buyBase,
+      candidateDirection: 'BUY' as const,
+      trainedExpert: {
+        ...buyBase.trainedExpert,
+        state: 'CONFIRM',
+        admitted: true,
+        direction: 'BUY' as const,
+        ensembleConfidence: 0.71,
+        longVotes: 3,
+        shortVotes: 0,
+      },
+    });
+    expect(confirmed.executable).toBe(true);
+    expect(confirmed.blockers).toEqual([]);
+    const abstained = evaluateMultimodelDemoAuthority({
+      ...buyBase,
+      candidateDirection: 'BUY' as const,
+      trainedExpert: {
+        ...buyBase.trainedExpert,
+        state: 'ABSTAIN',
+        direction: 'BUY' as const,
+        ensembleConfidence: 0.71,
+        longVotes: 3,
+        shortVotes: 0,
+      },
+    });
+    expect(abstained.executable).toBe(false);
+    expect(abstained.blockers).toContain('MULTIMODEL_REVERSAL_NOT_M1_CONFIRMED');
   });
 
   it('keeps a Plan-B confirmed reversal executable when M1 independently confirms reversal', () => {
@@ -159,9 +233,11 @@ describe('Plan-B confirmed-reversal timing consistency', () => {
     }
   });
 
-  it('does not accept stale, mixed, nonnative, opposing or weak expert votes', () => {
+  it('does not accept stale, abstaining, mixed, nonnative, opposing or weak expert votes', () => {
     const base = bridgingInput();
     for (const partial of [
+      { state: 'STALE' as const },
+      { state: 'ABSTAIN' as const, admitted: false },
       { longVotes: 1, shortVotes: 2 },
       { longVotes: 3, shortVotes: 0, direction: 'BUY' as const },
       { allBrokerNative: false },

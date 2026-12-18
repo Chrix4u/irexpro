@@ -1296,6 +1296,42 @@ describe('RiskService', () => {
       },
     );
 
+    it('rebases a DEMO MARKET SL/TP to the fresh executable quote whenever a model reference entry is present, not only on the allocation-aware path', async () => {
+      // Regression for the verified 4.0-4.9 pip at-floor rejections: a
+      // qualified DEMO proposal whose model anchored a 5.0-pip stop to the
+      // candle close must not be rejected because the executable quote moved
+      // against the entry. The model reference entry is the anchor; the
+      // allocation-aware sizing flag is not what makes the anchor valid.
+      orderGeometry.resolveOrderGeometry.mockResolvedValue({
+        contractSize: ExactDecimal.parse('100000'),
+        // 0.6 pips of adverse drift for a BUY (quote below the reference).
+        freshQuote: ExactDecimal.parse('1.10010'),
+        quoteRef: { source: 'BROKER_TEST' },
+      });
+
+      const trade = validTrade({
+        direction: 'BUY',
+        entryPrice: '0',
+        requestedLotSize: '0.05',
+        // 5.0-pip stop anchored to the 1.10070 model reference close.
+        stopLoss: '1.10020',
+        takeProfit: '1.10150',
+        // No allocationAwarePaperSizing flag: the only anchor is the model
+        // reference entry price.
+        paperMarketReferenceEntryPrice: '1.10070',
+      } as Partial<ProposedTrade>);
+
+      const result = await service.validateProposedTrade('user-1', trade);
+
+      expect(result.decision).toBe('APPROVED');
+      if (result.decision !== 'APPROVED') throw new Error(result.rejectionReason);
+      // Exact intended distances preserved on the fresh executable quote:
+      // stop 5.0 pips below 1.10010, target 8.0 pips above (R:R 1.6).
+      expect(result.validatedOrder.stopLoss).toBe('1.0996');
+      expect(result.validatedOrder.takeProfit).toBe('1.1009');
+      expect(result.appliedRules).toContain('PAPER_MARKET_GEOMETRY:REBASED');
+    });
+
     it('REJECTS when SL is too close to entry (below minStopLossPips)', async () => {
       const trade = {
         ...validTrade(),

@@ -3,8 +3,12 @@
  * Counts are persisted M1 decisions, not distinct trades or profitable setups.
  * No function in this module can submit or approve an order.
  */
+import { consolidateRejectionCodes } from './rejection-consolidation';
+
 export const DEMO_ENTRY_BLOCKER_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  ENSEMBLE_NOT_PAPER_ADMITTED: 'Primary model paper admission not met',
   ENSEMBLE_NOT_PROMOTABLE_ADMISSION: 'Primary model admission not met',
+  MULTIMODEL_GOVERNANCE_BLOCKED: 'Model governance blocked',
   MULTIMODEL_CONTINUATION_TIMING_NOT_READY: 'M1 continuation timing not ready',
   DRIFT_OUT_OF_DISTRIBUTION: 'Market outside validated model conditions',
   PAPER_NET_EXPECTED_R: 'Modeled expectancy below required floor',
@@ -70,6 +74,19 @@ export interface DemoFocusedEntryDiagnostic {
   leadingBlockers: Array<{ code: string; label: string; count: number }>;
   /** Reasons from rejected Plan B model admissions; overlaps are possible. */
   leadingPlanBReasons: Array<{ code: string; label: string; count: number }>;
+  /**
+   * Primary rejection causes with their dependent wrapper codes folded in,
+   * so one underlying cause (e.g. REGIME_TREND_EXTENDED) is no longer
+   * presented as four independent blocker codes. Aggregate-level causal
+   * inference over the same window; counts remain overlapping per-candidate
+   * checks and never confer authority.
+   */
+  consolidatedLeadingCauses: Array<{
+    code: string;
+    label: string;
+    count: number;
+    dependentCodes: string[];
+  }>;
   /** True if the count window is bounded by the current session start. */
   onlyCurrentSession: true;
 }
@@ -93,6 +110,68 @@ export interface DemoFocusedEntryDiagnosticRow {
   eligible_fallback_probation_veto_decisions: number | string;
   leading_blockers: unknown;
   leading_planb_reasons?: unknown;
+}
+
+interface DiagnosticCodeRow {
+  code: string;
+  label: string;
+  count: number;
+}
+
+function toCodeRows(value: unknown, labels: Readonly<Record<string, string>>): DiagnosticCodeRow[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter(
+      (item): item is Record<string, unknown> =>
+        item !== null && typeof item === 'object' && !Array.isArray(item),
+    )
+    .filter((item) => typeof item.code === 'string' && item.code in labels)
+    .map((item) => ({
+      code: String(item.code),
+      label: labels[String(item.code)],
+      count: safeCount(item.count),
+    }))
+    .filter((item) => item.count > 0);
+}
+
+/**
+ * Consolidate the leading blockers and leading Plan B reasons into primary
+ * causes with dependent wrapper codes. When a Plan B regime/classification
+ * cause is present in the same window, the wrapper codes it explains are
+ * folded into that cause's explanation instead of being displayed as
+ * separate problems. Unknown codes are preserved verbatim.
+ */
+function consolidateLeadingCauses(
+  blockerRows: DiagnosticCodeRow[],
+  planBReasonRows: DiagnosticCodeRow[],
+  candidateCount: number,
+): Array<{ code: string; label: string; count: number; dependentCodes: string[] }> {
+  if (blockerRows.length === 0 && planBReasonRows.length === 0) return [];
+  const blockers = blockerRows.map((row) => row.code);
+  const planBReasons = planBReasonRows.map((row) => row.code);
+  const consolidated = consolidateRejectionCodes({ blockers, planBReasons });
+  const countOf = new Map<string, number>();
+  for (const row of [...blockerRows, ...planBReasonRows]) {
+    countOf.set(row.code, Math.max(countOf.get(row.code) ?? 0, row.count));
+  }
+  const labelOf = new Map<string, string>();
+  for (const row of [...blockerRows, ...planBReasonRows]) labelOf.set(row.code, row.label);
+
+  const causes = consolidated.primaryCauses.map((cause) => ({
+    code: cause.code,
+    label: labelOf.get(cause.code) ?? cause.code,
+    count: Math.min(countOf.get(cause.code) ?? 0, candidateCount),
+    dependentCodes: cause.dependentCodes,
+  }));
+  for (const code of consolidated.unclassifiedCodes) {
+    causes.push({
+      code,
+      label: labelOf.get(code) ?? code,
+      count: Math.min(countOf.get(code) ?? 0, candidateCount),
+      dependentCodes: [],
+    });
+  }
+  return causes.filter((cause) => cause.count > 0).slice(0, 3);
 }
 
 function safeCount(raw: unknown): number {
@@ -156,35 +235,20 @@ export function toDemoFocusedEntryDiagnostic(
       ? safeCount(row?.eligible_fallback_probation_veto_decisions)
       : 0,
     operatingState,
-    leadingBlockers: active
-      ? reasons
-          .filter(
-            (item): item is Record<string, unknown> =>
-              item !== null && typeof item === 'object' && !Array.isArray(item),
-          )
-          .filter((item) => typeof item.code === 'string' && item.code in DEMO_ENTRY_BLOCKER_LABELS)
-          .map((item) => ({
-            code: String(item.code),
-            label: DEMO_ENTRY_BLOCKER_LABELS[String(item.code)],
-            count: safeCount(item.count),
-          }))
-          .filter((item) => item.count > 0)
+    leadingBlockers: active ? toCodeRows(reasons, DEMO_ENTRY_BLOCKER_LABELS).slice(0, 3) : [],
+    leadingPlanBReasons: active
+      ? toCodeRows(planBReasons, DEMO_PLANB_REASON_LABELS)
+          .filter((item) => item.count <= candidates)
           .slice(0, 3)
       : [],
-    leadingPlanBReasons: active
-      ? planBReasons
-          .filter(
-            (item): item is Record<string, unknown> =>
-              item !== null && typeof item === 'object' && !Array.isArray(item),
-          )
-          .filter((item) => typeof item.code === 'string' && item.code in DEMO_PLANB_REASON_LABELS)
-          .map((item) => ({
-            code: String(item.code),
-            label: DEMO_PLANB_REASON_LABELS[String(item.code)],
-            count: safeCount(item.count),
-          }))
-          .filter((item) => item.count > 0 && item.count <= candidates)
-          .slice(0, 3)
+    consolidatedLeadingCauses: active
+      ? consolidateLeadingCauses(
+          toCodeRows(reasons, DEMO_ENTRY_BLOCKER_LABELS),
+          toCodeRows(planBReasons, DEMO_PLANB_REASON_LABELS).filter(
+            (item) => item.count <= candidates,
+          ),
+          candidates,
+        )
       : [],
     onlyCurrentSession: true,
   };

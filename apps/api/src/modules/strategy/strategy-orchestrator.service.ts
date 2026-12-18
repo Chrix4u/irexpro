@@ -809,8 +809,14 @@ export class StrategyOrchestratorService {
       executionMode: session.executionMode,
       brokerConnectionId: session.brokerConnectionId,
       allocationAwarePaperSizing: sized.inputs.allocationAwarePaper === true,
+      // The model's reference entry anchors the intended stop/target
+      // distances. Propagate it whenever the execution candidate carries
+      // one - not only on the allocation-aware paper path - so the risk
+      // engine can re-anchor the exact intended geometry to the fresh
+      // executable quote instead of measuring a candle-anchored stop
+      // against quote movement (the 4.0-4.9 pip at-floor rejections).
       paperMarketReferenceEntryPrice:
-        sized.inputs.allocationAwarePaper === true && executionCandidate.suggestedEntryPrice != null
+        executionCandidate.suggestedEntryPrice != null
           ? String(executionCandidate.suggestedEntryPrice)
           : undefined,
       generatedAt: candidate.generatedAt,
