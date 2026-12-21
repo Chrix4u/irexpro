@@ -792,6 +792,7 @@ async function main() {
       "AddProviderClosedUnattributedOrderDisposition1796270004000",
       "RestoreOrderStatusConstraint1796270005000",
       "AddCountedBrokerPositionIdentities1796270006000",
+      "CreateDailyLossProtectionDecisions1796280000000",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),
@@ -879,7 +880,49 @@ async function main() {
     const positionIdentityColumn = await migratedSnapshot.query(
       "SELECT data_type, is_nullable FROM information_schema.columns WHERE table_schema='broker' AND table_name='broker_account_snapshots' AND column_name='provider_position_ids'",
     );
+    const dailyLossKeys = await migratedSnapshot.query(
+      `SELECT cls.relname AS table_name, con.conname AS name,
+              pg_get_constraintdef(con.oid) AS definition
+         FROM pg_constraint con
+         JOIN pg_class cls ON cls.oid = con.conrelid
+         JOIN pg_namespace ns ON ns.oid = cls.relnamespace
+        WHERE ns.nspname = 'trading'
+          AND con.conname IN (
+            'uq_daily_loss_protection_decisions_request',
+            'daily_loss_protection_requests_pkey'
+          )
+        ORDER BY cls.relname`,
+    );
+    const dailyLossGuards = await migratedSnapshot.query(
+      `SELECT cls.relname AS table_name, trg.tgname AS name
+         FROM pg_trigger trg
+         JOIN pg_class cls ON cls.oid = trg.tgrelid
+         JOIN pg_namespace ns ON ns.oid = cls.relnamespace
+         JOIN pg_proc proc ON proc.oid = trg.tgfoid
+         JOIN pg_namespace proc_ns ON proc_ns.oid = proc.pronamespace
+        WHERE ns.nspname = 'trading'
+          AND proc_ns.nspname = 'trading'
+          AND proc.proname = 'reject_daily_loss_protection_decision_mutation'
+          AND NOT trg.tgisinternal
+          AND trg.tgenabled = 'O'
+          AND trg.tgtype = 27
+        ORDER BY cls.relname`,
+    );
     await migratedSnapshot.end();
+    assert(
+      JSON.stringify(dailyLossKeys.rows.map((row) => Object.values(row))) === JSON.stringify([
+        ["daily_loss_protection_decisions", "uq_daily_loss_protection_decisions_request", "UNIQUE (user_id, request_id)"],
+        ["daily_loss_protection_requests", "daily_loss_protection_requests_pkey", "PRIMARY KEY (user_id, request_id)"],
+      ]),
+      "daily-loss request and decision identities must be unique by owner and request",
+    );
+    assert(
+      JSON.stringify(dailyLossGuards.rows.map((row) => Object.values(row))) === JSON.stringify([
+        ["daily_loss_protection_decisions", "trg_daily_loss_protection_decisions_append_only"],
+        ["daily_loss_protection_requests", "trg_daily_loss_protection_requests_append_only"],
+      ]),
+      "daily-loss request and decision UPDATE/DELETE guards must be active",
+    );
     assert(
       positionIdentityColumn.rows.length === 1 &&
         positionIdentityColumn.rows[0].data_type === "text" &&
