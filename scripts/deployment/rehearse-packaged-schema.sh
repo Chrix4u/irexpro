@@ -473,6 +473,33 @@ if [[ -n "$prior_sha" ]]; then
   done
   diff -u "$scratch/irexpro_candidate_restore.schema.sql" "$scratch/$core_db.schema.sql"
   test "$(docker exec "$db" psql -At -v ON_ERROR_STOP=1 -U postgres -d "$core_db" -c 'SELECT count(*) || chr(58) || sum(amount) FROM public.ci_runtime_restore_probe')" = '2:500'
+  # The candidate can be ahead of the predecessor while runtime rollback retains
+  # additive evidence. Work exclusively in the disposable PostgreSQL container.
+  daily_loss_suffix=0
+  if grep -q 'CreateDailyLossProtectionDecisions1796280000000' "$scratch/prior-upgrade.log"; then
+    daily_loss_suffix=1
+    docker exec -i "$db" psql -v ON_ERROR_STOP=1 -U postgres -d "$core_db" <<'SQL'
+INSERT INTO trading.daily_loss_protection_requests
+  (user_id, request_id, broker_connection_id, logical_account_key, account_currency, action)
+VALUES
+  ('00000000-0000-4000-8000-000000000001','ci-packaged-rollback-probe',
+   '00000000-0000-4000-8000-000000000002','ci-synthetic','USD','KEEP_PROTECTION');
+INSERT INTO trading.daily_loss_protection_decisions
+  (user_id, broker_connection_id, logical_account_key, account_currency, account_type,
+   risk_period_date, action, request_id, protection_state, recorded_loss_usd, remaining_wait_seconds)
+VALUES
+  ('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002',
+   'ci-synthetic','USD','DEMO','2026-12-01','KEEP_PROTECTION','ci-packaged-rollback-probe','ACTIVE',12.34,120);
+SQL
+    # Compare DDL and seeded rows after restore plus predecessor boot. Strip
+    # only pg_dump's random restrict tokens; this fixture omits production ACLs.
+    dump_daily_loss_probe() {
+      docker exec "$db" pg_dump -U postgres -d "$core_db" --no-owner --no-privileges \
+        --table=trading.daily_loss_protection_decisions --table=trading.daily_loss_protection_requests | \
+        sed '/^\\restrict /d; /^\\unrestrict /d'
+    }
+    dump_daily_loss_probe > "$scratch/daily-loss-before-rollback.sql"
+  fi
   docker exec "$db" pg_dump -U postgres -d "$core_db" --format=custom --no-owner --no-privileges > "$scratch/prior-upgraded.dump"
   test -s "$scratch/prior-upgraded.dump"
   core_db=irexpro_candidate_prior_upgraded_restore
@@ -503,6 +530,11 @@ if [[ -n "$prior_sha" ]]; then
   run_migrations "$core_db" verify-packaged-predecessor | tee "$scratch/prior-restored.log"
   test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/prior-restored.log")" = "$source_state"
   test "$(docker exec "$db" psql -At -v ON_ERROR_STOP=1 -U postgres -d "$core_db" -c 'SELECT count(*) || chr(58) || sum(amount) FROM public.ci_runtime_restore_probe')" = '2:500'
+  if [[ "$daily_loss_suffix" == 1 ]]; then
+    dump_daily_loss_probe > "$scratch/daily-loss-after-rollback.sql"
+    diff -u "$scratch/daily-loss-before-rollback.sql" "$scratch/daily-loss-after-rollback.sql"
+    echo 'Daily-loss schema and seeded ledger rows survived predecessor runtime rollback'
+  fi
   echo 'Previous packaged revision restored and all four services healthy; synthetic data preserved'
 fi
 {

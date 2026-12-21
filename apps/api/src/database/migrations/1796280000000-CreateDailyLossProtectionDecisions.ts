@@ -7,7 +7,7 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * DESIGN CONTRACT (see docs/risk/daily-loss-protection-owner-workflow.md)
  * ─────────────────────────────────────────────────────────────────────
  *  - One row per recorded owner decision (KEEP_PROTECTION or
- *    RESET_AND_RESUME) for one exact broker account + UTC risk day.
+ *    RESET_AND_RESUME) for one exact broker account and its applicable risk day.
  *  - The ledger NEVER stores or mutates financial state: historical P&L,
  *    accounting records and the daily-loss measurement live exclusively in
  *    trading.trades / daily_loss_resets. This table records the owner's
@@ -18,7 +18,7 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *  - APPEND-ONLY: rows can never be updated or deleted. Corrections are new
  *    rows; the audit trail can never be rewritten after the fact.
  *  - Remaining wait is captured at decision time so later period transitions
- *    (UTC midnight) never rewrite what the owner was told.
+ *    in the applicable risk day never rewrite what the owner was told.
  */
 export class CreateDailyLossProtectionDecisions1796280000000 implements MigrationInterface {
   name = 'CreateDailyLossProtectionDecisions1796280000000';
