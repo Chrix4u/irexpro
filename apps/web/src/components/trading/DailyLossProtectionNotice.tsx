@@ -61,7 +61,7 @@ interface ProtectionStatusView {
     accountType: "DEMO" | "LIVE";
     authority: string;
     effectiveCapacity: number | null;
-    openPositionCount: number;
+    openPositionCount: number | null;
     missingApproval: string | null;
     effectiveBlockingCode: string | null;
   };
@@ -81,7 +81,7 @@ function readStatus(raw: unknown): ProtectionStatusView | null {
     !/^\d+(\.\d+)?$/.test(p.recordedLossUsd) ||
     typeof p.remainingWaitSeconds !== "number" ||
     p.remainingWaitSeconds < 0 ||
-    p.remainingWaitSeconds > 86400 ||
+    p.remainingWaitSeconds > 90000 ||
     Number.isNaN(Date.parse(p.periodEndIso)) ||
     p.historicalPnlPreserved !== true
   ) return null;
@@ -151,7 +151,7 @@ function AccountNotice({
         `/trading/daily-loss/protection-status?brokerConnectionId=${encodeURIComponent(brokerConnectionId)}`,
       );
       const view = readStatus(raw);
-      if (!view) {
+      if (!view || view.accountType !== accountType) {
         setStatus(null);
         setState("unavailable");
         return;
@@ -174,7 +174,7 @@ function AccountNotice({
       setStatus(null);
       setState("unavailable");
     }
-  }, [brokerConnectionId, kept, resetOutcome]);
+  }, [accountType, brokerConnectionId, kept, resetOutcome]);
 
   useEffect(() => {
     let disposed = false;
@@ -309,7 +309,7 @@ function AccountNotice({
         data-testid="daily-loss-protection-kept"
       >
         {accountType} daily-loss protection remains active. Remaining waiting time {remaining}
-        ({new Date(p.periodEndIso).toLocaleString()} UTC).{" "}
+        ({new Date(p.periodEndIso).toLocaleString(undefined, { timeZoneName: "short" })}).{" "}
         <button type="button" className="btn btn--sm" onClick={() => setKept(null)}>
           View notice
         </button>
@@ -333,8 +333,8 @@ function AccountNotice({
         basis of USD {p.capBasisUsd}). Measured as {measurement}.
       </p>
       <p>
-        Keeping the protection waits until the next UTC risk period — remaining waiting time{" "}
-        {remaining} (until {new Date(p.periodEndIso).toLocaleString()} UTC).
+        Keeping the protection waits until the next applicable risk period — remaining waiting time{" "}
+        {remaining} (until {new Date(p.periodEndIso).toLocaleString(undefined, { timeZoneName: "short" })}).
       </p>
       <p className="portfolio-brake-alert__fine">
         Historical losses and accounting records are preserved. Stop-loss, margin, drawdown and all
@@ -364,7 +364,7 @@ function AccountNotice({
         >
           {busy ? "Recording…" : "Keep protection"}
         </button>
-        {decisions.resetAndResumeAvailable ? (
+        {accountType === "DEMO" && decisions.resetAndResumeAvailable ? (
           resetArmed ? (
             <>
               <label className="portfolio-brake-checkbox" style={{ display: "flex", alignItems: "center", gap: 6 }}>

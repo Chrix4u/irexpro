@@ -304,9 +304,18 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
     expect(pollCalledTimes()).toBeGreaterThan(0);
   });
 
+  it("refuses a response with a mismatched account type", async () => {
+    request.mockResolvedValue(statusResponse({ accountType: "DEMO" }));
+    render(<DailyLossProtectionNotice brokerConnectionId="account-a" accountType="LIVE" />);
+    await act(async () => {});
+    expect(screen.queryByTestId("reset-and-resume")).not.toBeInTheDocument();
+    expect(decisionCalls()).toHaveLength(0);
+  });
+
   it("unprovable status stays honest (never a permission claim)", async () => {
     request.mockResolvedValue(
       statusResponse({
+        accountType: "DEMO",
         protection: {
           state: "UNAVAILABLE",
           unavailabilityReason: "No provable session opening balance or durable day baseline is available for the cap basis.",

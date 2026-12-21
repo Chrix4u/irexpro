@@ -3,7 +3,7 @@
 **Date:** 2026-12-22
 **Scope:** Requirement A of the 2026-12-22 engineering directive (risk controls and
 concurrent position review), implemented on top of deployed release `e0dae426`.
-**Status:** Implemented and tested. DEMO actions execute; the LIVE reset path is
+**Status:** Draft candidate under independent review; not production-certified. DEMO actions execute; the LIVE reset path is
 **absent by design** (fail-closed pending the separately reviewable LIVE package —
 see `docs/risk/live-protection-and-concurrency-review-package-20261222.md`).
 
@@ -16,7 +16,7 @@ and this workflow changes neither:
 
 - **LIVE (Pepperstone USD):** the allocation guard rejects new entries with
   `ALLOCATION_LIVE_MICRO_DAILY_LOSS` once the gross realised daily loss
-  (realised P&L + commission + swap, CLOSED trades since UTC midnight) reaches
+  (realised P&L + commission + swap, sum of losing CLOSED trades since the PostgreSQL allocation-day boundary) reaches
   `maxDailyLossPercent` (default pilot 4%) of the snapshot equity.
 - **DEMO / all accounts:** the risk engine rejects with
   `DAILY_LOSS_LIMIT_REACHED` once the exact account+currency scoped net
@@ -37,7 +37,7 @@ without any durable record**. That client-only dismissal no longer exists.
 | `POST /api/v1/trading/daily-loss/protection-decision` | Records one explicit owner decision (idempotent by `requestId`). |
 
 Both are scoped to (authenticated owner, exact broker connection, logical
-account, currency, UTC risk day). Another user's connection is a 404 and can
+account, currency, authoritative risk day). Another user's connection is a 404 and can
 never receive a decision.
 
 ### 2.2 Status projection (`DailyLossProtectionService.getStatus`)
@@ -49,7 +49,7 @@ never receive a decision.
   against the snapshot-equity cap; DEMO uses the risk engine's net measurement
   against the profile percent of the session opening balance, falling back to
   the durable `DailyRiskPeriod` day baseline.
-- **Remaining waiting time:** seconds until the next UTC midnight (the daily
+- **Remaining waiting time:** seconds until the next applicable allocation/risk-day boundary (the daily
   risk period boundary), captured at decision time in the ledger.
 - **Explicit owner acknowledgement:** the latest recorded decision for today.
 - **Concurrent-position authority:** the effective capacity for the account,
@@ -87,7 +87,7 @@ path exists in this release; nothing is recorded in the decision ledger (no
 decision was taken); the refusal is audit-logged
 (`RISK_PROTECTION_RESET_REFUSED_LIVE_UNAPPROVED`). See the LIVE review package
 for what an approved variant must prove first — notably that the deployed LIVE
-allocation guard charges gross losses since UTC midnight **reset-blind**, so a
+allocation guard charges gross losses since its PostgreSQL day boundary **reset-blind**, so a
 reviewed LIVE reset requires reviewed guard treatment of the reset window.
 
 ### 2.4 Ledger and audit
@@ -147,3 +147,23 @@ surface errors and never imply resumed trading; unprovable status stays honest.
    and concentration caps (validated 1..5 in
    `allocation-demo-concurrent-scenarios.spec.ts`), which is the deployed,
    reviewed behavior.
+
+
+## Independent review correction
+
+- LIVE gross losses sum each negative cost-inclusive closed-trade result; winning
+  trades do not offset that measure. LIVE uses the PostgreSQL calendar boundary
+  and snapshot freshness check. DEMO retains its established UTC risk period.
+- Unsupported LIVE broker scopes report unavailable, not DEMO. All LIVE reset
+  requests remain refused before delegation. No executable LIVE gate is changed.
+- New workflow decisions for a logical account use a non-blocking PostgreSQL
+  transaction advisory lock. Durable append-only request claims are inserted
+  before delegation; a completed same-scope replay returns the receipt, while an
+  unresolved claim is refused. This is an at-most-once claim for the same request
+  id, not an atomic exactly-once guarantee across the existing delegate or legacy
+  endpoints. Refresh status and reconcile an uncertain result; do not automatically
+  issue a new reset request.
+- Local independent targeted validation: PostgreSQL 18.1 regression 3/3,
+  Web 8/8, controller and DEMO allocation scenarios 18/18. SQLite service
+  suite could not initialize because the native binding requires GLIBC_2.38.
+  Exact-candidate CI and independent review remain mandatory before merging.

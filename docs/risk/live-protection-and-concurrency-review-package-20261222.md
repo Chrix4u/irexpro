@@ -87,7 +87,7 @@ real-money accounts. The DEMO variant is implemented and validated
 the following to be independently reviewed and approved first:
 
 1. **Reviewed guard treatment of the reset window.** The deployed LIVE
-   allocation guard charges the gross realised loss since UTC midnight and is
+   allocation guard charges the gross realised loss since the PostgreSQL allocation-day boundary and is
    **reset-blind**: `ALLOCATION_LIVE_MICRO_DAILY_LOSS` would keep blocking new
    LIVE entries after a reset unless the reviewed design changes what the guard
    measures (e.g. a reviewed reset-window bound). Any such change is a material

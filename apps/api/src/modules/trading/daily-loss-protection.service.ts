@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -34,7 +35,7 @@ import { TradingService } from './trading.service';
  * ───────────────
  *  - ACCOUNT SCOPING: every read and write is bound to
  *    (authenticated userId, exact brokerConnectionId, logicalAccountKey,
- *    accountCurrency, UTC risk day). Another user's connection is a 404;
+ *    accountCurrency, authoritative risk day). Another user's connection is a 404;
  *    another account of the SAME user never contributes measurements and
  *    never receives decisions (the broker-level gates in TradingService
  *    keep their own scope checks on top).
@@ -44,7 +45,7 @@ import { TradingService } from './trading.service';
  *    authoritative gates use:
  *      · LIVE (pepperstone-ctrader USD): the gross realised daily loss the
  *        allocation guard charges (realised_pnl + commission + swap,
- *        embedded provider costs, CLOSED trades since UTC midnight) against
+ *        embedded provider costs, CLOSED losing trades since the allocation day boundary) against
  *        the snapshot-equity cap — identical to the deployed
  *        ALLOCATION_LIVE_MICRO_DAILY_LOSS gate and the existing notice.
  *      · DEMO: the exact account+currency scoped net losing-trade total the
@@ -54,8 +55,8 @@ import { TradingService } from './trading.service';
  *        durable DailyRiskPeriod day baseline.
  *    Unprovable baselines surface as state=UNAVAILABLE — never guessed.
  *
- *  - REMAINING WAITING TIME: the daily-loss protection period is the UTC
- *    risk day. Keeping the protection waits until the next UTC midnight,
+ *  - REMAINING WAITING TIME: DEMO uses the UTC day; supported LIVE accounts use the allocation day.
+ *    Keeping protection waits until the applicable next period,
  *    when a new risk period starts with a fresh window; the value is
  *    captured at decision time in the append-only ledger.
  *
@@ -76,9 +77,9 @@ import { TradingService } from './trading.service';
  *        (docs/risk/live-protection-and-concurrency-review-package-20261222.md)
  *        specifies what an approved LIVE variant must prove first.
  *
- *  - DUPLICATE REQUESTS: (user_id, request_id) is UNIQUE on the append-only
- *    ledger. A replayed request converges on the first recorded decision
- *    and returns duplicate=true — never a second state change.
+ *  - DUPLICATE REQUESTS: the request claim is durable before delegation,
+ *    and decisions for the same logical account are serialized. Completed
+ *    replays converge on the recorded decision; uncertain claims fail closed.
  *
  *  - AUDIT: every decision and every LIVE refusal is audit-logged. The
  *    decision ledger itself is append-only (migration trigger rejects
@@ -92,7 +93,7 @@ export class DailyLossProtectionService {
 
   constructor(
     private readonly dataSource: DataSource,
-    private readonly brokerService: BrokerService,
+    protected readonly brokerService: BrokerService,
     private readonly executionService: ExecutionService,
     private readonly dailyRiskPeriodService: DailyRiskPeriodService,
     private readonly tradingService: TradingService,
@@ -174,7 +175,19 @@ export class DailyLossProtectionService {
       );
     }
 
-    // Idempotency: a replayed (user, requestId) converges on the recorded row.
+    return this.withDecisionLock(
+      JSON.stringify([userId, scope.logicalAccountKey, scope.accountCurrency]),
+      async () => this.recordScopedDecision(userId, input, scope, now),
+    );
+  }
+
+  private async recordScopedDecision(
+    userId: string,
+    input: { action: 'KEEP_PROTECTION' | 'RESET_AND_RESUME'; requestId: string },
+    scope: { connection: BrokerConnection; logicalAccountKey: string; accountCurrency: string },
+    now: Date,
+  ): Promise<DailyLossProtectionDecisionResult> {
+    // Replays are bound to the exact account and action.
     const existing = await this.dataSource.query(
       `SELECT * FROM ${this.decisionsTableName()}
        WHERE user_id=$1 AND request_id=$2 LIMIT 1`,
@@ -182,6 +195,15 @@ export class DailyLossProtectionService {
     );
     if (Array.isArray(existing) && existing.length > 0) {
       const row = existing[0] as Record<string, unknown>;
+      if (
+        row.broker_connection_id !== scope.connection.id ||
+        row.logical_account_key !== scope.logicalAccountKey ||
+        row.account_currency !== scope.accountCurrency ||
+        row.account_type !== scope.connection.accountType ||
+        row.action !== input.action
+      ) {
+        throw new ConflictException('Request id is already bound to a different decision.');
+      }
       return {
         recorded: false,
         duplicate: true,
@@ -204,8 +226,10 @@ export class DailyLossProtectionService {
             : 'The daily-loss protection is not currently triggered; there is nothing to keep yet.',
         );
       }
+      await this.claimDecisionRequest(userId, input.requestId, input.action, scope);
       const decisionAt = await this.insertDecisionRow(scope, {
         action: 'KEEP_PROTECTION',
+        riskPeriodDate: before.riskPeriodDate,
         protectionState: 'ACTIVE',
         recordedLossUsd: before.protection.recordedLossUsd,
         remainingWaitSeconds: before.protection.remainingWaitSeconds,
@@ -267,6 +291,7 @@ export class DailyLossProtectionService {
             'Use the session controls for that session instead of the protection reset.',
         );
       }
+      await this.claimDecisionRequest(userId, input.requestId, input.action, scope);
       const resumed = await this.tradingService.resetDailyLossProtection(
         userId,
         openSession.id,
@@ -278,6 +303,7 @@ export class DailyLossProtectionService {
         message: resumed.message,
       };
     } else {
+      await this.claimDecisionRequest(userId, input.requestId, input.action, scope);
       const reset = await this.tradingService.resetDailyLossProtectionForBroker(
         userId,
         scope.connection.id,
@@ -292,6 +318,7 @@ export class DailyLossProtectionService {
 
     const decisionAt = await this.insertDecisionRow(scope, {
       action: 'RESET_AND_RESUME',
+      riskPeriodDate: before.riskPeriodDate,
       protectionState: 'ACTIVE',
       recordedLossUsd: before.protection.recordedLossUsd,
       remainingWaitSeconds: before.protection.remainingWaitSeconds,
@@ -371,11 +398,21 @@ export class DailyLossProtectionService {
     },
     now: Date,
   ): Promise<DailyLossProtectionStatus> {
-    const isLive =
+    const isLive = scope.connection.accountType === 'LIVE';
+    const supportedLive =
+      isLive &&
       scope.connection.brokerId === 'pepperstone-ctrader' &&
-      scope.connection.accountType === 'LIVE';
-    const riskPeriodDate = this.utcDayKey(now);
-    const periodEnd = this.nextUtcMidnight(now);
+      scope.connection.providerBrokerIdentity === 'pepperstone' &&
+      scope.accountCurrency === 'USD';
+    const period = supportedLive
+      ? await this.getLiveAllocationPeriod(now)
+      : {
+          day: this.utcDayKey(now),
+          start: new Date(`${this.utcDayKey(now)}T00:00:00.000Z`),
+          end: this.nextUtcMidnight(now),
+        };
+    const riskPeriodDate = period.day;
+    const periodEnd = period.end;
     const remainingWaitSeconds = Math.max(
       0,
       Math.floor((periodEnd.getTime() - now.getTime()) / 1000),
@@ -388,13 +425,15 @@ export class DailyLossProtectionService {
     let measurement: 'LIVE_ALLOCATION_GUARD_GROSS' | 'RISK_ENGINE_NET' | null = null;
     let unavailabilityReason: string | null = null;
 
-    if (isLive) {
+    if (isLive && !supportedLive) {
+      unavailabilityReason =
+        'No certified daily-loss diagnostic for this LIVE broker/account scope.';
+    } else if (supportedLive) {
       // LIVE: the gross realised loss the allocation guard charges, against
       // the snapshot-equity cap (identical to the deployed notice + gate).
       measurement = 'LIVE_ALLOCATION_GUARD_GROSS';
-      const gross = await this.getLiveGrossDailyLoss(scope.connection.id, now);
-      const accountState = await this.brokerService.getBrokerAccountState(scope.connection.id);
-      const equity = accountState?.equity ? ExactDecimal.tryParse(accountState.equity) : null;
+      const gross = await this.getLiveGrossDailyLoss(scope.connection.id, period.start);
+      const equity = await this.getLiveSnapshotEquity(scope.connection.id, now);
       const profile = await this.riskProfileRepo.findOne({
         where: { userId: scope.connection.userId },
       });
@@ -402,6 +441,7 @@ export class DailyLossProtectionService {
       // the allocation guard's approvedLivePolicy?.maxDailyLossPercent ?? 4.
       let capPercentRaw: string | null = null;
       let approvedCap: string | null = null;
+      let approvedPolicyUnprovable = false;
       try {
         const approved = resolveApprovedLiveExecutionPolicy(
           {
@@ -418,18 +458,20 @@ export class DailyLossProtectionService {
         );
         approvedCap = approved?.maxDailyLossPercent ?? null;
       } catch {
-        approvedCap = null; // stale/unprovable — the fail-closed typed surface stays in the gate
+        approvedPolicyUnprovable = true;
       }
       capPercentRaw = approvedCap ?? PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT;
-      if (gross !== null && equity?.isPositive()) {
+      if (gross !== null && equity?.isPositive() && profile && !approvedPolicyUnprovable) {
         recordedLossUsd = gross;
         capBasisUsd = equity.toString();
         capPercent = capPercentRaw;
         capUsd = ExactDecimal.percentOf(capPercentRaw as string, equity.toString()).toString();
       } else {
-        unavailabilityReason = !gross
-          ? 'The gross daily realised loss cannot be verified for this account.'
-          : 'A provable snapshot equity is unavailable for the cap basis.';
+        unavailabilityReason = approvedPolicyUnprovable
+          ? 'The approved LIVE policy cannot be verified.'
+          : gross === null
+            ? 'The gross daily realised loss cannot be verified for this account.'
+            : 'A current profile and fresh, provable snapshot equity are required for the cap basis.';
       }
     } else {
       // DEMO: the exact scoped net losing-trade total the risk engine
@@ -507,7 +549,7 @@ export class DailyLossProtectionService {
           available: false as const,
           outstandingRequirements: [
             'An explicit, independently reviewed LIVE protection-reset approval for this exact account',
-            'Reviewed allocation-guard treatment of a LIVE reset window (the LIVE guard currently charges gross losses since UTC midnight, reset-blind)',
+            'Reviewed allocation-guard treatment of a LIVE reset window (the LIVE guard charges gross losses since the allocation day boundary, reset-blind)',
             'Broker reconciliation proof that no open/pending exposure is being masked by the reset',
             'Audit + rollback evidence for the LIVE activation, published before any LIVE reset path is enabled',
           ],
@@ -535,9 +577,9 @@ export class DailyLossProtectionService {
         capBasisUsd: capBasisUsd ?? null,
         capUsd: capUsd ?? null,
         thresholdReached: state === 'ACTIVE',
-        periodStartIso: `${riskPeriodDate}T00:00:00.000Z`,
+        periodStartIso: period.start.toISOString(),
         periodEndIso: periodEnd.toISOString(),
-        remainingWaitSeconds,
+        remainingWaitSeconds: isLive && !supportedLive ? 0 : remainingWaitSeconds,
         historicalPnlPreserved: true as const,
       },
       ownerDecisions: {
@@ -552,31 +594,29 @@ export class DailyLossProtectionService {
         decisionsToday,
         lastAcknowledgement,
       },
-      concurrentPositionAuthority: await this.projectConcurrentAuthority(scope, isLive),
+      concurrentPositionAuthority: await this.projectConcurrentAuthority(
+        scope,
+        isLive,
+        supportedLive,
+      ),
     };
   }
 
   /** Gross daily loss exactly as the LIVE allocation guard charges it. */
-  private async getLiveGrossDailyLoss(
+  protected async getLiveGrossDailyLoss(
     brokerConnectionId: string,
-    now: Date,
+    dayStart: Date,
   ): Promise<string | null> {
-    // UTC day start as an ISO literal — semantically identical to the
-    // deployed guard's date_trunc('day', NOW()) on PostgreSQL, and
-    // lexicographically comparable on the sqlite mirror harness.
-    const dayStart = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
-    ).toISOString();
+    // Each losing trade contributes separately; winners never offset gross loss.
     const rows: Array<{ daily_loss: string | number | null }> = await this.dataSource.query(
-      `SELECT CASE WHEN COALESCE(SUM(
-           COALESCE(t.realised_pnl,0)+COALESCE(t.commission,0)+COALESCE(t.swap,0)
-         ), 0) < 0 THEN -COALESCE(SUM(
-           COALESCE(t.realised_pnl,0)+COALESCE(t.commission,0)+COALESCE(t.swap,0)
-         ), 0) ELSE 0 END AS daily_loss
+      `SELECT COALESCE(SUM(CASE WHEN
+           COALESCE(t.realised_pnl,0)+COALESCE(t.commission,0)+COALESCE(t.swap,0) < 0
+         THEN -(COALESCE(t.realised_pnl,0)+COALESCE(t.commission,0)+COALESCE(t.swap,0))
+         ELSE 0 END),0) AS daily_loss
        FROM ${this.tradesTableName()} t
        WHERE t.broker_connection_id=$1 AND t.status='CLOSED'
          AND t.closed_at >= $2`,
-      [brokerConnectionId, dayStart],
+      [brokerConnectionId, dayStart.toISOString()],
     );
     const raw = rows[0]?.daily_loss;
     if (raw === null || raw === undefined) return null;
@@ -593,6 +633,7 @@ export class DailyLossProtectionService {
   private async projectConcurrentAuthority(
     scope: { connection: BrokerConnection; accountCurrency: string },
     isLive: boolean,
+    supportedLive: boolean,
   ): Promise<DailyLossProtectionStatus['concurrentPositionAuthority']> {
     if (!isLive) {
       const openCountRows: Array<{ n: string | number }> = await this.dataSource.query(
@@ -610,6 +651,19 @@ export class DailyLossProtectionService {
         capacitySemantics:
           'DEMO concurrency is bounded by the explicit capital budget, margin sufficiency and concentration caps — not a fixed position count.',
         openPositionCount,
+        approvedPolicyPresent: null,
+        missingApproval: null,
+        effectiveBlockingCode: null,
+      };
+    }
+    if (!supportedLive) {
+      return {
+        accountType: 'LIVE',
+        authority: 'UNAVAILABLE',
+        effectiveCapacity: null,
+        capacitySemantics:
+          'No certified concurrency diagnostic for this LIVE broker/account scope.',
+        openPositionCount: null,
         approvedPolicyPresent: null,
         missingApproval: null,
         effectiveBlockingCode: null,
@@ -680,6 +734,7 @@ export class DailyLossProtectionService {
     scope: { connection: BrokerConnection; logicalAccountKey: string; accountCurrency: string },
     decision: {
       action: 'KEEP_PROTECTION' | 'RESET_AND_RESUME';
+      riskPeriodDate: string;
       protectionState: 'ACTIVE' | 'NOT_TRIGGERED' | 'UNAVAILABLE';
       recordedLossUsd: string;
       remainingWaitSeconds: number;
@@ -688,7 +743,7 @@ export class DailyLossProtectionService {
       now: Date;
     },
   ): Promise<string> {
-    const riskPeriodDate = this.utcDayKey(decision.now ?? new Date());
+    const riskPeriodDate = decision.riskPeriodDate;
     await this.dataSource.query(
       `INSERT INTO ${this.decisionsTableName()}
          (id, user_id, broker_connection_id, logical_account_key, account_currency,
@@ -778,6 +833,102 @@ export class DailyLossProtectionService {
     return 'trading.trades';
   }
 
+  /** PostgreSQL calendar-day boundary matches allocation guard, including DST. */
+  protected async getLiveAllocationPeriod(
+    now: Date,
+  ): Promise<{ day: string; start: Date; end: Date }> {
+    const rows = await this.dataSource.query(
+      `SELECT to_char(date_trunc('day', $1::timestamptz), 'YYYY-MM-DD') AS day,
+              date_trunc('day', $1::timestamptz) AS start_at,
+              date_trunc('day', $1::timestamptz) + interval '1 day' AS end_at`,
+      [now.toISOString()],
+    );
+    const row = rows[0];
+    const start = new Date(row?.start_at);
+    const end = new Date(row?.end_at);
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(row?.day ?? '') ||
+      !(start.getTime() <= now.getTime() && now.getTime() < end.getTime())
+    ) {
+      throw new ConflictException('The LIVE allocation period could not be verified.');
+    }
+    return { day: row.day, start, end };
+  }
+
+  /** Match the existing LIVE diagnostic's 45-second snapshot freshness bound. */
+  protected async getLiveSnapshotEquity(
+    connectionId: string,
+    now: Date,
+  ): Promise<ExactDecimal | null> {
+    const rows = await this.dataSource.query(
+      `SELECT equity::text AS equity, synced_at, currency
+       FROM broker.broker_accounts WHERE broker_connection_id=$1 LIMIT 2`,
+      [connectionId],
+    );
+    if (rows.length !== 1 || rows[0].currency !== 'USD' || !rows[0].synced_at) return null;
+    const age = now.getTime() - new Date(rows[0].synced_at).getTime();
+    if (!Number.isFinite(age) || age < 0 || age > 45_000) return null;
+    return ExactDecimal.tryParse(String(rows[0].equity ?? ''));
+  }
+
+  /** Serialize new workflow decisions across API processes for the same account. */
+  protected async withDecisionLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const runner = this.dataSource.createQueryRunner();
+    await runner.connect();
+    try {
+      await runner.startTransaction();
+      const rows = await runner.query(
+        'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired',
+        [key],
+      );
+      if (rows[0]?.acquired !== true)
+        throw new ConflictException('Another protection decision is in progress. Refresh status.');
+      return await fn();
+    } finally {
+      try {
+        if (runner.isTransactionActive) await runner.rollbackTransaction();
+      } finally {
+        await runner.release();
+      }
+    }
+  }
+
+  protected decisionRequestsTableName(): string {
+    return 'trading.daily_loss_protection_requests';
+  }
+
+  /** Claim before delegation. An uncertain result cannot replay the same request id. */
+  protected async claimDecisionRequest(
+    userId: string,
+    requestId: string,
+    action: 'KEEP_PROTECTION' | 'RESET_AND_RESUME',
+    scope: { connection: BrokerConnection; logicalAccountKey: string; accountCurrency: string },
+  ): Promise<void> {
+    try {
+      await this.dataSource.query(
+        `INSERT INTO ${this.decisionRequestsTableName()}
+         (user_id, request_id, broker_connection_id, logical_account_key, account_currency, action)
+         VALUES ($1,$2,$3,$4,$5,$6)`,
+        [
+          userId,
+          requestId,
+          scope.connection.id,
+          scope.logicalAccountKey,
+          scope.accountCurrency,
+          action,
+        ],
+      );
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      if (code === '23505' || code === 'SQLITE_CONSTRAINT') {
+        throw new ConflictException(
+          'Decision request already claimed. Refresh status; an uncertain request cannot be replayed.',
+        );
+      }
+      throw err;
+    }
+  }
+
   private utcDayKey(now: Date): string {
     return now.toISOString().slice(0, 10);
   }
@@ -833,10 +984,11 @@ export interface DailyLossProtectionStatus {
     authority:
       | 'DEMO_CAPITAL_ALLOCATION'
       | 'APPROVED_LIVE_POLICY'
-      | 'CERTIFIED_SINGLE_POSITION_FALLBACK';
+      | 'CERTIFIED_SINGLE_POSITION_FALLBACK'
+      | 'UNAVAILABLE';
     effectiveCapacity: number | null;
     capacitySemantics: string;
-    openPositionCount: number;
+    openPositionCount: number | null;
     approvedPolicyPresent: boolean | null;
     approvedPolicyStale?: boolean;
     missingApproval: string | null;

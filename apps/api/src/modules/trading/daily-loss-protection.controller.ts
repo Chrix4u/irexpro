@@ -31,7 +31,7 @@ export class DailyLossProtectionController {
     summary: 'Account-scoped daily-loss protection status',
     description:
       'Protection state, recorded losses, the cap basis, the remaining waiting ' +
-      'time until the next UTC risk period, recorded owner acknowledgements, and ' +
+      'time until the next applicable risk period, recorded owner acknowledgements, and ' +
       'the effective concurrent-position authority (including the missing LIVE ' +
       'policy investigation surface). Read-only — never an execution authority.',
   })

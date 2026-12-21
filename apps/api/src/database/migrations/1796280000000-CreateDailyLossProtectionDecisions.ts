@@ -47,6 +47,20 @@ export class CreateDailyLossProtectionDecisions1796280000000 implements Migratio
           UNIQUE (user_id, request_id)
       )
     `);
+    // The durable claim commits before the existing DEMO reset delegate runs.
+    // A crash between delegation and receipt creation cannot replay this request.
+    await queryRunner.query(`
+      CREATE TABLE trading.daily_loss_protection_requests (
+        user_id uuid NOT NULL,
+        request_id varchar(200) NOT NULL,
+        broker_connection_id uuid NOT NULL,
+        logical_account_key varchar(200) NOT NULL,
+        account_currency varchar(3) NOT NULL,
+        action varchar(32) NOT NULL CHECK (action IN ('KEEP_PROTECTION','RESET_AND_RESUME')),
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        PRIMARY KEY (user_id, request_id)
+      )
+    `);
     await queryRunner.query(`
       CREATE INDEX idx_daily_loss_protection_decisions_scope
         ON trading.daily_loss_protection_decisions
@@ -57,6 +71,11 @@ export class CreateDailyLossProtectionDecisions1796280000000 implements Migratio
       RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'Daily-loss protection decisions are append-only'; END;
       $$
+    `);
+    await queryRunner.query(`
+      CREATE TRIGGER trg_daily_loss_protection_requests_append_only
+      BEFORE UPDATE OR DELETE ON trading.daily_loss_protection_requests
+      FOR EACH ROW EXECUTE FUNCTION trading.reject_daily_loss_protection_decision_mutation()
     `);
     await queryRunner.query(`
       CREATE TRIGGER trg_daily_loss_protection_decisions_append_only
@@ -74,6 +93,14 @@ export class CreateDailyLossProtectionDecisions1796280000000 implements Migratio
           RAISE EXCEPTION 'Daily-loss protection decisions must be retained';
         END IF;
       END $$`);
+    await queryRunner.query(`
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM trading.daily_loss_protection_requests) THEN
+          RAISE EXCEPTION 'Daily-loss protection request claims must be retained';
+        END IF;
+      END $$
+    `);
+    await queryRunner.query('DROP TABLE trading.daily_loss_protection_requests');
     await queryRunner.query(
       'DROP TRIGGER trg_daily_loss_protection_decisions_append_only ON trading.daily_loss_protection_decisions',
     );

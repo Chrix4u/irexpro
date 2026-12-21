@@ -7,8 +7,9 @@ import {
   Unique,
   UpdateDateColumn,
 } from 'typeorm';
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { DailyRiskPeriod } from '../execution/entities/daily-risk-period.entity';
+import { ExactDecimal } from '../../common/utils/exact-decimal';
 import {
   DailyLossProtectionService,
   type DailyLossProtectionStatus,
@@ -156,6 +157,37 @@ class DailyRiskPeriodMirror {
 // unqualified sqlite mirror names (production defaults stay EXACTLY the
 // schema-qualified forms).
 class TestDailyLossProtectionService extends DailyLossProtectionService {
+  private readonly decisionLocks = new Set<string>();
+  protected async withDecisionLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    if (this.decisionLocks.has(key))
+      throw new ConflictException('Another protection decision is in progress.');
+    this.decisionLocks.add(key);
+    try {
+      return await fn();
+    } finally {
+      this.decisionLocks.delete(key);
+    }
+  }
+  protected decisionRequestsTableName(): string {
+    return 'daily_loss_protection_requests';
+  }
+  protected async getLiveSnapshotEquity(
+    connectionId: string,
+    _now: Date,
+  ): Promise<ExactDecimal | null> {
+    const state = await this.brokerService.getBrokerAccountState(connectionId);
+    return state?.currency === 'USD' ? ExactDecimal.tryParse(state.equity) : null;
+  }
+  // SQLite mirror for the December Toronto allocation-day fixture.
+  // Production obtains its day from PostgreSQL, not a fixed UTC offset.
+  protected async getLiveAllocationPeriod(
+    now: Date,
+  ): Promise<{ day: string; start: Date; end: Date }> {
+    const day = new Date(now.getTime() - 5 * 3600_000).toISOString().slice(0, 10);
+    const start = new Date(day + 'T05:00:00.000Z');
+    return { day, start, end: new Date(start.getTime() + 86400_000) };
+  }
+
   protected decisionsTableName(): string {
     return 'daily_loss_protection_decisions';
   }
@@ -250,6 +282,13 @@ async function buildHarness(): Promise<Harness> {
     entities: [DecisionMirror, TradeMirror, DailyRiskPeriodMirror],
   });
   await dataSource.initialize();
+  await dataSource.query(`CREATE TABLE daily_loss_protection_requests (
+    user_id varchar NOT NULL, request_id varchar NOT NULL,
+    broker_connection_id varchar NOT NULL, logical_account_key varchar NOT NULL,
+    account_currency varchar NOT NULL, action varchar NOT NULL,
+    PRIMARY KEY (user_id, request_id)
+  )`);
+
   await dataSource.query(
     `CREATE TABLE daily_loss_resets (
        user_id varchar NOT NULL,
@@ -720,6 +759,60 @@ describe('DailyLossProtectionService (directive requirement A)', () => {
       );
     });
 
+    it('LIVE: winning trades cannot offset gross losses; allocation period follows Toronto', async () => {
+      const fresh = await buildHarness();
+      try {
+        await fresh.seed.trade({
+          id: 'live-loss',
+          conn: LIVE_CONN,
+          key: LIVE_KEY,
+          realisedPnl: '-420.00',
+          closedAt: new Date('2026-12-22T06:00:00Z'),
+        });
+        await fresh.seed.trade({
+          id: 'live-win',
+          conn: LIVE_CONN,
+          key: LIVE_KEY,
+          realisedPnl: '100.00',
+          closedAt: new Date('2026-12-22T07:00:00Z'),
+        });
+        await fresh.seed.trade({
+          id: 'prior-period',
+          conn: LIVE_CONN,
+          key: LIVE_KEY,
+          realisedPnl: '-900.00',
+          closedAt: new Date('2026-12-22T04:59:00Z'),
+        });
+        const s = await status(fresh, LIVE_CONN);
+        expect(Number(s.protection.recordedLossUsd)).toBe(420);
+        expect(s.protection.state).toBe('ACTIVE');
+        expect(s.protection.periodStartIso).toBe('2026-12-22T05:00:00.000Z');
+        expect(s.protection.periodEndIso).toBe('2026-12-23T05:00:00.000Z');
+        expect(s.protection.remainingWaitSeconds).toBe(37800);
+      } finally {
+        await closeHarness(fresh);
+      }
+    });
+
+    it('unsupported LIVE scope never falls through to DEMO status or reset', async () => {
+      const fresh = await buildHarness();
+      try {
+        const connection = fresh.broker.connections.get(LIVE_CONN)!;
+        connection.brokerId = 'another-broker' as typeof connection.brokerId;
+        const s = await status(fresh, LIVE_CONN);
+        expect(s.accountType).toBe('LIVE');
+        expect(s.protection.state).toBe('UNAVAILABLE');
+        expect(s.ownerDecisions.resetAndResumeAvailable).toBe(false);
+        expect(s.concurrentPositionAuthority.authority).toBe('UNAVAILABLE');
+        await expect(
+          decide(fresh, 'RESET_AND_RESUME', 'other-live-reset', LIVE_CONN),
+        ).rejects.toThrow();
+        expect(fresh.trading.resets).toHaveLength(0);
+      } finally {
+        await closeHarness(fresh);
+      }
+    });
+
     it('LIVE: NOT_TRIGGERED below the threshold', async () => {
       const fresh = await buildHarness();
       try {
@@ -915,6 +1008,53 @@ describe('DailyLossProtectionService (directive requirement A)', () => {
         `SELECT COUNT(*) AS n FROM daily_loss_protection_decisions WHERE action='RESET_AND_RESUME'`,
       );
       expect(Number(rows[0].n)).toBe(2);
+    });
+
+    it('concurrent identical DEMO requests delegate at most once', async () => {
+      const fresh = await buildHarness();
+      try {
+        await fresh.seed.periodBaseline(NOW.toISOString().slice(0, 10), '10000.00');
+        await fresh.seed.trade({
+          id: 'race-loss',
+          realisedPnl: '-600.00',
+          closedAt: new Date('2026-12-22T17:45:00Z'),
+        });
+        const results = await Promise.allSettled([
+          decide(fresh, 'RESET_AND_RESUME', 'race-id'),
+          decide(fresh, 'RESET_AND_RESUME', 'race-id'),
+        ]);
+        expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+        expect(fresh.trading.resets).toHaveLength(1);
+        const replay = await decide(fresh, 'RESET_AND_RESUME', 'race-id');
+        expect(replay.duplicate).toBe(true);
+        expect(fresh.trading.resets).toHaveLength(1);
+      } finally {
+        await closeHarness(fresh);
+      }
+    });
+
+    it('durable uncertain claim refuses replay before any delegate runs', async () => {
+      const fresh = await buildHarness();
+      try {
+        await fresh.seed.periodBaseline(NOW.toISOString().slice(0, 10), '10000.00');
+        await fresh.seed.trade({
+          id: 'uncertain-loss',
+          realisedPnl: '-600.00',
+          closedAt: new Date('2026-12-22T17:45:00Z'),
+        });
+        await fresh.dataSource.query(
+          `INSERT INTO daily_loss_protection_requests
+           (user_id, request_id, broker_connection_id, logical_account_key, account_currency, action)
+           VALUES ($1,$2,$3,$4,$5,$6)`,
+          [USER, 'uncertain', DEMO_CONN, KEY, 'USD', 'RESET_AND_RESUME'],
+        );
+        await expect(decide(fresh, 'RESET_AND_RESUME', 'uncertain')).rejects.toThrow(
+          /already claimed/,
+        );
+        expect(fresh.trading.resets).toHaveLength(0);
+      } finally {
+        await closeHarness(fresh);
+      }
     });
 
     it('duplicate RESET_AND_RESUME requests are idempotent', async () => {
