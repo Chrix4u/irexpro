@@ -1,0 +1,86 @@
+# Temporary draft-only test. Do not merge this workflow into main.
+name: Draft daily-loss source-rebuilt predecessor proof
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: ['feat/daily-loss-protection-owner-workflow']
+    paths: ['.github/workflows/draft-daily-loss-predecessor-proof.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-proof:
+    if: ${{ github.repository == 'Chrix4u/irexpro' && github.event.pull_request.number == 1075 && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/daily-loss-packaged-proof-c18b24af' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      PROOF_SHA: '292e842f34a6171291fe9fad60cf63ebd48a43e4'
+      PRIOR_SHA: 'e0dae426395742720cfbe141b3557e69ca822860'
+      NEXT_PUBLIC_API_BASE_URL: /api/v1
+      NEXT_TELEMETRY_DISABLED: '1'
+      IREXPRO_HOSTED_STANDALONE: '1'
+    steps:
+      - name: Check out exact draft proof source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.PROOF_SHA }}
+          persist-credentials: false
+      - name: Check out exact predecessor source for synthetic rebuild
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.PRIOR_SHA }}
+          path: proof-predecessor
+          persist-credentials: false
+      - name: Set up pnpm for locked builds
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+        with:
+          version: '10.34.5'
+      - name: Set up Node 22
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Rebuild exact packages and verify rollback on disposable no-egress services
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$PROOF_SHA"
+          test "$(git -C proof-predecessor rev-parse HEAD)" = "$PRIOR_SHA"
+          
+          build_local_candidates() (
+            cd "$1"
+            local sha="$2" node_out="$3" ai_out="$4"
+            test "$(git rev-parse HEAD)" = "$sha"
+            pnpm install --frozen-lockfile
+            pnpm --filter @irexpro/api build
+            pnpm --filter @irexpro/web build
+            pnpm --filter @irexpro/admin build
+            bash scripts/deployment/package-node-runtime-candidate.sh "$sha" "$node_out"
+            bash scripts/deployment/package-ai-runtime-candidate.sh "$sha" "$ai_out"
+          )
+          
+          build_local_candidates proof-predecessor "$PRIOR_SHA" "$RUNNER_TEMP/prior-node" "$RUNNER_TEMP/prior-ai"
+          mkdir -p "$RUNNER_TEMP/prior-manifest"
+          python3 scripts/deployment/bind-runtime-candidates.py \
+            --sha "$PRIOR_SHA" --node "$RUNNER_TEMP/prior-node" --ai "$RUNNER_TEMP/prior-ai" \
+            --output "$RUNNER_TEMP/prior-manifest/runtime-manifest.json"
+          
+          build_local_candidates . "$PROOF_SHA" "$RUNNER_TEMP/node-candidate" "$RUNNER_TEMP/ai-candidate"
+          python3 scripts/deployment/bind-runtime-candidates.py \
+            --sha "$PROOF_SHA" --node "$RUNNER_TEMP/node-candidate" --ai "$RUNNER_TEMP/ai-candidate" \
+            --output "$RUNNER_TEMP/runtime-manifest.json"
+          
+          evidence="$RUNNER_TEMP/packaged-schema-evidence.txt"
+          log="$RUNNER_TEMP/synthetic-predecessor.log"
+          bash scripts/deployment/rehearse-packaged-schema.sh "$PROOF_SHA" \
+            "$RUNNER_TEMP/node-candidate" "$RUNNER_TEMP/runtime-manifest.json" "$evidence" | tee "$log"
+          
+          grep -Fx "prior_source_sha=$PRIOR_SHA" "$evidence"
+          for flag in prior_runtime_rollback prior_compiled_migration_prefix prior_schema_upgrade \
+            prior_upgrade_matches_fresh_install prior_upgraded_backup_restore; do
+            grep -Fx "$flag=PASS" "$evidence"
+          done
+          grep -Fx 'Daily-loss schema and seeded ledger rows survived predecessor runtime rollback' "$log"
+          printf 'Source-rebuilt synthetic rollback passed; no deployed archive or database privileges certified.\n'
