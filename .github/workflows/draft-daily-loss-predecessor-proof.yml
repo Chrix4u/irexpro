@@ -57,8 +57,20 @@ jobs:
             pnpm --filter @irexpro/api build
             pnpm --filter @irexpro/web build
             pnpm --filter @irexpro/admin build
-            bash scripts/deployment/package-node-runtime-candidate.sh "$sha" "$node_out"
-            bash scripts/deployment/package-ai-runtime-candidate.sh "$sha" "$ai_out"
+            # The existing packagers and ABI verifier deliberately require
+            # canonical runner-local work directories. Reuse those slots only
+            # after moving each verified set into its distinct proof directory.
+            local node_work="$RUNNER_TEMP/irexpro-node-runtime"
+            local ai_work="$RUNNER_TEMP/irexpro-ai-runtime"
+            test ! -e "$node_work" && test ! -e "$ai_work"
+            test ! -e "$node_out" && test ! -e "$ai_out"
+            printf 'Building and verifying Node runtime for %s\n' "$sha"
+            bash scripts/deployment/package-node-runtime-candidate.sh "$sha" "$node_work"
+            bash scripts/deployment/verify-node-runtime-almalinux.sh "$node_work"
+            mv -T -- "$node_work" "$node_out"
+            printf 'Building and verifying offline AI runtime for %s\n' "$sha"
+            bash scripts/deployment/package-ai-runtime-candidate.sh "$sha" "$ai_work"
+            mv -T -- "$ai_work" "$ai_out"
           )
           
           build_local_candidates proof-predecessor "$PRIOR_SHA" "$RUNNER_TEMP/prior-node" "$RUNNER_TEMP/prior-ai"
