@@ -174,13 +174,32 @@ def split_rows(rows: list[dict], train_end: datetime, val_end: datetime):
 
 def horizon_rows(rows: list[dict], paths: dict, target: str, horizons: list[int]):
     """Expand decision rows into (flat features, label) samples, one per
-    (row, horizon) with logHorizon set accordingly."""
+    (row, horizon) with logHorizon set accordingly.
+
+    distanceR is PER-TARGET (matches the runtime adapter, which feeds the
+    target-specific distance at inference — the APG-002 train/serve skew
+    fix): PEAK = peak - current, TP = tp - current, STOP = current - stop,
+    BREAKEVEN = max(0, -current)."""
     X, y, groups = [], [], []
     for row in rows:
         labels = build_labels(row, paths)
         if labels is None:
             continue
+        path = paths.get(row["lifecycleId"])
+        if path is None:
+            continue
+        peak_r, current_r = row["peakR"], row["currentR"]
+        tp_r = path["tpR"]
+        if target == "PEAK":
+            dist = max(0.01, peak_r - current_r)
+        elif target == "TP":
+            dist = max(0.01, tp_r - current_r)
+        elif target == "STOP":
+            dist = max(0.01, current_r + 1.0)
+        else:
+            dist = max(0.01, -current_r) if current_r < 0 else 0.01
         flat = dict(row["flat"])
+        flat["distanceR"] = dist
         flat["logHorizon"] = 0.0
         base = {k: v for k, v in flat.items() if k != "logHorizon"}
         for h in horizons:
@@ -315,11 +334,25 @@ def train_hazard(rows: list[dict], paths: dict, target: str, feature_names: list
             labels = build_labels(row, paths)
             if labels is None:
                 continue
+            path = paths.get(row["lifecycleId"])
+            if path is None:
+                continue
             reached_before = 1 if k == 0 else labels.get(f"{target}_{boundaries[k]}", 0)
             if reached_before:
                 continue  # not at risk
             event = labels.get(f"{target}_{boundaries[k + 1]}", 0)
+            peak_r, current_r = row["peakR"], row["currentR"]
+            tp_r = path["tpR"]
+            if target == "PEAK":
+                dist = max(0.01, peak_r - current_r)
+            elif target == "TP":
+                dist = max(0.01, tp_r - current_r)
+            elif target == "STOP":
+                dist = max(0.01, current_r + 1.0)
+            else:
+                dist = max(0.01, -current_r) if current_r < 0 else 0.01
             base = {name: row["flat"].get(name, 0.0) for name in bin_features}
+            base["distanceR"] = dist
             X_bin.append(base)
             y_bin.append(event)
         if len(y_bin) < 30 or sum(y_bin) < 8:

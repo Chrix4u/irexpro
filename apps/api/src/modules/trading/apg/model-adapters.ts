@@ -102,13 +102,16 @@ interface LgbmNode {
   default_left?: boolean;
   missing_type?: string;
   value?: number;
+  leaf_value?: number;
   left_child?: LgbmNode;
   right_child?: LgbmNode;
 }
 
 function evalLgbmNode(node: LgbmNode, row: number[]): number {
   if (node.left_child === undefined && node.right_child === undefined) {
-    return node.value ?? 0;
+    // LightGBM dump_model stores leaf outputs as `leaf_value` (verified
+    // against artifacts 2026-12-22; `value` kept as a defensive fallback).
+    return node.leaf_value ?? node.value ?? 0;
   }
   // LightGBM dump_model: `split_feature` is the FEATURE INDEX (verified
   // against model.predict 2026-12-22); `split_index` is an internal counter.
@@ -249,8 +252,11 @@ function rawLgbmPredict(artifact: ApgModelArtifact, row: Record<string, number>)
   const trees = artifact.trees ?? [];
   let sum = 0;
   for (const tree of trees) sum += evalLgbmNode(tree, values);
-  const lr = artifact.learningRate ?? 1;
-  return sigmoid(lr * sum);
+  // dump_model leaf values ALREADY include the learning-rate shrinkage —
+  // verified sigmoid(sum) === model.predict exactly (2026-12-22). Do NOT
+  // multiply by learningRate again (the double-shrinkage bug squashed every
+  // prediction toward 0.5).
+  return sigmoid(sum);
 }
 
 /** Loads a model artifact and exposes it as a recovery-probability model for
@@ -355,7 +361,13 @@ export function loadTaxonomyModelArtifact(path: string): {
 
   const predictClasses = (features: ApgFeatureVector): Record<string, number> | null => {
     if (trees.length === 0) return null;
-    const row = apgModelFeatureRow(features, 0, 30);
+    // distanceR convention MUST match training (distance to the lifecycle
+    // peak in R) — the APG-002 train/serve skew fix.
+    const peakDistance = Math.max(
+      0.01,
+      (features.peakR ?? 0) - (features.pnlR ?? 0),
+    );
+    const row = apgModelFeatureRow(features, peakDistance, 30);
     const values = rowValues(artifact, row);
     let score = 0;
     for (const tree of trees) {
