@@ -16,6 +16,7 @@ import { AuthModule } from '../auth/auth.module';
 import { AiRuntimePreference } from './entities/ai-runtime-preference.entity';
 
 import { AiEngineClientModule } from '../ai-engine-client/ai-engine-client.module';
+import { ApgModule } from './apg/apg.module';
 
 /**
  * TradingModule — Trading session lifecycle management.
@@ -38,6 +39,7 @@ import { AiEngineClientModule } from '../ai-engine-client/ai-engine-client.modul
  */
 @Module({
   imports: [
+    ApgModule,
     TypeOrmModule.forFeature([AiRuntimePreference]),
     AuthModule,
     BrokerModule,

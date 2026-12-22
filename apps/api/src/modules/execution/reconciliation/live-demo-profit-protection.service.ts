@@ -46,6 +46,9 @@ import {
   PEPPERSTONE_DEMO_POST_PEAK_ADVERSE_RESCUE_ARTIFACT,
 } from './pepperstone-demo-post-peak-rescue';
 import { evaluatePepperstoneHighPeakGivebackShadow } from './pepperstone-high-peak-giveback-shadow';
+// IREX-APG-001: optional SHADOW observer. Type-only import + token injection
+// (TradingModule registers the provider; no module cycle, no hard dependency).
+import type { ApgIntegrationService } from '../../trading/apg/apg-integration.service';
 import {
   evaluatePepperstoneDemoRolloverExposure,
   isForexFinalTenMinutesBeforeRollover,
@@ -536,6 +539,9 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
   // Never holds up five-second broker profit protection or modifies orders.
   private readonly exitIntelligenceObservedMinute = new Map<string, number>();
 
+  /** IREX-APG-001 optional observer token (absent in isolated tests). */
+  private readonly apgIntegration?: ApgIntegrationService;
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly brokerService: BrokerService,
@@ -543,7 +549,10 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
     @Optional() private readonly auditService?: AuditService,
     @Optional()
     private readonly protectedRunnerOrchestrator?: DemoProtectedProfitRunnerOrchestrator,
-  ) {}
+    @Optional() apgIntegration?: ApgIntegrationService,
+  ) {
+    this.apgIntegration = apgIntegration ?? undefined;
+  }
 
   onModuleInit(): void {
     if (process.env.NODE_ENV === 'test') return;
@@ -719,6 +728,58 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
               peakObservedAt,
               observedAt: markTime,
             });
+
+            // IREX-APG-001: SHADOW-default lifecycle observation for this
+            // verified position. Fully contained: DISABLED returns in O(1);
+            // any APG failure is caught inside and never affects this loop.
+            if (this.apgIntegration) {
+              void this.apgIntegration
+                .observePosition({
+                  tradeId: trade.trade_id,
+                  userId: trade.user_id,
+                  brokerConnectionId: trade.broker_connection_id,
+                  accountType: accountMode as 'DEMO' | 'LIVE',
+                  accountCurrency: trade.account_currency ?? 'USD',
+                  brokerId: snapshot.connection.brokerId,
+                  instrument: trade.instrument,
+                  direction: trade.direction,
+                  lotSize: finite(trade.lot_size) ?? 0,
+                  entryPrice: finite(trade.fill_price) ?? 0,
+                  originalStopLoss: position.stopLoss ? Number(position.stopLoss) : 0,
+                  originalTakeProfit: position.takeProfit ? Number(position.takeProfit) : 0,
+                  openedAt: trade.opened_at ? new Date(trade.opened_at) : observedAt,
+                  initialRiskPnl: finite(trade.initial_risk_pnl),
+                  strategyRoute:
+                    trade.strategy_route === 'TREND_CONTINUATION' ||
+                    trade.strategy_route === 'CONFIRMED_REVERSAL' ||
+                    trade.strategy_route === 'EARLY_TRANSITION'
+                      ? trade.strategy_route
+                      : null,
+                  isM1Strategy: trade.is_m1_strategy,
+                  positionId: providerPositionId,
+                  mark: {
+                    observedAt: markTime,
+                    netPnl: currentPnl,
+                    currentPrice: finite(position.currentPrice) ?? 0,
+                    stopLoss: position.stopLoss ? Number(position.stopLoss) : null,
+                    takeProfit: position.takeProfit ? Number(position.takeProfit) : null,
+                    markIsStale: position.markIsStale ?? false,
+                    markObservedAt: position.markObservedAt ?? null,
+                    commission: finite(position.commission) ?? 0,
+                    swap: finite(position.swap) ?? 0,
+                  },
+                  telemetry: {
+                    maxFavorablePnl,
+                    maxAdversePnl,
+                    profitGiveback,
+                    observationCount,
+                    peakObservedAt,
+                    lastObservedAt: markTime,
+                  },
+                  observedAt,
+                })
+                .catch(() => undefined);
+            }
 
             // A stored order-to-position proof may restore telemetry identity,
             // but it must never widen the existing trade/exit authority. Keep
