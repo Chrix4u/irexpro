@@ -462,16 +462,6 @@ if [[ -n "$prior_sha" ]]; then
   release="$candidate_release"
   run_migrations "$core_db" upgrade-packaged | tee "$scratch/prior-upgrade.log"
   test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/prior-upgrade.log")" = "$source_state"
-  # Compare equivalent restored schemas, not raw fresh-vs-restored DDL:
-  # PostgreSQL reparses casts on restore (e.g. varchar[]::text[] becomes
-  # per-element casts). Both databases have undergone one logical restore.
-  # Keep an exact DDL diff, ignoring only randomized pg_dump guard tokens.
-  for name in irexpro_candidate_restore "$core_db"; do
-    docker exec "$db" pg_dump -U postgres -d "$name" --schema-only --no-owner --no-privileges |
-      sed '/^\\restrict /d; /^\\unrestrict /d' > "$scratch/$name.schema.sql"
-    test -s "$scratch/$name.schema.sql"
-  done
-  diff -u "$scratch/irexpro_candidate_restore.schema.sql" "$scratch/$core_db.schema.sql"
   test "$(docker exec "$db" psql -At -v ON_ERROR_STOP=1 -U postgres -d "$core_db" -c 'SELECT count(*) || chr(58) || sum(amount) FROM public.ci_runtime_restore_probe')" = '2:500'
   docker exec "$db" pg_dump -U postgres -d "$core_db" --format=custom --no-owner --no-privileges > "$scratch/prior-upgraded.dump"
   test -s "$scratch/prior-upgraded.dump"
@@ -481,6 +471,15 @@ if [[ -n "$prior_sha" ]]; then
   run_migrations "$core_db" verify | tee "$scratch/prior-upgraded-restore.log"
   test "$(grep '^PACKAGED_MIGRATIONS=' "$scratch/prior-upgraded-restore.log")" = "$source_state"
   test "$(docker exec "$db" psql -At -v ON_ERROR_STOP=1 -U postgres -d "$core_db" -c 'SELECT count(*) || chr(58) || sum(amount) FROM public.ci_runtime_restore_probe')" = '2:500'
+  # Compare after restoring the upgraded backup: newly added constraints
+  # must undergo the same PostgreSQL dump/restore reparse as fresh constraints.
+  # Preserve the exact DDL diff; only randomized pg_dump tokens are ignored.
+  for name in irexpro_candidate_restore "$core_db"; do
+    docker exec "$db" pg_dump -U postgres -d "$name" --schema-only --no-owner --no-privileges |
+      sed '/^\\restrict /d; /^\\unrestrict /d' > "$scratch/$name.schema.sql"
+    test -s "$scratch/$name.schema.sql"
+  done
+  diff -u "$scratch/irexpro_candidate_restore.schema.sql" "$scratch/$core_db.schema.sql"
   # Atomic pointer change in the disposable fixture, then launch the candidate.
   ln -s "$sha" "$scratch/.next-runtime"
   mv -T "$scratch/.next-runtime" "$scratch/current"
