@@ -68,3 +68,4 @@ var/shadow-audits/
 # preserved copies ship in the delivery package (apg002-research-artifacts/).
 artifacts/apg/replay-lifecycles.jsonl
 artifacts/apg/replay-decisions*.jsonl
+artifacts/apg/replay-summary*.json
