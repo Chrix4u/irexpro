@@ -1,4 +1,3 @@
-import * as crypto from 'crypto';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
@@ -11,6 +10,7 @@ import { BrokerConnection } from '../../broker/entities/broker-connection.entity
 import { isUniqueViolation } from '../../broker/utils/db-unique-violation';
 import { readCountedPositionIds } from '../../broker/utils/counted-position-identities';
 import type { SizedPosition } from './position-sizing.service';
+import { accountAllocationLockKey } from './account-allocation-lock';
 import type { TradeIntent } from '../entities/trade-intent.entity';
 import { ExecutionMode } from '../interfaces/execution-authority';
 import { toLotSizingEvidence, type LotSizingEvidence } from '../dto/lot-sizing-evidence';
@@ -429,7 +429,7 @@ export class AllocationService {
       );
     }
 
-    const lockKey = this.computeAccountLockKey(intent.userId, logicalAccountKey);
+    const lockKey = accountAllocationLockKey(intent.userId, logicalAccountKey);
 
     try {
       return await this.dataSource.transaction(async (manager) => {
@@ -1031,7 +1031,7 @@ export class AllocationService {
       );
     }
 
-    const lockKey = this.computeAccountLockKey(userId, logicalAccountKey);
+    const lockKey = accountAllocationLockKey(userId, logicalAccountKey);
     await this.dataSource.transaction(async (manager) => {
       await manager.query('SELECT pg_advisory_xact_lock($1)', [lockKey]);
       const aggregate = await this.aggregateActiveAllocations(manager, userId, logicalAccountKey);
@@ -1436,8 +1436,4 @@ export class AllocationService {
   }
 
   /** Stable 32-bit advisory-lock key for (userId, logicalAccountKey). */
-  private computeAccountLockKey(userId: string, logicalAccountKey: string): number {
-    const digest = crypto.createHash('sha256').update(`${userId}:${logicalAccountKey}`).digest();
-    return digest.readUInt32BE(0) & 0x7fffffff;
-  }
 }

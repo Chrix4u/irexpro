@@ -1,5 +1,14 @@
 const assert = require('node:assert/strict');
 const { test, before, after } = require('node:test');
+const { registerHooks } = require('node:module');
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (/(?:exact-decimal|live-reset-budget|account-allocation-lock)$/.test(specifier)) {
+      return nextResolve(specifier + '.ts', context);
+    }
+    return nextResolve(specifier, context);
+  },
+});
 const { PGlite } = require('@electric-sql/pglite');
 const { CreateReviewedLiveResetLedger1796280001000: Migration } =
   require('../../apps/api/src/database/migrations/1796280001000-CreateReviewedLiveResetLedger.ts');
@@ -93,4 +102,41 @@ test('status reads only the authenticated account and never grants trading autho
   await db.query('INSERT INTO trading.reviewed_live_reset_revocations (approval_id, actor_user_id) VALUES ($1,$2)', [id, reviewer]);
   assert.equal(await status(query, scope), 'REVOKED');
   assert.equal(await status(async () => { throw new Error('no database'); }, scope), 'UNVERIFIED');
+});
+
+test('the transactional write and budget check agree without granting a session or a trade', async () => {
+  const { recordReviewedLiveReset, checkReviewedLiveReset } =
+    require('../../apps/api/src/modules/execution/services/reviewed-live-reset-transaction.ts');
+  const date = (await db.query('SELECT current_date::text AS day')).rows[0].day;
+  const scope = {
+    ownerUserId: owner, logicalAccountKey: 'wire-test', currency: 'USD', day: date,
+    brokerConnectionId: connection, releaseSha: revision, policyFingerprint: policy,
+  };
+  const tx = fn => db.transaction(t => fn(async (sql, params) => (await t.query(sql, params)).rows));
+  const approvalId = await approve('wire-test');
+  const goodEvidence = async () => 'ACTIVE_AND_CLEAR';
+  const loss = async () => ({
+    fullDayGrossLoss: '60', postResetGrossLoss: '0', projectedCostInclusiveRisk: '3',
+    postResetLossLimit: '10',
+  });
+  assert.equal(await tx(query => checkReviewedLiveReset(query, scope, loss)), 'NO_VALID_RESET');
+  assert.deepEqual(await tx(query => recordReviewedLiveReset(query, scope, 'one', async () => 'UNVERIFIED')),
+    { status: 'RESET_REFUSED' });
+  const recorded = await tx(query => recordReviewedLiveReset(query, scope, 'one', goodEvidence));
+  assert.equal(recorded.status, 'RESET_RECORDED');
+  assert.deepEqual(await tx(query => recordReviewedLiveReset(query, scope, 'one', goodEvidence)), recorded);
+  assert.deepEqual(await tx(query => recordReviewedLiveReset(query, scope, 'two', goodEvidence)),
+    { status: 'RESET_REFUSED' });
+  assert.equal(await tx(query => checkReviewedLiveReset(query, scope, loss)), 'WITHIN_BOTH_LIMITS');
+  assert.equal(await tx(query => checkReviewedLiveReset(query, scope, async () => ({
+    ...(await loss()), fullDayGrossLoss: '97',
+  }))), 'FULL_DAY_STOP');
+  assert.equal(await tx(query => checkReviewedLiveReset(query, {...scope, policyFingerprint:'c'.repeat(64)}, loss)),
+    'NO_VALID_RESET');
+  assert.equal(await tx(query => checkReviewedLiveReset(query, {...scope, brokerConnectionId: reviewer}, loss)),
+    'NO_VALID_RESET');
+  await db.query('INSERT INTO trading.reviewed_live_reset_revocations (approval_id, actor_user_id) VALUES ($1,$2)', [approvalId, reviewer]);
+  assert.equal(await tx(query => checkReviewedLiveReset(query, scope, async () => {
+    assert.fail('must not consult loss-window data after revocation');
+  })), 'NO_VALID_RESET');
 });
