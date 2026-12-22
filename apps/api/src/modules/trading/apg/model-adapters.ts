@@ -95,7 +95,6 @@ export function applyIsotonic(steps: IsotonicStep[], value: number): number {
 // ─── LightGBM tree evaluation (dump_model JSON format) ─────────────────────
 
 interface LgbmNode {
-  split_index?: number;
   split_feature?: number;
   split_gain?: number;
   threshold?: number;
@@ -108,13 +107,15 @@ interface LgbmNode {
 }
 
 function evalLgbmNode(node: LgbmNode, row: number[]): number {
-  if (node.value !== undefined && node.left_child === undefined && node.right_child === undefined) {
-    return node.value;
+  if (node.left_child === undefined && node.right_child === undefined) {
+    return node.value ?? 0;
   }
-  const featureIdx = node.split_index ?? 0; // dump_model: split_index = feature position
+  // LightGBM dump_model: `split_feature` is the FEATURE INDEX (verified
+  // against model.predict 2026-12-22); `split_index` is an internal counter.
+  const featureIdx = node.split_feature ?? 0;
   const threshold = node.threshold ?? 0;
   const value = row[featureIdx];
-  // decision_type "<=" means go left when value <= threshold (LightGBM convention)
+  // decision_type "<=" (numeric): go left when value <= threshold.
   const goLeft = value <= threshold;
   const child = goLeft ? node.left_child : node.right_child;
   if (!child) return node.value ?? 0;
@@ -124,24 +125,27 @@ function evalLgbmNode(node: LgbmNode, row: number[]): number {
 // ─── CatBoost oblivious tree evaluation ────────────────────────────────────
 
 interface CatboostJson {
-  features?: Array<{ flat_feature_index?: number }>;
+  features_info?: { float_features?: Array<{ flat_feature_index?: number }> };
   oblivious_trees?: Array<{
     splits?: Array<{ float_feature_index?: number; border?: number }>;
     leaf_values?: number[];
   }>;
+  scale_and_bias?: [number, number[]];
 }
 
 function evalCatboostTree(
-  tree: NonNullable<CatboostJson['obvious_trees']>[number],
+  tree: NonNullable<CatboostJson['oblivious_trees']>[number],
   row: number[],
 ): number {
   const splits = tree.splits ?? [];
   let index = 0;
+  // CatBoost oblivious-tree leaf indexing is LSB-FIRST (the FIRST split is
+  // the least-significant bit) — verified against model.predict 2026-12-22.
   for (let depth = 0; depth < splits.length; depth++) {
     const split = splits[depth];
     const value = row[split.float_feature_index ?? 0];
     const bit = value > (split.border ?? 0) ? 1 : 0;
-    index |= bit << (splits.length - 1 - depth);
+    index |= bit << depth;
   }
   return (tree.leaf_values ?? [0])[index] ?? 0;
 }
@@ -181,13 +185,18 @@ function hazardCumulative(spec: HazardSpec, row: Record<string, number>): Record
 
 export function pavAcrossHorizons(byHorizon: Record<number, number>): Record<number, number> {
   const values = APG_RECOVERY_HORIZONS.map((h) => ({ h, p: byHorizon[h] ?? 0 }));
-  // Pool adjacent violators (isotonic regression, increasing).
-  const blocks: Array<{ sum: number; n: number }> = values.map((v) => ({ sum: v.p, n: 1 }));
+  // Pool adjacent violators (isotonic regression, increasing). A block carries
+  // {sum, remaining, size}: the average divides by the block's ORIGINAL size,
+  // never the remaining count (distribution bug fixed 2026-12-22).
+  const blocks: Array<{ sum: number; remaining: number; size: number }> = values.map(
+    (v) => ({ sum: v.p, remaining: 1, size: 1 }),
+  );
   let i = 0;
   while (i < blocks.length - 1) {
-    if (blocks[i].sum / blocks[i].n > blocks[i + 1].sum / blocks[i + 1].n + 1e-12) {
+    if (blocks[i].sum / blocks[i].size > blocks[i + 1].sum / blocks[i + 1].size + 1e-12) {
       blocks[i].sum += blocks[i + 1].sum;
-      blocks[i].n += blocks[i + 1].n;
+      blocks[i].remaining += blocks[i + 1].remaining;
+      blocks[i].size += blocks[i + 1].size;
       blocks.splice(i + 1, 1);
       if (i > 0) i -= 1;
     } else {
@@ -197,10 +206,10 @@ export function pavAcrossHorizons(byHorizon: Record<number, number>): Record<num
   const out: Record<number, number> = {};
   let bi = 0;
   for (const v of values) {
-    while (blocks[bi].n === 0) bi += 1;
-    out[v.h] = blocks[bi].sum / blocks[bi].n;
-    blocks[bi].n -= 1;
-    if (blocks[bi].n === 0) bi += 1;
+    while (blocks[bi] && blocks[bi].remaining === 0) bi += 1;
+    out[v.h] = blocks[bi].sum / blocks[bi].size;
+    blocks[bi].remaining -= 1;
+    if (blocks[bi].remaining === 0) bi += 1;
   }
   return out;
 }
@@ -301,11 +310,11 @@ export function loadRecoveryModelArtifact(path: string): {
     if (artifact.kind === 'ensemble-hybrid' && memberArtifacts.length > 0) {
       const out: Record<number, number> = {};
       let wsum = 0;
-      for (const { weight, art } of memberArtifacts) {
-        if (!art) continue;
-        const member = predictTargetOnce(art, target, features, distanceR);
-        for (const h of APG_RECOVERY_HORIZONS) out[h] = (out[h] ?? 0) + weight * (member[h] ?? 0);
-        wsum += weight;
+      for (const member of memberArtifacts) {
+        if (!member.artifact) continue;
+        const memberOut = predictTargetOnce(member.artifact, target, features, distanceR);
+        for (const h of APG_RECOVERY_HORIZONS) out[h] = (out[h] ?? 0) + member.weight * (memberOut[h] ?? 0);
+        wsum += member.weight;
       }
       if (wsum > 0) for (const h of APG_RECOVERY_HORIZONS) out[h] /= wsum;
       // Ensemble-level calibration (stacking isotonic).
@@ -348,15 +357,16 @@ export function loadTaxonomyModelArtifact(path: string): {
     if (trees.length === 0) return null;
     const row = apgModelFeatureRow(features, 0, 30);
     const values = rowValues(artifact, row);
-    const scores = classNames.map(() => 0);
+    let score = 0;
     for (const tree of trees) {
-      const leaf = evalCatboostTree(tree, values);
-      // Multi-class: leaves carry class-major blocks (CatBoost json layout:
-      // leaf_values length = nClasses * nTrees equivalent); approximated by
-      // single-dimension artifacts (binary adverse evidence) in v2.
-      scores[0] += leaf;
+      score += evalCatboostTree(tree, values);
     }
-    const p = sigmoid(scores[0]);
+    // scale_and_bias: [scale, [bias]] (CatBoost json contract).
+    const snb = artifact.catboost?.scale_and_bias;
+    if (Array.isArray(snb) && snb.length === 2 && Array.isArray(snb[1])) {
+      score = score * (snb[0] ?? 1) + (snb[1][0] ?? 0);
+    }
+    const p = sigmoid(score);
     const out: Record<string, number> = {};
     if (classNames.length === 2) {
       out[classNames[0]] = p;

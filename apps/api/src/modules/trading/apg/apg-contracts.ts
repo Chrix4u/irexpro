@@ -298,6 +298,11 @@ export interface ApgDecision {
   hysteresisState: {
     consecutiveSignalTicks: number;
     requiredSignalTicks: number;
+    /** APG-002 bugfix: the CANDIDATE action this hysteresis run accumulated
+     *  (may differ from selectedAction when vetoed). Comparing against this —
+     *  not the vetoed selectedAction — is what lets a persisted candidate
+     *  finally dispatch. Absent on APG-001 rows (legacy fallback). */
+    candidateAction?: ApgExitAction;
   };
 }
 

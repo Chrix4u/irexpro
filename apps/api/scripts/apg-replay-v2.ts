@@ -194,6 +194,7 @@ function challengerRecovery(
   facts: ApgPositionFacts,
   peakR: number,
   currentR: number,
+  stopR: number,
 ): ApgRecoveryProbabilities[] {
   const model = models.recovery;
   if (!model) return base;
@@ -204,7 +205,7 @@ function challengerRecovery(
   if (peakR > currentR) targets.push({ target: 'PEAK', distanceR: peakR - currentR });
   if (currentR < 0) targets.push({ target: 'BREAKEVEN', distanceR: -currentR });
   if (tpR > currentR) targets.push({ target: 'TP', distanceR: tpR - currentR });
-  if (currentR > -1) targets.push({ target: 'STOP', distanceR: -1 - currentR });
+  if (currentR > stopR) targets.push({ target: 'STOP', distanceR: stopR - currentR });
   if (targets.length === 0) return base;
   return targets.map(({ target, distanceR }) => {
     const byHorizon = model.predictTarget(target, features, Math.abs(distanceR));
@@ -496,9 +497,26 @@ function main(): void {
     const cfB = { peak: 0 };
     const trail = { C15: { peakPrice: life.direction === 'BUY' ? -Infinity : Infinity, atr: 0, k: 1.5 }, C20: { peakPrice: life.direction === 'BUY' ? -Infinity : Infinity, atr: 0, k: 2.0 }, C25: { peakPrice: life.direction === 'BUY' ? -Infinity : Infinity, atr: 0, k: 2.5 } };
     const cfD = { moved: false, stop: life.stopLoss };
-    const eStates = new Map<string, { previousDecision: ApgDecision | null }>();
-    for (const c of challengers) eStates.set(c.key, { previousDecision: null });
+    const eStates = new Map<string, { previousDecision: ApgDecision | null; stopPrice: number; tightened: boolean }>();
+    for (const c of challengers) {
+      eStates.set(c.key, { previousDecision: null, stopPrice: life.stopLoss, tightened: false });
+    }
     const pendingFills = new Map<string, { minute: number; action: string; reason: string }>();
+
+    /** Tightened-stop touch check for a challenger at bar m (fill at the stop). */
+    const tightenedStopHit = (key: string, m: number): boolean => {
+      const eState = eStates.get(key)!;
+      if (!eState.tightened) return false;
+      const raw = life.candles[m];
+      const hit = life.direction === 'BUY' ? raw.l <= eState.stopPrice : raw.h >= eState.stopPrice;
+      if (!hit) return false;
+      const r = ((eState.stopPrice - life.entryPrice) * (life.direction === 'BUY' ? 1 : -1)) / Math.max(1e-9, distance);
+      st[key].exited = true;
+      st[key].signalMinute = m;
+      st[key].exitR = Number((r - exitCost).toFixed(4));
+      st[key].reason = 'TIGHTENED_STOP';
+      return true;
+    };
 
     const markFor = (raw: ReplayCandle): ApgBrokerMark => {
       const at = new Date(new Date(raw.t).getTime() + 60_000);
@@ -630,10 +648,11 @@ function main(): void {
         if (s.exited) continue;
         const eState = eStates.get(key)!;
 
-        // Broker barriers are ALWAYS active for live positions: a TP/SL touch
+        // Broker barriers are ALWAYS active for live positions: a TP touch
         // ends the trade at the barrier regardless of the guardian's opinion.
+        // (The ORIGINAL stop only — a tightened stop is checked below.)
         const barrier = barrierOutcome(raw);
-        if (barrier === 'SL') {
+        if (barrier === 'SL' && !eState.tightened) {
           fillExit(key, m, 'STOP', -1);
           continue;
         }
@@ -641,6 +660,9 @@ function main(): void {
           fillExit(key, m, 'TP', tpR);
           continue;
         }
+        // A TIGHTENED stop hit ends the trade at the tightened level (the
+        // guardian's profit protection acting).
+        if (tightenedStopHit(key, m)) continue;
 
         const detector = runDeterministicDetectors({
           features, peakR, currentR: features.pnlR, givebackR: features.givebackR,
@@ -648,13 +670,16 @@ function main(): void {
         const thesis = evaluateThesisInvalidation({
           facts, features, currentR: features.pnlR, maeR: features.maeR,
         });
+        // Effective stop in R (tightened stops move the adverse boundary up).
+        const effectiveStopR = ((eState.stopPrice - life.entryPrice) * (life.direction === 'BUY' ? 1 : -1)) /
+          Math.max(1e-9, distance);
         let recovery = predictRecoveryProbabilities({
           facts, features, peakR, currentR: features.pnlR ?? 0,
-          m1Candles: candles.slice(0, m + 1).reverse(), stopR: -1,
+          m1Candles: candles.slice(0, m + 1).reverse(), stopR: effectiveStopR,
         });
         if (challenger.models.recovery) {
           recovery = challengerRecovery(
-            recovery, challenger.models, features, facts, peakR, features.pnlR ?? 0,
+            recovery, challenger.models, features, facts, peakR, features.pnlR ?? 0, effectiveStopR,
           );
         }
         const closeCostR = estimateCloseCostR({
@@ -674,7 +699,7 @@ function main(): void {
         });
         const ev = evaluateExpectedExitValue({
           facts, features, currentR: features.pnlR ?? 0, peakR,
-          floorR: floor.floorR, recovery, estimatedCloseCostR: closeCostR, stopR: -1,
+          floorR: floor.floorR, recovery, estimatedCloseCostR: closeCostR, stopR: effectiveStopR,
           adverseEvidenceProbability: adverseProb,
           maeBreachUnconfirmed: !thesis.invalid && thesis.reason === 'MAE_BREACH_UNCONFIRMED',
           classificationUncertainty: detector.uncertainty ?? null,
@@ -694,6 +719,31 @@ function main(): void {
           // approximate the full-policy outcome by closing half at the next
           // open and continuing the remainder (tracked as a blended exit).
           pendingFills.set(key, { minute: m, action: 'CLOSE_HALF', reason: decision.reasonCodes.join('|') });
+        } else if (
+          decision.selectedAction === 'TIGHTEN_STOP' &&
+          floor.floorR !== null &&
+          features.pnlR !== null
+        ) {
+          // Move the challenger's stop up to the floor level — NEVER wider
+          // than the current stop nor the original stop (the never-widen
+          // invariant, mirrored from the execution safety adapter).
+          const sign = life.direction === 'BUY' ? 1 : -1;
+          const proposed = life.entryPrice + sign * floor.floorR * distance;
+          const candidate = eState.tightened
+            ? (life.direction === 'BUY'
+                ? Math.max(eState.stopPrice, proposed)
+                : Math.min(eState.stopPrice, proposed))
+            : proposed;
+          const neverWider = life.direction === 'BUY'
+            ? candidate >= life.stopLoss && candidate > eState.stopPrice
+            : candidate <= life.stopLoss && candidate < eState.stopPrice;
+          const belowMark = life.direction === 'BUY'
+            ? candidate <= raw.c
+            : candidate >= raw.c;
+          if (neverWider && belowMark && Number.isFinite(candidate)) {
+            eState.stopPrice = candidate;
+            eState.tightened = true;
+          }
         }
 
         if (key === 'E1' && (m % 5 === 0 || decision.selectedAction !== 'HOLD')) {

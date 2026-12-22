@@ -190,7 +190,13 @@ export function decideExit(input: ApgEnsembleInput): ApgDecision {
   return withHysteresis(input, situation, candidate, candidateReasons, HYSTERESIS_TICKS_NORMAL);
 }
 
-/** Applies hysteresis + the SHADOW mode gate to a resolved candidate. */
+/** Applies hysteresis + the SHADOW mode gate to a resolved candidate.
+ *
+ *  APG-002 bugfix (latent APG-001 defect): the consecutive-signal counter
+ *  must compare the previous tick's CANDIDATE action — not its (possibly
+ *  vetoed-to-HOLD) selectedAction — otherwise a persistent non-emergency
+ *  candidate can never accumulate the required ticks and every non-emergency
+ *  action is structurally unreachable. */
 function withHysteresis(
   input: ApgEnsembleInput,
   situation: ApgSituationClass,
@@ -199,8 +205,13 @@ function withHysteresis(
   required: number,
 ): ApgDecision {
   const { previousDecision, mode } = input;
+  const previousCandidate = previousDecision?.hysteresisState.candidateAction
+    ?? previousDecision?.selectedAction
+    ?? null;
   const sameSignalAsPrevious =
-    previousDecision !== null && previousDecision.selectedAction === candidate && previousDecision.situationClass === situation;
+    previousDecision !== null &&
+    previousCandidate === candidate &&
+    previousDecision.situationClass === situation;
   const consecutive = sameSignalAsPrevious ? (previousDecision?.hysteresisState.consecutiveSignalTicks ?? 0) + 1 : 1;
 
   if (candidate !== 'HOLD' && consecutive < required) {
@@ -212,12 +223,13 @@ function withHysteresis(
       'NOT_DISPATCHED_SHADOW',
       consecutive,
       required,
+      candidate,
     );
   }
   if (candidate !== 'HOLD' && mode === 'SHADOW') {
-    return decision(input, candidate, situation, [...candidateReasons, 'VETO_MODE_SHADOW'], 'NOT_DISPATCHED_SHADOW', consecutive, required);
+    return decision(input, candidate, situation, [...candidateReasons, 'VETO_MODE_SHADOW'], 'NOT_DISPATCHED_SHADOW', consecutive, required, candidate);
   }
-  return decision(input, candidate, situation, candidateReasons, 'NOT_DISPATCHED_SHADOW', consecutive, required);
+  return decision(input, candidate, situation, candidateReasons, 'NOT_DISPATCHED_SHADOW', consecutive, required, candidate);
 }
 
 function decision(
@@ -228,6 +240,7 @@ function decision(
   executionStatus: ApgDecision['executionStatus'],
   consecutiveSignalTicks: number,
   requiredSignalTicks: number,
+  candidateAction?: ApgExitAction,
 ): ApgDecision {
   return {
     decisionId: input.decisionId,
@@ -246,6 +259,10 @@ function decision(
     selectedAction,
     reasonCodes,
     executionStatus,
-    hysteresisState: { consecutiveSignalTicks, requiredSignalTicks },
+    hysteresisState: {
+      consecutiveSignalTicks,
+      requiredSignalTicks,
+      ...(candidateAction !== undefined ? { candidateAction } : {}),
+    },
   };
 }
