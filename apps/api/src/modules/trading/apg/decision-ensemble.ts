@@ -95,7 +95,7 @@ export function decideExit(input: ApgEnsembleInput): ApgDecision {
   if (thesis.invalid && thesis.severity === 'HARD') {
     candidate = 'CLOSE_FULL';
     candidateReasons = [`ACTION_CLOSE_THESIS_INVALIDATED:${thesis.reason}`];
-  } else if (situation === 'GENUINE_REVERSAL' && (expectedExitValue.marginOverHoldR ?? 0) > -0.05) {
+  } else if (situation === 'GENUINE_REVERSAL' && (expectedExitValue.marginOverHoldR ?? 0) > -0.15) {
     candidate = 'CLOSE_FULL';
     candidateReasons = ['ACTION_CLOSE_GENUINE_REVERSAL'];
   } else if (givebackFloor.shouldProtectNow && !holdSupported) {

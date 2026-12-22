@@ -104,14 +104,17 @@ export function classifyPullbackVersusReversal(input: ApgDetectorInput): ApgDete
   const adverseStreak = f.structure.consecutiveAdverseM1 ?? 0;
   const momentumAdverse = f.m1.bodyPressure < -0.25 && f.m1.momentum3 < -0.1;
 
-  // GENUINE REVERSAL: structure + momentum + depth all agree.
+  // GENUINE REVERSAL: rare and strict — replay-calibrated (2026-12-22
+  // qualification round 1 showed 3/5 votes fired on ordinary pullbacks and
+  // destroyed continuation winners; see docs/research/apg/03-replay-study.md).
+  // Now: structure break is MANDATORY, depth >= 1.8 ATR, and 4 of 5 votes.
   const reversalVotes =
     (structureBreak ? 1 : 0) +
     (momentumAdverse ? 1 : 0) +
-    (depthAtr !== null && depthAtr > 1.5 ? 1 : 0) +
+    (depthAtr !== null && depthAtr > 1.8 ? 1 : 0) +
     (adverseStreak >= 3 ? 1 : 0) +
     (f.m15.bodyPressure !== null && f.m15.bodyPressure < -0.2 ? 1 : 0);
-  if (reversalVotes >= 3) {
+  if (structureBreak && reversalVotes >= 4) {
     return {
       situationClass: 'GENUINE_REVERSAL',
       confidence: Math.min(0.95, 0.5 + 0.09 * reversalVotes),
@@ -126,7 +129,7 @@ export function classifyPullbackVersusReversal(input: ApgDetectorInput): ApgDete
 
   // RECOVERABLE PULLBACK: shallow in ATR terms, momentum not broadly adverse,
   // higher-TF trend not rolled over.
-  const shallow = depthAtr === null ? pullbackR < 0.25 : depthAtr < 1.2;
+  const shallow = depthAtr === null ? pullbackR < 0.25 : depthAtr < 1.8;
   const m5Intact = f.m5.emaSlope === null || f.m5.emaSlope > -0.25;
   const recoveryForming = f.m1.bodyPressure > 0.15 || f.m1.momentum3 > 0.05;
   if (shallow && m5Intact) {

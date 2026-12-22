@@ -25,6 +25,23 @@ export interface ApgThesisInput {
   maeR: number | null;
 }
 
+/**
+ * Volatility-scaled MAE budget: a fixed R budget is too tight for entries
+ * whose stop is narrower than one ATR (tight-stop momentum entries routinely
+ * print >0.8R pullbacks as noise before running to target — replay round 3,
+ * 2026-12-22). The budget therefore widens with ATR/stop-distance, capped so
+ * it can never exceed the original hard stop (1R).
+ */
+export function effectiveMaeBudget(
+  route: ApgPositionFacts['strategyRoute'],
+  isM1: boolean,
+  atrR: number | null,
+): number {
+  const base = routeMaeBudget(route, isM1);
+  if (atrR === null || !Number.isFinite(atrR) || atrR <= 0) return base;
+  return Math.min(1.0, Math.max(base, 1.25 * atrR));
+}
+
 /** Route-specific adverse excursion budgets before entry thesis failure (R). */
 export function routeMaeBudget(
   route: ApgPositionFacts['strategyRoute'],
@@ -54,8 +71,13 @@ export function evaluateThesisInvalidation(input: ApgThesisInput): ApgThesisVerd
     return { invalid: false, reason: 'NO_EVIDENCE' };
   }
 
-  // 1. MAE budget: the excursion the route is allowed to survive.
-  const budget = routeMaeBudget(facts.strategyRoute, facts.isM1Strategy);
+  // 1. MAE budget: the excursion the route is allowed to survive
+  //    (volatility-scaled — see effectiveMaeBudget).
+  const budget = effectiveMaeBudget(
+    facts.strategyRoute,
+    facts.isM1Strategy,
+    features.volatility.atrR,
+  );
   if (maeR !== null && maeR <= -budget && currentR < 0) {
     return { invalid: true, reason: 'MAE_BUDGET_EXCEEDED', severity: 'HARD' };
   }
@@ -67,7 +89,7 @@ export function evaluateThesisInvalidation(input: ApgThesisInput): ApgThesisVerd
   const momentum3 = features.m1.momentum3;
   const momentumAgainst =
     bodyPressure !== null && momentum3 !== null && bodyPressure < -0.25 && momentum3 < -0.1;
-  if (structureBreak && momentumAgainst && currentR < 0.15) {
+  if (structureBreak && momentumAgainst && currentR < -0.25) {
     return { invalid: true, reason: 'STRUCTURE_INVALIDATED', severity: 'HARD' };
   }
 
