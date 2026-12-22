@@ -62,3 +62,9 @@ services/ai-engine/models/*.json
 
 # Local private research audit outputs
 var/shadow-audits/
+
+# IREX-APG-002 §8: generated research datasets do NOT belong in the repo.
+# Regenerate with scripts/apg/build-replay-lifecycles.py + apg-replay(-v2).ts;
+# preserved copies ship in the delivery package (apg002-research-artifacts/).
+artifacts/apg/replay-lifecycles.jsonl
+artifacts/apg/replay-decisions*.jsonl
