@@ -23,6 +23,16 @@ import { api } from "@/lib/api";
 type ProtectionState = "ACTIVE" | "NOT_TRIGGERED" | "UNAVAILABLE";
 type Action = "KEEP_PROTECTION" | "RESET_AND_RESUME";
 
+const liveLedgerExplanations = {
+  NO_RECORD: "No independently reviewed reset approval is on file for this risk period.",
+  REVIEW_RECORDED: "A review is on file; it does not authorize trading.",
+  RECEIPT_RECORDED: "A reset receipt is on file; it does not authorize trading.",
+  REVOKED: "The recorded review was revoked.",
+  OUTSIDE_REVIEW_WINDOW: "The recorded review is outside its valid risk period.",
+  UNVERIFIED: "The review record could not be verified.",
+} as const;
+type ReviewedLiveResetLedgerStatus = keyof typeof liveLedgerExplanations;
+
 interface ProtectionStatusView {
   supported: true;
   brokerConnectionId: string;
@@ -48,6 +58,7 @@ interface ProtectionStatusView {
     liveResetAuthorization: {
       mode: "FAIL_CLOSED_PENDING_REVIEW";
       available: false;
+      ledgerStatus?: ReviewedLiveResetLedgerStatus;
       outstandingRequirements: string[];
     } | null;
     decisionsToday: number;
@@ -251,6 +262,12 @@ function AccountNotice({
   const livePendingReview =
     decisions.resetAndResumeRefusal === "LIVE_PROTECTION_RESET_REQUIRES_APPROVED_REVIEW";
 
+  const liveLedgerStatus = decisions.liveResetAuthorization?.ledgerStatus;
+  const liveLedgerExplanation =
+    liveLedgerStatus && Object.prototype.hasOwnProperty.call(liveLedgerExplanations, liveLedgerStatus)
+      ? liveLedgerExplanations[liveLedgerStatus]
+      : "A separately reviewed LIVE protection-reset approval is required.";
+
   if (p.state === "NOT_TRIGGERED") {
     return (
       <p role="status" className="ai-live-notices__empty" data-testid="daily-loss-protection-clear">
@@ -405,10 +422,7 @@ function AccountNotice({
             data-testid="live-reset-pending-review"
             title={decisions.liveResetAuthorization?.outstandingRequirements.join(" · ")}
           >
-            Reset &amp; resume is disabled for LIVE: it requires a separately reviewed LIVE
-            protection-reset approval that does not exist yet. Outstanding: an explicit reviewed
-            approval, reviewed guard treatment of a LIVE reset window, broker reconciliation proof,
-            and audit + rollback evidence.
+            Reset &amp; resume is disabled for LIVE. {liveLedgerExplanation}
           </span>
         ) : null}
       </div>

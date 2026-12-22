@@ -75,3 +75,22 @@ test('a receipt cannot be created for another risk period', async () => {
     [owner, reviewer, revision, policy]);
   await assert.rejects(receipt(rows[0].id, 'stale'), /current independently reviewed/);
 });
+
+test('status reads only the authenticated account and never grants trading authority', async () => {
+  const { readReviewedLiveResetLedgerStatus: status } =
+    require('../../apps/api/src/modules/trading/reviewed-live-reset-ledger-status.ts');
+  const day = (await db.query('SELECT current_date::text AS day')).rows[0].day;
+  const query = async (sql, params) => (await db.query(sql, params)).rows;
+  const scope = { ownerUserId: owner, logicalAccountKey: 'status-account', currency: 'USD', day };
+  assert.equal(await status(query, scope), 'NO_RECORD');
+  const id = await approve('status-account');
+  assert.equal(await status(query, scope), 'REVIEW_RECORDED');
+  assert.equal(await status(query, {...scope, ownerUserId: reviewer}), 'NO_RECORD');
+  assert.equal(await status(query, {...scope, day: '2000-01-01'}), 'NO_RECORD');
+  assert.equal(await status(query, {...scope, currency: 'EUR'}), 'UNVERIFIED');
+  await receipt(id, 'status-reset');
+  assert.equal(await status(query, scope), 'RECEIPT_RECORDED');
+  await db.query('INSERT INTO trading.reviewed_live_reset_revocations (approval_id, actor_user_id) VALUES ($1,$2)', [id, reviewer]);
+  assert.equal(await status(query, scope), 'REVOKED');
+  assert.equal(await status(async () => { throw new Error('no database'); }, scope), 'UNVERIFIED');
+});

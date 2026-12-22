@@ -197,7 +197,7 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
     render(<DailyLossProtectionNotice brokerConnectionId="account-a" accountType="LIVE" />);
     await act(async () => {});
     const pending = screen.getByTestId("live-reset-pending-review");
-    expect(pending).toHaveTextContent(/requires a separately reviewed LIVE protection-reset approval/);
+    expect(pending).toHaveTextContent(/A separately reviewed LIVE protection-reset approval is required/);
     expect(
       screen.queryByTestId(/reset-and-resume/i as never),
     ).toBeNull();
@@ -208,6 +208,27 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
         return body.action === "RESET_AND_RESUME";
       }),
     ).toBe(false);
+  });
+
+  it("reports a real review record without exposing an executable LIVE button", async () => {
+    const response = statusResponse();
+    request.mockResolvedValue({
+      ...response,
+      ownerDecisions: {
+        ...response.ownerDecisions,
+        liveResetAuthorization: {
+          ...response.ownerDecisions.liveResetAuthorization,
+          ledgerStatus: "REVIEW_RECORDED",
+        },
+      },
+    });
+    render(<DailyLossProtectionNotice brokerConnectionId="account-a" accountType="LIVE" />);
+    await act(async () => {});
+    expect(screen.getByTestId("live-reset-pending-review")).toHaveTextContent(
+      "A review is on file; it does not authorize trading.",
+    );
+    expect(screen.queryByTestId("reset-and-resume")).toBeNull();
+    expect(decisionCalls()).toHaveLength(0);
   });
 
   it("DEMO Reset & Resume requires the explicit acknowledgement then displays the reset outcome", async () => {

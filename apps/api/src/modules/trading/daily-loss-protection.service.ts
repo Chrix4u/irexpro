@@ -24,6 +24,10 @@ import {
 import { AuditAction } from '../../common/enums/audit-action.enum';
 import { AuditSeverity } from '../audit/entities/audit-log.entity';
 import { AuditService } from '../audit/audit.service';
+import {
+  readReviewedLiveResetLedgerStatus,
+  type ReviewedLiveResetLedgerStatus,
+} from './reviewed-live-reset-ledger-status';
 import { TradingService } from './trading.service';
 
 /**
@@ -547,6 +551,17 @@ export class DailyLossProtectionService {
       ? {
           mode: 'FAIL_CLOSED_PENDING_REVIEW' as const,
           available: false as const,
+          ledgerStatus: supportedLive
+            ? await readReviewedLiveResetLedgerStatus(
+                (sql, parameters) => this.dataSource.query(sql, parameters),
+                {
+                  ownerUserId: scope.connection.userId,
+                  logicalAccountKey: scope.logicalAccountKey,
+                  currency: scope.accountCurrency,
+                  day: riskPeriodDate,
+                },
+              )
+            : ('UNVERIFIED' as const),
           outstandingRequirements: [
             'An explicit, independently reviewed LIVE protection-reset approval for this exact account',
             'Reviewed allocation-guard treatment of a LIVE reset window (the LIVE guard charges gross losses since the allocation day boundary, reset-blind)',
@@ -970,6 +985,7 @@ export interface DailyLossProtectionStatus {
     liveResetAuthorization: {
       mode: 'FAIL_CLOSED_PENDING_REVIEW';
       available: false;
+      ledgerStatus: ReviewedLiveResetLedgerStatus;
       outstandingRequirements: string[];
     } | null;
     decisionsToday: number;
