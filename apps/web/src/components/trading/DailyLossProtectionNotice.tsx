@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useId } from "react";
 import { api } from "@/lib/api";
 
 /**
@@ -12,10 +12,7 @@ import { api } from "@/lib/api";
  * - KEEP_PROTECTION records a durable, append-only server acknowledgement
  *   (never a client-only dismissal that hides the warning without changing
  *   the protection state — the verified finding this component fixes).
- * - RESET_AND_RESUME executes only where the server marks it available
- *   (DEMO). For LIVE accounts the server reports
- *   LIVE_PROTECTION_RESET_REQUIRES_APPROVED_REVIEW: the button renders as a
- *   non-executing pending-approval notice — there is no client-side bypass.
+ * - RESET_AND_RESUME follows account-scoped server availability and requires explicit acknowledgement.
  * - A failed server decision never implies resumed trading; errors surface
  *   verbatim under the actions.
  */
@@ -49,6 +46,13 @@ interface ProtectionStatusView {
       mode: "FAIL_CLOSED_PENDING_REVIEW";
       available: false;
       outstandingRequirements: string[];
+    } | {
+      mode: "APPROVED_REVIEW_ACTIVE";
+      available: true;
+      approvalReference: string;
+      additionalRiskBudgetUsd: string;
+      expiresAt: string;
+      outstandingRequirements: [];
     } | null;
     decisionsToday: number;
     lastAcknowledgement: {
@@ -132,17 +136,22 @@ function AccountNotice({
   const [kept, setKept] = useState<{ at: string; waitSeconds: number } | null>(null);
   const [resetOutcome, setResetOutcome] = useState<{ at: string; message: string } | null>(null);
   const [resetArmed, setResetArmed] = useState<string | null>(null);
-  const requestIdRef = useRef<string | null>(null);
+  const requestIdRef = useRef<Partial<Record<Action, string>>>({});
+  const inFlight = useRef(false);
+  const dialogId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const resetButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
 
-  const nextRequestId = useCallback((): string => {
+  const nextRequestId = useCallback((action: Action): string => {
     // One id per explicit action attempt: retries of the same attempt converge
     // on the server (idempotent); a new attempt generates a fresh id.
-    if (requestIdRef.current === null) {
-      requestIdRef.current =
+    if (!requestIdRef.current[action]) {
+      requestIdRef.current[action] =
         globalThis.crypto?.randomUUID?.() ??
         `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     }
-    return requestIdRef.current;
+    return requestIdRef.current[action]!;
   }, []);
 
   const poll = useCallback(async (): Promise<void> => {
@@ -151,7 +160,7 @@ function AccountNotice({
         `/trading/daily-loss/protection-status?brokerConnectionId=${encodeURIComponent(brokerConnectionId)}`,
       );
       const view = readStatus(raw);
-      if (!view || view.accountType !== accountType) {
+      if (!view || view.accountType !== accountType || view.brokerConnectionId !== brokerConnectionId) {
         setStatus(null);
         setState("unavailable");
         return;
@@ -168,7 +177,7 @@ function AccountNotice({
         );
       }
       if (view.protection.state !== "ACTIVE") setKept(null);
-      if (view.protection.state !== "ACTIVE" || resetOutcome) setResetArmed(null);
+      if (view.protection.state !== "ACTIVE" || !view.ownerDecisions.resetAndResumeAvailable || resetOutcome) setResetArmed(null);
       setState("current");
     } catch {
       setStatus(null);
@@ -192,6 +201,12 @@ function AccountNotice({
 
   const decide = useCallback(
     async (action: Action) => {
+      if (inFlight.current || status?.protection.state !== "ACTIVE") return;
+      if (action === "KEEP_PROTECTION" && !status.ownerDecisions.keepProtectionAvailable) return;
+      if (action === "RESET_AND_RESUME" && (resetArmed !== "armed" || !status.ownerDecisions.resetAndResumeAvailable ||
+          (accountType === "LIVE" && (status.ownerDecisions.liveResetAuthorization?.available !== true ||
+           Date.parse(status.ownerDecisions.liveResetAuthorization.expiresAt) <= Date.now())))) return;
+      inFlight.current = true;
       setBusy(true);
       setError(null);
       try {
@@ -209,26 +224,52 @@ function AccountNotice({
             brokerConnectionId,
             action,
             acknowledged: true,
-            requestId: nextRequestId(),
+            requestId: nextRequestId(action),
           }),
         });
+        if (result?.recorded || result?.duplicate || result?.resetApplied) delete requestIdRef.current[action];
         if (action === "KEEP_PROTECTION") {
           if (result && (result.recorded || result.duplicate) && result.decisionAt) {
             setKept({ at: result.decisionAt, waitSeconds: status?.protection.remainingWaitSeconds ?? 0 });
           }
         } else if (result?.resetApplied && result.reset?.resetAt) {
           setResetOutcome({ at: result.reset.resetAt, message: result.reset.message });
+          setResetArmed(null);
         }
       } catch (err) {
         // A failed decision never implies kept or resumed trading.
         setError(err instanceof Error ? err.message : "The decision could not be recorded.");
       } finally {
         setBusy(false);
-        requestIdRef.current = null; // a new attempt gets a fresh id
+        inFlight.current = false;
       }
     },
-    [brokerConnectionId, nextRequestId, status],
+    [accountType, brokerConnectionId, nextRequestId, status, resetArmed],
   );
+
+  const modalOpen = resetArmed !== null;
+  useEffect(() => {
+    if (!modalOpen) return;
+    cancelRef.current?.focus();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !inFlight.current) setResetArmed(null);
+      if (event.key === "Tab") {
+        const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)") ?? []);
+        if (!controls.length) return;
+        const first = controls[0], last = controls[controls.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      }
+    };
+    document.addEventListener("keydown", keydown);
+    return () => {
+      document.removeEventListener("keydown", keydown);
+      document.body.style.overflow = previousOverflow;
+      resetButtonRef.current?.focus();
+    };
+  }, [modalOpen]);
 
   if (state === "checking") {
     return (
@@ -248,8 +289,10 @@ function AccountNotice({
 
   const p = status.protection;
   const decisions = status.ownerDecisions;
-  const livePendingReview =
-    decisions.resetAndResumeRefusal === "LIVE_PROTECTION_RESET_REQUIRES_APPROVED_REVIEW";
+  const authorization = decisions.liveResetAuthorization;
+  const livePendingReview = accountType === "LIVE" && authorization?.available !== true;
+  const canReset = decisions.resetAndResumeAvailable && !livePendingReview &&
+    (accountType !== "LIVE" || (authorization?.available === true && Date.parse(authorization.expiresAt) > Date.now()));
 
   if (p.state === "NOT_TRIGGERED") {
     return (
@@ -294,7 +337,7 @@ function AccountNotice({
         </p>
         <p className="portfolio-brake-alert__fine">
           All other risk checks (stop-loss, margin, drawdown, exposure) remain active.{" "}
-          {livePendingReview ? "" : ""}
+
         </p>
       </div>
     );
@@ -358,60 +401,55 @@ function AccountNotice({
         <button
           type="button"
           className="btn btn--sm btn--primary"
-          disabled={busy}
+          disabled={busy || !decisions.keepProtectionAvailable}
           onClick={() => void decide("KEEP_PROTECTION")}
           data-testid="keep-protection"
         >
           {busy ? "Recording…" : "Keep protection"}
         </button>
-        {accountType === "DEMO" && decisions.resetAndResumeAvailable ? (
-          resetArmed ? (
-            <>
-              <label className="portfolio-brake-checkbox" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <input
-                  type="checkbox"
-                  checked={resetArmed === "armed"}
-                  onChange={(e) => setResetArmed(e.target.checked ? "armed" : "seen")}
-                  data-testid="reset-acknowledgement"
-                />
-                <span>
-                  I understand this resets the daily-loss protection period and immediately resumes
-                  automated trading on this DEMO account. Historical losses stay recorded.
-                </span>
-              </label>
-              <button
-                type="button"
-                className="btn btn--sm btn--danger"
-                disabled={resetArmed !== "armed" || busy}
-                onClick={() => void decide("RESET_AND_RESUME")}
-                data-testid="reset-and-resume-confirm"
-              >
-                {busy ? "Resetting…" : "Reset & resume trading"}
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              className="btn btn--sm btn--danger"
-              onClick={() => setResetArmed("seen")}
-              data-testid="reset-and-resume"
-            >
-              Reset & resume trading
-            </button>
-          )
-        ) : livePendingReview ? (
-          <span
-            className="portfolio-brake-alert__fine"
-            data-testid="live-reset-pending-review"
-            title={decisions.liveResetAuthorization?.outstandingRequirements.join(" · ")}
-          >
-            Reset &amp; resume is disabled for LIVE: it requires a separately reviewed LIVE
-            protection-reset approval that does not exist yet. Outstanding: an explicit reviewed
-            approval, reviewed guard treatment of a LIVE reset window, broker reconciliation proof,
-            and audit + rollback evidence.
-          </span>
-        ) : null}
+        <button type="button" ref={resetButtonRef} className="btn btn--sm btn--danger"
+          disabled={busy || !canReset} onClick={() => setResetArmed("seen")} data-testid="reset-and-resume">
+          Reset &amp; resume trading
+        </button>
       </div>
+      {livePendingReview && (
+        <div className="portfolio-brake-alert__fine" data-testid="live-reset-pending-review">
+          Reset &amp; resume requires a separately reviewed LIVE protection-reset approval.
+          <ul>{authorization?.outstandingRequirements.map((requirement) => <li key={requirement}>{requirement}</li>)}</ul>
+        </div>
+      )}
+      {modalOpen && canReset && (
+        <div className="portfolio-brake-overlay">
+          <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={dialogId}
+            className="portfolio-brake-dialog" style={{maxHeight: "90dvh", overflowY: "auto", overflowWrap: "anywhere"}}>
+            <h2 id={dialogId}>Reset &amp; resume trading — {accountType}</h2>
+            <p>Recorded losses: USD {p.recordedLossUsd}</p>
+            <p>Loss cap: USD {p.capUsd}</p>
+            <p>Cap basis: USD {p.capBasisUsd}</p>
+            {accountType === "LIVE" && authorization?.available === true && (
+              <>
+                <p>Approval reference: {authorization.approvalReference}</p>
+                <p>Additional risk budget: USD {authorization.additionalRiskBudgetUsd}</p>
+                <p>Approval expires: {new Date(authorization.expiresAt).toLocaleString()}</p>
+              </>
+            )}
+            <label className="portfolio-brake-checkbox" style={{display: "flex", alignItems: "start", gap: 8}}>
+              <input type="checkbox" checked={resetArmed === "armed"} disabled={busy}
+                onChange={(e) => setResetArmed(e.target.checked ? "armed" : "seen")} data-testid="reset-acknowledgement" />
+              <span>I acknowledge the additional loss exposure. Historical losses remain recorded and other risk checks still apply.</span>
+            </label>
+            {error && <p role="alert">{error}</p>}
+            <div className="flex flex-wrap gap-2">
+              <button ref={cancelRef} type="button" className="btn btn--secondary" disabled={busy}
+                onClick={() => setResetArmed(null)}>Cancel</button>
+              <button type="button" className="btn btn--danger" disabled={busy || resetArmed !== "armed"}
+                onClick={() => void decide("RESET_AND_RESUME")} data-testid="reset-and-resume-confirm">
+                {busy ? "Resetting…" : "Confirm reset & resume"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

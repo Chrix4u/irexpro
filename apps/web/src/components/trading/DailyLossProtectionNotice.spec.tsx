@@ -192,15 +192,13 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
     ).toHaveTextContent("USD 420");
   });
 
-  it("LIVE Reset & Resume renders as a non-executing pending-review notice (no button, no POST)", async () => {
+  it("LIVE Reset & Resume is disabled pending review (no POST)", async () => {
     request.mockResolvedValue(statusResponse());
     render(<DailyLossProtectionNotice brokerConnectionId="account-a" accountType="LIVE" />);
     await act(async () => {});
     const pending = screen.getByTestId("live-reset-pending-review");
     expect(pending).toHaveTextContent(/requires a separately reviewed LIVE protection-reset approval/);
-    expect(
-      screen.queryByTestId(/reset-and-resume/i as never),
-    ).toBeNull();
+    expect(screen.getByTestId("reset-and-resume")).toBeDisabled();
     // No decision request was ever issued for RESET_AND_RESUME.
     expect(
       decisionCalls().some(([, opts]) => {
@@ -208,6 +206,33 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
         return body.action === "RESET_AND_RESUME";
       }),
     ).toBe(false);
+  });
+
+  it("approved LIVE opens a modal with approval facts and retries with the same request ID", async () => {
+    const approved = statusResponse({
+      ownerDecisions: {
+        keepProtectionAvailable: true, resetAndResumeAvailable: true, resetAndResumeRefusal: null,
+        liveResetAuthorization: { mode: "APPROVED_REVIEW_ACTIVE", available: true,
+          approvalReference: "review-123", additionalRiskBudgetUsd: "50",
+          expiresAt: "2026-12-22T23:00:00Z", outstandingRequirements: [] },
+        decisionsToday: 0, lastAcknowledgement: null,
+      },
+    });
+    request.mockImplementation((path: string) => path === "/trading/daily-loss/protection-decision"
+      ? Promise.reject(new Error("Network unavailable")) : Promise.resolve(approved));
+    render(<DailyLossProtectionNotice brokerConnectionId="account-a" accountType="LIVE" />);
+    await act(async () => {});
+    fireEvent.click(screen.getByTestId("reset-and-resume"));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("review-123");
+    expect(dialog).toHaveTextContent("USD 50");
+    expect(dialog).toHaveTextContent("USD 420");
+    expect(screen.getByTestId("reset-and-resume-confirm")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("reset-acknowledgement"));
+    await act(async () => { fireEvent.click(screen.getByTestId("reset-and-resume-confirm")); });
+    await act(async () => { fireEvent.click(screen.getByTestId("reset-and-resume-confirm")); });
+    expect(decisionCalls()).toHaveLength(2);
+    expect(JSON.parse(decisionCalls()[0][1].body)).toEqual(JSON.parse(decisionCalls()[1][1].body));
   });
 
   it("DEMO Reset & Resume requires the explicit acknowledgement then displays the reset outcome", async () => {
