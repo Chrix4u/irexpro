@@ -1,0 +1,8 @@
+{
+  "modelKind": "recovery-probability",
+  "version": "apg-recovery-ml-20261222",
+  "engine": "sklearn",
+  "trainingReportSha256": "fe9887d7cc60afab3bb04e0cd6b8b03db81463a1f36f67daa5bd3d0ecfa65c33",
+  "qualification": "SHADOW",
+  "note": "Pipeline validation artifact. NOT promoted: deterministic candidate failed qualification (doc 03); ML overlay requires production forensics data + re-qualification protocol."
+}
