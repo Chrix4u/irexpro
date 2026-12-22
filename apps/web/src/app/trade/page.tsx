@@ -34,6 +34,7 @@ import { api } from "@/lib/api";
 import { LotSizingEvidence, PositionLotSize } from "@/components/trading/LotSizingEvidence";
 import { AccountLiveRiskPolicy } from "@/components/trading/AccountLiveRiskPolicy";
 import { LiveAllocationLossNotice } from "@/components/trading/LiveAllocationLossNotice";
+import { ApgStatusPanel } from "@/components/trading/ApgStatusPanel";
 import { LiveSessionTelemetry } from "@/components/trading/LiveSessionTelemetry";
 import { readBrokerPreference, rememberBrokerPreference, resolveWorkspaceBrokerId } from "@/lib/trader-broker-preference";
 import { formatAgeSeconds } from "@/lib/duration";
@@ -3609,6 +3610,7 @@ export default function AiTradingPage() {
         {selectedBroker?.brokerId === "pepperstone-ctrader" &&
           selectedBroker.accountType === "LIVE" && (
             <LiveAllocationLossNotice brokerConnectionId={selectedBroker.id} />
+            <ApgStatusPanel />
           )}
         {!(automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active)) && !error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && !(selectedBroker?.brokerId === "pepperstone-ctrader" && selectedBroker.accountType === "LIVE") && (
           <p className="ai-live-notices__empty">No current trading notices.</p>

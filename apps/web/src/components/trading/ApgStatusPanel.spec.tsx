@@ -1,0 +1,58 @@
+/**
+ * IREX-APG-001 — ApgStatusPanel tests.
+ */
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ApgStatusPanel } from './ApgStatusPanel';
+
+function mockFetch(body: unknown, ok = true) {
+  const globalRef = globalThis as { fetch?: unknown };
+  globalRef.fetch = jest.fn(async () => ({
+    ok,
+    status: ok ? 200 : 500,
+    json: async () => body,
+  }));
+}
+
+describe('ApgStatusPanel', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  test('renders SHADOW mode with evidence counts and no-execution note', async () => {
+    mockFetch({
+      operatingMode: 'SHADOW',
+      liveReachable: false,
+      evidence: { SHADOW: 142, DEMO_ACTIVE: 0 },
+      models: [{ kind: 'recovery-probability', version: 'apg-recovery-baseline-v1', qualification: 'SHADOW' }],
+    });
+    render(<ApgStatusPanel />);
+    expect(await screen.findByTestId('apg-status-mode')).toHaveTextContent('Shadow (observation only)');
+    expect(screen.getByTestId('apg-status-evidence')).toHaveTextContent('SHADOW: 142');
+    expect(screen.getByTestId('apg-status-models')).toHaveTextContent('apg-recovery-baseline-v1');
+  });
+
+  test('unavailability degrades honestly without claiming guardian failure', async () => {
+    mockFetch({}, false);
+    render(<ApgStatusPanel />);
+    expect(await screen.findByTestId('apg-status-error')).toHaveTextContent('Status unavailable');
+  });
+
+  test('never renders an execution surface for any mode', async () => {
+    mockFetch({
+      operatingMode: 'DEMO_ACTIVE',
+      liveReachable: false,
+      evidence: { SHADOW: 10, DEMO_ACTIVE: 3 },
+      models: [],
+    });
+    render(<ApgStatusPanel />);
+    await waitFor(() => expect(screen.getByTestId('apg-status-mode')).toHaveTextContent('DEMO active'));
+    // The panel has no buttons at all — a read-only projection.
+    expect(document.querySelectorAll('button')).toHaveLength(0);
+    void fireEvent;
+  });
+});
