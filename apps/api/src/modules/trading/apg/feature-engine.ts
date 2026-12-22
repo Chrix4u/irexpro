@@ -172,6 +172,13 @@ function bodyPressure(candle: ApgM1Candle, sign: number): number | null {
 /** Detect same-side structure break on the composed bars (HH/HL for BUY). */
 function structureBreak(bars: ComposedBar[], sign: number, lookback: number): boolean | null {
   if (bars.length < lookback + 2) return null;
+  return barBreaksStructure(bars, sign, lookback);
+}
+
+/** Structure-break test for the newest bar of a window (v2 helper: also used
+ * to measure break age — how many completed M5 bars ago the break happened). */
+function barBreaksStructure(bars: ComposedBar[], sign: number, lookback: number): boolean | null {
+  if (bars.length < lookback + 2) return null;
   const window = bars.slice(0, lookback + 2); // newest first
   const pivot = (bar: ComposedBar) => (sign > 0 ? bar.low : bar.high);
   const peak = (bar: ComposedBar) => (sign > 0 ? bar.high : bar.low);
@@ -186,6 +193,19 @@ function structureBreak(bars: ComposedBar[], sign: number, lookback: number): bo
   // beyond the prior extreme against the trade direction.
   if (sign > 0) return latest.close < lastPivot && latest.close < lastPeak;
   return latest.close > lastPivot && latest.close > lastPeak;
+}
+
+/** v2: completed M5 bars since the most recent structure break (null when the
+ *  window is too short or no break is present in it). Fresh breaks (age 0–1)
+ *  are unconfirmed; aged breaks that persisted are stronger evidence. */
+function breakAgeBars(bars: ComposedBar[], sign: number, lookback: number, maxScan: number): number | null {
+  if (bars.length < lookback + 2) return null;
+  for (let offset = 0; offset < Math.min(maxScan, bars.length - lookback - 2); offset++) {
+    const broke = barBreaksStructure(bars.slice(offset), sign, lookback);
+    if (broke === null) return null;
+    if (broke) return offset;
+  }
+  return null;
 }
 
 function sessionPhase(utcHour: number): string {
@@ -266,8 +286,27 @@ export function buildApgFeatureVector(input: ApgFeatureInput): ApgFeatureVector 
   const atr = atrR(completed, 14, riskPriceDistance);
   const realizedVol = realizedVolR(completed, 20, sign, riskPriceDistance);
 
-  // Structure.
+  // v2: higher-timeframe alignment — blends M15/H1/H4 EMA slopes into one
+  // signed quantity in [-1, +1]: positive = aligned with the trade.
+  const htfAlignment = (() => {
+    const weights: Array<[number | null, number]> = [
+      [m15Slope, 0.4],
+      [h1Slope, 0.4],
+      [h4Slope, 0.2],
+    ];
+    let acc = 0;
+    let wsum = 0;
+    for (const [slope, weight] of weights) {
+      if (slope === null || !Number.isFinite(slope)) continue;
+      acc += weight * Math.max(-1, Math.min(1, slope / 0.3));
+      wsum += weight;
+    }
+    return wsum > 0 ? acc / wsum : null;
+  })();
+
+  // Structure (v2: + break age and retrace deceleration).
   const structure = structureBreak(m5Bars, sign, 12);
+  const breakAge = structure === true ? breakAgeBars(m5Bars, sign, 12, 12) : null;
   const pullbackDepthAtr =
     atr !== null && atr > 0 && risk !== null
       ? Math.max(0, lifecycle.peakR - lifecycle.currentR) / atr
@@ -282,16 +321,45 @@ export function buildApgFeatureVector(input: ApgFeatureInput): ApgFeatureVector 
     return count;
   })();
 
-  // Profit velocity over the last 5 minutes, R/minute.
-  const profitVelocityR = (() => {
-    if (risk === null || completed.length < 6) return null;
-    const then = completed[5].close;
-    const now5 = completed[0].close;
-    return ((sign * (now5 - then)) / riskPriceDistance!) * (risk > 0 ? 1 : 1) / 5;
+  // Profit velocity over the last 5 minutes, R/minute (v2: also the PRIOR
+  // 5-minute window, for deceleration detection).
+  const velocityOf = (fromOffset: number, toOffset: number): number | null => {
+    if (risk === null || completed.length <= Math.max(fromOffset, toOffset) || riskPriceDistance === null) return null;
+    const p1 = completed[toOffset].close;
+    const p0 = completed[fromOffset].close;
+    return ((sign * (p1 - p0)) / riskPriceDistance) / Math.max(1, fromOffset - toOffset);
+  };
+  const profitVelocityR = velocityOf(5, 0);
+  const profitVelocityPrevR = velocityOf(10, 5);
+
+  const retraceDecelerating = (() => {
+    if (profitVelocityR === null || profitVelocityPrevR === null) return null;
+    // MATERIAL deceleration only: the current window turned up, or the
+    // adverse speed shrank by at least 30% — epsilon differences on a steady
+    // decline are noise, not a V-signature (scenario E evidence, 2026-12-22).
+    if (profitVelocityR >= 0) return profitVelocityPrevR < 0;
+    return profitVelocityPrevR < 0 && profitVelocityR > 0.7 * profitVelocityPrevR;
   })();
 
+  // v2: adverse persistence — fraction of the last 8 completed bars with
+  // adverse body pressure (smoother than the 3-bar streak).
+  const adverseBarFraction8 =
+    completed.length >= 8
+      ? completed.slice(0, 8).filter((c) => {
+          const pressure = bodyPressure(c, sign);
+          return pressure !== null && pressure < -0.2;
+        }).length / 8
+      : null;
+
+  // v2: momentum3 as of the previous completed bar (deceleration signal).
+  const momentum3Prev =
+    completed.length >= 5
+      ? (sign * (completed[1].close - completed[4].close)) /
+        Math.max(1e-9, Math.max(...completed.slice(1, 5).map((c) => c.high - c.low)))
+      : null;
+
   return {
-    schemaVersion: 'apg-features-v1',
+    schemaVersion: 'apg-features-v2',
     availability: {
       m1Candles: m1Available,
       m1Fresh,
@@ -313,23 +381,29 @@ export function buildApgFeatureVector(input: ApgFeatureInput): ApgFeatureVector 
     positionAgeMinutes: lifecycle.positionAgeMinutes,
     recoveryAttempts: lifecycle.recoveryAttempts.filter((a) => !a.resolved).length,
     profitVelocityR,
+    profitVelocityPrevR,
     m1: {
       bodyPressure: bodyPressureLatest,
       momentum3,
+      momentum3Prev,
       adverseBars,
       completedBars: completed.length,
       rangeExpansion,
       closeVsMid,
+      adverseBarFraction8,
     },
     m5: { emaSlope: m5Slope, bodyPressure: m5Pressure, completedBars: m5Bars.length },
     m15: { emaSlope: m15Slope, bodyPressure: m15Pressure, completedBars: m15Bars.length },
     h1: { emaSlope: h1Slope, completedBars: h1Bars.length },
     h4: { emaSlope: h4Slope, completedBars: h4Bars.length },
+    htfAlignment,
     volatility: { atrR: atr, realizedVolR: realizedVol, spreadExpansionRatio },
     structure: {
       structureBreak: structure,
       pullbackDepthAtr,
       consecutiveAdverseM1,
+      breakAgeBars: breakAge,
+      retraceDecelerating,
     },
     session: {
       phase: sessionPhase(observedAt.getUTCHours()),

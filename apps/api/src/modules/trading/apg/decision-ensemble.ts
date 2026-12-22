@@ -1,14 +1,27 @@
 /**
- * IREX-APG-001 — Intelligent Exit Decision Ensemble (Phase 13).
+ * IREX-APG-002 — Intelligent Exit Decision Ensemble v2 (remediation §2).
  *
- * One decision per position per tick. Combines:
- *   1. deterministic detector verdict (exhaustion / reversal / pullback /
- *      continuation / deteriorated),
- *   2. thesis invalidation verdict,
- *   3. dynamic giveback floor,
- *   4. expected exit value arbitration,
- * into a single action with stable reason codes, hysteresis and fail-closed
- * vetoes. Pure function of decision-time inputs — fully replayable.
+ * ARBITRATION AUTHORITY (the APG-001 defect, fixed):
+ * APG-001 listed heuristic reversal classes as EMERGENCY, letting a detector
+ * verdict bypass EV arbitration (margin gate was merely > −0.15). v2:
+ *
+ *   MANDATORY (may bypass EV — preserved per §2):
+ *     · fail-closed vetoes (mode, data, risk, mark freshness)
+ *     · thesis HARD invalidation (confirmed MAE/structure failure)
+ *     · execution-safety invariants (never-widen, min-lot, idempotency)
+ *
+ *   OPTIONAL (EV-arbitrated — everything else):
+ *     · every heuristic-detector class (incl. PERSISTENT_REVERSAL and
+ *       ADVERSE_STRUCTURAL_CHANGE) is EVIDENCE: it shapes the candidate and
+ *       the giveback floor, but an exit acts ONLY when its EV clears the
+ *       uncertainty-scaled required margin over HOLD;
+ *     · the required margin accounts for: executable net profit, hold EV,
+ *       peak recovery probability, adverse continuation probability,
+ *       transaction costs, prediction uncertainty and the opportunity cost
+ *       of premature closure (all explicit on the EV result).
+ *
+ * One decision per position per tick. Pure function of decision-time inputs
+ * — fully replayable.
  */
 import {
   ApgDecision,
@@ -40,10 +53,13 @@ export interface ApgEnsembleInput {
   decisionId: string;
 }
 
-/** Signal persistence required before an action dispatches (2 ticks = 10 s). */
+/** Signal persistence required before a non-emergency action dispatches. */
 const HYSTERESIS_TICKS_NORMAL = 2;
-/** Emergency classes dispatch on the first tick. */
-const EMERGENCY_CLASSES: readonly ApgSituationClass[] = ['GENUINE_REVERSAL', 'THESIS_INVALIDATED'];
+/** Thesis HARD invalidation is the ONLY heuristic that may close without EV
+ *  arbitration (it is the mandatory safety class; see thesis-invalidation v2
+ *  for the confirmation requirements that gate it). */
+const isMandatoryExit = (thesis: ApgThesisVerdict): boolean =>
+  thesis.invalid && thesis.severity === 'HARD';
 
 export function decideExit(input: ApgEnsembleInput): ApgDecision {
   const {
@@ -78,87 +94,130 @@ export function decideExit(input: ApgEnsembleInput): ApgDecision {
     return decision(input, 'HOLD', 'INDETERMINATE', ['VETO_MARK_STALE'], 'NOT_DISPATCHED_SHADOW', 0, 1);
   }
 
-  // ── Situation + thesis resolution ───────────────────────────────────────
+  // ── Situation resolution (evidence grades; thesis outranks the detector) ─
   let situation: ApgSituationClass = detector.situationClass;
   if (thesis.invalid) situation = 'THESIS_INVALIDATED';
-  if (detector.situationClass === 'GENUINE_REVERSAL') situation = 'GENUINE_REVERSAL';
 
-  // ── Candidate action ────────────────────────────────────────────────────
-  let candidate: ApgExitAction = 'HOLD';
-  let candidateReasons: string[] = [];
+  // ── MANDATORY exit: thesis HARD invalidation (confirmed failure) ────────
+  if (isMandatoryExit(thesis)) {
+    const mandatory = ['ACTION_CLOSE_THESIS_INVALIDATED:' + thesis.reason];
+    return withHysteresis(input, situation, 'CLOSE_FULL', mandatory, 1);
+  }
+
+  // ── OPTIONAL exits: everything below is EV-arbitrated ───────────────────
+  const evMargin = expectedExitValue.marginOverHoldR;
+  const requiredMargin = expectedExitValue.requiredMarginR ?? 0.15;
+  const evQualifies =
+    evMargin !== null && evMargin >= requiredMargin;
+  const classificationUncertain = (detector.uncertainty ?? 0) >= 0.7;
 
   const recoveryToPeak15m = recovery.find((r) => r.target === 'PEAK')?.byHorizon[15] ?? null;
   const holdSupported =
     situation === 'CONTINUATION_LIKELY' ||
+    situation === 'HEALTHY_PULLBACK' ||
+    situation === 'NORMAL_VOLATILITY' ||
+    situation === 'DEEP_RECOVERABLE_RETRACE' ||
     (situation === 'RECOVERABLE_PULLBACK' && (recoveryToPeak15m ?? 0) >= 0.45);
 
-  if (thesis.invalid && thesis.severity === 'HARD') {
-    candidate = 'CLOSE_FULL';
-    candidateReasons = [`ACTION_CLOSE_THESIS_INVALIDATED:${thesis.reason}`];
-  } else if (situation === 'GENUINE_REVERSAL' && (expectedExitValue.marginOverHoldR ?? 0) > -0.15) {
-    candidate = 'CLOSE_FULL';
-    candidateReasons = ['ACTION_CLOSE_GENUINE_REVERSAL'];
+  let candidate: ApgExitAction = 'HOLD';
+  let candidateReasons: string[] = [];
+
+  if (!evQualifies) {
+    // The EV engine says holding is at least as good as any exit (after
+    // costs, uncertainty and the opportunity cost of premature closure).
+    candidate = 'HOLD';
+    candidateReasons = holdSupported
+      ? ['OK_HOLD_RECOVERY_PROBABLE']
+      : ['OK_HOLD_RECOVERY_PROBABLE'];
+    if (evMargin !== null && evMargin < requiredMargin) {
+      candidateReasons.push(
+        `VETO_EV_MARGIN_BELOW_UNCERTAINTY_${evMargin.toFixed(3)}_LT_${requiredMargin.toFixed(3)}`,
+      );
+    } else {
+      candidateReasons.push('VETO_EV_MARGIN_BELOW_UNCERTAINTY');
+    }
+    if (classificationUncertain) candidateReasons.push('VETO_CLASSIFICATION_UNCERTAIN');
+    if (situation === 'DEEP_RECOVERABLE_RETRACE') candidateReasons.unshift('OK_HOLD_DEEP_RETRACE');
+    if (situation === 'NORMAL_VOLATILITY') candidateReasons.unshift('OK_HOLD_NOISE');
   } else if (givebackFloor.shouldProtectNow && !holdSupported) {
+    // EV qualifies AND the floor is breached AND the situation is not in the
+    // hold family: scale the exit by how much profit there is to protect.
     candidate = givebackFloor.floorR !== null && currentR > givebackFloor.floorR + 0.15 && peakR >= 0.8
       ? 'CLOSE_HALF'
       : 'CLOSE_FULL';
-    candidateReasons = ['ACTION_CLOSE_EV_NEGATIVE', 'GIVEBACK_FLOOR_BREACHED'];
+    candidateReasons = ['ACTION_CLOSE_EV_QUALIFIED', 'GIVEBACK_FLOOR_BREACHED'];
     if (situation === 'MOMENTUM_EXHAUSTION') candidateReasons.unshift('ACTION_CLOSE_MOMENTUM_EXHAUSTION');
-    if (situation === 'OPPORTUNITY_DETERIORATED') candidateReasons.unshift('ACTION_CLOSE_OPPORTUNITY_DETERIORATED');
-  } else if (situation === 'MOMENTUM_EXHAUSTION' && (expectedExitValue.marginOverHoldR ?? 0) > 0.03) {
+    if (situation === 'ADVERSE_STRUCTURAL_CHANGE' || situation === 'PERSISTENT_REVERSAL' || situation === 'GENUINE_REVERSAL') {
+      candidateReasons.unshift('ACTION_CLOSE_GENUINE_REVERSAL');
+    }
+  } else if (situation === 'MOMENTUM_EXHAUSTION' && expectedExitValue.bestAction === 'TIGHTEN_STOP') {
     candidate = 'TIGHTEN_STOP';
-    candidateReasons = ['ACTION_TIGHTEN_EXHAUSTION'];
+    candidateReasons = ['ACTION_TIGHTEN_EXHAUSTION', 'ACTION_CLOSE_EV_QUALIFIED'];
   } else if (
     thesis.invalid &&
     thesis.severity === 'SOFT' &&
-    (expectedExitValue.marginOverHoldR ?? 0) > 0
+    expectedExitValue.bestAction === 'CLOSE_FULL'
   ) {
     candidate = 'CLOSE_FULL';
-    candidateReasons = [`ACTION_CLOSE_THESIS_INVALIDATED:${thesis.reason}`];
+    candidateReasons = ['ACTION_CLOSE_EV_QUALIFIED', `ACTION_CLOSE_THESIS_INVALIDATED:${thesis.reason}`];
   } else if (
     givebackFloor.shouldProtectNow &&
     holdSupported &&
     givebackFloor.floorR !== null &&
     currentR <= givebackFloor.floorR
   ) {
-    // Floor breached but recovery probable: tighten, don't close.
+    // Floor breached but recovery probable and EV still favors exit-scale
+    // protection: tighten, don't close.
     candidate = 'TIGHTEN_STOP';
     candidateReasons = ['OK_TIGHTEN_FLOOR_ROSE', 'VETO_RECOVERY_PROBABLE'];
-  } else if (situation === 'CONTINUATION_LIKELY') {
-    candidate = 'HOLD';
-    candidateReasons = ['OK_HOLD_CONTINUATION'];
+  } else if (expectedExitValue.bestAction !== 'HOLD') {
+    // EV picked a non-hold action even without a floor breach (e.g. a deep
+    // adverse continuation probability with poor recovery odds).
+    candidate = expectedExitValue.bestAction;
+    candidateReasons = ['ACTION_CLOSE_EV_QUALIFIED', `BEST_${expectedExitValue.bestAction}`];
+    if (situation === 'CONTINUATION_LIKELY' || holdSupported) {
+      // ... but the situation is hold-family: tighten rather than close.
+      if (candidate !== 'TIGHTEN_STOP') {
+        candidate = 'TIGHTEN_STOP';
+        candidateReasons.push('VETO_RECOVERY_PROBABLE');
+      }
+    }
   } else {
     candidate = 'HOLD';
-    candidateReasons = ['OK_HOLD_RECOVERY_PROBABLE'];
+    candidateReasons = ['OK_HOLD_CONTINUATION'];
   }
 
-  // EV arbitration: never take an action whose EV is materially worse than
-  // HOLD's when the situation is not an emergency.
-  const emergency = EMERGENCY_CLASSES.includes(situation);
-  const evMargin = expectedExitValue.marginOverHoldR;
-  if (!emergency && candidate !== 'HOLD' && evMargin !== null && evMargin < -0.08) {
-    candidate = 'HOLD';
-    candidateReasons = ['OK_HOLD_RECOVERY_PROBABLE', `EV_MARGIN_${evMargin.toFixed(3)}`];
-  }
+  return withHysteresis(input, situation, candidate, candidateReasons, HYSTERESIS_TICKS_NORMAL);
+}
 
-  // ── Hysteresis ──────────────────────────────────────────────────────────
+/** Applies hysteresis + the SHADOW mode gate to a resolved candidate. */
+function withHysteresis(
+  input: ApgEnsembleInput,
+  situation: ApgSituationClass,
+  candidate: ApgExitAction,
+  candidateReasons: string[],
+  required: number,
+): ApgDecision {
+  const { previousDecision, mode } = input;
   const sameSignalAsPrevious =
     previousDecision !== null && previousDecision.selectedAction === candidate && previousDecision.situationClass === situation;
-  const required = emergency ? 1 : HYSTERESIS_TICKS_NORMAL;
   const consecutive = sameSignalAsPrevious ? (previousDecision?.hysteresisState.consecutiveSignalTicks ?? 0) + 1 : 1;
 
   if (candidate !== 'HOLD' && consecutive < required) {
-    reasonCodes.push(...candidateReasons, 'VETO_HYSTERESIS_NOT_MET');
-    return decision(input, 'HOLD', situation, reasonCodes, 'NOT_DISPATCHED_SHADOW', consecutive, required);
+    return decision(
+      input,
+      'HOLD',
+      situation,
+      [...candidateReasons, 'VETO_HYSTERESIS_NOT_MET'],
+      'NOT_DISPATCHED_SHADOW',
+      consecutive,
+      required,
+    );
   }
-
-  // ── Mode gate: SHADOW never dispatches ──────────────────────────────────
   if (candidate !== 'HOLD' && mode === 'SHADOW') {
     return decision(input, candidate, situation, [...candidateReasons, 'VETO_MODE_SHADOW'], 'NOT_DISPATCHED_SHADOW', consecutive, required);
   }
-
-  reasonCodes.push(...candidateReasons);
-  return decision(input, candidate, situation, reasonCodes, 'NOT_DISPATCHED_SHADOW', consecutive, required);
+  return decision(input, candidate, situation, candidateReasons, 'NOT_DISPATCHED_SHADOW', consecutive, required);
 }
 
 function decision(
@@ -179,6 +238,8 @@ function decision(
     mode: input.mode,
     situationClass,
     detectorConfidence: input.detector.confidence,
+    evidenceGrade: input.detector.grade ?? 'NOISE',
+    classificationUncertainty: input.detector.uncertainty ?? null,
     recoveryProbabilities: input.recovery,
     expectedExitValue: input.expectedExitValue,
     givebackFloorR: input.givebackFloor.floorR,

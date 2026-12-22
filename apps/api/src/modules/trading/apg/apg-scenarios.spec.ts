@@ -226,9 +226,20 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
       candles,
       observedAt: T0,
     });
-    expect(['CONTINUATION_LIKELY', 'RECOVERABLE_PULLBACK']).toContain(result.detector.situationClass);
+    // APG-002: the hold family widened (HEALTHY_PULLBACK / NORMAL_VOLATILITY
+    // / DEEP_RECOVERABLE_RETRACE are hold-family too) and the reason may be
+    // the EV-margin veto — the BEHAVIOR (HOLD) is what the scenario requires.
+    expect([
+      'CONTINUATION_LIKELY',
+      'RECOVERABLE_PULLBACK',
+      'HEALTHY_PULLBACK',
+      'NORMAL_VOLATILITY',
+      'DEEP_RECOVERABLE_RETRACE',
+    ]).toContain(result.detector.situationClass);
     expect(result.decision.selectedAction).toBe('HOLD');
-    expect(result.decision.reasonCodes).toContain('OK_HOLD_CONTINUATION');
+    expect(
+      result.decision.reasonCodes.some((c) => c.startsWith('OK_HOLD') || c.startsWith('VETO_EV')),
+    ).toBe(true);
   });
 
   test('SCENARIO E: immediate entry-thesis failure — hard invalidation closes even without profit', () => {

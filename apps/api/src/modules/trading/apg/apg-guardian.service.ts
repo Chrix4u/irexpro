@@ -25,7 +25,7 @@ import {
 } from './apg-contracts';
 import { ApgPositionLifecycle } from './position-lifecycle';
 import { buildApgFeatureVector } from './feature-engine';
-import { runDeterministicDetectors } from './detectors';
+import { runDeterministicDetectors, adverseEvidenceProbability } from './detectors';
 import { evaluateThesisInvalidation } from './thesis-invalidation';
 import { predictRecoveryProbabilities } from './recovery-predictor';
 import { computeDynamicGivebackFloor } from './giveback-controller';
@@ -135,7 +135,12 @@ export class ApgGuardianService {
       givebackR: features.givebackR,
     });
     if (detector.situationClass === 'MOMENTUM_EXHAUSTION') lifecycle.markExhaustion();
-    if (detector.situationClass === 'GENUINE_REVERSAL') lifecycle.markReversalConfirmed();
+    if (
+      detector.situationClass === 'PERSISTENT_REVERSAL' ||
+      detector.situationClass === 'GENUINE_REVERSAL'
+    ) {
+      lifecycle.markReversalConfirmed();
+    }
 
     // Thesis.
     const thesis = evaluateThesisInvalidation({
@@ -147,24 +152,30 @@ export class ApgGuardianService {
     if (thesis.invalid) lifecycle.markThesisInvalidated();
 
     // Recovery probabilities (deterministic baseline; model overlay via
-    // registry once trained + SHADOW-qualified).
+    // registry once trained + SHADOW-qualified). v2: STOP target included.
+    const stopR = (() => {
+      const distance = Math.abs(facts.entryPrice - facts.originalStopLoss);
+      if (distance <= 0) return null;
+      return -1; // original stop is 1R below entry by definition
+    })();
     const recovery = predictRecoveryProbabilities({
       facts,
       features,
       peakR: snapshot.peakR,
       currentR: features.pnlR ?? 0,
       m1Candles,
+      stopR,
     });
 
-    // Dynamic giveback floor.
+    // Dynamic giveback floor (v2: reversal evidence from the graded
+    // discriminator — EVIDENCE-grade only, uncertainty-discounted).
     const closeCostR = estimateCloseCostR({
       spreadPrice: m1Candles[0]?.spreadClose ?? null,
       entryPrice: facts.entryPrice,
       stopDistancePrice: Math.abs(facts.entryPrice - facts.originalStopLoss),
       commissionR: 0.02,
     });
-    const reversalProbability =
-      detector.situationClass === 'GENUINE_REVERSAL' ? detector.confidence : null;
+    const reversalProbability = adverseEvidenceProbability(detector);
     const recovery15m = recovery.find((r) => r.target === 'PEAK')?.byHorizon[15] ?? null;
     const givebackFloor = computeDynamicGivebackFloor({
       features,
@@ -176,13 +187,11 @@ export class ApgGuardianService {
     });
 
     // Expected exit value.
-    const stopR = (() => {
+    const evStopR = (() => {
       const distance = Math.abs(facts.entryPrice - facts.originalStopLoss);
       if (distance <= 0) return null;
-      const adverse = Math.abs(mark.currentPrice - facts.entryPrice) / distance;
-      return facts.direction === 'BUY'
-        ? -(Math.max(0, facts.entryPrice - facts.originalStopLoss) / distance)
-        : -(Math.max(0, facts.originalStopLoss - facts.entryPrice) / distance);
+      return -1; // original stop in R (never widened; tightening is proposed
+      //              separately via TIGHTEN_STOP actions)
     })();
     const ev = evaluateExpectedExitValue({
       facts,
@@ -192,7 +201,10 @@ export class ApgGuardianService {
       floorR: givebackFloor.floorR,
       recovery,
       estimatedCloseCostR: closeCostR,
-      stopR,
+      stopR: evStopR,
+      adverseEvidenceProbability: reversalProbability,
+      maeBreachUnconfirmed: !thesis.invalid && thesis.reason === 'MAE_BREACH_UNCONFIRMED',
+      classificationUncertainty: detector.uncertainty ?? null,
     });
 
     // Ensemble.

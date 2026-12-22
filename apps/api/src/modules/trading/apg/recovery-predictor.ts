@@ -40,6 +40,9 @@ export interface ApgRecoveryInput {
   currentR: number;
   m1Candles: ApgM1Candle[];
   model?: ApgRecoveryModel | null;
+  /** APG-002: current stop in R (negative); enables the STOP (adverse
+   *  continuation) target. Defaults to −1 (original stop) when omitted. */
+  stopR?: number | null;
 }
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
@@ -82,7 +85,7 @@ export function parametricBarrierHitProbability(
 }
 
 export function predictRecoveryProbabilities(input: ApgRecoveryInput): ApgRecoveryProbabilities[] {
-  const { facts, features, peakR, currentR, m1Candles, model } = input;
+  const { facts, features, peakR, currentR, m1Candles, model, stopR } = input;
   const sign = facts.direction === 'BUY' ? 1 : -1;
   void sign; // direction-corrected quantities already live in the feature vector
 
@@ -96,11 +99,12 @@ export function predictRecoveryProbabilities(input: ApgRecoveryInput): ApgRecove
   if (atrPrice === null || riskDistance <= 0 || !features.availability.m1Candles) {
     // Unprovable volatility: return all-zero probabilities with the explicit
     // method marker — the EV engine then fails closed (never optimistic).
-    return targetsFor(features, peakR, currentR, facts).map((t) => ({
+    return targetsFor(features, peakR, currentR, facts, stopR ?? null).map((t) => ({
       target: t.target,
       byHorizon: Object.fromEntries(APG_RECOVERY_HORIZONS.map((h) => [h, 0])) as Record<number, number>,
       method: 'PARAMETRIC_BASELINE' as const,
       modelVersion: null,
+      uncertainty: null,
     }));
   }
 
@@ -113,11 +117,19 @@ export function predictRecoveryProbabilities(input: ApgRecoveryInput): ApgRecove
     return agreement * (atrPrice * 0.25); // fraction of ATR per minute
   })();
 
+  // APG-002: parametric-method uncertainty. The baseline ignores drift
+  // persistence, regime and microstructure — treat its probabilities as
+  // uncertain (drives a conservative action margin in the EV engine). Model
+  // overrides carry their own calibrated uncertainty via the model contract.
+  const parametricUncertainty = (horizon: number): number =>
+    Math.min(0.4, 0.15 + 0.002 * horizon);
+
   const perRPrice = riskDistance; // price units per 1R
-  const targets = targetsFor(features, peakR, currentR, facts);
+  const targets = targetsFor(features, peakR, currentR, facts, stopR ?? null);
   return targets.map(({ target, distanceR }) => {
     const distancePrice = Math.abs(distanceR) * perRPrice;
     const byHorizon: Record<number, number> = {};
+    const uncertaintyByHorizon: Record<number, number> = {};
     for (const horizon of APG_RECOVERY_HORIZONS) {
       let probability = parametricBarrierHitProbability(
         distancePrice,
@@ -125,17 +137,23 @@ export function predictRecoveryProbabilities(input: ApgRecoveryInput): ApgRecove
         momentumBias,
         horizon,
       );
+      let uncertainty = parametricUncertainty(horizon);
       if (model) {
         const override = model.predictProbability({ distanceR: Math.abs(distanceR), horizonMinutes: horizon, features });
-        if (override !== null && Number.isFinite(override)) probability = clamp01(override);
+        if (override !== null && Number.isFinite(override)) {
+          probability = clamp01(override);
+          uncertainty = 0.12; // calibrated model — materially lower uncertainty
+        }
       }
       byHorizon[horizon] = Number(probability.toFixed(4));
+      uncertaintyByHorizon[horizon] = Number(uncertainty.toFixed(4));
     }
     return {
       target,
       byHorizon,
       method: model ? ('MODEL_OVERRIDE' as const) : ('PARAMETRIC_BASELINE' as const),
       modelVersion: model?.version ?? null,
+      uncertainty: uncertaintyByHorizon,
     };
   });
 }
@@ -145,6 +163,7 @@ function targetsFor(
   peakR: number,
   currentR: number,
   facts: ApgPositionFacts,
+  stopR: number | null = null,
 ): Array<{ target: ApgRecoveryTarget; distanceR: number }> {
   const result: Array<{ target: ApgRecoveryTarget; distanceR: number }> = [];
   if (peakR > currentR) result.push({ target: 'PEAK', distanceR: peakR - currentR });
@@ -155,6 +174,9 @@ function targetsFor(
           Math.abs(facts.entryPrice - facts.originalStopLoss))
       : null;
   if (tpR !== null && tpR > currentR) result.push({ target: 'TP', distanceR: tpR - currentR });
+  // APG-002: adverse continuation — distance to the (possibly tightened) stop.
+  const effectiveStopR = stopR ?? -1;
+  if (currentR > effectiveStopR) result.push({ target: 'STOP', distanceR: effectiveStopR - currentR });
   if (result.length === 0) result.push({ target: 'PEAK', distanceR: 0 });
   return result;
 }

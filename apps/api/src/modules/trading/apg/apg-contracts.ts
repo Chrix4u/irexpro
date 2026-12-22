@@ -113,9 +113,11 @@ export type ApgFeatureAvailability = ApgInputAvailability & {
   volatilityWindowComplete: boolean;
 };
 
-/** The real-time feature vector (Phase 6). All values decision-time causal. */
+/** The real-time feature vector. v2 (APG-002) adds deceleration, adverse
+ * persistence, break-age and higher-TF alignment — the inputs the six-class
+ * discriminator needs. All values decision-time causal. */
 export interface ApgFeatureVector {
-  schemaVersion: 'apg-features-v1';
+  schemaVersion: 'apg-features-v1' | 'apg-features-v2';
   availability: ApgFeatureAvailability;
   /** Direction-corrected (trade-direction-aligned) quantities. */
   pnlR: number | null;
@@ -127,18 +129,27 @@ export interface ApgFeatureVector {
   recoveryAttempts: number;
   /** Profit velocity over the recent window, R/minute (direction-corrected). */
   profitVelocityR: number | null;
+  /** Profit velocity of the PRIOR 5-minute window, R/minute (v2: deceleration). */
+  profitVelocityPrevR: number | null;
   m1: {
     bodyPressure: number | null;
     momentum3: number | null;
+    /** momentum3 as of the previous completed bar (v2: momentum deceleration). */
+    momentum3Prev: number | null;
     adverseBars: number | null;
     completedBars: number;
     rangeExpansion: number | null;
     closeVsMid: number | null;
+    /** Fraction of the last 8 completed bars with adverse pressure (v2). */
+    adverseBarFraction8: number | null;
   };
   m5: { emaSlope: number | null; bodyPressure: number | null; completedBars: number };
   m15: { emaSlope: number | null; bodyPressure: number | null; completedBars: number };
   h1: { emaSlope: number | null; completedBars: number };
   h4: { emaSlope: number | null; completedBars: number };
+  /** Higher-timeframe trend alignment (v2): +1 aligned with the trade, -1
+   *  adverse, 0 mixed/unprovable. Blends M15/H1/H4 slopes. */
+  htfAlignment: number | null;
   volatility: {
     /** ATR(14) on M1, in R units (risk-normalized). */
     atrR: number | null;
@@ -153,6 +164,10 @@ export interface ApgFeatureVector {
     structureBreak: boolean | null;
     pullbackDepthAtr: number | null;
     consecutiveAdverseM1: number | null;
+    /** Completed M5 bars since the structure break (v2); null = no/unknown break. */
+    breakAgeBars: number | null;
+    /** Adverse move is decelerating (v2): pullback speed shrinking vs prior window. */
+    retraceDecelerating: boolean | null;
   };
   session: {
     /** Asia / London / London-NY overlap / NY / off-hours. */
@@ -161,8 +176,25 @@ export interface ApgFeatureVector {
   };
 }
 
-/** Situation taxonomy — the six cases the guardian distinguishes. */
+/** Situation taxonomy. Legacy APG-001 values retained for evidence-row
+ * compatibility; APG-002 refines the adverse-excursion family into the six
+ * discrimination classes required by IREX-APG-002 §1. */
 export type ApgSituationClass =
+  // ── APG-002 six-class discrimination (adverse excursion family) ──────────
+  /** Noise-band fluctuation around the peak; no directional significance. */
+  | 'NORMAL_VOLATILITY'
+  /** Shallow ATR-normalized retrace with momentum intact — hold family. */
+  | 'HEALTHY_PULLBACK'
+  /** Deep in R/ATR terms but structure intact, higher-TF aligned or adverse
+   *  move decelerating — hold family, never a close trigger by itself. */
+  | 'DEEP_RECOVERABLE_RETRACE'
+  /** Confirmed structural break with retest failure — EVIDENCE grade:
+   *  feeds the EV evaluation, cannot force an exit on its own. */
+  | 'ADVERSE_STRUCTURAL_CHANGE'
+  /** Structural break + adverse persistence + multi-TF agreement — EVIDENCE
+   *  grade (strongest). Still EV-arbitrated, never a heuristic force-close. */
+  | 'PERSISTENT_REVERSAL'
+  // ── APG-001 legacy values (kept: evidence rows, backward compat) ─────────
   | 'RECOVERABLE_PULLBACK'
   | 'MOMENTUM_EXHAUSTION'
   | 'GENUINE_REVERSAL'
@@ -171,11 +203,20 @@ export type ApgSituationClass =
   | 'OPPORTUNITY_DETERIORATED'
   | 'INDETERMINATE';
 
+/** How a situation class may influence the exit decision (APG-002 §2):
+ *  only MANDATORY-grade verdicts may bypass expected-value arbitration. */
+export type ApgEvidenceGrade = 'NOISE' | 'HOLD_FAMILY' | 'EVIDENCE' | 'MANDATORY';
+
 export interface ApgDetectorVerdict {
   situationClass: ApgSituationClass;
-  /** 0..1 deterministic confidence from rule agreement. */
+  /** 0..1 evidence strength from rule/model agreement. */
   confidence: number;
   reasonCodes: string[];
+  /** APG-002: evidence grade — governs arbitration authority. */
+  grade?: ApgEvidenceGrade;
+  /** APG-002: 0..1 classification uncertainty; high uncertainty defers to
+   *  EV/hold and raises the action margin threshold. */
+  uncertainty?: number;
 }
 
 export type ApgRecoveryHorizonMinutes = 1 | 3 | 5 | 10 | 15 | 30 | 60 | 120;
@@ -183,14 +224,18 @@ export const APG_RECOVERY_HORIZONS: readonly ApgRecoveryHorizonMinutes[] = [
   1, 3, 5, 10, 15, 30, 60, 120,
 ];
 
-export type ApgRecoveryTarget = 'PEAK' | 'BREAKEVEN' | 'TP';
+export type ApgRecoveryTarget = 'PEAK' | 'BREAKEVEN' | 'TP' | 'STOP';
 
 export interface ApgRecoveryProbabilities {
   target: ApgRecoveryTarget;
-  /** P(price returns to target level within horizon), keyed by horizon minutes. */
+  /** P(price returns to target level within horizon), keyed by horizon minutes.
+   *  STOP = adverse continuation: P(the original stop level is reached). */
   byHorizon: Record<number, number>;
   method: 'PARAMETRIC_BASELINE' | 'MODEL_OVERRIDE';
   modelVersion: string | null;
+  /** APG-002: per-horizon uncertainty (0..1) of the probability estimate —
+   *  drives the EV action-margin inflation. Absent on legacy rows. */
+  uncertainty?: Record<number, number> | null;
 }
 
 export type ApgExitAction = 'HOLD' | 'TIGHTEN_STOP' | 'CLOSE_HALF' | 'CLOSE_FULL';
@@ -209,6 +254,21 @@ export interface ApgExpectedExitValue {
   /** EV margin of the best action over HOLD; null when any input is unprovable. */
   marginOverHoldR: number | null;
   costModel: { estimatedCloseCostR: number; source: string };
+  /** APG-002 §2: estimated standard error of the margin (R) from probability
+   *  uncertainty; null when unprovable. Inflates the action threshold. */
+  marginUncertaintyR?: number | null;
+  /** APG-002 §2: minimum EV margin required before any optional exit acts
+   *  (base margin + uncertainty inflation). */
+  requiredMarginR?: number | null;
+  /** APG-002 §2: opportunity cost of premature closure — the continuation
+   *  value forfeited by closing now: max(0, EV_hold − net close value). */
+  opportunityCostOfCloseR?: number | null;
+  /** APG-002 §2: current executable net profit if closed now (R, after costs). */
+  executableNetProfitR?: number | null;
+  /** APG-002 §2: P(adverse continuation to the stop within 30 min). */
+  adverseContinuationProbability?: number | null;
+  /** APG-002 §2: P(return to peak within 15 min). */
+  peakRecoveryProbability?: number | null;
 }
 
 export interface ApgDecision {
@@ -220,6 +280,9 @@ export interface ApgDecision {
   mode: ApgOperatingMode;
   situationClass: ApgSituationClass;
   detectorConfidence: number;
+  /** APG-002: evidence grade + uncertainty of the situation classification. */
+  evidenceGrade?: ApgEvidenceGrade;
+  classificationUncertainty?: number | null;
   recoveryProbabilities: ApgRecoveryProbabilities[];
   expectedExitValue: ApgExpectedExitValue | null;
   givebackFloorR: number | null;
@@ -242,6 +305,8 @@ export interface ApgDecision {
 export const APG_REASON_CODES = [
   'OK_HOLD_CONTINUATION',
   'OK_HOLD_RECOVERY_PROBABLE',
+  'OK_HOLD_DEEP_RETRACE',
+  'OK_HOLD_NOISE',
   'OK_TIGHTEN_FLOOR_ROSE',
   'ACTION_CLOSE_MOMENTUM_EXHAUSTION',
   'ACTION_CLOSE_GENUINE_REVERSAL',
@@ -249,6 +314,7 @@ export const APG_REASON_CODES = [
   'ACTION_CLOSE_EV_NEGATIVE',
   'ACTION_CLOSE_OPPORTUNITY_DETERIORATED',
   'ACTION_CLOSE_EMERGENCY_REVERSAL',
+  'ACTION_CLOSE_EV_QUALIFIED',
   'ACTION_TIGHTEN_EXHAUSTION',
   'ACTION_PARTIAL_HIGH_PEAK_GIVEBACK',
   'VETO_HYSTERESIS_NOT_MET',
@@ -260,6 +326,8 @@ export const APG_REASON_CODES = [
   'VETO_SAFETY_MIN_LOT',
   'VETO_SAFETY_STOP_WOULD_WIDEN',
   'VETO_RECOVERY_PROBABLE',
+  'VETO_EV_MARGIN_BELOW_UNCERTAINTY',
+  'VETO_CLASSIFICATION_UNCERTAIN',
   'EXEC_IDEMPOTENT_DUPLICATE',
   'EXEC_LOCK_CONTENTION',
   'EXEC_BROKER_UNCONFIRMED',
