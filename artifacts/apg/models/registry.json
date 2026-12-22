@@ -1,0 +1,53 @@
+{
+  "registryVersion": "apg-models-20261222-r2",
+  "irex": "IREX-APG-002",
+  "registeredAt": "2026-12-22T12:40:00Z",
+  "operatingMode": "SHADOW",
+  "promotion": "NONE — no challenger qualified; see docs/research/apg/06-qualification-study.md",
+  "challengers": {
+    "apg-e2": {
+      "modelKind": "lgbm-recovery",
+      "version": "apg-e2-lgbm-{peak,tp,stop,breakeven}-20261222",
+      "qualification": "SHADOW_ONLY",
+      "trainWindow": "2026-10-01..2026-10-30",
+      "validationWindow": "2026-10-31..2026-11-08",
+      "validationMetrics": {
+        "peakAuc": 0.951, "tpAuc": 0.984, "stopAuc": 0.977, "breakevenAuc": 0.981,
+        "monotonicityViolations": 0
+      },
+      "frozenOosCalibration": {
+        "peak15m": { "meanPredicted": 0.49, "observedRate": 0.231, "brier": 0.2282 },
+        "note": "see docs/research/apg/06 §calibration — ranking transfers, level calibration degrades in the adverse regime"
+      }
+    },
+    "apg-e3": {
+      "modelKind": "catboost-taxonomy",
+      "version": "apg-e3-catboost-adverse-20261222",
+      "qualification": "SHADOW_ONLY",
+      "validationMetrics": { "valAuc": 0.985, "valBrier": 0.0461 }
+    },
+    "apg-e4": {
+      "modelKind": "hazard-survival",
+      "version": "apg-e4-hazard-{target}-20261222",
+      "qualification": "SHADOW_ONLY",
+      "validationMetrics": {
+        "peakAuc30m": 0.923, "tpAuc30m": 0.778, "stopAuc30m": 0.268, "breakevenAuc30m": 0.909
+      }
+    },
+    "apg-e5": {
+      "modelKind": "ensemble-hybrid",
+      "version": "apg-e5-ensemble-{target}-20261222",
+      "qualification": "SHADOW_ONLY",
+      "note": "validation-weighted blend collapses to wE2=1.0 on every target (LightGBM dominates); E5 == E2 + stacking calibration in practice"
+    }
+  },
+  "baselinesReference": {
+    "C15": "1.5xATR trailing stop — the strongest alternative (frozen-OOS netBenefit +77.45R vs A, CI [+0.143,+0.289]); deploying it is an owner-review-gated exit-policy change, NOT taken in this delivery"
+  },
+  "invariants": {
+    "liveUnreachable": true,
+    "demoActiveRequiresQualification": true,
+    "entryModelsUntouched": true,
+    "appendOnlyEvidence": true
+  }
+}
