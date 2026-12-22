@@ -102,7 +102,7 @@ jobs:
           name: irexpro-node-runtime-candidate-${{ env.CANDIDATE_SHA }}
           path: ${{ runner.temp }}/irexpro-node-runtime/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
 
   ai-runtime:
     name: Assemble and verify offline Python runtime candidate
@@ -125,7 +125,7 @@ jobs:
           path: ${{ runner.temp }}/irexpro-ai-runtime/
           if-no-files-found: error
           compression-level: 0
-          retention-days: 3
+          retention-days: 30
 
   bind-runtime:
     name: Bind exact-revision runtime candidates (not deployable)
@@ -138,12 +138,12 @@ jobs:
       attestations: read
     env:
       CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-      # Exact deployed hosted predecessor, verified after the 15 Dec cutover.
+      # Exact deployed hosted predecessor, verified after the 17 Dec cutover.
       # Repin SHA and run together after a subsequent approved cutover; missing
       # artifacts must fail closed, never silently fall back to legacy source.
       HOSTED_PRIOR: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Chrix4u/irexpro') || (github.event_name == 'pull_request' && (github.head_ref == 'fix/hosted-predecessor-rehearsal-20261215' || github.head_ref == 'fix/hosted-additive-migration-rollback-20261217') && github.event.pull_request.head.repo.full_name == github.repository) }}
-      PRIOR_SHA: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Chrix4u/irexpro') || (github.event_name == 'pull_request' && (github.head_ref == 'fix/hosted-predecessor-rehearsal-20261215' || github.head_ref == 'fix/hosted-additive-migration-rollback-20261217') && github.event.pull_request.head.repo.full_name == github.repository)) && '939eb45433e5f7da06aea73a59c8d4130fb1edab' || (github.event_name == 'pull_request' && github.head_ref == 'ops/runtime-candidate-binding-rehearsal-20261128' && github.event.pull_request.head.repo.full_name == github.repository && 'bc55f64c661ebed4b8d66143ddf7ba5ac26c1d53') || '' }}
-      PRIOR_RUN: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Chrix4u/irexpro') || (github.event_name == 'pull_request' && (github.head_ref == 'fix/hosted-predecessor-rehearsal-20261215' || github.head_ref == 'fix/hosted-additive-migration-rollback-20261217') && github.event.pull_request.head.repo.full_name == github.repository)) && '49599049173' || '46198478044' }}
+      PRIOR_SHA: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Chrix4u/irexpro') || (github.event_name == 'pull_request' && (github.head_ref == 'fix/hosted-predecessor-rehearsal-20261215' || github.head_ref == 'fix/hosted-additive-migration-rollback-20261217') && github.event.pull_request.head.repo.full_name == github.repository)) && 'e0dae426395742720cfbe141b3557e69ca822860' || (github.event_name == 'pull_request' && github.head_ref == 'ops/runtime-candidate-binding-rehearsal-20261128' && github.event.pull_request.head.repo.full_name == github.repository && 'bc55f64c661ebed4b8d66143ddf7ba5ac26c1d53') || '' }}
+      PRIOR_RUN: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Chrix4u/irexpro') || (github.event_name == 'pull_request' && (github.head_ref == 'fix/hosted-predecessor-rehearsal-20261215' || github.head_ref == 'fix/hosted-additive-migration-rollback-20261217') && github.event.pull_request.head.repo.full_name == github.repository)) && '50169309263' || '46198478044' }}
       # Historical legacy-source fixture is only for the designated old PRs.
       PRIOR_LEGACY_SHA: ${{ (github.event_name == 'pull_request' && (github.head_ref == 'ops/exact-prior-runtime-rehearsal-20261201' || github.head_ref == 'ops/legacy-schema-upgrade-rehearsal-20261201' || github.head_ref == 'fix/hosted-legacy-ledger-compatibility-20261203') && github.event.pull_request.head.repo.full_name == github.repository) && '975eb2e71b9ad45e866b4519d04765f5ff7d6167' || '' }}
       # Source-advancing era (since #914): the legacy rollback rehearsal still
@@ -318,7 +318,7 @@ jobs:
             ${{ runner.temp }}/runtime-manifest.json
             ${{ runner.temp }}/packaged-schema-evidence.txt
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 30
 
   attest-main-candidate:
     name: Attest trusted main runtime manifest (candidate only)
