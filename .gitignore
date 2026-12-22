@@ -69,3 +69,4 @@ var/shadow-audits/
 artifacts/apg/replay-lifecycles.jsonl
 artifacts/apg/replay-decisions*.jsonl
 artifacts/apg/replay-summary*.json
+catboost_info/
