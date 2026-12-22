@@ -1,6 +1,7 @@
 /**
  * IREX-APG-001 — ApgStatusPanel tests.
  */
+import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ApgStatusPanel } from './ApgStatusPanel';
 
