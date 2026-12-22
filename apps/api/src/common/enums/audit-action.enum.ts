@@ -118,6 +118,12 @@ export enum AuditAction {
   RISK_SESSION_SUSPENDED = 'RISK_SESSION_SUSPENDED',
   RISK_DAILY_LOSS_RESET_CONFIRMED = 'RISK_DAILY_LOSS_RESET_CONFIRMED',
   RISK_PROTECTION_RESET_CONFIRMED = 'RISK_PROTECTION_RESET_CONFIRMED',
+  // 2026-12-22 daily-loss protection owner workflow (requirement A): the
+  // owner explicitly acknowledged a triggered protection (KEEP_PROTECTION),
+  // and a LIVE RESET_AND_RESUME was refused because no reviewed LIVE
+  // approval exists (fail-closed; metadata only, never state authority).
+  RISK_PROTECTION_ACKNOWLEDGEMENT_RECORDED = 'RISK_PROTECTION_ACKNOWLEDGEMENT_RECORDED',
+  RISK_PROTECTION_RESET_REFUSED_LIVE_UNAPPROVED = 'RISK_PROTECTION_RESET_REFUSED_LIVE_UNAPPROVED',
   // Sprint 56 correction round 5 (#301): a durable RiskGrant was issued (or
   // idempotently reused) for an approved signal. Metadata carries ids/digests
   // ONLY — never order secrets (there are none) or account credentials.
