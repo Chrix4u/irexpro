@@ -18,6 +18,7 @@ const draft = {
 describe('Account-local LIVE risk policy proposal', () => {
   it('normalizes the proposal but never substitutes it for the active policy', () => {
     const proposal = validateAccountLiveRiskPolicy(draft);
+    const storedFive = { ...proposal, maxConcurrentPositions: 5 };
     expect(proposal).toEqual({
       ...draft,
       preferredLots: '0.1',
@@ -31,7 +32,7 @@ describe('Account-local LIVE risk policy proposal', () => {
         max_daily_loss_percent: '5.00',
         max_leverage_allowed: 30,
         account_leverage: 500,
-        live_risk_policy_proposal: proposal,
+        live_risk_policy_proposal: storedFive,
       }),
     ).toMatchObject({
       active: {
@@ -39,8 +40,10 @@ describe('Account-local LIVE risk policy proposal', () => {
         maxDailyLossPercent: '4',
         maxEffectiveLeverage: 30,
         preferredLots: '0.1',
+        maxConcurrentPositions: 1,
       },
-      proposal,
+      ownerAuthorizationLimits: { maxConcurrentPositions: 5 },
+      proposal: storedFive,
       proposalOnly: true,
       brokerLeverage: 500,
     });

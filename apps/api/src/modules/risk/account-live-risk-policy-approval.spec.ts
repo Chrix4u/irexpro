@@ -257,10 +257,7 @@ describe('release-gated account policy approval', () => {
     { currencyExposureReducePercent: 2.1 },
     { currencyExposureBlockPercent: 3.1 },
     { expectedProfileRevision: 6 },
-    // Widening concurrent-position capacity above the certified single
-    // position is reserved for the independently reviewed approval path.
-    { maxConcurrentPositions: 2 },
-    { maxConcurrentPositions: 5 },
+    { maxConcurrentPositions: 6 },
   ])(
     'rejects self-service settings outside the certified envelope or current revision: %p',
     async (edit) => {
@@ -274,7 +271,20 @@ describe('release-gated account policy approval', () => {
     },
   );
 
-  it('keeps owner self-service at the certified single-position capacity', async () => {
+  it('immediately authorizes five for the owner without a manual approval pin', async () => {
+    const f = fixture();
+    const receipt = await f.service.authorizeAccountLiveRiskPolicy(owner, {
+      ...ownerDto,
+      maxConcurrentPositions: 5,
+    });
+    expect(receipt).toMatchObject({
+      sessionStarted: false,
+      approvedPolicy: { maxConcurrentPositions: 5, profileRevision: 8 },
+    });
+    expect(f.auditInTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('still permits the owner to select one position', async () => {
     const f = fixture();
     const single = await f.service.authorizeAccountLiveRiskPolicy(owner, {
       ...ownerDto,
@@ -283,7 +293,7 @@ describe('release-gated account policy approval', () => {
     expect(single.approvedPolicy).toMatchObject({ maxConcurrentPositions: 1 });
   });
 
-  it('approves a reviewed five-position capacity only through the pinned admin path', async () => {
+  it('retains the legacy pinned admin path for reviewed proposals', async () => {
     const f = fixture();
     // The independently reviewed proposal at capacity 5 carries a distinct
     // v2-concurrency fingerprint and is approvable through the release gate.

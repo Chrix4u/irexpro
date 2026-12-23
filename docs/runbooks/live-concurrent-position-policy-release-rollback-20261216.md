@@ -1,5 +1,14 @@
 # LIVE Concurrent-Position Policy — Release & Rollback Runbook (2026-12-16)
 
+
+> Historical release record. The routine owner flow now authorizes positions 1–5
+> through **Trade → LIVE risk policy settings → Authorize & save settings**.
+> The owner must confirm the exact settings while trading is stopped and the
+> broker account is verified flat. The new limit is persisted immediately; no
+> session starts and no order is submitted. Existing drafts do not activate
+> unless the owner explicitly authorizes them. The pinned admin steps below
+> describe the legacy independent-review path, not routine owner changes.
+
 **Candidate branch:** `policy/live-concurrent-positions`
 **Series base:** `4384a86e` (`Merge pull request #1058 ...` — verified main)
 **Status:** release candidate for independent risk policy review and operator

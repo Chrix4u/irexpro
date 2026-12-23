@@ -36,7 +36,10 @@ import {
   M1_ALIGNED_CURRENCY_BLOCK_PERCENT,
 } from '../ai/m1-tactical-currency-exposure';
 import { CapitalBudget } from '../execution/entities/capital-budget.entity';
-import { evaluatePepperstoneLiveMicroRisk } from '../execution/services/pepperstone-live-micro-risk';
+import {
+  evaluatePepperstoneLiveMicroRisk,
+  LIVE_CONCURRENT_POSITIONS_CEILING,
+} from '../execution/services/pepperstone-live-micro-risk';
 import { RiskViolation } from './entities/risk-violation.entity';
 import { TradingSession, TradingSessionStatus } from '../execution/entities/trading-session.entity';
 // Round 6 live-execution completion (§16): the autonomous session lifecycle.
@@ -2145,7 +2148,7 @@ export class RiskService {
   }
 
   /** Owner authorization is distinct from the legacy privileged override.
-   * It cannot expand the certified baseline risk envelope and never starts a session.
+   * It keeps profile/broker risk ceilings and never starts a session.
    * The authenticated principal, not a body-supplied user ID, owns the request.
    */
   async authorizeAccountLiveRiskPolicy(userId: string, dto: AuthorizeAccountLiveRiskPolicyDto) {
@@ -2268,11 +2271,8 @@ export class RiskService {
         proposal,
       );
       if (ownerProposal) {
-        // Self-service is confined to the already-certified pilot/profile envelope.
-        // Widening those platform ceilings is a separate system-level release decision.
-        // Concurrent-position capacity above the certified single position is
-        // part of that envelope: only the independently reviewed ADMIN_REVIEW
-        // approval path (release-gated, fingerprint-pinned) may widen it.
+        // Concurrency is an owner-selected limit within the platform ceiling.
+        // All other profile, broker and currency-exposure ceilings still apply.
         const ceiling = currentLiveRiskPolicy(profile);
         if (
           ExactDecimal.parse(proposal.maxTradeRiskPercent).gt(
@@ -2285,7 +2285,7 @@ export class RiskService {
             Math.min(ceiling.maxEffectiveLeverage, snapshot.leverage!) ||
           proposal.currencyExposureReducePercent > M1_ALIGNED_CURRENCY_REDUCE_PERCENT ||
           proposal.currencyExposureBlockPercent > M1_ALIGNED_CURRENCY_BLOCK_PERCENT ||
-          (proposal.maxConcurrentPositions ?? 1) > (ceiling.maxConcurrentPositions ?? 1)
+          (proposal.maxConcurrentPositions ?? 1) > LIVE_CONCURRENT_POSITIONS_CEILING
         ) {
           throw new BadRequestException(
             'Selected settings exceed current platform, profile or verified broker limits',
