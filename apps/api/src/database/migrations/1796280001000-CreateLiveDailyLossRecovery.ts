@@ -5,7 +5,7 @@ export class CreateLiveDailyLossRecovery1796280001000 implements MigrationInterf
 
   async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
-CREATE TABLE trading.live_daily_loss_recovery_approvals (
+CREATE TABLE IF NOT EXISTS trading.live_daily_loss_recovery_approvals (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL,
   broker_connection_id uuid NOT NULL,
@@ -38,17 +38,87 @@ CREATE TABLE trading.live_daily_loss_recovery_approvals (
   CHECK (status <> 'CONSUMED' OR consumed_at IS NOT NULL)
 );
 
+ALTER TABLE trading.live_daily_loss_recovery_approvals
+  ADD COLUMN IF NOT EXISTS account_type text NOT NULL DEFAULT 'LIVE' CHECK (account_type = 'LIVE'),
+  ADD COLUMN IF NOT EXISTS risk_profile_revision integer NOT NULL DEFAULT 1 CHECK (risk_profile_revision > 0),
+  ADD COLUMN IF NOT EXISTS broker_credential_generation integer NOT NULL DEFAULT 0 CHECK (broker_credential_generation >= 0),
+  ADD COLUMN IF NOT EXISTS recorded_historical_loss_usd numeric(18, 4) NOT NULL DEFAULT 0 CHECK (recorded_historical_loss_usd >= 0),
+  ADD COLUMN IF NOT EXISTS daily_loss_limit_usd numeric(18, 4) NOT NULL DEFAULT 0 CHECK (daily_loss_limit_usd >= 0),
+  ADD COLUMN IF NOT EXISTS post_auth_baseline_loss_usd numeric(18, 4) NOT NULL DEFAULT 0 CHECK (post_auth_baseline_loss_usd >= 0),
+  ADD COLUMN IF NOT EXISTS verification_method text NOT NULL DEFAULT 'STEP_UP',
+  ADD COLUMN IF NOT EXISTS acknowledged boolean NOT NULL DEFAULT true CHECK (acknowledged = true),
+  ADD COLUMN IF NOT EXISTS idempotency_key text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS authorized_at timestamptz NOT NULL DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS revoked_at timestamptz NULL;
+
+ALTER TABLE trading.live_daily_loss_recovery_approvals
+  ALTER COLUMN risk_profile_revision DROP DEFAULT,
+  ALTER COLUMN broker_credential_generation DROP DEFAULT,
+  ALTER COLUMN idempotency_key DROP DEFAULT;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'trading.live_daily_loss_recovery_approvals'::regclass
+      AND conname = 'uq_live_recovery_approval_reference'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+    JOIN pg_attribute a
+      ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+    WHERE c.conrelid = 'trading.live_daily_loss_recovery_approvals'::regclass
+      AND c.contype = 'u'
+      AND array_length(c.conkey, 1) = 1
+      AND a.attname = 'approval_reference'
+  ) THEN
+    ALTER TABLE trading.live_daily_loss_recovery_approvals
+      ADD CONSTRAINT uq_live_recovery_approval_reference UNIQUE (approval_reference);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'trading.live_daily_loss_recovery_approvals'::regclass
+      AND conname = 'chk_live_recovery_approval_window'
+  ) THEN
+    ALTER TABLE trading.live_daily_loss_recovery_approvals
+      ADD CONSTRAINT chk_live_recovery_approval_window CHECK (expires_at > authorized_at);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'trading.live_daily_loss_recovery_approvals'::regclass
+      AND conname = 'chk_live_recovery_consumed_pair'
+  ) THEN
+    ALTER TABLE trading.live_daily_loss_recovery_approvals
+      ADD CONSTRAINT chk_live_recovery_consumed_pair CHECK ((consumed_request_id IS NULL) = (consumed_at IS NULL));
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'trading.live_daily_loss_recovery_approvals'::regclass
+      AND conname = 'chk_live_recovery_consumed_status'
+  ) THEN
+    ALTER TABLE trading.live_daily_loss_recovery_approvals
+      ADD CONSTRAINT chk_live_recovery_consumed_status CHECK (status <> 'CONSUMED' OR consumed_at IS NOT NULL);
+  END IF;
+END $$;
+
+DROP INDEX IF EXISTS trading.uq_live_recovery_approval_active_scope;
 CREATE UNIQUE INDEX uq_live_recovery_approval_active_scope
   ON trading.live_daily_loss_recovery_approvals (
     user_id, broker_connection_id, logical_account_key, account_currency, risk_period_date
   )
   WHERE status IN ('APPROVED', 'CONSUMED') AND revoked_at IS NULL;
 
-CREATE UNIQUE INDEX uq_live_recovery_approval_idempotency
+CREATE UNIQUE INDEX IF NOT EXISTS uq_live_recovery_approval_idempotency
   ON trading.live_daily_loss_recovery_approvals (user_id, broker_connection_id, idempotency_key)
   WHERE idempotency_key IS NOT NULL;
 
-CREATE TABLE trading.daily_loss_protection_settings (
+CREATE UNIQUE INDEX IF NOT EXISTS uq_live_recovery_approval_consumed_req
+  ON trading.live_daily_loss_recovery_approvals (user_id, consumed_request_id)
+  WHERE consumed_request_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS trading.daily_loss_protection_settings (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL,
   broker_connection_id uuid NOT NULL,
@@ -64,7 +134,7 @@ CREATE TABLE trading.daily_loss_protection_settings (
   UNIQUE (user_id, broker_connection_id, logical_account_key, account_currency, account_type)
 );
 
-CREATE TABLE trading.daily_loss_protection_settings_audit (
+CREATE TABLE IF NOT EXISTS trading.daily_loss_protection_settings_audit (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL,
   broker_connection_id uuid NOT NULL,
@@ -80,6 +150,8 @@ CREATE TABLE trading.daily_loss_protection_settings_audit (
   changed_at timestamptz NOT NULL DEFAULT now()
 );
 
+DROP TRIGGER IF EXISTS trg_daily_loss_protection_settings_audit_append_only
+  ON trading.daily_loss_protection_settings_audit;
 CREATE TRIGGER trg_daily_loss_protection_settings_audit_append_only
 BEFORE UPDATE OR DELETE ON trading.daily_loss_protection_settings_audit
 FOR EACH ROW EXECUTE FUNCTION trading.reject_daily_loss_protection_decision_mutation();
