@@ -207,7 +207,13 @@ describe('Daily-loss protection — real PostgreSQL review regressions', () => {
       mode: 'OWNER_DECISION',
       resetAt: null,
     });
-    await query(receipt, [...scoped(live), calendar.risk_day, 'RESET_AND_RESUME', 'owner-reset', true]);
+    await query(receipt, [
+      ...scoped(live),
+      calendar.risk_day,
+      'RESET_AND_RESUME',
+      'owner-reset',
+      true,
+    ]);
     expect(await readAccountDailyLossPolicy(query, live)).toMatchObject({
       mode: 'OWNER_DECISION',
       configuredPercent: '2.5',
