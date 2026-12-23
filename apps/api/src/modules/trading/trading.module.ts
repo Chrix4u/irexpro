@@ -14,6 +14,10 @@ import { AuditModule } from '../audit/audit.module';
 import { UsersModule } from '../users/users.module';
 import { AuthModule } from '../auth/auth.module';
 import { AiRuntimePreference } from './entities/ai-runtime-preference.entity';
+import { RiskProfile } from '../risk/entities/risk-profile.entity';
+import { DailyRiskPeriod } from '../execution/entities/daily-risk-period.entity';
+import { DailyLossProtectionController } from './daily-loss-protection.controller';
+import { DailyLossProtectionService } from './daily-loss-protection.service';
 
 import { AiEngineClientModule } from '../ai-engine-client/ai-engine-client.module';
 import { ApgModule } from './apg/apg.module';
@@ -40,7 +44,7 @@ import { ApgModule } from './apg/apg.module';
 @Module({
   imports: [
     ApgModule,
-    TypeOrmModule.forFeature([AiRuntimePreference]),
+    TypeOrmModule.forFeature([AiRuntimePreference, RiskProfile, DailyRiskPeriod]),
     AuthModule,
     BrokerModule,
     RiskModule,
@@ -54,11 +58,13 @@ import { ApgModule } from './apg/apg.module';
     TradingController,
     TradingReportsController,
     AccountPerformanceReportingPeriodController,
+    DailyLossProtectionController,
   ],
   providers: [
     TradingService,
     ProfitProtectionExitQualityService,
     AccountPerformanceReportingPeriodService,
+    DailyLossProtectionService,
   ],
   exports: [TradingService],
 })

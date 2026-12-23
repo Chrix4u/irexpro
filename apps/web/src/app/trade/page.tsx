@@ -33,8 +33,8 @@ import { AiTraderLoading } from "./ai-trader-loading";
 import { api } from "@/lib/api";
 import { LotSizingEvidence, PositionLotSize } from "@/components/trading/LotSizingEvidence";
 import { AccountLiveRiskPolicy } from "@/components/trading/AccountLiveRiskPolicy";
-import { LiveAllocationLossNotice } from "@/components/trading/LiveAllocationLossNotice";
 import { ApgStatusPanel } from "@/components/trading/ApgStatusPanel";
+import { DailyLossProtectionNotice } from "@/components/trading/DailyLossProtectionNotice";
 import { LiveSessionTelemetry } from "@/components/trading/LiveSessionTelemetry";
 import { readBrokerPreference, rememberBrokerPreference, resolveWorkspaceBrokerId } from "@/lib/trader-broker-preference";
 import { formatAgeSeconds } from "@/lib/duration";
@@ -3607,12 +3607,15 @@ export default function AiTradingPage() {
           </div>
         )}
 
+        {selectedBroker?.brokerId === "pepperstone-ctrader" && (
+          <DailyLossProtectionNotice
+            brokerConnectionId={selectedBroker.id}
+            accountType={selectedBroker.accountType === "LIVE" ? "LIVE" : "DEMO"}
+          />
+        )}
         {selectedBroker?.brokerId === "pepperstone-ctrader" &&
-          selectedBroker.accountType === "LIVE" && (
-            <LiveAllocationLossNotice brokerConnectionId={selectedBroker.id} />
-            <ApgStatusPanel />
-          )}
-        {!(automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active)) && !error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && !(selectedBroker?.brokerId === "pepperstone-ctrader" && selectedBroker.accountType === "LIVE") && (
+          selectedBroker.accountType === "LIVE" && <ApgStatusPanel />}
+        {!(automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active)) && !error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && selectedBroker?.brokerId !== "pepperstone-ctrader" && (
           <p className="ai-live-notices__empty">No current trading notices.</p>
         )}
         {error && <Alert variant="error">{error}</Alert>}

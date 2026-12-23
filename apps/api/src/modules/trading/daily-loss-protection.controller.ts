@@ -1,0 +1,74 @@
+import { Body, Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ParseUUIDPipe } from '@nestjs/common';
+import { CurrentUserId } from '../../common/decorators/current-user.decorator';
+import {
+  DailyLossProtectionService,
+  type DailyLossProtectionDecisionResult,
+  type DailyLossProtectionStatus,
+} from './daily-loss-protection.service';
+
+/**
+ * Account-scoped daily-loss protection status + explicit owner decisions
+ * (2026-12-22 directive, requirement A).
+ *
+ * Authentication is enforced by the global JWT guard; every read and write
+ * is isolated to the authenticated owner's exact broker connection.
+ *
+ * LIVE accounts: KEEP_PROTECTION records the owner acknowledgement.
+ * RESET_AND_RESUME fails closed with
+ * LIVE_PROTECTION_RESET_REQUIRES_APPROVED_REVIEW — no LIVE reset path exists
+ * in this release; the separately reviewable LIVE design package specifies
+ * the approval it would require.
+ */
+@ApiTags('Trading Daily-Loss Protection')
+@Controller('trading/daily-loss')
+export class DailyLossProtectionController {
+  constructor(private readonly service: DailyLossProtectionService) {}
+
+  @Get('protection-status')
+  @ApiOperation({
+    summary: 'Account-scoped daily-loss protection status',
+    description:
+      'Protection state, recorded losses, the cap basis, the remaining waiting ' +
+      'time until the next applicable risk period, recorded owner acknowledgements, and ' +
+      'the effective concurrent-position authority (including the missing LIVE ' +
+      'policy investigation surface). Read-only — never an execution authority.',
+  })
+  async getStatus(
+    @CurrentUserId() userId: string,
+    @Query('brokerConnectionId', ParseUUIDPipe) brokerConnectionId: string,
+  ): Promise<DailyLossProtectionStatus> {
+    return this.service.getStatus(userId, brokerConnectionId);
+  }
+
+  @Post('protection-decision')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Explicit owner decision for the triggered daily-loss protection',
+    description:
+      'KEEP_PROTECTION records the acknowledgement and keeps the protection with ' +
+      'the remaining waiting time. RESET_AND_RESUME (DEMO only in this release) ' +
+      'delegates to the reviewed reset paths, preserves historical P&L and resumes ' +
+      'automated trading. LIVE RESET_AND_RESUME fails closed pending reviewed ' +
+      'approval. acknowledged=true and a unique requestId are required; duplicate ' +
+      'requests are idempotent.',
+  })
+  async decide(
+    @CurrentUserId() userId: string,
+    @Body()
+    body: {
+      brokerConnectionId: string;
+      action: 'KEEP_PROTECTION' | 'RESET_AND_RESUME';
+      acknowledged: boolean;
+      requestId: string;
+    },
+  ): Promise<DailyLossProtectionDecisionResult> {
+    return this.service.recordDecision(userId, {
+      brokerConnectionId: String(body.brokerConnectionId ?? ''),
+      action: body.action,
+      acknowledged: body.acknowledged,
+      requestId: String(body.requestId ?? ''),
+    });
+  }
+}
