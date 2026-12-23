@@ -501,6 +501,63 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
       expect(readDailyPolicy).not.toHaveBeenCalled();
     });
 
+    it('uses the broker allocation risk day for the LIVE session cooldown', async () => {
+      const now = new Date('2026-10-29T00:30:00.000Z');
+      jest.useFakeTimers().setSystemTime(now);
+      riskService.getViolations.mockResolvedValue([
+        {
+          rejectionCode: RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED,
+          evaluatedAt: new Date('2026-10-28T23:00:00.000Z'),
+          riskContext: { brokerConnectionId: 'live-connection' },
+        },
+      ]);
+      queryPolicyDatabase.mockResolvedValueOnce([
+        {
+          start: new Date('2026-10-28T05:00:00.000Z'),
+          finish: new Date('2026-10-29T05:00:00.000Z'),
+        },
+      ]);
+      readDailyPolicy.mockResolvedValueOnce({
+        mode: 'AUTOMATIC_PROTECTION',
+        persisted: false,
+        configuredUsd: null,
+        configuredPercent: null,
+        resetAt: null,
+      });
+      const scopedStartCheck = service as unknown as {
+        assertDailyRiskCooldownAllowsStart(
+          owner: string,
+          connection: string,
+          key: string,
+          currency: string,
+          type: BrokerMode,
+        ): Promise<void>;
+      };
+      await expect(
+        scopedStartCheck.assertDailyRiskCooldownAllowsStart(
+          'user-1',
+          'live-connection',
+          'live-account-key',
+          'USD',
+          BrokerMode.LIVE,
+        ),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({
+          code: 'DAILY_RISK_COOLDOWN_ACTIVE',
+          resumeAt: '2026-10-29T05:00:00.000Z',
+          resetAllowed: false,
+        }),
+      });
+      expect(readDailyPolicy).toHaveBeenCalledWith(expect.any(Function), {
+        userId: 'user-1',
+        brokerConnectionId: 'live-connection',
+        logicalAccountKey: 'live-account-key',
+        currency: 'USD',
+        accountType: 'LIVE',
+      });
+      expect(dailyRiskPeriodService.getDailyLossResetAt).not.toHaveBeenCalled();
+    });
+
     it.each(['DISABLED', 'OWNER_DECISION', 'AUTOMATIC_PROTECTION'] as const)(
       'threads persisted %s policy into session-start cooldown',
       async (mode) => {
