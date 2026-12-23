@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from '../auth/auth.service';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -38,37 +38,60 @@ export class DailyLossProtectionController {
   @Post('protection-decision')
   @Throttle({ default: { ttl: 15 * 60 * 1000, limit: 10 } })
   @HttpCode(200)
-  @ApiOperation({
-    summary: 'Record an explicit owner daily-loss decision',
-    description:
-      'Reset requires current owner authentication. It preserves historical P&L and does not start a session.',
-  })
+  @ApiOperation({ summary: 'Acknowledge that the current daily-loss pause stays in effect' })
   async decide(
     @CurrentUserId() userId: string,
     @Body()
     body: {
       brokerConnectionId: string;
-      action: 'KEEP_PROTECTION' | 'RESET_AND_RESUME';
+      action: 'KEEP_PROTECTION';
+      acknowledged: boolean;
+      requestId: string;
+    },
+  ): Promise<DailyLossProtectionDecisionResult> {
+    if (body?.action !== 'KEEP_PROTECTION') {
+      throw new BadRequestException(
+        'Use the owner-confirmation endpoint to reset daily-loss protection.',
+      );
+    }
+    return this.service.recordDecision(userId, {
+      brokerConnectionId: String(body.brokerConnectionId ?? ''),
+      action: 'KEEP_PROTECTION',
+      acknowledged: body.acknowledged,
+      requestId: String(body.requestId ?? ''),
+    });
+  }
+
+  @Post('protection-reset')
+  @Throttle({ default: { ttl: 15 * 60 * 1000, limit: 10 } })
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Confirm and reset the owner’s exact daily-loss window',
+    description:
+      'Always verifies current owner credentials. It preserves P&L and does not start a session.',
+  })
+  async reset(
+    @CurrentUserId() userId: string,
+    @Body()
+    body: {
+      brokerConnectionId: string;
       acknowledged: boolean;
       requestId: string;
       confirmationPassword?: string;
       confirmationMfaCode?: string;
     },
   ): Promise<DailyLossProtectionDecisionResult> {
-    const verificationMethod =
-      body?.action === 'RESET_AND_RESUME'
-        ? await this.authService.verifyDailyLossOwnerConfirmation(
-            userId,
-            body.confirmationPassword,
-            body.confirmationMfaCode,
-          )
-        : undefined;
+    const verificationMethod = await this.authService.verifyDailyLossOwnerConfirmation(
+      userId,
+      body?.confirmationPassword,
+      body?.confirmationMfaCode,
+    );
     return this.service.recordDecision(userId, {
       brokerConnectionId: String(body.brokerConnectionId ?? ''),
-      action: body.action,
+      action: 'RESET_AND_RESUME',
       acknowledged: body.acknowledged,
       requestId: String(body.requestId ?? ''),
-      ...(verificationMethod ? { verificationMethod } : {}),
+      verificationMethod,
     });
   }
 

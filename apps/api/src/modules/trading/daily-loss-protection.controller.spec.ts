@@ -39,9 +39,8 @@ describe('DailyLossProtectionController (identity regression)', () => {
   });
 
   it('recordDecision passes the owner id and body fields verbatim', async () => {
-    await controller.decide(USER_ID, {
+    await controller.reset(USER_ID, {
       brokerConnectionId: CONN_ID,
-      action: 'RESET_AND_RESUME',
       acknowledged: true,
       requestId: 'req-1',
     });

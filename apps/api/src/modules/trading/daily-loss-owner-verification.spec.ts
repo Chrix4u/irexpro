@@ -40,13 +40,24 @@ describe('Daily-loss sensitive writes require server-side owner verification', (
 
   it('does not record reset if owner step-up fails', async () => {
     await expect(
-      controller.decide(owner, {
+      controller.reset(owner, {
         brokerConnectionId,
-        action: 'RESET_AND_RESUME',
         acknowledged: true,
         requestId: 'test-1',
       }),
     ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(writes.recordDecision).not.toHaveBeenCalled();
+  });
+
+  it('rejects a reset action sent to the acknowledgement-only endpoint', async () => {
+    await expect(
+      controller.decide(owner, {
+        brokerConnectionId,
+        action: 'RESET_AND_RESUME',
+        acknowledged: true,
+        requestId: 'wrong-route',
+      } as unknown as Parameters<typeof controller.decide>[1]),
+    ).rejects.toThrow(/owner-confirmation/);
     expect(writes.recordDecision).not.toHaveBeenCalled();
   });
 
@@ -87,7 +98,7 @@ describe('Daily-loss sensitive writes require server-side owner verification', (
       verificationMethod: 'claimed',
       reconciliationVerifiedAt: '2099-12-23T01:00:00Z',
     };
-    await controller.decide(owner, intent as Parameters<typeof controller.decide>[1]);
+    await controller.reset(owner, intent as Parameters<typeof controller.reset>[1]);
     expect(writes.recordDecision).toHaveBeenCalledWith(owner, {
       brokerConnectionId,
       action: 'RESET_AND_RESUME',
