@@ -107,7 +107,7 @@ export function DailyLossProtectionNotice({
 
 function AccountProtection(props: { brokerConnectionId: string; accountType: "DEMO" | "LIVE" }) {
   const [revision, setRevision] = useState(0);
-  return <div>
+  return <div className="loss-protection">
     <ProtectionSettings {...props} onSaved={() => setRevision(n => n + 1)} />
     <AccountNotice key={revision} {...props} />
   </div>;
@@ -296,8 +296,8 @@ function AccountNotice({
 
   if (p.state === "NOT_TRIGGERED") {
     return (
-      <p role="status" className="ai-live-notices__empty" data-testid="daily-loss-protection-clear">
-        {accountType} daily-loss protection is not blocking new entries.{" "}
+      <p role="status" className="loss-protection__health" data-testid="daily-loss-protection-clear">
+        <strong>No daily-loss pause</strong>{" "}{accountType} daily-loss protection is not blocking new entries.{" "}
         {resetOutcome
           ? `Protection was reset at ${new Date(resetOutcome.at).toLocaleString()}. `
           : ""}
@@ -456,6 +456,12 @@ const MODE_LABELS = {
   DISABLED: "Disabled",
 } as const;
 type ProtectionMode = keyof typeof MODE_LABELS;
+const MODE_OPTIONS: readonly ProtectionMode[] = ["AUTOMATIC_PROTECTION", "OWNER_DECISION", "DISABLED"];
+const MODE_DESCRIPTION: Record<ProtectionMode, string> = {
+  AUTOMATIC_PROTECTION: "Pause new entries at the daily limit until the next risk period.",
+  OWNER_DECISION: "Pause at the limit, then let the owner keep the pause or confirm a reset when eligible.",
+  DISABLED: "Do not enforce the app’s daily-loss limit for future entries. Other safeguards stay active.",
+};
 
 function readConfirmation(form: HTMLFormElement) {
   const fields = new FormData(form);
@@ -465,11 +471,15 @@ function readConfirmation(form: HTMLFormElement) {
 }
 
 function OwnerCredentials({ busy }: { busy: boolean }) {
-  return <>
-    <label>Current password <input type="password" name="password" autoComplete="current-password" required disabled={busy} /></label>
-    <label>Authenticator code (if enabled) <input type="text" name="mfa" inputMode="numeric"
-      autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} disabled={busy} /></label>
-  </>;
+  return <div className="loss-protection__credentials">
+    <label><span>Current password</span>
+      <input type="password" name="password" autoComplete="current-password" required disabled={busy} />
+    </label>
+    <label><span>Authenticator code (if enabled)</span>
+      <input type="text" name="mfa" inputMode="numeric" autoComplete="one-time-code"
+        pattern="[0-9]{6}" maxLength={6} disabled={busy} />
+    </label>
+  </div>;
 }
 
 function ProtectionSettings({ accountType, brokerConnectionId, onSaved }: {
@@ -483,7 +493,9 @@ function ProtectionSettings({ accountType, brokerConnectionId, onSaved }: {
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const active = useRef(false);
-  const selectId = useId();
+  const optionsId = useId();
+  const titleId = useId();
+  const optionGroup = useRef<HTMLFieldSetElement>(null);
   const statusUrl = SETTINGS_API + "?brokerConnectionId=" + encodeURIComponent(brokerConnectionId);
   useEffect(() => {
     active.current = true;
@@ -528,30 +540,65 @@ function ProtectionSettings({ accountType, brokerConnectionId, onSaved }: {
       if (active.current) setBusy(false);
     }
   }
-  return <section className="portfolio-brake-alert__fine" aria-label={accountType + " daily-loss settings"}>
-    <label htmlFor={selectId}>{accountType} daily-loss protection mode</label>
-    <select id={selectId} value={draft ?? ""} disabled={!mode || busy}
-      onChange={event => setDraft(event.target.value as ProtectionMode)}>
-      {!mode && <option value="">Unavailable</option>}
-      {Object.entries(MODE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-    </select>
-    {mode && <p role="status">Saved mode: {MODE_LABELS[mode]}.</p>}
-    {mode === "DISABLED" && <DisabledModeGuidance />}
+  return <section className="loss-protection__panel" aria-labelledby={titleId}>
+    <header className="loss-protection__header">
+      <div>
+        <span className="loss-protection__eyebrow">Risk controls</span>
+        <h3 id={titleId}>Daily-loss protection</h3>
+        <p>Choose how this account handles its daily-loss limit.</p>
+      </div>
+      <span className="loss-protection__account" data-account={accountType}>{accountType} account</span>
+    </header>
+    <div className="loss-protection__summary">
+      {mode ? <p role="status" aria-label="Saved protection mode">Saved mode: <strong>{MODE_LABELS[mode]}.</strong></p> :
+        <p role="status">{error ? "Saved mode unavailable" : "Checking saved mode…"}</p>}
+      {mode && draft && draft !== mode && <span className="loss-protection__pending">Unsaved change</span>}
+    </div>
+    <fieldset className="loss-protection__options" ref={optionGroup} disabled={!mode || busy}>
+      <legend>{accountType} daily-loss protection mode</legend>
+      <div className="loss-protection__choices">
+        {MODE_OPTIONS.map((value) => (
+          <label key={value} className="loss-protection__choice" data-selected={draft === value} data-mode={value}>
+            <input type="radio" name={optionsId} value={value} checked={draft === value}
+              aria-label={MODE_LABELS[value]} aria-describedby={optionsId + "-" + value}
+              onChange={() => { setDraft(value); setError(undefined); }} />
+            <span className="loss-protection__choice-copy">
+              <strong>{MODE_LABELS[value]}</strong>
+              <span id={optionsId + "-" + value}>{MODE_DESCRIPTION[value]}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+    {mode === "DISABLED" && draft === mode && <DisabledModeGuidance />}
     {draft && draft !== mode &&
-      <form onSubmit={event => void save(event)} className="flex flex-col gap-2">
-        <p>Changes apply only to this {accountType} account.</p>
-        {draft === "DISABLED" && mode !== "DISABLED" && <DisabledModeGuidance />}
+      <form key={draft} onSubmit={event => void save(event)} className="loss-protection__review" aria-label="Confirm protection mode change">
+        <div className="loss-protection__review-heading">
+          <strong>Confirm change to {MODE_LABELS[draft]}</strong>
+          <p>Changes apply only to this {accountType} account.</p>
+        </div>
+        {draft === "DISABLED" && <DisabledModeGuidance />}
         <OwnerCredentials busy={busy} />
-        <label><input type="checkbox" name="acknowledged" required disabled={busy} /> I confirm this mode change.</label>
-        <button type="submit" className="btn btn--sm btn--primary" disabled={busy}>Save protection mode</button>
+        <label className="loss-protection__ack"><input type="checkbox" name="acknowledged" required disabled={busy} />
+          <span>I confirm this mode change.</span>
+        </label>
+        <div className="loss-protection__actions">
+          <button type="button" className="btn btn--secondary" disabled={busy}
+            onClick={() => {
+              if (mode) optionGroup.current?.querySelector<HTMLInputElement>('input[value="' + mode + '"]')?.focus();
+              setDraft(mode);
+              setError(undefined);
+            }}>Cancel changes</button>
+          <button type="submit" className="btn btn--primary" disabled={busy}>{busy ? "Saving…" : "Save protection mode"}</button>
+        </div>
       </form>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p className="loss-protection__error" role="alert">{error}</p>}
   </section>;
 }
 
 
 function DisabledModeGuidance() {
-  return <p>
+  return <p className="loss-protection__caution">
     Disabled affects future daily-loss checks only. It does not start trading or resume an already paused session.
     Use normal session controls when available. For a verified daily-loss pause, select Owner Decision and confirm
     Reset &amp; Resume if offered. Maximum drawdown, broker requirements, and other safety checks still apply.

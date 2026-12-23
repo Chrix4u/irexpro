@@ -90,6 +90,24 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
     jest.useRealTimers();
   });
 
+  it("shows the saved mode separately and cancel clears typed confirmation without a write", async () => {
+    request.mockImplementation((path: string) => Promise.resolve(
+      path.includes("protection-settings?") ? { mode: "AUTOMATIC_PROTECTION" } : statusResponse(),
+    ));
+    render(<DailyLossProtectionNotice accountType="LIVE" brokerConnectionId="account-a" />);
+    const owner = await screen.findByRole("radio", { name: /Owner Decision/ });
+    expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
+    fireEvent.click(owner);
+    expect(screen.getByRole("status", { name: "Saved protection mode" })).toHaveTextContent("Saved mode: Automatic Protection.");
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "fixture-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel changes" }));
+    expect(screen.getByRole("radio", { name: /Automatic Protection/ })).toBeChecked();
+    expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
+    fireEvent.click(owner);
+    expect(screen.getByLabelText("Current password")).toHaveValue("");
+    expect(request.mock.calls.some(([path]) => path === "/trading/daily-loss/protection-settings")).toBe(false);
+  });
+
   it("saves an authenticated mode only for the selected connection", async () => {
     request.mockImplementation((path: string) => Promise.resolve(
       path === "/trading/daily-loss/protection-settings" ? { mode: "DISABLED" } :
@@ -97,7 +115,7 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
     ));
     render(<DailyLossProtectionNotice brokerConnectionId="account-a" accountType="LIVE" />);
     await act(async () => {});
-    fireEvent.change(screen.getByLabelText("LIVE daily-loss protection mode"), { target: { value: "DISABLED" } });
+    fireEvent.click(screen.getByRole("radio", { name: /Disabled/ }));
     fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "fixture-password" } });
     fireEvent.click(screen.getByLabelText("I confirm this mode change."));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save protection mode" })); });
@@ -107,7 +125,7 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
       brokerConnectionId: "account-a", mode: "DISABLED", acknowledged: true,
       confirmationPassword: "fixture-password",
     });
-    expect(screen.getByText("Saved mode: Disabled.")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Saved protection mode" })).toHaveTextContent("Saved mode: Disabled.");
     expect(screen.getByText(/does not start trading or resume an already paused session/)).toBeInTheDocument();
     expect(screen.getByText(/Maximum drawdown, broker requirements/)).toBeInTheDocument();
     expect(decisionCalls()).toHaveLength(0);
@@ -124,14 +142,15 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
     });
     const { rerender } = render(<DailyLossProtectionNotice brokerConnectionId="account-a" accountType="LIVE" />);
     await act(async () => {});
-    fireEvent.change(screen.getByLabelText("LIVE daily-loss protection mode"), { target: { value: "DISABLED" } });
+    fireEvent.click(screen.getByRole("radio", { name: /Disabled/ }));
     fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "fixture-password" } });
     fireEvent.click(screen.getByLabelText("I confirm this mode change."));
     fireEvent.click(screen.getByRole("button", { name: "Save protection mode" }));
     rerender(<DailyLossProtectionNotice brokerConnectionId="account-b" accountType="DEMO" />);
     await act(async () => { complete({ mode: "DISABLED" }); });
-    expect(screen.getByLabelText("DEMO daily-loss protection mode")).toHaveValue("OWNER_DECISION");
-    expect(screen.queryByText("Saved mode: Disabled.")).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "DEMO daily-loss protection mode" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Owner Decision/ })).toBeChecked();
+    expect(screen.getByRole("status", { name: "Saved protection mode" })).not.toHaveTextContent("Saved mode: Disabled.");
     expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
   });
 
