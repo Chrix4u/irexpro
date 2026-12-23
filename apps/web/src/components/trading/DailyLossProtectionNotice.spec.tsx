@@ -86,6 +86,32 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
     jest.useRealTimers();
   });
 
+  it("approves a chosen LIVE loss ceiling without issuing a resume decision", async () => {
+    const fixture = statusResponse();
+    const eligible = statusResponse({
+      ownerDecisions: { ...fixture.ownerDecisions, liveApprovalRequestAvailable: true },
+    });
+    request.mockResolvedValue(eligible);
+    render(<DailyLossProtectionNotice brokerConnectionId="account-a" accountType="LIVE" />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Review LIVE recovery' }));
+    fireEvent.change(screen.getByLabelText('Total daily loss limit (USD)'), { target: { value: '450' } });
+    fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'fixture-password' } });
+    fireEvent.click(screen.getByLabelText('I confirm this total daily loss limit.'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Authorize recovery' }));
+    });
+    const approvals = request.mock.calls.filter(([path]) => path === '/trading/daily-loss/live-recovery-approval');
+    expect(approvals).toHaveLength(1);
+    const body = JSON.parse(approvals[0][1].body);
+    expect(body).toEqual({
+      brokerConnectionId: 'account-a', expectedRecordedLossUsd: '420',
+      fullDayLossLimitUsd: '450', acknowledged: true, idempotencyKey: expect.any(String),
+      confirmationPassword: 'fixture-password',
+    });
+    expect(decisionCalls()).toHaveLength(0);
+  });
+
   it("shows a quiet line below the threshold (NOT_TRIGGERED)", async () => {
     request.mockResolvedValue(
       statusResponse({

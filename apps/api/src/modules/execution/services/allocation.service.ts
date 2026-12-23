@@ -1,4 +1,6 @@
-import * as crypto from 'crypto';
+import { readLiveRecoveryAuthority } from './live-recovery-authority';
+import { isWithinLiveRecoveryBudget } from './live-recovery-budget';
+import { allocationAccountLockKey } from './allocation-account-lock-key';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
@@ -539,6 +541,7 @@ export class AllocationService {
         ) {
           const envelope = sized.inputs.liveMicroPilotEnvelope;
           let approvedLivePolicy: ApprovedLiveExecutionPolicy | null = null;
+          let approvedCredentialGeneration: number | null = null;
           if (envelope.approvedPolicyRevision !== undefined) {
             const profile = await manager
               .getRepository(RiskProfile)
@@ -547,6 +550,7 @@ export class AllocationService {
               where: { id: intent.brokerConnectionId, userId: intent.userId },
             });
             if (profile && connection) {
+              approvedCredentialGeneration = connection.credentialGeneration;
               try {
                 approvedLivePolicy = resolveApprovedLiveExecutionPolicy(
                   profile,
@@ -819,16 +823,52 @@ export class AllocationService {
           const approvedCandidateRisk = approvedLivePolicy
             ? ExactDecimal.tryParse(envelope.projectedCostInclusiveRiskUsd)
             : null;
-          if (
+          const capExceeded =
             dailyLoss.gte(cap) ||
             (approvedLivePolicy &&
-              (!approvedCandidateRisk || dailyLoss.add(approvedCandidateRisk).gt(cap)))
-          ) {
-            throw new AllocationError(
-              'ALLOCATION_LIVE_MICRO_DAILY_LOSS',
-              `LIVE micro daily realised losses ${dailyLoss.toString()} USD ` +
-                `reached safe stop threshold ${cap.toString()} USD`,
-            );
+              (!approvedCandidateRisk || dailyLoss.add(approvedCandidateRisk).gt(cap)));
+          const ownerRecoveryEnabled =
+            process.env.IREXPRO_LIVE_DAILY_LOSS_OWNER_APPROVAL === 'enabled';
+          const modeRows: Array<{ mode: string }> = ownerRecoveryEnabled
+            ? await manager.query(
+                `SELECT mode FROM trading.daily_loss_protection_settings
+               WHERE user_id=$1 AND broker_connection_id=$2 AND logical_account_key=$3
+                 AND account_currency=$4 AND account_type='LIVE' LIMIT 1`,
+                [intent.userId, intent.brokerConnectionId, logicalAccountKey, currentCurrency],
+              )
+            : [];
+          const dailyLossDisabled = modeRows[0]?.mode === 'DISABLED';
+          if (capExceeded && !dailyLossDisabled) {
+            const allowance =
+              approvedLivePolicy && approvedCredentialGeneration !== null
+                ? await readLiveRecoveryAuthority(
+                    (sql, params) => manager.query(sql, params),
+                    {
+                      userId: intent.userId,
+                      brokerConnectionId: intent.brokerConnectionId,
+                      logicalAccountKey,
+                      currency: currentCurrency,
+                      profileRevision: approvedLivePolicy.profileRevision,
+                      credentialGeneration: approvedCredentialGeneration,
+                    },
+                    ownerRecoveryEnabled,
+                  )
+                : null;
+            const withinAllowance =
+              allowance !== null &&
+              isWithinLiveRecoveryBudget(
+                allowance.grossLossUsd,
+                allowance.baselineUsd,
+                allowance.additionalUsd,
+                envelope.projectedCostInclusiveRiskUsd,
+              );
+            if (!withinAllowance) {
+              throw new AllocationError(
+                'ALLOCATION_LIVE_MICRO_DAILY_LOSS',
+                `LIVE micro daily realised losses ${dailyLoss.toString()} USD ` +
+                  `reached safe stop threshold ${cap.toString()} USD`,
+              );
+            }
           }
         }
 
@@ -1437,7 +1477,6 @@ export class AllocationService {
 
   /** Stable 32-bit advisory-lock key for (userId, logicalAccountKey). */
   private computeAccountLockKey(userId: string, logicalAccountKey: string): number {
-    const digest = crypto.createHash('sha256').update(`${userId}:${logicalAccountKey}`).digest();
-    return digest.readUInt32BE(0) & 0x7fffffff;
+    return allocationAccountLockKey(userId, logicalAccountKey);
   }
 }

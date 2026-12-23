@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useId } from "react";
+import { useCallback, useEffect, useRef, useState, useId, type FormEvent } from "react";
 import { api } from "@/lib/api";
 
 /**
@@ -40,6 +40,7 @@ interface ProtectionStatusView {
   };
   ownerDecisions: {
     keepProtectionAvailable: boolean;
+    liveApprovalRequestAvailable?: boolean;
     resetAndResumeAvailable: boolean;
     resetAndResumeRefusal: string | null;
     liveResetAuthorization: {
@@ -136,6 +137,8 @@ function AccountNotice({
   const [kept, setKept] = useState<{ at: string; waitSeconds: number } | null>(null);
   const [resetOutcome, setResetOutcome] = useState<{ at: string; message: string } | null>(null);
   const [resetArmed, setResetArmed] = useState<string | null>(null);
+  const [liveReviewOpen, setLiveReviewOpen] = useState(false);
+  const liveApprovalAttempt = useRef<{ key: string; id: string } | null>(null);
   const requestIdRef = useRef<Partial<Record<Action, string>>>({});
   const inFlight = useRef(false);
   const dialogId = useId();
@@ -239,6 +242,7 @@ function AccountNotice({
       } catch (err) {
         // A failed decision never implies kept or resumed trading.
         setError(err instanceof Error ? err.message : "The decision could not be recorded.");
+        await poll();
       } finally {
         setBusy(false);
         inFlight.current = false;
@@ -246,6 +250,45 @@ function AccountNotice({
     },
     [accountType, brokerConnectionId, nextRequestId, status, resetArmed],
   );
+
+  const authorizeLiveAllowance = useCallback(async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (inFlight.current || accountType !== "LIVE" || !status?.ownerDecisions.liveApprovalRequestAvailable) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const fullDayLossLimitUsd = String(fields.get("limit") ?? "").trim();
+    const confirmationPassword = String(fields.get("password") ?? "");
+    const confirmationMfaCode = String(fields.get("mfa") ?? "").trim();
+    if (fields.get("acknowledged") !== "on" || !confirmationPassword || !fullDayLossLimitUsd) return;
+    const expectedRecordedLossUsd = status.protection.recordedLossUsd;
+    const key = `${status.riskPeriodDate}:${expectedRecordedLossUsd}:${fullDayLossLimitUsd}`;
+    if (liveApprovalAttempt.current?.key !== key) {
+      liveApprovalAttempt.current = { key, id: globalThis.crypto?.randomUUID?.() ??
+        `req-${Date.now()}-${Math.random().toString(36).slice(2)}` };
+    }
+    inFlight.current = true;
+    setBusy(true);
+    setError(null);
+    form.reset();
+    try {
+      await api.request("/trading/daily-loss/live-recovery-approval", {
+        method: "POST",
+        body: JSON.stringify({
+          brokerConnectionId, expectedRecordedLossUsd, fullDayLossLimitUsd, acknowledged: true,
+          idempotencyKey: liveApprovalAttempt.current.id, confirmationPassword,
+          ...(confirmationMfaCode ? { confirmationMfaCode } : {}),
+        }),
+      });
+      setLiveReviewOpen(false);
+      await poll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "LIVE authorization could not be recorded.");
+      await poll();
+    } finally {
+      setBusy(false);
+      inFlight.current = false;
+    }
+  }, [accountType, brokerConnectionId, poll, status]);
 
   const modalOpen = resetArmed !== null;
   useEffect(() => {
@@ -412,7 +455,30 @@ function AccountNotice({
           Reset &amp; resume trading
         </button>
       </div>
-      {livePendingReview && (
+      {livePendingReview && decisions.liveApprovalRequestAvailable === true && (
+        liveReviewOpen ? (
+          <form className="portfolio-brake-alert__fine flex flex-col gap-2" onSubmit={authorizeLiveAllowance}
+            aria-label="LIVE recovery authorization">
+            <h3>Authorize a time-limited LIVE recovery</h3>
+            <p>Enter your total loss limit for this risk day, including USD {p.recordedLossUsd} already recorded.
+              Authorizing here does not resume trading. Confirm separately if you choose to resume.</p>
+            <label>Total daily loss limit (USD) <input type="number" name="limit" min="0.01" step="0.0001" required disabled={busy} /></label>
+            <label>Current password <input type="password" name="password" autoComplete="current-password" required disabled={busy} /></label>
+            <label>Authenticator code (if enabled) <input type="text" name="mfa" inputMode="numeric" autoComplete="one-time-code"
+              pattern="[0-9]{6}" maxLength={6} disabled={busy} /></label>
+            <label><input type="checkbox" name="acknowledged" required disabled={busy} /> I confirm this total daily loss limit.</label>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => setLiveReviewOpen(false)}>Cancel</button>
+              <button type="submit" className="btn btn--primary" disabled={busy}>Authorize recovery</button>
+            </div>
+          </form>
+        ) : (
+          <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => setLiveReviewOpen(true)}>
+            Review LIVE recovery
+          </button>
+        )
+      )}
+      {livePendingReview && decisions.liveApprovalRequestAvailable !== true && (
         <div className="portfolio-brake-alert__fine" data-testid="live-reset-pending-review">
           Reset &amp; resume requires a separately reviewed LIVE protection-reset approval.
           <ul>{authorization?.outstandingRequirements.map((requirement) => <li key={requirement}>{requirement}</li>)}</ul>
