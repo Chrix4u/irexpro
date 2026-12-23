@@ -133,12 +133,27 @@ describe('AllocationService — server-side authoritative capital layer (Round 6
     connections: Array<Record<string, unknown>>;
     seedAccountState: { equity: string; currency: string } | null;
     nextUniqueViolation: boolean;
+    demoDailyLoss?: { mode: string; realized: string; resetAt?: string };
   };
   let txRan: boolean;
 
   const fakeManager = () => ({
     query: jest.fn().mockImplementation(async (sql: string, params?: unknown[]) => {
       if (sql.includes('pg_advisory_xact_lock')) return [];
+      if (sql.includes('SELECT account_type FROM broker.broker_connections')) {
+        return store.demoDailyLoss ? [{ account_type: 'DEMO' }] : [];
+      }
+      if (sql.includes('daily_loss_protection_settings')) {
+        return [
+          { mode: store.demoDailyLoss?.mode, usd: '20', reset_at: store.demoDailyLoss?.resetAt },
+        ];
+      }
+      if (sql.includes('s.opening_balance::text'))
+        return [{ opening_balance: '1000', daily_percent: '4' }];
+      if (sql.includes('SELECT LEAST(COALESCE(SUM(realised_pnl)')) {
+        return [{ total: store.demoDailyLoss?.realized ?? '0', complete: true }];
+      }
+
       // Idempotency re-check by intent id.
       if (sql.includes('SELECT * FROM trading.capital_allocations WHERE trade_intent_id')) {
         const found = store.allocations.filter((a) => a.trade_intent_id === params?.[0]);
@@ -316,6 +331,32 @@ describe('AllocationService — server-side authoritative capital layer (Round 6
   // ─── Reservation ────────────────────────────────────────────────────────
 
   describe('resolveOrAllocate', () => {
+    it.each(['AUTOMATIC_PROTECTION', 'OWNER_DECISION'])(
+      'rechecks the exact DEMO limit inside allocation for %s',
+      async (mode) => {
+        store.demoDailyLoss = { mode, realized: '-20' };
+        await expect(
+          service.resolveOrAllocate({
+            intent: intent('intent-1'),
+            logicalAccountKey: KEY,
+            sized: sized(),
+          }),
+        ).rejects.toMatchObject({ code: 'ALLOCATION_DAILY_LOSS_LIMIT' });
+        expect(store.allocations).toHaveLength(0);
+      },
+    );
+
+    it('does not enforce the DEMO daily loss when explicitly disabled', async () => {
+      store.demoDailyLoss = { mode: 'DISABLED', realized: '-100' };
+      await expect(
+        service.resolveOrAllocate({
+          intent: intent('intent-1'),
+          logicalAccountKey: KEY,
+          sized: sized(),
+        }),
+      ).resolves.toMatchObject({ status: CapitalAllocationStatus.ACTIVE });
+    });
+
     it('reserves within the available capital (50k budget, 21.7k request)', async () => {
       const alloc = await service.resolveOrAllocate({
         intent: intent('intent-1'),

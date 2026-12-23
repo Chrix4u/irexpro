@@ -18,7 +18,10 @@ export interface AccountDailyLossPolicy {
   persisted: boolean;
 }
 
-export async function readAccountDailyLossPolicy(query: ReadQuery, scope: DailyLossScope): Promise<AccountDailyLossPolicy> {
+export async function readAccountDailyLossPolicy(
+  query: ReadQuery,
+  scope: DailyLossScope,
+): Promise<AccountDailyLossPolicy> {
   const fallback: AccountDailyLossPolicy = {
     mode: scope.accountType === 'LIVE' ? 'AUTOMATIC_PROTECTION' : 'OWNER_DECISION',
     configuredPercent: null,
@@ -27,7 +30,12 @@ export async function readAccountDailyLossPolicy(query: ReadQuery, scope: DailyL
     persisted: false,
   };
   if (scope.accountType !== 'LIVE' && scope.accountType !== 'DEMO') return fallback;
-  if (!scope.userId || !scope.brokerConnectionId || !scope.logicalAccountKey.trim() || !/^[A-Z]{3}$/.test(scope.currency.toUpperCase())) {
+  if (
+    !scope.userId ||
+    !scope.brokerConnectionId ||
+    !scope.logicalAccountKey.trim() ||
+    !/^[A-Z]{3}$/.test(scope.currency.toUpperCase())
+  ) {
     throw new Error('Unprovable daily loss account scope');
   }
   const result = await query(
@@ -44,10 +52,23 @@ export async function readAccountDailyLossPolicy(query: ReadQuery, scope: DailyL
           AND d.risk_period_date=CASE WHEN $5='LIVE' THEN CURRENT_DATE ELSE (NOW() AT TIME ZONE 'UTC')::date END
       ORDER BY d.decision_at DESC LIMIT 1
     ) AS reset_at FROM (SELECT 1) seed LEFT JOIN selected s ON true`,
-    [scope.userId, scope.brokerConnectionId, scope.logicalAccountKey, scope.currency.toUpperCase(), scope.accountType],
+    [
+      scope.userId,
+      scope.brokerConnectionId,
+      scope.logicalAccountKey,
+      scope.currency.toUpperCase(),
+      scope.accountType,
+    ],
   );
   if (!Array.isArray(result)) throw new Error('Invalid daily-loss policy result');
-  const row = result[0] as { mode?: string | null; pct?: string | null; usd?: string | null; reset_at?: string | Date | null } | undefined;
+  const row = result[0] as
+    | {
+        mode?: string | null;
+        pct?: string | null;
+        usd?: string | null;
+        reset_at?: string | Date | null;
+      }
+    | undefined;
   const mode = row?.mode ?? fallback.mode;
   if (mode !== 'AUTOMATIC_PROTECTION' && mode !== 'OWNER_DECISION' && mode !== 'DISABLED') {
     throw new Error('Invalid daily-loss protection mode');
@@ -59,8 +80,15 @@ export async function readAccountDailyLossPolicy(query: ReadQuery, scope: DailyL
     return exact.toString();
   };
   const resetAt = mode === 'OWNER_DECISION' && row?.reset_at ? new Date(row.reset_at) : null;
-  if (resetAt && !Number.isFinite(resetAt.getTime())) throw new Error('Invalid daily-loss reset date');
-  return { mode, configuredPercent: positive(row?.pct), configuredUsd: positive(row?.usd), resetAt, persisted: row?.mode != null };
+  if (resetAt && !Number.isFinite(resetAt.getTime()))
+    throw new Error('Invalid daily-loss reset date');
+  return {
+    mode,
+    configuredPercent: positive(row?.pct),
+    configuredUsd: positive(row?.usd),
+    resetAt,
+    persisted: row?.mode != null,
+  };
 }
 
 export function accountDailyLossCap(
@@ -73,25 +101,36 @@ export function accountDailyLossCap(
     // Never treat money in another currency as the same quantity of USD.
     throw new Error('USD daily-loss limits require a verified USD account');
   }
-  const percent = policy.configuredPercent !== null
-    ? ExactDecimal.percentOf(policy.configuredPercent, baseline.toString())
-    : policy.configuredUsd === null
-      ? ExactDecimal.percentOf(fallbackPercent, baseline.toString())
-      : null;
+  const percent =
+    policy.configuredPercent !== null
+      ? ExactDecimal.percentOf(policy.configuredPercent, baseline.toString())
+      : policy.configuredUsd === null
+        ? ExactDecimal.percentOf(fallbackPercent, baseline.toString())
+        : null;
   const absolute = policy.configuredUsd === null ? null : ExactDecimal.parse(policy.configuredUsd);
   return percent && absolute ? ExactDecimal.min(percent, absolute) : (percent ?? absolute)!;
 }
 
-export async function readScopedLossAfterReset(query: ReadQuery, scope: DailyLossScope, resetAt: Date | null) {
+export async function readScopedLossAfterReset(
+  query: ReadQuery,
+  scope: DailyLossScope,
+  resetAt: Date | null,
+) {
   const cutoff = resetAt ?? new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00Z');
-  const rows = await query(
+  const rows = (await query(
     `SELECT LEAST(COALESCE(SUM(realised_pnl),0),0)::text AS total,
       NOT EXISTS (SELECT 1 FROM trading.trades old
         WHERE old.user_id=$1 AND old.status='CLOSED' AND old.closed_at >= $5 AND old.realised_pnl <> 0
           AND (old.logical_account_key IS NULL OR old.account_currency IS NULL)) AS complete
      FROM trading.trades WHERE user_id=$1 AND broker_connection_id=$2 AND logical_account_key=$3
         AND account_currency=$4 AND status='CLOSED' AND closed_at >= $5`,
-    [scope.userId,scope.brokerConnectionId,scope.logicalAccountKey,scope.currency.toUpperCase(),cutoff.toISOString()],
-  ) as Array<{ total: string; complete: boolean }>;
+    [
+      scope.userId,
+      scope.brokerConnectionId,
+      scope.logicalAccountKey,
+      scope.currency.toUpperCase(),
+      cutoff.toISOString(),
+    ],
+  )) as Array<{ total: string; complete: boolean }>;
   return rows[0];
 }

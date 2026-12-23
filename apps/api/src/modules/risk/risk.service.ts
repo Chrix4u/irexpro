@@ -1,4 +1,8 @@
-import { accountDailyLossCap, readAccountDailyLossPolicy, readScopedLossAfterReset } from './account-daily-loss-policy';
+import {
+  accountDailyLossCap,
+  readAccountDailyLossPolicy,
+  readScopedLossAfterReset,
+} from './account-daily-loss-policy';
 import {
   BadRequestException,
   ConflictException,
@@ -649,49 +653,82 @@ export class RiskService {
     // drawdown, margin, concurrency or execution idempotency.
     try {
       const logicalAccountKey = connection.logicalAccountKey?.trim();
-      const currency = (liveSnapshotBinding?.currency ?? accountState.currency)?.trim().toUpperCase();
+      const currency = (liveSnapshotBinding?.currency ?? accountState.currency)
+        ?.trim()
+        .toUpperCase();
       if (!logicalAccountKey || !currency) throw new Error('Missing daily-loss account scope');
-      const scope = { userId, brokerConnectionId: connection.id, logicalAccountKey,
-        currency, accountType: connection.accountType };
+      const scope = {
+        userId,
+        brokerConnectionId: connection.id,
+        logicalAccountKey,
+        currency,
+        accountType: connection.accountType,
+      };
       const q = (sql: string, values: any[]) => this.profileRepo.manager.query(sql, values);
       const policy = await readAccountDailyLossPolicy(q, scope);
       if (policy.mode === 'DISABLED') {
         appliedRules.push('DAILY_LOSS_LIMIT:DISABLED_BY_OWNER');
       } else {
         const openingBalance = this.parseSessionDecimal(session.openingBalance);
-        contextSnapshot.sessionOpeningBalance = session.openingBalance == null
-          ? undefined : String(session.openingBalance);
+        contextSnapshot.sessionOpeningBalance =
+          session.openingBalance == null ? undefined : String(session.openingBalance);
         if (!openingBalance?.isPositive()) {
           appliedRules.push('DAILY_LOSS_LIMIT:BASELINE_UNAVAILABLE');
-          return this.rejectAndRecord(userId, trade, RiskRejectionCode.SESSION_BASELINE_UNAVAILABLE,
+          return this.rejectAndRecord(
+            userId,
+            trade,
+            RiskRejectionCode.SESSION_BASELINE_UNAVAILABLE,
             'Trading session has no verified opening balance for daily-loss protection',
-            contextSnapshot as RiskContextSnapshot, evaluatedAt);
+            contextSnapshot as RiskContextSnapshot,
+            evaluatedAt,
+          );
         }
-        const exact = connection.accountType === BrokerMode.LIVE && policy.resetAt
-          ? await readScopedLossAfterReset(q, scope, policy.resetAt)
-          : await this.dailyRiskPeriod.getTodayRealisedLossExact({
-            userId, logicalAccountKey, accountCurrency: currency,
-            ...(policy.persisted || policy.resetAt || connection.accountType === BrokerMode.LIVE
-              ? { ownerResetAt: policy.resetAt } : {}),
-          });
+        const exact =
+          connection.accountType === BrokerMode.LIVE && policy.resetAt
+            ? await readScopedLossAfterReset(q, scope, policy.resetAt)
+            : await this.dailyRiskPeriod.getTodayRealisedLossExact({
+                userId,
+                logicalAccountKey,
+                accountCurrency: currency,
+                ...(policy.persisted || policy.resetAt || connection.accountType === BrokerMode.LIVE
+                  ? { ownerResetAt: policy.resetAt }
+                  : {}),
+              });
         const todayLoss = ExactDecimal.tryParse(exact?.total ?? '');
         if (!exact?.complete || !todayLoss) throw new Error('Unprovable daily-loss evidence');
-        const cap = accountDailyLossCap(policy, openingBalance, profile.maxDailyLossPercent, currency);
+        const cap = accountDailyLossCap(
+          policy,
+          openingBalance,
+          profile.maxDailyLossPercent,
+          currency,
+        );
         if (todayLoss.isNegative() && todayLoss.abs().gte(cap)) {
           appliedRules.push('DAILY_LOSS_LIMIT');
           contextSnapshot.dailyRealisedPnl = todayLoss.abs().toString();
-          return this.rejectAndRecord(userId, trade, RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED,
+          return this.rejectAndRecord(
+            userId,
+            trade,
+            RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED,
             `Daily loss ${todayLoss.abs().toFixed(2)} has reached limit ${cap.toFixed(2)} (opening balance ${openingBalance.toFixed(2)})`,
-            contextSnapshot as RiskContextSnapshot, evaluatedAt);
+            contextSnapshot as RiskContextSnapshot,
+            evaluatedAt,
+          );
         }
         appliedRules.push('DAILY_LOSS_LIMIT:OK');
       }
     } catch (err) {
-      this.logger.error(`Daily-loss policy/evidence failed for user ${userId}: ${(err as Error).message}`);
+      this.logger.error(
+        `Daily-loss policy/evidence failed for user ${userId}: ${(err as Error).message}`,
+      );
       appliedRules.push('DAILY_LOSS_LIMIT:QUERY_FAILED');
-      return this.rejectAndRecord(userId, trade, RiskRejectionCode.RISK_ENGINE_QUERY_FAILED,
+      return this.rejectAndRecord(
+        userId,
+        trade,
+        RiskRejectionCode.RISK_ENGINE_QUERY_FAILED,
         'Daily-loss protection configuration or evidence could not be verified (fail-closed)',
-        contextSnapshot as RiskContextSnapshot, evaluatedAt);
+        contextSnapshot as RiskContextSnapshot,
+        evaluatedAt,
+      );
     }
 
     // 3b. Max drawdown — Round 5 (#317): peak equity is maintained
@@ -2009,23 +2046,35 @@ export class RiskService {
       const accountCurrency = accountState?.currency?.trim() || null;
       if (!logicalAccountKey || !accountCurrency) return false;
 
-      const scope = { userId, brokerConnectionId: connection.id, logicalAccountKey,
-        currency: accountCurrency, accountType: connection.accountType };
+      const scope = {
+        userId,
+        brokerConnectionId: connection.id,
+        logicalAccountKey,
+        currency: accountCurrency,
+        accountType: connection.accountType,
+      };
       const q = (sql: string, values: any[]) => this.profileRepo.manager.query(sql, values);
       const policy = await readAccountDailyLossPolicy(q, scope);
       if (policy.mode === 'DISABLED') return false;
-      const exact = connection.accountType === BrokerMode.LIVE && policy.resetAt
-        ? await readScopedLossAfterReset(q, scope, policy.resetAt)
-        : await this.dailyRiskPeriod.getTodayRealisedLossExact({
-          userId, logicalAccountKey, accountCurrency,
-          ...(policy.persisted || policy.resetAt || connection.accountType === BrokerMode.LIVE
-            ? { ownerResetAt: policy.resetAt } : {}),
-        });
+      const exact =
+        connection.accountType === BrokerMode.LIVE && policy.resetAt
+          ? await readScopedLossAfterReset(q, scope, policy.resetAt)
+          : await this.dailyRiskPeriod.getTodayRealisedLossExact({
+              userId,
+              logicalAccountKey,
+              accountCurrency,
+              ...(policy.persisted || policy.resetAt || connection.accountType === BrokerMode.LIVE
+                ? { ownerResetAt: policy.resetAt }
+                : {}),
+            });
       const todayLoss = ExactDecimal.tryParse(exact?.total ?? '');
       if (!exact?.complete || !todayLoss?.isNegative()) return false;
       const approved = resolveApprovedLiveExecutionPolicy(profile, connection, accountCurrency);
       const maxLossAmount = accountDailyLossCap(
-        policy, openingBalance, approved?.maxDailyLossPercent ?? profile.maxDailyLossPercent, accountCurrency,
+        policy,
+        openingBalance,
+        approved?.maxDailyLossPercent ?? profile.maxDailyLossPercent,
+        accountCurrency,
       );
       return todayLoss.abs().gte(maxLossAmount);
     } catch {

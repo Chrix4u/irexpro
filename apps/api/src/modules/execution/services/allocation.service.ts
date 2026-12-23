@@ -1,4 +1,8 @@
-import { accountDailyLossCap, readAccountDailyLossPolicy, readScopedLossAfterReset } from '../../risk/account-daily-loss-policy';
+import {
+  accountDailyLossCap,
+  readAccountDailyLossPolicy,
+  readScopedLossAfterReset,
+} from '../../risk/account-daily-loss-policy';
 import { allocationAccountLockKey } from './allocation-account-lock-key';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -550,7 +554,6 @@ export class AllocationService {
               where: { id: intent.brokerConnectionId, userId: intent.userId },
             });
             if (profile && connection) {
-
               try {
                 approvedLivePolicy = resolveApprovedLiveExecutionPolicy(
                   profile,
@@ -798,8 +801,13 @@ export class AllocationService {
           }
           const policy = await readAccountDailyLossPolicy(
             (sql, params) => manager.query(sql, params),
-            { userId: intent.userId, brokerConnectionId: intent.brokerConnectionId,
-              logicalAccountKey, currency: currentCurrency, accountType: 'LIVE' },
+            {
+              userId: intent.userId,
+              brokerConnectionId: intent.brokerConnectionId,
+              logicalAccountKey,
+              currency: currentCurrency,
+              accountType: 'LIVE',
+            },
           );
           if (policy.mode !== 'DISABLED') {
             const losses = await manager.query(
@@ -818,15 +826,23 @@ export class AllocationService {
                 'LIVE micro daily realised loss cannot be verified',
               );
             }
-            const cap = accountDailyLossCap(policy, currentEquity,
+            const cap = accountDailyLossCap(
+              policy,
+              currentEquity,
               approvedLivePolicy?.maxDailyLossPercent ?? PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT,
-              currentCurrency);
+              currentCurrency,
+            );
             const candidate = approvedLivePolicy
               ? ExactDecimal.tryParse(envelope.projectedCostInclusiveRiskUsd)
               : null;
-            if (dailyLoss.gte(cap) || (approvedLivePolicy && (!candidate || dailyLoss.add(candidate).gt(cap)))) {
-              throw new AllocationError('ALLOCATION_LIVE_MICRO_DAILY_LOSS',
-                `LIVE micro daily realised losses ${dailyLoss.toString()} reached limit ${cap.toString()}`);
+            if (
+              dailyLoss.gte(cap) ||
+              (approvedLivePolicy && (!candidate || dailyLoss.add(candidate).gt(cap)))
+            ) {
+              throw new AllocationError(
+                'ALLOCATION_LIVE_MICRO_DAILY_LOSS',
+                `LIVE micro daily realised losses ${dailyLoss.toString()} reached limit ${cap.toString()}`,
+              );
             }
           }
         }
@@ -842,29 +858,43 @@ export class AllocationService {
           );
           if (rows[0]?.account_type === 'DEMO') {
             const q = (sql: string, values: any[]) => manager.query(sql, values);
-            const scope = { userId: intent.userId, brokerConnectionId: intent.brokerConnectionId,
-              logicalAccountKey, currency: currentCurrency, accountType: 'DEMO' };
+            const scope = {
+              userId: intent.userId,
+              brokerConnectionId: intent.brokerConnectionId,
+              logicalAccountKey,
+              currency: currentCurrency,
+              accountType: 'DEMO',
+            };
             const policy = await readAccountDailyLossPolicy(q, scope);
             if ((policy.persisted || policy.resetAt) && policy.mode !== 'DISABLED') {
-              const sessions = await manager.query(
+              const sessions = (await manager.query(
                 `SELECT s.opening_balance::text AS opening_balance, p.max_daily_loss_percent::text AS daily_percent
                   FROM trading.trading_sessions s
                   JOIN trading.risk_profiles p ON p.user_id=s.user_id
                   WHERE s.user_id=$1 AND s.broker_connection_id=$2 AND s.logical_account_key=$3
                     AND s.status <> 'ENDED' LIMIT 2`,
                 [intent.userId, intent.brokerConnectionId, logicalAccountKey],
-              ) as Array<{opening_balance: string; daily_percent: string}>;
+              )) as Array<{ opening_balance: string; daily_percent: string }>;
               const opening = ExactDecimal.tryParse(sessions[0]?.opening_balance ?? '');
               const exact = await readScopedLossAfterReset(q, scope, policy.resetAt);
               const loss = ExactDecimal.tryParse(exact?.total ?? '');
               if (sessions.length !== 1 || !opening?.isPositive() || !loss || !exact?.complete) {
-                throw new AllocationError('ALLOCATION_DAILY_LOSS_UNPROVABLE',
-                  'DEMO daily-loss limit cannot be evaluated for the active session');
+                throw new AllocationError(
+                  'ALLOCATION_DAILY_LOSS_UNPROVABLE',
+                  'DEMO daily-loss limit cannot be evaluated for the active session',
+                );
               }
-              const cap = accountDailyLossCap(policy, opening, sessions[0].daily_percent, currentCurrency);
+              const cap = accountDailyLossCap(
+                policy,
+                opening,
+                sessions[0].daily_percent,
+                currentCurrency,
+              );
               if (loss.isNegative() && loss.abs().gte(cap)) {
-                throw new AllocationError('ALLOCATION_DAILY_LOSS_LIMIT',
-                  `DEMO daily realised loss ${loss.abs().toString()} reached limit ${cap.toString()}`);
+                throw new AllocationError(
+                  'ALLOCATION_DAILY_LOSS_LIMIT',
+                  `DEMO daily realised loss ${loss.abs().toString()} reached limit ${cap.toString()}`,
+                );
               }
             }
           }
