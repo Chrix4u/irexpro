@@ -235,12 +235,14 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
       });
       if (request !== generation.current) return;
       if (!receipt || receipt.sessionStarted !== false || !isPolicy(receipt.approvedPolicy) ||
-          receipt.approvedPolicy.profileRevision !== revision + 1) throw Error("Unconfirmed");
+          receipt.approvedPolicy.profileRevision !== revision + 1 ||
+          (receipt.approvedPolicy.maxConcurrentPositions ?? 1) !== capacity) throw Error("Unconfirmed");
       const response = await api.request<View>(`${endpoint}?brokerConnectionId=${encodeURIComponent(brokerConnectionId)}`);
       if (request !== generation.current) return;
       if (!isView(response) || approvalStatus(response) !== "approved" ||
           response.authorizationKind !== "OWNER_SELF_SERVICE" ||
-          response.profileRevision !== receipt.approvedPolicy.profileRevision) throw Error("Unconfirmed");
+          response.profileRevision !== receipt.approvedPolicy.profileRevision ||
+          (response.active.maxConcurrentPositions ?? 1) !== capacity) throw Error("Unconfirmed");
       setView(response);
       loadDraft(response.active);
       setStatus("saved");
@@ -264,7 +266,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
         <div className="live-policy__heading">
           <span className="live-policy__eyebrow">LIVE account · Risk management</span>
           <h3>Trading risk policy</h3>
-          <p>Review current limits and propose changes for this account.</p>
+          <p>Review and update the limits for this account.</p>
         </div>
         <button type="button" onClick={() => void load()} disabled={busy} className="live-policy__refresh">
           {status === "loading" ? "Loading policy…" : status === "error" && !view ? "Retry LIVE risk policy" : "LIVE risk policy settings"}
@@ -340,7 +342,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
               <strong>When do changes take effect?</strong>
               {ownerLimits ? <>
                 <p>Authorize your own settings within the certified platform and broker limits. No administrator review is needed for these routine changes.</p>
-                <p>End all trading sessions and settle positions and orders first. Authorized settings apply to the next manually started LIVE session. No page restart is needed.</p>
+                <p>End all trading sessions and settle positions and orders first. Saving updates your limit immediately; it does not start trading. The new limit applies to your next LIVE session.</p>
                 <p>Current ceilings: {ownerLimits.maxTradeRiskPercent}% per trade, {ownerLimits.maxDailyLossPercent}% daily loss, 1:{view.brokerLeverage ? Math.min(ownerLimits.maxEffectiveLeverage, view.brokerLeverage) : ownerLimits.maxEffectiveLeverage} leverage, {ownerLimits.maxCurrencyExposureReducePercent}% reduction and {ownerLimits.maxCurrencyExposureBlockPercent}% blocking. Preferred lots remain subject to affordability and broker constraints.</p>
                 {!view.brokerLeverage && <p>Broker leverage is not verified yet; authorization is unavailable until the account information is verified.</p>}
               </> : <>
@@ -383,7 +385,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
                 <input type="number" min="1" max="5" step="1" value={Number.isNaN(draft.maxConcurrentPositions ?? 1) ? "" : (draft.maxConcurrentPositions ?? 1)} disabled={busy}
                   onChange={e => editDraft({ maxConcurrentPositions: e.currentTarget.valueAsNumber })} />
               </label>
-              <small>Includes open, pending and in-flight positions. Above the self-service limit requires independent approval; filing a proposal never changes the active limit.</small>
+              <small>Includes open, pending and in-flight positions. {ownerLimits ? `You can authorize up to ${ownerLimits.maxConcurrentPositions ?? 1} yourself.` : "A saved proposal does not change the active limit."}</small>
             </div>
             <fieldset className="live-policy__exposure" disabled={busy}>
               <legend>Currency exposure controls</legend>
