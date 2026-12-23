@@ -656,6 +656,28 @@ describe('ExecutionService — session authority (Round 5, issues #295/#298)', (
       expect(Number(resumed.peakEquity)).toBe(825.54);
     });
 
+    it('refuses to apply a proved prior generation to a newer suspension', async () => {
+      const session = await start(USER, CONN_A, ExecutionMode.PAPER_ONLY);
+      await sessionRepo.update(
+        { id: session.id },
+        {
+          status: TradingSessionStatus.SUSPENDED_RISK_LIMIT,
+          authorityGeneration: 4,
+          peakEquity: '920.12',
+        },
+      );
+      await expect(
+        service.resumeRiskSuspendedSession(USER, session.id, {
+          resetPeakEquityTo: '825.54',
+          expectedGeneration: 2,
+        }),
+      ).rejects.toThrow(SessionAuthorityGenerationConflictException);
+      const after = await sessionRepo.findOne({ where: { id: session.id } });
+      expect(after?.status).toBe(TradingSessionStatus.SUSPENDED_RISK_LIMIT);
+      expect(after?.authorityGeneration).toBe(4);
+      expect(Number(after?.peakEquity)).toBe(920.12);
+    });
+
     it('refuses to reactivate an ACTIVE session through the daily-loss resume seam', async () => {
       const session = await start(USER, CONN_A, ExecutionMode.PAPER_ONLY);
 

@@ -245,18 +245,9 @@ export class TradingController {
     );
   }
 
-  /**
-   * Explicit DAILY-loss reset for an account whose previous suspended session
-   * has already ended. This records only the durable loss-window cutoff; the
-   * caller must still pass the normal session-start gates afterward.
-   */
   @Post('daily-loss/reset')
   @ApiOperation({
-    summary: 'Reset today’s daily-loss protection for a broker account',
-    description:
-      'Used when no current AI session survives but a DAILY_LOSS_LIMIT_REACHED or ' +
-      'MAX_DRAWDOWN_REACHED protection must be explicitly reset by the user before ' +
-      'continuing. Historical P&L is preserved and confirmed=true is required.',
+    summary: 'Legacy broker reset retired; use POST trading/daily-loss/protection-decision',
   })
   async resetDailyLossForBroker(
     @CurrentUserId() userId: string,
@@ -270,19 +261,10 @@ export class TradingController {
     );
   }
 
-  /**
-   * Explicit user override for a DAILY-loss or MAX-drawdown suspension.
-   * Historical trade P&L remains unchanged; the server records a new durable
-   * loss-window cutoff and rebases drawdown to current verified broker equity
-   * before reactivating session authority.
-   */
   @Post(':id/reset-daily-loss')
   @ApiOperation({
-    summary: 'Reset hard risk protection and resume the suspended session',
-    description:
-      'Requires an explicit user request on the current SUSPENDED_RISK_LIMIT session, ' +
-      'accepts only DAILY_LOSS_LIMIT_REACHED or MAX_DRAWDOWN_REACHED, preserves historical ' +
-      'P&L, and requires confirmed=true before authority can resume.',
+    summary: 'Reset a verified maximum-drawdown suspension only',
+    description: 'Never resets daily-loss protection. Requires confirmed=true.',
   })
   async resetDailyLoss(
     @CurrentUserId() userId: string,
