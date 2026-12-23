@@ -209,11 +209,13 @@ function AccountNotice({
           resetApplied?: boolean;
           reset?: { resetAt: string; message: string };
           status?: unknown;
-        } | null>("/trading/daily-loss/protection-decision", {
+        } | null>(action === "RESET_AND_RESUME"
+          ? "/trading/daily-loss/protection-reset"
+          : "/trading/daily-loss/protection-decision", {
           method: "POST",
           body: JSON.stringify({
             brokerConnectionId,
-            action,
+            ...(action === "KEEP_PROTECTION" ? { action } : {}),
             acknowledged: true,
             requestId: nextRequestId(action),
             ...confirmation,
