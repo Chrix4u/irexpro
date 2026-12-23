@@ -183,6 +183,11 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
     await dataSource.query('CREATE SCHEMA IF NOT EXISTS trading');
     await dataSource.query('CREATE SCHEMA IF NOT EXISTS broker');
     for (const table of [
+      'trading.daily_loss_protection_settings_audit',
+      'trading.daily_loss_protection_settings',
+      'trading.live_daily_loss_recovery_approvals',
+      'trading.daily_loss_protection_requests',
+      'trading.daily_loss_protection_decisions',
       'trading.capital_allocations',
       'trading.capital_budgets',
       'trading.trade_intents',
@@ -195,6 +200,10 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
     ]) {
       await dataSource.query(`DROP TABLE IF EXISTS ${table}`);
     }
+
+    await dataSource.query(
+      'DROP FUNCTION IF EXISTS trading.reject_daily_loss_protection_decision_mutation()',
+    );
 
     await dataSource.query(`CREATE TABLE trading.trade_intents (
       id UUID PRIMARY KEY,
@@ -428,6 +437,11 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
     if (dataSource?.isInitialized) {
       // Disposable database contract: leave nothing behind for other specs.
       for (const table of [
+        'trading.daily_loss_protection_settings_audit',
+        'trading.daily_loss_protection_settings',
+        'trading.live_daily_loss_recovery_approvals',
+        'trading.daily_loss_protection_requests',
+        'trading.daily_loss_protection_decisions',
         'trading.capital_allocations',
         'trading.capital_budgets',
         'trading.trade_intents',
@@ -440,6 +454,9 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
       ]) {
         await dataSource.query(`DROP TABLE IF EXISTS ${table}`);
       }
+      await dataSource.query(
+        'DROP FUNCTION IF EXISTS trading.reject_daily_loss_protection_decision_mutation()',
+      );
       await dataSource.destroy();
     }
   });
