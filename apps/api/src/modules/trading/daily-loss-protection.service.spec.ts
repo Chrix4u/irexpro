@@ -198,6 +198,7 @@ class TestDailyLossProtectionService extends DailyLossProtectionService {
       configuredUsd: null,
       resetAt: null,
       persisted: false,
+      updatedAt: null,
     };
   }
 

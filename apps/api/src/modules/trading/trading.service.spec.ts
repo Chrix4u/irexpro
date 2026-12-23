@@ -266,7 +266,8 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
       persisted: false,
       configuredUsd: null,
       configuredPercent: null,
-    } as Awaited<ReturnType<typeof readAccountDailyLossPolicy>>);
+      updatedAt: null,
+    });
     queryPolicyDatabase = jest.fn().mockResolvedValue([]);
     aiRuntimePreferenceRepo = {
       manager: { query: queryPolicyDatabase },
@@ -523,6 +524,7 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
         configuredUsd: null,
         configuredPercent: null,
         resetAt: null,
+        updatedAt: null,
       });
       const scopedStartCheck = service as unknown as {
         assertDailyRiskCooldownAllowsStart(
@@ -579,7 +581,8 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
           configuredUsd: null,
           configuredPercent: null,
           resetAt: mode === 'OWNER_DECISION' ? new Date('2026-10-28T15:00:00.000Z') : null,
-        } as Awaited<ReturnType<typeof readAccountDailyLossPolicy>>);
+          updatedAt: null,
+        });
         const result = service.startTradingSession('user-1', 'conn-1');
         if (mode === 'AUTOMATIC_PROTECTION') {
           await expect(result).rejects.toMatchObject({
