@@ -170,20 +170,49 @@ describe('BrokerService', () => {
 
   it('projects only accepted provider leverage from the observed credential generation', async () => {
     const observedAt = new Date();
-    const account = { accountId: 'pepperstone-account', currency: 'USD', balance: '100',
-      equity: '100', margin: '0', freeMargin: '100', marginLevel: '0', leverage: 500 };
-    const accepted = { connectionId: 'conn-1', generation: 19, providerAccountIdentity: account.accountId,
-      providerObservedAt: observedAt, leverage: account.leverage, source: 'state-reconciliation' };
+    const account = {
+      accountId: 'pepperstone-account',
+      currency: 'USD',
+      balance: '100',
+      equity: '100',
+      margin: '0',
+      freeMargin: '100',
+      marginLevel: '0',
+      leverage: 500,
+    };
+    const accepted = {
+      connectionId: 'conn-1',
+      generation: 19,
+      providerAccountIdentity: account.accountId,
+      providerObservedAt: observedAt,
+      leverage: account.leverage,
+      source: 'state-reconciliation',
+    };
     snapshotService.acceptSnapshot.mockResolvedValueOnce({ accepted: true, snapshot: accepted });
     await Reflect.apply(service.applyProviderAccountSnapshot, service, [
-      'conn-1', account, 0, observedAt, [], { userId: 'owner', credentialGeneration: 7 },
+      'conn-1',
+      account,
+      0,
+      observedAt,
+      [],
+      { userId: 'owner', credentialGeneration: 7 },
     ]);
     expect(connectionRepo.query).toHaveBeenCalledTimes(1);
-    expect(connectionRepo.query).toHaveBeenCalledWith(expect.stringContaining('UPDATE broker.broker_connections'),
-      ['conn-1', 'owner', 7, 19, 30000]);
-    snapshotService.acceptSnapshot.mockResolvedValueOnce({ accepted: false, reason: 'STALE_GENERATION' });
+    expect(connectionRepo.query).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE broker.broker_connections'),
+      ['conn-1', 'owner', 7, 19, 30000],
+    );
+    snapshotService.acceptSnapshot.mockResolvedValueOnce({
+      accepted: false,
+      reason: 'STALE_GENERATION',
+    });
     await Reflect.apply(service.applyProviderAccountSnapshot, service, [
-      'conn-1', account, 0, observedAt, [], { userId: 'owner', credentialGeneration: 7 },
+      'conn-1',
+      account,
+      0,
+      observedAt,
+      [],
+      { userId: 'owner', credentialGeneration: 7 },
     ]);
     expect(connectionRepo.query).toHaveBeenCalledTimes(1);
   });
