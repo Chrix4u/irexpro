@@ -2205,19 +2205,56 @@ export class RiskService {
     ) {
       throw new ForbiddenException('Exact eligible LIVE broker account required');
     }
-    // Read-only provider proof. No broker mutation or session start.
-    const observation = await this.brokerService.readLivePolicyNativeExposure(
-      connection.id,
-      dto.userId,
-    );
-    const snapshot = await this.brokerAccountSnapshotService.resolveFreshSnapshotForNewExposure(
-      connection.id,
-    );
+    // Owner saves must not depend on landing within the 30s freshness window
+    // of a slower background job. Only missing/stale evidence may be refreshed.
+    // The refresh uses the same strict native account proof and never trades.
+    const readSnapshot = () =>
+      this.brokerAccountSnapshotService.resolveFreshSnapshotForNewExposure(connection.id);
+    const canRefresh = (error: unknown) =>
+      !!ownerProposal &&
+      error instanceof SnapshotNotFreshError &&
+      (error.failure.code === 'SNAPSHOT_STALE' || error.failure.code === 'SNAPSHOT_MISSING');
+    let refreshSnapshot = false;
+    if (ownerProposal) {
+      try {
+        await readSnapshot();
+      } catch (error) {
+        if (!canRefresh(error)) throw error;
+        refreshSnapshot = true;
+      }
+    }
+    const proveNative = async (refresh: boolean) => {
+      const proof = refresh
+        ? await this.brokerService.readLivePolicyNativeExposure(connection.id, dto.userId, true)
+        : await this.brokerService.readLivePolicyNativeExposure(connection.id, dto.userId);
+      if (proof.positionCount !== 0 || proof.pendingOrderCount !== 0) {
+        throw new ConflictException(
+          'LIVE risk policy approval requires verified quiescent broker state',
+        );
+      }
+      return proof;
+    };
+    let observation = await proveNative(refreshSnapshot);
+    let snapshot;
+    try {
+      try {
+        snapshot = await readSnapshot();
+      } catch (error) {
+        if (refreshSnapshot || !canRefresh(error)) throw error;
+        // A previously fresh snapshot can cross the limit during the native read.
+        observation = await proveNative(true);
+        snapshot = await readSnapshot();
+      }
+    } catch (error) {
+      if (ownerProposal && error instanceof SnapshotNotFreshError) {
+        throw new ConflictException('Fresh broker account evidence could not be verified');
+      }
+      throw error;
+    }
     if (
       observation.connection.id !== connection.id ||
       observation.connection.logicalAccountKey !== connection.logicalAccountKey ||
-      observation.positionCount !== 0 ||
-      observation.pendingOrderCount !== 0 ||
+      observation.connection.credentialGeneration !== connection.credentialGeneration ||
       snapshot.currency !== 'USD' ||
       snapshot.openPositionsCount !== 0 ||
       !snapshot.leverage ||

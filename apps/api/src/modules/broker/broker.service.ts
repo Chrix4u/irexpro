@@ -1972,19 +1972,57 @@ export class BrokerService {
   }
 
   /** Native read-only exposure proof for the exact Pepperstone LIVE account. */
-  async readLivePolicyNativeExposure(connectionId: string, userId: string) {
-    const result = await this.readConnectionData(
+  async readLivePolicyNativeExposure(
+    connectionId: string,
+    userId: string,
+    refreshSnapshot = false,
+  ) {
+    const beganAt = Date.now();
+    const { connection, data } = await this.readConnectionData(
       connectionId,
       userId,
       async (adapter) => {
         if (!(adapter instanceof CTraderAdapter)) {
           throw new ForbiddenException('Native cTrader exposure evidence unavailable');
         }
-        return adapter.readNativeExposureCounts();
+        const account = refreshSnapshot ? await adapter.getAccountInfo() : null;
+        return { account, counts: await adapter.readNativeExposureCounts() };
       },
       true,
     );
-    return { connection: result.connection, ...result.data };
+    const { account, counts } = data;
+    if (account && counts.positionCount === 0 && counts.pendingOrderCount === 0) {
+      const current = await this.findConnectionById(connectionId, userId);
+      if (
+        account.accountId !== connection.accountId ||
+        account.currency !== connection.accountCurrency ||
+        current.accountId !== connection.accountId ||
+        current.accountCurrency !== connection.accountCurrency ||
+        current.logicalAccountKey !== connection.logicalAccountKey ||
+        current.credentialGeneration !== connection.credentialGeneration ||
+        current.accountType !== BrokerMode.LIVE ||
+        current.brokerId !== connection.brokerId ||
+        current.providerBrokerIdentity !== connection.providerBrokerIdentity ||
+        current.status !== BrokerConnectionStatus.CONNECTED ||
+        !current.liveTradingEnabled ||
+        !this.isConnectionExecutable(current) ||
+        Date.now() - beganAt >= NEW_EXPOSURE_SNAPSHOT_MAX_AGE_MS
+      ) {
+        throw new ConflictException('Fresh broker account evidence could not be verified');
+      }
+      await this.recordAccountSnapshot(current, {
+        balance: account.balance,
+        equity: account.equity,
+        margin: account.margin,
+        freeMargin: account.freeMargin,
+        marginLevel: account.marginLevel,
+        leverage: account.leverage,
+        currency: account.currency,
+        openPositionsCount: counts.positionCount,
+        source: 'on-demand-live-policy-authorization',
+      });
+    }
+    return { connection, ...counts };
   }
 
   private async readConnectionPositions<T extends BrokerPositionDisplay>(
