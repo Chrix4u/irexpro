@@ -218,6 +218,7 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
       trade_intent_id UUID,
       broker_connection_id UUID NOT NULL,
       user_id UUID NOT NULL,
+      logical_account_key VARCHAR(255),
       instrument VARCHAR(30) NOT NULL DEFAULT 'EURUSD',
       direction VARCHAR(4) NOT NULL DEFAULT 'BUY',
       status VARCHAR(30) NOT NULL,
@@ -494,6 +495,7 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
     );
 
   beforeEach(async () => {
+    await dataSource.query('DELETE FROM trading.daily_loss_protection_settings');
     await dataSource.query('DELETE FROM trading.capital_allocations');
     await dataSource.query('DELETE FROM trading.trades');
     await dataSource.query('DELETE FROM trading.orders');
@@ -504,6 +506,31 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
       `UPDATE broker.broker_accounts
        SET open_positions_count = 0, synced_at = NOW() - interval '100 milliseconds'`,
     );
+  });
+
+  it('enforces cost-inclusive gross loss at the exact LIVE threshold, while Disabled does not affect capacity rules', async () => {
+    await dataSource.query(
+      `INSERT INTO trading.daily_loss_protection_settings
+          (user_id,broker_connection_id,logical_account_key,account_currency,account_type,mode,configured_daily_loss_usd,acknowledged,verification_method)
+        VALUES ($1,$2,$3,'USD','LIVE','AUTOMATIC_PROTECTION',20,true,'STEP_UP')`,
+      [USER, CONN, KEY],
+    );
+    await dataSource.query(
+      `INSERT INTO trading.trades (user_id,broker_connection_id,logical_account_key,status,closed_at,realised_pnl,commission,swap)
+        VALUES ($1,$2,$3,'CLOSED',NOW(),-19,-0.75,-0.25), ($1,$2,$3,'CLOSED',NOW(),200,0,0)`,
+      [USER, CONN, KEY],
+    );
+    await seedIntent('threshold');
+    const request = { intent: intent('threshold'), logicalAccountKey: KEY, sized: sized('100') };
+    await expect(service.resolveOrAllocate(request)).rejects.toMatchObject({
+      code: 'ALLOCATION_LIVE_MICRO_DAILY_LOSS',
+    });
+    expect(await allocationRows()).toHaveLength(0);
+    await dataSource.query(
+      "UPDATE trading.daily_loss_protection_settings SET mode='DISABLED' WHERE user_id=$1 AND broker_connection_id=$2",
+      [USER, CONN],
+    );
+    await expect(service.resolveOrAllocate(request)).resolves.toMatchObject({ status: 'ACTIVE' });
   });
 
   it('admits exactly the reviewed capacity under REAL concurrent transactions (advisory lock)', async () => {
