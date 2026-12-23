@@ -188,6 +188,10 @@ class TestDailyLossProtectionService extends DailyLossProtectionService {
     return { day, start, end: new Date(start.getTime() + 86400_000) };
   }
 
+  protected liveRecoveryTableName(): string {
+    return 'live_daily_loss_recovery_approvals';
+  }
+
   protected decisionsTableName(): string {
     return 'daily_loss_protection_decisions';
   }
@@ -282,6 +286,7 @@ async function buildHarness(): Promise<Harness> {
     entities: [DecisionMirror, TradeMirror, DailyRiskPeriodMirror],
   });
   await dataSource.initialize();
+  await dataSource.query(`CREATE TABLE live_daily_loss_recovery_approvals (id varchar PRIMARY KEY, user_id varchar, broker_connection_id varchar, logical_account_key varchar, account_currency varchar, risk_period_date date, status varchar, revoked_at datetime, expires_at datetime, reconciliation_verified_at datetime, allocation_guard_reviewed_at datetime, authorized_at datetime, consumed_request_id varchar, consumed_at datetime, approval_reference varchar, additional_risk_budget_usd numeric)`);
   await dataSource.query(`CREATE TABLE daily_loss_protection_requests (
     user_id varchar NOT NULL, request_id varchar NOT NULL,
     broker_connection_id varchar NOT NULL, logical_account_key varchar NOT NULL,

@@ -1,4 +1,5 @@
 import { DailyLossProtectionController } from './daily-loss-protection.controller';
+import type { AuthService } from '../auth/auth.service';
 import type { DailyLossProtectionService } from './daily-loss-protection.service';
 
 /**
@@ -25,6 +26,7 @@ describe('DailyLossProtectionController (identity regression)', () => {
     };
     controller = new DailyLossProtectionController(
       service as unknown as DailyLossProtectionService,
+      {} as AuthService,
     );
   });
 

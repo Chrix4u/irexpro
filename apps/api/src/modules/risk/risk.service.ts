@@ -1,3 +1,4 @@
+import { readLiveRecoveryAuthority } from '../execution/services/live-recovery-authority';
 import {
   BadRequestException,
   ConflictException,
@@ -769,7 +770,28 @@ export class RiskService {
         openingBalance.toString(),
       );
       contextSnapshot.dailyRealisedPnl = lossAmount.toString();
-      if (lossAmount.gte(maxLossAmount)) {
+      let recoveryAuthorized = false;
+      if (lossAmount.gte(maxLossAmount) && approvedLivePolicy &&
+          connection.accountType === 'LIVE' && connection.logicalAccountKey &&
+          process.env.IREXPRO_LIVE_DAILY_LOSS_OWNER_APPROVAL === 'enabled') {
+        try {
+          recoveryAuthorized = (await readLiveRecoveryAuthority(
+            (sql, params) => this.profileRepo.manager.query(sql, params),
+            {
+              userId, brokerConnectionId: connection.id, logicalAccountKey: connection.logicalAccountKey,
+              currency: accountState.currency?.trim().toUpperCase() ?? '',
+              profileRevision: approvedLivePolicy.profileRevision,
+              credentialGeneration: connection.credentialGeneration,
+            },
+            true,
+          )) !== null;
+        } catch {
+          // Read failure does not weaken the existing daily-loss boundary.
+          recoveryAuthorized = false;
+        }
+        if (recoveryAuthorized) appliedRules.push('DAILY_LOSS_LIMIT:VERIFIED_LIVE_RECOVERY');
+      }
+      if (lossAmount.gte(maxLossAmount) && !recoveryAuthorized) {
         appliedRules.push('DAILY_LOSS_LIMIT');
         return this.rejectAndRecord(
           userId,

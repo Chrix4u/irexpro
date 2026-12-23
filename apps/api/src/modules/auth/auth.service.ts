@@ -619,6 +619,40 @@ export class AuthService {
     return Number.isInteger(payload.sessionVersion) ? payload.sessionVersion! : 0;
   }
 
+  /**
+   * Re-authenticate the signed-in owner immediately before a daily-loss write.
+   * Confirmation secrets are never forwarded to the trading or audit service.
+   */
+  async verifyDailyLossOwnerConfirmation(
+    userId: string,
+    password: unknown,
+    mfaCode?: unknown,
+  ): Promise<'OWNER_PASSWORD' | 'OWNER_PASSWORD_AND_MFA'> {
+    if (
+      typeof password !== 'string' || password.length === 0 || password.length > 1024 ||
+      (mfaCode !== undefined && (typeof mfaCode !== 'string' || !/^\d{6}$/.test(mfaCode)))
+    ) {
+      throw new UnauthorizedException('Owner confirmation failed');
+    }
+    const user = await this.userRepo.findOne({ where: { id: userId } });
+    if (!user || user.status !== UserStatus.ACTIVE) {
+      throw new UnauthorizedException('Owner confirmation failed');
+    }
+    if (!(await argon2.verify(user.passwordHash, password))) {
+      throw new UnauthorizedException('Owner confirmation failed');
+    }
+    if (user.mfaEnabled) {
+      if (
+        typeof mfaCode !== 'string' ||
+        !this.mfaService?.verifyLoginChallenge(user, mfaCode)
+      ) {
+        throw new UnauthorizedException('Owner confirmation failed');
+      }
+      return 'OWNER_PASSWORD_AND_MFA';
+    }
+    return 'OWNER_PASSWORD';
+  }
+
   async issueAdvancedControlsStepUpToken(
     userId: string,
     password: string,

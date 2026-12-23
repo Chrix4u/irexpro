@@ -1,4 +1,6 @@
 import { Body, Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import { AuthService } from '../auth/auth.service';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ParseUUIDPipe } from '@nestjs/common';
 import { CurrentUserId } from '../../common/decorators/current-user.decorator';
@@ -24,7 +26,10 @@ import {
 @ApiTags('Trading Daily-Loss Protection')
 @Controller('trading/daily-loss')
 export class DailyLossProtectionController {
-  constructor(private readonly service: DailyLossProtectionService) {}
+  constructor(
+    private readonly service: DailyLossProtectionService,
+    private readonly authService: AuthService,
+  ) {}
 
   @Get('protection-status')
   @ApiOperation({
@@ -69,6 +74,64 @@ export class DailyLossProtectionController {
       action: body.action,
       acknowledged: body.acknowledged,
       requestId: String(body.requestId ?? ''),
+    });
+  }
+
+  @Post('live-recovery-approval')
+  @Throttle({ default: { ttl: 15 * 60 * 1000, limit: 10 } })
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Owner-initiated account-scoped LIVE daily-loss recovery authorization',
+    description:
+      'Records an explicit, step-up verified, idempotent additional risk allowance ' +
+      'for a LIVE broker connection without altering historical realized losses.',
+  })
+  async authorizeLiveRecovery(
+    @CurrentUserId() userId: string,
+    @Body()
+    body: {
+      brokerConnectionId: string;
+      expectedRecordedLossUsd: string;
+      fullDayLossLimitUsd: string;
+      acknowledged: boolean;
+      idempotencyKey: string;
+      confirmationPassword?: string;
+      confirmationMfaCode?: string;
+    },
+  ): Promise<DailyLossProtectionStatus> {
+    const verificationMethod = await this.authService.verifyDailyLossOwnerConfirmation(
+      userId, body?.confirmationPassword, body?.confirmationMfaCode,
+    );
+    return this.service.createLiveRecoveryApproval(userId, {
+      brokerConnectionId: body.brokerConnectionId,
+      expectedRecordedLossUsd: body.expectedRecordedLossUsd,
+      fullDayLossLimitUsd: body.fullDayLossLimitUsd,
+      acknowledged: body.acknowledged,
+      idempotencyKey: body.idempotencyKey,
+      verificationMethod,
+    });
+
+  }
+
+  @Get('protection-settings')
+  async getProtectionSettings(@CurrentUserId() userId: string, @Query('brokerConnectionId', ParseUUIDPipe) brokerConnectionId: string) {
+    return this.service.getProtectionSettings(userId, brokerConnectionId);
+  }
+
+  @Post('protection-settings')
+  @Throttle({ default: { ttl: 15 * 60 * 1000, limit: 10 } })
+  @HttpCode(200)
+  async updateProtectionSettings(@CurrentUserId() userId: string, @Body() body: { brokerConnectionId: string; mode: 'AUTOMATIC_PROTECTION' | 'OWNER_DECISION' | 'DISABLED'; configuredDailyLossPercent?: string | null; configuredDailyLossUsd?: string | null; acknowledged: boolean; verificationMethod?: string; confirmationPassword?: string; confirmationMfaCode?: string; }) {
+    const verificationMethod = await this.authService.verifyDailyLossOwnerConfirmation(
+      userId, body?.confirmationPassword, body?.confirmationMfaCode,
+    );
+    return this.service.updateProtectionSettings(userId, {
+      brokerConnectionId: body.brokerConnectionId,
+      mode: body.mode,
+      configuredDailyLossPercent: body.configuredDailyLossPercent,
+      configuredDailyLossUsd: body.configuredDailyLossUsd,
+      acknowledged: body.acknowledged,
+      verificationMethod,
     });
   }
 }
