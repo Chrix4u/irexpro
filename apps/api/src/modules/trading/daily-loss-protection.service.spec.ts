@@ -987,11 +987,10 @@ describe('DailyLossProtectionService (directive requirement A)', () => {
         at: new Date('2026-12-21T22:00:00.000Z'),
         waitSeconds: 7200,
       });
-      const s = await status(h);
+      const s = await status(h, DEMO_CONN, USER, new Date('2026-12-22T19:30:00.000Z'));
       expect(s.riskPeriodDate).toBe('2026-12-22');
       expect(s.protection.periodEndIso).toBe('2026-12-23T00:00:00.000Z');
-      // The clock was advanced to 19:30 by the broker-scoped test:
-      // 19:30 → 24:00 = 4.5h = 16200s.
+      // Explicit fixture time: 19:30 → 24:00 = 4.5h = 16200s.
       expect(s.protection.remainingWaitSeconds).toBe(16200);
       // Yesterday's row is preserved in the ledger but not shown as today's.
       const preserved = await h.dataSource.query(
