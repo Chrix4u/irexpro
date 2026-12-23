@@ -1,3 +1,4 @@
+import * as approvedPolicy from '../../risk/account-live-risk-policy';
 import { Logger } from '@nestjs/common';
 import { DataSource, Repository } from 'typeorm';
 import { FinalDispatchBoundary, FinalDispatchBlockedException } from './final-dispatch-boundary';
@@ -277,6 +278,73 @@ describe('FinalDispatchBoundary — the §15 Paper→LIVE boundary matrix', () =
           executionControlRevision: 1,
           killSwitchGeneration: null,
         }),
+      );
+    });
+
+    it('blocks a LIVE grant before consumption when newly settled loss plus reserved risk now exceeds the cap', async () => {
+      // Allocation passed at 8.75 + 1.25 = 10.00. By commitment, a
+      // settlement increased gross realised loss to 8.76; the new total
+      // exceeds 10.00 although settled loss alone is still below the cap.
+      riskGrantRepo.findOne.mockResolvedValue(
+        grant({
+          executionMode: ExecutionMode.FULL_AUTO,
+          tradingPolicyRevision: 1,
+          providerVerificationRevision: 1,
+          executionControlRevision: 1,
+          killSwitchGeneration: null,
+          orderPayload: {
+            instrument: 'EURUSD',
+            direction: 'BUY',
+            quantity: '0.05',
+            orderType: 'MARKET',
+          },
+        }),
+      );
+      sessionRepo.findOne.mockResolvedValue(session({ executionMode: ExecutionMode.FULL_AUTO }));
+      brokerService.findConnectionById.mockResolvedValue(
+        connection({
+          brokerId: 'pepperstone-ctrader',
+          accountType: BrokerMode.LIVE,
+          accountCurrency: 'USD',
+          logicalAccountKey: 'live-key',
+        }),
+      );
+      jest.spyOn(approvedPolicy, 'resolveApprovedLiveExecutionPolicy').mockReturnValue({
+        profileRevision: 7,
+        maxDailyLossPercent: '1',
+      } as ReturnType<typeof approvedPolicy.resolveApprovedLiveExecutionPolicy>);
+      const query = jest.fn(async (sql: string) => {
+        if (sql.includes('pg_advisory_xact_lock')) return [];
+        if (sql.includes('daily_loss_protection_settings'))
+          return [{ mode: 'AUTOMATIC_PROTECTION', usd: '10' }];
+        if (sql.includes('broker.broker_accounts')) return [{ equity: '1000', currency: 'USD' }];
+        if (sql.includes('WITH protection_window')) return [{ total: '-8.76', complete: true }];
+        if (sql.includes('projectedCostInclusiveRiskUsd'))
+          return [
+            {
+              requested_quantity: '0.05',
+              allocated_lots: '0.05',
+              artifact: 'pepperstone-usd-live-micro-pilot-v1',
+              policy_revision: '7',
+              projected: '1.25',
+            },
+          ];
+        throw new Error('unexpected query from commitment fixture');
+      });
+      const createQueryBuilder = jest.fn();
+      transaction.mockImplementation(async (work) =>
+        work({
+          query,
+          getRepository: () => ({
+            findOne: jest.fn().mockResolvedValue({ maxDailyLossPercent: '1' }),
+            createQueryBuilder,
+          }),
+        }),
+      );
+      await expect(commit()).rejects.toMatchObject({ code: 'DAILY_LOSS_REEVALUATION_REQUIRED' });
+      expect(createQueryBuilder).not.toHaveBeenCalled();
+      expect(query.mock.calls.some(([sql]) => sql.includes('projectedCostInclusiveRiskUsd'))).toBe(
+        true,
       );
     });
 
