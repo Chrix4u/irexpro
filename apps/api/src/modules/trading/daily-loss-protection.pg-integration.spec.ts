@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { DataSource, QueryRunner } from 'typeorm';
 import { BrokerConnection } from '../broker/entities/broker-connection.entity';
 import { CreateDailyLossProtectionDecisions1796280000000 } from '../../database/migrations/1796280000000-CreateDailyLossProtectionDecisions';
+import { CreateLiveDailyLossRecovery1796280001000 } from '../../database/migrations/1796280001000-CreateLiveDailyLossRecovery';
+import { readAccountDailyLossPolicy } from '../risk/account-daily-loss-policy';
 import { DailyLossProtectionService } from './daily-loss-protection.service';
 
 class FixtureService extends DailyLossProtectionService {
@@ -157,5 +159,79 @@ describe('Daily-loss protection — real PostgreSQL review regressions', () => {
     await expect(migration.down({ query } as unknown as QueryRunner)).rejects.toThrow(
       /must be retained/,
     );
+  });
+
+  it('persists independent DEMO/LIVE modes and reads only the owner-confirmed account and day cutoff', async () => {
+    const scope = {
+      userId: randomUUID(),
+      brokerConnectionId: randomUUID(),
+      logicalAccountKey: 'fixture-demo',
+      currency: 'USD',
+      accountType: 'DEMO',
+    };
+    const live = {
+      ...scope,
+      brokerConnectionId: randomUUID(),
+      logicalAccountKey: 'fixture-live',
+      accountType: 'LIVE',
+    };
+    const scoped = (s: typeof scope) => [
+      s.userId,
+      s.brokerConnectionId,
+      s.logicalAccountKey,
+      s.currency,
+      s.accountType,
+    ];
+    await new CreateLiveDailyLossRecovery1796280001000().up({ query } as unknown as QueryRunner);
+    expect(await readAccountDailyLossPolicy(query, live)).toMatchObject({
+      mode: 'AUTOMATIC_PROTECTION',
+      persisted: false,
+      resetAt: null,
+    });
+    const settings = `INSERT INTO trading.daily_loss_protection_settings (
+      user_id,broker_connection_id,logical_account_key,account_currency,account_type,mode,
+      configured_daily_loss_percent,acknowledged,verification_method,updated_at)
+      VALUES ($1,$2,$3,$4,$5,$6,2.5,true,'OWNER_PASSWORD',clock_timestamp()-interval '2 minutes')`;
+    await query(settings, [...scoped(scope), 'DISABLED']);
+    await query(settings, [...scoped(live), 'OWNER_DECISION']);
+    const receipt = `INSERT INTO trading.daily_loss_protection_decisions (
+      user_id,broker_connection_id,logical_account_key,account_currency,account_type,
+      risk_period_date,action,request_id,protection_state,recorded_loss_usd,remaining_wait_seconds,reset_applied,decision_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ACTIVE',5.30,300,$9,clock_timestamp()-interval '1 minute')`;
+    const [calendar] = await db.query(
+      'SELECT CURRENT_DATE::text AS risk_day, (CURRENT_DATE-1)::text prior',
+    );
+    await query(receipt, [...scoped(live), calendar.prior, 'RESET_AND_RESUME', 'prior', true]);
+    await query(receipt, [...scoped(live), calendar.risk_day, 'KEEP_PROTECTION', 'keep', false]);
+    expect(await readAccountDailyLossPolicy(query, live)).toMatchObject({
+      mode: 'OWNER_DECISION',
+      resetAt: null,
+    });
+    await query(receipt, [
+      ...scoped(live),
+      calendar.risk_day,
+      'RESET_AND_RESUME',
+      'owner-reset',
+      true,
+    ]);
+    expect(await readAccountDailyLossPolicy(query, live)).toMatchObject({
+      mode: 'OWNER_DECISION',
+      configuredPercent: '2.5',
+      resetAt: expect.any(Date),
+    });
+    expect(await readAccountDailyLossPolicy(query, scope)).toMatchObject({
+      mode: 'DISABLED',
+      resetAt: null,
+    });
+    expect(
+      await readAccountDailyLossPolicy(query, { ...live, userId: randomUUID() }),
+    ).toMatchObject({
+      mode: 'AUTOMATIC_PROTECTION',
+      persisted: false,
+      resetAt: null,
+    });
+    await expect(
+      query("DELETE FROM trading.daily_loss_protection_decisions WHERE request_id='owner-reset'"),
+    ).rejects.toThrow(/append-only/);
   });
 });

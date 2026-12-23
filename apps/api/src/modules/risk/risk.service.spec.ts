@@ -126,6 +126,7 @@ const mockProfileRepo = () => {
   // profileRepo.manager.transaction — the mock EM's repositories delegate to
   // THIS repo so the existing save/findOne assertions keep firing.
   (repo as unknown as { manager: unknown }).manager = {
+    query: jest.fn().mockResolvedValue([]),
     transaction: jest
       .fn()
       .mockImplementation(async (cb: (em: unknown) => Promise<unknown>) =>

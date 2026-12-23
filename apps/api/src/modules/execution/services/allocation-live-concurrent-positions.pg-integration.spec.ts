@@ -1,4 +1,6 @@
 import { DataSource } from 'typeorm';
+import { CreateDailyLossProtectionDecisions1796280000000 } from '../../../database/migrations/1796280000000-CreateDailyLossProtectionDecisions';
+import { CreateLiveDailyLossRecovery1796280001000 } from '../../../database/migrations/1796280001000-CreateLiveDailyLossRecovery';
 import { AddCountedBrokerPositionIdentities1796270006000 } from '../../../database/migrations/1796270006000-AddCountedBrokerPositionIdentities';
 import { AllocationService } from './allocation.service';
 import { BrokerService } from '../../broker/broker.service';
@@ -181,6 +183,11 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
     await dataSource.query('CREATE SCHEMA IF NOT EXISTS trading');
     await dataSource.query('CREATE SCHEMA IF NOT EXISTS broker');
     for (const table of [
+      'trading.daily_loss_protection_settings_audit',
+      'trading.daily_loss_protection_settings',
+      'trading.live_daily_loss_recovery_approvals',
+      'trading.daily_loss_protection_requests',
+      'trading.daily_loss_protection_decisions',
       'trading.capital_allocations',
       'trading.capital_budgets',
       'trading.trade_intents',
@@ -193,6 +200,10 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
     ]) {
       await dataSource.query(`DROP TABLE IF EXISTS ${table}`);
     }
+
+    await dataSource.query(
+      'DROP FUNCTION IF EXISTS trading.reject_daily_loss_protection_decision_mutation()',
+    );
 
     await dataSource.query(`CREATE TABLE trading.trade_intents (
       id UUID PRIMARY KEY,
@@ -216,6 +227,7 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
       trade_intent_id UUID,
       broker_connection_id UUID NOT NULL,
       user_id UUID NOT NULL,
+      logical_account_key VARCHAR(255),
       instrument VARCHAR(30) NOT NULL DEFAULT 'EURUSD',
       direction VARCHAR(4) NOT NULL DEFAULT 'BUY',
       status VARCHAR(30) NOT NULL,
@@ -373,6 +385,8 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
     const migrationRunner = dataSource.createQueryRunner();
     try {
       await new AddCountedBrokerPositionIdentities1796270006000().up(migrationRunner);
+      await new CreateDailyLossProtectionDecisions1796280000000().up(migrationRunner);
+      await new CreateLiveDailyLossRecovery1796280001000().up(migrationRunner);
     } finally {
       await migrationRunner.release();
     }
@@ -393,8 +407,8 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
     );
     await dataSource.query(
       `INSERT INTO broker.broker_accounts
-         (broker_connection_id, currency, open_positions_count, synced_at, last_snapshot_generation)
-       VALUES ($1, 'USD', 0, NOW() - interval '100 milliseconds', 1)`,
+         (broker_connection_id, balance, equity, free_margin, currency, open_positions_count, synced_at, last_snapshot_generation)
+       VALUES ($1, '1000.00', '1000.00', '950.00', 'USD', 0, NOW() - interval '100 milliseconds', 1)`,
       [CONN],
     );
 
@@ -423,6 +437,11 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
     if (dataSource?.isInitialized) {
       // Disposable database contract: leave nothing behind for other specs.
       for (const table of [
+        'trading.daily_loss_protection_settings_audit',
+        'trading.daily_loss_protection_settings',
+        'trading.live_daily_loss_recovery_approvals',
+        'trading.daily_loss_protection_requests',
+        'trading.daily_loss_protection_decisions',
         'trading.capital_allocations',
         'trading.capital_budgets',
         'trading.trade_intents',
@@ -435,6 +454,9 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
       ]) {
         await dataSource.query(`DROP TABLE IF EXISTS ${table}`);
       }
+      await dataSource.query(
+        'DROP FUNCTION IF EXISTS trading.reject_daily_loss_protection_decision_mutation()',
+      );
       await dataSource.destroy();
     }
   });
@@ -490,6 +512,7 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
     );
 
   beforeEach(async () => {
+    await dataSource.query('DELETE FROM trading.daily_loss_protection_settings');
     await dataSource.query('DELETE FROM trading.capital_allocations');
     await dataSource.query('DELETE FROM trading.trades');
     await dataSource.query('DELETE FROM trading.orders');
@@ -500,6 +523,31 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
       `UPDATE broker.broker_accounts
        SET open_positions_count = 0, synced_at = NOW() - interval '100 milliseconds'`,
     );
+  });
+
+  it('enforces cost-inclusive gross loss at the exact LIVE threshold, while Disabled does not affect capacity rules', async () => {
+    await dataSource.query(
+      `INSERT INTO trading.daily_loss_protection_settings
+          (user_id,broker_connection_id,logical_account_key,account_currency,account_type,mode,configured_daily_loss_usd,acknowledged,verification_method)
+        VALUES ($1,$2,$3,'USD','LIVE','AUTOMATIC_PROTECTION',20,true,'STEP_UP')`,
+      [USER, CONN, KEY],
+    );
+    await dataSource.query(
+      `INSERT INTO trading.trades (user_id,broker_connection_id,logical_account_key,status,closed_at,realised_pnl,commission,swap)
+        VALUES ($1,$2,$3,'CLOSED',NOW(),-19,-0.75,-0.25), ($1,$2,$3,'CLOSED',NOW(),200,0,0)`,
+      [USER, CONN, KEY],
+    );
+    await seedIntent('threshold');
+    const request = { intent: intent('threshold'), logicalAccountKey: KEY, sized: sized('100') };
+    await expect(service.resolveOrAllocate(request)).rejects.toMatchObject({
+      code: 'ALLOCATION_LIVE_MICRO_DAILY_LOSS',
+    });
+    expect(await allocationRows()).toHaveLength(0);
+    await dataSource.query(
+      "UPDATE trading.daily_loss_protection_settings SET mode='DISABLED' WHERE user_id=$1 AND broker_connection_id=$2",
+      [USER, CONN],
+    );
+    await expect(service.resolveOrAllocate(request)).resolves.toMatchObject({ status: 'ACTIVE' });
   });
 
   it('admits exactly the reviewed capacity under REAL concurrent transactions (advisory lock)', async () => {

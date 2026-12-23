@@ -1,3 +1,19 @@
+import {
+  allowsLiveDailyLossCandidate,
+  readLiveDispatchProjectedLoss,
+} from './live-dispatch-projected-loss';
+import { ExactDecimal } from '../../../common/utils/exact-decimal';
+import {
+  accountDailyLossCap,
+  readAccountDailyLossPolicy,
+  readScopedLossAfterReset,
+  readLiveDailyLossEquity,
+} from '../../risk/account-daily-loss-policy';
+import {
+  resolveApprovedLiveExecutionPolicy,
+  PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT,
+} from '../../risk/account-live-risk-policy';
+import { allocationAccountLockKey } from '../services/allocation-account-lock-key';
 import { HttpException, HttpStatus, Injectable, Inject, Logger, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
@@ -47,6 +63,7 @@ export type FinalDispatchOrigin = 'PIPELINE' | 'USER_CONFIRMATION';
 
 /** Typed blocked reasons (issue #361 / #301 / #294 / #298 / #299 / #303). */
 export type FinalDispatchBlockedReason =
+  | 'DAILY_LOSS_REEVALUATION_REQUIRED'
   | 'GRANT_REQUIRED'
   | 'GRANT_NOT_FOUND'
   | 'GRANT_NOT_ACTIVE'
@@ -104,6 +121,8 @@ function commitmentSqlState(error: unknown): string | null {
   const code = (error as { code?: unknown }).code;
   return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : null;
 }
+
+class DailyLossReevaluationRequired extends Error {}
 
 class CommitmentCasLost extends Error {
   constructor(readonly target: 'GRANT' | 'CONFIRMATION' | 'ORDER') {
@@ -557,6 +576,82 @@ export class FinalDispatchBoundary {
     let commitmentStage: CommitmentStage = 'TRANSACTION_START';
     try {
       await this.dataSource.transaction(async (em) => {
+        // Serialize settings edits and this commitment for the same account.
+        // Fresh loss is checked as well as settings timing: grant issuance
+        // can occur after a settings change that raced the risk evaluation.
+        const logicalAccountKey = connection.logicalAccountKey?.trim();
+        const currency = (connection.accountCurrency ?? session.accountCurrency)
+          ?.trim()
+          .toUpperCase();
+        if (logicalAccountKey && currency && ['DEMO', 'LIVE'].includes(connection.accountType)) {
+          await em.query('SELECT pg_advisory_xact_lock($1)', [
+            allocationAccountLockKey(input.userId, logicalAccountKey),
+          ]);
+          const q = (sql: string, params: unknown[]) => em.query(sql, params);
+          const scope = {
+            userId: input.userId,
+            brokerConnectionId: connection.id,
+            logicalAccountKey,
+            currency,
+            accountType: connection.accountType,
+          };
+          const policy = await readAccountDailyLossPolicy(q, scope);
+          if (policy.persisted || policy.resetAt) {
+            if (
+              (policy.updatedAt && policy.updatedAt >= grant.issuedAt) ||
+              (policy.resetAt && policy.resetAt >= grant.issuedAt)
+            ) {
+              throw new DailyLossReevaluationRequired('Account daily-loss protection changed');
+            }
+            if (policy.mode !== 'DISABLED') {
+              const profile = await em
+                .getRepository(RiskProfile)
+                .findOne({ where: { userId: input.userId } });
+              const live = connection.accountType === 'LIVE';
+              const baseline = live
+                ? await readLiveDailyLossEquity(q, scope)
+                : ExactDecimal.tryParse(session.openingBalance ?? '');
+
+              if (!profile || !baseline?.isPositive())
+                throw new DailyLossReevaluationRequired('Protection baseline unavailable');
+              const approved = resolveApprovedLiveExecutionPolicy(profile, connection, currency);
+              const cap = accountDailyLossCap(
+                policy,
+                baseline,
+                approved?.maxDailyLossPercent ??
+                  (live ? PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT : profile.maxDailyLossPercent),
+                currency,
+              );
+              const exact = await readScopedLossAfterReset(q, scope, policy.resetAt);
+              const loss = ExactDecimal.tryParse(exact?.total ?? '');
+              if (!exact?.complete || !loss || (loss.isNegative() && loss.abs().gte(cap))) {
+                throw new DailyLossReevaluationRequired(
+                  'Account daily-loss threshold reached or unverifiable',
+                );
+              }
+              if (live && approved) {
+                const candidate = await readLiveDispatchProjectedLoss(q, {
+                  orderId: input.orderId,
+                  grantId: grant.id,
+                  sessionId: session.id,
+                  userId: input.userId,
+                  brokerConnectionId: connection.id,
+                  logicalAccountKey,
+                  currency,
+                  grantQuantity: grant.orderPayload.quantity,
+                  instrument: grant.orderPayload.instrument,
+                  direction: grant.orderPayload.direction,
+                  policyRevision: approved.profileRevision,
+                });
+                if (!candidate || !allowsLiveDailyLossCandidate(loss.abs(), candidate, cap)) {
+                  throw new DailyLossReevaluationRequired(
+                    'LIVE candidate would exceed the daily-loss limit or its reserved costs cannot be verified',
+                  );
+                }
+              }
+            }
+          }
+        }
         commitmentStage = 'GRANT_UPDATE';
         const grantConsume = await em
           .getRepository(RiskGrant)
@@ -615,6 +710,16 @@ export class FinalDispatchBoundary {
         commitmentStage = 'TRANSACTION_FINISH';
       });
     } catch (err) {
+      if (err instanceof DailyLossReevaluationRequired) {
+        throw await this.blocked(
+          boundaryInput,
+          operationClass,
+          'DAILY_LOSS_REEVALUATION_REQUIRED',
+          {
+            message: err.message + ' — obtain a fresh risk decision before submitting.',
+          },
+        );
+      }
       const sqlState = commitmentSqlState(err);
       if (sqlState === 'PMA01') {
         throw await this.blocked(boundaryInput, operationClass, 'MAINTENANCE_ADMISSION_CLOSED', {

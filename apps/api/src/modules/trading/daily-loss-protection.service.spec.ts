@@ -188,8 +188,18 @@ class TestDailyLossProtectionService extends DailyLossProtectionService {
     return { day, start, end: new Date(start.getTime() + 86400_000) };
   }
 
-  protected liveRecoveryTableName(): string {
-    return 'live_daily_loss_recovery_approvals';
+  protected async readEffectivePolicy(scope: { connection: BrokerConnection }) {
+    return {
+      mode:
+        scope.connection.accountType === 'LIVE'
+          ? ('AUTOMATIC_PROTECTION' as const)
+          : ('OWNER_DECISION' as const),
+      configuredPercent: null,
+      configuredUsd: null,
+      resetAt: null,
+      persisted: false,
+      updatedAt: null,
+    };
   }
 
   protected decisionsTableName(): string {
@@ -615,6 +625,9 @@ const decide = (
     acknowledged,
     requestId,
     now: at ?? h.clock.now,
+    ...(action === 'RESET_AND_RESUME' && !requestId.startsWith('unverified-')
+      ? { verificationMethod: 'OWNER_PASSWORD' }
+      : {}),
   });
 
 describe('DailyLossProtectionService (directive requirement A)', () => {
@@ -752,10 +765,8 @@ describe('DailyLossProtectionService (directive requirement A)', () => {
       // No approved LIVE policy exists → fail-closed reset refusal + the
       // investigation surface naming the missing approval.
       expect(s.ownerDecisions.resetAndResumeAvailable).toBe(false);
-      expect(s.ownerDecisions.resetAndResumeRefusal).toBe(
-        'LIVE_PROTECTION_RESET_REQUIRES_APPROVED_REVIEW',
-      );
-      expect(s.ownerDecisions.liveResetAuthorization?.mode).toBe('FAIL_CLOSED_PENDING_REVIEW');
+      expect(s.ownerDecisions.resetAndResumeRefusal).toBe('OWNER_DECISION_MODE_REQUIRED');
+      expect(s.ownerDecisions.liveResetAuthorization).toBeNull();
       expect(s.concurrentPositionAuthority.authority).toBe('CERTIFIED_SINGLE_POSITION_FALLBACK');
       expect(s.concurrentPositionAuthority.effectiveCapacity).toBe(1);
       expect(s.concurrentPositionAuthority.effectiveBlockingCode).toBe(
@@ -920,205 +931,29 @@ describe('DailyLossProtectionService (directive requirement A)', () => {
 
   // ── 3. RESET_AND_RESUME — DEMO isolated simulation ────────────────────────
 
-  describe('RESET_AND_RESUME (DEMO, isolated simulation)', () => {
-    it('refuses when the protection is not triggered (nothing to reset)', async () => {
-      // DEMO account currently NOT_TRIGGERED (60.25 < 400).
-      await expect(decide(h, 'RESET_AND_RESUME', 'r-nottriggered')).rejects.toThrow(
-        /not currently triggered/,
-      );
-      expect(h.trading.resets).toHaveLength(0);
-    });
-
-    it('refuses an open non-suspended session (no bypass of the session controls)', async () => {
-      h.execution.sessions.set(DEMO_CONN, [
-        {
-          id: 'sess-active',
-          userId: USER,
-          brokerConnectionId: DEMO_CONN,
-          status: TradingSessionStatus.ACTIVE,
-          openingBalance: '10000.00',
-        } as unknown as TradingSession,
-      ]);
-      // Closed at 17:45 — clearly today, clearly BEFORE the reset cutoff
-      // that follows in the next test (the >= boundary at the exact reset
-      // instant is the documented measurement contract).
-      await h.seed.trade({
-        id: 'big-demo',
-        realisedPnl: '-600.00',
-        closedAt: new Date('2026-12-22T17:45:00.000Z'),
-      }); // 620 net >= 500 → ACTIVE
-      await expect(decide(h, 'RESET_AND_RESUME', 'r-activesession')).rejects.toThrow(
-        /not risk-suspended/,
-      );
-      expect(h.trading.resets).toHaveLength(0);
-    });
-
-    it('executes the session-scoped resume path for a risk-suspended session', async () => {
-      h.execution.sessions.set(DEMO_CONN, [
-        {
-          id: 'sess-susp',
-          userId: USER,
-          brokerConnectionId: DEMO_CONN,
-          status: TradingSessionStatus.SUSPENDED_RISK_LIMIT,
-          openingBalance: '10000.00',
-        } as unknown as TradingSession,
-      ]);
-      const result = await decide(h, 'RESET_AND_RESUME', 'r-session-1');
-      expect(result.recorded).toBe(true);
-      expect(result.resetApplied).toBe(true);
-      expect(typeof result.reset?.resetAt).toBe('string');
-      expect(h.trading.resets).toEqual([
-        { kind: 'SESSION_SCOPED', id: 'sess-susp', confirmed: true },
-      ]);
-      // The decision ledger row carries the facts the owner saw.
-      const rows = await h.dataSource.query(
-        `SELECT * FROM daily_loss_protection_decisions WHERE request_id='r-session-1'`,
-      );
-      expect(rows).toHaveLength(1);
-      expect(rows[0].reset_applied).toBe(1);
-      // The status projection after the reset sees a fresh measurement window.
-      expect(result.status.protection.recordedLossUsd).toBe('0');
-      // Historical P&L is untouched (the reset is a window cutoff only).
-      const count = await h.dataSource.query(
-        `SELECT COUNT(*) AS n FROM trades WHERE id IN ('l1','w1','big-demo')`,
-      );
-      expect(Number(count[0].n)).toBe(3);
-      const stillThere = await h.dataSource.query(
-        `SELECT realised_pnl FROM trades WHERE id='big-demo'`,
-      );
-      expect(Number(stillThere[0].realised_pnl)).toBe(-600);
-      expect(h.audit.entries.some((e) => e.action === 'RISK_PROTECTION_RESET_CONFIRMED')).toBe(
-        true,
-      );
-    });
-
-    it('executes the broker-scoped cutoff path with no surviving session', async () => {
-      h.execution.sessions.delete(DEMO_CONN);
-      // Story: the first reset happened at 18:30; the account lost again at
-      // 19:10; the owner reviews the re-triggered protection at 19:30.
-      h.clock.now = new Date('2026-12-22T19:30:00.000Z');
-      await h.seed.trade({
-        id: 'more',
-        realisedPnl: '-700.00',
-        closedAt: new Date('2026-12-22T19:10:00.000Z'),
-      });
-      const result = await decide(h, 'RESET_AND_RESUME', 'r-broker-1');
-      expect(result.resetApplied).toBe(true);
-      // resetCount increments on the SAME day scope (duplicate resets are
-      // explicit new authorizations, never silent).
-      const resets = await h.dataSource.query(
-        `SELECT * FROM daily_loss_resets WHERE user_id=$1 AND logical_account_key=$2`,
-        [USER, KEY],
-      );
-      expect(resets.length).toBeGreaterThanOrEqual(1);
-      const rows = await h.dataSource.query(
-        `SELECT COUNT(*) AS n FROM daily_loss_protection_decisions WHERE action='RESET_AND_RESUME'`,
-      );
-      expect(Number(rows[0].n)).toBe(2);
-    });
-
-    it('concurrent identical DEMO requests delegate at most once', async () => {
-      const fresh = await buildHarness();
-      try {
-        await fresh.seed.periodBaseline(NOW.toISOString().slice(0, 10), '10000.00');
-        await fresh.seed.trade({
-          id: 'race-loss',
-          realisedPnl: '-600.00',
-          closedAt: new Date('2026-12-22T17:45:00Z'),
-        });
-        const results = await Promise.allSettled([
-          decide(fresh, 'RESET_AND_RESUME', 'race-id'),
-          decide(fresh, 'RESET_AND_RESUME', 'race-id'),
-        ]);
-        expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-        expect(fresh.trading.resets).toHaveLength(1);
-        const replay = await decide(fresh, 'RESET_AND_RESUME', 'race-id');
-        expect(replay.duplicate).toBe(true);
-        expect(fresh.trading.resets).toHaveLength(1);
-      } finally {
-        await closeHarness(fresh);
-      }
-    });
-
-    it('durable uncertain claim refuses replay before any delegate runs', async () => {
-      const fresh = await buildHarness();
-      try {
-        await fresh.seed.periodBaseline(NOW.toISOString().slice(0, 10), '10000.00');
-        await fresh.seed.trade({
-          id: 'uncertain-loss',
-          realisedPnl: '-600.00',
-          closedAt: new Date('2026-12-22T17:45:00Z'),
-        });
-        await fresh.dataSource.query(
-          `INSERT INTO daily_loss_protection_requests
-           (user_id, request_id, broker_connection_id, logical_account_key, account_currency, action)
-           VALUES ($1,$2,$3,$4,$5,$6)`,
-          [USER, 'uncertain', DEMO_CONN, KEY, 'USD', 'RESET_AND_RESUME'],
-        );
-        await expect(decide(fresh, 'RESET_AND_RESUME', 'uncertain')).rejects.toThrow(
-          /already claimed/,
-        );
-        expect(fresh.trading.resets).toHaveLength(0);
-      } finally {
-        await closeHarness(fresh);
-      }
-    });
-
-    it('duplicate RESET_AND_RESUME requests are idempotent', async () => {
-      const resetsBefore = h.trading.resets.length;
-      const result = await decide(h, 'RESET_AND_RESUME', 'r-broker-1');
-      expect(result.duplicate).toBe(true);
-      expect(result.recorded).toBe(false);
-      expect(h.trading.resets).toHaveLength(resetsBefore); // no third reset
-    });
-
-    it('the measurement window moves forward — earlier losses stop counting after the reset', async () => {
-      // Losses closed before the reset cutoff no longer count toward today.
-      h.execution.sessions.delete(DEMO_CONN);
-      const s = await status(h);
-      expect(s.protection.state).toBe('NOT_TRIGGERED');
-      expect(s.protection.recordedLossUsd).toBe('0');
+  describe('owner reset refusal before account transitions', () => {
+    it.each([DEMO_CONN, LIVE_CONN])(
+      'requires server-verified owner credentials (%s)',
+      async (conn) => {
+        await expect(
+          decide(h, 'RESET_AND_RESUME', 'unverified-reset-' + conn, conn),
+        ).rejects.toThrow(/owner authentication/i);
+        expect(h.trading.resets).toHaveLength(0);
+      },
+    );
+    it('refuses reset in automatic mode even with owner step-up', async () => {
+      await expect(
+        h.service.recordDecision(USER, {
+          brokerConnectionId: LIVE_CONN,
+          action: 'RESET_AND_RESUME',
+          acknowledged: true,
+          requestId: 'automatic-reset',
+          verificationMethod: 'OWNER_PASSWORD',
+          now: NOW,
+        }),
+      ).rejects.toThrow(/Owner Decision mode/);
     });
   });
-
-  // ── 4. RESET_AND_RESUME — LIVE fail-closed ────────────────────────────────
-
-  describe('RESET_AND_RESUME (LIVE fail-closed)', () => {
-    it('refuses with the typed LIVE_PROTECTION_RESET_REQUIRES_APPROVED_REVIEW error', async () => {
-      await expect(decide(h, 'RESET_AND_RESUME', 'r-live-1', LIVE_CONN)).rejects.toThrow(
-        /LIVE_PROTECTION_RESET_REQUIRES_APPROVED_REVIEW|Reset & Resume is not available for LIVE/,
-      );
-    });
-
-    it('never delegates, never records a decision, never touches state — audit-logged only', async () => {
-      const resetsBefore = h.trading.resets.length;
-      const rowsBefore = await h.dataSource.query(
-        `SELECT COUNT(*) AS n FROM daily_loss_protection_decisions WHERE broker_connection_id=$1`,
-        [LIVE_CONN],
-      );
-      const tradesBefore = await h.dataSource.query(
-        `SELECT COUNT(*) AS n FROM trades WHERE broker_connection_id=$1`,
-        [LIVE_CONN],
-      );
-      await expect(decide(h, 'RESET_AND_RESUME', 'r-live-2', LIVE_CONN)).rejects.toThrow();
-      expect(h.trading.resets).toHaveLength(resetsBefore);
-      const rowsAfter = await h.dataSource.query(
-        `SELECT COUNT(*) AS n FROM daily_loss_protection_decisions WHERE broker_connection_id=$1`,
-        [LIVE_CONN],
-      );
-      expect(Number(rowsAfter[0].n)).toBe(Number(rowsBefore[0].n)); // k-live rows only
-      const tradesAfter = await h.dataSource.query(
-        `SELECT COUNT(*) AS n FROM trades WHERE broker_connection_id=$1`,
-        [LIVE_CONN],
-      );
-      expect(Number(tradesAfter[0].n)).toBe(Number(tradesBefore[0].n));
-      expect(
-        h.audit.entries.some((e) => e.action === 'RISK_PROTECTION_RESET_REFUSED_LIVE_UNAPPROVED'),
-      ).toBe(true);
-    });
-  });
-
-  // ── 5. Authentication + account isolation ─────────────────────────────────
 
   describe('authentication and account isolation', () => {
     it("another user's connection is a 404 for both status and decisions", async () => {
@@ -1152,11 +987,10 @@ describe('DailyLossProtectionService (directive requirement A)', () => {
         at: new Date('2026-12-21T22:00:00.000Z'),
         waitSeconds: 7200,
       });
-      const s = await status(h);
+      const s = await status(h, DEMO_CONN, USER, new Date('2026-12-22T19:30:00.000Z'));
       expect(s.riskPeriodDate).toBe('2026-12-22');
       expect(s.protection.periodEndIso).toBe('2026-12-23T00:00:00.000Z');
-      // The clock was advanced to 19:30 by the broker-scoped test:
-      // 19:30 → 24:00 = 4.5h = 16200s.
+      // Explicit fixture time: 19:30 → 24:00 = 4.5h = 16200s.
       expect(s.protection.remainingWaitSeconds).toBe(16200);
       // Yesterday's row is preserved in the ledger but not shown as today's.
       const preserved = await h.dataSource.query(

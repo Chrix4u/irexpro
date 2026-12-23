@@ -1,3 +1,4 @@
+import { readAccountDailyLossPolicy } from '../risk/account-daily-loss-policy';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { TradingService } from './trading.service';
@@ -93,6 +94,9 @@ function buildAcceptedSnapshot(overrides: Record<string, unknown> = {}) {
   };
 }
 
+jest.mock('../risk/account-daily-loss-policy');
+const readDailyPolicy = jest.mocked(readAccountDailyLossPolicy);
+
 describe('TradingService (Sprint 29 amendment — centralized readiness gate)', () => {
   let module: TestingModule;
   let service: TradingService;
@@ -107,7 +111,8 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
   let onboardingService: Record<string, jest.Mock>;
   let brokerAccountSnapshotService: Record<string, jest.Mock>;
   let authService: Record<string, jest.Mock>;
-  let aiRuntimePreferenceRepo: Record<string, jest.Mock>;
+  let aiRuntimePreferenceRepo: Record<string, unknown>;
+  let queryPolicyDatabase: jest.Mock;
   let configService: { get: jest.Mock };
   let dailyRiskPeriodService: Record<string, jest.Mock>;
 
@@ -254,7 +259,18 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
       verifyAdvancedControlsStepUpToken: jest.fn().mockResolvedValue(undefined),
     };
 
+    readDailyPolicy.mockReset();
+    readDailyPolicy.mockResolvedValue({
+      mode: 'OWNER_DECISION',
+      resetAt: null,
+      persisted: false,
+      configuredUsd: null,
+      configuredPercent: null,
+      updatedAt: null,
+    });
+    queryPolicyDatabase = jest.fn().mockResolvedValue([]);
     aiRuntimePreferenceRepo = {
+      manager: { query: queryPolicyDatabase },
       findOne: jest.fn().mockResolvedValue(null),
       create: jest.fn((value) => value),
       save: jest.fn(async (value) => ({ id: 'pref-1', revision: 1, ...value })),
@@ -392,6 +408,7 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
           rejectionReason:
             'Daily loss 54.68 has reached limit (5.00% = 49.41 of opening balance 988.13)',
           evaluatedAt: new Date('2026-10-28T13:43:13.000Z'),
+          riskContext: { brokerConnectionId: 'conn-1' },
         },
       ]);
 
@@ -450,6 +467,7 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
           rejectionCode: RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED,
           rejectionReason: 'Daily loss limit reached',
           evaluatedAt: new Date('2026-10-28T23:55:00.000Z'),
+          riskContext: { brokerConnectionId: 'conn-1' },
         },
       ]);
       brokerService.findConnectionById.mockResolvedValue(
@@ -464,6 +482,121 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
       );
       expect(executionService.startSession).toHaveBeenCalled();
     });
+    it('does not inherit a cooldown from an unattributed or differently attributed violation', async () => {
+      const now = new Date('2026-10-28T15:30:00.000Z');
+      jest.useFakeTimers().setSystemTime(now);
+      brokerService.findConnectionById.mockResolvedValue(
+        buildHealthyConnection({ lastHealthCheckAt: now }),
+      );
+      riskService.getViolations.mockResolvedValue([
+        { rejectionCode: RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED, evaluatedAt: now },
+        {
+          rejectionCode: RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED,
+          evaluatedAt: now,
+          riskContext: { brokerConnectionId: 'conn-2' },
+        },
+      ]);
+      await expect(service.startTradingSession('user-1', 'conn-1')).resolves.toMatchObject({
+        id: 'session-1',
+      });
+      expect(readDailyPolicy).not.toHaveBeenCalled();
+    });
+
+    it('uses the broker allocation risk day for the LIVE session cooldown', async () => {
+      const now = new Date('2026-10-29T00:30:00.000Z');
+      jest.useFakeTimers().setSystemTime(now);
+      riskService.getViolations.mockResolvedValue([
+        {
+          rejectionCode: RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED,
+          evaluatedAt: new Date('2026-10-28T23:00:00.000Z'),
+          riskContext: { brokerConnectionId: 'live-connection' },
+        },
+      ]);
+      queryPolicyDatabase.mockResolvedValueOnce([
+        {
+          start: new Date('2026-10-28T05:00:00.000Z'),
+          finish: new Date('2026-10-29T05:00:00.000Z'),
+        },
+      ]);
+      readDailyPolicy.mockResolvedValueOnce({
+        mode: 'AUTOMATIC_PROTECTION',
+        persisted: false,
+        configuredUsd: null,
+        configuredPercent: null,
+        resetAt: null,
+        updatedAt: null,
+      });
+      const scopedStartCheck = service as unknown as {
+        assertDailyRiskCooldownAllowsStart(
+          owner: string,
+          connection: string,
+          key: string,
+          currency: string,
+          type: BrokerMode,
+        ): Promise<void>;
+      };
+      await expect(
+        scopedStartCheck.assertDailyRiskCooldownAllowsStart(
+          'user-1',
+          'live-connection',
+          'live-account-key',
+          'USD',
+          BrokerMode.LIVE,
+        ),
+      ).rejects.toMatchObject({
+        response: expect.objectContaining({
+          code: 'DAILY_RISK_COOLDOWN_ACTIVE',
+          resumeAt: '2026-10-29T05:00:00.000Z',
+          resetAllowed: false,
+        }),
+      });
+      expect(readDailyPolicy).toHaveBeenCalledWith(expect.any(Function), {
+        userId: 'user-1',
+        brokerConnectionId: 'live-connection',
+        logicalAccountKey: 'live-account-key',
+        currency: 'USD',
+        accountType: 'LIVE',
+      });
+      expect(dailyRiskPeriodService.getDailyLossResetAt).not.toHaveBeenCalled();
+    });
+
+    it.each(['DISABLED', 'OWNER_DECISION', 'AUTOMATIC_PROTECTION'] as const)(
+      'threads persisted %s policy into session-start cooldown',
+      async (mode) => {
+        const now = new Date('2026-10-28T15:30:00.000Z');
+        jest.useFakeTimers().setSystemTime(now);
+        brokerService.findConnectionById.mockResolvedValue(
+          buildHealthyConnection({ lastHealthCheckAt: now }),
+        );
+        riskService.getViolations.mockResolvedValue([
+          {
+            rejectionCode: RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED,
+            evaluatedAt: new Date('2026-10-28T13:43:13.000Z'),
+            riskContext: { brokerConnectionId: 'conn-1' },
+          },
+        ]);
+        readDailyPolicy.mockResolvedValueOnce({
+          mode,
+          persisted: true,
+          configuredUsd: null,
+          configuredPercent: null,
+          resetAt: mode === 'OWNER_DECISION' ? new Date('2026-10-28T15:00:00.000Z') : null,
+          updatedAt: null,
+        });
+        const result = service.startTradingSession('user-1', 'conn-1');
+        if (mode === 'AUTOMATIC_PROTECTION') {
+          await expect(result).rejects.toMatchObject({
+            response: expect.objectContaining({
+              code: 'DAILY_RISK_COOLDOWN_ACTIVE',
+              resetAllowed: false,
+            }),
+          });
+        } else {
+          await expect(result).resolves.toMatchObject({ id: 'session-1' });
+        }
+        expect(dailyRiskPeriodService.getDailyLossResetAt).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('startTradingSession — free access regression', () => {
@@ -1271,51 +1404,18 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
       jest.useRealTimers();
     });
 
-    it('records a durable account/day reset before resuming a DAILY-loss suspended session', async () => {
-      jest.useFakeTimers().setSystemTime(new Date('2026-10-28T15:00:00.000Z'));
+    it('refuses the legacy endpoint for a daily-loss suspension without changing its cutoff', async () => {
       executionService.getSessionByIdForUser.mockResolvedValue(
-        mockSession({
-          status: TradingSessionStatus.SUSPENDED_RISK_LIMIT,
-          authorityGeneration: 2,
-        }),
+        mockSession({ status: TradingSessionStatus.SUSPENDED_RISK_LIMIT, authorityGeneration: 2 }),
       );
-      riskService.getViolations.mockResolvedValue([
-        {
-          rejectionCode: RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED,
-          rejectionReason: 'Daily loss limit reached',
-          evaluatedAt: new Date('2026-10-28T13:43:13.000Z'),
-          riskContext: { sessionId: 'session-1', brokerConnectionId: 'conn-1' },
-        },
+      queryPolicyDatabase.mockResolvedValueOnce([
+        { reason: RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED },
       ]);
-
-      const result = await service.resetDailyLossProtection('user-1', 'session-1', true);
-
-      expect(dailyRiskPeriodService.recordDailyLossReset).toHaveBeenCalledWith(
-        expect.objectContaining({
-          userId: 'user-1',
-          brokerConnectionId: 'conn-1',
-          logicalAccountKey: 'paper-broker|demo|account-1',
-          accountCurrency: 'USD',
-          sessionId: 'session-1',
-          now: new Date('2026-10-28T15:00:00.000Z'),
-        }),
+      await expect(service.resetDailyLossProtection('user-1', 'session-1', true)).rejects.toThrow(
+        'Daily-loss suspensions require the account owner decision',
       );
-      expect(executionService.resumeRiskSuspendedSession).toHaveBeenCalledWith(
-        'user-1',
-        'session-1',
-        { resetPeakEquityTo: '10000.00' },
-      );
-      expect(dailyRiskPeriodService.recordDailyLossReset.mock.invocationCallOrder[0]).toBeLessThan(
-        executionService.resumeRiskSuspendedSession.mock.invocationCallOrder[0],
-      );
-      expect(result.session.status).toBe(TradingSessionStatus.ACTIVE);
-      expect(result.resetCount).toBe(1);
-      expect(auditService.log).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: 'RISK_PROTECTION_RESET_CONFIRMED',
-          resourceId: 'session-1',
-        }),
-      );
+      expect(dailyRiskPeriodService.recordDailyLossReset).not.toHaveBeenCalled();
+      expect(executionService.resumeRiskSuspendedSession).not.toHaveBeenCalled();
     });
 
     it('resets drawdown protection to fresh broker equity after explicit user confirmation', async () => {
@@ -1342,19 +1442,19 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
         },
       ]);
 
+      queryPolicyDatabase.mockResolvedValueOnce([
+        {
+          reason: RiskRejectionCode.MAX_DRAWDOWN_REACHED,
+          evaluated_at: new Date('2026-10-29T04:55:12.000Z'),
+        },
+      ]);
       const result = await service.resetDailyLossProtection('user-1', 'session-1', true);
 
-      expect(dailyRiskPeriodService.recordDailyLossReset).toHaveBeenCalledWith(
-        expect.objectContaining({
-          userId: 'user-1',
-          brokerConnectionId: 'conn-1',
-          sessionId: 'session-1',
-        }),
-      );
+      expect(dailyRiskPeriodService.recordDailyLossReset).not.toHaveBeenCalled();
       expect(executionService.resumeRiskSuspendedSession).toHaveBeenCalledWith(
         'user-1',
         'session-1',
-        { resetPeakEquityTo: '825.54' },
+        { resetPeakEquityTo: '825.54', expectedGeneration: 2 },
       );
       expect(result.session.status).toBe(TradingSessionStatus.ACTIVE);
       expect(auditService.log).toHaveBeenCalledWith(
@@ -1384,90 +1484,12 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
   });
 
   describe('resetDailyLossProtectionForBroker()', () => {
-    afterEach(() => {
-      jest.useRealTimers();
-    });
-
-    it('records a durable current-day DAILY-loss reset when the old suspended session is already gone', async () => {
-      jest.useFakeTimers().setSystemTime(new Date('2026-10-28T16:30:00.000Z'));
-      executionService.getOpenSessionForConnection.mockResolvedValue(null);
-      riskService.getViolations.mockResolvedValue([
-        {
-          rejectionCode: RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED,
-          rejectionReason: 'Daily loss limit reached',
-          evaluatedAt: new Date('2026-10-28T13:43:13.000Z'),
-          riskContext: { brokerConnectionId: 'conn-1' },
-        },
-      ]);
-
-      const result = await (
-        service as unknown as {
-          resetDailyLossProtectionForBroker: (
-            userId: string,
-            brokerConnectionId: string,
-            confirmed: boolean,
-          ) => Promise<{ resetAt: string; resetCount: number; message: string }>;
-        }
-      ).resetDailyLossProtectionForBroker('user-1', 'conn-1', true);
-
-      expect(dailyRiskPeriodService.recordDailyLossReset).toHaveBeenCalledWith(
-        expect.objectContaining({
-          userId: 'user-1',
-          brokerConnectionId: 'conn-1',
-          logicalAccountKey: 'paper-broker|demo|account-1',
-          accountCurrency: 'USD',
-          sessionId: null,
-          now: new Date('2026-10-28T16:30:00.000Z'),
-        }),
-      );
+    it('rejects the retired broker reset without writing a daily cutoff', async () => {
+      await expect(
+        service.resetDailyLossProtectionForBroker('user-1', 'conn-1', true),
+      ).rejects.toThrow('Use the authenticated account daily-loss protection decision');
+      expect(dailyRiskPeriodService.recordDailyLossReset).not.toHaveBeenCalled();
       expect(executionService.resumeRiskSuspendedSession).not.toHaveBeenCalled();
-      expect(result.resetCount).toBe(1);
-      expect(auditService.log).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: 'RISK_PROTECTION_RESET_CONFIRMED',
-          resourceType: 'BrokerConnection',
-          resourceId: 'conn-1',
-        }),
-      );
-    });
-
-    it('resets the current-day daily-loss window after an ended session even when a later drawdown violation exists', async () => {
-      jest.useFakeTimers().setSystemTime(new Date('2026-10-29T10:30:00.000Z'));
-      executionService.getOpenSessionForConnection.mockResolvedValue(null);
-      riskService.getViolations.mockResolvedValue([
-        {
-          rejectionCode: RiskRejectionCode.MAX_DRAWDOWN_REACHED,
-          rejectionReason: 'Maximum drawdown reached on the ended session',
-          evaluatedAt: new Date('2026-10-29T04:55:12.000Z'),
-          riskContext: { sessionId: 'ended-session-1', brokerConnectionId: 'conn-1' },
-        },
-        {
-          rejectionCode: RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED,
-          rejectionReason: 'Earlier daily loss limit reached',
-          evaluatedAt: new Date('2026-10-29T02:21:13.000Z'),
-          riskContext: { sessionId: 'ended-session-1', brokerConnectionId: 'conn-1' },
-        },
-      ]);
-
-      const result = await service.resetDailyLossProtectionForBroker('user-1', 'conn-1', true);
-
-      expect(dailyRiskPeriodService.recordDailyLossReset).toHaveBeenCalledWith(
-        expect.objectContaining({
-          userId: 'user-1',
-          brokerConnectionId: 'conn-1',
-          sessionId: null,
-          now: new Date('2026-10-29T10:30:00.000Z'),
-        }),
-      );
-      expect(result.resetCount).toBe(1);
-      expect(auditService.log).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: 'RISK_PROTECTION_RESET_CONFIRMED',
-          metadata: expect.objectContaining({
-            triggeredBy: RiskRejectionCode.MAX_DRAWDOWN_REACHED,
-          }),
-        }),
-      );
     });
   });
 

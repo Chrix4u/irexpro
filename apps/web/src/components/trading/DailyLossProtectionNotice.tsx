@@ -40,21 +40,8 @@ interface ProtectionStatusView {
   };
   ownerDecisions: {
     keepProtectionAvailable: boolean;
-    liveApprovalRequestAvailable?: boolean;
     resetAndResumeAvailable: boolean;
     resetAndResumeRefusal: string | null;
-    liveResetAuthorization: {
-      mode: "FAIL_CLOSED_PENDING_REVIEW";
-      available: false;
-      outstandingRequirements: string[];
-    } | {
-      mode: "APPROVED_REVIEW_ACTIVE";
-      available: true;
-      approvalReference: string;
-      additionalRiskBudgetUsd: string;
-      expiresAt: string;
-      outstandingRequirements: [];
-    } | null;
     decisionsToday: number;
     lastAcknowledgement: {
       action: Action;
@@ -114,13 +101,16 @@ export function DailyLossProtectionNotice({
   brokerConnectionId: string;
   accountType: "DEMO" | "LIVE";
 }) {
-  return (
-    <AccountNotice
-      key={brokerConnectionId}
-      brokerConnectionId={brokerConnectionId}
-      accountType={accountType}
-    />
-  );
+  return <AccountProtection key={accountType + ":" + brokerConnectionId}
+    accountType={accountType} brokerConnectionId={brokerConnectionId} />;
+}
+
+function AccountProtection(props: { brokerConnectionId: string; accountType: "DEMO" | "LIVE" }) {
+  const [revision, setRevision] = useState(0);
+  return <div>
+    <ProtectionSettings {...props} onSaved={() => setRevision(n => n + 1)} />
+    <AccountNotice key={revision} {...props} />
+  </div>;
 }
 
 function AccountNotice({
@@ -137,8 +127,7 @@ function AccountNotice({
   const [kept, setKept] = useState<{ at: string; waitSeconds: number } | null>(null);
   const [resetOutcome, setResetOutcome] = useState<{ at: string; message: string } | null>(null);
   const [resetArmed, setResetArmed] = useState<string | null>(null);
-  const [liveReviewOpen, setLiveReviewOpen] = useState(false);
-  const liveApprovalAttempt = useRef<{ key: string; id: string } | null>(null);
+
   const requestIdRef = useRef<Partial<Record<Action, string>>>({});
   const inFlight = useRef(false);
   const dialogId = useId();
@@ -203,12 +192,11 @@ function AccountNotice({
   }, [poll]);
 
   const decide = useCallback(
-    async (action: Action) => {
+    async (action: Action, confirmation?: ReturnType<typeof readConfirmation>) => {
       if (inFlight.current || status?.protection.state !== "ACTIVE") return;
       if (action === "KEEP_PROTECTION" && !status.ownerDecisions.keepProtectionAvailable) return;
-      if (action === "RESET_AND_RESUME" && (resetArmed !== "armed" || !status.ownerDecisions.resetAndResumeAvailable ||
-          (accountType === "LIVE" && (status.ownerDecisions.liveResetAuthorization?.available !== true ||
-           Date.parse(status.ownerDecisions.liveResetAuthorization.expiresAt) <= Date.now())))) return;
+      if (action === "RESET_AND_RESUME" &&
+          (resetArmed !== "armed" || !status.ownerDecisions.resetAndResumeAvailable || !confirmation?.confirmationPassword)) return;
       inFlight.current = true;
       setBusy(true);
       setError(null);
@@ -221,13 +209,16 @@ function AccountNotice({
           resetApplied?: boolean;
           reset?: { resetAt: string; message: string };
           status?: unknown;
-        } | null>("/trading/daily-loss/protection-decision", {
+        } | null>(action === "RESET_AND_RESUME"
+          ? "/trading/daily-loss/protection-reset"
+          : "/trading/daily-loss/protection-decision", {
           method: "POST",
           body: JSON.stringify({
             brokerConnectionId,
-            action,
+            ...(action === "KEEP_PROTECTION" ? { action } : {}),
             acknowledged: true,
             requestId: nextRequestId(action),
+            ...confirmation,
           }),
         });
         if (result?.recorded || result?.duplicate || result?.resetApplied) delete requestIdRef.current[action];
@@ -248,47 +239,16 @@ function AccountNotice({
         inFlight.current = false;
       }
     },
-    [accountType, brokerConnectionId, nextRequestId, status, resetArmed],
+    [brokerConnectionId, nextRequestId, poll, status, resetArmed],
   );
 
-  const authorizeLiveAllowance = useCallback(async (event: FormEvent<HTMLFormElement>) => {
+  function submitReset(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || accountType !== "LIVE" || !status?.ownerDecisions.liveApprovalRequestAvailable) return;
     const form = event.currentTarget;
-    const fields = new FormData(form);
-    const fullDayLossLimitUsd = String(fields.get("limit") ?? "").trim();
-    const confirmationPassword = String(fields.get("password") ?? "");
-    const confirmationMfaCode = String(fields.get("mfa") ?? "").trim();
-    if (fields.get("acknowledged") !== "on" || !confirmationPassword || !fullDayLossLimitUsd) return;
-    const expectedRecordedLossUsd = status.protection.recordedLossUsd;
-    const key = `${status.riskPeriodDate}:${expectedRecordedLossUsd}:${fullDayLossLimitUsd}`;
-    if (liveApprovalAttempt.current?.key !== key) {
-      liveApprovalAttempt.current = { key, id: globalThis.crypto?.randomUUID?.() ??
-        `req-${Date.now()}-${Math.random().toString(36).slice(2)}` };
-    }
-    inFlight.current = true;
-    setBusy(true);
-    setError(null);
+    const confirmation = readConfirmation(form);
     form.reset();
-    try {
-      await api.request("/trading/daily-loss/live-recovery-approval", {
-        method: "POST",
-        body: JSON.stringify({
-          brokerConnectionId, expectedRecordedLossUsd, fullDayLossLimitUsd, acknowledged: true,
-          idempotencyKey: liveApprovalAttempt.current.id, confirmationPassword,
-          ...(confirmationMfaCode ? { confirmationMfaCode } : {}),
-        }),
-      });
-      setLiveReviewOpen(false);
-      await poll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "LIVE authorization could not be recorded.");
-      await poll();
-    } finally {
-      setBusy(false);
-      inFlight.current = false;
-    }
-  }, [accountType, brokerConnectionId, poll, status]);
+    void decide("RESET_AND_RESUME", confirmation);
+  }
 
   const modalOpen = resetArmed !== null;
   useEffect(() => {
@@ -332,15 +292,12 @@ function AccountNotice({
 
   const p = status.protection;
   const decisions = status.ownerDecisions;
-  const authorization = decisions.liveResetAuthorization;
-  const livePendingReview = accountType === "LIVE" && authorization?.available !== true;
-  const canReset = decisions.resetAndResumeAvailable && !livePendingReview &&
-    (accountType !== "LIVE" || (authorization?.available === true && Date.parse(authorization.expiresAt) > Date.now()));
+  const canReset = decisions.resetAndResumeAvailable === true;
 
   if (p.state === "NOT_TRIGGERED") {
     return (
       <p role="status" className="ai-live-notices__empty" data-testid="daily-loss-protection-clear">
-        {accountType} daily-loss protection is below its threshold.{" "}
+        {accountType} daily-loss protection is not blocking new entries.{" "}
         {resetOutcome
           ? `Protection was reset at ${new Date(resetOutcome.at).toLocaleString()}. `
           : ""}
@@ -455,34 +412,10 @@ function AccountNotice({
           Reset &amp; resume trading
         </button>
       </div>
-      {livePendingReview && decisions.liveApprovalRequestAvailable === true && (
-        liveReviewOpen ? (
-          <form className="portfolio-brake-alert__fine flex flex-col gap-2" onSubmit={authorizeLiveAllowance}
-            aria-label="LIVE recovery authorization">
-            <h3>Authorize a time-limited LIVE recovery</h3>
-            <p>Enter your total loss limit for this risk day, including USD {p.recordedLossUsd} already recorded.
-              Authorizing here does not resume trading. Confirm separately if you choose to resume.</p>
-            <label>Total daily loss limit (USD) <input type="number" name="limit" min="0.01" step="0.0001" required disabled={busy} /></label>
-            <label>Current password <input type="password" name="password" autoComplete="current-password" required disabled={busy} /></label>
-            <label>Authenticator code (if enabled) <input type="text" name="mfa" inputMode="numeric" autoComplete="one-time-code"
-              pattern="[0-9]{6}" maxLength={6} disabled={busy} /></label>
-            <label><input type="checkbox" name="acknowledged" required disabled={busy} /> I confirm this total daily loss limit.</label>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => setLiveReviewOpen(false)}>Cancel</button>
-              <button type="submit" className="btn btn--primary" disabled={busy}>Authorize recovery</button>
-            </div>
-          </form>
-        ) : (
-          <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => setLiveReviewOpen(true)}>
-            Review LIVE recovery
-          </button>
-        )
-      )}
-      {livePendingReview && decisions.liveApprovalRequestAvailable !== true && (
-        <div className="portfolio-brake-alert__fine" data-testid="live-reset-pending-review">
-          Reset &amp; resume requires a separately reviewed LIVE protection-reset approval.
-          <ul>{authorization?.outstandingRequirements.map((requirement) => <li key={requirement}>{requirement}</li>)}</ul>
-        </div>
+      {!canReset && decisions.resetAndResumeRefusal && (
+        <p className="portfolio-brake-alert__fine" data-testid="reset-and-resume-refusal">
+          {decisions.resetAndResumeRefusal}
+        </p>
       )}
       {modalOpen && canReset && (
         <div className="portfolio-brake-overlay">
@@ -492,13 +425,8 @@ function AccountNotice({
             <p>Recorded losses: USD {p.recordedLossUsd}</p>
             <p>Loss cap: USD {p.capUsd}</p>
             <p>Cap basis: USD {p.capBasisUsd}</p>
-            {accountType === "LIVE" && authorization?.available === true && (
-              <>
-                <p>Approval reference: {authorization.approvalReference}</p>
-                <p>Additional risk budget: USD {authorization.additionalRiskBudgetUsd}</p>
-                <p>Approval expires: {new Date(authorization.expiresAt).toLocaleString()}</p>
-              </>
-            )}
+            <form onSubmit={submitReset} className="flex flex-col gap-2">
+            <OwnerCredentials busy={busy} />
             <label className="portfolio-brake-checkbox" style={{display: "flex", alignItems: "start", gap: 8}}>
               <input type="checkbox" checked={resetArmed === "armed"} disabled={busy}
                 onChange={(e) => setResetArmed(e.target.checked ? "armed" : "seen")} data-testid="reset-acknowledgement" />
@@ -508,14 +436,124 @@ function AccountNotice({
             <div className="flex flex-wrap gap-2">
               <button ref={cancelRef} type="button" className="btn btn--secondary" disabled={busy}
                 onClick={() => setResetArmed(null)}>Cancel</button>
-              <button type="button" className="btn btn--danger" disabled={busy || resetArmed !== "armed"}
-                onClick={() => void decide("RESET_AND_RESUME")} data-testid="reset-and-resume-confirm">
+              <button type="submit" className="btn btn--danger" disabled={busy || resetArmed !== "armed"}
+                data-testid="reset-and-resume-confirm">
                 {busy ? "Resetting…" : "Confirm reset & resume"}
               </button>
             </div>
+            </form>
           </div>
         </div>
       )}
     </div>
   );
+}
+
+const SETTINGS_API = "/trading/daily-loss/protection-settings";
+const MODE_LABELS = {
+  AUTOMATIC_PROTECTION: "Automatic Protection",
+  OWNER_DECISION: "Owner Decision",
+  DISABLED: "Disabled",
+} as const;
+type ProtectionMode = keyof typeof MODE_LABELS;
+
+function readConfirmation(form: HTMLFormElement) {
+  const fields = new FormData(form);
+  const confirmationPassword = String(fields.get("password") ?? "");
+  const confirmationMfaCode = String(fields.get("mfa") ?? "").trim();
+  return { confirmationPassword, ...(confirmationMfaCode ? { confirmationMfaCode } : {}) };
+}
+
+function OwnerCredentials({ busy }: { busy: boolean }) {
+  return <>
+    <label>Current password <input type="password" name="password" autoComplete="current-password" required disabled={busy} /></label>
+    <label>Authenticator code (if enabled) <input type="text" name="mfa" inputMode="numeric"
+      autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} disabled={busy} /></label>
+  </>;
+}
+
+function ProtectionSettings({ accountType, brokerConnectionId, onSaved }: {
+  accountType: "DEMO" | "LIVE";
+  brokerConnectionId: string;
+  onSaved: () => void;
+}) {
+  const [mode, setMode] = useState<ProtectionMode>();
+  const [draft, setDraft] = useState<ProtectionMode>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const active = useRef(false);
+  const selectId = useId();
+  const statusUrl = SETTINGS_API + "?brokerConnectionId=" + encodeURIComponent(brokerConnectionId);
+  useEffect(() => {
+    active.current = true;
+    let current = true;
+    void api.request<{ mode?: ProtectionMode }>(statusUrl).then((settings) => {
+      if (!current) return;
+      if (!settings?.mode || !Object.hasOwn(MODE_LABELS, settings.mode)) {
+        setError("Daily-loss settings could not be verified.");
+        return;
+      }
+      setMode(settings.mode);
+      setDraft(settings.mode);
+    }).catch(() => {
+      if (current) setError("Daily-loss settings could not be loaded.");
+    });
+    return () => { current = false; active.current = false; };
+  }, [statusUrl]);
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (inFlight.current || !draft || draft === mode) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const confirmation = readConfirmation(form);
+    if (!confirmation.confirmationPassword || fields.get("acknowledged") !== "on") return;
+    form.reset();
+    inFlight.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const result = await api.request<{ mode?: ProtectionMode }>(SETTINGS_API, {
+        method: "POST",
+        body: JSON.stringify({ brokerConnectionId, mode: draft, acknowledged: true, ...confirmation }),
+      });
+      if (!active.current) return;
+      if (result?.mode !== draft) throw new Error("The server did not confirm the selected mode.");
+      setMode(draft);
+      onSaved();
+    } catch (err) {
+      if (active.current) setError(err instanceof Error ? err.message : "Mode could not be changed.");
+    } finally {
+      inFlight.current = false;
+      if (active.current) setBusy(false);
+    }
+  }
+  return <section className="portfolio-brake-alert__fine" aria-label={accountType + " daily-loss settings"}>
+    <label htmlFor={selectId}>{accountType} daily-loss protection mode</label>
+    <select id={selectId} value={draft ?? ""} disabled={!mode || busy}
+      onChange={event => setDraft(event.target.value as ProtectionMode)}>
+      {!mode && <option value="">Unavailable</option>}
+      {Object.entries(MODE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select>
+    {mode && <p role="status">Saved mode: {MODE_LABELS[mode]}.</p>}
+    {mode === "DISABLED" && <DisabledModeGuidance />}
+    {draft && draft !== mode &&
+      <form onSubmit={event => void save(event)} className="flex flex-col gap-2">
+        <p>Changes apply only to this {accountType} account.</p>
+        {draft === "DISABLED" && mode !== "DISABLED" && <DisabledModeGuidance />}
+        <OwnerCredentials busy={busy} />
+        <label><input type="checkbox" name="acknowledged" required disabled={busy} /> I confirm this mode change.</label>
+        <button type="submit" className="btn btn--sm btn--primary" disabled={busy}>Save protection mode</button>
+      </form>}
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}
+
+
+function DisabledModeGuidance() {
+  return <p>
+    Disabled affects future daily-loss checks only. It does not start trading or resume an already paused session.
+    Use normal session controls when available. For a verified daily-loss pause, select Owner Decision and confirm
+    Reset &amp; Resume if offered. Maximum drawdown, broker requirements, and other safety checks still apply.
+  </p>;
 }

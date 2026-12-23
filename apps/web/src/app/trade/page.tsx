@@ -2018,11 +2018,26 @@ export default function AiTradingPage() {
   const drawdownSuspension =
     automationRiskSuspended &&
     latestRiskSuspensionCode === "MAX_DRAWDOWN_REACHED";
-  const riskProtectionResettable = dailyLossSuspension || drawdownSuspension;
+  // The ACTIVE session is the execution authority. While it exists, the
+  // workspace must stay visibly pinned to that exact broker account instead
+  // of letting another selection inherit the global "AI ON" state.
+  const selectedBroker = useMemo(
+    () =>
+      terminal?.sessionBroker ??
+      terminal?.brokers.find((broker) => broker.id === selectedBrokerId) ??
+      null,
+    [terminal, selectedBrokerId],
+  );
+  const hasAccountDailyLossControls = selectedBroker !== null && (
+    selectedBroker.brokerId === "pepperstone-ctrader" ||
+    (selectedBroker.accountType === "DEMO" && selectedBroker.brokerId !== "paper-broker")
+  );
+  const riskProtectionResettable = drawdownSuspension || (dailyLossSuspension && !hasAccountDailyLossControls);
   const dailyRiskCooldown = dailyRiskCooldownFromViolation(
     terminal?.risk?.latestDailyLossViolation ?? null,
   );
   const endedRiskResetAvailable =
+    (!hasAccountDailyLossControls || latestRiskSuspensionCode === "MAX_DRAWDOWN_REACHED") &&
     shouldOfferRiskResetAfterEndedSession({
       dailyRiskCooldownActive: dailyRiskCooldown.active,
       latestRiskSuspensionCode,
@@ -2102,16 +2117,6 @@ export default function AiTradingPage() {
     vpsScannerStatus?.lastEnsembleDecision.macroEventAssessment,
   );
 
-  // The ACTIVE session is the execution authority. While it exists, the
-  // workspace must stay visibly pinned to that exact broker account instead
-  // of letting another selection inherit the global "AI ON" state.
-  const selectedBroker = useMemo(
-    () =>
-      terminal?.sessionBroker ??
-      terminal?.brokers.find((broker) => broker.id === selectedBrokerId) ??
-      null,
-    [terminal, selectedBrokerId],
-  );
   const marketBrokerConnectionId = selectedBroker?.id ?? "";
   // Keep the last successful series visible until a matching replacement arrives.
   // Never display data from a different broker connection as the current chart.
@@ -2167,7 +2172,7 @@ export default function AiTradingPage() {
     : null;
   const automationSuspensionMessage = automationRiskSuspended
     ? dailyLossSuspension
-      ? `${dailyLossProtectionDetail ?? "All new AI entries are blocked by daily-loss protection."} You can explicitly reset risk protection and continue.`
+      ? `${dailyLossProtectionDetail ?? "All new AI entries are blocked by daily-loss protection."} Review the selected account’s daily-loss protection notice for available actions.`
       : drawdownSuspension
         ? `${automationBlockedReasons.find((reason) =>
             reason.startsWith("Risk protection paused AI Trading:"),
@@ -3606,13 +3611,13 @@ export default function AiTradingPage() {
           </div>
         )}
 
-        {selectedBroker?.brokerId === "pepperstone-ctrader" && (
+        {hasAccountDailyLossControls && selectedBroker && (
           <DailyLossProtectionNotice
             brokerConnectionId={selectedBroker.id}
             accountType={selectedBroker.accountType === "LIVE" ? "LIVE" : "DEMO"}
           />
         )}
-        {!(automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active)) && !error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && selectedBroker?.brokerId !== "pepperstone-ctrader" && (
+        {!(automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active)) && !error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && !hasAccountDailyLossControls && (
           <p className="ai-live-notices__empty">No current trading notices.</p>
         )}
         {error && <Alert variant="error">{error}</Alert>}
@@ -3624,7 +3629,9 @@ export default function AiTradingPage() {
         {automationProtectionMessage && (
           <Alert variant="warning">
             {automationProtectionMessage}{" "}
-            {riskProtectionResettable
+            {dailyLossSuspension && hasAccountDailyLossControls
+              ? "Use the account’s daily-loss notice to see actions the server allows."
+              : riskProtectionResettable
               ? "New AI entries are blocked. Use Review Risk Protection to choose Reset & Continue or Keep Session Paused."
               : automationSuspended
                 ? "New AI entries are blocked. This suspension is not eligible for a risk reset; you may explicitly end the paused session and request closure of its AI-opened positions."

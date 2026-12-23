@@ -7,7 +7,7 @@ describe('Daily-loss sensitive writes require server-side owner verification', (
   const owner = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
   const brokerConnectionId = 'd4e5f6a7-b8c9-0123-def0-456789012345';
   const writes = {
-    createLiveRecoveryApproval: jest.fn(),
+    recordDecision: jest.fn(),
     updateProtectionSettings: jest.fn(),
   };
   const verifyDailyLossOwnerConfirmation = jest.fn();
@@ -38,19 +38,29 @@ describe('Daily-loss sensitive writes require server-side owner verification', (
     expect(writes.updateProtectionSettings).not.toHaveBeenCalled();
   });
 
-  it('does not write a recovery allowance when owner confirmation is rejected', async () => {
-    const input = {
-      brokerConnectionId,
-      expectedRecordedLossUsd: '5.30',
-      fullDayLossLimitUsd: '6.30',
-      acknowledged: true,
-      idempotencyKey: 'fixture-1',
-    };
-    await expect(controller.authorizeLiveRecovery(owner, input)).rejects.toBeInstanceOf(
-      UnauthorizedException,
-    );
-    expect(writes.createLiveRecoveryApproval).not.toHaveBeenCalled();
+  it('does not record reset if owner step-up fails', async () => {
+    await expect(
+      controller.reset(owner, {
+        brokerConnectionId,
+        acknowledged: true,
+        requestId: 'test-1',
+      }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(writes.recordDecision).not.toHaveBeenCalled();
   });
+
+  it('rejects a reset action sent to the acknowledgement-only endpoint', async () => {
+    await expect(
+      controller.decide(owner, {
+        brokerConnectionId,
+        action: 'RESET_AND_RESUME',
+        acknowledged: true,
+        requestId: 'wrong-route',
+      } as unknown as Parameters<typeof controller.decide>[1]),
+    ).rejects.toThrow(/owner-confirmation/);
+    expect(writes.recordDecision).not.toHaveBeenCalled();
+  });
+
   it('passes only server-derived verification metadata to the settings writer', async () => {
     verifyDailyLossOwnerConfirmation.mockResolvedValue('OWNER_PASSWORD_AND_MFA');
     await controller.updateProtectionSettings(owner, {
@@ -76,29 +86,24 @@ describe('Daily-loss sensitive writes require server-side owner verification', (
     });
   });
 
-  it('passes only owner choices and server authentication to LIVE approval', async () => {
+  it('passes only server authentication to the single owner reset action', async () => {
     verifyDailyLossOwnerConfirmation.mockResolvedValue('OWNER_PASSWORD_AND_MFA');
     const intent = {
       brokerConnectionId,
-      expectedRecordedLossUsd: '5.30',
-      fullDayLossLimitUsd: '6.30',
+      action: 'RESET_AND_RESUME' as const,
       acknowledged: true,
-      idempotencyKey: 'recovery-1',
+      requestId: 'reset-1',
       confirmationPassword: 'fixture-confirmation',
       confirmationMfaCode: '123456',
       verificationMethod: 'claimed',
       reconciliationVerifiedAt: '2099-12-23T01:00:00Z',
     };
-    await controller.authorizeLiveRecovery(
-      owner,
-      intent as unknown as Parameters<typeof controller.authorizeLiveRecovery>[1],
-    );
-    expect(writes.createLiveRecoveryApproval).toHaveBeenCalledWith(owner, {
+    await controller.reset(owner, intent as Parameters<typeof controller.reset>[1]);
+    expect(writes.recordDecision).toHaveBeenCalledWith(owner, {
       brokerConnectionId,
-      expectedRecordedLossUsd: '5.30',
-      fullDayLossLimitUsd: '6.30',
+      action: 'RESET_AND_RESUME',
       acknowledged: true,
-      idempotencyKey: 'recovery-1',
+      requestId: 'reset-1',
       verificationMethod: 'OWNER_PASSWORD_AND_MFA',
     });
   });

@@ -26,7 +26,9 @@ describe('DailyLossProtectionController (identity regression)', () => {
     };
     controller = new DailyLossProtectionController(
       service as unknown as DailyLossProtectionService,
-      {} as AuthService,
+      {
+        verifyDailyLossOwnerConfirmation: jest.fn().mockResolvedValue('OWNER_PASSWORD'),
+      } as unknown as AuthService,
     );
   });
 
@@ -37,9 +39,8 @@ describe('DailyLossProtectionController (identity regression)', () => {
   });
 
   it('recordDecision passes the owner id and body fields verbatim', async () => {
-    await controller.decide(USER_ID, {
+    await controller.reset(USER_ID, {
       brokerConnectionId: CONN_ID,
-      action: 'RESET_AND_RESUME',
       acknowledged: true,
       requestId: 'req-1',
     });
@@ -49,6 +50,7 @@ describe('DailyLossProtectionController (identity regression)', () => {
       action: 'RESET_AND_RESUME',
       acknowledged: true,
       requestId: 'req-1',
+      verificationMethod: 'OWNER_PASSWORD',
     });
   });
 

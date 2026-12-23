@@ -1,3 +1,4 @@
+import { readAccountDailyLossPolicy } from '../risk/account-daily-loss-policy';
 import { resolveApprovedLiveExecutionPolicy } from '../risk/account-live-risk-policy';
 import {
   ConflictException,
@@ -278,6 +279,7 @@ export class TradingService {
       connection.id,
       allocation.logicalAccountKey,
       allocation.accountCurrency,
+      connection.accountType,
     );
 
     // Risk policy is server-managed. The profile still exists because the
@@ -491,47 +493,74 @@ export class TradingService {
     brokerConnectionId: string,
     logicalAccountKey: string,
     accountCurrency: string,
+    accountType: BrokerMode,
   ): Promise<void> {
     const violations = await this.riskService.getViolations(userId, 20);
     const dailyLoss = violations.find((violation) => {
       if (violation.rejectionCode !== RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED) return false;
-      const context = (violation.riskContext ?? {}) as Record<string, unknown>;
-      const scopedBroker =
-        typeof context.brokerConnectionId === 'string' ? context.brokerConnectionId : null;
-      return scopedBroker === null || scopedBroker === brokerConnectionId;
+      const scope = (violation.riskContext ?? {}) as Record<string, unknown>;
+      return (
+        scope.brokerConnectionId === brokerConnectionId &&
+        (scope.logicalAccountKey == null || scope.logicalAccountKey === logicalAccountKey) &&
+        (scope.accountCurrency == null || scope.accountCurrency === accountCurrency)
+      );
     });
+    // Legacy violations with no broker attribution cannot impose a cooldown
+    // on another account. Actual risk and allocation guards remeasure loss.
     if (!dailyLoss) return;
-
     const evaluatedAt = new Date(dailyLoss.evaluatedAt);
-    if (!Number.isFinite(evaluatedAt.getTime())) return;
     const now = new Date();
-    const sameUtcRiskDay =
-      evaluatedAt.getUTCFullYear() === now.getUTCFullYear() &&
-      evaluatedAt.getUTCMonth() === now.getUTCMonth() &&
-      evaluatedAt.getUTCDate() === now.getUTCDate();
-    if (!sameUtcRiskDay) return;
+    if (!Number.isFinite(evaluatedAt.getTime()) || evaluatedAt > now) return;
 
-    const resetAt = await this.dailyRiskPeriodService.getDailyLossResetAt({
+    const query = (sql: string, params: unknown[]) =>
+      this.aiRuntimePreferenceRepo.manager.query(sql, params);
+    const live = accountType === BrokerMode.LIVE;
+    const policy = await readAccountDailyLossPolicy(query, {
       userId,
+      brokerConnectionId,
       logicalAccountKey,
-      accountCurrency,
-      now,
+      currency: accountCurrency,
+      accountType: live ? 'LIVE' : 'DEMO',
     });
-    if (resetAt && resetAt.getTime() >= evaluatedAt.getTime()) return;
+    if (policy.mode === 'DISABLED') return;
+    let start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    let resumeAt = new Date(start.getTime() + 86400000);
+    if (live) {
+      const [day] = await query(
+        "SELECT date_trunc('day', NOW()) AS start, date_trunc('day', NOW()) + interval '1 day' AS finish",
+        [],
+      );
+      start = new Date(day?.start);
+      resumeAt = new Date(day?.finish);
+      if (!Number.isFinite(start.getTime()) || !Number.isFinite(resumeAt.getTime()))
+        throw new ForbiddenException('The LIVE risk period could not be verified.');
+    }
+    if (evaluatedAt < start || evaluatedAt >= resumeAt) return;
 
-    const resumeAt = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1),
-    );
+    const resetAt =
+      policy.resetAt ??
+      (!live && !policy.persisted
+        ? await this.dailyRiskPeriodService.getDailyLossResetAt({
+            userId,
+            logicalAccountKey,
+            accountCurrency,
+            now,
+          })
+        : null);
+    if (resetAt && resetAt >= evaluatedAt) return;
+
+    const resetAllowed = policy.mode === 'OWNER_DECISION';
     throw new ForbiddenException({
       statusCode: 403,
       code: 'DAILY_RISK_COOLDOWN_ACTIVE',
-      message:
-        'AI Trading is paused by daily-loss protection. You may keep it paused until the next UTC risk day, or explicitly reset the daily-loss counter and continue.',
+      message: resetAllowed
+        ? 'AI Trading is paused by daily-loss protection. Use the account daily-loss decision to keep protection or reset it.'
+        : 'Automatic daily-loss protection is active until the next risk period.',
       rejectionCode: dailyLoss.rejectionCode,
       rejectionReason: dailyLoss.rejectionReason,
       evaluatedAt: evaluatedAt.toISOString(),
       resumeAt: resumeAt.toISOString(),
-      resetAllowed: true,
+      resetAllowed,
     });
   }
 
@@ -561,30 +590,22 @@ export class TradingService {
       );
     }
 
-    const violations = await this.riskService.getViolations(userId, 20);
-    const suspensionViolation = violations.find((violation) => {
-      if (
-        violation.rejectionCode !== RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED &&
-        violation.rejectionCode !== RiskRejectionCode.MAX_DRAWDOWN_REACHED
-      ) {
-        return false;
-      }
-      const context = (violation.riskContext ?? {}) as Record<string, unknown>;
-      const scopedSession = typeof context.sessionId === 'string' ? context.sessionId : null;
-      const scopedBroker =
-        typeof context.brokerConnectionId === 'string' ? context.brokerConnectionId : null;
-      return (
-        (scopedSession === null || scopedSession === session.id) &&
-        (scopedBroker === null || scopedBroker === session.brokerConnectionId)
-      );
-    });
-    if (!suspensionViolation) {
+    // This legacy endpoint may only reset a proven maximum-drawdown
+    // suspension. It never touches the account's daily-loss cutoff.
+    const [proof] = await this.aiRuntimePreferenceRepo.manager.query(
+      `SELECT metadata->>'reason' AS reason, created_at AS evaluated_at
+       FROM audit.audit_logs
+       WHERE actor_user_id=$1 AND resource_type='TradingSession' AND resource_id=$2
+         AND action='RISK_SESSION_SUSPENDED' AND metadata->>'newGeneration'=$3
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [userId, session.id, String(session.authorityGeneration)],
+    );
+    if (proof?.reason !== RiskRejectionCode.MAX_DRAWDOWN_REACHED) {
       throw new ForbiddenException(
-        'Only daily-loss or maximum-drawdown risk suspensions can be reset from this control.',
+        'Daily-loss suspensions require the account owner decision; this control only resets a verified maximum-drawdown suspension.',
       );
     }
-
-    const evaluatedAt = new Date(suspensionViolation.evaluatedAt);
+    const evaluatedAt = new Date(proof.evaluated_at);
     const now = new Date();
     if (!Number.isFinite(evaluatedAt.getTime())) {
       throw new ForbiddenException('The risk suspension timestamp could not be verified.');
@@ -613,18 +634,9 @@ export class TradingService {
     }
     const resetPeakEquityTo = accountState.equity;
 
-    // Safety ordering: persist the new loss-window cutoff BEFORE reactivating
-    // execution authority. A persistence failure can never accidentally resume.
-    const reset = await this.dailyRiskPeriodService.recordDailyLossReset({
-      userId,
-      brokerConnectionId: session.brokerConnectionId,
-      logicalAccountKey: allocation.logicalAccountKey,
-      accountCurrency: allocation.accountCurrency,
-      sessionId: session.id,
-      now,
-    });
     const resumed = await this.executionService.resumeRiskSuspendedSession(userId, session.id, {
       resetPeakEquityTo,
+      expectedGeneration: session.authorityGeneration,
     });
 
     await this.auditService.log({
@@ -638,9 +650,9 @@ export class TradingService {
         logicalAccountKey: allocation.logicalAccountKey,
         accountCurrency: allocation.accountCurrency,
         violationEvaluatedAt: evaluatedAt.toISOString(),
-        resetAt: reset.resetAt.toISOString(),
-        resetCount: reset.resetCount,
-        triggeredBy: suspensionViolation.rejectionCode,
+        resetAt: now.toISOString(),
+        resetCount: 1,
+        triggeredBy: RiskRejectionCode.MAX_DRAWDOWN_REACHED,
         previousPeakEquity: session.peakEquity,
         resetPeakEquityTo,
         previousAuthorityGeneration: session.authorityGeneration,
@@ -658,13 +670,13 @@ export class TradingService {
       status: resumed.status,
       startedAt: resumed.startedAt,
       resumedFromRiskProtectionReset: true,
-      riskResetTriggeredBy: suspensionViolation.rejectionCode,
+      riskResetTriggeredBy: RiskRejectionCode.MAX_DRAWDOWN_REACHED,
     });
 
     return {
       session: resumed,
-      resetAt: reset.resetAt.toISOString(),
-      resetCount: reset.resetCount,
+      resetAt: now.toISOString(),
+      resetCount: 1,
       message:
         'Risk protection was reset from this moment and AI Trading resumed with a fresh drawdown baseline. Historical P&L was not changed.',
     };
@@ -682,99 +694,9 @@ export class TradingService {
     }
 
     await this.brokerService.findConnectionById(brokerConnectionId, userId);
-
-    // CONCURRENT ACCOUNT AUTHORITY: only THIS account's open session blocks a
-    // broker-scoped risk reset. Another account's session is irrelevant.
-    const currentSession = await this.executionService.getOpenSessionForConnection(
-      userId,
-      brokerConnectionId,
+    throw new ForbiddenException(
+      'Use the authenticated account daily-loss protection decision for this broker account.',
     );
-    if (currentSession) {
-      throw new ForbiddenException(
-        'A current AI trading session still exists for this account. Review that session’s risk suspension instead.',
-      );
-    }
-
-    const violations = await this.riskService.getViolations(userId, 20);
-    const riskViolation = violations.find((violation) => {
-      if (
-        violation.rejectionCode !== RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED &&
-        violation.rejectionCode !== RiskRejectionCode.MAX_DRAWDOWN_REACHED
-      ) {
-        return false;
-      }
-      const context = (violation.riskContext ?? {}) as Record<string, unknown>;
-      const scopedBroker =
-        typeof context.brokerConnectionId === 'string' ? context.brokerConnectionId : null;
-      return scopedBroker === null || scopedBroker === brokerConnectionId;
-    });
-
-    if (!riskViolation) {
-      throw new ForbiddenException(
-        'Risk reset is not available because no daily-loss or maximum-drawdown breach was found for this broker account.',
-      );
-    }
-
-    const evaluatedAt = new Date(riskViolation.evaluatedAt);
-    const now = new Date();
-    if (!Number.isFinite(evaluatedAt.getTime())) {
-      throw new ForbiddenException('The risk suspension timestamp could not be verified.');
-    }
-    if (
-      riskViolation.rejectionCode === RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED &&
-      (evaluatedAt.getUTCFullYear() !== now.getUTCFullYear() ||
-        evaluatedAt.getUTCMonth() !== now.getUTCMonth() ||
-        evaluatedAt.getUTCDate() !== now.getUTCDate())
-    ) {
-      throw new ForbiddenException(
-        'The daily-loss suspension is not from the current UTC risk day.',
-      );
-    }
-
-    const allocation = await this.allocationService.getUserCapitalAllocationState(
-      userId,
-      brokerConnectionId,
-    );
-    if (!allocation.logicalAccountKey || !allocation.accountCurrency) {
-      throw new ForbiddenException(
-        'The broker account risk scope could not be verified for reset.',
-      );
-    }
-
-    const reset = await this.dailyRiskPeriodService.recordDailyLossReset({
-      userId,
-      brokerConnectionId,
-      logicalAccountKey: allocation.logicalAccountKey,
-      accountCurrency: allocation.accountCurrency,
-      sessionId: null,
-      now,
-    });
-
-    await this.auditService.log({
-      actorUserId: userId,
-      action: AuditAction.RISK_PROTECTION_RESET_CONFIRMED,
-      severity: AuditSeverity.WARNING,
-      resourceType: 'BrokerConnection',
-      resourceId: brokerConnectionId,
-      metadata: {
-        brokerConnectionId,
-        logicalAccountKey: allocation.logicalAccountKey,
-        accountCurrency: allocation.accountCurrency,
-        violationEvaluatedAt: evaluatedAt.toISOString(),
-        resetAt: reset.resetAt.toISOString(),
-        resetCount: reset.resetCount,
-        triggeredBy: riskViolation.rejectionCode,
-        historicalPnlPreserved: true,
-        sessionResumed: false,
-      },
-    });
-
-    return {
-      resetAt: reset.resetAt.toISOString(),
-      resetCount: reset.resetCount,
-      message:
-        'Risk protection was reset from this moment. Historical P&L was not changed. Starting AI Trading will establish a fresh drawdown baseline from current broker equity.',
-    };
   }
 
   /**

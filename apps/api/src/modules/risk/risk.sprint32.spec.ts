@@ -87,6 +87,7 @@ const defaultSession = (overrides: Partial<TradingSession> = {}): TradingSession
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
 const mockProfileRepo = () => ({
+  manager: { query: jest.fn().mockResolvedValue([]) },
   findOne: jest.fn().mockResolvedValue(defaultProfile()),
   create: jest.fn().mockImplementation((obj) => ({ ...defaultProfile(), ...obj })),
   save: jest.fn().mockImplementation(async (obj) => obj),
