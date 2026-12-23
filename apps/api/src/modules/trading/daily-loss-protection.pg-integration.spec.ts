@@ -199,15 +199,15 @@ describe('Daily-loss protection — real PostgreSQL review regressions', () => {
       risk_period_date,action,request_id,protection_state,recorded_loss_usd,remaining_wait_seconds,reset_applied,decision_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ACTIVE',5.30,300,$9,clock_timestamp()-interval '1 minute')`;
     const [calendar] = await db.query(
-      'SELECT CURRENT_DATE::text day, (CURRENT_DATE-1)::text prior',
+      'SELECT CURRENT_DATE::text AS risk_day, (CURRENT_DATE-1)::text prior',
     );
     await query(receipt, [...scoped(live), calendar.prior, 'RESET_AND_RESUME', 'prior', true]);
-    await query(receipt, [...scoped(live), calendar.day, 'KEEP_PROTECTION', 'keep', false]);
+    await query(receipt, [...scoped(live), calendar.risk_day, 'KEEP_PROTECTION', 'keep', false]);
     expect(await readAccountDailyLossPolicy(query, live)).toMatchObject({
       mode: 'OWNER_DECISION',
       resetAt: null,
     });
-    await query(receipt, [...scoped(live), calendar.day, 'RESET_AND_RESUME', 'owner-reset', true]);
+    await query(receipt, [...scoped(live), calendar.risk_day, 'RESET_AND_RESUME', 'owner-reset', true]);
     expect(await readAccountDailyLossPolicy(query, live)).toMatchObject({
       mode: 'OWNER_DECISION',
       configuredPercent: '2.5',
