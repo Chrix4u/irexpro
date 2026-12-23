@@ -1,3 +1,7 @@
+import {
+  allowsLiveDailyLossCandidate,
+  readLiveDispatchProjectedLoss,
+} from './live-dispatch-projected-loss';
 import { ExactDecimal } from '../../../common/utils/exact-decimal';
 import {
   accountDailyLossCap,
@@ -624,6 +628,26 @@ export class FinalDispatchBoundary {
                 throw new DailyLossReevaluationRequired(
                   'Account daily-loss threshold reached or unverifiable',
                 );
+              }
+              if (live && approved) {
+                const candidate = await readLiveDispatchProjectedLoss(q, {
+                  orderId: input.orderId,
+                  grantId: grant.id,
+                  sessionId: session.id,
+                  userId: input.userId,
+                  brokerConnectionId: connection.id,
+                  logicalAccountKey,
+                  currency,
+                  grantQuantity: grant.orderPayload.quantity,
+                  instrument: grant.orderPayload.instrument,
+                  direction: grant.orderPayload.direction,
+                  policyRevision: approved.profileRevision,
+                });
+                if (!candidate || !allowsLiveDailyLossCandidate(loss.abs(), candidate, cap)) {
+                  throw new DailyLossReevaluationRequired(
+                    'LIVE candidate would exceed the daily-loss limit or its reserved costs cannot be verified',
+                  );
+                }
               }
             }
           }
