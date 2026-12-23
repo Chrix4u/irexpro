@@ -82,7 +82,8 @@ export function accountDailyLossCap(
   return percent && absolute ? ExactDecimal.min(percent, absolute) : (percent ?? absolute)!;
 }
 
-export async function readScopedLossAfterReset(query: ReadQuery, scope: DailyLossScope, resetAt: Date) {
+export async function readScopedLossAfterReset(query: ReadQuery, scope: DailyLossScope, resetAt: Date | null) {
+  const cutoff = resetAt ?? new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00Z');
   const rows = await query(
     `SELECT LEAST(COALESCE(SUM(realised_pnl),0),0)::text AS total,
       NOT EXISTS (SELECT 1 FROM trading.trades old
@@ -90,7 +91,7 @@ export async function readScopedLossAfterReset(query: ReadQuery, scope: DailyLos
           AND (old.logical_account_key IS NULL OR old.account_currency IS NULL)) AS complete
      FROM trading.trades WHERE user_id=$1 AND broker_connection_id=$2 AND logical_account_key=$3
         AND account_currency=$4 AND status='CLOSED' AND closed_at >= $5`,
-    [scope.userId,scope.brokerConnectionId,scope.logicalAccountKey,scope.currency.toUpperCase(),resetAt.toISOString()],
+    [scope.userId,scope.brokerConnectionId,scope.logicalAccountKey,scope.currency.toUpperCase(),cutoff.toISOString()],
   ) as Array<{ total: string; complete: boolean }>;
   return rows[0];
 }
