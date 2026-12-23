@@ -771,20 +771,27 @@ export class RiskService {
       );
       contextSnapshot.dailyRealisedPnl = lossAmount.toString();
       let recoveryAuthorized = false;
-      if (lossAmount.gte(maxLossAmount) && approvedLivePolicy &&
-          connection.accountType === 'LIVE' && connection.logicalAccountKey &&
-          process.env.IREXPRO_LIVE_DAILY_LOSS_OWNER_APPROVAL === 'enabled') {
+      if (
+        lossAmount.gte(maxLossAmount) &&
+        approvedLivePolicy &&
+        connection.accountType === 'LIVE' &&
+        connection.logicalAccountKey &&
+        process.env.IREXPRO_LIVE_DAILY_LOSS_OWNER_APPROVAL === 'enabled'
+      ) {
         try {
-          recoveryAuthorized = (await readLiveRecoveryAuthority(
-            (sql, params) => this.profileRepo.manager.query(sql, params),
-            {
-              userId, brokerConnectionId: connection.id, logicalAccountKey: connection.logicalAccountKey,
-              currency: accountState.currency?.trim().toUpperCase() ?? '',
-              profileRevision: approvedLivePolicy.profileRevision,
-              credentialGeneration: connection.credentialGeneration,
-            },
-            true,
-          )) !== null;
+          recoveryAuthorized =
+            (await readLiveRecoveryAuthority(
+              (sql, params) => this.profileRepo.manager.query(sql, params),
+              {
+                userId,
+                brokerConnectionId: connection.id,
+                logicalAccountKey: connection.logicalAccountKey,
+                currency: accountState.currency?.trim().toUpperCase() ?? '',
+                profileRevision: approvedLivePolicy.profileRevision,
+                credentialGeneration: connection.credentialGeneration,
+              },
+              true,
+            )) !== null;
         } catch {
           // Read failure does not weaken the existing daily-loss boundary.
           recoveryAuthorized = false;

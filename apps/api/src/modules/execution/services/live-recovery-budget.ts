@@ -11,8 +11,16 @@ export function isWithinLiveRecoveryBudget(
   const baseline = ExactDecimal.tryParse(baselineText);
   const budget = ExactDecimal.tryParse(budgetText);
   const projected = ExactDecimal.tryParse(projectedRiskText);
-  if (!loss || !baseline || !budget || !projected ||
-      baseline.lt(ExactDecimal.ZERO) || loss.lt(baseline) ||
-      !budget.isPositive() || !projected.isPositive()) return false;
+  if (
+    !loss ||
+    !baseline ||
+    !budget ||
+    !projected ||
+    baseline.lt(ExactDecimal.ZERO) ||
+    loss.lt(baseline) ||
+    !budget.isPositive() ||
+    !projected.isPositive()
+  )
+    return false;
   return loss.sub(baseline).add(projected).lte(budget);
 }

@@ -100,7 +100,9 @@ export class DailyLossProtectionController {
     },
   ): Promise<DailyLossProtectionStatus> {
     const verificationMethod = await this.authService.verifyDailyLossOwnerConfirmation(
-      userId, body?.confirmationPassword, body?.confirmationMfaCode,
+      userId,
+      body?.confirmationPassword,
+      body?.confirmationMfaCode,
     );
     return this.service.createLiveRecoveryApproval(userId, {
       brokerConnectionId: body.brokerConnectionId,
@@ -110,20 +112,37 @@ export class DailyLossProtectionController {
       idempotencyKey: body.idempotencyKey,
       verificationMethod,
     });
-
   }
 
   @Get('protection-settings')
-  async getProtectionSettings(@CurrentUserId() userId: string, @Query('brokerConnectionId', ParseUUIDPipe) brokerConnectionId: string) {
+  async getProtectionSettings(
+    @CurrentUserId() userId: string,
+    @Query('brokerConnectionId', ParseUUIDPipe) brokerConnectionId: string,
+  ) {
     return this.service.getProtectionSettings(userId, brokerConnectionId);
   }
 
   @Post('protection-settings')
   @Throttle({ default: { ttl: 15 * 60 * 1000, limit: 10 } })
   @HttpCode(200)
-  async updateProtectionSettings(@CurrentUserId() userId: string, @Body() body: { brokerConnectionId: string; mode: 'AUTOMATIC_PROTECTION' | 'OWNER_DECISION' | 'DISABLED'; configuredDailyLossPercent?: string | null; configuredDailyLossUsd?: string | null; acknowledged: boolean; verificationMethod?: string; confirmationPassword?: string; confirmationMfaCode?: string; }) {
+  async updateProtectionSettings(
+    @CurrentUserId() userId: string,
+    @Body()
+    body: {
+      brokerConnectionId: string;
+      mode: 'AUTOMATIC_PROTECTION' | 'OWNER_DECISION' | 'DISABLED';
+      configuredDailyLossPercent?: string | null;
+      configuredDailyLossUsd?: string | null;
+      acknowledged: boolean;
+      verificationMethod?: string;
+      confirmationPassword?: string;
+      confirmationMfaCode?: string;
+    },
+  ) {
     const verificationMethod = await this.authService.verifyDailyLossOwnerConfirmation(
-      userId, body?.confirmationPassword, body?.confirmationMfaCode,
+      userId,
+      body?.confirmationPassword,
+      body?.confirmationMfaCode,
     );
     return this.service.updateProtectionSettings(userId, {
       brokerConnectionId: body.brokerConnectionId,

@@ -13,6 +13,6 @@ describe('LIVE recovery allowance at allocation', () => {
     ['7.58', '-1', '3', '0.01'],
     ['7.58', '5.10', '0', '0.01'],
   ])('refuses malformed, unprovable or exhausted allowance (%s, %s, %s, %s)', (...args) => {
-    expect(isWithinLiveRecoveryBudget(...args as [string, string, string, string])).toBe(false);
+    expect(isWithinLiveRecoveryBudget(...(args as [string, string, string, string]))).toBe(false);
   });
 });

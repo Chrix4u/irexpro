@@ -88,6 +88,8 @@ FOR EACH ROW EXECUTE FUNCTION trading.reject_daily_loss_protection_decision_muta
 
   async down(): Promise<void> {
     // Runtime rollback leaves the additive schema and all owner evidence intact.
-    throw new Error('LIVE recovery evidence is retained; roll back the runtime, not this migration');
+    throw new Error(
+      'LIVE recovery evidence is retained; roll back the runtime, not this migration',
+    );
   }
 }

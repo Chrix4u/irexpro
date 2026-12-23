@@ -2,8 +2,12 @@ import { ExactDecimal } from '../../../common/utils/exact-decimal';
 
 type Query = (sql: string, parameters: unknown[]) => Promise<unknown[]>;
 type Scope = {
-  userId: string; brokerConnectionId: string; logicalAccountKey: string;
-  currency: string; profileRevision: number; credentialGeneration: number;
+  userId: string;
+  brokerConnectionId: string;
+  logicalAccountKey: string;
+  currency: string;
+  profileRevision: number;
+  credentialGeneration: number;
 };
 export type LiveRecoveryAuthority = {
   grossLossUsd: string;
@@ -19,10 +23,17 @@ export async function readLiveRecoveryAuthority(
   enabled: boolean,
 ): Promise<LiveRecoveryAuthority | null> {
   if (
-    !enabled || !scope.userId || !scope.brokerConnectionId || !scope.logicalAccountKey ||
-    scope.currency !== 'USD' || !Number.isSafeInteger(scope.profileRevision) || scope.profileRevision < 1 ||
-    !Number.isSafeInteger(scope.credentialGeneration) || scope.credentialGeneration < 0
-  ) return null;
+    !enabled ||
+    !scope.userId ||
+    !scope.brokerConnectionId ||
+    !scope.logicalAccountKey ||
+    scope.currency !== 'USD' ||
+    !Number.isSafeInteger(scope.profileRevision) ||
+    scope.profileRevision < 1 ||
+    !Number.isSafeInteger(scope.credentialGeneration) ||
+    scope.credentialGeneration < 0
+  )
+    return null;
   const rows = await query(
     `SELECT a.post_auth_baseline_loss_usd::text AS "baselineUsd",
             a.additional_risk_budget_usd::text AS "additionalUsd",
@@ -40,16 +51,34 @@ export async function readLiveRecoveryAuthority(
         AND a.consumed_at IS NOT NULL AND a.reconciliation_verified_at IS NOT NULL
         AND a.allocation_guard_reviewed_at IS NOT NULL
       LIMIT 2`,
-    [scope.userId, scope.brokerConnectionId, scope.logicalAccountKey, scope.currency,
-     scope.profileRevision, scope.credentialGeneration],
+    [
+      scope.userId,
+      scope.brokerConnectionId,
+      scope.logicalAccountKey,
+      scope.currency,
+      scope.profileRevision,
+      scope.credentialGeneration,
+    ],
   );
   if (rows.length !== 1 || !rows[0] || typeof rows[0] !== 'object') return null;
   const row = rows[0] as Partial<LiveRecoveryAuthority>;
-  const read = (value: unknown) => typeof value === 'string' ? ExactDecimal.tryParse(value) : null;
-  const loss = read(row.grossLossUsd), baseline = read(row.baselineUsd);
-  const additional = read(row.additionalUsd), limit = read(row.totalLimitUsd);
-  if (!loss || !baseline || !additional || !limit || baseline.lt(ExactDecimal.ZERO) ||
-      !additional.isPositive() || !baseline.add(additional).eq(limit) ||
-      loss.lt(baseline) || loss.gte(limit)) return null;
+  const read = (value: unknown) =>
+    typeof value === 'string' ? ExactDecimal.tryParse(value) : null;
+  const loss = read(row.grossLossUsd),
+    baseline = read(row.baselineUsd);
+  const additional = read(row.additionalUsd),
+    limit = read(row.totalLimitUsd);
+  if (
+    !loss ||
+    !baseline ||
+    !additional ||
+    !limit ||
+    baseline.lt(ExactDecimal.ZERO) ||
+    !additional.isPositive() ||
+    !baseline.add(additional).eq(limit) ||
+    loss.lt(baseline) ||
+    loss.gte(limit)
+  )
+    return null;
   return row as LiveRecoveryAuthority;
 }

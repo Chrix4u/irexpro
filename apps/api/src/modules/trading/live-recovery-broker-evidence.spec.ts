@@ -18,7 +18,9 @@ const now = 1_000_000;
 
 describe('LIVE recovery broker evidence', () => {
   it('returns only a server timestamp after a flat native reconciliation', async () => {
-    const read = jest.fn().mockResolvedValue({ connection: account, positionCount: 0, pendingOrderCount: 0 });
+    const read = jest
+      .fn()
+      .mockResolvedValue({ connection: account, positionCount: 0, pendingOrderCount: 0 });
     await expect(verifyFlatLiveBrokerExposure(account, read, () => now)).resolves.toEqual({
       verifiedAt: new Date(now),
     });
@@ -35,19 +37,35 @@ describe('LIVE recovery broker evidence', () => {
     { connection: { ...account, userId: 'other' } },
     { connection: { ...account, accountType: 'DEMO' } },
     { connection: { ...account, liveTradingEnabled: false } },
-  ])('refuses mismatched scope or nonzero/unknown exposure: %j', async override => {
-    const read = jest.fn().mockResolvedValue({ connection: account, positionCount: 0, pendingOrderCount: 0, ...override });
-    await expect(verifyFlatLiveBrokerExposure(account, read, () => now)).rejects.toBeInstanceOf(ConflictException);
+  ])('refuses mismatched scope or nonzero/unknown exposure: %j', async (override) => {
+    const read = jest.fn().mockResolvedValue({
+      connection: account,
+      positionCount: 0,
+      pendingOrderCount: 0,
+      ...override,
+    });
+    await expect(verifyFlatLiveBrokerExposure(account, read, () => now)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
   });
 
   it('does not treat an unavailable provider as a flat account', async () => {
     const read = jest.fn().mockRejectedValue(new Error('unavailable'));
-    await expect(verifyFlatLiveBrokerExposure(account, read, () => now)).rejects.toBeInstanceOf(ConflictException);
+    await expect(verifyFlatLiveBrokerExposure(account, read, () => now)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
   });
 
   it('refuses a reconciliation that takes too long to establish current truth', async () => {
-    const time = jest.fn().mockReturnValueOnce(now).mockReturnValueOnce(now + 10_001);
-    const read = jest.fn().mockResolvedValue({ connection: account, positionCount: 0, pendingOrderCount: 0 });
-    await expect(verifyFlatLiveBrokerExposure(account, read, time)).rejects.toBeInstanceOf(ConflictException);
+    const time = jest
+      .fn()
+      .mockReturnValueOnce(now)
+      .mockReturnValueOnce(now + 10_001);
+    const read = jest
+      .fn()
+      .mockResolvedValue({ connection: account, positionCount: 0, pendingOrderCount: 0 });
+    await expect(verifyFlatLiveBrokerExposure(account, read, time)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
   });
 });

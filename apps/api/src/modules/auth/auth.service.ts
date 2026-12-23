@@ -629,7 +629,9 @@ export class AuthService {
     mfaCode?: unknown,
   ): Promise<'OWNER_PASSWORD' | 'OWNER_PASSWORD_AND_MFA'> {
     if (
-      typeof password !== 'string' || password.length === 0 || password.length > 1024 ||
+      typeof password !== 'string' ||
+      password.length === 0 ||
+      password.length > 1024 ||
       (mfaCode !== undefined && (typeof mfaCode !== 'string' || !/^\d{6}$/.test(mfaCode)))
     ) {
       throw new UnauthorizedException('Owner confirmation failed');
@@ -642,10 +644,7 @@ export class AuthService {
       throw new UnauthorizedException('Owner confirmation failed');
     }
     if (user.mfaEnabled) {
-      if (
-        typeof mfaCode !== 'string' ||
-        !this.mfaService?.verifyLoginChallenge(user, mfaCode)
-      ) {
+      if (typeof mfaCode !== 'string' || !this.mfaService?.verifyLoginChallenge(user, mfaCode)) {
         throw new UnauthorizedException('Owner confirmation failed');
       }
       return 'OWNER_PASSWORD_AND_MFA';

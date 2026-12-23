@@ -827,26 +827,41 @@ export class AllocationService {
             dailyLoss.gte(cap) ||
             (approvedLivePolicy &&
               (!approvedCandidateRisk || dailyLoss.add(approvedCandidateRisk).gt(cap)));
-          const ownerRecoveryEnabled = process.env.IREXPRO_LIVE_DAILY_LOSS_OWNER_APPROVAL === 'enabled';
-          const modeRows: Array<{ mode: string }> = ownerRecoveryEnabled ? await manager.query(
-            `SELECT mode FROM trading.daily_loss_protection_settings
+          const ownerRecoveryEnabled =
+            process.env.IREXPRO_LIVE_DAILY_LOSS_OWNER_APPROVAL === 'enabled';
+          const modeRows: Array<{ mode: string }> = ownerRecoveryEnabled
+            ? await manager.query(
+                `SELECT mode FROM trading.daily_loss_protection_settings
                WHERE user_id=$1 AND broker_connection_id=$2 AND logical_account_key=$3
                  AND account_currency=$4 AND account_type='LIVE' LIMIT 1`,
-            [intent.userId, intent.brokerConnectionId, logicalAccountKey, currentCurrency],
-          ) : [];
+                [intent.userId, intent.brokerConnectionId, logicalAccountKey, currentCurrency],
+              )
+            : [];
           const dailyLossDisabled = modeRows[0]?.mode === 'DISABLED';
           if (capExceeded && !dailyLossDisabled) {
-            const allowance = approvedLivePolicy && approvedCredentialGeneration !== null
-              ? await readLiveRecoveryAuthority((sql, params) => manager.query(sql, params), {
-                userId: intent.userId, brokerConnectionId: intent.brokerConnectionId, logicalAccountKey,
-                currency: currentCurrency, profileRevision: approvedLivePolicy.profileRevision,
-                credentialGeneration: approvedCredentialGeneration,
-              }, ownerRecoveryEnabled)
-              : null;
-            const withinAllowance = allowance !== null && isWithinLiveRecoveryBudget(
-              allowance.grossLossUsd, allowance.baselineUsd, allowance.additionalUsd,
-              envelope.projectedCostInclusiveRiskUsd,
-            );
+            const allowance =
+              approvedLivePolicy && approvedCredentialGeneration !== null
+                ? await readLiveRecoveryAuthority(
+                    (sql, params) => manager.query(sql, params),
+                    {
+                      userId: intent.userId,
+                      brokerConnectionId: intent.brokerConnectionId,
+                      logicalAccountKey,
+                      currency: currentCurrency,
+                      profileRevision: approvedLivePolicy.profileRevision,
+                      credentialGeneration: approvedCredentialGeneration,
+                    },
+                    ownerRecoveryEnabled,
+                  )
+                : null;
+            const withinAllowance =
+              allowance !== null &&
+              isWithinLiveRecoveryBudget(
+                allowance.grossLossUsd,
+                allowance.baselineUsd,
+                allowance.additionalUsd,
+                envelope.projectedCostInclusiveRiskUsd,
+              );
             if (!withinAllowance) {
               throw new AllocationError(
                 'ALLOCATION_LIVE_MICRO_DAILY_LOSS',
