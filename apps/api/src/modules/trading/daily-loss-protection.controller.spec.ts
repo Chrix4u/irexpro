@@ -26,7 +26,7 @@ describe('DailyLossProtectionController (identity regression)', () => {
     };
     controller = new DailyLossProtectionController(
       service as unknown as DailyLossProtectionService,
-      {} as AuthService,
+      { verifyDailyLossOwnerConfirmation: jest.fn().mockResolvedValue('OWNER_PASSWORD') } as unknown as AuthService,
     );
   });
 
@@ -49,6 +49,7 @@ describe('DailyLossProtectionController (identity regression)', () => {
       action: 'RESET_AND_RESUME',
       acknowledged: true,
       requestId: 'req-1',
+      verificationMethod: 'OWNER_PASSWORD',
     });
   });
 

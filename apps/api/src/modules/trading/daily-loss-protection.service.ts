@@ -371,6 +371,12 @@ export class DailyLossProtectionService {
     };
   }
 
+  protected readEffectivePolicy(scope: ProtectionScope) {
+    return readAccountDailyLossPolicy(
+      (sql, params) => this.dataSource.query(sql, params), scopedPolicyInput(scope),
+    );
+  }
+
   /** Read-only protection projection — never an execution authority. */
   private async projectStatus(
     scope: {
@@ -380,9 +386,7 @@ export class DailyLossProtectionService {
     },
     now: Date,
   ): Promise<DailyLossProtectionStatus> {
-    const policy = await readAccountDailyLossPolicy(
-      (sql, params) => this.dataSource.query(sql, params), scopedPolicyInput(scope),
-    );
+    const policy = await this.readEffectivePolicy(scope);
     const isLive = scope.connection.accountType === 'LIVE';
     const supportedLive =
       isLive &&
