@@ -1,5 +1,4 @@
-import { readLiveRecoveryAuthority } from './live-recovery-authority';
-import { isWithinLiveRecoveryBudget } from './live-recovery-budget';
+import { accountDailyLossCap, readAccountDailyLossPolicy } from '../../risk/account-daily-loss-policy';
 import { allocationAccountLockKey } from './allocation-account-lock-key';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -541,7 +540,6 @@ export class AllocationService {
         ) {
           const envelope = sized.inputs.liveMicroPilotEnvelope;
           let approvedLivePolicy: ApprovedLiveExecutionPolicy | null = null;
-          let approvedCredentialGeneration: number | null = null;
           if (envelope.approvedPolicyRevision !== undefined) {
             const profile = await manager
               .getRepository(RiskProfile)
@@ -550,7 +548,7 @@ export class AllocationService {
               where: { id: intent.brokerConnectionId, userId: intent.userId },
             });
             if (profile && connection) {
-              approvedCredentialGeneration = connection.credentialGeneration;
+
               try {
                 approvedLivePolicy = resolveApprovedLiveExecutionPolicy(
                   profile,
@@ -796,78 +794,37 @@ export class AllocationService {
               );
             }
           }
-          const losses = await manager.query(
-            `SELECT COALESCE(SUM(GREATEST(0, -(
-               COALESCE(t.realised_pnl,0)+COALESCE(t.commission,0)+COALESCE(t.swap,0)
-             ))),0)::text AS daily_loss
-             FROM trading.trades t
-             WHERE t.broker_connection_id=$1 AND t.status='CLOSED'
-               AND t.closed_at >= date_trunc('day', NOW())`,
-            [intent.brokerConnectionId],
+          const policy = await readAccountDailyLossPolicy(
+            (sql, params) => manager.query(sql, params),
+            { userId: intent.userId, brokerConnectionId: intent.brokerConnectionId,
+              logicalAccountKey, currency: currentCurrency, accountType: 'LIVE' },
           );
-          const dailyLoss = ExactDecimal.tryParse(String(losses[0]?.daily_loss ?? ''));
-          const cap = currentEquity
-            .mul(
-              ExactDecimal.parse(
-                approvedLivePolicy?.maxDailyLossPercent ??
-                  PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT,
-              ),
-            )
-            .divByPowerOfTen(2);
-          if (!dailyLoss || dailyLoss.lt(ExactDecimal.ZERO)) {
-            throw new AllocationError(
-              'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
-              'LIVE micro daily realised loss cannot be verified',
+          if (policy.mode !== 'DISABLED') {
+            const losses = await manager.query(
+              `SELECT COALESCE(SUM(GREATEST(0, -(
+                 COALESCE(t.realised_pnl,0)+COALESCE(t.commission,0)+COALESCE(t.swap,0)
+               ))),0)::text AS daily_loss
+               FROM trading.trades t
+               WHERE t.broker_connection_id=$1 AND t.status='CLOSED'
+                 AND t.closed_at >= GREATEST(date_trunc('day', NOW()), COALESCE($2::timestamptz, date_trunc('day', NOW())))`,
+              [intent.brokerConnectionId, policy.resetAt?.toISOString() ?? null],
             );
-          }
-          const approvedCandidateRisk = approvedLivePolicy
-            ? ExactDecimal.tryParse(envelope.projectedCostInclusiveRiskUsd)
-            : null;
-          const capExceeded =
-            dailyLoss.gte(cap) ||
-            (approvedLivePolicy &&
-              (!approvedCandidateRisk || dailyLoss.add(approvedCandidateRisk).gt(cap)));
-          const ownerRecoveryEnabled =
-            process.env.IREXPRO_LIVE_DAILY_LOSS_OWNER_APPROVAL === 'enabled';
-          const modeRows: Array<{ mode: string }> = ownerRecoveryEnabled
-            ? await manager.query(
-                `SELECT mode FROM trading.daily_loss_protection_settings
-               WHERE user_id=$1 AND broker_connection_id=$2 AND logical_account_key=$3
-                 AND account_currency=$4 AND account_type='LIVE' LIMIT 1`,
-                [intent.userId, intent.brokerConnectionId, logicalAccountKey, currentCurrency],
-              )
-            : [];
-          const dailyLossDisabled = modeRows[0]?.mode === 'DISABLED';
-          if (capExceeded && !dailyLossDisabled) {
-            const allowance =
-              approvedLivePolicy && approvedCredentialGeneration !== null
-                ? await readLiveRecoveryAuthority(
-                    (sql, params) => manager.query(sql, params),
-                    {
-                      userId: intent.userId,
-                      brokerConnectionId: intent.brokerConnectionId,
-                      logicalAccountKey,
-                      currency: currentCurrency,
-                      profileRevision: approvedLivePolicy.profileRevision,
-                      credentialGeneration: approvedCredentialGeneration,
-                    },
-                    ownerRecoveryEnabled,
-                  )
-                : null;
-            const withinAllowance =
-              allowance !== null &&
-              isWithinLiveRecoveryBudget(
-                allowance.grossLossUsd,
-                allowance.baselineUsd,
-                allowance.additionalUsd,
-                envelope.projectedCostInclusiveRiskUsd,
-              );
-            if (!withinAllowance) {
+            const dailyLoss = ExactDecimal.tryParse(String(losses[0]?.daily_loss ?? ''));
+            if (!dailyLoss || dailyLoss.lt(ExactDecimal.ZERO)) {
               throw new AllocationError(
-                'ALLOCATION_LIVE_MICRO_DAILY_LOSS',
-                `LIVE micro daily realised losses ${dailyLoss.toString()} USD ` +
-                  `reached safe stop threshold ${cap.toString()} USD`,
+                'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
+                'LIVE micro daily realised loss cannot be verified',
               );
+            }
+            const cap = accountDailyLossCap(policy, currentEquity,
+              approvedLivePolicy?.maxDailyLossPercent ?? PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT,
+              currentCurrency);
+            const candidate = approvedLivePolicy
+              ? ExactDecimal.tryParse(envelope.projectedCostInclusiveRiskUsd)
+              : null;
+            if (dailyLoss.gte(cap) || (approvedLivePolicy && (!candidate || dailyLoss.add(candidate).gt(cap)))) {
+              throw new AllocationError('ALLOCATION_LIVE_MICRO_DAILY_LOSS',
+                `LIVE micro daily realised losses ${dailyLoss.toString()} reached limit ${cap.toString()}`);
             }
           }
         }

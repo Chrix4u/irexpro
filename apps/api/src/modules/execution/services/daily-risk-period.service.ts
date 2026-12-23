@@ -193,10 +193,13 @@ export class DailyRiskPeriodService {
     logicalAccountKey: string;
     accountCurrency: string;
     now?: Date;
+    ownerResetAt?: Date | null;
   }): Promise<{ total: string; complete: boolean }> {
     const now = input.now ?? new Date();
     const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    const resetAt = await this.getDailyLossResetAt({ ...input, now });
+    const resetAt = input.ownerResetAt !== undefined
+      ? input.ownerResetAt
+      : await this.getDailyLossResetAt({ ...input, now });
     const windowStart = resetAt && resetAt >= dayStart && resetAt <= now ? resetAt : dayStart;
     const windowStartIso = windowStart.toISOString();
 
