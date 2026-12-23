@@ -27,7 +27,12 @@ import { AuditAction } from '../../common/enums/audit-action.enum';
 import { AuditSeverity } from '../audit/entities/audit-log.entity';
 import { AuditService } from '../audit/audit.service';
 import { TradingService } from './trading.service';
-import { accountDailyLossCap, readAccountDailyLossPolicy } from '../risk/account-daily-loss-policy';
+import {
+  accountDailyLossCap,
+  readAccountDailyLossPolicy,
+  readLiveDailyLossEquity,
+  readScopedLossAfterReset,
+} from '../risk/account-daily-loss-policy';
 
 type ProtectionScope = {
   connection: BrokerConnection;
@@ -473,12 +478,25 @@ export class DailyLossProtectionService {
       // LIVE: the gross realised loss the allocation guard charges, against
       // the snapshot-equity cap (identical to the deployed notice + gate).
       measurement = 'LIVE_ALLOCATION_GUARD_GROSS';
-      const activeStart =
-        policy.resetAt && policy.resetAt >= period.start && policy.resetAt <= now
-          ? policy.resetAt
-          : period.start;
-      const gross = await this.getLiveGrossDailyLoss(scope.connection.id, activeStart);
-      const equity = await this.getLiveSnapshotEquity(scope.connection.id, now);
+      let gross: string | null = null;
+      let equity: ExactDecimal | null = null;
+      if (policy.persisted || policy.resetAt) {
+        const query = (sql: string, params: unknown[]) => this.dataSource.query(sql, params);
+        const policyScope = scopedPolicyInput(scope);
+        try {
+          const measured = await readScopedLossAfterReset(query, policyScope, policy.resetAt);
+          const loss = measured?.complete ? ExactDecimal.tryParse(measured.total) : null;
+          gross = loss?.abs().toString() ?? null;
+          equity = await readLiveDailyLossEquity(query, policyScope);
+        } catch {
+          // Display an unavailable measurement; do not imply reset authority.
+          gross = null;
+          equity = null;
+        }
+      } else {
+        gross = await this.getLiveGrossDailyLoss(scope.connection.id, period.start);
+        equity = await this.getLiveSnapshotEquity(scope.connection.id, now);
+      }
       const profile = await this.riskProfileRepo.findOne({
         where: { userId: scope.connection.userId },
       });
