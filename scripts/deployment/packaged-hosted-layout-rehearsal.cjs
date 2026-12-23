@@ -793,6 +793,7 @@ async function main() {
       "RestoreOrderStatusConstraint1796270005000",
       "AddCountedBrokerPositionIdentities1796270006000",
       "CreateDailyLossProtectionDecisions1796280000000",
+      "CreateLiveDailyLossRecovery1796280001000",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),
@@ -881,19 +882,29 @@ async function main() {
       "SELECT data_type, is_nullable FROM information_schema.columns WHERE table_schema='broker' AND table_name='broker_account_snapshots' AND column_name='provider_position_ids'",
     );
     const protectionLedger = await migratedSnapshot.query(
-      "SELECT table_name FROM information_schema.tables WHERE table_schema='trading' AND table_name IN ('daily_loss_protection_decisions','daily_loss_protection_requests') ORDER BY table_name",
+      "SELECT table_name FROM information_schema.tables WHERE table_schema='trading' AND table_name IN ('daily_loss_protection_decisions','daily_loss_protection_requests','daily_loss_protection_settings','daily_loss_protection_settings_audit','live_daily_loss_recovery_approvals') ORDER BY table_name",
     );
     assert(
       JSON.stringify(protectionLedger.rows.map((row) => row.table_name)) ===
-        JSON.stringify(["daily_loss_protection_decisions", "daily_loss_protection_requests"]),
+        JSON.stringify([
+          "daily_loss_protection_decisions",
+          "daily_loss_protection_requests",
+          "daily_loss_protection_settings",
+          "daily_loss_protection_settings_audit",
+          "live_daily_loss_recovery_approvals",
+        ]),
       "daily-loss protection evidence tables must be present",
     );
     const protectionTriggers = await migratedSnapshot.query(
-      "SELECT tgname FROM pg_trigger WHERE tgrelid IN ('trading.daily_loss_protection_decisions'::regclass,'trading.daily_loss_protection_requests'::regclass) AND NOT tgisinternal AND tgenabled='O' ORDER BY tgname",
+      "SELECT tgname FROM pg_trigger WHERE tgrelid IN ('trading.daily_loss_protection_decisions'::regclass,'trading.daily_loss_protection_requests'::regclass,'trading.daily_loss_protection_settings_audit'::regclass) AND NOT tgisinternal AND tgenabled='O' ORDER BY tgname",
     );
     assert(
       JSON.stringify(protectionTriggers.rows.map((row) => row.tgname)) ===
-        JSON.stringify(["trg_daily_loss_protection_decisions_append_only", "trg_daily_loss_protection_requests_append_only"]),
+        JSON.stringify([
+          "trg_daily_loss_protection_decisions_append_only",
+          "trg_daily_loss_protection_requests_append_only",
+          "trg_daily_loss_protection_settings_audit_append_only",
+        ]),
       "daily-loss protection append-only triggers must be enabled",
     );
     await migratedSnapshot.end();
