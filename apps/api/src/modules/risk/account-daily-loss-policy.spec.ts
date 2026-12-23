@@ -25,6 +25,7 @@ describe('account-specific daily loss policy', () => {
         configuredPercent: '1.25',
         configuredUsd: '15',
         persisted: true,
+        updatedAt: null,
         resetAt: reset,
       });
     },

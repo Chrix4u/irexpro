@@ -16,6 +16,7 @@ export interface AccountDailyLossPolicy {
   configuredUsd: string | null;
   resetAt: Date | null;
   persisted: boolean;
+  updatedAt: Date | null;
 }
 
 export async function readAccountDailyLossPolicy(
@@ -28,6 +29,7 @@ export async function readAccountDailyLossPolicy(
     configuredUsd: null,
     resetAt: null,
     persisted: false,
+    updatedAt: null,
   };
   if (scope.accountType !== 'LIVE' && scope.accountType !== 'DEMO') return fallback;
   if (
@@ -40,11 +42,11 @@ export async function readAccountDailyLossPolicy(
   }
   const result = await query(
     `WITH selected AS (
-      SELECT mode, configured_daily_loss_percent::text AS pct, configured_daily_loss_usd::text AS usd
+      SELECT mode, configured_daily_loss_percent::text AS pct, configured_daily_loss_usd::text AS usd, updated_at
       FROM trading.daily_loss_protection_settings
       WHERE user_id=$1 AND broker_connection_id=$2 AND logical_account_key=$3
           AND account_currency=$4 AND account_type=$5
-    ) SELECT s.mode, s.pct, s.usd, (
+    ) SELECT s.mode, s.pct, s.usd, s.updated_at, (
       SELECT d.decision_at FROM trading.daily_loss_protection_decisions d
       WHERE d.user_id=$1 AND d.broker_connection_id=$2 AND d.logical_account_key=$3
           AND d.account_currency=$4 AND d.account_type=$5 AND d.action='RESET_AND_RESUME'
@@ -67,6 +69,7 @@ export async function readAccountDailyLossPolicy(
         pct?: string | null;
         usd?: string | null;
         reset_at?: string | Date | null;
+        updated_at?: string | Date | null;
       }
     | undefined;
   const mode = row?.mode ?? fallback.mode;
@@ -82,12 +85,16 @@ export async function readAccountDailyLossPolicy(
   const resetAt = mode === 'OWNER_DECISION' && row?.reset_at ? new Date(row.reset_at) : null;
   if (resetAt && !Number.isFinite(resetAt.getTime()))
     throw new Error('Invalid daily-loss reset date');
+  const updatedAt = row?.updated_at ? new Date(row.updated_at) : null;
+  if (updatedAt && !Number.isFinite(updatedAt.getTime()))
+    throw new Error('Invalid daily-loss settings timestamp');
   return {
     mode,
     configuredPercent: positive(row?.pct),
     configuredUsd: positive(row?.usd),
     resetAt,
     persisted: row?.mode != null,
+    updatedAt,
   };
 }
 
