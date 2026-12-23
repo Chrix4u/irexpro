@@ -38,6 +38,7 @@ import {
 import { BrokerEnvironmentMismatchError } from './interfaces/broker-environment-mismatch.error';
 import {
   BrokerAccountSnapshotService,
+  NEW_EXPOSURE_SNAPSHOT_MAX_AGE_MS,
   type ProviderAccountObservation,
 } from './services/broker-account-snapshot.service';
 import { BrokerAdapterError, BrokerErrorCode } from './interfaces/broker-adapter.errors';
@@ -2909,6 +2910,7 @@ export class BrokerService {
      */
     observedAt?: Date | null,
     providerPositionIds?: readonly string[] | null,
+    observedConnection?: Pick<BrokerConnection, 'userId' | 'credentialGeneration'>,
   ): Promise<void> {
     // Round 6 live-execution completion (§1a): the reconciliation run's
     // provider account observation is accepted into the AUTHORITATIVE
@@ -2933,6 +2935,41 @@ export class BrokerService {
       });
       if (outcome.accepted) {
         await this.snapshotService.projectToLegacyAccount(outcome.snapshot);
+        if (observedConnection && Number.isSafeInteger(observedConnection.credentialGeneration)) {
+          // Fill missing verified metadata only. Do not overwrite settings or a
+          // known value. Recheck the exact account, credential generation and
+          // authoritative snapshot in the same statement as the update.
+          await this.connectionRepo.query(
+            `UPDATE broker.broker_connections AS b
+             SET account_leverage = s.leverage
+             FROM broker.broker_account_snapshots AS s
+             WHERE b.id = $1 AND b.user_id = $2 AND b.credential_generation = $3
+               AND b.deleted_at IS NULL AND b.status = 'CONNECTED'
+               AND b.credential_status = 'VERIFIED'
+               AND b.broker_id = 'pepperstone-ctrader'
+               AND b.provider_broker_identity = 'pepperstone'
+               AND b.account_type = 'LIVE' AND b.live_trading_enabled = true
+               AND b.logical_account_key IS NOT NULL AND b.account_leverage IS NULL
+               AND b.account_id = s.provider_account_identity
+               AND b.account_currency = 'USD' AND b.account_currency = s.currency
+               AND s.connection_id = b.id AND s.generation = $4
+               AND s.source = 'state-reconciliation' AND s.leverage > 0
+               AND s.provider_observed_at BETWEEN
+                   statement_timestamp() - ($5::integer * interval '1 millisecond')
+                   AND statement_timestamp()
+               AND NOT EXISTS (
+                 SELECT 1 FROM broker.broker_account_snapshots newer
+                 WHERE newer.connection_id = s.connection_id AND newer.generation > s.generation
+               )`,
+            [
+              connectionId,
+              observedConnection.userId,
+              observedConnection.credentialGeneration,
+              outcome.snapshot.generation,
+              NEW_EXPOSURE_SNAPSHOT_MAX_AGE_MS,
+            ],
+          );
+        }
       }
     } catch (err) {
       // Fail-safe: the reconciliation run's primary purpose (state

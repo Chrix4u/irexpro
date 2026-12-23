@@ -1100,13 +1100,15 @@ describe('StateReconciliationService', () => {
     });
 
     it('syncs the account snapshot from provider truth (full field set)', async () => {
-      await service.runForConnection(connection());
+      const conn = { ...connection(), credentialGeneration: 7 };
+      await service.runForConnection(conn);
       expect(brokerService.applyProviderAccountSnapshot).toHaveBeenCalledWith(
         'conn-1',
         expect.objectContaining({ balance: '10000.00', marginLevel: '0.00' }),
         0,
         expect.any(Date),
         [],
+        { userId: conn.userId, credentialGeneration: 7 },
       );
     });
   });

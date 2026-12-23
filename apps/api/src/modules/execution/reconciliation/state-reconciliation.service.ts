@@ -1782,6 +1782,7 @@ export class StateReconciliationService {
         providerPositions.length,
         providerSnapshotStartedAt,
         providerPositions.map((position) => position.externalOrderId),
+        { userId: connection.userId, credentialGeneration: connection.credentialGeneration },
       );
       // The account drift (if any) converged by the sync above.
       if (candidates.some((c) => c.type === ReconciliationDiscrepancyType.ACCOUNT_STATE_MISMATCH)) {
