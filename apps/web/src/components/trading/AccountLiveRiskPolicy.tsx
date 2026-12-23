@@ -380,7 +380,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
             </div>
             <div className="live-policy__field">
               <label>Proposed maximum concurrent positions
-                <input type="number" min="1" max="5" step="1" value={draft.maxConcurrentPositions ?? 1} disabled={busy}
+                <input type="number" min="1" max="5" step="1" value={Number.isNaN(draft.maxConcurrentPositions ?? 1) ? "" : (draft.maxConcurrentPositions ?? 1)} disabled={busy}
                   onChange={e => editDraft({ maxConcurrentPositions: e.currentTarget.valueAsNumber })} />
               </label>
               <small>Includes open, pending and in-flight positions. Above the self-service limit requires independent approval; filing a proposal never changes the active limit.</small>
