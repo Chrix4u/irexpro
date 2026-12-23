@@ -398,8 +398,8 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
     );
     await dataSource.query(
       `INSERT INTO broker.broker_accounts
-         (broker_connection_id, currency, open_positions_count, synced_at, last_snapshot_generation)
-       VALUES ($1, 'USD', 0, NOW() - interval '100 milliseconds', 1)`,
+         (broker_connection_id, balance, equity, free_margin, currency, open_positions_count, synced_at, last_snapshot_generation)
+       VALUES ($1, '1000.00', '1000.00', '950.00', 'USD', 0, NOW() - interval '100 milliseconds', 1)`,
       [CONN],
     );
 
