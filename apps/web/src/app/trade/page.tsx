@@ -2018,7 +2018,20 @@ export default function AiTradingPage() {
   const drawdownSuspension =
     automationRiskSuspended &&
     latestRiskSuspensionCode === "MAX_DRAWDOWN_REACHED";
-  const hasAccountDailyLossControls = selectedBroker?.brokerId === "pepperstone-ctrader";
+  // The ACTIVE session is the execution authority. While it exists, the
+  // workspace must stay visibly pinned to that exact broker account instead
+  // of letting another selection inherit the global "AI ON" state.
+  const selectedBroker = useMemo(
+    () =>
+      terminal?.sessionBroker ??
+      terminal?.brokers.find((broker) => broker.id === selectedBrokerId) ??
+      null,
+    [terminal, selectedBrokerId],
+  );
+  const hasAccountDailyLossControls = selectedBroker !== null && (
+    selectedBroker.brokerId === "pepperstone-ctrader" ||
+    (selectedBroker.accountType === "DEMO" && selectedBroker.brokerId !== "paper-broker")
+  );
   const riskProtectionResettable = drawdownSuspension || (dailyLossSuspension && !hasAccountDailyLossControls);
   const dailyRiskCooldown = dailyRiskCooldownFromViolation(
     terminal?.risk?.latestDailyLossViolation ?? null,
@@ -2104,16 +2117,6 @@ export default function AiTradingPage() {
     vpsScannerStatus?.lastEnsembleDecision.macroEventAssessment,
   );
 
-  // The ACTIVE session is the execution authority. While it exists, the
-  // workspace must stay visibly pinned to that exact broker account instead
-  // of letting another selection inherit the global "AI ON" state.
-  const selectedBroker = useMemo(
-    () =>
-      terminal?.sessionBroker ??
-      terminal?.brokers.find((broker) => broker.id === selectedBrokerId) ??
-      null,
-    [terminal, selectedBrokerId],
-  );
   const marketBrokerConnectionId = selectedBroker?.id ?? "";
   // Keep the last successful series visible until a matching replacement arrives.
   // Never display data from a different broker connection as the current chart.
@@ -3608,13 +3611,13 @@ export default function AiTradingPage() {
           </div>
         )}
 
-        {selectedBroker?.brokerId === "pepperstone-ctrader" && (
+        {hasAccountDailyLossControls && selectedBroker && (
           <DailyLossProtectionNotice
             brokerConnectionId={selectedBroker.id}
             accountType={selectedBroker.accountType === "LIVE" ? "LIVE" : "DEMO"}
           />
         )}
-        {!(automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active)) && !error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && selectedBroker?.brokerId !== "pepperstone-ctrader" && (
+        {!(automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active)) && !error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && !hasAccountDailyLossControls && (
           <p className="ai-live-notices__empty">No current trading notices.</p>
         )}
         {error && <Alert variant="error">{error}</Alert>}
