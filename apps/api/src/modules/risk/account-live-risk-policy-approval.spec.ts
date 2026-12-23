@@ -1,3 +1,4 @@
+import { SnapshotNotFreshError } from '../broker/services/broker-account-snapshot.service';
 import { RiskService } from './risk.service';
 import { RiskProfile } from './entities/risk-profile.entity';
 import { BrokerConnection } from '../broker/entities/broker-connection.entity';
@@ -97,16 +98,18 @@ describe('release-gated account policy approval', () => {
     const bump = jest.fn(async () => {
       profile.revision++;
     });
+    const fresh = {
+      currency: 'USD',
+      equity: '100',
+      leverage: 500,
+      openPositionsCount: 0,
+    };
+    const resolveSnapshot = jest.fn().mockResolvedValue(fresh);
     const service = Object.create(RiskService.prototype) as RiskService;
     Object.assign(service, {
       brokerService: broker,
       brokerAccountSnapshotService: {
-        resolveFreshSnapshotForNewExposure: jest.fn().mockResolvedValue({
-          currency: 'USD',
-          equity: '100',
-          leverage: 500,
-          openPositionsCount: 0,
-        }),
+        resolveFreshSnapshotForNewExposure: resolveSnapshot,
       },
       profileRepo: { manager: { transaction } },
       auditService: { log: audit, logInTransaction: auditInTransaction },
@@ -123,6 +126,7 @@ describe('release-gated account policy approval', () => {
       audit,
       bump,
       saveBudget,
+      resolveSnapshot,
       auditInTransaction,
       em,
     };
@@ -216,6 +220,66 @@ describe('release-gated account policy approval', () => {
     currencyExposureBlockPercent: 2.5,
     acknowledgeRisk: true as const,
   };
+
+  it.each([
+    { code: 'SNAPSHOT_STALE', ageMs: 31000, maxAgeMs: 30000 },
+    { code: 'SNAPSHOT_MISSING' },
+  ] as const)(
+    'refreshes $code once during owner authorization without starting trading',
+    async (failure) => {
+      const f = fixture();
+      f.resolveSnapshot.mockRejectedValueOnce(new SnapshotNotFreshError(failure, connectionId));
+      await expect(
+        f.service.authorizeAccountLiveRiskPolicy(owner, ownerDto),
+      ).resolves.toMatchObject({
+        sessionStarted: false,
+      });
+      expect(f.broker.readLivePolicyNativeExposure).toHaveBeenCalledTimes(1);
+      expect(f.broker.readLivePolicyNativeExposure).toHaveBeenCalledWith(connectionId, owner, true);
+      expect(f.resolveSnapshot).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('fails closed if refreshing the exact broker evidence does not yield a usable snapshot', async () => {
+    const f = fixture();
+    f.resolveSnapshot.mockRejectedValue(
+      new SnapshotNotFreshError({ code: 'SNAPSHOT_MISSING' }, connectionId),
+    );
+    await expect(f.service.authorizeAccountLiveRiskPolicy(owner, ownerDto)).rejects.toThrow();
+    expect(f.broker.readLivePolicyNativeExposure).toHaveBeenCalledTimes(1);
+    expect(f.transaction).not.toHaveBeenCalled();
+  });
+
+  it('refreshes once when the snapshot ages out during the native read', async () => {
+    const f = fixture();
+    const fresh = { currency: 'USD', equity: '100', leverage: 500, openPositionsCount: 0 };
+    f.resolveSnapshot
+      .mockResolvedValue(fresh)
+      .mockResolvedValueOnce(fresh)
+      .mockRejectedValueOnce(
+        new SnapshotNotFreshError(
+          { code: 'SNAPSHOT_STALE', ageMs: 30001, maxAgeMs: 30000 },
+          connectionId,
+        ),
+      );
+    await expect(f.service.authorizeAccountLiveRiskPolicy(owner, ownerDto)).resolves.toMatchObject({
+      sessionStarted: false,
+    });
+    expect(f.broker.readLivePolicyNativeExposure.mock.calls).toEqual([
+      [connectionId, owner],
+      [connectionId, owner, true],
+    ]);
+  });
+
+  it('does not refresh malformed financial evidence', async () => {
+    const f = fixture();
+    f.resolveSnapshot.mockRejectedValue(
+      new SnapshotNotFreshError({ code: 'SNAPSHOT_MALFORMED', field: 'equity' }, connectionId),
+    );
+    await expect(f.service.authorizeAccountLiveRiskPolicy(owner, ownerDto)).rejects.toThrow();
+    expect(f.broker.readLivePolicyNativeExposure).not.toHaveBeenCalled();
+    expect(f.transaction).not.toHaveBeenCalled();
+  });
 
   it('allows the authenticated owner to authorize bounded preferences without the admin release gate', async () => {
     delete process.env.IREXPRO_LIVE_RISK_POLICY_APPROVAL_ENABLED;
