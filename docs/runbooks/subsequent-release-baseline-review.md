@@ -32,3 +32,44 @@ The initial-window sequence remains the default. A separately reviewed subsequen
 The proposed sequence is `preverify -> backup -> drain -> fence-acquire -> rollback-verify -> migrate-apply -> baseline-verify -> accounting-verify -> deliver-runtime -> health-verify -> fence-release`. The baseline is measured anew in a repeatable-read read-only transaction under the current fence, with exact compiled migration identities and preserved accounting counts. Release rechecks the baseline under the existing transactional locks and requires current-window activation and health evidence. Historical adjudication phases are rejected in this mode, and old audit receipts cannot stand in for current-window proofs. The same backup manifest is pinned throughout the window, its actual dump hash is checked at rollback verification and release, and freshness is rechecked before remaining phases.
 
 The proposed protected `Production Maintenance (Protected)` workflow now offers `maintenance-kind=subsequent-release` with explicit independently reviewed disposition, exception and settlement counts and the exact ordered pending-migration JSON list. It retains the same protected environment and exact-main release checks and requires a successful subsequent-window rehearsal step on the exact main push, in addition to Release Security. The rendered subsequent template requires independent private configuration/model review, actual restore evidence, the current backup and predecessor, a new audit window, and measured drain and activation/health evidence. The original initial template remains unchanged. After merge, exact-main certification and independent protected approval are still required; a passing PR is not authorization to execute production cutover. Do not use the original initial-reconciliation operator package for this sequence. No trading session is started by the orchestrator.
+
+## Restarting a window after a schema HOLD
+
+1. **Retain the failed window.** Record the failed phase, the predecessor
+   revision, and whether rollback restored the four supervised services.
+   Leave a held admission fence intact. Healthy predecessor HTTP probes
+   do not establish that trading admission is open or that a failed
+   candidate can be retried.
+2. **Rehearse the corrected migration.** From a private restored snapshot,
+   compare the existing objects and migration ledger separately. Exercise
+   the known legacy shape and a clean schema; verify the exact pending
+   migration names, expected columns, constraints, indexes, and triggers.
+   Confirm the legacy approvals table is empty before relying on an
+   empty-table migration rehearsal. If the evidence differs, stop for
+   review. Do not drop a production table or insert a ledger entry to
+   make the pending list match.
+3. **Certify the revision that will actually run.** Confirm Hosted Runtime
+   Build Candidate is a successful **push** on `main` for the exact SHA
+   and that its signed artifacts are retained; separately verify the
+   exact-main maintenance rehearsal, Release Security, and staging gate.
+   A provenance-only merge can have no relevant path changes from its
+   first parent and therefore produce no hosted build. An earlier SHA's
+   artifact or a manually dispatched build is not an equivalent. Use a
+   reviewed follow-up change with applicable paths and obtain a new
+   protected approval; never substitute the older authorization.
+4. **Adopt only a proven fence.** With the same independently reviewed
+   operator identity and genuine private token record from the failed
+   window, set `EXISTING_FENCE_TOKEN_FILE` in the authorized subsequent
+   package. The orchestrator must verify the token, revision, and operator
+   against the database before continuing. Do not print or copy the token
+   into tickets or logs. If the token is missing, its ownership cannot be
+   proven, or the database fence differs, stop for operator recovery.
+   Create a fresh private audit directory and context; do not reuse the
+   aborted phase receipts as proof for the new candidate. Check actual
+   file modes, including inherited ACLs, before starting the drain.
+5. **Measure and verify.** Hold the shared host deployment lock; confirm a
+   fresh, matching isolated restore and the actual predecessor's service
+   paths and overrides. Run the approved phases in order. Recheck the
+   database and all four service paths and health before the orchestrator
+   releases its verified fence. Do not start a trading session, change
+   safeguards, or alter broker positions as part of recovery.
