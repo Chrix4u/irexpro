@@ -188,10 +188,16 @@ class TestDailyLossProtectionService extends DailyLossProtectionService {
     return { day, start, end: new Date(start.getTime() + 86400_000) };
   }
 
-  protected async readEffectivePolicy(scope: {connection: BrokerConnection}) {
+  protected async readEffectivePolicy(scope: { connection: BrokerConnection }) {
     return {
-      mode: scope.connection.accountType === 'LIVE' ? 'AUTOMATIC_PROTECTION' as const : 'OWNER_DECISION' as const,
-      configuredPercent: null, configuredUsd: null, resetAt: null, persisted: false,
+      mode:
+        scope.connection.accountType === 'LIVE'
+          ? ('AUTOMATIC_PROTECTION' as const)
+          : ('OWNER_DECISION' as const),
+      configuredPercent: null,
+      configuredUsd: null,
+      resetAt: null,
+      persisted: false,
     };
   }
 
@@ -618,7 +624,9 @@ const decide = (
     acknowledged,
     requestId,
     now: at ?? h.clock.now,
-    ...(action === 'RESET_AND_RESUME' && !requestId.startsWith('unverified-') ? {verificationMethod: 'OWNER_PASSWORD'} : {}),
+    ...(action === 'RESET_AND_RESUME' && !requestId.startsWith('unverified-')
+      ? { verificationMethod: 'OWNER_PASSWORD' }
+      : {}),
   });
 
 describe('DailyLossProtectionService (directive requirement A)', () => {
@@ -756,9 +764,7 @@ describe('DailyLossProtectionService (directive requirement A)', () => {
       // No approved LIVE policy exists → fail-closed reset refusal + the
       // investigation surface naming the missing approval.
       expect(s.ownerDecisions.resetAndResumeAvailable).toBe(false);
-      expect(s.ownerDecisions.resetAndResumeRefusal).toBe(
-        'OWNER_DECISION_MODE_REQUIRED',
-      );
+      expect(s.ownerDecisions.resetAndResumeRefusal).toBe('OWNER_DECISION_MODE_REQUIRED');
       expect(s.ownerDecisions.liveResetAuthorization).toBeNull();
       expect(s.concurrentPositionAuthority.authority).toBe('CERTIFIED_SINGLE_POSITION_FALLBACK');
       expect(s.concurrentPositionAuthority.effectiveCapacity).toBe(1);
@@ -925,16 +931,26 @@ describe('DailyLossProtectionService (directive requirement A)', () => {
   // ── 3. RESET_AND_RESUME — DEMO isolated simulation ────────────────────────
 
   describe('owner reset refusal before account transitions', () => {
-    it.each([DEMO_CONN, LIVE_CONN])('requires server-verified owner credentials (%s)', async (conn) => {
-      await expect(decide(h, 'RESET_AND_RESUME', 'unverified-reset-' + conn, conn))
-        .rejects.toThrow(/owner authentication/i);
-      expect(h.trading.resets).toHaveLength(0);
-    });
+    it.each([DEMO_CONN, LIVE_CONN])(
+      'requires server-verified owner credentials (%s)',
+      async (conn) => {
+        await expect(
+          decide(h, 'RESET_AND_RESUME', 'unverified-reset-' + conn, conn),
+        ).rejects.toThrow(/owner authentication/i);
+        expect(h.trading.resets).toHaveLength(0);
+      },
+    );
     it('refuses reset in automatic mode even with owner step-up', async () => {
-      await expect(h.service.recordDecision(USER, {
-        brokerConnectionId: LIVE_CONN, action: 'RESET_AND_RESUME', acknowledged: true,
-        requestId: 'automatic-reset', verificationMethod: 'OWNER_PASSWORD', now: NOW,
-      })).rejects.toThrow(/Owner Decision mode/);
+      await expect(
+        h.service.recordDecision(USER, {
+          brokerConnectionId: LIVE_CONN,
+          action: 'RESET_AND_RESUME',
+          acknowledged: true,
+          requestId: 'automatic-reset',
+          verificationMethod: 'OWNER_PASSWORD',
+          now: NOW,
+        }),
+      ).rejects.toThrow(/Owner Decision mode/);
     });
   });
 

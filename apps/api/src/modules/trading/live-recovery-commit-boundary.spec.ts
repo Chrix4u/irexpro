@@ -20,14 +20,19 @@ const scope = {
   accountCurrency: 'USD',
 };
 const before = {
-  protection: { state: 'ACTIVE', recordedLossUsd: '5.30', remainingWaitSeconds: 1800, periodEndIso: '2099-12-31T00:00:00Z' },
+  protection: {
+    state: 'ACTIVE',
+    recordedLossUsd: '5.30',
+    remainingWaitSeconds: 1800,
+    periodEndIso: '2099-12-31T00:00:00Z',
+  },
   riskPeriodDate: '2026-12-23',
   ownerDecisions: { resetAndResumeAvailable: true },
 };
 
 function fixture(accountType: 'LIVE' | 'DEMO' = 'LIVE') {
-  const account = {...connection, accountType};
-  const target = {...scope, connection: account};
+  const account = { ...connection, accountType };
+  const target = { ...scope, connection: account };
   const events: string[] = [];
   const lockedConnection = jest.fn().mockResolvedValue(account);
   const query = jest.fn(async (sql: string): Promise<Array<Record<string, unknown>>> => {
@@ -56,9 +61,15 @@ function fixture(accountType: 'LIVE' | 'DEMO' = 'LIVE') {
     }
     throw new Error('Unexpected query in isolated test');
   });
-  const manager = { query, getRepository: (entity: {name: string}) => ({
-    findOne: entity.name === 'RiskProfile' ? jest.fn().mockResolvedValue({userId: account.userId, approvedLiveRiskPolicy: null}) : lockedConnection,
-  }) };
+  const manager = {
+    query,
+    getRepository: (entity: { name: string }) => ({
+      findOne:
+        entity.name === 'RiskProfile'
+          ? jest.fn().mockResolvedValue({ userId: account.userId, approvedLiveRiskPolicy: null })
+          : lockedConnection,
+    }),
+  };
   const transaction = jest.fn(async (work) => work(manager));
   const broker = {
     readLivePolicyNativeExposure: jest
@@ -117,7 +128,7 @@ describe('Atomic owner daily-loss reset boundary (isolated fixture)', () => {
 
   it('does not request broker LIVE evidence for a DEMO owner reset', async () => {
     const f = fixture('DEMO');
-    await expect(f.run()).resolves.toMatchObject({resetApplied: true});
+    await expect(f.run()).resolves.toMatchObject({ resetApplied: true });
     expect(f.broker.readLivePolicyNativeExposure).not.toHaveBeenCalled();
     expect(f.events).toEqual(['lock', 'exposure', 'session', 'ledger', 'audit']);
   });
@@ -125,7 +136,8 @@ describe('Atomic owner daily-loss reset boundary (isolated fixture)', () => {
   it('refuses if account mode has changed at the write boundary', async () => {
     const f = fixture();
     jest.spyOn(f.service, 'projectStatus').mockResolvedValue({
-      ...before, ownerDecisions: {resetAndResumeAvailable: false},
+      ...before,
+      ownerDecisions: { resetAndResumeAvailable: false },
     });
     await expect(f.run()).rejects.toThrow(/status or mode changed/);
     expect(f.events).toEqual(['lock']);

@@ -32,18 +32,22 @@ export async function resumeExistingOwnerDailyLossSession(
     approved_revision: string | null;
   }>;
   const session = sessions[0];
-  if (!session) return {sessionId: null, resumed: false};
+  if (!session) return { sessionId: null, resumed: false };
   const live = scope.accountType !== 'DEMO';
-  const policyMatches = scope.reviewedRevision === null
-    ? session.approved_revision == null
-    : Number.isSafeInteger(scope.reviewedRevision) && scope.reviewedRevision > 0 &&
-      session.approved_revision === String(scope.reviewedRevision);
+  const policyMatches =
+    scope.reviewedRevision === null
+      ? session.approved_revision == null
+      : Number.isSafeInteger(scope.reviewedRevision) &&
+        scope.reviewedRevision > 0 &&
+        session.approved_revision === String(scope.reviewedRevision);
   if (sessions.length !== 1 || (live && !policyMatches)) {
     throw new ConflictException('The existing session does not match verified account authority.');
   }
   if (session.status === 'ACTIVE') return { sessionId: session.id, resumed: false };
-  if (session.status !== 'SUSPENDED_RISK_LIMIT' ||
-      !['FULL_AUTO', 'SEMI_AUTO'].includes(session.execution_mode)) {
+  if (
+    session.status !== 'SUSPENDED_RISK_LIMIT' ||
+    !['FULL_AUTO', 'SEMI_AUTO'].includes(session.execution_mode)
+  ) {
     throw new ConflictException('Only a daily-loss suspension can be resumed here');
   }
   const proof = (await query(
@@ -89,9 +93,12 @@ export async function resumeExistingLiveDailyLossSession(
   if (!Number.isSafeInteger(scope.reviewedRevision) || scope.reviewedRevision < 1) {
     throw new ConflictException('No existing LIVE session matches the reviewed account policy');
   }
-  const result = await resumeExistingOwnerDailyLossSession(query, {...scope, accountType: 'LIVE'});
+  const result = await resumeExistingOwnerDailyLossSession(query, {
+    ...scope,
+    accountType: 'LIVE',
+  });
   if (result.sessionId === null) {
     throw new ConflictException('No existing LIVE session matches the reviewed account policy');
   }
-  return {sessionId: result.sessionId, resumed: result.resumed};
+  return { sessionId: result.sessionId, resumed: result.resumed };
 }

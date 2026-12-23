@@ -40,7 +40,8 @@ export class DailyLossProtectionController {
   @HttpCode(200)
   @ApiOperation({
     summary: 'Record an explicit owner daily-loss decision',
-    description: 'Reset requires current owner authentication. It preserves historical P&L and does not start a session.',
+    description:
+      'Reset requires current owner authentication. It preserves historical P&L and does not start a session.',
   })
   async decide(
     @CurrentUserId() userId: string,
@@ -54,11 +55,14 @@ export class DailyLossProtectionController {
       confirmationMfaCode?: string;
     },
   ): Promise<DailyLossProtectionDecisionResult> {
-    const verificationMethod = body?.action === 'RESET_AND_RESUME'
-      ? await this.authService.verifyDailyLossOwnerConfirmation(
-          userId, body.confirmationPassword, body.confirmationMfaCode,
-        )
-      : undefined;
+    const verificationMethod =
+      body?.action === 'RESET_AND_RESUME'
+        ? await this.authService.verifyDailyLossOwnerConfirmation(
+            userId,
+            body.confirmationPassword,
+            body.confirmationMfaCode,
+          )
+        : undefined;
     return this.service.recordDecision(userId, {
       brokerConnectionId: String(body.brokerConnectionId ?? ''),
       action: body.action,

@@ -39,9 +39,14 @@ describe('Daily-loss sensitive writes require server-side owner verification', (
   });
 
   it('does not record reset if owner step-up fails', async () => {
-    await expect(controller.decide(owner, {
-      brokerConnectionId, action: 'RESET_AND_RESUME', acknowledged: true, requestId: 'test-1',
-    })).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(
+      controller.decide(owner, {
+        brokerConnectionId,
+        action: 'RESET_AND_RESUME',
+        acknowledged: true,
+        requestId: 'test-1',
+      }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(writes.recordDecision).not.toHaveBeenCalled();
   });
 
@@ -73,13 +78,21 @@ describe('Daily-loss sensitive writes require server-side owner verification', (
   it('passes only server authentication to the single owner reset action', async () => {
     verifyDailyLossOwnerConfirmation.mockResolvedValue('OWNER_PASSWORD_AND_MFA');
     const intent = {
-      brokerConnectionId, action: 'RESET_AND_RESUME' as const, acknowledged: true, requestId: 'reset-1',
-      confirmationPassword: 'fixture-confirmation', confirmationMfaCode: '123456',
-      verificationMethod: 'claimed', reconciliationVerifiedAt: '2099-12-23T01:00:00Z',
+      brokerConnectionId,
+      action: 'RESET_AND_RESUME' as const,
+      acknowledged: true,
+      requestId: 'reset-1',
+      confirmationPassword: 'fixture-confirmation',
+      confirmationMfaCode: '123456',
+      verificationMethod: 'claimed',
+      reconciliationVerifiedAt: '2099-12-23T01:00:00Z',
     };
     await controller.decide(owner, intent as Parameters<typeof controller.decide>[1]);
     expect(writes.recordDecision).toHaveBeenCalledWith(owner, {
-      brokerConnectionId, action: 'RESET_AND_RESUME', acknowledged: true, requestId: 'reset-1',
+      brokerConnectionId,
+      action: 'RESET_AND_RESUME',
+      acknowledged: true,
+      requestId: 'reset-1',
       verificationMethod: 'OWNER_PASSWORD_AND_MFA',
     });
   });

@@ -42,7 +42,7 @@ function scopedPolicyInput(scope: ProtectionScope) {
     brokerConnectionId: scope.connection.id,
     logicalAccountKey: scope.logicalAccountKey,
     currency: scope.accountCurrency,
-    accountType: scope.connection.accountType === 'LIVE' ? 'LIVE' as const : 'DEMO' as const,
+    accountType: scope.connection.accountType === 'LIVE' ? ('LIVE' as const) : ('DEMO' as const),
   };
 }
 
@@ -114,7 +114,9 @@ export class DailyLossProtectionService {
     }
 
     if (input.action === 'RESET_AND_RESUME' && !verifiedOwner(input.verificationMethod)) {
-      throw new ForbiddenException('Current owner authentication is required for a daily-loss reset.');
+      throw new ForbiddenException(
+        'Current owner authentication is required for a daily-loss reset.',
+      );
     }
 
     const scope = await this.resolveScope(userId, input.brokerConnectionId);
@@ -128,7 +130,11 @@ export class DailyLossProtectionService {
 
   private async recordScopedDecision(
     userId: string,
-    input: { action: 'KEEP_PROTECTION' | 'RESET_AND_RESUME'; requestId: string; verificationMethod?: string },
+    input: {
+      action: 'KEEP_PROTECTION' | 'RESET_AND_RESUME';
+      requestId: string;
+      verificationMethod?: string;
+    },
     scope: { connection: BrokerConnection; logicalAccountKey: string; accountCurrency: string },
     now: Date,
   ): Promise<DailyLossProtectionDecisionResult> {
@@ -214,7 +220,9 @@ export class DailyLossProtectionService {
     }
 
     if (!verifiedOwner(input.verificationMethod)) {
-      throw new ForbiddenException('Current owner authentication is required for a daily-loss reset.');
+      throw new ForbiddenException(
+        'Current owner authentication is required for a daily-loss reset.',
+      );
     }
     return this.resetOwnerWindow(userId, input.requestId, input.verificationMethod, scope, before);
   }
@@ -227,30 +235,40 @@ export class DailyLossProtectionService {
     before: DailyLossProtectionStatus,
   ): Promise<DailyLossProtectionDecisionResult> {
     if (!before.ownerDecisions.resetAndResumeAvailable) {
-      throw new ForbiddenException('An active daily-loss pause in Owner Decision mode is required.');
+      throw new ForbiddenException(
+        'An active daily-loss pause in Owner Decision mode is required.',
+      );
     }
     const live = scope.connection.accountType === 'LIVE';
     const evidence = live
       ? await verifyFlatLiveBrokerExposure(scope.connection, (id, owner) =>
-          this.brokerService.readLivePolicyNativeExposure(id, owner))
+          this.brokerService.readLivePolicyNativeExposure(id, owner),
+        )
       : null;
     const decision = await this.dataSource.transaction(async (em) => {
       await this.takeAccountLock(em, scope);
       const current = await this.lockCurrentConnection(em, scope);
       if (live) {
         const age = evidence ? Date.now() - evidence.verifiedAt.getTime() : Infinity;
-        if (current.brokerId !== 'pepperstone-ctrader' ||
-            current.providerBrokerIdentity !== 'pepperstone' ||
-            !current.liveTradingEnabled ||
-            !this.brokerService.isConnectionExecutable(current) ||
-            age < 0 || age > 10_000) {
+        if (
+          current.brokerId !== 'pepperstone-ctrader' ||
+          current.providerBrokerIdentity !== 'pepperstone' ||
+          !current.liveTradingEnabled ||
+          !this.brokerService.isConnectionExecutable(current) ||
+          age < 0 ||
+          age > 10_000
+        ) {
           throw new ConflictException('The LIVE account or reconciliation evidence changed.');
         }
       }
-      const currentStatus = await this.projectStatus({...scope, connection: current}, new Date());
-      if (!currentStatus.ownerDecisions.resetAndResumeAvailable ||
-          currentStatus.riskPeriodDate !== before.riskPeriodDate) {
-        throw new ConflictException('Daily-loss status or mode changed. Refresh and confirm again.');
+      const currentStatus = await this.projectStatus({ ...scope, connection: current }, new Date());
+      if (
+        !currentStatus.ownerDecisions.resetAndResumeAvailable ||
+        currentStatus.riskPeriodDate !== before.riskPeriodDate
+      ) {
+        throw new ConflictException(
+          'Daily-loss status or mode changed. Refresh and confirm again.',
+        );
       }
       const local = await em.query(
         `SELECT 1 WHERE
@@ -276,7 +294,9 @@ export class DailyLossProtectionService {
       if (now.getTime() >= Date.parse(currentStatus.protection.periodEndIso)) {
         throw new ConflictException('The daily risk period changed before confirmation.');
       }
-      const profile = live ? await em.getRepository(RiskProfile).findOne({where: {userId}}) : null;
+      const profile = live
+        ? await em.getRepository(RiskProfile).findOne({ where: { userId } })
+        : null;
       if (live && !profile) throw new ConflictException('LIVE risk profile could not be verified.');
       const approvedPolicy = profile
         ? resolveApprovedLiveExecutionPolicy(profile, current, scope.accountCurrency)
@@ -284,37 +304,59 @@ export class DailyLossProtectionService {
       const resumed = await resumeExistingOwnerDailyLossSession(
         (sql, args) => em.query(sql, args),
         {
-          userId, connectionId: current.id, logicalAccountKey: scope.logicalAccountKey,
+          userId,
+          connectionId: current.id,
+          logicalAccountKey: scope.logicalAccountKey,
           accountType: live ? 'LIVE' : 'DEMO',
           reviewedRevision: approvedPolicy?.profileRevision ?? null,
         },
       );
       const at = await this.insertDecisionRow(
-        scope, {
+        scope,
+        {
           action: 'RESET_AND_RESUME',
-          riskPeriodDate: currentStatus.riskPeriodDate, protectionState: 'ACTIVE',
+          riskPeriodDate: currentStatus.riskPeriodDate,
+          protectionState: 'ACTIVE',
           recordedLossUsd: currentStatus.protection.recordedLossUsd,
           remainingWaitSeconds: currentStatus.protection.remainingWaitSeconds,
-          resetApplied: true, requestId, now,
-        }, em,
-      );
-      await this.auditService.logInTransaction({
-        actorUserId: userId, action: AuditAction.RISK_PROTECTION_RESET_CONFIRMED,
-        severity: AuditSeverity.WARNING, resourceType: 'BrokerConnection', resourceId: current.id,
-        metadata: {
-          accountType: current.accountType, riskPeriodDate: currentStatus.riskPeriodDate,
-          requestId, verificationMethod, historicalPnlPreserved: true, sessionStarted: false,
-          reconciliationVerifiedAt: evidence?.verifiedAt.toISOString() ?? null,
-          sessionId: resumed.sessionId, resumed: resumed.resumed,
+          resetApplied: true,
+          requestId,
+          now,
         },
-      }, em);
+        em,
+      );
+      await this.auditService.logInTransaction(
+        {
+          actorUserId: userId,
+          action: AuditAction.RISK_PROTECTION_RESET_CONFIRMED,
+          severity: AuditSeverity.WARNING,
+          resourceType: 'BrokerConnection',
+          resourceId: current.id,
+          metadata: {
+            accountType: current.accountType,
+            riskPeriodDate: currentStatus.riskPeriodDate,
+            requestId,
+            verificationMethod,
+            historicalPnlPreserved: true,
+            sessionStarted: false,
+            reconciliationVerifiedAt: evidence?.verifiedAt.toISOString() ?? null,
+            sessionId: resumed.sessionId,
+            resumed: resumed.resumed,
+          },
+        },
+        em,
+      );
       return { at, ...resumed };
     });
     return {
-      recorded: true, duplicate: false, action: 'RESET_AND_RESUME',
-      decisionAt: decision.at, resetApplied: true,
+      recorded: true,
+      duplicate: false,
+      action: 'RESET_AND_RESUME',
+      decisionAt: decision.at,
+      resetApplied: true,
       reset: {
-        resetAt: decision.at, resetCount: 1,
+        resetAt: decision.at,
+        resetCount: 1,
         message: decision.resumed
           ? 'Daily-loss window reset. The existing session resumed; other risk checks still apply.'
           : decision.sessionId
@@ -329,17 +371,26 @@ export class DailyLossProtectionService {
     const lock = await em.query('SELECT pg_try_advisory_xact_lock($1::bigint) AS acquired', [
       allocationAccountLockKey(scope.connection.userId, scope.logicalAccountKey),
     ]);
-    if (lock[0]?.acquired !== true) throw new ConflictException('Account allocation is busy. Refresh and retry.');
+    if (lock[0]?.acquired !== true)
+      throw new ConflictException('Account allocation is busy. Refresh and retry.');
   }
 
-  private async lockCurrentConnection(em: EntityManager, scope: ProtectionScope): Promise<BrokerConnection> {
+  private async lockCurrentConnection(
+    em: EntityManager,
+    scope: ProtectionScope,
+  ): Promise<BrokerConnection> {
     const c = await em.getRepository(BrokerConnection).findOne({
-      where: {id: scope.connection.id, userId: scope.connection.userId},
-      lock: {mode: 'pessimistic_write'},
+      where: { id: scope.connection.id, userId: scope.connection.userId },
+      lock: { mode: 'pessimistic_write' },
     });
-    if (!c || c.deletedAt || c.accountType !== scope.connection.accountType ||
-        c.logicalAccountKey !== scope.logicalAccountKey || c.accountCurrency !== scope.accountCurrency ||
-        c.credentialGeneration !== scope.connection.credentialGeneration) {
+    if (
+      !c ||
+      c.deletedAt ||
+      c.accountType !== scope.connection.accountType ||
+      c.logicalAccountKey !== scope.logicalAccountKey ||
+      c.accountCurrency !== scope.accountCurrency ||
+      c.credentialGeneration !== scope.connection.credentialGeneration
+    ) {
       throw new ConflictException('The broker connection changed. Refresh and confirm again.');
     }
     return c;
@@ -373,7 +424,8 @@ export class DailyLossProtectionService {
 
   protected readEffectivePolicy(scope: ProtectionScope) {
     return readAccountDailyLossPolicy(
-      (sql, params) => this.dataSource.query(sql, params), scopedPolicyInput(scope),
+      (sql, params) => this.dataSource.query(sql, params),
+      scopedPolicyInput(scope),
     );
   }
 
@@ -421,8 +473,10 @@ export class DailyLossProtectionService {
       // LIVE: the gross realised loss the allocation guard charges, against
       // the snapshot-equity cap (identical to the deployed notice + gate).
       measurement = 'LIVE_ALLOCATION_GUARD_GROSS';
-      const activeStart = policy.resetAt && policy.resetAt >= period.start && policy.resetAt <= now
-        ? policy.resetAt : period.start;
+      const activeStart =
+        policy.resetAt && policy.resetAt >= period.start && policy.resetAt <= now
+          ? policy.resetAt
+          : period.start;
       const gross = await this.getLiveGrossDailyLoss(scope.connection.id, activeStart);
       const equity = await this.getLiveSnapshotEquity(scope.connection.id, now);
       const profile = await this.riskProfileRepo.findOne({
@@ -456,7 +510,12 @@ export class DailyLossProtectionService {
         recordedLossUsd = gross;
         capBasisUsd = equity.toString();
         capPercent = policy.configuredPercent ?? capPercentRaw;
-        capUsd = accountDailyLossCap(policy, equity, capPercentRaw, scope.accountCurrency).toString();
+        capUsd = accountDailyLossCap(
+          policy,
+          equity,
+          capPercentRaw,
+          scope.accountCurrency,
+        ).toString();
       } else {
         unavailabilityReason = approvedPolicyUnprovable
           ? 'The approved LIVE policy cannot be verified.'
@@ -475,7 +534,7 @@ export class DailyLossProtectionService {
         logicalAccountKey: scope.logicalAccountKey,
         accountCurrency: scope.accountCurrency,
         now,
-        ...(policy.resetAt || policy.persisted ? {ownerResetAt: policy.resetAt} : {}),
+        ...(policy.resetAt || policy.persisted ? { ownerResetAt: policy.resetAt } : {}),
       });
       const profile = await this.riskProfileRepo.findOne({
         where: { userId: scope.connection.userId },
@@ -510,7 +569,12 @@ export class DailyLossProtectionService {
         recordedLossUsd = exact.total.startsWith('-') ? exact.total.slice(1) : exact.total;
         capPercent = policy.configuredPercent ?? profile.maxDailyLossPercent;
         capBasisUsd = openingBalance;
-        capUsd = accountDailyLossCap(policy, ExactDecimal.parse(openingBalance), profile.maxDailyLossPercent, scope.accountCurrency).toString();
+        capUsd = accountDailyLossCap(
+          policy,
+          ExactDecimal.parse(openingBalance),
+          profile.maxDailyLossPercent,
+          scope.accountCurrency,
+        ).toString();
       } else {
         unavailabilityReason = !exact.complete
           ? "Today's realised loss cannot be proven complete for this account (legacy rows without provenance)."
@@ -564,8 +628,11 @@ export class DailyLossProtectionService {
         keepProtectionAvailable: state === 'ACTIVE',
         liveApprovalRequestAvailable: false,
         resetAndResumeAvailable: resetAvailable,
-        resetAndResumeRefusal: resetAvailable ? null : policy.mode !== 'OWNER_DECISION'
-          ? 'OWNER_DECISION_MODE_REQUIRED' : 'PROTECTION_NOT_TRIGGERED',
+        resetAndResumeRefusal: resetAvailable
+          ? null
+          : policy.mode !== 'OWNER_DECISION'
+            ? 'OWNER_DECISION_MODE_REQUIRED'
+            : 'PROTECTION_NOT_TRIGGERED',
         liveResetAuthorization: null,
         decisionsToday,
         lastAcknowledgement,
@@ -622,10 +689,14 @@ export class DailyLossProtectionService {
     const scope = await this.resolveScope(userId, input.brokerConnectionId);
     const parseLimit = (value: unknown, label: string, max: string) => {
       if (value == null) return null;
-      const dec = typeof value === 'string' && /^\d+(?:\.\d{1,4})?$/.test(value)
-        ? ExactDecimal.tryParse(value) : null;
+      const dec =
+        typeof value === 'string' && /^\d+(?:\.\d{1,4})?$/.test(value)
+          ? ExactDecimal.tryParse(value)
+          : null;
       if (!dec?.isPositive() || dec.gt(ExactDecimal.parse(max))) {
-        throw new BadRequestException(`${label} must be positive, at most ${max}, with up to four decimals.`);
+        throw new BadRequestException(
+          `${label} must be positive, at most ${max}, with up to four decimals.`,
+        );
       }
       return dec.toString();
     };
@@ -633,22 +704,39 @@ export class DailyLossProtectionService {
     const editedUsd = parseLimit(input.configuredDailyLossUsd, 'Daily-loss USD', '99999999999999');
     if (editedUsd !== null && scope.accountCurrency !== 'USD')
       throw new BadRequestException('A fixed USD limit requires a USD account.');
-    const key = [userId, scope.connection.id, scope.logicalAccountKey, scope.accountCurrency, scope.connection.accountType];
+    const key = [
+      userId,
+      scope.connection.id,
+      scope.logicalAccountKey,
+      scope.accountCurrency,
+      scope.connection.accountType,
+    ];
     return this.dataSource.transaction(async (em) => {
       await this.takeAccountLock(em, scope);
       await this.lockCurrentConnection(em, scope);
-      const previous = (await em.query(
-        `SELECT mode, configured_daily_loss_percent::text, configured_daily_loss_usd::text, updated_at
+      const previous = (
+        await em.query(
+          `SELECT mode, configured_daily_loss_percent::text, configured_daily_loss_usd::text, updated_at
          FROM trading.daily_loss_protection_settings
          WHERE user_id=$1 AND broker_connection_id=$2 AND logical_account_key=$3
-           AND account_currency=$4 AND account_type=$5 FOR UPDATE`, key,
-      ))[0];
-      const pct = input.configuredDailyLossPercent === undefined
-        ? previous?.configured_daily_loss_percent ?? null : editedPercent;
-      const usd = input.configuredDailyLossUsd === undefined
-        ? previous?.configured_daily_loss_usd ?? null : editedUsd;
-      if (previous?.mode === input.mode && previous.configured_daily_loss_percent === pct &&
-          previous.configured_daily_loss_usd === usd) return previous;
+           AND account_currency=$4 AND account_type=$5 FOR UPDATE`,
+          key,
+        )
+      )[0];
+      const pct =
+        input.configuredDailyLossPercent === undefined
+          ? (previous?.configured_daily_loss_percent ?? null)
+          : editedPercent;
+      const usd =
+        input.configuredDailyLossUsd === undefined
+          ? (previous?.configured_daily_loss_usd ?? null)
+          : editedUsd;
+      if (
+        previous?.mode === input.mode &&
+        previous.configured_daily_loss_percent === pct &&
+        previous.configured_daily_loss_usd === usd
+      )
+        return previous;
       const [setting] = await em.query(
         `INSERT INTO trading.daily_loss_protection_settings
            (user_id, broker_connection_id, logical_account_key, account_currency, account_type,
