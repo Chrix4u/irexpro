@@ -534,13 +534,24 @@ function ProtectionSettings({ accountType, brokerConnectionId, onSaved }: {
       {Object.entries(MODE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     </select>
     {mode && <p role="status">Saved mode: {MODE_LABELS[mode]}.</p>}
+    {mode === "DISABLED" && <DisabledModeGuidance />}
     {draft && draft !== mode &&
       <form onSubmit={event => void save(event)} className="flex flex-col gap-2">
-        <p>Changes apply only to this {accountType} account. Disabled removes only the application’s daily-loss limit. This does not start a trading session or remove other checks.</p>
+        <p>Changes apply only to this {accountType} account.</p>
+        {draft === "DISABLED" && mode !== "DISABLED" && <DisabledModeGuidance />}
         <OwnerCredentials busy={busy} />
         <label><input type="checkbox" name="acknowledged" required disabled={busy} /> I confirm this mode change.</label>
         <button type="submit" className="btn btn--sm btn--primary" disabled={busy}>Save protection mode</button>
       </form>}
     {error && <p role="alert">{error}</p>}
   </section>;
+}
+
+
+function DisabledModeGuidance() {
+  return <p>
+    Disabled affects future daily-loss checks only. It does not start trading or resume an already paused session.
+    Use normal session controls when available. For a verified daily-loss pause, select Owner Decision and confirm
+    Reset &amp; Resume if offered. Maximum drawdown, broker requirements, and other safety checks still apply.
+  </p>;
 }

@@ -104,6 +104,8 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
       confirmationPassword: "fixture-password",
     });
     expect(screen.getByText("Saved mode: Disabled.")).toBeInTheDocument();
+    expect(screen.getByText(/does not start trading or resume an already paused session/)).toBeInTheDocument();
+    expect(screen.getByText(/Maximum drawdown, broker requirements/)).toBeInTheDocument();
     expect(decisionCalls()).toHaveLength(0);
   });
 
