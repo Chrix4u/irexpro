@@ -5,17 +5,18 @@ type Scope = {
   userId: string;
   connectionId: string;
   logicalAccountKey: string;
-  reviewedRevision: number;
+  reviewedRevision: number | null;
+  accountType?: 'DEMO' | 'LIVE';
 };
 
 /**
- * Must run in the same transaction as approval consumption and audit. Never
+ * Must run in the same transaction as the owner decision and audit. Never
  * creates a session, changes its execution mode or resets drawdown/peak equity.
  */
-export async function resumeExistingLiveDailyLossSession(
+export async function resumeExistingOwnerDailyLossSession(
   query: Query,
   scope: Scope,
-): Promise<{ sessionId: string; resumed: boolean }> {
+): Promise<{ sessionId: string | null; resumed: boolean }> {
   const sessions = (await query(
     `SELECT id, status::text, execution_mode, authority_generation,
             risk_profile_snapshot->>'approvedLivePolicyRevision' AS approved_revision
@@ -31,18 +32,18 @@ export async function resumeExistingLiveDailyLossSession(
     approved_revision: string | null;
   }>;
   const session = sessions[0];
-  if (
-    sessions.length !== 1 ||
-    !session ||
-    !['FULL_AUTO', 'SEMI_AUTO'].includes(session.execution_mode) ||
-    !Number.isSafeInteger(scope.reviewedRevision) ||
-    scope.reviewedRevision < 1 ||
-    session.approved_revision !== String(scope.reviewedRevision)
-  ) {
-    throw new ConflictException('No existing LIVE session matches the reviewed account policy');
+  if (!session) return {sessionId: null, resumed: false};
+  const live = scope.accountType !== 'DEMO';
+  const policyMatches = scope.reviewedRevision === null
+    ? session.approved_revision == null
+    : Number.isSafeInteger(scope.reviewedRevision) && scope.reviewedRevision > 0 &&
+      session.approved_revision === String(scope.reviewedRevision);
+  if (sessions.length !== 1 || (live && !policyMatches)) {
+    throw new ConflictException('The existing session does not match verified account authority.');
   }
   if (session.status === 'ACTIVE') return { sessionId: session.id, resumed: false };
-  if (session.status !== 'SUSPENDED_RISK_LIMIT') {
+  if (session.status !== 'SUSPENDED_RISK_LIMIT' ||
+      !['FULL_AUTO', 'SEMI_AUTO'].includes(session.execution_mode)) {
     throw new ConflictException('Only a daily-loss suspension can be resumed here');
   }
   const proof = (await query(
@@ -78,4 +79,19 @@ export async function resumeExistingLiveDailyLossSession(
   if (resumed.length !== 1)
     throw new ConflictException('The session changed before resume. Refresh status.');
   return { sessionId: session.id, resumed: true };
+}
+
+/** Compatibility for callers requiring an existing, approved LIVE session. */
+export async function resumeExistingLiveDailyLossSession(
+  query: Query,
+  scope: Omit<Scope, 'reviewedRevision' | 'accountType'> & { reviewedRevision: number },
+): Promise<{ sessionId: string; resumed: boolean }> {
+  if (!Number.isSafeInteger(scope.reviewedRevision) || scope.reviewedRevision < 1) {
+    throw new ConflictException('No existing LIVE session matches the reviewed account policy');
+  }
+  const result = await resumeExistingOwnerDailyLossSession(query, {...scope, accountType: 'LIVE'});
+  if (result.sessionId === null) {
+    throw new ConflictException('No existing LIVE session matches the reviewed account policy');
+  }
+  return {sessionId: result.sessionId, resumed: result.resumed};
 }
