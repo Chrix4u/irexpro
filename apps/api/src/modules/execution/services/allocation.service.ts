@@ -2,6 +2,7 @@ import {
   accountDailyLossCap,
   readAccountDailyLossPolicy,
   readScopedLossAfterReset,
+  readLiveDailyLossEquity,
 } from '../../risk/account-daily-loss-policy';
 import { allocationAccountLockKey } from './allocation-account-lock-key';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
@@ -810,16 +811,38 @@ export class AllocationService {
             },
           );
           if (policy.mode !== 'DISABLED') {
-            const losses = await manager.query(
-              `SELECT COALESCE(SUM(GREATEST(0, -(
+            const q = (sql: string, params: any[]) => manager.query(sql, params);
+            const scope = {
+              userId: intent.userId,
+              brokerConnectionId: intent.brokerConnectionId,
+              logicalAccountKey,
+              currency: currentCurrency,
+              accountType: 'LIVE',
+            };
+            const explicitPolicy = policy.persisted || policy.resetAt;
+            const explicitLoss = explicitPolicy
+              ? await readScopedLossAfterReset(q, scope, policy.resetAt)
+              : null;
+            if (explicitPolicy && !explicitLoss?.complete) {
+              throw new AllocationError(
+                'ALLOCATION_DAILY_LOSS_UNPROVABLE',
+                'LIVE daily loss history cannot be safely scoped',
+              );
+            }
+            const losses = explicitPolicy
+              ? []
+              : await manager.query(
+                  `SELECT COALESCE(SUM(GREATEST(0, -(
                  COALESCE(t.realised_pnl,0)+COALESCE(t.commission,0)+COALESCE(t.swap,0)
                ))),0)::text AS daily_loss
                FROM trading.trades t
                WHERE t.broker_connection_id=$1 AND t.status='CLOSED'
                  AND t.closed_at >= GREATEST(date_trunc('day', NOW()), COALESCE($2::timestamptz, date_trunc('day', NOW())))`,
-              [intent.brokerConnectionId, policy.resetAt?.toISOString() ?? null],
-            );
-            const dailyLoss = ExactDecimal.tryParse(String(losses[0]?.daily_loss ?? ''));
+                  [intent.brokerConnectionId, policy.resetAt?.toISOString() ?? null],
+                );
+            const dailyLoss = explicitLoss
+              ? (ExactDecimal.tryParse(explicitLoss.total)?.abs() ?? null)
+              : ExactDecimal.tryParse(String(losses[0]?.daily_loss ?? ''));
             if (!dailyLoss || dailyLoss.lt(ExactDecimal.ZERO)) {
               throw new AllocationError(
                 'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
@@ -828,7 +851,7 @@ export class AllocationService {
             }
             const cap = accountDailyLossCap(
               policy,
-              currentEquity,
+              explicitPolicy ? await readLiveDailyLossEquity(q, scope) : currentEquity,
               approvedLivePolicy?.maxDailyLossPercent ?? PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT,
               currentCurrency,
             );

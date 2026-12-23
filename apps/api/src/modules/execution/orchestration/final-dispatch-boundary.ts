@@ -3,8 +3,12 @@ import {
   accountDailyLossCap,
   readAccountDailyLossPolicy,
   readScopedLossAfterReset,
+  readLiveDailyLossEquity,
 } from '../../risk/account-daily-loss-policy';
-import { resolveApprovedLiveExecutionPolicy } from '../../risk/account-live-risk-policy';
+import {
+  resolveApprovedLiveExecutionPolicy,
+  PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT,
+} from '../../risk/account-live-risk-policy';
 import { allocationAccountLockKey } from '../services/allocation-account-lock-key';
 import { HttpException, HttpStatus, Injectable, Inject, Logger, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -599,14 +603,19 @@ export class FinalDispatchBoundary {
               const profile = await em
                 .getRepository(RiskProfile)
                 .findOne({ where: { userId: input.userId } });
-              const baseline = ExactDecimal.tryParse(session.openingBalance ?? '');
+              const live = connection.accountType === 'LIVE';
+              const baseline = live
+                ? await readLiveDailyLossEquity(q, scope)
+                : ExactDecimal.tryParse(session.openingBalance ?? '');
+
               if (!profile || !baseline?.isPositive())
                 throw new DailyLossReevaluationRequired('Protection baseline unavailable');
               const approved = resolveApprovedLiveExecutionPolicy(profile, connection, currency);
               const cap = accountDailyLossCap(
                 policy,
                 baseline,
-                approved?.maxDailyLossPercent ?? profile.maxDailyLossPercent,
+                approved?.maxDailyLossPercent ??
+                  (live ? PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT : profile.maxDailyLossPercent),
                 currency,
               );
               const exact = await readScopedLossAfterReset(q, scope, policy.resetAt);

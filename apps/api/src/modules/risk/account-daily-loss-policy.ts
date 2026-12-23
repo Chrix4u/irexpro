@@ -51,6 +51,7 @@ export async function readAccountDailyLossPolicy(
       WHERE d.user_id=$1 AND d.broker_connection_id=$2 AND d.logical_account_key=$3
           AND d.account_currency=$4 AND d.account_type=$5 AND d.action='RESET_AND_RESUME'
           AND d.reset_applied AND d.protection_state='ACTIVE' AND d.decision_at<=clock_timestamp()
+          AND d.decision_at >= COALESCE(s.updated_at, '-infinity'::timestamptz)
           AND d.risk_period_date=CASE WHEN $5='LIVE' THEN CURRENT_DATE ELSE (NOW() AT TIME ZONE 'UTC')::date END
       ORDER BY d.decision_at DESC LIMIT 1
     ) AS reset_at FROM (SELECT 1) seed LEFT JOIN selected s ON true`,
@@ -123,21 +124,51 @@ export async function readScopedLossAfterReset(
   scope: DailyLossScope,
   resetAt: Date | null,
 ) {
-  const cutoff = resetAt ?? new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00Z');
   const rows = (await query(
-    `SELECT LEAST(COALESCE(SUM(realised_pnl),0),0)::text AS total,
+    `WITH protection_window AS (
+      SELECT GREATEST($5::timestamptz, CASE WHEN $6='LIVE' THEN date_trunc('day', NOW())
+        ELSE date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' END) AS cutoff
+    )
+    SELECT CASE WHEN $6='LIVE'
+       THEN (-COALESCE(SUM(GREATEST(0, -(COALESCE(realised_pnl,0)+COALESCE(commission,0)+COALESCE(swap,0)))),0))::text
+       ELSE LEAST(COALESCE(SUM(realised_pnl),0),0)::text END AS total,
       NOT EXISTS (SELECT 1 FROM trading.trades old
-        WHERE old.user_id=$1 AND old.status='CLOSED' AND old.closed_at >= $5 AND old.realised_pnl <> 0
+        WHERE old.user_id=$1 AND old.broker_connection_id=$2 AND old.status='CLOSED'
+          AND old.closed_at >= (SELECT cutoff FROM protection_window)
+          AND (COALESCE(old.realised_pnl,0) <> 0 OR ($6='LIVE' AND (COALESCE(old.commission,0) <> 0 OR COALESCE(old.swap,0) <> 0)))
           AND (old.logical_account_key IS NULL OR old.account_currency IS NULL)) AS complete
      FROM trading.trades WHERE user_id=$1 AND broker_connection_id=$2 AND logical_account_key=$3
-        AND account_currency=$4 AND status='CLOSED' AND closed_at >= $5`,
+        AND account_currency=$4 AND status='CLOSED' AND closed_at >= (SELECT cutoff FROM protection_window)`,
     [
       scope.userId,
       scope.brokerConnectionId,
       scope.logicalAccountKey,
       scope.currency.toUpperCase(),
-      cutoff.toISOString(),
+      resetAt?.toISOString() ?? null,
+      scope.accountType,
     ],
   )) as Array<{ total: string; complete: boolean }>;
   return rows[0];
+}
+
+/** Same 45-second local broker-account evidence used by the LIVE status projection. */
+export async function readLiveDailyLossEquity(
+  query: ReadQuery,
+  scope: DailyLossScope,
+): Promise<ExactDecimal> {
+  const rows = (await query(
+    `SELECT equity::text AS equity, currency FROM broker.broker_accounts
+     WHERE broker_connection_id=$1 AND synced_at <= clock_timestamp()
+       AND synced_at >= clock_timestamp() - interval '45 seconds' LIMIT 2`,
+    [scope.brokerConnectionId],
+  )) as Array<{ equity: string; currency: string }>;
+  const equity = ExactDecimal.tryParse(rows[0]?.equity ?? '');
+  if (
+    rows.length !== 1 ||
+    rows[0].currency?.toUpperCase() !== scope.currency.toUpperCase() ||
+    !equity?.isPositive()
+  ) {
+    throw new Error('LIVE daily-loss equity is unprovable');
+  }
+  return equity;
 }

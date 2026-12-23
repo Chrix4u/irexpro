@@ -150,7 +150,7 @@ describe('AllocationService — server-side authoritative capital layer (Round 6
       }
       if (sql.includes('s.opening_balance::text'))
         return [{ opening_balance: '1000', daily_percent: '4' }];
-      if (sql.includes('SELECT LEAST(COALESCE(SUM(realised_pnl)')) {
+      if (sql.includes('WITH protection_window AS (')) {
         return [{ total: store.demoDailyLoss?.realized ?? '0', complete: true }];
       }
 

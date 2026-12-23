@@ -1,4 +1,6 @@
 import { DataSource } from 'typeorm';
+import { CreateDailyLossProtectionDecisions1796280000000 } from '../../../database/migrations/1796280000000-CreateDailyLossProtectionDecisions';
+import { CreateLiveDailyLossRecovery1796280001000 } from '../../../database/migrations/1796280001000-CreateLiveDailyLossRecovery';
 import { AddCountedBrokerPositionIdentities1796270006000 } from '../../../database/migrations/1796270006000-AddCountedBrokerPositionIdentities';
 import { AllocationService } from './allocation.service';
 import { BrokerService } from '../../broker/broker.service';
@@ -373,6 +375,8 @@ describe('AllocationService §6.7 — real PostgreSQL concurrent-position gate',
     const migrationRunner = dataSource.createQueryRunner();
     try {
       await new AddCountedBrokerPositionIdentities1796270006000().up(migrationRunner);
+      await new CreateDailyLossProtectionDecisions1796280000000().up(migrationRunner);
+      await new CreateLiveDailyLossRecovery1796280001000().up(migrationRunner);
     } finally {
       await migrationRunner.release();
     }

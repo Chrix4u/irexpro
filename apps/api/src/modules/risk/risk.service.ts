@@ -2,6 +2,7 @@ import {
   accountDailyLossCap,
   readAccountDailyLossPolicy,
   readScopedLossAfterReset,
+  readLiveDailyLossEquity,
 } from './account-daily-loss-policy';
 import {
   BadRequestException,
@@ -17,6 +18,7 @@ import { EntityManager, Repository } from 'typeorm';
 import { ExactDecimal } from '../../common/utils/exact-decimal';
 import { RiskProfile } from './entities/risk-profile.entity';
 import {
+  PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT,
   resolveApprovedLiveExecutionPolicy,
   readReviewableLiveRiskProposal,
   liveRiskProposalFingerprint,
@@ -656,7 +658,17 @@ export class RiskService {
       const currency = (liveSnapshotBinding?.currency ?? accountState.currency)
         ?.trim()
         .toUpperCase();
-      if (!logicalAccountKey || !currency) throw new Error('Missing daily-loss account scope');
+      if (!logicalAccountKey || !currency) {
+        appliedRules.push('DAILY_LOSS_LIMIT:ACCOUNT_PROVENANCE_UNAVAILABLE');
+        return this.rejectAndRecord(
+          userId,
+          trade,
+          RiskRejectionCode.RISK_ENGINE_QUERY_FAILED,
+          "Today's realised loss cannot be scoped to the active broker account and currency",
+          contextSnapshot as RiskContextSnapshot,
+          evaluatedAt,
+        );
+      }
       const scope = {
         userId,
         brokerConnectionId: connection.id,
@@ -669,10 +681,12 @@ export class RiskService {
       if (policy.mode === 'DISABLED') {
         appliedRules.push('DAILY_LOSS_LIMIT:DISABLED_BY_OWNER');
       } else {
+        const explicitLive =
+          connection.accountType === BrokerMode.LIVE && Boolean(policy.persisted || policy.resetAt);
         const openingBalance = this.parseSessionDecimal(session.openingBalance);
         contextSnapshot.sessionOpeningBalance =
           session.openingBalance == null ? undefined : String(session.openingBalance);
-        if (!openingBalance?.isPositive()) {
+        if (!explicitLive && !openingBalance?.isPositive()) {
           appliedRules.push('DAILY_LOSS_LIMIT:BASELINE_UNAVAILABLE');
           return this.rejectAndRecord(
             userId,
@@ -684,7 +698,7 @@ export class RiskService {
           );
         }
         const exact =
-          connection.accountType === BrokerMode.LIVE && policy.resetAt
+          policy.persisted || policy.resetAt
             ? await readScopedLossAfterReset(q, scope, policy.resetAt)
             : await this.dailyRiskPeriod.getTodayRealisedLossExact({
                 userId,
@@ -695,11 +709,25 @@ export class RiskService {
                   : {}),
               });
         const todayLoss = ExactDecimal.tryParse(exact?.total ?? '');
-        if (!exact?.complete || !todayLoss) throw new Error('Unprovable daily-loss evidence');
+        if (!exact?.complete) {
+          appliedRules.push('DAILY_LOSS_LIMIT:INCOMPLETE_PROVENANCE');
+          return this.rejectAndRecord(
+            userId,
+            trade,
+            RiskRejectionCode.RISK_ENGINE_QUERY_FAILED,
+            "Today's realised loss cannot be proven complete (legacy rows without account/currency provenance)",
+            contextSnapshot as RiskContextSnapshot,
+            evaluatedAt,
+          );
+        }
+        if (!todayLoss) throw new Error('Unprovable daily-loss evidence');
+        const basis = explicitLive ? await readLiveDailyLossEquity(q, scope) : openingBalance!;
         const cap = accountDailyLossCap(
           policy,
-          openingBalance,
-          profile.maxDailyLossPercent,
+          basis,
+          explicitLive
+            ? (approvedLivePolicy?.maxDailyLossPercent ?? PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT)
+            : profile.maxDailyLossPercent,
           currency,
         );
         if (todayLoss.isNegative() && todayLoss.abs().gte(cap)) {
@@ -709,7 +737,7 @@ export class RiskService {
             userId,
             trade,
             RiskRejectionCode.DAILY_LOSS_LIMIT_REACHED,
-            `Daily loss ${todayLoss.abs().toFixed(2)} has reached limit ${cap.toFixed(2)} (opening balance ${openingBalance.toFixed(2)})`,
+            `Daily loss ${todayLoss.abs().toFixed(2)} has reached limit ${cap.toFixed(2)} (${explicitLive ? 'verified equity' : 'opening balance'} ${basis.toFixed(2)})`,
             contextSnapshot as RiskContextSnapshot,
             evaluatedAt,
           );
@@ -2030,7 +2058,6 @@ export class RiskService {
       if (!session) return false;
 
       const openingBalance = this.parseSessionDecimal(session.openingBalance);
-      if (!openingBalance || !openingBalance.isPositive()) return false;
 
       // Issue #43: informational status must use the same exact,
       // logical-account + account-currency scoped measurement as the
@@ -2057,7 +2084,7 @@ export class RiskService {
       const policy = await readAccountDailyLossPolicy(q, scope);
       if (policy.mode === 'DISABLED') return false;
       const exact =
-        connection.accountType === BrokerMode.LIVE && policy.resetAt
+        policy.persisted || policy.resetAt
           ? await readScopedLossAfterReset(q, scope, policy.resetAt)
           : await this.dailyRiskPeriod.getTodayRealisedLossExact({
               userId,
@@ -2070,10 +2097,14 @@ export class RiskService {
       const todayLoss = ExactDecimal.tryParse(exact?.total ?? '');
       if (!exact?.complete || !todayLoss?.isNegative()) return false;
       const approved = resolveApprovedLiveExecutionPolicy(profile, connection, accountCurrency);
+      const explicitLive =
+        connection.accountType === BrokerMode.LIVE && (policy.persisted || policy.resetAt);
+      if (!explicitLive && !openingBalance?.isPositive()) return false;
       const maxLossAmount = accountDailyLossCap(
         policy,
-        openingBalance,
-        approved?.maxDailyLossPercent ?? profile.maxDailyLossPercent,
+        explicitLive ? await readLiveDailyLossEquity(q, scope) : openingBalance!,
+        approved?.maxDailyLossPercent ??
+          (explicitLive ? PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT : profile.maxDailyLossPercent),
         accountCurrency,
       );
       return todayLoss.abs().gte(maxLossAmount);
