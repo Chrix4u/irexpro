@@ -19,6 +19,7 @@ import {
   parseApgMode,
 } from './apg-contracts';
 import { ApgGuardianService } from './apg-guardian.service';
+import { ApgTrailProtectionService } from './trail-protection';
 
 export interface ApgObserveInput {
   tradeId: string;
@@ -59,13 +60,16 @@ const M1_LOAD_LIMIT = 300;
 export class ApgIntegrationService {
   private readonly logger = new Logger(ApgIntegrationService.name);
   private guardian: ApgGuardianService | null = null;
+  private trail: ApgTrailProtectionService | null = null;
   private disabled = false;
 
   constructor(
     private readonly dataSource: DataSource,
     @Optional() guardian?: ApgGuardianService,
+    @Optional() trail?: ApgTrailProtectionService,
   ) {
     this.guardian = guardian ?? null;
+    this.trail = trail ?? null;
     this.disabled = parseApgMode(process.env.IREXPRO_APG_MODE) === 'DISABLED';
   }
 
@@ -73,45 +77,74 @@ export class ApgIntegrationService {
     return this.guardian?.operatingMode ?? parseApgMode(process.env.IREXPRO_APG_MODE);
   }
 
+  /** IREX-APG-004 §5: trail protection status projection (read-only). */
+  get trailConfiguration() {
+    return this.trail?.configuration ?? null;
+  }
+
   /** Called by the deployed loop; never throws, never delays materially. */
   async observePosition(input: ApgObserveInput): Promise<void> {
-    if (this.disabled || !this.guardian) return;
-    try {
-      const m1Candles = await this.loadM1Candles(input);
-      const facts: ApgPositionFacts = {
-        positionId: input.positionId,
-        tradeId: input.tradeId,
-        userId: input.userId,
-        brokerConnectionId: input.brokerConnectionId,
-        accountKey: `${input.userId}:${input.brokerConnectionId}:${input.accountCurrency}`,
-        accountType: input.accountType,
-        accountCurrency: input.accountCurrency,
-        brokerId: input.brokerId,
-        instrument: input.instrument,
-        direction: input.direction,
-        lotSize: input.lotSize,
-        entryPrice: input.entryPrice,
-        originalStopLoss: input.originalStopLoss,
-        originalTakeProfit: input.originalTakeProfit,
-        openedAt: input.openedAt,
-        initialRiskPnl: input.initialRiskPnl,
-        strategyRoute: input.strategyRoute,
-        isM1Strategy: input.isM1Strategy,
-      };
-      await this.guardian.tick({
-        facts,
-        mark: input.mark,
-        telemetry: input.telemetry,
-        m1Candles,
-        observedAt: input.observedAt,
-      });
-    } catch (error) {
-      // Containment: the deployed loop must proceed unaffected. The gap is
-      // logged (visible), never swallowed silently, never rethrown.
-      this.logger.warn(
-        `APG observation deferred for trade=${input.tradeId}: ${(error as Error).message}`,
-      );
+    if (this.disabled) return;
+    const facts = this.buildFacts(input);
+    if (this.guardian) {
+      try {
+        const m1Candles = await this.loadM1Candles(input);
+        await this.guardian.tick({
+          facts,
+          mark: input.mark,
+          telemetry: input.telemetry,
+          m1Candles,
+          observedAt: input.observedAt,
+        });
+        // IREX-APG-004: the C15 trail protection runs AFTER the guardian on
+        // the SAME tick inputs, inside the same containment envelope. The
+        // guardian's behavior is unchanged (purely additive, like APG-001).
+        if (this.trail) {
+          try {
+            await this.trail.observe({
+              facts,
+              mark: input.mark,
+              telemetry: input.telemetry,
+              m1Candles,
+              observedAt: input.observedAt,
+            });
+          } catch (error) {
+            this.logger.warn(
+              `APG trail observation deferred for trade=${input.tradeId}: ${(error as Error).message}`,
+            );
+          }
+        }
+      } catch (error) {
+        // Containment: the deployed loop must proceed unaffected. The gap is
+        // logged (visible), never swallowed silently, never rethrown.
+        this.logger.warn(
+          `APG observation deferred for trade=${input.tradeId}: ${(error as Error).message}`,
+        );
+      }
     }
+  }
+
+  private buildFacts(input: ApgObserveInput): ApgPositionFacts {
+    return {
+      positionId: input.positionId,
+      tradeId: input.tradeId,
+      userId: input.userId,
+      brokerConnectionId: input.brokerConnectionId,
+      accountKey: `${input.userId}:${input.brokerConnectionId}:${input.accountCurrency}`,
+      accountType: input.accountType,
+      accountCurrency: input.accountCurrency,
+      brokerId: input.brokerId,
+      instrument: input.instrument,
+      direction: input.direction,
+      lotSize: input.lotSize,
+      entryPrice: input.entryPrice,
+      originalStopLoss: input.originalStopLoss,
+      originalTakeProfit: input.originalTakeProfit,
+      openedAt: input.openedAt,
+      initialRiskPnl: input.initialRiskPnl,
+      strategyRoute: input.strategyRoute,
+      isM1Strategy: input.isM1Strategy,
+    };
   }
 
   private async loadM1Candles(input: ApgObserveInput): Promise<ApgM1Candle[]> {

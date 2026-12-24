@@ -15,6 +15,25 @@
  *     C15R   regime-adaptive ATR trailing stop (IREX-APG-003): per-regime k
  *            from a FROZEN map (train-window coordinate ascent + 1-SE rule),
  *            regime latched every 2 minutes from decision-time features
+ *   IREX-APG-004 — F-series open-to-close protection family (pre-registered
+ *   variants; the ONLY selection is a train-window pick among these exact
+ *   keys with the 1-SE rule — no continuous tuning, and never against the
+ *   final qualification window):
+ *     F1     BE_COST   cost-adjusted breakeven: once peakR ≥ act the protective
+ *                      stop sits at entry ± exit-cost offset (net-zero exit on
+ *                      touch — D's gross-entry breakeven nets −cost, F1 does not)
+ *     F2     HYBRID    momentum-scaled ATR trail: k widens when short-window
+ *                      momentum runs with the position (healthy trend),
+ *                      tightens when it runs against
+ *     F3     PEAK_RET  peak-profit retention: once peakR ≥ act, exit when
+ *                      currentR ≤ ret × peakR
+ *     F4     EARLY_CUT minimize avoidable losses: cut a never-profitable
+ *                      position early (before the full −1R stop) once adverse
+ *                      beyond thr within the first win minutes
+ *     F5     C15_BE    C15 trail + cost-adjusted BE floor (both triggers)
+ *     F6     C15_CONF C15 with pullback confirmation: exit only after conf
+ *                      consecutive closes beyond the trail stop
+ *     F7     C15_EARLY C15 + F4B early cut (both ends of the trade protected)
  *   Challengers (all use the corrected arbitration of §2)
  *     E1     deterministic v2 guardian (parametric recovery probabilities)
  *     E2     + LightGBM recovery model override
@@ -40,6 +59,16 @@
  *   --e2r-models DIR      IREX-APG-003 E2R artifacts (per-regime calibration)
  *   --c15r-map PATH       IREX-APG-003 frozen C15R k-map JSON
  *                         ({stressedVolR, k: {regime -> k}})
+ *   --cost-scale S        IREX-APG-004: scale spread+slippage+commission by S
+ *                         (execution-cost / slippage sensitivity analysis;
+ *                         default 1.0)
+ *   --policies LIST       IREX-APG-004: comma-separated policy subset (e.g.
+ *                         "A,C15,F1A") — canonical order preserved, unknown
+ *                         keys are an error (no silent drift)
+ *   --dump-regimes PATH   IREX-APG-004: one row per lifecycle with the
+ *                         majority market regime over decision minutes
+ *                         (apgMarketRegime, 2-minute latch, frozen
+ *                         stressedVolR from the C15R map or 0.2111 default)
  *
  * Usage:
  *   npx ts-node --transpile-only -O '{"module":"commonjs"}' scripts/apg-replay-v2.ts \
@@ -98,6 +127,10 @@ interface ReplayLifecycle {
   openedAtISO: string;
   initialRiskPnl: number | null;
   strategyRoute: 'TREND_CONTINUATION' | 'CONFIRMED_REVERSAL' | 'EARLY_TRANSITION' | null;
+  /** IREX-APG-004 §2: actual-trade exports carry the real account type
+   *  (research lifecycles default to DEMO, as before). */
+  accountType?: 'DEMO' | 'LIVE';
+  accountCurrency?: string;
   candles: ReplayCandle[];
 }
 
@@ -110,18 +143,84 @@ const EXIT_SLIPPAGE_PIPS = 0.2;
 const COMMISSION_R = 0.02;
 /** Decision-time cost fallback when no spread is observable (production). */
 const DECISION_COST_FALLBACK_R = 0.08;
+/** IREX-APG-004: frozen regime threshold (C15R map value; used for the
+ *  regime dump when no --c15r-map is provided). */
+const FROZEN_STRESSED_VOL_R = 0.2111;
 
 function pipSize(instrument: string): number {
   return instrument.includes('JPY') ? 0.01 : 0.0001;
 }
 
+/** IREX-APG-004: execution-cost scale for sensitivity analysis (default 1). */
+let COST_SCALE = 1;
+
 /** Realized exit-leg cost in R for one lifecycle (half spread + slip + commission). */
 function exitCostR(instrument: string, stopDistancePrice: number): number {
-  const spreadPips = INSTRUMENT_SPREAD_PIPS[instrument] ?? 1.0;
+  const spreadPips = (INSTRUMENT_SPREAD_PIPS[instrument] ?? 1.0) * COST_SCALE;
   const pip = pipSize(instrument);
-  const exitLegPrice = (spreadPips / 2 + EXIT_SLIPPAGE_PIPS) * pip;
-  if (stopDistancePrice <= 0) return DECISION_COST_FALLBACK_R;
-  return Math.max(0.03, exitLegPrice / stopDistancePrice + COMMISSION_R);
+  const exitLegPrice = (spreadPips / 2 + EXIT_SLIPPAGE_PIPS * COST_SCALE) * pip;
+  if (stopDistancePrice <= 0) return DECISION_COST_FALLBACK_R * COST_SCALE;
+  return Math.max(0.03, exitLegPrice / stopDistancePrice + COMMISSION_R * COST_SCALE);
+}
+
+// ─── IREX-APG-004: F-series open-to-close protection family ────────────────
+
+interface FFamilyConfig {
+  kind: 'BE_COST' | 'HYBRID' | 'PEAK_RET' | 'EARLY_CUT' | 'C15_BE' | 'C15_CONF' | 'C15_EARLY';
+  /** BE_COST / PEAK_RET / C15_BE: activation peakR. */
+  act?: number;
+  /** PEAK_RET: retention fraction of peak. */
+  ret?: number;
+  /** EARLY_CUT: minutes window / adverse threshold (R, positive). */
+  win?: number;
+  thr?: number;
+  /** HYBRID: momentum-scaled k bounds + streak window. */
+  kLo?: number;
+  kHi?: number;
+  mom?: number;
+  /** C15_CONF: consecutive closes beyond the trail. */
+  conf?: number;
+  /** Fixed k (C15_EARLY). */
+  k?: number;
+}
+
+/** Pre-registered variants — chosen a priori, edited only before any
+ *  qualification run; the selection procedure picks among these keys. */
+const F_FAMILY: Record<string, FFamilyConfig> = {
+  F1A: { kind: 'BE_COST', act: 0.3 },
+  F1B: { kind: 'BE_COST', act: 0.5 },
+  F1C: { kind: 'BE_COST', act: 1.0 },
+  F2A: { kind: 'HYBRID', kLo: 1.0, kHi: 2.25, mom: 3 },
+  F2B: { kind: 'HYBRID', kLo: 1.25, kHi: 2.0, mom: 2 },
+  F3A: { kind: 'PEAK_RET', act: 1.0, ret: 0.5 },
+  F3B: { kind: 'PEAK_RET', act: 1.0, ret: 0.6 },
+  F3C: { kind: 'PEAK_RET', act: 0.5, ret: 0.5 },
+  F3D: { kind: 'PEAK_RET', act: 1.0, ret: 0.4 },
+  F4A: { kind: 'EARLY_CUT', win: 30, thr: 0.5 },
+  F4B: { kind: 'EARLY_CUT', win: 30, thr: 0.65 },
+  F4C: { kind: 'EARLY_CUT', win: 60, thr: 0.5 },
+  F5A: { kind: 'C15_BE', act: 0.5 },
+  F5B: { kind: 'C15_BE', act: 1.0 },
+  F6A: { kind: 'C15_CONF', conf: 2 },
+  F6B: { kind: 'C15_CONF', conf: 3 },
+  F7A: { kind: 'C15_EARLY', k: 1.5, win: 30, thr: 0.65 },
+};
+
+interface FState {
+  peakPrice: number;
+  atr: number;
+  armed: boolean;
+  streakWith: number;
+  streakAgainst: number;
+  breachBars: number;
+  prevClose: number | null;
+}
+
+function newFState(direction: 'BUY' | 'SELL'): FState {
+  return {
+    peakPrice: direction === 'BUY' ? -Infinity : Infinity,
+    atr: 0, armed: false, streakWith: 0, streakAgainst: 0, breachBars: 0, prevClose: null,
+  };
 }
 
 // ─── Policy outcome accounting ──────────────────────────────────────────────
@@ -441,11 +540,23 @@ function main(): void {
   const e4Dir = flag('e4-models');
   const e5Dir = flag('e5-models');
   const c15rMapPath = flag('c15r-map');
+  const costScaleArg = flag('cost-scale');
+  const policiesArg = flag('policies');
+  const regimesPath = flag('dump-regimes');
+  if (costScaleArg !== null) {
+    const s = Number(costScaleArg);
+    if (!Number.isFinite(s) || s <= 0) {
+      console.error(`invalid --cost-scale: ${costScaleArg}`);
+      process.exit(2);
+    }
+    COST_SCALE = s;
+  }
   if (!inputPath) {
     console.error('usage: apg-replay-v2.ts --input lifecycles.jsonl [--out d.jsonl] [--summary s.json] [--dump-features f.jsonl] [--e2-models DIR] [--e2r-models DIR] [--c15r-map MAP.json] ...');
     process.exit(2);
   }
   const c15rMap = loadC15rMap(c15rMapPath);
+  const regimeVol = c15rMap ? c15rMap.stressedVolR : FROZEN_STRESSED_VOL_R;
 
   const challengers: Array<{ key: string; models: ChallengerModels }> = [
     { key: 'E1', models: { recovery: null, taxonomy: null, label: 'E1:DETERMINISTIC_V2' } },
@@ -456,13 +567,26 @@ function main(): void {
     { key: 'E5', models: loadChallenger(e5Dir, 'E5') },
   ];
   // Canonical policy key list (IREX-APG-003: + C15R when its frozen map is
-  // provided; + E2R challenger). Used for outcome maps, policy states,
-  // finalization and metrics so no list can drift from another.
-  const policyKeys: string[] = [
+  // provided; + E2R challenger. IREX-APG-004: + the pre-registered F-series.
+  // Used for outcome maps, policy states, finalization and metrics so no list
+  // can drift from another.)
+  const allPolicyKeys: string[] = [
     'A', 'B', 'C15', 'C20', 'C25', 'D',
     ...(c15rMap ? ['C15R'] : []),
+    ...Object.keys(F_FAMILY),
     ...challengers.map((c) => c.key),
   ];
+  let policyKeys = allPolicyKeys;
+  if (policiesArg) {
+    const wanted = policiesArg.split(',').map((k) => k.trim()).filter(Boolean);
+    for (const k of wanted) {
+      if (!allPolicyKeys.includes(k)) {
+        console.error(`unknown policy key in --policies: ${k} (canonical: ${allPolicyKeys.join(',')})`);
+        process.exit(2);
+      }
+    }
+    policyKeys = allPolicyKeys.filter((k) => wanted.includes(k));
+  }
 
   const lines = fs.readFileSync(inputPath, 'utf-8').split('\n').filter((l) => l.trim());
   const decisionRows: unknown[] = [];
@@ -476,6 +600,7 @@ function main(): void {
   }
   const peakByLifecycle = new Map<string, number>();
   const tpAtMinuteByLifecycle = new Map<string, number | null>();
+  const regimeRows: Array<Record<string, unknown>> = [];
   let lifecycles = 0;
 
   for (const line of lines) {
@@ -493,8 +618,8 @@ function main(): void {
       userId: 'replay',
       brokerConnectionId: 'replay',
       accountKey: 'replay',
-      accountType: 'DEMO',
-      accountCurrency: 'USD',
+      accountType: life.accountType ?? 'DEMO',
+      accountCurrency: life.accountCurrency ?? 'USD',
       brokerId: 'pepperstone-ctrader',
       instrument: life.instrument,
       direction: life.direction,
@@ -530,7 +655,10 @@ function main(): void {
 
     // ── Policy states ──────────────────────────────────────────────────────
     const st: Record<string, PolicyState> = {};
-    for (const p of policyKeys) {
+    // NOTE (IREX-APG-004): states exist for EVERY canonical key (the baseline
+    // blocks below reference their policy unconditionally); --policies only
+    // controls which outcomes are recorded and which challenger pipelines run.
+    for (const p of allPolicyKeys) {
       st[p] = { exited: false, signalMinute: null, exitR: null, reason: 'RUN_TO_END' };
     }
     const cfA = { peak: 0 };
@@ -548,6 +676,12 @@ function main(): void {
     }
     let c15rRegime = 'INCOMPLETE';
     const cfD = { moved: false, stop: life.stopLoss };
+    // IREX-APG-004: F-series states (pre-registered variants only).
+    const fStates = new Map<string, FState>();
+    for (const key of Object.keys(F_FAMILY)) {
+      if (policyKeys.includes(key)) fStates.set(key, newFState(life.direction));
+    }
+    const regimeCounts = new Map<string, number>();
     const eStates = new Map<string, { previousDecision: ApgDecision | null; stopPrice: number; tightened: boolean }>();
     for (const c of challengers) {
       eStates.set(c.key, { previousDecision: null, stopPrice: life.stopLoss, tightened: false });
@@ -637,8 +771,10 @@ function main(): void {
 
       // IREX-APG-003: latch the C15R regime on even minutes (decision-time
       // features only — identical inputs to the Python regime dump).
-      if (c15rMap && m % 2 === 0) {
-        c15rRegime = apgMarketRegime(features, { stressedVolR: c15rMap.stressedVolR });
+      if (m % 2 === 0) {
+        const reg = apgMarketRegime(features, { stressedVolR: regimeVol });
+        regimeCounts.set(reg, (regimeCounts.get(reg) ?? 0) + 1);
+        if (c15rMap) c15rRegime = reg;
       }
 
       // ── Feature dump (every 2 minutes + every exit minute) ──────────────
@@ -703,9 +839,119 @@ function main(): void {
         else if (barrierOutcome(raw) === 'TP') fillExit('D', m, 'TP', tpR);
       }
 
+      // ── IREX-APG-004: F-series open-to-close protection family ───────────
+      // (data <= m; stop-touch fills at the stop, signal exits fill next bar;
+      // every exit pays the exit-leg cost exactly like every other policy)
+      for (const [key, cfg] of Object.entries(F_FAMILY)) {
+        const s = fStates.get(key);
+        if (!s || st[key].exited) continue;
+        // Broker barriers first — identical to every baseline policy.
+        if (currentR <= -1 || barrierOutcome(raw) === 'SL') { fillExit(key, m, 'STOP', -1); continue; }
+        if (barrierOutcome(raw) === 'TP') { fillExit(key, m, 'TP', tpR); continue; }
+        const win = life.candles.slice(Math.max(0, m - 14), m + 1);
+        s.atr = win.reduce((a, c) => a + (c.h - c.l), 0) / Math.max(1, win.length);
+        s.peakPrice = life.direction === 'BUY' ? Math.max(s.peakPrice, raw.h) : Math.min(s.peakPrice, raw.l);
+        const sign = life.direction === 'BUY' ? 1 : -1;
+        const trailStop = (k: number): number =>
+          life.direction === 'BUY' ? s.peakPrice - k * s.atr : s.peakPrice + k * s.atr;
+        const rOf = (price: number): number =>
+          ((price - life.entryPrice) * sign) / Math.max(1e-9, distance);
+
+        switch (cfg.kind) {
+          case 'BE_COST': {
+            if (!s.armed && peakR >= (cfg.act as number)) s.armed = true;
+            if (s.armed) {
+              const stop = life.entryPrice + sign * exitCost * distance;
+              const hit = life.direction === 'BUY' ? raw.l <= stop : raw.h >= stop;
+              if (hit) fillExit(key, m, `BE_COST@${cfg.act}`, rOf(stop));
+            }
+            break;
+          }
+          case 'HYBRID': {
+            if (s.prevClose !== null) {
+              const up = raw.c > s.prevClose;
+              const down = raw.c < s.prevClose;
+              if ((life.direction === 'BUY' ? up : down)) { s.streakWith += 1; s.streakAgainst = 0; }
+              else if ((life.direction === 'BUY' ? down : up)) { s.streakAgainst += 1; s.streakWith = 0; }
+              else { s.streakWith = 0; s.streakAgainst = 0; }
+            }
+            s.prevClose = raw.c;
+            const k = s.streakWith >= (cfg.mom as number)
+              ? (cfg.kHi as number)
+              : s.streakAgainst >= (cfg.mom as number)
+                ? (cfg.kLo as number)
+                : 1.5;
+            const stop = trailStop(k);
+            if (m >= 14 && (life.direction === 'BUY' ? raw.c <= stop : raw.c >= stop)) {
+              fillExit(key, m, `HYBRID_${k}`, rOf(stop));
+            }
+            break;
+          }
+          case 'PEAK_RET': {
+            if (!s.armed && peakR >= (cfg.act as number)) s.armed = true;
+            if (s.armed && currentR <= (cfg.ret as number) * peakR) {
+              fillExit(key, m, `PEAK_RETAIN_${cfg.act}_${cfg.ret}`, null);
+            }
+            break;
+          }
+          case 'EARLY_CUT': {
+            if (m <= (cfg.win as number) && peakR < 0.1 && currentR <= -(cfg.thr as number)) {
+              fillExit(key, m, `EARLY_CUT_${cfg.win}_${cfg.thr}`, null);
+            }
+            break;
+          }
+          case 'C15_BE': {
+            if (!s.armed && peakR >= (cfg.act as number)) s.armed = true;
+            const stop = trailStop(1.5);
+            const crossed = m >= 14 && (life.direction === 'BUY' ? raw.c <= stop : raw.c >= stop);
+            let beFill = false;
+            let beStop = 0;
+            if (s.armed) {
+              beStop = life.entryPrice + sign * exitCost * distance;
+              beFill = life.direction === 'BUY' ? raw.l <= beStop : raw.h >= beStop;
+            }
+            if (crossed && beFill) {
+              // Both triggers fire this bar: the tighter (higher for BUY)
+              // stop level governs the fill.
+              const tighter = life.direction === 'BUY' ? Math.max(stop, beStop) : Math.min(stop, beStop);
+              fillExit(key, m, tighter === stop ? `C15BE_TRAIL@${cfg.act}` : `C15BE_FLOOR@${cfg.act}`, rOf(tighter));
+            } else if (crossed) {
+              fillExit(key, m, `C15BE_TRAIL@${cfg.act}`, rOf(stop));
+            } else if (beFill) {
+              fillExit(key, m, `C15BE_FLOOR@${cfg.act}`, rOf(beStop));
+            }
+            break;
+          }
+          case 'C15_CONF': {
+            const stop = trailStop(1.5);
+            const breach = m >= 14 && (life.direction === 'BUY' ? raw.c <= stop : raw.c >= stop);
+            s.breachBars = breach ? s.breachBars + 1 : 0;
+            if (s.breachBars >= (cfg.conf as number)) {
+              fillExit(key, m, `ATR_TRAIL_CONF_${cfg.conf}`, rOf(stop));
+            }
+            break;
+          }
+          case 'C15_EARLY': {
+            if (m <= (cfg.win as number) && peakR < 0.1 && currentR <= -(cfg.thr as number)) {
+              fillExit(key, m, `EARLY_CUT_${cfg.win}_${cfg.thr}`, null);
+              break;
+            }
+            const stop = trailStop(cfg.k as number);
+            if (m >= 14 && (life.direction === 'BUY' ? raw.c <= stop : raw.c >= stop)) {
+              fillExit(key, m, `C15E_TRAIL_${cfg.k}`, rOf(stop));
+            }
+            break;
+          }
+        }
+      }
+
       // ── Challenger policies (the full v2 pipeline per challenger) ───────
       for (const challenger of challengers) {
         const key = challenger.key;
+        // IREX-APG-004: a --policies subset skips the expensive challenger
+        // pipeline entirely for unselected keys (states remain; outcomes are
+        // never recorded for them).
+        if (!policyKeys.includes(key)) continue;
         const s = st[key];
         if (s.exited) continue;
         const eState = eStates.get(key)!;
@@ -877,6 +1123,23 @@ function main(): void {
       if (barrierOutcome(life.candles[m]) === 'TP') { tpAt = m; break; }
     }
     tpAtMinuteByLifecycle.set(lifecycleId, tpAt);
+
+    // IREX-APG-004: per-lifecycle majority regime over decision minutes.
+    if (regimesPath) {
+      let best = 'INCOMPLETE';
+      let bestCount = -1;
+      for (const [reg, count] of regimeCounts) {
+        if (count > bestCount) { best = reg; bestCount = count; }
+      }
+      regimeRows.push({
+        lifecycleId,
+        instrument: life.instrument,
+        openedAtISO: life.openedAtISO,
+        stressedVolR: regimeVol,
+        regime: best,
+        regimeMinutes: Object.fromEntries(regimeCounts),
+      });
+    }
   }
 
   if (featuresOut) {
@@ -890,15 +1153,32 @@ function main(): void {
   }
   // IREX-APG-003: per-lifecycle outcome rows for every policy (the offline
   // walker validation input + qualification evidence).
+  // IREX-APG-004: rows carry instrument + openedAtISO for per-window /
+  // per-instrument aggregation downstream.
   if (outcomesPath) {
     const rows: string[] = [];
+    const instrumentById = new Map<string, { instrument: string; openedAtISO: string }>();
+    for (const line of lines) {
+      const life = JSON.parse(line) as ReplayLifecycle;
+      const id = life.lifecycleId ?? `${life.instrument}-${life.openedAtISO}`;
+      instrumentById.set(id, { instrument: life.instrument, openedAtISO: life.openedAtISO });
+    }
     for (const p of policyKeys) {
       for (const o of outcomes.get(p)!.values()) {
-        rows.push(JSON.stringify(o));
+        const meta = instrumentById.get(o.lifecycleId ?? '');
+        rows.push(JSON.stringify({
+          ...o,
+          instrument: meta?.instrument ?? null,
+          openedAtISO: meta?.openedAtISO ?? null,
+        }));
       }
     }
     fs.writeFileSync(outcomesPath, rows.join('\n') + '\n');
     console.log(`outcome rows: ${rows.length} (${policyKeys.length} policies x ${lifecycles} lifecycles)`);
+  }
+  if (regimesPath) {
+    fs.writeFileSync(regimesPath, regimeRows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    console.log(`regime rows: ${regimeRows.length}`);
   }
 
   // ── Summary ──────────────────────────────────────────────────────────────
@@ -906,18 +1186,26 @@ function main(): void {
     A: 'A:DEPLOYED_LADDER', B: 'B:FIXED_50', C15: 'C15:ATR_TRAIL_1.5',
     C15R: 'C15R:ATR_TRAIL_REGIME_ADAPTIVE',
     C20: 'C20:ATR_TRAIL_2.0', C25: 'C25:ATR_TRAIL_2.5', D: 'D:BREAKEVEN',
+    F1A: 'F1A:BE_COST@0.3', F1B: 'F1B:BE_COST@0.5', F1C: 'F1C:BE_COST@1.0',
+    F2A: 'F2A:HYBRID(1.0/2.25,m3)', F2B: 'F2B:HYBRID(1.25/2.0,m2)',
+    F3A: 'F3A:PEAK_RET(1.0,0.5)', F3B: 'F3B:PEAK_RET(1.0,0.6)',
+    F3C: 'F3C:PEAK_RET(0.5,0.5)', F3D: 'F3D:PEAK_RET(1.0,0.4)',
+    F4A: 'F4A:EARLY_CUT(30,0.50)', F4B: 'F4B:EARLY_CUT(30,0.65)', F4C: 'F4C:EARLY_CUT(60,0.50)',
+    F5A: 'F5A:C15+BE@0.5', F5B: 'F5B:C15+BE@1.0',
+    F6A: 'F6A:C15_CONF2', F6B: 'F6B:C15_CONF3',
+    F7A: 'F7A:C15+EARLY_CUT(30,0.65)',
   };
   const metrics: PolicyMetrics[] = [];
   const comparisons: ComparisonMetrics[] = [];
-  const baselineOutcomes = outcomes.get('A')!;
+  const baselineOutcomes = outcomes.get('A') ?? null;
   for (const p of policyKeys) {
     const outsById = outcomes.get(p)!;
     const label = p.startsWith('E')
       ? (challengers.find((c) => c.key === p)?.models.label ?? p)
-      : policyLabels[p];
+      : policyLabels[p] ?? p;
     const metricsForPolicy = computeMetrics(p, label, [...outsById.values()].map((o) => o as Outcome & { lifecycleId: string }), peakByLifecycle);
     metrics.push(metricsForPolicy);
-    if (p !== 'A') {
+    if (p !== 'A' && baselineOutcomes) {
       const comp = computeComparison(p, outsById, baselineOutcomes, tpAtMinuteByLifecycle);
       comp.winnerToLoserBaseline = metrics.find((m) => m.policy === 'A')?.winnerToLoserRate ?? 0;
       comp.winnerToLoserPolicy = metricsForPolicy.winnerToLoserRate;
@@ -927,12 +1215,17 @@ function main(): void {
 
   const summary = {
     engine: 'apg-replay-v2',
-    engineVersion: '2.1.0',
+    engineVersion: '2.2.0',
     lifecycles,
     challengers: Object.fromEntries(challengers.map((c) => [c.key, c.models.label])),
     c15rMap: c15rMap
       ? { stressedVolR: c15rMap.stressedVolR, k: c15rMap.k, provenance: (c15rMap as { provenance?: string }).provenance ?? null }
       : null,
+    fFamily: {
+      variants: F_FAMILY,
+      provenance: 'IREX-APG-004 pre-registered a priori; selection = train-window pick among these keys with the 1-SE rule; no tuning on validation/dev/OOS/fresh/final windows',
+    },
+    costScale: COST_SCALE,
     metrics,
     comparisons,
     costModel: {
@@ -940,6 +1233,7 @@ function main(): void {
       exitSlippagePips: EXIT_SLIPPAGE_PIPS,
       commissionR: COMMISSION_R,
       decisionFallbackR: DECISION_COST_FALLBACK_R,
+      costScaleApplied: COST_SCALE,
       note: 'all policy exits fill at next-bar open (or barrier) minus exit-leg cost',
     },
   };

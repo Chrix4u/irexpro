@@ -12,6 +12,7 @@ import type { AuthenticatedPrincipal } from '../../../common/interfaces/authenti
 import { ApgDecisionEvidenceService } from './decision-evidence.service';
 import { ApgModelRegistryService } from './decision-evidence.service';
 import { ApgOperatingMode, parseApgMode } from './apg-contracts';
+import { parseApgTrailSettings } from './trail-protection';
 
 @UseGuards(JwtAuthGuard)
 @Controller('trading/apg')
@@ -27,6 +28,14 @@ export class ApgStatusController {
     liveReachable: false;
     evidence: Record<string, number>;
     models: Array<{ kind: string; version: string; qualification: string }>;
+    trailProtection: {
+      demoMode: string;
+      liveMode: string;
+      k: number;
+      atrBars: number;
+      activationBar: number;
+      liveExecutionPossible: false;
+    };
   }> {
     const mode = parseApgMode(process.env.IREXPRO_APG_MODE);
     const [shadow, active] = await Promise.all([
@@ -34,6 +43,7 @@ export class ApgStatusController {
       this.evidence.countByMode('DEMO_ACTIVE'),
     ]);
     const models = await this.registry.listActive();
+    const trail = parseApgTrailSettings();
     return {
       operatingMode: mode,
       liveReachable: false, // structural: this subsystem can never activate LIVE
@@ -43,6 +53,14 @@ export class ApgStatusController {
         version: m.version,
         qualification: m.qualification,
       })),
+      trailProtection: {
+        demoMode: trail.demoMode,
+        liveMode: trail.liveMode,
+        k: trail.k,
+        atrBars: trail.atrBars,
+        activationBar: trail.activationBar,
+        liveExecutionPossible: false, // structural: LIVE mode space has no executing value
+      },
     };
   }
 }
