@@ -308,7 +308,12 @@ describe('RiskGrant issuance + exact-decimal boundaries (Round 5, 50-b)', () => 
   let dailyRiskPeriod: {
     getTodayRealisedLossExact: jest.Mock;
   };
-  let profileRepoMock: { findOne: jest.Mock; create: jest.Mock; save: jest.Mock };
+  let profileRepoMock: {
+    findOne: jest.Mock;
+    create: jest.Mock;
+    save: jest.Mock;
+    manager: { query: jest.Mock };
+  };
   let authorityGenerationRepoMock: { findOne: jest.Mock };
   let geometryMock: { resolveOrderGeometry: jest.Mock };
 
@@ -378,6 +383,13 @@ describe('RiskGrant issuance + exact-decimal boundaries (Round 5, 50-b)', () => 
       getTodayRealisedLossExact: jest.fn().mockResolvedValue({ total: '0', complete: true }),
     };
     profileRepoMock = {
+      manager: {
+        query: jest
+          .fn()
+          .mockResolvedValue([
+            { mode: null, pct: null, usd: null, reset_at: null, updated_at: null },
+          ]),
+      },
       findOne: jest.fn().mockResolvedValue(profileRow()),
       create: jest.fn().mockImplementation((obj) => ({ ...profileRow(), ...obj })),
       save: jest.fn().mockImplementation(async (obj) => obj),

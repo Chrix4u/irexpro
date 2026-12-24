@@ -191,9 +191,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -Eeuo pipefail
-          gh api "repos/$REPO/commits/$APPROVED_SHA/check-runs?per_page=100" > checks.json
-          failing="$(jq -r '[.check_runs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")] | length' checks.json)"
-          test "$failing" = 0 || { echo "HOLD: $failing required checks not green"; jq -r '.check_runs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | .name' checks.json; exit 12; }
+          # Authorization attempts are not release CI. Identify their suites via the
+          # trusted workflow endpoint, never by job name (names can collide).
+          gh api --paginate --slurp "repos/$REPO/actions/workflows/production-maintenance.yml/runs?head_sha=$APPROVED_SHA&event=workflow_dispatch&per_page=100" > maintenance-runs.json
+          jq -e --arg sha "$APPROVED_SHA" --arg repo "$REPO" --arg run "$GITHUB_RUN_ID" '
+            [.[] | .workflow_runs[] | select(
+              .head_sha == $sha and .event == "workflow_dispatch" and
+              .head_branch == "main" and .head_repository.full_name == $repo and
+              (.check_suite_id | type == "number" and . > 0)
+            )] | select(any(.[]; (.id | tostring) == $run)) | map(.check_suite_id) | unique
+          ' maintenance-runs.json > maintenance-suite-ids.json
+          gh api --paginate --slurp "repos/$REPO/commits/$APPROVED_SHA/check-runs?per_page=100" > checks.json
+          jq -r --slurpfile maintenance maintenance-suite-ids.json '
+            .[] | .check_runs[] |
+            select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") |
+            select(.check_suite.id as $suite |
+              (.app.slug == "github-actions" and ($maintenance[0] | index($suite) != null)) | not
+            ) | .name
+          ' checks.json > blocking-checks.txt
+          if test -s blocking-checks.txt; then
+            echo "HOLD: release checks not green"
+            cat blocking-checks.txt
+            exit 12
+          fi
 
       - name: Verify a successful full maintenance rehearsal for the exact revision
         env:

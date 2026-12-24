@@ -1910,7 +1910,7 @@ export class ExecutionService {
   async resumeRiskSuspendedSession(
     userId: string,
     sessionId: string,
-    options: { resetPeakEquityTo?: string } = {},
+    options: { resetPeakEquityTo?: string; expectedGeneration?: number } = {},
   ): Promise<TradingSession> {
     const session = await this.sessionRepo.findOne({ where: { id: sessionId, userId } });
     if (!session) {
@@ -1923,7 +1923,16 @@ export class ExecutionService {
     }
 
     TradingSessionStateMachine.assertTransition(session.status, TradingSessionStatus.ACTIVE);
-    const observedGeneration = session.authorityGeneration;
+    const observedGeneration = options.expectedGeneration ?? session.authorityGeneration;
+    if (session.authorityGeneration !== observedGeneration) {
+      throw new SessionAuthorityGenerationConflictException({
+        sessionId,
+        observedGeneration,
+        currentGeneration: session.authorityGeneration,
+        currentExecutionMode: session.executionMode,
+        currentStatus: session.status,
+      });
+    }
     const resumed = await this.sessionRepo
       .createQueryBuilder()
       .update()

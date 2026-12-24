@@ -207,6 +207,27 @@ describe("self-service owner authorization", () => {
     });
   });
 
+  it("applies a five-position draft through explicit owner consent without review", async () => {
+    const eligible = { ...ownerView, ownerAuthorizationLimits: { ...ownerLimits, maxConcurrentPositions: 5 } };
+    const five = { ...configured, maxConcurrentPositions: 5 };
+    request.mockResolvedValueOnce(eligible)
+      .mockResolvedValueOnce({ sessionStarted: false, approvedPolicy: five })
+      .mockResolvedValueOnce({ ...eligible, profileRevision: 8, approvedPolicyActive: true,
+        authorizationKind: "OWNER_SELF_SERVICE", active: five });
+    render(<AccountLiveRiskPolicy brokerConnectionId="account" />);
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    fireEvent.change(await screen.findByLabelText("Proposed maximum concurrent positions"), { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("Proposed currency-exposure reduction threshold (%)"), { target: { value: "1.5" } });
+    fireEvent.change(screen.getByLabelText("Proposed currency-exposure blocking threshold (%)"), { target: { value: "2.5" } });
+    expect(screen.getByRole("button", { name: "Authorize & save settings" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Authorize & save settings" }));
+    await screen.findByText(/Settings authorized and saved/);
+    expect(request.mock.calls[1][0]).toBe("/risk/account-live-policy/authorize");
+    expect(JSON.parse(request.mock.calls[1][1].body)).toMatchObject({ maxConcurrentPositions: 5, acknowledgeRisk: true });
+    expect(screen.getByLabelText("LIVE risk policy status")).toHaveTextContent("Authorized settings (revision 8)");
+  });
+
   it("blocks authorization when broker leverage is unverified", async () => {
     request.mockResolvedValueOnce({ ...ownerView, brokerLeverage: null });
     render(<AccountLiveRiskPolicy brokerConnectionId="account" />);
@@ -215,6 +236,45 @@ describe("self-service owner authorization", () => {
     fireEvent.click(screen.getByRole("checkbox"));
     expect(screen.getByRole("button", { name: "Authorize & save settings" })).toBeDisabled();
     expect(screen.getByText(/Broker leverage is not verified yet/)).toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("independently reviewed LIVE position proposals", () => {
+  const ownerView = {
+    ...view, profileRevision: 7, brokerLeverage: 30,
+    ownerAuthorizationLimits: { maxTradeRiskPercent: "2", maxDailyLossPercent: "4",
+      maxEffectiveLeverage: 30, maxCurrencyExposureReducePercent: 2,
+      maxCurrencyExposureBlockPercent: 3, maxConcurrentPositions: 1 },
+  };
+  beforeEach(() => request.mockReset());
+  it("submits five for review without changing or authorizing the active cap", async () => {
+    request.mockResolvedValueOnce(ownerView).mockResolvedValueOnce({
+      ...ownerView, proposal: { ...active, maxConcurrentPositions: 5 },
+      reviewFingerprint: "review-test",
+    });
+    render(<AccountLiveRiskPolicy brokerConnectionId="account" />);
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    const cap = await screen.findByLabelText("Proposed maximum concurrent positions");
+    expect(cap).toHaveValue(1);
+    fireEvent.change(cap, { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("Proposed currency-exposure reduction threshold (%)"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Proposed currency-exposure blocking threshold (%)"), { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(screen.queryByRole("button", { name: "Authorize & save settings" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Submit proposal for review" }));
+    await screen.findByText("Proposal saved. Active LIVE limits have not changed.");
+    expect(request.mock.calls[1][0]).toBe("/execution/account-live-risk-policy/proposal");
+    expect(JSON.parse(request.mock.calls[1][1].body)).toMatchObject({ maxConcurrentPositions: 5, maxTradeRiskPercent: "2", maxDailyLossPercent: "4", maxEffectiveLeverage: 30, preferredLots: "0.1", acknowledgeRisk: true });
+    expect(screen.getByLabelText("LIVE risk policy status")).toHaveTextContent("Pending review");
+  });
+  it("does not submit an increased capacity without owner acknowledgment", async () => {
+    request.mockResolvedValueOnce(ownerView);
+    render(<AccountLiveRiskPolicy brokerConnectionId="account" />);
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    fireEvent.change(await screen.findByLabelText("Proposed maximum concurrent positions"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit proposal for review" }));
+    expect(await screen.findByText(/Choose both exposure thresholds and acknowledge/)).toBeInTheDocument();
     expect(request).toHaveBeenCalledTimes(1);
   });
 });

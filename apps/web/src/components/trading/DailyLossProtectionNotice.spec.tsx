@@ -75,6 +75,10 @@ function decisionCalls() {
   );
 }
 
+function resetCalls() {
+  return request.mock.calls.filter(([path]) => path === "/trading/daily-loss/protection-reset");
+}
+
 describe("DailyLossProtectionNotice (directive requirement A)", () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -84,6 +88,70 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it("shows the saved mode separately and cancel clears typed confirmation without a write", async () => {
+    request.mockImplementation((path: string) => Promise.resolve(
+      path.includes("protection-settings?") ? { mode: "AUTOMATIC_PROTECTION" } : statusResponse(),
+    ));
+    render(<DailyLossProtectionNotice accountType="LIVE" brokerConnectionId="account-a" />);
+    const owner = await screen.findByRole("radio", { name: /Owner Decision/ });
+    expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
+    fireEvent.click(owner);
+    expect(screen.getByRole("status", { name: "Saved protection mode" })).toHaveTextContent("Saved mode: Automatic Protection.");
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "fixture-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel changes" }));
+    expect(screen.getByRole("radio", { name: /Automatic Protection/ })).toBeChecked();
+    expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
+    fireEvent.click(owner);
+    expect(screen.getByLabelText("Current password")).toHaveValue("");
+    expect(request.mock.calls.some(([path]) => path === "/trading/daily-loss/protection-settings")).toBe(false);
+  });
+
+  it("saves an authenticated mode only for the selected connection", async () => {
+    request.mockImplementation((path: string) => Promise.resolve(
+      path === "/trading/daily-loss/protection-settings" ? { mode: "DISABLED" } :
+      path.includes("protection-settings?") ? { mode: "AUTOMATIC_PROTECTION" } : statusResponse(),
+    ));
+    render(<DailyLossProtectionNotice brokerConnectionId="account-a" accountType="LIVE" />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("radio", { name: /Disabled/ }));
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "fixture-password" } });
+    fireEvent.click(screen.getByLabelText("I confirm this mode change."));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save protection mode" })); });
+    const calls = request.mock.calls.filter(([path]) => path === "/trading/daily-loss/protection-settings");
+    expect(calls).toHaveLength(1);
+    expect(JSON.parse(calls[0][1].body)).toEqual({
+      brokerConnectionId: "account-a", mode: "DISABLED", acknowledged: true,
+      confirmationPassword: "fixture-password",
+    });
+    expect(screen.getByRole("status", { name: "Saved protection mode" })).toHaveTextContent("Saved mode: Disabled.");
+    expect(screen.getByText(/does not start trading or resume an already paused session/)).toBeInTheDocument();
+    expect(screen.getByText(/Maximum drawdown, broker requirements/)).toBeInTheDocument();
+    expect(decisionCalls()).toHaveLength(0);
+  });
+
+  it("does not apply a delayed LIVE settings response to the newly selected DEMO account", async () => {
+    let complete!: (value: { mode: string }) => void;
+    request.mockImplementation((path: string) => {
+      if (path === "/trading/daily-loss/protection-settings") return new Promise(resolve => { complete = resolve; });
+      const demo = path.endsWith("account-b");
+      return Promise.resolve(path.includes("protection-settings?")
+        ? { mode: demo ? "OWNER_DECISION" : "AUTOMATIC_PROTECTION" }
+        : statusResponse(demo ? { accountType: "DEMO", brokerConnectionId: "account-b" } : {}));
+    });
+    const { rerender } = render(<DailyLossProtectionNotice brokerConnectionId="account-a" accountType="LIVE" />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("radio", { name: /Disabled/ }));
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "fixture-password" } });
+    fireEvent.click(screen.getByLabelText("I confirm this mode change."));
+    fireEvent.click(screen.getByRole("button", { name: "Save protection mode" }));
+    rerender(<DailyLossProtectionNotice brokerConnectionId="account-b" accountType="DEMO" />);
+    await act(async () => { complete({ mode: "DISABLED" }); });
+    expect(screen.getByRole("group", { name: "DEMO daily-loss protection mode" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Owner Decision/ })).toBeChecked();
+    expect(screen.getByRole("status", { name: "Saved protection mode" })).not.toHaveTextContent("Saved mode: Disabled.");
+    expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
   });
 
   it("shows a quiet line below the threshold (NOT_TRIGGERED)", async () => {
@@ -123,7 +191,7 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
     render(<DailyLossProtectionNotice brokerConnectionId="account-a" accountType="DEMO" />);
     await act(async () => {});
     expect(screen.getByTestId("daily-loss-protection-clear")).toHaveTextContent(
-      /below its threshold/,
+      /is not blocking new entries/,
     );
   });
 
@@ -176,6 +244,7 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
     };
     expect(body.brokerConnectionId).toBe("account-a");
     expect(body.action).toBe("KEEP_PROTECTION");
+    expect(resetCalls()).toHaveLength(0);
     expect(body.acknowledged).toBe(true);
     expect(body.requestId).toMatch(/^[A-Za-z0-9._:-]{1,200}$/);
     // Server confirmation is required before the kept view appears.
@@ -192,23 +261,18 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
     ).toHaveTextContent("USD 420");
   });
 
-  it("LIVE Reset & Resume is disabled pending review (no POST)", async () => {
+  it("LIVE Reset & Resume obeys server denial (no POST)", async () => {
     request.mockResolvedValue(statusResponse());
     render(<DailyLossProtectionNotice brokerConnectionId="account-a" accountType="LIVE" />);
     await act(async () => {});
-    const pending = screen.getByTestId("live-reset-pending-review");
-    expect(pending).toHaveTextContent(/requires a separately reviewed LIVE protection-reset approval/);
+    const pending = screen.getByTestId("reset-and-resume-refusal");
+    expect(pending).toHaveTextContent(/LIVE_PROTECTION_RESET_REQUIRES_APPROVED_REVIEW/);
     expect(screen.getByTestId("reset-and-resume")).toBeDisabled();
-    // No decision request was ever issued for RESET_AND_RESUME.
-    expect(
-      decisionCalls().some(([, opts]) => {
-        const body = JSON.parse((opts as { body: string }).body) as { action: string };
-        return body.action === "RESET_AND_RESUME";
-      }),
-    ).toBe(false);
+    expect(resetCalls()).toHaveLength(0);
+    expect(decisionCalls()).toHaveLength(0);
   });
 
-  it("approved LIVE opens a modal with approval facts and retries with the same request ID", async () => {
+  it("eligible LIVE opens an owner step-up dialog and retries with the same request ID", async () => {
     const approved = statusResponse({
       ownerDecisions: {
         keepProtectionAvailable: true, resetAndResumeAvailable: true, resetAndResumeRefusal: null,
@@ -218,21 +282,22 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
         decisionsToday: 0, lastAcknowledgement: null,
       },
     });
-    request.mockImplementation((path: string) => path === "/trading/daily-loss/protection-decision"
+    request.mockImplementation((path: string) => path === "/trading/daily-loss/protection-reset"
       ? Promise.reject(new Error("Network unavailable")) : Promise.resolve(approved));
     render(<DailyLossProtectionNotice brokerConnectionId="account-a" accountType="LIVE" />);
     await act(async () => {});
     fireEvent.click(screen.getByTestId("reset-and-resume"));
     const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveTextContent("review-123");
-    expect(dialog).toHaveTextContent("USD 50");
+    expect(dialog).not.toHaveTextContent("review-123");
     expect(dialog).toHaveTextContent("USD 420");
     expect(screen.getByTestId("reset-and-resume-confirm")).toBeDisabled();
     fireEvent.click(screen.getByTestId("reset-acknowledgement"));
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "fixture-password" } });
     await act(async () => { fireEvent.click(screen.getByTestId("reset-and-resume-confirm")); });
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "fixture-password" } });
     await act(async () => { fireEvent.click(screen.getByTestId("reset-and-resume-confirm")); });
-    expect(decisionCalls()).toHaveLength(2);
-    expect(JSON.parse(decisionCalls()[0][1].body)).toEqual(JSON.parse(decisionCalls()[1][1].body));
+    expect(resetCalls()).toHaveLength(2);
+    expect(JSON.parse(resetCalls()[0][1].body)).toEqual(JSON.parse(resetCalls()[1][1].body));
   });
 
   it("DEMO Reset & Resume requires the explicit acknowledgement then displays the reset outcome", async () => {
@@ -269,7 +334,7 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
       },
     });
     request.mockImplementation((path: string) => {
-      if (path === "/trading/daily-loss/protection-decision") {
+      if (path === "/trading/daily-loss/protection-reset") {
         return Promise.resolve({
           recorded: true,
           duplicate: false,
@@ -293,6 +358,7 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
     expect(confirm).toBeDisabled();
     fireEvent.click(screen.getByTestId("reset-acknowledgement"));
     expect(screen.getByTestId("reset-and-resume-confirm")).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "fixture-password" } });
     await act(async () => {
       fireEvent.click(screen.getByTestId("reset-and-resume-confirm"));
     });
@@ -300,9 +366,11 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
     expect(screen.getByTestId("daily-loss-protection-reset")).toHaveTextContent(
       /Historical P&L was preserved/,
     );
-    const body = JSON.parse(decisionCalls()[0][1].body) as { action: string; acknowledged: boolean };
-    expect(body.action).toBe("RESET_AND_RESUME");
+    const body = JSON.parse(resetCalls()[0][1].body) as { action: string; acknowledged: boolean };
+    expect(body).not.toHaveProperty("action");
+    expect(decisionCalls()).toHaveLength(0);
     expect(body.acknowledged).toBe(true);
+    expect(body).toHaveProperty("confirmationPassword", "fixture-password");
   });
 
   it("a failed server decision surfaces the error and never implies resumed trading", async () => {

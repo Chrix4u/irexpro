@@ -22,11 +22,10 @@ export interface AccountLiveRiskPolicy {
   maxEffectiveLeverage: number;
   preferredLots: string;
   /**
-   * Reviewed LIVE concurrent open/pending/in-flight position capacity.
+   * Authorized LIVE concurrent open/pending/in-flight position capacity.
    * ALWAYS normalized to an integer 1..LIVE_CONCURRENT_POSITIONS_CEILING;
-   * absent means the certified single-position pilot (1). Values above 1
-   * require the independently reviewed ADMIN_REVIEW approval path — owner
-   * self-service can never widen this.
+   * absent means the single-position baseline (1). A saved draft never
+   * changes the effective capacity without explicit authorization.
    */
   maxConcurrentPositions?: number;
 }
@@ -36,7 +35,7 @@ export function validateAccountLiveRiskPolicy(input: {
   maxDailyLossPercent: string;
   maxEffectiveLeverage: number;
   preferredLots: string;
-  /** Optional reviewed concurrency capacity; absent = certified single position. */
+  /** Optional concurrency capacity; absent = baseline single position. */
   maxConcurrentPositions?: number;
 }): AccountLiveRiskPolicy {
   const bounded = (value: string, min: string, max: string): ExactDecimal => {
@@ -196,7 +195,7 @@ export function accountLiveRiskPolicyView(row: Record<string, unknown>) {
       maxEffectiveLeverage: baseline.maxEffectiveLeverage,
       maxCurrencyExposureReducePercent: M1_ALIGNED_CURRENCY_REDUCE_PERCENT,
       maxCurrencyExposureBlockPercent: M1_ALIGNED_CURRENCY_BLOCK_PERCENT,
-      maxConcurrentPositions: baseline.maxConcurrentPositions ?? 1,
+      maxConcurrentPositions: LIVE_CONCURRENT_POSITIONS_CEILING,
     },
     authorizationKind: approved
       ? (row.approved_live_risk_policy as Record<string, unknown> | null)?.authorizationKind ===

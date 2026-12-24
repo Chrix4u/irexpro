@@ -46,6 +46,7 @@ const mockConnectionRepo = () => {
     save: jest.fn(),
     update: jest.fn().mockResolvedValue({ affected: 1 }),
     softDelete: jest.fn(),
+    query: jest.fn().mockResolvedValue([]),
   };
   // Sprint 56 correction round 5 (#332): createConnection commits the
   // connection INSERT + its outbox rows in ONE DataSource.transaction(). The
@@ -166,6 +167,55 @@ describe('BrokerService', () => {
     acceptSnapshot: jest.Mock;
     projectToLegacyAccount: jest.Mock;
   };
+
+  it('projects only accepted provider leverage from the observed credential generation', async () => {
+    const observedAt = new Date();
+    const account = {
+      accountId: 'pepperstone-account',
+      currency: 'USD',
+      balance: '100',
+      equity: '100',
+      margin: '0',
+      freeMargin: '100',
+      marginLevel: '0',
+      leverage: 500,
+    };
+    const accepted = {
+      connectionId: 'conn-1',
+      generation: 19,
+      providerAccountIdentity: account.accountId,
+      providerObservedAt: observedAt,
+      leverage: account.leverage,
+      source: 'state-reconciliation',
+    };
+    snapshotService.acceptSnapshot.mockResolvedValueOnce({ accepted: true, snapshot: accepted });
+    await Reflect.apply(service.applyProviderAccountSnapshot, service, [
+      'conn-1',
+      account,
+      0,
+      observedAt,
+      [],
+      { userId: 'owner', credentialGeneration: 7 },
+    ]);
+    expect(connectionRepo.query).toHaveBeenCalledTimes(1);
+    expect(connectionRepo.query).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE broker.broker_connections'),
+      ['conn-1', 'owner', 7, 19, 30000],
+    );
+    snapshotService.acceptSnapshot.mockResolvedValueOnce({
+      accepted: false,
+      reason: 'STALE_GENERATION',
+    });
+    await Reflect.apply(service.applyProviderAccountSnapshot, service, [
+      'conn-1',
+      account,
+      0,
+      observedAt,
+      [],
+      { userId: 'owner', credentialGeneration: 7 },
+    ]);
+    expect(connectionRepo.query).toHaveBeenCalledTimes(1);
+  });
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -2228,6 +2278,7 @@ describe('BrokerService', () => {
         accountId: '123456',
         accountCurrency: 'USD',
         logicalAccountKey: 'ctrader|pepperstone|123456',
+        liveTradingEnabled: true,
       });
     const adapterFixture = () =>
       Object.assign(Object.create(CTraderAdapter.prototype), {
@@ -2242,6 +2293,52 @@ describe('BrokerService', () => {
           .fn()
           .mockResolvedValue({ positionCount: 0, pendingOrderCount: 1 }),
       });
+    it('refreshes complete financial evidence only after a flat exact native account read', async () => {
+      connectionRepo.findOne.mockResolvedValue(liveConnection());
+      const adapter = adapterFixture();
+      adapter.readNativeExposureCounts.mockResolvedValue({
+        positionCount: 0,
+        pendingOrderCount: 0,
+      });
+      adapter.getAccountInfo = jest.fn().mockResolvedValue({
+        accountId: '123456',
+        currency: 'USD',
+        balance: '100',
+        equity: '100',
+        margin: '0',
+        freeMargin: '100',
+        marginLevel: '0',
+        leverage: 500,
+      });
+      registry.getAdapterForConnection.mockReturnValue(adapter);
+      const record = jest
+        .spyOn(service as any, 'recordAccountSnapshot')
+        .mockResolvedValue(undefined);
+      try {
+        await expect(
+          service.readLivePolicyNativeExposure('conn-1', 'user-1', true),
+        ).resolves.toMatchObject({ positionCount: 0, pendingOrderCount: 0 });
+        expect(record).toHaveBeenCalledWith(
+          expect.objectContaining({ accountId: '123456' }),
+          expect.objectContaining({ openPositionsCount: 0, leverage: 500, currency: 'USD' }),
+        );
+        adapter.getAccountInfo.mockResolvedValueOnce({ accountId: 'different', currency: 'USD' });
+        await expect(
+          service.readLivePolicyNativeExposure('conn-1', 'user-1', true),
+        ).rejects.toThrow();
+        expect(record).toHaveBeenCalledTimes(1);
+        adapter.readNativeExposureCounts.mockResolvedValueOnce({
+          positionCount: 0,
+          pendingOrderCount: 1,
+        });
+        await expect(
+          service.readLivePolicyNativeExposure('conn-1', 'user-1', true),
+        ).resolves.toMatchObject({ pendingOrderCount: 1 });
+        expect(record).toHaveBeenCalledTimes(1);
+      } finally {
+        record.mockRestore();
+      }
+    });
     it('returns unfiltered counts from the exact confirmed live provider identity', async () => {
       connectionRepo.findOne.mockResolvedValue(liveConnection());
       const adapter = adapterFixture();

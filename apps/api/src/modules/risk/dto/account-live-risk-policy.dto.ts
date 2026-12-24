@@ -62,9 +62,7 @@ export class AccountLiveRiskPolicyProposalDto {
     minimum: 1,
     maximum: 5,
     description:
-      'Reviewed LIVE concurrent open/pending/in-flight position capacity. ' +
-      'Absent or 1 is the certified single-position pilot; values above 1 are ' +
-      'validatable only through the independently reviewed approval path.',
+      'LIVE concurrent open/pending/in-flight position limit. Absent means the baseline of one.',
   })
   @IsOptional()
   @IsInt()
