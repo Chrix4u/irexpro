@@ -6,7 +6,7 @@ import { ExactDecimal } from '../../../common/utils/exact-decimal';
 import {
   evaluatePepperstoneLiveMicroRisk,
   pepperstoneLivePilotIsScoped,
-  PEPPERSTONE_LIVE_PILOT_LOT_CEILING,
+  pepperstoneLiveLotCeiling,
   PEPPERSTONE_LIVE_PILOT_MIN_LOTS,
   PEPPERSTONE_LIVE_PILOT_PREFERRED_MIN_LOTS,
 } from './pepperstone-live-micro-risk';
@@ -145,7 +145,7 @@ export interface PositionSizingInputs {
   };
   liveMicroPilotEnvelope?: {
     artifact: 'pepperstone-usd-live-micro-pilot-v1';
-    maxLots: '1';
+    maxLots: string;
     requestedMinimumLots: '0.01';
     preferredMinimumLots: string;
     approvedPolicyRevision?: number;
@@ -172,6 +172,7 @@ export interface PositionSizingInputs {
   paperProductMaximumLot?: string | null;
   lotsByRiskBudget: string;
   lotsBeforeStepNormalization: string;
+  brokerMarginStepDownFromLots?: string;
   grossNotional: string;
   requiredMargin: string;
   computedAt: string;
@@ -883,18 +884,16 @@ export class PositionSizingService {
       ExactDecimal.min(lotsByRiskBudget, maxLot),
       lotsByLeverageCeiling,
     );
-    // LIVE Pepperstone pilot: the MAXIMUM is 1.0, never a preferred lot or
-    // minimum. If the actual broker minimum is larger, abstain, don't round up.
+    const liveLotCeiling = pepperstoneLiveLotCeiling(approvedLivePolicy?.maxLotsPerOrder);
+    // A separately authorized LIVE cap replaces only the generic profile lot
+    // ceiling for this account. Legacy and DEMO accounts keep that ceiling.
     if (pepperstoneLiveMicro) {
-      lotsBeforeStep = ExactDecimal.min(
-        lotsBeforeStep,
-        ExactDecimal.parse(PEPPERSTONE_LIVE_PILOT_LOT_CEILING),
-      );
+      lotsBeforeStep = ExactDecimal.min(lotsBeforeStep, liveLotCeiling);
     }
     if (paperProductMaximumLot) {
       lotsBeforeStep = ExactDecimal.min(lotsBeforeStep, paperProductMaximumLot);
     }
-    if (!removeProfileLotCeiling) {
+    if (!removeProfileLotCeiling && !approvedLivePolicy?.maxLotsPerOrder) {
       lotsBeforeStep = ExactDecimal.min(lotsBeforeStep, profileMaxLots);
     }
     if (!removeAiLotCeiling) {
@@ -1035,6 +1034,7 @@ export class PositionSizingService {
     };
 
     let requiredMargin = await requiredMarginForLots(lots);
+    let brokerMarginStepDownFromLots: string | undefined;
     if (requiredMargin.gt(marginCapacity)) {
       const minimumStepsDecimal = minimumMarginAffordableLot.divDown(lotStep, 0);
       const maximumStepsDecimal = lots.divDown(lotStep, 0);
@@ -1075,6 +1075,7 @@ export class PositionSizingService {
           `${bestLots.toString()} lots (requiredMargin ${requiredMargin.toString()} -> ` +
           `${bestMargin.toString()} ${accountCurrency}, capacity ${marginCapacity.toString()})`,
       );
+      brokerMarginStepDownFromLots = lots.toString();
       lots = bestLots;
       requiredMargin = bestMargin;
     }
@@ -1195,7 +1196,10 @@ export class PositionSizingService {
           lots: candidateLots.toString(),
           brokerMinimumLots: minLot.toString(),
           ...(approvedLivePolicy
-            ? { approvedRiskPercent: approvedLivePolicy.maxTradeRiskPercent }
+            ? {
+                approvedRiskPercent: approvedLivePolicy.maxTradeRiskPercent,
+                approvedMaxLotsPerOrder: approvedLivePolicy.maxLotsPerOrder,
+              }
             : {}),
           grossRiskAtStopUsd: candidateLots
             .mul(riskPerLot)
@@ -1264,7 +1268,7 @@ export class PositionSizingService {
       }
       liveMicroPilotEnvelope = {
         artifact: 'pepperstone-usd-live-micro-pilot-v1',
-        maxLots: '1',
+        maxLots: liveLotCeiling.toString(),
         requestedMinimumLots: '0.01',
         preferredMinimumLots: approvedLivePolicy?.preferredLots ?? '0.10',
         ...(approvedLivePolicy
@@ -1378,6 +1382,7 @@ export class PositionSizingService {
       paperProductMaximumLot: paperProductMaximumLot?.toString() ?? null,
       lotsByRiskBudget: lotsByRiskBudget.toString(),
       lotsBeforeStepNormalization: lotsBeforeStep.toString(),
+      ...(brokerMarginStepDownFromLots ? { brokerMarginStepDownFromLots } : {}),
       grossNotional: grossNotional.toString(),
       requiredMargin: requiredMargin.toString(),
       computedAt: new Date().toISOString(),

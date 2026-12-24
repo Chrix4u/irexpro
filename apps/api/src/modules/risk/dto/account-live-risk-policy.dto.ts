@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  ValidateIf,
   Matches,
   Max,
   Min,
@@ -36,6 +37,11 @@ export class AccountLiveRiskPolicyProposalDto {
   @ApiProperty({ description: 'Preferred lot target, not an executable minimum' })
   @IsString()
   preferredLots: string;
+
+  @ApiProperty({ required: false, description: 'Owner-authorized maximum per order, 1 to 10 lots' })
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsString()
+  maxLotsPerOrder?: string;
 
   @ApiProperty({
     required: false,
