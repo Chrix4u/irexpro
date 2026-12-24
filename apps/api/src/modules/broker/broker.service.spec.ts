@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { Logger } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, getMetadataArgsStorage } from 'typeorm';
 import { BrokerService } from './broker.service';
 import { TradingAuthorityService } from '../execution-authority/trading-authority.service';
 import { GrantInvalidationService } from '../execution-authority/grant-invalidation.service';
@@ -14,6 +14,7 @@ import { BrokerProviderRegistryService } from './registry/broker-provider-regist
 import { CredentialEncryptionService } from './services/credential-encryption.service';
 import { AuditService } from '../audit/audit.service';
 import { BrokerOAuthTokenLifecycleService } from './services/broker-oauth-token-lifecycle.service';
+import { BrokerAccountSnapshot } from './entities/broker-account-snapshot.entity';
 import { BrokerAccountSnapshotService } from './services/broker-account-snapshot.service';
 import {
   BrokerLinkOutboxService,
@@ -2322,6 +2323,13 @@ describe('BrokerService', () => {
           expect.objectContaining({ accountId: '123456' }),
           expect.objectContaining({ openPositionsCount: 0, leverage: 500, currency: 'USD' }),
         );
+        // Mocking persistence still needs to respect the actual database column contract.
+        const sourceColumn = getMetadataArgsStorage().columns.find(
+          ({ target, propertyName }) => target === BrokerAccountSnapshot && propertyName === 'source',
+        );
+        expect(Number(sourceColumn?.options.length)).toBeGreaterThan(0);
+        const observation = record.mock.calls[0][1] as { source: string };
+        expect(observation.source.length).toBeLessThanOrEqual(Number(sourceColumn?.options.length));
         adapter.getAccountInfo.mockResolvedValueOnce({ accountId: 'different', currency: 'USD' });
         await expect(
           service.readLivePolicyNativeExposure('conn-1', 'user-1', true),
