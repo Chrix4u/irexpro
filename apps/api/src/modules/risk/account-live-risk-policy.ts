@@ -8,6 +8,7 @@ import {
 } from '../ai/m1-tactical-currency-exposure';
 import {
   LIVE_CONCURRENT_POSITIONS_CEILING,
+  PEPPERSTONE_LIVE_AUTHORIZED_LOT_CEILING,
   PEPPERSTONE_LIVE_PILOT_EQUITY_RISK_PERCENT,
   PEPPERSTONE_LIVE_PILOT_PREFERRED_MIN_LOTS,
 } from '../execution/services/pepperstone-live-micro-risk';
@@ -21,6 +22,8 @@ export interface AccountLiveRiskPolicy {
   maxDailyLossPercent: string;
   maxEffectiveLeverage: number;
   preferredLots: string;
+  /** Explicit per-order ceiling above the legacy 1-lot baseline. */
+  maxLotsPerOrder?: string;
   /**
    * Authorized LIVE concurrent open/pending/in-flight position capacity.
    * ALWAYS normalized to an integer 1..LIVE_CONCURRENT_POSITIONS_CEILING;
@@ -35,6 +38,7 @@ export function validateAccountLiveRiskPolicy(input: {
   maxDailyLossPercent: string;
   maxEffectiveLeverage: number;
   preferredLots: string;
+  maxLotsPerOrder?: string;
   /** Optional concurrency capacity; absent = baseline single position. */
   maxConcurrentPositions?: number;
 }): AccountLiveRiskPolicy {
@@ -51,6 +55,10 @@ export function validateAccountLiveRiskPolicy(input: {
   const trade = bounded(input.maxTradeRiskPercent, '0.5', '10');
   const daily = bounded(input.maxDailyLossPercent, '0.5', '20');
   const preferred = bounded(input.preferredLots, '0.01', '1');
+  const lotCap =
+    input.maxLotsPerOrder === undefined
+      ? ExactDecimal.ONE
+      : bounded(input.maxLotsPerOrder, '1', PEPPERSTONE_LIVE_AUTHORIZED_LOT_CEILING);
   if (trade.gt(daily)) throw new Error('ACCOUNT_RISK_POLICY_TRADE_EXCEEDS_DAILY');
   if (
     !Number.isInteger(input.maxEffectiveLeverage) ||
@@ -73,6 +81,7 @@ export function validateAccountLiveRiskPolicy(input: {
     maxDailyLossPercent: daily.toString(),
     maxEffectiveLeverage: input.maxEffectiveLeverage,
     preferredLots: preferred.toString(),
+    ...(lotCap.gt(ExactDecimal.ONE) ? { maxLotsPerOrder: lotCap.toString() } : {}),
     maxConcurrentPositions: concurrency,
   };
 }
@@ -85,7 +94,8 @@ export function readAccountLiveRiskPolicy(value: unknown): AccountLiveRiskPolicy
     typeof row.maxTradeRiskPercent !== 'string' ||
     typeof row.maxDailyLossPercent !== 'string' ||
     typeof row.maxEffectiveLeverage !== 'number' ||
-    typeof row.preferredLots !== 'string'
+    typeof row.preferredLots !== 'string' ||
+    (row.maxLotsPerOrder !== undefined && typeof row.maxLotsPerOrder !== 'string')
   )
     return null;
   // Legacy records predate the concurrency field; absent stays the certified 1.
@@ -97,6 +107,7 @@ export function readAccountLiveRiskPolicy(value: unknown): AccountLiveRiskPolicy
       maxDailyLossPercent: row.maxDailyLossPercent,
       maxEffectiveLeverage: row.maxEffectiveLeverage,
       preferredLots: row.preferredLots,
+      maxLotsPerOrder: row.maxLotsPerOrder,
       ...(row.maxConcurrentPositions !== undefined
         ? { maxConcurrentPositions: row.maxConcurrentPositions }
         : {}),
@@ -196,6 +207,7 @@ export function accountLiveRiskPolicyView(row: Record<string, unknown>) {
       maxCurrencyExposureReducePercent: M1_ALIGNED_CURRENCY_REDUCE_PERCENT,
       maxCurrencyExposureBlockPercent: M1_ALIGNED_CURRENCY_BLOCK_PERCENT,
       maxConcurrentPositions: LIVE_CONCURRENT_POSITIONS_CEILING,
+      maxLotsPerOrder: PEPPERSTONE_LIVE_AUTHORIZED_LOT_CEILING,
     },
     authorizationKind: approved
       ? (row.approved_live_risk_policy as Record<string, unknown> | null)?.authorizationKind ===
@@ -399,8 +411,15 @@ export function liveRiskProposalFingerprint(
     proposal.acknowledgeRisk,
   ];
   const payload =
-    concurrency > 1
-      ? ['account-live-risk-policy-review-v2-concurrency', ...core, concurrency]
-      : ['account-live-risk-policy-review-v1', ...core];
+    proposal.maxLotsPerOrder !== undefined && proposal.maxLotsPerOrder !== '1'
+      ? [
+          'account-live-risk-policy-review-v3-lot-cap',
+          ...core,
+          concurrency,
+          proposal.maxLotsPerOrder,
+        ]
+      : concurrency > 1
+        ? ['account-live-risk-policy-review-v2-concurrency', ...core, concurrency]
+        : ['account-live-risk-policy-review-v1', ...core];
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }

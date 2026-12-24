@@ -46,6 +46,20 @@ describe('historical lot sizing evidence', () => {
     });
     expect(JSON.stringify(toLotSizingEvidence(sample))).not.toContain('never expose');
   });
+  it('shows recorded LIVE cap and margin reduction independently', () => {
+    const inputs = sample.sizing_inputs;
+    expect(
+      toLotSizingEvidence({
+        ...sample,
+        sizing_inputs: {
+          ...inputs,
+          lotsBeforeStepNormalization: '4',
+          brokerMarginStepDownFromLots: '4',
+          liveMicroPilotEnvelope: { ...inputs.liveMicroPilotEnvelope, maxLots: '4' },
+        },
+      }).bindingConstraints,
+    ).toEqual(['LIVE_LOT_CAP', 'BROKER_MARGIN_STEP_DOWN']);
+  });
   it('never labels a monetary value in the wrong currency', () => {
     expect(toLotSizingEvidence({ ...sample, account_currency: 'EUR' })).toMatchObject({
       accountCurrency: null,

@@ -906,7 +906,8 @@ export class RiskService {
 
     // 4c. Position size check — EXACT decimal comparison (#313).
     const requestedLots = this.parseOrderDecimal(trade.requestedLotSize, 'requestedLotSize');
-    const maxLots = this.parseProfileDecimal(profile.maxPositionSizeLot, 'maxPositionSizeLot');
+    const activeLotLimit = approvedLivePolicy?.maxLotsPerOrder ?? profile.maxPositionSizeLot;
+    const maxLots = this.parseProfileDecimal(activeLotLimit, 'maxPositionSizeLot');
     let effectiveLotSize = trade.requestedLotSize;
     const allocationAwareDemoSizing =
       trade.allocationAwarePaperSizing === true &&
@@ -919,7 +920,7 @@ export class RiskService {
       // Soft reduction: cap to max, don't reject outright. Allocation-aware
       // PAPER is the one exception: its lot was already derived from the
       // explicit allocation + stop distance under the durable risk-% ceiling.
-      effectiveLotSize = profile.maxPositionSizeLot;
+      effectiveLotSize = activeLotLimit;
       this.logger.log(
         `Signal ${trade.signalId}: lot size reduced from ${requestedLots.toString()} to ` +
           `${maxLots.toString()} (maxPositionSizeLot)`,
@@ -1717,6 +1718,7 @@ export class RiskService {
               brokerMinimumLots,
               grossRiskAtStopUsd: riskAtStop.toString(),
               approvedRiskPercent: approvedLivePolicy.maxTradeRiskPercent,
+              approvedMaxLotsPerOrder: approvedLivePolicy.maxLotsPerOrder,
             })
           : null;
       if (!result?.allowed) {

@@ -26,6 +26,8 @@ const constraintLabels: Record<string, string> = {
   MODEL_REQUEST: "AI requested volume",
   STOP_RISK: "Stop-loss risk budget",
   EFFECTIVE_LEVERAGE: "Internal effective leverage ceiling",
+  LIVE_LOT_CAP: "LIVE maximum lots per order",
+  BROKER_MARGIN_STEP_DOWN: "Available broker margin",
   LIVE_COST_INCLUSIVE_STEP_DOWN: "LIVE cost-inclusive risk reduction",
 };
 

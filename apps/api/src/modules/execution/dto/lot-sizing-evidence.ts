@@ -60,6 +60,7 @@ export function toLotSizingEvidence(row: Record<string, unknown>): LotSizingEvid
     ['MODEL_REQUEST', decimal(s.effectiveRequestedLotUpperBound ?? s.requestedLotUpperBound)],
     ['STOP_RISK', decimal(s.lotsByRiskBudget)],
     ['EFFECTIVE_LEVERAGE', decimal(s.lotsByLeverageCeiling)],
+    ['LIVE_LOT_CAP', usdLive ? decimal(live.maxLots) : null],
   ] as const;
   // Only report equality to a recorded pre-normalization volume, not inferred
   // causes for unknown historical policies or broker margin reductions.
@@ -70,6 +71,7 @@ export function toLotSizingEvidence(row: Record<string, unknown>): LotSizingEvid
       }
     }
   }
+  if (decimal(s.brokerMarginStepDownFromLots) !== null) constraints.push('BROKER_MARGIN_STEP_DOWN');
   const liveStepDown = usdLive ? decimal(live.costRiskStepDownFromLots) : null;
   if (liveStepDown !== null) constraints.push('LIVE_COST_INCLUSIVE_STEP_DOWN');
   return {

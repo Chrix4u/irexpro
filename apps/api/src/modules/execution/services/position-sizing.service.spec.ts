@@ -156,6 +156,85 @@ describe('PositionSizingService — deterministic fail-closed sizing (Round 6 §
     );
   });
 
+  describe('account-authorized larger LIVE sizing with a simulated broker', () => {
+    const connection = {
+      id: CONN,
+      userId: USER,
+      logicalAccountKey: 'USD-TEST-LIVE',
+      brokerId: 'pepperstone-ctrader',
+      providerBrokerIdentity: 'pepperstone',
+      accountType: 'LIVE',
+      accountCurrency: 'USD',
+      accountLeverage: 30,
+    };
+    function prepare(cap: string | undefined, freeMargin = '95000') {
+      brokerService.findConnectionById.mockResolvedValue(connection);
+      brokerService.getBrokerAccountState.mockResolvedValue(
+        accountState({ balance: '100000', equity: '100000', freeMargin }),
+      );
+      brokerService.getRequiredMargin.mockImplementation(
+        async (_connectionId: string, { lotSize }: { lotSize: string }) =>
+          ExactDecimal.parse(lotSize).mul(ExactDecimal.parse('1000')).toString(),
+      );
+      profileRepo.findOne.mockResolvedValue(
+        profileRow({
+          revision: 7,
+          riskAcknowledgementAccepted: true,
+          approvedLiveRiskPolicy: {
+            brokerConnectionId: CONN,
+            logicalAccountKey: connection.logicalAccountKey,
+            profileRevision: 7,
+            currencyExposureReducePercent: 2,
+            currencyExposureBlockPercent: 3,
+            policy: {
+              version: 1,
+              maxTradeRiskPercent: '2',
+              maxDailyLossPercent: '4',
+              maxEffectiveLeverage: 30,
+              preferredLots: '0.1',
+              maxLotsPerOrder: cap,
+            },
+          },
+        }),
+      );
+    }
+    it.each([
+      [undefined, '10', '1'],
+      ['10', '0.01', '0.01'],
+      ['10', '0.10', '0.1'],
+      ['10', '4', '4'],
+      ['10', '10', '10'],
+      ['4', '10', '4'],
+    ])('cap %s and signal %s produce %s only when supported', async (cap, signal, expected) => {
+      prepare(cap);
+      const sized = await service.sizePosition(
+        baseParams({
+          requestedLotUpperBound: signal,
+          stopLoss: '1.084',
+        }),
+      );
+      expect(sized.lots).toBe(expected);
+      expect(sized.inputs.liveMicroPilotEnvelope).toMatchObject({ maxLots: cap ?? '1' });
+    });
+
+    it('uses the largest valid increment when margin cannot carry the signal', async () => {
+      prepare('10', '4375');
+      const sized = await service.sizePosition(baseParams({ stopLoss: '1.084' }));
+      expect(sized.lots).toBe('4.37');
+      expect(sized.allocatedCapital).toBe('4370');
+    });
+
+    it('does not inherit another broker connection’s larger cap', async () => {
+      prepare('10');
+      brokerService.findConnectionById.mockResolvedValue({
+        ...connection,
+        logicalAccountKey: 'OTHER',
+      });
+      const sized = await service.sizePosition(baseParams({ stopLoss: '1.084' }));
+      expect(sized.lots).toBe('1');
+    });
+  });
+
   // ─── The sizing math (exact strings, never floats) ──────────────────────
 
   describe('sizing math', () => {

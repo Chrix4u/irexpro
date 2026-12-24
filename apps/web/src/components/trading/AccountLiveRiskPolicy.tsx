@@ -9,6 +9,7 @@ type Policy = {
   maxDailyLossPercent: string;
   maxEffectiveLeverage: number;
   preferredLots: string;
+  maxLotsPerOrder?: string;
   maxConcurrentPositions?: number;
   currencyExposureReducePercent?: number;
   currencyExposureBlockPercent?: number;
@@ -27,6 +28,7 @@ type View = {
     maxCurrencyExposureReducePercent: number;
     maxCurrencyExposureBlockPercent: number;
     maxConcurrentPositions?: number;
+    maxLotsPerOrder?: string;
   };
   approvedPolicyActive?: boolean;
   approvedPolicyStale?: boolean;
@@ -62,6 +64,11 @@ export function AccountLiveRiskPolicy({ brokerConnectionId }: { brokerConnection
   return <AccountPolicyView key={brokerConnectionId} brokerConnectionId={brokerConnectionId} />;
 }
 
+function validLotCap(value: unknown, ceiling = 10): value is string {
+  return typeof value === "string" && /^\d{1,2}(?:\.\d{1,2})?$/.test(value) &&
+    Number(value) >= 1 && Number(value) <= ceiling;
+}
+
 function isPolicy(value: unknown): value is Policy {
   if (!value || typeof value !== "object") return false;
   const p = value as Partial<Policy>;
@@ -69,6 +76,7 @@ function isPolicy(value: unknown): value is Policy {
     [p.maxTradeRiskPercent, p.maxDailyLossPercent, p.preferredLots].every(
       v => typeof v === "string" && /^\d+(?:\.\d+)?$/.test(v),
     ) && Number.isFinite(p.maxEffectiveLeverage) &&
+    (p.maxLotsPerOrder === undefined || validLotCap(p.maxLotsPerOrder)) &&
     (p.maxConcurrentPositions === undefined || (Number.isInteger(p.maxConcurrentPositions) && p.maxConcurrentPositions >= 1 && p.maxConcurrentPositions <= 5));
 }
 
@@ -104,6 +112,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
     setDraft({ version: 1, maxTradeRiskPercent: policy.maxTradeRiskPercent,
       maxDailyLossPercent: policy.maxDailyLossPercent, maxEffectiveLeverage: policy.maxEffectiveLeverage,
       preferredLots: policy.preferredLots,
+      ...(policy.maxLotsPerOrder !== undefined ? { maxLotsPerOrder: policy.maxLotsPerOrder } : {}),
       ...(policy.maxConcurrentPositions !== undefined ? { maxConcurrentPositions: policy.maxConcurrentPositions } : {}) });
     setReducePercent(policy.currencyExposureReducePercent?.toString() ?? "");
     setBlockPercent(policy.currencyExposureBlockPercent?.toString() ?? "");
@@ -155,7 +164,12 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
       setMessage("Choose a whole number from 1 to 5 for concurrent positions.");
       return;
     }
-    const reviewRequested = capacity > 1 || reducePercent !== "" || blockPercent !== "" || acknowledged;
+    if (draft.maxLotsPerOrder !== undefined &&
+        !validLotCap(draft.maxLotsPerOrder, Number(view?.ownerAuthorizationLimits?.maxLotsPerOrder ?? "1"))) {
+      setMessage("Choose a valid maximum lots per order.");
+      return;
+    }
+    const reviewRequested = Number(draft.maxLotsPerOrder ?? "1") > 1 || capacity > 1 || reducePercent !== "" || blockPercent !== "" || acknowledged;
     if (reviewRequested && (!reducePercent || !blockPercent || !acknowledged)) {
       setMessage("Choose both exposure thresholds and acknowledge the exact proposal before requesting review.");
       return;
@@ -196,6 +210,11 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
       return;
     }
     const capacity = draft.maxConcurrentPositions ?? 1;
+    const lotCap = draft.maxLotsPerOrder ?? "1";
+    if (!validLotCap(lotCap, Number(limits.maxLotsPerOrder ?? "1"))) {
+      setMessage("Choose a valid maximum lots per order.");
+      return;
+    }
     if (!Number.isInteger(capacity) || capacity < 1 || capacity > (limits.maxConcurrentPositions ?? 1)) {
       setMessage("This position limit requires independent review. Submit it as a proposal.");
       return;
@@ -236,13 +255,15 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
       if (request !== generation.current) return;
       if (!receipt || receipt.sessionStarted !== false || !isPolicy(receipt.approvedPolicy) ||
           receipt.approvedPolicy.profileRevision !== revision + 1 ||
-          (receipt.approvedPolicy.maxConcurrentPositions ?? 1) !== capacity) throw Error("Unconfirmed");
+          (receipt.approvedPolicy.maxConcurrentPositions ?? 1) !== capacity ||
+          Number(receipt.approvedPolicy.maxLotsPerOrder ?? "1") !== Number(lotCap)) throw Error("Unconfirmed");
       const response = await api.request<View>(`${endpoint}?brokerConnectionId=${encodeURIComponent(brokerConnectionId)}`);
       if (request !== generation.current) return;
       if (!isView(response) || approvalStatus(response) !== "approved" ||
           response.authorizationKind !== "OWNER_SELF_SERVICE" ||
           response.profileRevision !== receipt.approvedPolicy.profileRevision ||
-          (response.active.maxConcurrentPositions ?? 1) !== capacity) throw Error("Unconfirmed");
+          (response.active.maxConcurrentPositions ?? 1) !== capacity ||
+          Number(response.active.maxLotsPerOrder ?? "1") !== Number(lotCap)) throw Error("Unconfirmed");
       setView(response);
       loadDraft(response.active);
       setStatus("saved");
@@ -297,6 +318,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
               <div><span>Daily loss limit</span><strong>{view.active.maxDailyLossPercent}%</strong></div>
               <div><span>Leverage ceiling</span><strong>1:{view.active.maxEffectiveLeverage}</strong></div>
               <div><span>Preferred lots</span><strong>{view.active.preferredLots}</strong></div>
+              <div><span>Maximum lots per order</span><strong>{view.active.maxLotsPerOrder ?? "1.00"}</strong></div>
               <div><span>Concurrent positions</span><strong>{view.active.maxConcurrentPositions ?? 1}</strong></div>
             </div>
             <p className="live-policy__note">{approval === "approved" ? "Approved controls:" : approval === "unavailable" ? "Reported controls (approval unverified):" : "Baseline controls:"} {view.active.maxTradeRiskPercent}% per trade; effective leverage ceiling 1:{view.active.maxEffectiveLeverage}. Broker leverage {view.brokerLeverage ? `1:${view.brokerLeverage}` : "unverified"}. Other portfolio controls also apply.</p>
@@ -387,6 +409,18 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
               </label>
               <small>Includes open, pending and in-flight positions. {ownerLimits ? `You can authorize up to ${ownerLimits.maxConcurrentPositions ?? 1} yourself.` : "A saved proposal does not change the active limit."}</small>
             </div>
+            {ownerLimits?.maxLotsPerOrder && (
+              <div className="live-policy__field">
+                <label>
+                  <span>Maximum lots per order</span>
+                  <input aria-label="Maximum lots per order" type="number" min="1"
+                    max={ownerLimits.maxLotsPerOrder} step="0.01" disabled={busy}
+                    value={draft.maxLotsPerOrder ?? "1"}
+                    onChange={e => editDraft({ maxLotsPerOrder: e.target.value })} />
+                </label>
+                <small>A ceiling, not a target. The signal, stop-loss risk, available margin, exposure and broker limits can still require a smaller order.</small>
+              </div>
+            )}
             <fieldset className="live-policy__exposure" disabled={busy}>
               <legend>Currency exposure controls</legend>
               <p className="live-policy__note">Set both thresholds explicitly; reduction must be below blocking.</p>

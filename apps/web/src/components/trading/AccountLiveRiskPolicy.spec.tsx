@@ -228,6 +228,29 @@ describe("self-service owner authorization", () => {
     expect(screen.getByLabelText("LIVE risk policy status")).toHaveTextContent("Authorized settings (revision 8)");
   });
 
+  it.each([true, false])("requires the exact lot cap on readback (matches=%s)", async (matches) => {
+    const eligible = { ...ownerView, ownerAuthorizationLimits: { ...ownerLimits, maxLotsPerOrder: "10" } };
+    const approved = { ...configured, maxLotsPerOrder: "10" };
+    request.mockResolvedValueOnce(eligible)
+      .mockResolvedValueOnce({ sessionStarted: false, approvedPolicy: approved })
+      .mockResolvedValueOnce({ ...eligible, profileRevision: 8, approvedPolicyActive: true,
+        authorizationKind: "OWNER_SELF_SERVICE",
+        active: { ...approved, maxLotsPerOrder: matches ? "10" : "4" } });
+    render(<AccountLiveRiskPolicy brokerConnectionId="account" />);
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    const cap = await screen.findByLabelText("Maximum lots per order");
+    expect(cap).toHaveValue(1);
+    fireEvent.change(cap, { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText("Proposed currency-exposure reduction threshold (%)"), { target: { value: "1.5" } });
+    fireEvent.change(screen.getByLabelText("Proposed currency-exposure blocking threshold (%)"), { target: { value: "2.5" } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Authorize & save settings" }));
+    await screen.findByText(matches ? /Settings authorized and saved/ : /Authorization could not be confirmed/);
+    expect(JSON.parse(request.mock.calls[1][1].body)).toMatchObject({
+      maxLotsPerOrder: "10", expectedProfileRevision: 7, acknowledgeRisk: true,
+    });
+  });
+
   it("blocks authorization when broker leverage is unverified", async () => {
     request.mockResolvedValueOnce({ ...ownerView, brokerLeverage: null });
     render(<AccountLiveRiskPolicy brokerConnectionId="account" />);

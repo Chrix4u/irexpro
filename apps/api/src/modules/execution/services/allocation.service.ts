@@ -547,6 +547,15 @@ export class AllocationService {
         ) {
           const envelope = sized.inputs.liveMicroPilotEnvelope;
           let approvedLivePolicy: ApprovedLiveExecutionPolicy | null = null;
+          if (
+            ExactDecimal.parse(sized.lots).gt(ExactDecimal.ONE) &&
+            envelope.approvedPolicyRevision === undefined
+          ) {
+            throw new AllocationError(
+              'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
+              'Extended LIVE quantity requires an authorized account policy revision',
+            );
+          }
           if (envelope.approvedPolicyRevision !== undefined) {
             const profile = await manager
               .getRepository(RiskProfile)
@@ -581,6 +590,33 @@ export class AllocationService {
                 'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
                 'Approved LIVE risk policy changed after sizing',
               );
+            }
+            const orderLots = ExactDecimal.tryParse(sized.lots);
+            if (
+              !orderLots?.isPositive() ||
+              orderLots.gt(ExactDecimal.parse(approvedLivePolicy.maxLotsPerOrder ?? '1'))
+            ) {
+              throw new AllocationError(
+                'ALLOCATION_LIVE_MICRO_PROVIDER_STATE_UNPROVABLE',
+                'Sized quantity exceeds the authorized LIVE lot limit',
+              );
+            }
+            if (approvedLivePolicy.maxLotsPerOrder !== undefined) {
+              const freeMargin = ExactDecimal.tryParse(account?.freeMargin ?? '');
+              const unreflectedCommitments = ExactDecimal.parse(aggregate.inFlight).add(
+                ExactDecimal.parse(aggregate.pendingOrders),
+              );
+              // Treat unfilled reservations as unreflected conservatively. The
+              // broker's free margin already accounts for open positions.
+              if (
+                !freeMargin?.isPositive() ||
+                requested.add(unreflectedCommitments).gt(freeMargin)
+              ) {
+                throw new AllocationError(
+                  'ALLOCATION_INSUFFICIENT_CAPITAL',
+                  'Broker free margin cannot cover this order and outstanding allocations',
+                );
+              }
             }
             const allInRisk = ExactDecimal.tryParse(envelope.projectedCostInclusiveRiskUsd);
             const currentRiskBudget = currentEquity

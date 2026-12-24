@@ -98,3 +98,28 @@ describe('Pepperstone LIVE 0.01–1.00 lots: account-scoped risk-sized execution
     expect(() => check({ ...base, equityUsd: '0' })).toThrow();
   });
 });
+
+describe('extended LIVE size range', () => {
+  it.each(['4', '10'])('allows %s only when authorized and all-in risk fits', (lots) => {
+    const input = {
+      equityUsd: '100000',
+      lots,
+      brokerMinimumLots: '0.01',
+      grossRiskAtStopUsd: '1000',
+    };
+    expect(check(input).code).toBe('LIVE_LOT_RANGE_LIMIT');
+    const wide = { ...input, approvedMaxLotsPerOrder: '10' };
+    expect(check(wide).allowed).toBe(true);
+    expect(check({ ...wide, equityUsd: '1000' }).code).toBe('LIVE_COST_INCLUSIVE_RISK_LIMIT');
+  });
+  it('rejects an unprovable cap rather than enlarging the range', () => {
+    const input = {
+      equityUsd: '100000',
+      lots: '10',
+      brokerMinimumLots: '0.01',
+      grossRiskAtStopUsd: '1000',
+      approvedMaxLotsPerOrder: '10.01',
+    };
+    expect(() => check(input)).toThrow('LIVE_LOT_INPUT_UNPROVABLE');
+  });
+});

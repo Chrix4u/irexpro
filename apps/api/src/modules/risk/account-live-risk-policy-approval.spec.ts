@@ -348,6 +348,24 @@ describe('release-gated account policy approval', () => {
     expect(f.auditInTransaction).toHaveBeenCalledTimes(1);
   });
 
+  it('authorizes 10 lots for the exact owner without changing other limits or starting a session', async () => {
+    const f = fixture();
+    const receipt = await f.service.authorizeAccountLiveRiskPolicy(owner, {
+      ...ownerDto,
+      maxLotsPerOrder: '10',
+    });
+    expect(receipt).toMatchObject({
+      sessionStarted: false,
+      approvedPolicy: {
+        maxLotsPerOrder: '10',
+        maxTradeRiskPercent: ownerDto.maxTradeRiskPercent,
+        maxDailyLossPercent: ownerDto.maxDailyLossPercent,
+        profileRevision: 8,
+      },
+    });
+    expect(f.profile.approvedLiveRiskPolicy).toMatchObject({ policy: { maxLotsPerOrder: '10' } });
+  });
+
   it('still permits the owner to select one position', async () => {
     const f = fixture();
     const single = await f.service.authorizeAccountLiveRiskPolicy(owner, {
