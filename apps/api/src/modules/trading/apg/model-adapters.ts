@@ -76,6 +76,39 @@ export function apgModelFeatureRow(
   };
 }
 
+// ─── Market regimes (IREX-APG-003) ─────────────────────────────────────────
+
+/** Discrete market regime for regime-conditional calibration and adaptive
+ * exit policy parameters. Thresholds are frozen on the TRAIN window only
+ * (see docs/research/apg/07-*.md); classification is causal — it uses the
+ * same decision-time feature vector the guardian already computes. */
+export type ApgMarketRegime = 'STRESSED' | 'TRENDING' | 'RANGE' | 'INCOMPLETE';
+
+export interface ApgRegimeThresholds {
+  /** realizedVolR at-or-above which the market counts as STRESSED
+   * (train-window 75th percentile of complete-window rows). */
+  stressedVolR: number;
+}
+
+/** Regime classifier shared by the replay engine, the E2R per-regime
+ * calibration maps, and the C15R adaptive trailing stop. Reproduces the
+ * Python fit scripts (apg3-fit-e2r.py / apg3-fit-c15r.py) exactly:
+ *   INCOMPLETE  momentum windows not complete yet or vol undefined
+ *   STRESSED    realizedVolR >= stressedVolR
+ *   TRENDING    otherwise, when the M15 EMA slope is non-zero
+ *   RANGE       otherwise */
+export function apgMarketRegime(
+  features: ApgFeatureVector,
+  thresholds: ApgRegimeThresholds,
+): ApgMarketRegime {
+  const realizedVolR = features.volatility.realizedVolR ?? 0;
+  if (!features.availability.momentumWindowComplete || realizedVolR <= 0) {
+    return 'INCOMPLETE';
+  }
+  if (realizedVolR >= thresholds.stressedVolR) return 'STRESSED';
+  return (features.m15.emaSlope ?? 0) !== 0 ? 'TRENDING' : 'RANGE';
+}
+
 // ─── Isotonic calibration (step maps) ──────────────────────────────────────
 
 export interface IsotonicStep {
@@ -237,6 +270,12 @@ export interface ApgModelArtifact {
   members?: Array<{ kind: string; weight: number; path: string }>;
   // per-target calibration: target -> isotonic steps
   calibration?: Record<string, IsotonicStep[]>;
+  // IREX-APG-003 regime-conditional calibration: regime -> target -> steps.
+  // When present it SUPERSEDES `calibration` for regimes it defines; the
+  // DEFAULT entry is the fallback for INCOMPLETE/unknown regimes and mirrors
+  // the original map (the E2R artifacts keep `calibration` too, unchanged).
+  calibrationByRegime?: Record<string, Record<string, IsotonicStep[]>>;
+  regimeThresholds?: ApgRegimeThresholds;
   // catboost-taxonomy
   catboost?: CatboostJson;
   classNames?: string[];
@@ -305,7 +344,17 @@ export function loadRecoveryModelArtifact(path: string): {
       out[h] = rawLgbmPredict(art, row);
     }
     // Isotonic calibration per target (trained on the validation window).
-    const steps = art.calibration?.[target];
+    // IREX-APG-003: regime-conditional maps take precedence when present; the
+    // regime is classified from the SAME decision-time feature vector (causal)
+    // and falls back DEFAULT -> legacy `calibration`.
+    let steps = art.calibration?.[target];
+    if (art.calibrationByRegime && art.regimeThresholds) {
+      const regime = apgMarketRegime(features, art.regimeThresholds);
+      steps =
+        art.calibrationByRegime[regime]?.[target] ??
+        art.calibrationByRegime.DEFAULT?.[target] ??
+        steps;
+    }
     if (steps) {
       for (const h of APG_RECOVERY_HORIZONS) out[h] = applyIsotonic(steps, out[h]);
     }

@@ -12,9 +12,13 @@
  *     C20    2.0×ATR trailing stop   (vol-adjusted challenger baselines)
  *     C25    2.5×ATR trailing stop
  *     D      breakeven move at +1R
+ *     C15R   regime-adaptive ATR trailing stop (IREX-APG-003): per-regime k
+ *            from a FROZEN map (train-window coordinate ascent + 1-SE rule),
+ *            regime latched every 2 minutes from decision-time features
  *   Challengers (all use the corrected arbitration of §2)
  *     E1     deterministic v2 guardian (parametric recovery probabilities)
  *     E2     + LightGBM recovery model override
+ *     E2R    + LightGBM with per-regime isotonic calibration (IREX-APG-003)
  *     E3     + CatBoost taxonomy adverse-evidence override
  *     E4     + discrete-time hazard survival model override (monotone)
  *     E5     calibrated hybrid ensemble override
@@ -33,6 +37,9 @@
  *   --models-dir DIR      challenger model artifacts: {PEAK,TP,STOP,BREAKEVEN}.json
  *                         + taxonomy.json (missing files => that challenger
  *                         degrades to E1 with an explicit marker)
+ *   --e2r-models DIR      IREX-APG-003 E2R artifacts (per-regime calibration)
+ *   --c15r-map PATH       IREX-APG-003 frozen C15R k-map JSON
+ *                         ({stressedVolR, k: {regime -> k}})
  *
  * Usage:
  *   npx ts-node --transpile-only -O '{"module":"commonjs"}' scripts/apg-replay-v2.ts \
@@ -55,6 +62,7 @@ import { decideExit } from '../src/modules/trading/apg/decision-ensemble';
 import { estimateCloseCostR } from '../src/modules/trading/apg/apg-guardian.service';
 import {
   apgModelFeatureRow,
+  apgMarketRegime,
   loadRecoveryModelArtifact,
   loadTaxonomyModelArtifact,
 } from '../src/modules/trading/apg/model-adapters';
@@ -395,6 +403,25 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+// ─── IREX-APG-003: frozen C15R regime-adaptive trailing-stop map ───────────
+
+interface C15rFrozenMap {
+  stressedVolR: number;
+  /** regime -> k multiplier (ATR multiples). DEFAULT/INCOMPLETE = 1.5. */
+  k: Record<string, number>;
+  kArgmax?: Record<string, number>;
+  provenance?: string;
+}
+
+function loadC15rMap(p: string | null): C15rFrozenMap | null {
+  if (!p) return null;
+  const raw = JSON.parse(fs.readFileSync(p, 'utf-8')) as C15rFrozenMap;
+  if (typeof raw.stressedVolR !== 'number' || !raw.k) {
+    throw new Error(`invalid C15R map: ${p}`);
+  }
+  return raw;
+}
+
 // ─── Main ───────────────────────────────────────────────────────────────────
 
 function main(): void {
@@ -407,21 +434,34 @@ function main(): void {
   const outPath = flag('out');
   const summaryPath = flag('summary');
   const featuresPath = flag('dump-features');
+  const outcomesPath = flag('dump-outcomes');
   const e2Dir = flag('e2-models');
+  const e2rDir = flag('e2r-models');
   const e3Dir = flag('e3-models');
   const e4Dir = flag('e4-models');
   const e5Dir = flag('e5-models');
+  const c15rMapPath = flag('c15r-map');
   if (!inputPath) {
-    console.error('usage: apg-replay-v2.ts --input lifecycles.jsonl [--out d.jsonl] [--summary s.json] [--dump-features f.jsonl] [--e2-models DIR] ...');
+    console.error('usage: apg-replay-v2.ts --input lifecycles.jsonl [--out d.jsonl] [--summary s.json] [--dump-features f.jsonl] [--e2-models DIR] [--e2r-models DIR] [--c15r-map MAP.json] ...');
     process.exit(2);
   }
+  const c15rMap = loadC15rMap(c15rMapPath);
 
   const challengers: Array<{ key: string; models: ChallengerModels }> = [
     { key: 'E1', models: { recovery: null, taxonomy: null, label: 'E1:DETERMINISTIC_V2' } },
     { key: 'E2', models: loadChallenger(e2Dir, 'E2') },
+    { key: 'E2R', models: loadChallenger(e2rDir, 'E2R') },
     { key: 'E3', models: loadChallenger(e3Dir, 'E3') },
     { key: 'E4', models: loadChallenger(e4Dir, 'E4') },
     { key: 'E5', models: loadChallenger(e5Dir, 'E5') },
+  ];
+  // Canonical policy key list (IREX-APG-003: + C15R when its frozen map is
+  // provided; + E2R challenger). Used for outcome maps, policy states,
+  // finalization and metrics so no list can drift from another.
+  const policyKeys: string[] = [
+    'A', 'B', 'C15', 'C20', 'C25', 'D',
+    ...(c15rMap ? ['C15R'] : []),
+    ...challengers.map((c) => c.key),
   ];
 
   const lines = fs.readFileSync(inputPath, 'utf-8').split('\n').filter((l) => l.trim());
@@ -431,7 +471,7 @@ function main(): void {
 
   // outcome[policy][lifecycleId]
   const outcomes = new Map<string, Map<string, Outcome>>();
-  for (const p of ['A', 'B', 'C15', 'C20', 'C25', 'D', ...challengers.map((c) => c.key)]) {
+  for (const p of policyKeys) {
     outcomes.set(p, new Map());
   }
   const peakByLifecycle = new Map<string, number>();
@@ -490,12 +530,23 @@ function main(): void {
 
     // ── Policy states ──────────────────────────────────────────────────────
     const st: Record<string, PolicyState> = {};
-    for (const p of ['A', 'B', 'C15', 'C20', 'C25', 'D', 'E1', 'E2', 'E3', 'E4', 'E5']) {
+    for (const p of policyKeys) {
       st[p] = { exited: false, signalMinute: null, exitR: null, reason: 'RUN_TO_END' };
     }
     const cfA = { peak: 0 };
     const cfB = { peak: 0 };
-    const trail = { C15: { peakPrice: life.direction === 'BUY' ? -Infinity : Infinity, atr: 0, k: 1.5 }, C20: { peakPrice: life.direction === 'BUY' ? -Infinity : Infinity, atr: 0, k: 2.0 }, C25: { peakPrice: life.direction === 'BUY' ? -Infinity : Infinity, atr: 0, k: 2.5 } };
+    const trail: Record<string, { peakPrice: number; atr: number; k: number }> = {
+      C15: { peakPrice: life.direction === 'BUY' ? -Infinity : Infinity, atr: 0, k: 1.5 },
+      C20: { peakPrice: life.direction === 'BUY' ? -Infinity : Infinity, atr: 0, k: 2.0 },
+      C25: { peakPrice: life.direction === 'BUY' ? -Infinity : Infinity, atr: 0, k: 2.5 },
+    };
+    if (c15rMap) {
+      // C15R: k is per-regime from the frozen map; the regime is latched
+      // every 2 minutes from decision-time features (exact offline-walker
+      // semantics: the regime at even minute m applies to minutes m and m+1).
+      trail.C15R = { peakPrice: life.direction === 'BUY' ? -Infinity : Infinity, atr: 0, k: 0 };
+    }
+    let c15rRegime = 'INCOMPLETE';
     const cfD = { moved: false, stop: life.stopLoss };
     const eStates = new Map<string, { previousDecision: ApgDecision | null; stopPrice: number; tightened: boolean }>();
     for (const c of challengers) {
@@ -584,6 +635,12 @@ function main(): void {
       const currentR = markR(raw);
       const peakR = risk !== null ? snapshot.peakPnl / risk : 0;
 
+      // IREX-APG-003: latch the C15R regime on even minutes (decision-time
+      // features only — identical inputs to the Python regime dump).
+      if (c15rMap && m % 2 === 0) {
+        c15rRegime = apgMarketRegime(features, { stressedVolR: c15rMap.stressedVolR });
+      }
+
       // ── Feature dump (every 2 minutes + every exit minute) ──────────────
       if (featuresOut && (m % 2 === 0)) {
         featureRows.push({
@@ -624,10 +681,15 @@ function main(): void {
         const window = life.candles.slice(Math.max(0, m - 14), m + 1);
         t.atr = window.reduce((a, c) => a + (c.h - c.l), 0) / Math.max(1, window.length);
         t.peakPrice = life.direction === 'BUY' ? Math.max(t.peakPrice, raw.h) : Math.min(t.peakPrice, raw.l);
-        const stopPrice = life.direction === 'BUY' ? t.peakPrice - t.k * t.atr : t.peakPrice + t.k * t.atr;
+        // C15R uses the frozen per-regime k (DEFAULT fallback = 1.5).
+        const k = key === 'C15R'
+          ? (c15rMap!.k[c15rRegime] ?? c15rMap!.k.DEFAULT ?? 1.5)
+          : t.k;
+        t.k = k;
+        const stopPrice = life.direction === 'BUY' ? t.peakPrice - k * t.atr : t.peakPrice + k * t.atr;
         if (m >= 14 && (life.direction === 'BUY' ? raw.c <= stopPrice : raw.c >= stopPrice)) {
           const r = ((stopPrice - life.entryPrice) * (life.direction === 'BUY' ? 1 : -1)) / Math.max(1e-9, distance);
-          fillExit(key, m, `ATR_TRAIL_${t.k}`, r);
+          fillExit(key, m, key === 'C15R' ? `ATR_TRAIL_REGIME_${k}` : `ATR_TRAIL_${k}`, r);
         } else if (currentR <= -1 || barrierOutcome(raw) === 'SL') fillExit(key, m, 'STOP', -1);
         else if (barrierOutcome(raw) === 'TP') fillExit(key, m, 'TP', tpR);
       }
@@ -780,7 +842,7 @@ function main(): void {
 
     // ── Finalize outcomes ──────────────────────────────────────────────────
     const finalMarkR = markR(life.candles[n - 1]);
-    for (const p of ['A', 'B', 'C15', 'C20', 'C25', 'D', 'E1', 'E2', 'E3', 'E4', 'E5']) {
+    for (const p of policyKeys) {
       const s = st[p];
       const halfRealized = (s as PolicyState & { halfRealizedR?: number }).halfRealizedR;
       let exitR: number;
@@ -826,16 +888,29 @@ function main(): void {
   if (outPath) {
     fs.writeFileSync(outPath, decisionRows.map((r) => JSON.stringify(r)).join('\n') + '\n');
   }
+  // IREX-APG-003: per-lifecycle outcome rows for every policy (the offline
+  // walker validation input + qualification evidence).
+  if (outcomesPath) {
+    const rows: string[] = [];
+    for (const p of policyKeys) {
+      for (const o of outcomes.get(p)!.values()) {
+        rows.push(JSON.stringify(o));
+      }
+    }
+    fs.writeFileSync(outcomesPath, rows.join('\n') + '\n');
+    console.log(`outcome rows: ${rows.length} (${policyKeys.length} policies x ${lifecycles} lifecycles)`);
+  }
 
   // ── Summary ──────────────────────────────────────────────────────────────
   const policyLabels: Record<string, string> = {
     A: 'A:DEPLOYED_LADDER', B: 'B:FIXED_50', C15: 'C15:ATR_TRAIL_1.5',
+    C15R: 'C15R:ATR_TRAIL_REGIME_ADAPTIVE',
     C20: 'C20:ATR_TRAIL_2.0', C25: 'C25:ATR_TRAIL_2.5', D: 'D:BREAKEVEN',
   };
   const metrics: PolicyMetrics[] = [];
   const comparisons: ComparisonMetrics[] = [];
   const baselineOutcomes = outcomes.get('A')!;
-  for (const p of ['A', 'B', 'C15', 'C20', 'C25', 'D', 'E1', 'E2', 'E3', 'E4', 'E5']) {
+  for (const p of policyKeys) {
     const outsById = outcomes.get(p)!;
     const label = p.startsWith('E')
       ? (challengers.find((c) => c.key === p)?.models.label ?? p)
@@ -852,9 +927,12 @@ function main(): void {
 
   const summary = {
     engine: 'apg-replay-v2',
-    engineVersion: '2.0.0',
+    engineVersion: '2.1.0',
     lifecycles,
     challengers: Object.fromEntries(challengers.map((c) => [c.key, c.models.label])),
+    c15rMap: c15rMap
+      ? { stressedVolR: c15rMap.stressedVolR, k: c15rMap.k, provenance: (c15rMap as { provenance?: string }).provenance ?? null }
+      : null,
     metrics,
     comparisons,
     costModel: {

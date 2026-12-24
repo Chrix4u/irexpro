@@ -1,0 +1,151 @@
+{
+  "stressedVolR": 0.2111,
+  "k": {
+    "STRESSED": 2.5,
+    "TRENDING": 2.5,
+    "RANGE": 2.5,
+    "INCOMPLETE": 1.5,
+    "DEFAULT": 1.5
+  },
+  "kArgmax": {
+    "STRESSED": 1.0,
+    "TRENDING": 1.0,
+    "RANGE": 2.5,
+    "INCOMPLETE": 1.5,
+    "DEFAULT": 1.5
+  },
+  "selectionScan": {
+    "STRESSED": {
+      "1.0": {
+        "mean": 0.0145,
+        "se": 0.0533
+      },
+      "1.2": {
+        "mean": 0.0118,
+        "se": 0.0531
+      },
+      "1.5": {
+        "mean": 0.0083,
+        "se": 0.0528
+      },
+      "1.8": {
+        "mean": 0.0049,
+        "se": 0.0525
+      },
+      "2.0": {
+        "mean": 0.0029,
+        "se": 0.0523
+      },
+      "2.5": {
+        "mean": 0.0071,
+        "se": 0.053
+      }
+    },
+    "TRENDING": {
+      "1.0": {
+        "mean": 0.0145,
+        "se": 0.0533
+      },
+      "1.2": {
+        "mean": 0.0145,
+        "se": 0.0533
+      },
+      "1.5": {
+        "mean": 0.0145,
+        "se": 0.0533
+      },
+      "1.8": {
+        "mean": 0.0145,
+        "se": 0.0533
+      },
+      "2.0": {
+        "mean": 0.0145,
+        "se": 0.0533
+      },
+      "2.5": {
+        "mean": 0.0145,
+        "se": 0.0533
+      }
+    },
+    "RANGE": {
+      "1.0": {
+        "mean": 0.0168,
+        "se": 0.0531
+      },
+      "1.2": {
+        "mean": 0.0158,
+        "se": 0.0533
+      },
+      "1.5": {
+        "mean": 0.0145,
+        "se": 0.0533
+      },
+      "1.8": {
+        "mean": 0.0103,
+        "se": 0.0532
+      },
+      "2.0": {
+        "mean": 0.0124,
+        "se": 0.0534
+      },
+      "2.5": {
+        "mean": 0.0183,
+        "se": 0.0538
+      }
+    }
+  },
+  "provenance": "IREX-APG-003: per-regime coordinate-ascent on train window 2026-10-01..10-30 ONLY; walker validated against 6 constant-k TS runs (2550/2550 exact); grid [1.0, 1.2, 1.5, 1.8, 2.0, 2.5]; primary=argmax meanR, pre-specified robust variant=1-SE rule; k in frozen map = 1-SE variant",
+  "trainMetrics": {
+    "meanR": -0.0291,
+    "win": 0.3671,
+    "pf": 0.9222,
+    "maxDD": 28.4154,
+    "n": 286
+  },
+  "valMetrics": {
+    "meanR": 0.0799,
+    "win": 0.5132,
+    "pf": 1.2764,
+    "maxDD": 4.8803,
+    "n": 76
+  },
+  "devMetrics": {
+    "meanR": 0.1194,
+    "win": 0.5714,
+    "pf": 1.5659,
+    "maxDD": 3.1315,
+    "n": 63
+  },
+  "valMetricsArgmax": {
+    "meanR": 0.1117,
+    "win": 0.5132,
+    "pf": 1.386,
+    "maxDD": 4.2831,
+    "n": 76
+  },
+  "devMetricsArgmax": {
+    "meanR": 0.126,
+    "win": 0.5873,
+    "pf": 1.5988,
+    "maxDD": 3.1315,
+    "n": 63
+  },
+  "c15ValMetrics": {
+    "meanR": 0.1152,
+    "win": 0.5132,
+    "pf": 1.3981,
+    "maxDD": 4.4233,
+    "n": 76
+  },
+  "c15DevMetrics": {
+    "meanR": 0.125,
+    "win": 0.5714,
+    "pf": 1.5859,
+    "maxDD": 3.1617,
+    "n": 63
+  },
+  "walkerValidation": {
+    "checked": 2550,
+    "mismatches": 0
+  }
+}

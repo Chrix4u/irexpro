@@ -1,9 +1,9 @@
 {
-  "registryVersion": "apg-models-20261222-r2",
-  "irex": "IREX-APG-002",
-  "registeredAt": "2026-12-22T12:40:00Z",
+  "registryVersion": "apg-models-20261224-r3",
+  "irex": "IREX-APG-003",
+  "registeredAt": "2026-12-24T00:00:00Z",
   "operatingMode": "SHADOW",
-  "promotion": "NONE — no challenger qualified; see docs/research/apg/06-qualification-study.md",
+  "promotion": "NONE — no challenger qualified; see docs/research/apg/06-qualification-study.md and 07-apg003-qualification.md",
   "challengers": {
     "apg-e2": {
       "modelKind": "lgbm-recovery",
@@ -19,6 +19,17 @@
         "peak15m": { "meanPredicted": 0.49, "observedRate": 0.231, "brier": 0.2282 },
         "note": "see docs/research/apg/06 §calibration — ranking transfers, level calibration degrades in the adverse regime"
       }
+    },
+    "apg-e2-regime": {
+      "modelKind": "lgbm-recovery+regime-calibration",
+      "version": "apg-e2-regime-lgbm-{peak,tp,stop,breakeven}-20261224",
+      "qualification": "SHADOW_ONLY",
+      "irex": "IREX-APG-003 — per-regime isotonic recalibration (the designated fix for the APG-002 §7 adverse-regime level drift)",
+      "trainWindow": "2026-10-01..2026-10-30 (regime thresholds frozen here, q75 stressedVolR=0.2111)",
+      "validationWindow": "2026-10-31..2026-11-08 (same budget as the original calibration — no new data)",
+      "regimes": ["STRESSED", "TRENDING", "RANGE", "INCOMPLETE->DEFAULT"],
+      "calibrationFit": "Brier improves in every regime x target cell (fit-report.json)",
+      "devWindowAudit": "Brier improves in all 32 target x horizon cells; mean predictions move toward observed rates (dev-calibration-audit.json, Nov 9-13, verification only)"
     },
     "apg-e3": {
       "modelKind": "catboost-taxonomy",
@@ -42,7 +53,8 @@
     }
   },
   "baselinesReference": {
-    "C15": "1.5xATR trailing stop — the strongest alternative (frozen-OOS netBenefit +77.45R vs A, CI [+0.143,+0.289]); deploying it is an owner-review-gated exit-policy change, NOT taken in this delivery"
+    "C15": "1.5xATR trailing stop — the strongest alternative (frozen-OOS netBenefit +77.45R vs A, CI [+0.143,+0.289]); deploying it is an owner-review-gated exit-policy change, NOT taken in this delivery",
+    "C15R": "IREX-APG-003 regime-adaptive trailing stop (artifacts/apg/models/c15r/frozen-k-map.json) — per-regime k by train-window coordinate ascent with the pre-specified 1-SE rule; offline walker validated 2550/2550 exact against the TS engine; frozen BEFORE the fresh-window qualification run. The 1-SE rule collapses to k=2.5 for all complete regimes, so C15R is NOT expected to beat C15 — reported for evidence, SHADOW reference only"
   },
   "invariants": {
     "liveUnreachable": true,
