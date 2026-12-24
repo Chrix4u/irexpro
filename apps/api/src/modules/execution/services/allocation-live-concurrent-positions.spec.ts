@@ -125,7 +125,7 @@ const sized = (allocatedCapital = '100', approvedPolicyRevision?: number): Sized
 });
 
 /** A server-approved, revision-matched LIVE policy with a reviewed capacity. */
-const approvedPolicyRecord = (capacity: number, revision = 7) => ({
+const approvedPolicyRecord = (capacity: number, revision = 7, maxLotsPerOrder?: string) => ({
   brokerConnectionId: CONN,
   logicalAccountKey: KEY,
   profileRevision: revision,
@@ -136,6 +136,7 @@ const approvedPolicyRecord = (capacity: number, revision = 7) => ({
     maxEffectiveLeverage: 30,
     preferredLots: '0.10',
     maxConcurrentPositions: capacity,
+    maxLotsPerOrder,
   },
   currencyExposureReducePercent: 8,
   currencyExposureBlockPercent: 12,
@@ -173,6 +174,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
     dailyLoss: string;
     profileRevision: number;
     approvedCapacity: number | null;
+    maxLotsPerOrder?: string;
     nextUniqueViolation: boolean;
     /** Intent id of the racing winner whose row lands at INSERT time. */
     raceWinnerIntent: string | null;
@@ -329,6 +331,7 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
               approvedLiveRiskPolicy: approvedPolicyRecord(
                 store.approvedCapacity,
                 store.profileRevision,
+                store.maxLotsPerOrder,
               ),
             };
           }
@@ -477,6 +480,36 @@ describe('AllocationService §6.7 — LIVE concurrent-position policy regression
       openedAtIso: new Date(Date.now() - openedAgoMs).toISOString(),
     };
   };
+
+  it('blocks allocation of a 4-lot position under a matching but baseline policy', async () => {
+    const draft = { ...reviewedCapacity(5), lots: '4' };
+    await expect(
+      service.resolveOrAllocate({
+        intent: intent('oversized'),
+        logicalAccountKey: KEY,
+        sized: draft,
+      }),
+    ).rejects.toThrow('Sized quantity exceeds the authorized LIVE lot limit');
+    expect(store.allocations).toHaveLength(0);
+  });
+
+  it('serializes two extended orders competing for the same broker free margin', async () => {
+    const order = { ...reviewedCapacity(5), lots: '4', allocatedCapital: '500' };
+    store.maxLotsPerOrder = '10';
+    const results = await Promise.allSettled(
+      ['a', 'b'].map((id) =>
+        service.resolveOrAllocate({ intent: intent(id), logicalAccountKey: KEY, sized: order }),
+      ),
+    );
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results).toContainEqual(
+      expect.objectContaining({
+        status: 'rejected',
+        reason: expect.objectContaining({ code: 'ALLOCATION_INSUFFICIENT_CAPITAL' }),
+      }),
+    );
+    expect(store.allocations).toHaveLength(1);
+  });
 
   // ─── 1. Concurrent allocation within the reviewed capacity ────────────────
 

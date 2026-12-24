@@ -2,6 +2,7 @@ import {
   allowsLiveDailyLossCandidate,
   readLiveDispatchProjectedLoss,
 } from './live-dispatch-projected-loss';
+import { pepperstoneLivePilotIsScoped } from '../services/pepperstone-live-micro-risk';
 import { ExactDecimal } from '../../../common/utils/exact-decimal';
 import {
   accountDailyLossCap,
@@ -63,6 +64,7 @@ export type FinalDispatchOrigin = 'PIPELINE' | 'USER_CONFIRMATION';
 
 /** Typed blocked reasons (issue #361 / #301 / #294 / #298 / #299 / #303). */
 export type FinalDispatchBlockedReason =
+  | 'LIVE_LOT_AUTHORIZATION_CHANGED'
   | 'DAILY_LOSS_REEVALUATION_REQUIRED'
   | 'GRANT_REQUIRED'
   | 'GRANT_NOT_FOUND'
@@ -123,6 +125,7 @@ function commitmentSqlState(error: unknown): string | null {
 }
 
 class DailyLossReevaluationRequired extends Error {}
+class LiveLotAuthorizationChanged extends Error {}
 
 class CommitmentCasLost extends Error {
   constructor(readonly target: 'GRANT' | 'CONFIRMATION' | 'ORDER') {
@@ -583,6 +586,17 @@ export class FinalDispatchBoundary {
         const currency = (connection.accountCurrency ?? session.accountCurrency)
           ?.trim()
           .toUpperCase();
+        const requiresExtendedLotAuthorization =
+          pepperstoneLivePilotIsScoped({
+            brokerId: connection.brokerId,
+            accountType: connection.accountType,
+            accountCurrency: currency ?? '',
+          }) && ExactDecimal.parse(grant.orderPayload.quantity).gt(ExactDecimal.ONE);
+        if (requiresExtendedLotAuthorization && !logicalAccountKey) {
+          throw new LiveLotAuthorizationChanged(
+            'Extended LIVE quantity has no verified account scope',
+          );
+        }
         if (logicalAccountKey && currency && ['DEMO', 'LIVE'].includes(connection.accountType)) {
           await em.query('SELECT pg_advisory_xact_lock($1)', [
             allocationAccountLockKey(input.userId, logicalAccountKey),
@@ -595,6 +609,25 @@ export class FinalDispatchBoundary {
             currency,
             accountType: connection.accountType,
           };
+          if (requiresExtendedLotAuthorization) {
+            const profile = await em
+              .getRepository(RiskProfile)
+              .findOne({ where: { userId: input.userId } });
+            const approved =
+              profile && resolveApprovedLiveExecutionPolicy(profile, connection, currency);
+            if (
+              !approved?.maxLotsPerOrder ||
+              approved.profileRevision !==
+                session.riskProfileSnapshot?.approvedLivePolicyRevision ||
+              ExactDecimal.parse(grant.orderPayload.quantity).gt(
+                ExactDecimal.parse(approved.maxLotsPerOrder),
+              )
+            ) {
+              throw new LiveLotAuthorizationChanged(
+                'Extended LIVE quantity exceeds current owner authorization',
+              );
+            }
+          }
           const policy = await readAccountDailyLossPolicy(q, scope);
           if (policy.persisted || policy.resetAt) {
             if (
@@ -710,6 +743,11 @@ export class FinalDispatchBoundary {
         commitmentStage = 'TRANSACTION_FINISH';
       });
     } catch (err) {
+      if (err instanceof LiveLotAuthorizationChanged) {
+        throw await this.blocked(boundaryInput, operationClass, 'LIVE_LOT_AUTHORIZATION_CHANGED', {
+          message: err.message,
+        });
+      }
       if (err instanceof DailyLossReevaluationRequired) {
         throw await this.blocked(
           boundaryInput,

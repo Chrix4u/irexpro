@@ -1,7 +1,7 @@
 import { ExactDecimal } from '../../../common/utils/exact-decimal';
 
 /**
- * Account-scoped Pepperstone LIVE 0.01–1.00 lot range. The broker minimum
+ * Account-scoped Pepperstone LIVE range, defaulting to a 1.00-lot ceiling. The broker minimum
  * (currently 0.01) is the executable floor, not a forced preferred size.
  * Risk, actual free margin and stop+cost geometry always decide size.
  * This policy NEVER authorizes production-LIVE order execution.
@@ -11,6 +11,21 @@ export const PEPPERSTONE_LIVE_PILOT_PREFERRED_MIN_LOTS = '0.10';
 /** Broker executable floor (per-instrument broker minimum may be higher). */
 export const PEPPERSTONE_LIVE_PILOT_MIN_LOTS = '0.01';
 export const PEPPERSTONE_LIVE_PILOT_LOT_CEILING = '1';
+export const PEPPERSTONE_LIVE_AUTHORIZED_LOT_CEILING = '10';
+
+/** Only use a cap from resolved account authority, never from an order or signal. */
+export function pepperstoneLiveLotCeiling(authorizedCap?: string): ExactDecimal {
+  if (authorizedCap === undefined) return ExactDecimal.parse(PEPPERSTONE_LIVE_PILOT_LOT_CEILING);
+  const cap = ExactDecimal.tryParse(authorizedCap);
+  if (
+    !cap ||
+    cap.lt(ExactDecimal.ONE) ||
+    cap.gt(ExactDecimal.parse(PEPPERSTONE_LIVE_AUTHORIZED_LOT_CEILING))
+  ) {
+    throw new Error('LIVE_LOT_INPUT_UNPROVABLE');
+  }
+  return cap;
+}
 export const PEPPERSTONE_LIVE_PILOT_EQUITY_RISK_PERCENT = '2';
 /** Conservative screening estimate, not an attested broker commission tariff. */
 export const PEPPERSTONE_LIVE_PILOT_COST_RESERVE_PER_LOT_USD = '8';
@@ -72,6 +87,7 @@ export function evaluatePepperstoneLiveMicroRisk(input: {
   grossRiskAtStopUsd: string;
   /** Only a server-resolved authority may supply this; omit for legacy certification. */
   approvedRiskPercent?: string;
+  approvedMaxLotsPerOrder?: string;
 }): {
   allowed: boolean;
   code:
@@ -83,7 +99,7 @@ export function evaluatePepperstoneLiveMicroRisk(input: {
   projectedCostInclusiveRiskUsd: string;
   maximumRiskUsd: string;
 } {
-  const maxLot = ExactDecimal.parse(PEPPERSTONE_LIVE_PILOT_LOT_CEILING);
+  const maxLot = pepperstoneLiveLotCeiling(input.approvedMaxLotsPerOrder);
   const requestedMinLot = ExactDecimal.parse(PEPPERSTONE_LIVE_PILOT_MIN_LOTS);
   const equity = ExactDecimal.parse(input.equityUsd);
   const lots = ExactDecimal.parse(input.lots);

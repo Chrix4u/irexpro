@@ -206,3 +206,35 @@ describe('reviewable proposal lineage', () => {
     ).not.toBe(fingerprint);
   });
 });
+
+describe('owner-authorized per-order lot ceiling', () => {
+  it('validates and round-trips an explicit larger cap without changing the legacy default', () => {
+    expect(validateAccountLiveRiskPolicy(draft)).not.toHaveProperty('maxLotsPerOrder');
+    const p = validateAccountLiveRiskPolicy({ ...draft, maxLotsPerOrder: '10.00' });
+    expect(p).toHaveProperty('maxLotsPerOrder', '10');
+    expect(readAccountLiveRiskPolicy(p)).toEqual(p);
+  });
+
+  it.each(['0.99', '10.01', '1e1', null, 10])('rejects an invalid cap: %p', (cap) => {
+    const p = { ...draft, maxLotsPerOrder: cap };
+    expect(() =>
+      validateAccountLiveRiskPolicy(p as Parameters<typeof validateAccountLiveRiskPolicy>[0]),
+    ).toThrow();
+    expect(readAccountLiveRiskPolicy({ ...p, version: 1 })).toBeNull();
+  });
+
+  it('binds consent to the exact cap and preserves the legacy baseline fingerprint', () => {
+    const scope = { userId: 'u', connectionId: 'c', logicalAccountKey: 'a', profileRevision: 3 };
+    const p = {
+      ...validateAccountLiveRiskPolicy(draft),
+      currencyExposureReducePercent: 2,
+      currencyExposureBlockPercent: 3,
+      acknowledgeRisk: true as const,
+    };
+    const baseline = liveRiskProposalFingerprint(scope, p);
+    expect(liveRiskProposalFingerprint(scope, { ...p, maxLotsPerOrder: '1' })).toBe(baseline);
+    expect(liveRiskProposalFingerprint(scope, { ...p, maxLotsPerOrder: '4' })).not.toBe(
+      liveRiskProposalFingerprint(scope, { ...p, maxLotsPerOrder: '10' }),
+    );
+  });
+});

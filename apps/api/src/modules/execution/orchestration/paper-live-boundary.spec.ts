@@ -348,6 +348,80 @@ describe('FinalDispatchBoundary — the §15 Paper→LIVE boundary matrix', () =
       );
     });
 
+    it.each([
+      [null, 7, false],
+      ['4', 7, false],
+      ['10', 8, false],
+      ['10', 7, true],
+    ])(
+      'checks a 10-lot grant against the current cap %s, session revision %s (allowed=%s)',
+      async (cap, revision, allowed) => {
+        riskGrantRepo.findOne.mockResolvedValue(
+          grant({
+            executionMode: ExecutionMode.FULL_AUTO,
+            tradingPolicyRevision: 1,
+            providerVerificationRevision: 1,
+            executionControlRevision: 1,
+            killSwitchGeneration: null,
+            orderPayload: {
+              instrument: 'EURUSD',
+              direction: 'BUY',
+              quantity: '10',
+              orderType: 'MARKET',
+            },
+          }),
+        );
+        sessionRepo.findOne.mockResolvedValue(
+          session({
+            executionMode: ExecutionMode.FULL_AUTO,
+            riskProfileSnapshot: {
+              approvedLivePolicyRevision: revision,
+            } as TradingSession['riskProfileSnapshot'],
+          }),
+        );
+        brokerService.findConnectionById.mockResolvedValue(
+          connection({
+            brokerId: 'pepperstone-ctrader',
+            accountType: BrokerMode.LIVE,
+            accountCurrency: 'USD',
+            logicalAccountKey: 'live-key',
+          }),
+        );
+        jest
+          .spyOn(approvedPolicy, 'resolveApprovedLiveExecutionPolicy')
+          .mockReturnValue(
+            cap === null
+              ? null
+              : ({ profileRevision: 7, maxLotsPerOrder: cap } as ReturnType<
+                  typeof approvedPolicy.resolveApprovedLiveExecutionPolicy
+                >),
+          );
+        const execute = jest.fn().mockResolvedValue({ affected: 1 });
+        const qb = {
+          update: jest.fn().mockReturnThis(),
+          set: jest.fn().mockReturnThis(),
+          where: jest.fn().mockReturnThis(),
+          execute,
+        };
+        transaction.mockImplementation(async (work) =>
+          work({
+            query: jest.fn().mockResolvedValue([]),
+            getRepository: () => ({
+              findOne: jest.fn().mockResolvedValue({}),
+              createQueryBuilder: () => qb,
+            }),
+          }),
+        );
+        if (allowed) {
+          await commit();
+          expect(execute).toHaveBeenCalledTimes(2);
+        } else {
+          await expect(commit()).rejects.toMatchObject({ code: 'LIVE_LOT_AUTHORIZATION_CHANGED' });
+          expect(execute).not.toHaveBeenCalled();
+        }
+      },
+    );
+
     it.each(['23505', '23514', '42P01', '40001', 'PMA01', 'not-a-sqlstate'])(
       'keeps unexpected transaction failure fail-closed and sanitizes error code %s',
       async (code) => {
