@@ -179,6 +179,16 @@
   line-height: 1.65;
 }
 
+.ai-confirm-dialog__live-warning {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.ai-confirm-dialog__live-warning p {
+  margin: 0;
+}
+
 .ai-confirm-facts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

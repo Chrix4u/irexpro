@@ -435,6 +435,43 @@ async function gotoAiTrader(
   }
 }
 
+test("places the LIVE start warning title above the explanation", async ({ page }) => {
+  let startRequests = 0;
+  await gotoAiTrader(page, {
+    active: false,
+    noLivePositions: true,
+    brokerPayload: [
+      { ...mockBrokerConnections[0], accountType: "LIVE", brokerId: "pepperstone-ctrader" },
+    ],
+    onStart: () => { startRequests += 1; },
+  });
+
+  await page.getByRole("combobox", { name: "Broker account" }).selectOption(mockBrokerConnections[0].id);
+  await page.getByRole("button", { name: "Start AI Trading", exact: true }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Start AI Trading?" });
+  const warning = dialog.getByRole("status").filter({ hasText: "You selected a real-money LIVE account." });
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText("If certification is incomplete, no session is started.");
+  const geometry = await warning.evaluate((alert) => {
+    const title = alert.querySelector("strong")!.getBoundingClientRect();
+    const walker = document.createTreeWalker(alert, NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      if (!text.textContent?.includes("Confirming requests")) continue;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const description = range.getClientRects()[0];
+      return { titleBottom: title.bottom, descriptionTop: description.top, offset: Math.abs(description.left - title.left) };
+    }
+    throw new Error("LIVE warning explanation not found");
+  });
+  expect(geometry.descriptionTop).toBeGreaterThanOrEqual(geometry.titleBottom);
+  expect(geometry.offset).toBeLessThan(2);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(startRequests).toBe(0);
+  assertNoExternalRequests(page);
+});
+
 test("opens LIVE policy as a scrollable native modal without changing Trade page height", async ({ page }) => {
   await gotoAiTrader(page, {
     active: false,
