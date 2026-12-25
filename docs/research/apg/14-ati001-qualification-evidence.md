@@ -19,16 +19,23 @@ ATI-001 set out to convert correct predictions into retained, realized net profi
 
 **Qualification decision: NO promotion.** F6B meets the computable thresholds on consumed data only; the lineage discipline (APG-002 §"frozen-OOS") requires the fresh-window confirmation before any DEMO_ELIGIBLE status. This is recorded in the model registry posture (below).
 
-## 3. Cost sensitivity (EVAL window)
+## 3. Cost sensitivity (R3 CORRECTED — full recalculation in doc 18)
 
-| Policy | 1× | 2× | Δ |
-| --- | --- | --- | --- |
-| A | −0.048 | −0.162 | −0.114 |
-| C15 | +0.125 | +0.012 | −0.113 |
-| F6B | +0.191 | +0.078 | −0.113 |
-| MPH/ATH/PST/ISS | −0.07..−0.14 | −0.19..−0.24 | ≈ proportional |
+| Policy | 1× | 2× | 3× (stressed) | slope R/(×) |
+| --- | --- | --- | --- | --- |
+| A | −0.048 | −0.162 | −0.275 | −0.113 |
+| C15 | +0.125 | +0.012 | −0.101 | −0.113 |
+| F6B | +0.191 | +0.078 | −0.036 | −0.113 |
+| MPH | −0.143 | −0.236 | −0.335 | −0.096 |
+| ATH | −0.104 | −0.217 | −0.331 | −0.113 |
+| PST | −0.074 | −0.187 | −0.300 | −0.113 |
+| ISS / ISS_COUNTER | −0.108 | −0.221 | −0.334 | −0.113 |
 
-F6B retains positive expectancy at doubled costs; the ranking is cost-stable.
+F6B retains positive expectancy at doubled costs; nothing is positive at the
+pre-registered stressed 3× scenario (all spreads, slippage and commission
+tripled simultaneously); the ranking is cost-stable and the F6B-vs-A paired
+edge is cost-scale-invariant by construction (doc 18 §5.4). The r2 table's
+"≈ proportional" degradation note is superseded by the measured slopes.
 
 ## 4. Statistical confidence and disclosures
 

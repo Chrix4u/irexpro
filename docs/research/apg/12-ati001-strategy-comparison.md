@@ -44,14 +44,29 @@ All policies run under the identical cost model (spread table, 0.2-pip slip, 0.0
 
 F6B vs C15: +0.066R/trade, CI95 [−0.029, +0.179] (trade) / [−0.048, +0.201] (day-clustered) — directionally consistent with APG-004's pooled paired estimate (+0.047..+0.053R), not independently significant on this small window.
 
-### 3.2 Doubled costs (2×; EVAL window)
+### 3.2 Cost sensitivity (R3 CORRECTED — full recalculation in doc 18)
 
-| Policy | mean R/trade | Note |
-| --- | --- | --- |
-| A | −0.162 | |
-| C15 | +0.012 | positive, marginal |
-| **F6B** | **+0.078** | **stays positive at doubled costs** |
-| MPH / ATH / PST / ISS | −0.19..−0.24 | degrade roughly proportionally |
+The r2 version of this table was partial (ATI families lumped into one range,
+no stressed scenario). The corrected table (identical cost assumptions, both
+engines, pre-registered scenarios normal 1× / doubled 2× / stressed 3×):
+
+| Policy | 1× | 2× | 3× (stressed) | slope R/(×) |
+| --- | --- | --- | --- | --- |
+| A | −0.048 | −0.162 | −0.275 | −0.113 |
+| C15 | +0.125 | +0.012 | −0.101 | −0.113 |
+| **F6B** | **+0.191** | **+0.078** | −0.036 | −0.113 |
+| MPH | −0.143 | −0.236 | −0.335 | −0.096 |
+| ATH | −0.104 | −0.217 | −0.331 | −0.113 |
+| PST | −0.074 | −0.187 | −0.300 | −0.113 |
+| ISS | −0.108 | −0.221 | −0.334 | −0.113 |
+| ISS_COUNTER | −0.108 | −0.221 | −0.334 | −0.113 |
+
+At doubled costs only F6B (and marginally C15) remain positive on EVAL; at
+stressed 3× costs nothing is positive on either window. The F6B-vs-A paired
+edge (+0.239R/trade on EVAL, +0.264R/trade on DEV, CIs excluding zero) is
+cost-scale-invariant by construction (the exit-leg cost depends only on
+instrument and stop distance, never on exit time — doc 18 §5.4). Full matrix
+with win rates, PF, MDD, per-instrument shares and the DEV window: doc 18.
 
 ### 3.3 Development view (n=364; MHPE in-sample — diagnostics only)
 
