@@ -470,11 +470,24 @@ test("opens LIVE policy as a scrollable native modal without changing Trade page
   await expect(dialog.getByLabel("Preferred lot size")).toHaveValue("0.04");
   expect(await dialog.evaluate(element => element.matches(":modal"))).toBe(true);
   expect(await trade.evaluate(element => element.scrollHeight)).toBe(height);
-  const scroller = dialog.locator(".live-policy-modal__body");
-  expect(await scroller.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
-  await scroller.evaluate(element => { element.scrollTop = element.scrollHeight; });
-  await expect(dialog.getByRole("button", { name: "Close" })).toBeInViewport();
+  const close = dialog.getByRole("button", { name: "Close" });
+  await expect(close).toBeInViewport();
   await assertNoHorizontalOverflow(page);
+
+  // A tall viewport can fit the entire form. Constrain only its height to
+  // exercise actual overflow without changing the responsive width.
+  const viewport = page.viewportSize()!;
+  const scroller = dialog.locator(".live-policy-modal__body");
+  const overflows = () => scroller.evaluate(element => element.scrollHeight > element.clientHeight);
+  const shorten = !(await overflows());
+  if (shorten) await page.setViewportSize({ width: viewport.width, height: 600 });
+  await expect.poll(overflows).toBe(true);
+  expect(await scroller.evaluate(element => {
+    element.scrollTop = element.scrollHeight;
+    return element.scrollTop;
+  })).toBeGreaterThan(0);
+  await expect(close).toBeInViewport();
+  if (shorten) await page.setViewportSize(viewport);
 
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
