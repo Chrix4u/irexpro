@@ -6582,15 +6582,17 @@ export default function AiTradingPage() {
               ) : (
                 <Alert variant={selectedBroker?.accountType === "LIVE" ? "warning" : "info"}>
                   {selectedBroker?.accountType === "LIVE" ? (
-                    <>
-                      <strong>You selected a real-money LIVE account.</strong>{" "}
-                      Confirming requests this account&apos;s LIVE authorization
-                      from the server and starts the AI only if the provider is
-                      production-verified and all trading gates pass. The AI
-                      may then open and close real-money positions; losses can
-                      exceed the amount expected at a stop in volatile markets.
-                      If certification is incomplete, no session is started.
-                    </>
+                    <div className="ai-confirm-dialog__live-warning">
+                      <strong>You selected a real-money LIVE account.</strong>
+                      <p>
+                        Confirming requests this account&apos;s LIVE authorization
+                        from the server and starts the AI only if the provider is
+                        production-verified and all trading gates pass. The AI
+                        may then open and close real-money positions; losses can
+                        exceed the amount expected at a stop in volatile markets.
+                        If certification is incomplete, no session is started.
+                      </p>
+                    </div>
                   ) : (
                     <>
                       Once started, the AI may open, manage and close positions
