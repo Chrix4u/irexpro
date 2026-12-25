@@ -1,0 +1,129 @@
+/**
+ * IREX-ATI-001 §9 — AdaptiveTradingIntelligencePanel tests.
+ */
+import '@testing-library/jest-dom';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { AdaptiveTradingIntelligencePanel } from './AdaptiveTradingIntelligencePanel';
+
+function mockFetch(body: unknown, ok = true) {
+  const globalRef = globalThis as { fetch?: unknown };
+  globalRef.fetch = jest.fn(async () => ({
+    ok,
+    status: ok ? 200 : 500,
+    json: async () => body,
+  }));
+}
+
+const STATUS = {
+  operatingMode: { demo: 'SHADOW', live: 'DISABLED' },
+  mhpe: { mode: 'SHADOW', tier: 'EMPIRICAL_GBT', registryVersion: 'ati-mhpe-20261225', horizons: [1, 2, 3, 5, 10, 15, 20, 30, 60, 120] },
+  counterEngine: { demoMode: 'SHADOW', liveMode: 'DISABLED', liveExecutionPossible: false },
+  liveReachable: false,
+  families: {},
+  userPreference: { demo: 'INTELLIGENT_AUTOMATIC', live: 'INTELLIGENT_AUTOMATIC' },
+  researchMode: 'SHADOW',
+  positions: [
+    {
+      positionId: 'pos-1',
+      accountType: 'DEMO',
+      family: 'ATH',
+      lifecycleState: 'PROFIT_ACCUMULATING',
+      currentNetR: 0.42,
+      peakNetR: 0.8,
+      profitRetention: 0.525,
+      recommendedAction: 'TIGHTEN_STOP',
+      decisionExplanation: 'ATH managing: trail 1.5×ATR15 at 0.35R.',
+      reason: 'ATH_PULLBACK_HOLD',
+      executed: false,
+      mode: 'SHADOW',
+      dominantDirection: 'BULLISH',
+      dominantConfidence: 0.61,
+      expectedNetR: { h5: 0.04, h15: 0.09, h30: 0.02 },
+      continuationProbability30: 0.58,
+      reversalProbability30: 0.22,
+      counterEvaluation: null,
+      observedAtISO: '2026-12-25T09:00:00Z',
+    },
+  ],
+  forecasts: [
+    {
+      instrument: 'EURUSD',
+      observedAtISO: '2026-12-25T09:00:00Z',
+      dominantDirection: 'BULLISH',
+      dominantConfidence: 0.61,
+      horizons: [
+        { horizonMinutes: 5, bullishProbability: 0.48, bearishProbability: 0.3, neutralProbability: 0.22, expectedMovePips: 1.4, expectedNetReturnR: 0.04, moveSigmaPips: 4.2, reversalProbability: 0.2, continuationProbability: 0.3, expectedMfeAtr: 0.5, expectedMaeAtr: 0.5, source: 'GBT' },
+      ],
+    },
+  ],
+  stats: { decisions: 12, idempotentSkips: 30, containedErrors: 0 },
+};
+
+describe('AdaptiveTradingIntelligencePanel', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('renders the compact section: modes, engine tier, LIVE structural note', async () => {
+    mockFetch(STATUS);
+    render(<AdaptiveTradingIntelligencePanel accountType="DEMO" />);
+    expect(await screen.findByTestId('ati-status-mode')).toHaveTextContent('SHADOW');
+    expect(screen.getByTestId('ati-status-engine')).toHaveTextContent('EMPIRICAL_GBT');
+    expect(screen.getByTestId('ati-status-mode')).toHaveTextContent(
+      /LIVE execution is structurally unavailable/i,
+    );
+  });
+
+  test('renders per-position intelligence: profit retention, probabilities, recommended action, explanation', async () => {
+    mockFetch(STATUS);
+    render(<AdaptiveTradingIntelligencePanel accountType="DEMO" />);
+    expect(await screen.findByTestId('ati-position-pos-1')).toHaveTextContent('ATH');
+    expect(screen.getByTestId('ati-position-pos-1')).toHaveTextContent('+0.42R');
+    expect(screen.getByTestId('ati-position-pos-1')).toHaveTextContent('53%'); // retention
+    expect(screen.getByTestId('ati-position-pos-1')).toHaveTextContent('Tighten protective stop');
+    expect(screen.getByTestId('ati-position-pos-1')).toHaveTextContent(/trail 1\.5×ATR15/);
+    expect(screen.getByTestId('ati-position-pos-1')).toHaveTextContent('continuation 58%');
+  });
+
+  test('filters positions by account type (DEMO vs LIVE independent)', async () => {
+    mockFetch(STATUS);
+    render(<AdaptiveTradingIntelligencePanel accountType="LIVE" />);
+    await waitFor(() => expect(screen.getByTestId('ati-positions-empty')).toBeInTheDocument());
+    expect(screen.queryByTestId('ati-position-pos-1')).toBeNull();
+  });
+
+  test('the multi-horizon forecast panel is collapsed by default and expands', async () => {
+    mockFetch(STATUS);
+    render(<AdaptiveTradingIntelligencePanel accountType="DEMO" />);
+    await screen.findByTestId('ati-status-mode');
+    expect(screen.queryByTestId('ati-forecast-panel')).toBeNull();
+    fireEvent.click(screen.getByTestId('ati-forecast-toggle'));
+    expect(screen.getByTestId('ati-forecast-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('ati-forecast-table-EURUSD')).toHaveTextContent('5m');
+    expect(screen.getByTestId('ati-forecast-table-EURUSD')).toHaveTextContent('48%');
+    expect(screen.getByTestId('ati-forecast-panel')).toHaveTextContent(/risk of loss/i);
+  });
+
+  test('the settings modal edits the per-account-type strategy preference (§9)', async () => {
+    mockFetch(STATUS);
+    render(<AdaptiveTradingIntelligencePanel accountType="DEMO" />);
+    await screen.findByTestId('ati-status-preference');
+    fireEvent.click(screen.getByTestId('ati-settings-open'));
+    expect(screen.getByTestId('ati-settings-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('ati-mode-QUICK_PROFIT')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ati-mode-QUICK_PROFIT'));
+    fireEvent.click(screen.getByTestId('ati-settings-save'));
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        '/api/v1/trading/ati/preferences',
+        expect.objectContaining({ method: 'PUT' }),
+      );
+    });
+  });
+
+  test('unavailability degrades honestly without claiming system failure', async () => {
+    mockFetch({}, false);
+    render(<AdaptiveTradingIntelligencePanel accountType="DEMO" />);
+    expect(await screen.findByTestId('ati-status-error')).toHaveTextContent('Status unavailable');
+  });
+});
