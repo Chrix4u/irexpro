@@ -122,7 +122,8 @@ head -3 "$WORK/apg4-export.stderr"
 (cd "$REPO" && node apps/api/node_modules/ts-node/dist/bin.js --transpile-only \
   -O '{"module":"commonjs"}' apps/api/scripts/apg-replay-v2.ts \
   --input "$WORK/apg4-export.jsonl" --policies A,C15,F6B \
-  --out "$WORK/apg4-replay-outcomes.jsonl" --summary "$WORK/apg4-replay-summary.json" 2>&1 | tail -5)
+  --dump-outcomes "$WORK/apg4-replay-outcomes.jsonl" \
+  --summary "$WORK/apg4-replay-summary.json" 2>&1 | tail -5)
 echo "replay exit=$? (engine consumes the corrected export; fixture data is synthetic"
 echo "so the numbers are meaningless economically — this proves the BRIDGE only)"
 echo

@@ -36,10 +36,14 @@ The ATI-001 directive requires forensic analysis of the most recent 100–500 AC
 
 ```bash
 # 1) Export the most recent ~30 days of CLOSED cTrader trades with exit facts
-psql "$READONLY_DATABASE_URL" \
+#    R3 CORRECTED command — the r2 form above used `-o` with a script that is
+#    now known-broken (doc 17: alias, multiline \copy, ledger join, schema,
+#    output purity). Use the corrected two-mode form:
+psql -q "$READONLY_DATABASE_URL" \
   -v from_date="'2026-11-25'" -v to_date="'2026-12-26'" \
-  -f scripts/apg/ati1-actual-trade-forensics-export.sql \
-  -o /tmp/ati1-actual-lifecycles.jsonl
+  -v out_path=/tmp/ati1-actual-lifecycles.jsonl \
+  -f scripts/apg/ati1-actual-trade-forensics-export.sql
+# (or the VPS forced-command wrapper: `export-ati1 2026-11-25 2026-12-26` — doc 21)
 
 # 2) (Optional, recommended) regime labels via the frozen replay engine
 npx ts-node --transpile-only -O '{"module":"commonjs"}' apps/api/scripts/apg-replay-v2.ts \
