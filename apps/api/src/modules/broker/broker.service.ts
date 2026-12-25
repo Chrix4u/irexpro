@@ -2019,7 +2019,7 @@ export class BrokerService {
         leverage: account.leverage,
         currency: account.currency,
         openPositionsCount: counts.positionCount,
-        source: 'on-demand-live-policy-authorization',
+        source: 'live-policy-authorization',
       });
     }
     return { connection, ...counts };

@@ -3617,6 +3617,9 @@ export default function AiTradingPage() {
           <DailyLossProtectionNotice
             brokerConnectionId={selectedBroker.id}
             accountType={selectedBroker.accountType === "LIVE" ? "LIVE" : "DEMO"}
+            livePolicySettings={selectedBroker.brokerId === "pepperstone-ctrader" && selectedBroker.accountType === "LIVE"
+              ? <AccountLiveRiskPolicy brokerConnectionId={selectedBroker.id} />
+              : null}
           />
         )}
         {selectedBroker?.brokerId === "pepperstone-ctrader" &&
@@ -3834,12 +3837,6 @@ export default function AiTradingPage() {
                       ? " · You may adjust this allocation while stopped; restarting still requires an explicit risk reset."
                       : ""}
                 </span>
-                {selectedBroker?.brokerId === "pepperstone-ctrader" &&
-                  selectedBroker.accountType === "LIVE" ? (
-                    <div id="live-account-risk-policy">
-                      <AccountLiveRiskPolicy key={selectedBroker.id} brokerConnectionId={selectedBroker.id} />
-                    </div>
-                  ) : null}
                 </div>
               </Card>
 
