@@ -147,6 +147,11 @@ def main() -> int:
     parser.add_argument("--data-dir", default="/home/z/my-project/scripts/replay-data")
     parser.add_argument("--out", default="artifacts/apg/replay-lifecycles.jsonl")
     parser.add_argument("--per-day", type=int, default=3)
+    parser.add_argument("--seed-step", type=int, default=97,
+                        help="candidate-minute scan step; 37 = the DENSE corpus variant "
+                             "used for every APG-002/003/004 evaluation window "
+                             "(verified: reproduces the APG-003 fresh set 35/35 and "
+                             "the APG-004 final set 10/10 exactly)")
     parser.add_argument("--instruments", default="EURUSD,USDJPY,GBPUSD,AUDUSD,USDCHF,USDCAD")
     args = parser.parse_args()
 
@@ -158,7 +163,9 @@ def main() -> int:
             print(f"skip {instrument}: {path} not found")
             continue
         candles = load_candles(path)
-        lifecycles = build_lifecycles(candles, instrument, per_day=args.per_day)
+        lifecycles = build_lifecycles(candles, instrument,
+                                      per_day=args.per_day,
+                                      seed_step=args.seed_step)
         print(f"{instrument}: {len(lifecycles)} lifecycles from {len(candles)} candles")
         all_lifecycles.extend(lifecycles)
 

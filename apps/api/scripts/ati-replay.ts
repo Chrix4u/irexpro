@@ -49,6 +49,7 @@ import { ATI_FAMILY_MANAGERS } from '../src/modules/trading/ati/ati-strategies';
 import { selectStrategy } from '../src/modules/trading/ati/ati-strategy-selector';
 import { evaluateCounterPosition } from '../src/modules/trading/ati/ati-counter-engine';
 import {
+  ATI_REASON_CODES,
   AtiHorizonMinutes,
   AtiManagementAction,
   AtiManagementInput,
@@ -84,7 +85,7 @@ interface ReplayLifecycle {
   candles: Array<{ t: string; o: number; h: number; l: number; c: number; spread?: number }>;
 }
 
-type PolicyKey = 'MPH' | 'ATH' | 'PST' | 'ISS' | 'ISS_COUNTER';
+type PolicyKey = 'MPH' | 'MPH_P2L' | 'ATH' | 'PST' | 'ISS' | 'ISS_COUNTER';
 
 interface PolicyState {
   exited: boolean;
@@ -225,7 +226,7 @@ function bootstrapPairedCi(deltas: number[], seed = 20261225, n = 1000): { mean:
 
 // ─── Family policy evaluation per lifecycle ─────────────────────────────────
 
-function familyPolicyTick(
+function buildManagementInput(
   family: AtiStrategyFamily,
   life: ReplayLifecycle,
   postEntryCandles: ApgM1Candle[],
@@ -234,7 +235,7 @@ function familyPolicyTick(
   settings: AtiRuntimeSettings,
   exitCost: number,
   stopDistance: number,
-): AtiManagementAction {
+): AtiManagementInput {
   const sign = life.direction === 'BUY' ? 1 : -1;
   let currentR = 0;
   let peakR = -Infinity;
@@ -284,7 +285,180 @@ function familyPolicyTick(
     exitCostR: exitCost,
     stopDistance,
   };
-  return ATI_FAMILY_MANAGERS[family](input);
+  return input;
+}
+
+// ─── R3 research challenger: MPH_P2L (profit-to-loss repair; doc 20) ───────
+// Harness-side challenger in the APG E-family tradition (research policies
+// live in the engine; production families stay in ati-strategies.ts). The
+// helpers below are EXACT copies of the module-private ati-strategies.ts
+// helpers (verified side-by-side); the manager is stateless per call.
+
+const MPH_P2L_PARAMS = {
+  /** Momentum-scaled target: target rises by up to this much (R) when the
+   *  short-horizon forecast agrees with the position (hold into strength). */
+  momTargetBonusR: 0.25,
+  /** Hard cap on the scaled target (R). */
+  targetCapR: 0.60,
+  /** Target FLOOR (R) — the registered repair. The production target is
+   *  cost-driven (~0.18–0.20R): costs consume ~30% of every win and the
+   *  payoff ratio lands at 0.25–0.27 vs the ~2.0 breakeven requirement at
+   *  a 0.67 win rate. The 0.5R floor (DEV sweep, doc 20 §3) raises meanWin
+   *  +0.24→+0.32R, payoff 0.34→0.44 and net −0.136→−0.118R/trade while the
+   *  win rate DROPS 0.607→0.582 — a profit-to-loss repair, not a win-rate
+   *  patch. 0.8/1.2 floors saturate (identical means) — 0.5 is the knee. */
+  minTargetR: 0.50,
+  /** Bar-close adverse R that ARMS the hard early stop (stateless re-arm). */
+  armAdverseR: 0.40,
+  /** The armed hard stop sits at this adverse-R PRICE level — a barrier
+   *  fill realizes ≈ −0.55R − cost instead of the next-open early cut that
+   *  realized −0.71R on average (DEV anatomy, doc 20 §2). */
+  cutLevelR: 0.55,
+  /** Remainder trail: C15-family 1.5×ATR(15) from the favourable peak. */
+  trailAtrMult: 1.5,
+  trailActivationBars: 15,
+};
+
+function atrOfH(candles: AtiManagementInput['candles'], bars: number): number {
+  const n = candles.length;
+  const win = candles.slice(Math.max(0, n - bars));
+  return win.reduce((a, c) => a + (c.high - c.low), 0) / Math.max(1, win.length);
+}
+
+function rOfPriceH(input: AtiManagementInput, price: number): number {
+  const sign = input.facts.direction === 'BUY' ? 1 : -1;
+  return ((price - input.facts.entryPrice) * sign) / Math.max(1e-12, input.stopDistance);
+}
+
+function momentumAgreementH(input: AtiManagementInput): number {
+  const f = input.forecast;
+  if (!f) return 0;
+  const h1 = f.horizons[1];
+  const h5 = f.horizons[5];
+  if (!h1 || !h5) return 0;
+  const sign = input.facts.direction === 'BUY' ? 1 : -1;
+  const bull = (h1.bullishProbability + h5.bullishProbability) / 2;
+  const bear = (h1.bearishProbability + h5.bearishProbability) / 2;
+  return sign * (bull - bear);
+}
+
+/** MPH_P2L — the R3 profit-to-loss repair of MPH (doc 20). Every change
+ *  targets the payoff ratio, NOT the win rate:
+ *  P1 momentum-scaled target (hold into agreement, harvest into opposition);
+ *  P2 half-harvest at target + 1.5×ATR(15) trail on the remainder (adds the
+ *     right tail MPH structurally lacks; the harness locks the realized
+ *     half and stops the remainder at the fill);
+ *  P3 barrier-level hard early stop (armed at −0.40R close, stop at the
+ *     −0.55R price level) replacing the next-open early cut.
+ *  It reuses the production MPH config for the base target geometry. */
+function manageMphP2L(input: AtiManagementInput): AtiManagementAction {
+  const cfg = input.config.mph;
+  const n = input.candles.length;
+  const atr15 = n ? atrOfH(input.candles, 15) : 0;
+  const sign = input.facts.direction === 'BUY' ? 1 : -1;
+  // R3 doc 20 §3 sweep hooks (research only; defaults = the registered v2)
+  const p2lBonusR = Number(flag('p2l-target-bonus') ?? MPH_P2L_PARAMS.momTargetBonusR);
+  const p2lCapR = Number(flag('p2l-target-cap') ?? MPH_P2L_PARAMS.targetCapR);
+  const p2lBaseCapR = Number(flag('p2l-base-cap') ?? cfg.maxTargetR);
+  const p2lMinTargetR = Number(flag('p2l-min-target') ?? MPH_P2L_PARAMS.minTargetR);
+
+  // P3: barrier-level hard early stop (stateless: re-armed every tick while
+  // the close is between the arm level and the cut level; the harness
+  // never-widens, so the proposal sticks once accepted).
+  if (input.currentR <= -MPH_P2L_PARAMS.armAdverseR) {
+    const cutPrice = input.facts.entryPrice
+      - sign * MPH_P2L_PARAMS.cutLevelR * input.stopDistance;
+    if (sign === 1 ? cutPrice < input.candles[n - 1].close
+                   : cutPrice > input.candles[n - 1].close) {
+      return {
+        kind: 'TIGHTEN_STOP',
+        proposedStopPrice: cutPrice,
+        reason: ATI_REASON_CODES.MPH_EARLY_CUT,
+        explanation:
+          `P2L hard early stop armed: close ${input.currentR.toFixed(2)}R ≤ ` +
+          `−${MPH_P2L_PARAMS.armAdverseR}R; stop placed at the −${MPH_P2L_PARAMS.cutLevelR}R ` +
+          `level (barrier fill, not next-open cut).`,
+      };
+    }
+    // bar already closed beyond the level — fall back to an immediate cut
+    return {
+      kind: 'CLOSE_FULL',
+      reason: ATI_REASON_CODES.MPH_EARLY_CUT,
+      explanation:
+        `Adverse close ${input.currentR.toFixed(2)}R beyond the ` +
+        `−${MPH_P2L_PARAMS.cutLevelR}R level — immediate cut (barrier missed).`,
+    };
+  }
+
+  // Base target: production MPH geometry (cost-adjusted + volatility floor).
+  const costTarget = input.exitCostR * cfg.targetCostMultiple + cfg.minNetHarvestR;
+  const volFloor = 0.12 * (atr15 / Math.max(1e-12, input.stopDistance));
+  const baseTarget = Math.min(p2lBaseCapR < 1 ? Math.max(p2lBaseCapR, p2lMinTargetR) : p2lBaseCapR,
+    Math.max(costTarget, volFloor, cfg.minNetHarvestR + input.exitCostR, p2lMinTargetR));
+
+  // P1: momentum-scaled target — hold into agreement (bigger target),
+  // harvest at the base target into opposition/neutral.
+  const mom = momentumAgreementH(input);
+  const target = Math.min(p2lCapR, baseTarget + Math.max(0, mom) * p2lBonusR);
+
+  // P2 (v2): FULL harvest at the momentum-scaled target. The R3 v1
+  //  (half-harvest + 1.5×ATR remainder trail) DID repair the loss side
+  //  (payoff 0.27→0.35, mean loss −0.89R→−0.72R, full stops 52→4 on DEV)
+  //  but the micro-target + wide-trail remainder structurally exits at
+  //  breakeven, giving back the win side (win rate 0.67→0.60, net −49.1R→
+  //  −50.8R). v2 keeps the loss-side repair (P3) and the momentum-scaled
+  //  target (P1) with FULL harvest — measured in doc 20 §3.
+  if (input.currentR >= target) {
+    return {
+      kind: 'HARVEST_FULL',
+      reason: ATI_REASON_CODES.MPH_TARGET_REACHED,
+      explanation:
+        `P2L harvest at ${input.currentR.toFixed(2)}R ≥ target ${target.toFixed(2)}R ` +
+        `(base ${baseTarget.toFixed(2)}R${mom > 0 ? ` + momentum bonus ${mom.toFixed(2)}` : ''}).`,
+    };
+  }
+
+  // Momentum-opposed small-profit harvest (production MPH rule 3, kept —
+  // harvesting into opposition protects the small win).
+  if (mom <= -0.25 && input.currentR >= input.exitCostR + 0.01) {
+    return {
+      kind: 'HARVEST_FULL',
+      reason: ATI_REASON_CODES.MPH_TARGET_REACHED,
+      explanation:
+        `Short-horizon momentum against the position (${mom.toFixed(2)}) while net ` +
+        `positive — harvesting the small profit.`,
+    };
+  }
+
+  // Small-profit protective trail pre-target (production MPH rule 4, kept):
+  // tight 0.9×ATR(15) trail from the peak once net-profitable — locks partial
+  // gains on pullbacks that never reach the target.
+  if (input.currentR >= cfg.trailActivationR + input.exitCostR && atr15 > 0) {
+    const peak = sign === 1
+      ? Math.max(input.facts.entryPrice, ...input.candles.map((c) => c.high))
+      : Math.min(input.facts.entryPrice, ...input.candles.map((c) => c.low));
+    const trail = sign === 1
+      ? peak - cfg.trailAtrFraction * atr15
+      : peak + cfg.trailAtrFraction * atr15;
+    const trailR = rOfPriceH(input, trail);
+    if (trailR >= input.exitCostR) {
+      return {
+        kind: 'TIGHTEN_STOP',
+        proposedStopPrice: trail,
+        reason: ATI_REASON_CODES.MPH_TRAIL,
+        explanation:
+          `P2L small-profit trail: peak − ${cfg.trailAtrFraction}×ATR(15) = ` +
+          `${trailR.toFixed(2)}R (net floor ${input.exitCostR.toFixed(2)}R).`,
+      };
+    }
+  }
+
+  return {
+    kind: 'HOLD',
+    reason: ATI_REASON_CODES.HOLD_NO_ACTION,
+    explanation:
+      `MPH_P2L holding: gross ${input.currentR.toFixed(2)}R below target ${target.toFixed(2)}R.`,
+  };
 }
 
 // ─── Main replay loop ───────────────────────────────────────────────────────
@@ -295,7 +469,7 @@ async function main() {
   const outDir = flag('out-dir') ?? '';
   const artifactsDir = flag('artifacts-dir');
   const costScale = Number(flag('cost-scale') ?? '1');
-  const policiesArg = (flag('policies') ?? 'MPH,ATH,PST,ISS,ISS_COUNTER').split(',').map((s) => s.trim().toUpperCase());
+  const policiesArg = (flag('policies') ?? 'MPH,MPH_P2L,ATH,PST,ISS,ISS_COUNTER').split(',').map((s) => s.trim().toUpperCase());
   const userMode = (flag('user-mode') ?? 'INTELLIGENT_AUTOMATIC') as AtiUserStrategyMode;
   if (!lifecyclesPath || !corpusDir || !outDir) {
     console.error('usage: --lifecycles --corpus-dir --out-dir [--artifacts-dir] [--cost-scale] [--policies] [--user-mode]');
@@ -319,7 +493,7 @@ async function main() {
 
   const corpus = new Corpus(corpusDir);
   const policyKeys = policiesArg.filter((p): p is PolicyKey =>
-    ['MPH', 'ATH', 'PST', 'ISS', 'ISS_COUNTER'].includes(p));
+    ['MPH', 'MPH_P2L', 'ATH', 'PST', 'ISS', 'ISS_COUNTER'].includes(p));
 
   const outcomes: Outcome[] = [];
   const forecastCache = new Map<string, ReturnType<AtiMhpeEngine['forecast']>>();
@@ -347,7 +521,7 @@ async function main() {
     for (const p of policyKeys) {
       states.set(p, {
         exited: false, exitR: null, exitMinute: null, reason: 'RUN_TO_END',
-        stopPrice: life.stopLoss, family: p === 'MPH' ? 'MPH' : p === 'ATH' ? 'ATH' : p === 'PST' ? 'PST' : null,
+        stopPrice: life.stopLoss, family: p === 'MPH' || p === 'MPH_P2L' ? 'MPH' : p === 'ATH' ? 'ATH' : p === 'PST' ? 'PST' : null,
         lastReversalMinute: null, reversalsToday: 0, reentriesToday: 0, consecutiveFlips: 0,
         counterNetR: null, counterKind: null,
       });
@@ -439,9 +613,12 @@ async function main() {
         }
 
         const family = st.family ?? 'ATH';
-        const action = familyPolicyTick(
+        const managementInput = buildManagementInput(
           family, life, postEntry, m, forecast, settings, exitCost, distance,
         );
+        const action = key === 'MPH_P2L'
+          ? manageMphP2L(managementInput)
+          : ATI_FAMILY_MANAGERS[family](managementInput);
 
         if (action.kind === 'CLOSE_FULL' || action.kind === 'HARVEST_FULL') {
           const next = life.candles[m + 1];
