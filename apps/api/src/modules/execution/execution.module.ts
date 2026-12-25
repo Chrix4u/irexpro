@@ -46,6 +46,14 @@ import { AuditModule } from '../audit/audit.module';
 import { ExecutionControlModule } from '../execution-control/execution-control.module';
 import { ExecutionAuthorityModule } from '../execution-authority/execution-authority.module';
 import { DailyRiskPeriodModule } from './daily-risk-period.module';
+// IREX-ATI-001 wiring fix: the deployed 5s protection loop hosts the
+// optional APG/ATI observer injections, but its host module never imported
+// the modules that PROVIDE them — the optional parameters silently resolved
+// to undefined, so the APG observation hook (APG-001..004) was a structural
+// no-op in the composed application. Importing the leaf modules here makes
+// the observers actually injectable (acyclic: neither imports this module).
+import { ApgModule } from '../trading/apg/apg.module';
+import { AtiModule } from '../trading/ati/ati.module';
 import { TradeIntentService } from './services/trade-intent.service';
 // Round 6 live-execution completion (§3/§4): the portfolio allocation
 // engine + the deterministic fail-closed position-sizing engine.
@@ -129,6 +137,12 @@ import { DemoProtectedProfitRunnerOrchestrator } from './reconciliation/demo-pro
     // stacked onto the existing RiskModule cycle.
     ExecutionAuthorityModule,
     DailyRiskPeriodModule,
+    // IREX-ATI-001 wiring fix (see import block comment): the observer
+    // providers for the deployed 5s loop live here, so their modules must be
+    // imported HERE for the optional injections to resolve. Verified with a
+    // reflect-metadata regression spec (execution-module-observers.spec.ts).
+    ApgModule,
+    AtiModule,
   ],
   controllers: [ExecutionController, ExecutionConfirmationController],
   providers: [
