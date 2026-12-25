@@ -3403,7 +3403,6 @@
   justify-content: space-between;
   gap: 0.65rem;
 }
-.live-policy__heading { flex: 1 1 12rem; min-width: 0; }
 .live-policy__eyebrow {
   display: block;
   color: var(--text-muted);
@@ -3415,7 +3414,7 @@
 .live-policy h3, .live-policy h4, .live-policy p { margin: 0; }
 .live-policy h3 { font-size: 1.05rem; font-weight: 700; letter-spacing: -0.02em; }
 .live-policy h4 { font-size: 0.88rem; font-weight: 700; }
-.live-policy__heading p, .live-policy__note, .live-policy__feedback, .live-policy__field small {
+.live-policy__note, .live-policy__feedback, .live-policy__field small {
   color: var(--text-secondary);
   font-size: 0.76rem;
   line-height: 1.5;
@@ -3591,3 +3590,67 @@
 .live-policy__feedback:not(.live-policy__feedback--visible) { margin: 0; height: 0; }
 .live-policy__feedback--visible { padding: 0.65rem; border: 1px solid var(--border); border-radius: 9px; }
 .live-policy__feedback--visible[role="alert"] { border-inline-start: 3px solid var(--danger, #dc2626); }
+
+/* Native modal keeps the Trade page inert and restores its compact layout. */
+body:has(.live-policy-modal[open]) { overflow: hidden; }
+
+.live-policy-modal {
+  box-sizing: border-box;
+  width: min(48rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-card, var(--card));
+  color: var(--text-primary);
+  box-shadow: 0 20px 70px rgb(0 0 0 / 35%);
+}
+.live-policy-modal[open] { display: flex; flex-direction: column; }
+.live-policy-modal::backdrop { background: rgb(6 13 25 / 65%); }
+.live-policy-modal__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: clamp(0.875rem, 2vw, 1.25rem);
+  border-bottom: 1px solid var(--border);
+}
+.live-policy-modal__header h3 { margin: 0.2rem 0; font-size: 1.1rem; }
+.live-policy-modal__header p { margin: 0; color: var(--text-secondary); font-size: 0.8rem; }
+.live-policy-modal__header button { flex: 0 0 auto; }
+.live-policy-modal__body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.live-policy-modal .live-policy { border: 0; border-radius: 0; }
+.live-policy-modal__header button:focus-visible,
+.risk-settings__row button:focus-visible {
+  outline: 2px solid var(--brand, #0d9488);
+  outline-offset: 3px;
+}
+.live-policy-modal__header button:disabled { opacity: 0.6; cursor: not-allowed; }
+
+
+.risk-settings { display: grid; gap: 0.65rem; min-width: 0; }
+.risk-settings h3, .risk-settings h4, .risk-settings p { margin: 0; }
+.risk-settings h3 { font-size: 0.95rem; }
+.risk-settings__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-card, var(--card));
+}
+.risk-settings__row h4 { font-size: 0.83rem; }
+.risk-settings__row p { color: var(--text-secondary); font-size: 0.8rem; }
+.risk-settings__row button { flex: 0 0 auto; }
+.risk-settings__advanced { padding: 0.7rem; border: 1px solid var(--border); border-radius: 10px; }
+.risk-settings__advanced summary { cursor: pointer; font-weight: 650; font-size: 0.85rem; }
+.risk-settings__advanced[open] > :not(summary) { margin-top: 0.75rem; }
+.live-policy-modal .risk-settings__daily-editor {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}

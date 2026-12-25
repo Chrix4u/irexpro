@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { RiskSettingsDialog } from "./RiskSettingsDialog";
 
 type Policy = {
   version: 1;
@@ -101,6 +102,9 @@ function approvalStatus(view: View): "approved" | "pending" | "stale" | "unavail
 }
 
 function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string }) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const advancedRef = useRef<HTMLDetailsElement>(null);
   const [view, setView] = useState<View | null>(null);
   const [draft, setDraft] = useState<Policy>(empty);
   const [status, setStatus] = useState<"idle" | "loading" | "ready" | "saving" | "saved" | "error">("idle");
@@ -117,35 +121,23 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
       ? `Maximum lots per order cannot exceed ${Number(lotCapMaximum)} lots.`
       : `Enter a maximum from 1 to ${Number(lotCapMaximum)} lots, with up to two decimal places.`
     : null;
-  function loadDraft(policy: Policy) {
+  const loadDraft = useCallback((policy: Policy, reported?: View["independentLimits"]) => {
     setDraft({ version: 1, maxTradeRiskPercent: policy.maxTradeRiskPercent,
       maxDailyLossPercent: policy.maxDailyLossPercent, maxEffectiveLeverage: policy.maxEffectiveLeverage,
       preferredLots: policy.preferredLots,
       ...(policy.maxLotsPerOrder !== undefined ? { maxLotsPerOrder: policy.maxLotsPerOrder } : {}),
       ...(policy.maxConcurrentPositions !== undefined ? { maxConcurrentPositions: policy.maxConcurrentPositions } : {}) });
-    setReducePercent(policy.currencyExposureReducePercent?.toString() ?? "");
-    setBlockPercent(policy.currencyExposureBlockPercent?.toString() ?? "");
+    setReducePercent(policy.currencyExposureReducePercent?.toString() ?? reported?.currencyExposureReducePercent ?? "");
+    setBlockPercent(policy.currencyExposureBlockPercent?.toString() ?? reported?.currencyExposureBlockPercent ?? "");
     setAcknowledged(false);
-  }
+  }, []);
   function editDraft(update: Partial<Policy>) {
     setDraft(previous => ({ ...previous, ...update }));
     setAcknowledged(false);
   }
   const generation = useRef(0);
   const endpoint = "/execution/account-live-risk-policy";
-  useEffect(() => {
-    generation.current++;
-    setView(null);
-    setDraft(empty);
-    setReducePercent("");
-    setBlockPercent("");
-    setAcknowledged(false);
-    setStatus("idle");
-    setMessage("");
-    return () => { generation.current++; };
-  }, [brokerConnectionId]);
-
-  async function load() {
+  const load = useCallback(async () => {
     const request = ++generation.current;
     setStatus("loading");
     setView(null);
@@ -157,7 +149,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
       if (request !== generation.current) return;
       if (!isView(response)) throw Error("Unavailable");
       setView(response);
-      loadDraft(response.proposal ?? response.active);
+      loadDraft(response.proposal ?? response.active, !response.proposal && response.ownerAuthorizationLimits ? response.independentLimits : undefined);
       setStatus("ready");
     } catch {
       if (request === generation.current) {
@@ -165,7 +157,12 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
         setMessage("Account risk settings unavailable. Try loading again.");
       }
     }
-  }
+  }, [brokerConnectionId, loadDraft]);
+
+  useEffect(() => {
+    void load();
+    return () => { generation.current++; };
+  }, [load]);
 
   async function save() {
     const capacity = draft.maxConcurrentPositions ?? 1;
@@ -180,6 +177,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
     }
     const reviewRequested = Number(draft.maxLotsPerOrder ?? "1") > 1 || capacity > 1 || reducePercent !== "" || blockPercent !== "" || acknowledged;
     if (reviewRequested && (!reducePercent || !blockPercent || !acknowledged)) {
+      if ((!reducePercent || !blockPercent) && advancedRef.current) advancedRef.current.open = true;
       setMessage("Choose both exposure thresholds and acknowledge the exact proposal before requesting review.");
       return;
     }
@@ -232,6 +230,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
       return;
     }
     if (!acknowledged || !reducePercent || !blockPercent) {
+      if ((!reducePercent || !blockPercent) && advancedRef.current) advancedRef.current.open = true;
       setMessage("Choose both exposure thresholds and acknowledge the exact settings before authorizing.");
       return;
     }
@@ -244,6 +243,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
         draft.maxEffectiveLeverage > Math.min(limits.maxEffectiveLeverage, view.brokerLeverage) ||
         lots < 0.01 || lots > 1 || reduce <= 0 || block <= reduce ||
         reduce > limits.maxCurrencyExposureReducePercent || block > limits.maxCurrencyExposureBlockPercent) {
+      if (advancedRef.current) advancedRef.current.open = true;
       setMessage("Selected values must fit the displayed limits. Reduction must be below blocking; trade risk cannot exceed daily loss.");
       return;
     }
@@ -285,22 +285,23 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
     }
   }
 
+  function dismiss() {
+    if (status === "saving") return;
+    if (view) loadDraft(view.proposal ?? view.active, !view.proposal && view.ownerAuthorizationLimits ? view.independentLimits : undefined);
+    setOpen(false);
+  }
+
   const busy = status === "loading" || status === "saving";
   const ownerLimits = view?.ownerAuthorizationLimits;
   const requiresCapacityReview = (draft.maxConcurrentPositions ?? 1) > (ownerLimits?.maxConcurrentPositions ?? 1);
   const approval = view ? approvalStatus(view) : "unavailable";
-  return (
+  const panel = open ? (
     <section aria-label="LIVE lot policy" className="live-policy">
-      <header className="live-policy__header">
-        <div className="live-policy__heading">
-          <span className="live-policy__eyebrow">LIVE account · Risk management</span>
-          <h3>Trading risk policy</h3>
-          <p>Review and update the limits for this account.</p>
-        </div>
+      <div className="live-policy__header">
         <button type="button" onClick={() => void load()} disabled={busy} className="live-policy__refresh">
-          {status === "loading" ? "Loading policy…" : status === "error" && !view ? "Retry LIVE risk policy" : "LIVE risk policy settings"}
+          {status === "loading" ? "Loading policy…" : status === "error" && !view ? "Retry LIVE risk policy" : "Refresh LIVE risk policy"}
         </button>
-      </header>
+      </div>
       <div className="live-policy__status">
         <span className={`live-policy__indicator live-policy__indicator--${approval}`} aria-hidden="true" />
         <span role="status" aria-label="LIVE risk policy status">
@@ -316,26 +317,29 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
         <>
           {approval === "stale" && <p className="live-policy__notice" role="alert">The approved policy is stale; new exposure is blocked pending review. Values below are baseline limits, not an active approval.</p>}
           {approval === "approved" && <p className="live-policy__note">Server reports an approved account policy. This does not verify session authorization.</p>}
-          <div className="live-policy__current">
-            <div className="live-policy__section-head">
-              <h4>{approval === "approved" ? "Approved account limits" : "Current reported limits"}</h4>
-              <span>Read only</span>
+          <details className="risk-settings__advanced">
+            <summary>Current limits and risk details</summary>
+            <div className="live-policy__current">
+              <div className="live-policy__section-head">
+                <h4>{approval === "approved" ? "Approved account limits" : "Current reported limits"}</h4>
+                <span>Read only</span>
+              </div>
+              <div className="live-policy__metrics">
+                <div><span>Risk per trade</span><strong>{view.active.maxTradeRiskPercent}%</strong></div>
+                <div><span>Daily loss limit</span><strong>{view.active.maxDailyLossPercent}%</strong></div>
+                <div><span>Leverage ceiling</span><strong>1:{view.active.maxEffectiveLeverage}</strong></div>
+                <div><span>Preferred lots</span><strong>{view.active.preferredLots}</strong></div>
+                <div><span>Maximum lots per order</span><strong>{view.active.maxLotsPerOrder ?? "1.00"}</strong></div>
+                <div><span>Concurrent positions</span><strong>{view.active.maxConcurrentPositions ?? 1}</strong></div>
+              </div>
+              <p className="live-policy__note">{approval === "approved" ? "Approved controls:" : approval === "unavailable" ? "Reported controls (approval unverified):" : "Baseline controls:"} {view.active.maxTradeRiskPercent}% per trade; effective leverage ceiling 1:{view.active.maxEffectiveLeverage}. Broker leverage {view.brokerLeverage ? `1:${view.brokerLeverage}` : "unverified"}. Other portfolio controls also apply.</p>
+              <div className="live-policy__limits">
+                <div><span>Profile daily loss · opening balance</span><strong>{view.independentLimits.profileDailyLossPercentOfOpeningBalance ?? "Unavailable"}{view.independentLimits.profileDailyLossPercentOfOpeningBalance != null ? "%" : ""}</strong></div>
+                <div><span>LIVE pilot daily loss · current equity</span><strong>{view.independentLimits.pilotGrossDailyLossPercentOfCurrentEquity ?? "Unavailable"}{view.independentLimits.pilotGrossDailyLossPercentOfCurrentEquity != null ? "%" : ""}</strong></div>
+                <div><span>Currency exposure · reduce / block</span><strong>{view.independentLimits.currencyExposureReducePercent}% / {view.independentLimits.currencyExposureBlockPercent}%</strong></div>
+              </div>
             </div>
-            <div className="live-policy__metrics">
-              <div><span>Risk per trade</span><strong>{view.active.maxTradeRiskPercent}%</strong></div>
-              <div><span>Daily loss limit</span><strong>{view.active.maxDailyLossPercent}%</strong></div>
-              <div><span>Leverage ceiling</span><strong>1:{view.active.maxEffectiveLeverage}</strong></div>
-              <div><span>Preferred lots</span><strong>{view.active.preferredLots}</strong></div>
-              <div><span>Maximum lots per order</span><strong>{view.active.maxLotsPerOrder ?? "1.00"}</strong></div>
-              <div><span>Concurrent positions</span><strong>{view.active.maxConcurrentPositions ?? 1}</strong></div>
-            </div>
-            <p className="live-policy__note">{approval === "approved" ? "Approved controls:" : approval === "unavailable" ? "Reported controls (approval unverified):" : "Baseline controls:"} {view.active.maxTradeRiskPercent}% per trade; effective leverage ceiling 1:{view.active.maxEffectiveLeverage}. Broker leverage {view.brokerLeverage ? `1:${view.brokerLeverage}` : "unverified"}. Other portfolio controls also apply.</p>
-            <div className="live-policy__limits">
-              <div><span>Profile daily loss · opening balance</span><strong>{view.independentLimits.profileDailyLossPercentOfOpeningBalance ?? "Unavailable"}{view.independentLimits.profileDailyLossPercentOfOpeningBalance != null ? "%" : ""}</strong></div>
-              <div><span>LIVE pilot daily loss · current equity</span><strong>{view.independentLimits.pilotGrossDailyLossPercentOfCurrentEquity ?? "Unavailable"}{view.independentLimits.pilotGrossDailyLossPercentOfCurrentEquity != null ? "%" : ""}</strong></div>
-              <div><span>Currency exposure · reduce / block</span><strong>{view.independentLimits.currencyExposureReducePercent}% / {view.independentLimits.currencyExposureBlockPercent}%</strong></div>
-            </div>
-          </div>
+          </details>
           {view.allocationLossDiagnostic?.executionAuthority === "NONE" && (
             <section className="live-policy__notice" aria-label="LIVE allocation loss snapshot">
               <strong>LIVE allocation loss protection</strong>
@@ -380,36 +384,6 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
                 <p>Approval requires ended trading sessions, settled positions and orders, and verified account eligibility. It does not start trading.</p>
               </>}
             </div>
-            <div className="live-policy__fields">
-              <div className="live-policy__field">
-                <label>Proposed maximum risk per trade (%)
-                  <input type="number" min="0.5" max={ownerLimits?.maxTradeRiskPercent ?? "10"} step="0.01" value={draft.maxTradeRiskPercent} disabled={busy}
-                    onChange={e => editDraft({ maxTradeRiskPercent: e.target.value })} />
-                </label>
-                <small>Calculated risk budget for a new trade.</small>
-              </div>
-              <div className="live-policy__field">
-                <label>Proposed daily loss limit (%)
-                  <input type="number" min="0.5" max={ownerLimits?.maxDailyLossPercent ?? "20"} step="0.01" value={draft.maxDailyLossPercent} disabled={busy}
-                    onChange={e => editDraft({ maxDailyLossPercent: e.target.value })} />
-                </label>
-                <small>Daily loss guard; other portfolio limits may also apply.</small>
-              </div>
-              <div className="live-policy__field">
-                <label>Proposed effective leverage ceiling
-                  <input type="number" min="1" max={ownerLimits ? Math.min(ownerLimits.maxEffectiveLeverage, view.brokerLeverage ?? ownerLimits.maxEffectiveLeverage) : 500} step="1" value={draft.maxEffectiveLeverage} disabled={busy}
-                    onChange={e => editDraft({ maxEffectiveLeverage: Number(e.target.value) })} />
-                </label>
-                <small>Maximum effective leverage, subject to broker verification.</small>
-              </div>
-              <div className="live-policy__field">
-                <label>Preferred lot size
-                  <input type="number" min="0.01" max="1" step="0.01" value={draft.preferredLots} disabled={busy}
-                    onChange={e => editDraft({ preferredLots: e.target.value })} />
-                </label>
-                <small>A sizing preference, not a guaranteed minimum.</small>
-              </div>
-            </div>
             <div className="live-policy__field">
               <label>Proposed maximum concurrent positions
                 <input type="number" min="1" max="5" step="1" value={Number.isNaN(draft.maxConcurrentPositions ?? 1) ? "" : (draft.maxConcurrentPositions ?? 1)} disabled={busy}
@@ -432,26 +406,60 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
                 <small>A ceiling, not a target. The signal, stop-loss risk, available margin, exposure and broker limits can still require a smaller order.</small>
               </div>
             )}
-            <fieldset className="live-policy__exposure" disabled={busy}>
-              <legend>Currency exposure controls</legend>
-              <p className="live-policy__note">Set both thresholds explicitly; reduction must be below blocking.</p>
+            <details className="risk-settings__advanced" ref={advancedRef}>
+              <summary>Advanced settings</summary>
+              <p className="live-policy__note">Leave these unchanged unless you want to adjust risk, leverage or currency exposure.</p>
               <div className="live-policy__fields">
                 <div className="live-policy__field">
-                  <label>Proposed currency-exposure reduction threshold (%)
-                    <input type="number" min="0.01" max={ownerLimits?.maxCurrencyExposureReducePercent ?? 20} step="0.01" value={reducePercent} disabled={busy}
-                      onChange={e => { setReducePercent(e.target.value); setAcknowledged(false); }} />
+                  <label>Proposed maximum risk per trade (%)
+                    <input type="number" min="0.5" max={ownerLimits?.maxTradeRiskPercent ?? "10"} step="0.01" value={draft.maxTradeRiskPercent} disabled={busy}
+                      onChange={e => editDraft({ maxTradeRiskPercent: e.target.value })} />
                   </label>
-                  <small>Threshold for reducing concentrated exposure.</small>
+                  <small>Calculated risk budget for a new trade.</small>
                 </div>
                 <div className="live-policy__field">
-                  <label>Proposed currency-exposure blocking threshold (%)
-                    <input type="number" min="0.01" max={ownerLimits?.maxCurrencyExposureBlockPercent ?? 20} step="0.01" value={blockPercent} disabled={busy}
-                      onChange={e => { setBlockPercent(e.target.value); setAcknowledged(false); }} />
+                  <label>Proposed daily loss limit (%)
+                    <input type="number" min="0.5" max={ownerLimits?.maxDailyLossPercent ?? "20"} step="0.01" value={draft.maxDailyLossPercent} disabled={busy}
+                      onChange={e => editDraft({ maxDailyLossPercent: e.target.value })} />
                   </label>
-                  <small>Threshold for blocking additional concentrated exposure.</small>
+                  <small>Daily loss guard; other portfolio limits may also apply.</small>
+                </div>
+                <div className="live-policy__field">
+                  <label>Proposed effective leverage ceiling
+                    <input type="number" min="1" max={ownerLimits ? Math.min(ownerLimits.maxEffectiveLeverage, view.brokerLeverage ?? ownerLimits.maxEffectiveLeverage) : 500} step="1" value={draft.maxEffectiveLeverage} disabled={busy}
+                      onChange={e => editDraft({ maxEffectiveLeverage: Number(e.target.value) })} />
+                  </label>
+                  <small>Maximum effective leverage, subject to broker verification.</small>
+                </div>
+                <div className="live-policy__field">
+                  <label>Preferred lot size
+                    <input type="number" min="0.01" max="1" step="0.01" value={draft.preferredLots} disabled={busy}
+                      onChange={e => editDraft({ preferredLots: e.target.value })} />
+                  </label>
+                  <small>A sizing preference, not a guaranteed minimum.</small>
                 </div>
               </div>
-            </fieldset>
+              <fieldset className="live-policy__exposure" disabled={busy}>
+                <legend>Currency exposure controls</legend>
+                <p className="live-policy__note">Set both thresholds explicitly; reduction must be below blocking.</p>
+                <div className="live-policy__fields">
+                  <div className="live-policy__field">
+                    <label>Proposed currency-exposure reduction threshold (%)
+                      <input type="number" min="0.01" max={ownerLimits?.maxCurrencyExposureReducePercent ?? 20} step="0.01" value={reducePercent} disabled={busy}
+                        onChange={e => { setReducePercent(e.target.value); setAcknowledged(false); }} />
+                    </label>
+                    <small>Threshold for reducing concentrated exposure.</small>
+                  </div>
+                  <div className="live-policy__field">
+                    <label>Proposed currency-exposure blocking threshold (%)
+                      <input type="number" min="0.01" max={ownerLimits?.maxCurrencyExposureBlockPercent ?? 20} step="0.01" value={blockPercent} disabled={busy}
+                        onChange={e => { setBlockPercent(e.target.value); setAcknowledged(false); }} />
+                    </label>
+                    <small>Threshold for blocking additional concentrated exposure.</small>
+                  </div>
+                </div>
+              </fieldset>
+            </details>
             <label className="live-policy__acknowledgement"><input type="checkbox" checked={acknowledged} disabled={busy}
                 onChange={e => setAcknowledged(e.target.checked)} /> <span>{ownerLimits && !requiresCapacityReview ? "I authorize iRexPro to use these exact settings on my LIVE account and understand that actual losses can exceed stop estimates." : "I acknowledge these exact proposed automated-trading limits and that actual losses can exceed stop estimates."}</span></label>
             {view.reviewFingerprint && <details className="live-policy__reference"><summary>Saved review reference</summary><p>{view.reviewFingerprint} (profile revision {view.profileRevision})</p></details>}
@@ -470,5 +478,28 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
       )}
       <p className={`live-policy__feedback${message ? " live-policy__feedback--visible" : ""}`} role={status === "error" ? "alert" : "status"}>{message}</p>
     </section>
+  ) : null;
+  const summaryAvailable = view && approval !== "stale" && approval !== "unavailable";
+  return (
+    <>
+      <div className="risk-settings__row">
+        <div>
+          <h4>LIVE trading policy</h4>
+          <p role="status" aria-label="Current LIVE policy limits">
+            {summaryAvailable
+              ? <strong>Up to {view.active.maxConcurrentPositions ?? 1} {(view.active.maxConcurrentPositions ?? 1) === 1 ? "position" : "positions"} · {Number(view.active.maxLotsPerOrder ?? "1")} lots per order</strong>
+              : approval === "stale" ? "Policy needs review"
+                : busy || status === "idle" ? "Checking current limits…" : "Current limits unavailable"}
+          </p>
+        </div>
+        <button ref={triggerRef} type="button" aria-haspopup="dialog" aria-expanded={open}
+          aria-label="Edit LIVE risk policy settings" className="live-policy__refresh" onClick={() => setOpen(true)}>Edit</button>
+      </div>
+      {open && <RiskSettingsDialog title="LIVE risk policy settings"
+        description="Set how many positions can be open and the largest order size. These are limits, not targets."
+        triggerRef={triggerRef} busy={status === "saving"} onClose={dismiss}>
+        {panel}
+      </RiskSettingsDialog>}
+    </>
   );
 }

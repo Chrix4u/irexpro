@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useId, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useId, type FormEvent, type ReactNode } from "react";
 import { api } from "@/lib/api";
+import { RiskSettingsDialog } from "./RiskSettingsDialog";
 
 /**
  * Account-scoped daily-loss protection notice with explicit owner decisions
@@ -97,18 +98,26 @@ function waitLabel(seconds: number): string {
 export function DailyLossProtectionNotice({
   brokerConnectionId,
   accountType,
+  livePolicySettings,
 }: {
+  livePolicySettings?: ReactNode;
   brokerConnectionId: string;
   accountType: "DEMO" | "LIVE";
 }) {
   return <AccountProtection key={accountType + ":" + brokerConnectionId}
-    accountType={accountType} brokerConnectionId={brokerConnectionId} />;
+    accountType={accountType} brokerConnectionId={brokerConnectionId} livePolicySettings={livePolicySettings} />;
 }
 
-function AccountProtection(props: { brokerConnectionId: string; accountType: "DEMO" | "LIVE" }) {
+function AccountProtection({ livePolicySettings, ...props }: {
+  brokerConnectionId: string; accountType: "DEMO" | "LIVE"; livePolicySettings?: ReactNode;
+}) {
   const [revision, setRevision] = useState(0);
   return <div className="loss-protection">
-    <ProtectionSettings {...props} onSaved={() => setRevision(n => n + 1)} />
+    <section className="risk-settings" aria-label="Risk settings">
+      <h3>Risk settings</h3>
+      <ProtectionSettings {...props} onSaved={() => setRevision(n => n + 1)} />
+      {livePolicySettings}
+    </section>
     <AccountNotice key={revision} {...props} />
   </div>;
 }
@@ -493,8 +502,9 @@ function ProtectionSettings({ accountType, brokerConnectionId, onSaved }: {
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const active = useRef(false);
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const optionsId = useId();
-  const titleId = useId();
   const optionGroup = useRef<HTMLFieldSetElement>(null);
   const statusUrl = SETTINGS_API + "?brokerConnectionId=" + encodeURIComponent(brokerConnectionId);
   useEffect(() => {
@@ -532,6 +542,7 @@ function ProtectionSettings({ accountType, brokerConnectionId, onSaved }: {
       if (!active.current) return;
       if (result?.mode !== draft) throw new Error("The server did not confirm the selected mode.");
       setMode(draft);
+      setOpen(false);
       onSaved();
     } catch (err) {
       if (active.current) setError(err instanceof Error ? err.message : "Mode could not be changed.");
@@ -540,60 +551,63 @@ function ProtectionSettings({ accountType, brokerConnectionId, onSaved }: {
       if (active.current) setBusy(false);
     }
   }
-  return <section className="loss-protection__panel" aria-labelledby={titleId}>
-    <header className="loss-protection__header">
+  return <>
+    <div className="risk-settings__row">
       <div>
-        <span className="loss-protection__eyebrow">Risk controls</span>
-        <h3 id={titleId}>Daily-loss protection</h3>
-        <p>Choose how this account handles its daily-loss limit.</p>
+        <h4>Daily-loss protection</h4>
+        <p role="status" aria-label="Saved protection mode">
+          {mode ? <strong>{MODE_LABELS[mode]}</strong> : error ? "Saved mode unavailable" : "Checking saved mode…"}
+        </p>
       </div>
-      <span className="loss-protection__account" data-account={accountType}>{accountType} account</span>
-    </header>
-    <div className="loss-protection__summary">
-      {mode ? <p role="status" aria-label="Saved protection mode">Saved mode: <strong>{MODE_LABELS[mode]}.</strong></p> :
-        <p role="status">{error ? "Saved mode unavailable" : "Checking saved mode…"}</p>}
-      {mode && draft && draft !== mode && <span className="loss-protection__pending">Unsaved change</span>}
+      <button ref={triggerRef} type="button" className="live-policy__refresh" aria-haspopup="dialog"
+        aria-expanded={open} aria-label="Edit daily-loss protection"
+        onClick={() => { setDraft(mode); setOpen(true); }}>Edit</button>
     </div>
-    <fieldset className="loss-protection__options" ref={optionGroup} disabled={!mode || busy}>
-      <legend>{accountType} daily-loss protection mode</legend>
-      <div className="loss-protection__choices">
-        {MODE_OPTIONS.map((value) => (
-          <label key={value} className="loss-protection__choice" data-selected={draft === value} data-mode={value}>
-            <input type="radio" name={optionsId} value={value} checked={draft === value}
-              aria-label={MODE_LABELS[value]} aria-describedby={optionsId + "-" + value}
-              onChange={() => { setDraft(value); setError(undefined); }} />
-            <span className="loss-protection__choice-copy">
-              <strong>{MODE_LABELS[value]}</strong>
-              <span id={optionsId + "-" + value}>{MODE_DESCRIPTION[value]}</span>
-            </span>
-          </label>
-        ))}
+    {open && <RiskSettingsDialog title="Daily-loss protection" description={`Choose what happens when this ${accountType} account reaches its daily loss limit.`}
+      triggerRef={triggerRef} busy={busy} onClose={() => { setDraft(mode); setOpen(false); }}>
+      <div className="loss-protection__panel risk-settings__daily-editor">
+        <fieldset className="loss-protection__options" ref={optionGroup} disabled={!mode || busy}>
+          <legend>{accountType} daily-loss protection mode</legend>
+          <div className="loss-protection__choices">
+            {MODE_OPTIONS.map((value) => (
+              <label key={value} className="loss-protection__choice" data-selected={draft === value} data-mode={value}>
+                <input type="radio" name={optionsId} value={value} checked={draft === value}
+                  aria-label={MODE_LABELS[value]} aria-describedby={optionsId + "-" + value}
+                  onChange={() => { setDraft(value); setError(undefined); }} />
+                <span className="loss-protection__choice-copy">
+                  <strong>{MODE_LABELS[value]}</strong>
+                  <span id={optionsId + "-" + value}>{MODE_DESCRIPTION[value]}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        {mode === "DISABLED" && draft === mode && <DisabledModeGuidance />}
+        {draft && draft !== mode &&
+          <form key={draft} onSubmit={event => void save(event)} className="loss-protection__review" aria-label="Confirm protection mode change">
+            <div className="loss-protection__review-heading">
+              <strong>Confirm change to {MODE_LABELS[draft]}</strong>
+              <p>Changes apply only to this {accountType} account.</p>
+            </div>
+            {draft === "DISABLED" && <DisabledModeGuidance />}
+            <OwnerCredentials busy={busy} />
+            <label className="loss-protection__ack"><input type="checkbox" name="acknowledged" required disabled={busy} />
+              <span>I confirm this mode change.</span>
+            </label>
+            <div className="loss-protection__actions">
+              <button type="button" className="btn btn--secondary" disabled={busy}
+                onClick={() => {
+                  if (mode) optionGroup.current?.querySelector<HTMLInputElement>('input[value="' + mode + '"]')?.focus();
+                  setDraft(mode);
+                  setError(undefined);
+                }}>Cancel changes</button>
+              <button type="submit" className="btn btn--primary" disabled={busy}>{busy ? "Saving…" : "Save protection mode"}</button>
+            </div>
+          </form>}
+        {error && <p className="loss-protection__error" role="alert">{error}</p>}
       </div>
-    </fieldset>
-    {mode === "DISABLED" && draft === mode && <DisabledModeGuidance />}
-    {draft && draft !== mode &&
-      <form key={draft} onSubmit={event => void save(event)} className="loss-protection__review" aria-label="Confirm protection mode change">
-        <div className="loss-protection__review-heading">
-          <strong>Confirm change to {MODE_LABELS[draft]}</strong>
-          <p>Changes apply only to this {accountType} account.</p>
-        </div>
-        {draft === "DISABLED" && <DisabledModeGuidance />}
-        <OwnerCredentials busy={busy} />
-        <label className="loss-protection__ack"><input type="checkbox" name="acknowledged" required disabled={busy} />
-          <span>I confirm this mode change.</span>
-        </label>
-        <div className="loss-protection__actions">
-          <button type="button" className="btn btn--secondary" disabled={busy}
-            onClick={() => {
-              if (mode) optionGroup.current?.querySelector<HTMLInputElement>('input[value="' + mode + '"]')?.focus();
-              setDraft(mode);
-              setError(undefined);
-            }}>Cancel changes</button>
-          <button type="submit" className="btn btn--primary" disabled={busy}>{busy ? "Saving…" : "Save protection mode"}</button>
-        </div>
-      </form>}
-    {error && <p className="loss-protection__error" role="alert">{error}</p>}
-  </section>;
+    </RiskSettingsDialog>}
+  </>;
 }
 
 
