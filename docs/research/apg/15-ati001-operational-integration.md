@@ -59,7 +59,7 @@ The migration's `down` drops only `trading.ati_decision_evidence` (with its appe
 
 ## 5. Operational notes
 
-1. **First evidence rows ever.** Because of the wiring defect fixed in this delivery (doc 14 §6), APG/ATI observation rows start appearing for the first time in the composed app. This is expected, not an anomaly. Volume: per open cTrader position, ≤ 1 row/minute (APG guardian) + 1 row/minute (ATI), indexed and append-only. If the volume is unwanted, set `IREXPRO_ATI_MODE=DISABLED` (ATI only; APG evidence is governed by `IREXPRO_APG_MODE` as before).
+1. **First evidence rows ever.** Because of the two-layer wiring defect fixed in this delivery (root-cause report: doc 16; summary doc 14 §6 — module-graph layer + `import type` metadata layer), APG/ATI observation rows start appearing for the first time in the composed app. This is expected, not an anomaly. Volume: per open cTrader position, ≤ 1 row/minute (APG guardian) + 1 row/minute (ATI), indexed and append-only. If the volume is unwanted, set `IREXPRO_ATI_MODE=DISABLED` (ATI only; APG evidence is governed by `IREXPRO_APG_MODE` as before).
 2. **MHPE artifacts on the VPS:** either leave `IREXPRO_ATI_MHPE_ARTIFACT_DIR` unset (engine runs the PARAMETRIC tier — still fully functional) or ship `artifacts/ati/models/mhpe/` (41 MB) with the release. A sha256 mismatch fail-closes to PARAMETRIC with a warning log — never silent.
 3. **The §9 user preference** (`PUT /api/v1/trading/ati/preferences`) is per-user per-account-type and only narrows ISS selection (QUICK_PROFIT/TREND_TRADING/EXTENDED_TRADING constrain the family set). It can never widen execution authority.
 4. **Counter candidates:** even with ICPE in DEMO_ACTIVE, no order can originate from ATI — candidates are evidence rows pending a separately reviewed emission wiring. No such wiring ships.
@@ -70,7 +70,7 @@ The migration's `down` drops only `trading.ati_decision_evidence` (with its appe
 | Signal | Where | Healthy |
 | --- | --- | --- |
 | ATI evidence flow | `trading.ati_decision_evidence` counts by `operating_mode` | rows while positions open; zero when flat |
-| Contained errors | `stats.containedErrors` in `/ati/status`, warn logs | zero or rare |
+| Contained errors | `stats.containedErrors` in `/ati/status`, warn logs | zero or rare — **a persistent non-zero rate with zero evidence rows is the exact signature of a contained pipeline defect (see RC-002, doc 16 §7) and must be investigated, not ignored** |
 | MHPE tier | `/ati/status` `mhpe.tier` | EMPIRICAL_GBT when artifacts configured; PARAMETRIC otherwise |
 | Latency | benchmark (doc 11 §4) | ≤ ~2 ms/forecast GBT tier |
 
