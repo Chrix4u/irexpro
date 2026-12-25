@@ -46,10 +46,17 @@ import {
   PEPPERSTONE_DEMO_POST_PEAK_ADVERSE_RESCUE_ARTIFACT,
 } from './pepperstone-demo-post-peak-rescue';
 import { evaluatePepperstoneHighPeakGivebackShadow } from './pepperstone-high-peak-giveback-shadow';
-// IREX-APG-001: optional SHADOW observer. Type-only import + token injection
-// (TradingModule registers the provider; no module cycle, no hard dependency).
-import type { ApgIntegrationService } from '../../trading/apg/apg-integration.service';
-import type { AtiOrchestratorService } from '../../trading/ati/ati-orchestrator.service';
+// IREX-APG-001/ATI-001 observer injections. WIRING FIX LAYER 2 (root-cause
+// report docs/research/apg/16 §10): these MUST be VALUE imports. The former
+// `import type` statements made TypeScript emit `Object` for these
+// parameters in design:paramtypes, so Nest could never match them to the
+// provider tokens — the observers stayed undefined EVEN AFTER the
+// ExecutionModule import fix (layer 1, commit a76cdc8f). Caught by the
+// production-composition spec (execution-module-observers.spec.ts). No
+// runtime cycle exists: neither the APG nor the ATI module imports anything
+// from execution/reconciliation.
+import { ApgIntegrationService } from '../../trading/apg/apg-integration.service';
+import { AtiOrchestratorService } from '../../trading/ati/ati-orchestrator.service';
 import {
   evaluatePepperstoneDemoRolloverExposure,
   isForexFinalTenMinutesBeforeRollover,

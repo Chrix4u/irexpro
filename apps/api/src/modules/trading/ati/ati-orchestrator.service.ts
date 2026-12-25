@@ -28,7 +28,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import type { ApgObserveInput } from '../apg/apg-integration.service';
-import { ApgBrokerMark, ApgM1Candle, ApgPositionFacts } from '../apg/apg-contracts';
+import { ApgBrokerMark, ApgFeatureVector, ApgM1Candle, ApgPositionFacts } from '../apg/apg-contracts';
 import { apgMarketRegime } from '../apg/model-adapters';
 
 import {
@@ -198,17 +198,31 @@ export class AtiOrchestratorService {
         : this.engine.forecast(input.instrument, instrumentStream, decisionMinuteISO);
 
     // ── Market regime (frozen APG semantics). ──────────────────────────────
+    // ATI-001-RC-002 fix (root-cause report: docs/research/apg/16 §9):
+    // apgMarketRegime reads an ApgFeatureVector (volatility.realizedVolR,
+    // availability.momentumWindowComplete, m15.emaSlope). The original
+    // inline `{ realizedVolR, htfAlignment } as never` cast was structurally
+    // wrong — the call threw on every tick and the per-position containment
+    // silently swallowed it, so the runtime pipeline never reached a
+    // decision. (The replay harness was unaffected: it drives the family
+    // managers and the selector directly with regime RANGE.) The corrected
+    // minimal view keeps the original intent — vol-based STRESSED
+    // classification at the frozen APG-003 threshold, RANGE otherwise
+    // (emaSlope 0: the M15 slope is not loaded on this path), INCOMPLETE
+    // until a 30-bar momentum window exists.
     const atr15 = (() => {
       const win = candles.slice(-15);
       return win.reduce((a, c) => a + (c.high - c.low), 0) / Math.max(1, win.length);
     })();
+    const realizedVolR = atr15 > 0
+      ? Math.abs(candles[candles.length - 1].close - candles[Math.max(0, candles.length - 30)].close) / atr15 / Math.sqrt(30)
+      : 0;
     const regime = apgMarketRegime(
       {
-        realizedVolR: atr15 > 0
-          ? Math.abs(candles[candles.length - 1].close - candles[Math.max(0, candles.length - 30)].close) / atr15 / Math.sqrt(30)
-          : 0,
-        htfAlignment: 0,
-      } as never,
+        volatility: { realizedVolR },
+        availability: { momentumWindowComplete: candles.length >= 30 },
+        m15: { emaSlope: 0 },
+      } as unknown as ApgFeatureVector,
       { stressedVolR: 0.2111 },
     );
 

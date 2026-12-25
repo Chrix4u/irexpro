@@ -137,10 +137,15 @@ import { DemoProtectedProfitRunnerOrchestrator } from './reconciliation/demo-pro
     // stacked onto the existing RiskModule cycle.
     ExecutionAuthorityModule,
     DailyRiskPeriodModule,
-    // IREX-ATI-001 wiring fix (see import block comment): the observer
-    // providers for the deployed 5s loop live here, so their modules must be
-    // imported HERE for the optional injections to resolve. Verified with a
-    // reflect-metadata regression spec (execution-module-observers.spec.ts).
+    // IREX-ATI-001 wiring fix, LAYER 1 (root-cause report: docs/research/apg/16):
+    // the observer providers for the deployed 5s loop live here, so their
+    // modules must be imported HERE for the optional injections to resolve
+    // (import graph). Frozen by the reflect-metadata wiring spec
+    // (ati-orchestrator.spec.ts). LAYER 2 (the `import type` metadata
+    // defect — design:paramtypes emitted `Object`) is fixed at the service
+    // file and proven by the production-composition spec
+    // (execution-module-observers.spec.ts): the real graph boots and the
+    // loop actually invokes both observers.
     ApgModule,
     AtiModule,
   ],
