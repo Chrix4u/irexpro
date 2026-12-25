@@ -2255,7 +2255,10 @@ export class RiskService {
         snapshot = await readSnapshot();
       }
     } catch (error) {
-      if (ownerProposal && (error instanceof SnapshotNotFreshError || error === missingNativeCount)) {
+      if (
+        ownerProposal &&
+        (error instanceof SnapshotNotFreshError || error === missingNativeCount)
+      ) {
         throw new ConflictException('Fresh broker account evidence could not be verified');
       }
       throw error;

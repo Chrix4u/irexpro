@@ -2325,7 +2325,8 @@ describe('BrokerService', () => {
         );
         // Mocking persistence still needs to respect the actual database column contract.
         const sourceColumn = getMetadataArgsStorage().columns.find(
-          ({ target, propertyName }) => target === BrokerAccountSnapshot && propertyName === 'source',
+          ({ target, propertyName }) =>
+            target === BrokerAccountSnapshot && propertyName === 'source',
         );
         expect(Number(sourceColumn?.options.length)).toBeGreaterThan(0);
         const observation = record.mock.calls[0][1] as { source: string };
