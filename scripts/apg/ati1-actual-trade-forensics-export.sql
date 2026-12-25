@@ -1,5 +1,5 @@
 -- IREX-ATI-001 (APG-005) §2 — Extended actual-trade forensic export
--- (OPERATOR EXECUTES, READ-ONLY).
+-- (OPERATOR EXECUTES, READ-ONLY).  ** R3 CORRECTED VERSION (2026-12-26) **
 --
 -- Superset of the APG-004 replay export (scripts/apg/apg4-actual-trade-replay-export.sql):
 -- identical scope guardrails and candle semantics, plus the ACTUAL exit facts the
@@ -20,24 +20,92 @@
 -- skipped) and consumed by scripts/apg/ati-actual-trade-forensics.py, which
 -- switches to sourceLabel=ACTUAL when actualClosePrice is present.
 --
--- Usage (operator, read-only credential as per APG-002 secure export role):
---   psql "$READONLY_DATABASE_URL" \
+-- R3 CORRECTIONS (review findings + representative-database test results):
+--   RC-1  summary used a nonexistent `included.id` alias → `missing
+--         FROM-clause entry` ERROR. Fixed (boolean column `included`).
+--   RC-2  the export used a multi-line `\copy (` — psql meta-commands cannot
+--         span lines → `\copy: parse error at end of line`. Replaced with a
+--         plain SQL SELECT rendered through psql unaligned tuples-only output
+--         (see RC-4 for why SQL COPY is NOT used).
+--   RC-3  `LEFT JOIN trading.capital_allocations ca ON ca.trade_id = t.id`
+--         referenced a nonexistent column (the ledger keys on
+--         trade_intent_id, UNIQUE). Fixed join: ca.trade_intent_id =
+--         t.trade_intent_id.
+--   RC-4  COPY/`\copy` text format backslash-escapes values (`\"` → `\\"`),
+--         which would silently corrupt any exported JSON containing a quote
+--         or backslash. Verified empirically on psql 18.7 / PG 18.1. The
+--         psql unaligned query output passes JSON text through unescaped —
+--         json text can never contain a raw newline, so one row = one line.
+--   RC-5  `broker_connections` was referenced unqualified; the table lives in
+--         the `broker` schema and the APG-002 secure export role has no USAGE
+--         on it. The export now joins the allow-listed view
+--         trading.apg_export_broker_connections (id / account_type / broker_id
+--         — exactly what this export needs; zero credential exposure),
+--         created by scripts/apg/secure-forensics-export/01-create-readonly-role.sql.
+--   RC-6  the summary previously landed in the same stream as the JSONL when
+--         `-o` was used (and `\o` restoration breaks `-o` routing). The
+--         summary is now routed to STDERR and the JSONL to -v out_path (or
+--         stdout), so the export file is pure JSONL in both modes.
+--   RC-7  DEMO/LIVE distinguishability + missing-data accounting: the summary
+--         now reports exported/skipped counts per account type and per skip
+--         reason (was: a single min(skipped_reason)).
+--   RC-8  the candle subquery was bounded by ROWS only (LIMIT 240) — candles
+--         from LATER trades on the same connection+instrument (days later)
+--         leaked into earlier trades' exports, silently corrupting the
+--         analyzer's minute-index mapping. The window is now TIME-bounded to
+--         the first 240 post-entry MINUTES (bucket_time <= opened_at + 240m,
+--         LIMIT retained as a safety net); found by the representative-DB
+--         validation harness (ati1-export-fixture.py + ati1-export-validation.py).
+--
+-- Usage (MODE 1 — recommended: explicit output path; summary → stderr):
+--   psql -q "$READONLY_DATABASE_URL" \
+--     -v from_date="'2026-11-25'" -v to_date="'2026-12-26'" \
+--     -v out_path=/tmp/ati1-actual-lifecycles.jsonl \
+--     -f scripts/apg/ati1-actual-trade-forensics-export.sql
+--
+-- Usage (MODE 2 — stdout redirect; summary → stderr):
+--   psql -q "$READONLY_DATABASE_URL" \
 --     -v from_date="'2026-11-25'" -v to_date="'2026-12-26'" \
 --     -f scripts/apg/ati1-actual-trade-forensics-export.sql \
---     -o /tmp/ati1-actual-lifecycles.jsonl
+--     > /tmp/ati1-actual-lifecycles.jsonl
+--
+-- NOTE  from_date/to_date need the INNER quotes (they are interpolated as SQL
+--       literals); out_path must NOT have inner quotes (it is a file path, not
+--       SQL). `-q` suppresses \pset chatter so stdout stays pure JSONL.
 --
 -- Recommended window: the most recent 100–500 CLOSED trades. The default below
 -- targets the last ~30 days; narrow/extend with -v from_date / -v to_date.
+-- Prerequisite (once): scripts/apg/secure-forensics-export/01-create-readonly-role.sql
+-- (creates the apg_research_export role and the broker-identity view).
 
 \set ON_ERROR_STOP on
+\pset pager off
 
--- Skipped-trade summary first (visible in psql stdout before the JSONL):
+-- The secure view's user_pseudonym column reads this GUC. This export never
+-- selects that column, but SET keeps the view total and the session uniform
+-- with the APG-002 runbook (no side effects; session-local).
+SET apg.export_salt = 'ati1-actual-forensics-export';
+
+-- ── Skipped-trade summary (routed to STDERR; the export file stays pure JSONL) ──
+\o |cat >&2
 SELECT 'ATI1-EXPORT-SUMMARY' AS section,
-       count(*) AS closed_trades_in_window,
-       count(*) FILTER (WHERE included.id IS NULL) AS skipped,
-       min(skipped_reason) AS first_skip_reason
+       :from_date::text     AS window_from,
+       :to_date::text       AS window_to,
+       count(*)                                         AS closed_trades_in_window,
+       count(*) FILTER (WHERE included)                 AS exported,
+       count(*) FILTER (WHERE included AND account_type = 'DEMO') AS exported_demo,
+       count(*) FILTER (WHERE included AND account_type = 'LIVE') AS exported_live,
+       count(*) FILTER (WHERE NOT COALESCE(included, false)) AS skipped,
+       count(*) FILTER (WHERE NOT COALESCE(included, false) AND skipped_reason = 'NO_ORIGINAL_SL')       AS skip_no_original_sl,
+       count(*) FILTER (WHERE NOT COALESCE(included, false) AND skipped_reason = 'NO_CONFIRMED_CLOSE')   AS skip_no_confirmed_close,
+       count(*) FILTER (WHERE NOT COALESCE(included, false) AND skipped_reason = 'NO_ENTRY_PRICE')       AS skip_no_entry_price,
+       count(*) FILTER (WHERE NOT COALESCE(included, false) AND skipped_reason = 'NO_POST_ENTRY_CANDLES') AS skip_no_post_entry_candles,
+       round(min(candle_count) FILTER (WHERE included))                       AS min_candles,
+       round(percentile_cont(0.5) WITHIN GROUP (ORDER BY candle_count) FILTER (WHERE included)) AS median_candles,
+       round(avg(candle_count) FILTER (WHERE included))                       AS mean_candles
 FROM (
   SELECT t.id,
+         bc.account_type AS account_type,
          (t.stop_loss IS NOT NULL
           AND t.exit_price IS NOT NULL
           AND t.closed_at IS NOT NULL
@@ -55,18 +123,33 @@ FROM (
            WHEN t.exit_price IS NULL OR t.closed_at IS NULL THEN 'NO_CONFIRMED_CLOSE'
            WHEN COALESCE(t.fill_price, t.requested_entry_price) IS NULL THEN 'NO_ENTRY_PRICE'
            ELSE 'NO_POST_ENTRY_CANDLES'
-         END AS skipped_reason
+         END AS skipped_reason,
+         (SELECT count(*)
+          FROM market_data.provider_quote_candles c
+          WHERE c.connection_id = t.broker_connection_id
+            AND c.instrument = t.instrument
+            AND c.timeframe = 'M1'
+            AND c.source = 'ctrader-broker-native'
+            AND c.bucket_time > t.opened_at
+            AND c.bucket_time <= t.opened_at + interval '240 minutes') AS candle_count
   FROM trading.trades t
-  JOIN broker_connections bc ON bc.id = t.broker_connection_id
+  JOIN trading.apg_export_broker_connections bc ON bc.id = t.broker_connection_id
   WHERE t.status = 'CLOSED'
     AND bc.broker_id IN ('pepperstone-ctrader', 'ctrader', 'icmarkets-ctrader')
     AND t.closed_at >= :from_date::timestamptz
     AND t.closed_at <  :to_date::timestamptz
 ) s;
+\o
 
--- The JSONL export (one line per trade; candle arrays are broker-native M1):
-\copy (
-  SELECT json_build_object(
+-- ── The JSONL export (one line per trade; candle arrays are broker-native M1) ──
+\pset tuples_only on
+\pset format unaligned
+\if :{?out_path}
+\o :out_path
+\else
+\warn 'ATI1-NOTE: -v out_path not set — JSONL goes to STDOUT (redirect with > file.jsonl)'
+\endif
+SELECT json_build_object(
     'lifecycleId', 'actual-' || t.id::text,
     'instrument', t.instrument,
     'direction', t.direction::text,
@@ -117,15 +200,16 @@ FROM (
           AND timeframe = 'M1'
           AND source = 'ctrader-broker-native'
           AND bucket_time > t.opened_at
+          AND bucket_time <= t.opened_at + interval '240 minutes'
         ORDER BY bucket_time
         LIMIT 240
       ) c
     )
   ) AS lifecycle_json
   FROM trading.trades t
-  JOIN broker_connections bc ON bc.id = t.broker_connection_id
+  JOIN trading.apg_export_broker_connections bc ON bc.id = t.broker_connection_id
   LEFT JOIN trading.trade_intents ti ON ti.id = t.trade_intent_id
-  LEFT JOIN trading.capital_allocations ca ON ca.trade_id = t.id
+  LEFT JOIN trading.capital_allocations ca ON ca.trade_intent_id = t.trade_intent_id
   WHERE t.status = 'CLOSED'
     AND bc.broker_id IN ('pepperstone-ctrader', 'ctrader', 'icmarkets-ctrader')
     AND t.closed_at >= :from_date::timestamptz
@@ -142,5 +226,10 @@ FROM (
         AND c.source = 'ctrader-broker-native'
         AND c.bucket_time > t.opened_at
     )
-  ORDER BY t.opened_at ASC
-) TO STDOUT
+  ORDER BY t.opened_at ASC;
+\pset format aligned
+\pset tuples_only off
+\if :{?out_path}
+\o
+\warn 'ATI1-EXPORT-DONE rows written to :out_path'
+\endif

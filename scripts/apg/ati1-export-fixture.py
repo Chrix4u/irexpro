@@ -1,0 +1,516 @@
+#!/usr/bin/env python3
+"""IREX-ATI-001 R3 — Representative-database fixture builder (TEST TOOLING).
+
+Populates an iRexPro database (full production migration chain) with a
+deterministic, fully-known set of broker connections, trades, intents,
+capital allocations and M1 candles so that the actual-trade export
+(ati1-actual-trade-forensics-export.sql) can be validated end-to-end against
+ground truth.
+
+Candle model (matches production semantics): the broker-native quote
+collector writes ONE M1 row per (connection, instrument, minute) — the
+export therefore reads each trade's first 240 post-entry NATIVE minutes from
+a shared per-pair stream. The fixture inserts exactly the union of per-trade
+windows (spaced apart by construction), one walk per trade window starting
+at the trade's entry, plus deliberate special cases:
+
+  * t00 window has 300 native minutes  → exercises the export LIMIT 240 cap
+  * t01 window mixes sources            → every 3rd minute is
+    'metaapi-rpc-sampled' (those minutes MUST NOT be exported; the exported
+    candle array is legitimately non-contiguous)
+  * one trade has take_profit NULL     → exported; the analyzer skips it with
+    NO_ORIGINAL_SL_TP (cross-layer check)
+  * one route value contains quotes and backslashes → RC-4 regression guard
+    (COPY text format would have corrupted this row's JSON)
+  * skip cases: NO_ORIGINAL_SL / NO_CONFIRMED_CLOSE (closed_at set, exit NULL
+    — a NULL closed_at never enters the window predicate) / NO_ENTRY_PRICE /
+    NO_POST_ENTRY_CANDLES (pre-entry candles only)
+  * exclusions: out-of-window close, OPEN status, non-ctrader broker
+
+Validation axes covered (see ati1-export-validation.py): trade counts,
+timestamps, realized P&L, commissions, candle coverage, missing data,
+DEMO/LIVE distinguishability, JSON escaping integrity.
+
+Usage (superuser on the representative DB — TEST DATA ONLY, never production):
+  python3 scripts/apg/ati1-export-fixture.py \
+    --socket-dir /tmp --port 5543 --user z \
+    --database irexpro_r3_export_test \
+    --ground-truth /tmp/ati1-fixture-ground-truth.json
+
+Deterministic (fixed seed). Only rows belonging to the fixture user id
+(fixed UUID) are touched; re-running replaces the previous fixture.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import uuid
+from datetime import datetime, timedelta, timezone
+
+try:
+    import pg8000.native
+except ImportError:  # pragma: no cover
+    raise SystemExit('pg8000 required: pip install pg8000')
+
+FIXTURE_USER = '11111111-1111-4111-8111-111111111111'
+SEED = 20261226
+WINDOW_FROM = datetime(2026, 12, 1, tzinfo=timezone.utc)
+WINDOW_TO = datetime(2026, 12, 20, tzinfo=timezone.utc)
+
+INSTRUMENTS = ['EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF']
+BASE_PRICES = {'EURUSD': 1.0850, 'GBPUSD': 1.2650, 'USDJPY': 151.20,
+               'AUDUSD': 0.6550, 'USDCAD': 1.3450, 'USDCHF': 0.8920}
+ROUTE_ODD = 'M1_"ODD"_ROUTE\\X'   # RC-4 regression: quotes + backslash
+SOURCE_NATIVE = 'ctrader-broker-native'
+SOURCE_META = 'metaapi-rpc-sampled'
+
+# native minutes per trade window (t00 exceeds the 240 export cap; t01 mixes
+# sources: every 3rd minute metaapi-sampled → 160 native)
+WINDOW_MINUTES = [300, 240, 200, 160, 140, 120, 110, 100, 90, 80, 75, 70,
+                  65, 60, 55, 50, 45, 40, 35, 30, 25, 20, 10, 5]
+
+
+def pip_size(instrument: str) -> float:
+    return 0.01 if 'JPY' in instrument else 0.0001
+
+
+def round_price(p: float, instrument: str) -> float:
+    return round(p, 3 if 'JPY' in instrument else 5)
+
+
+def iso(dt: datetime) -> str:
+    return dt.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def expected_route(metadata) -> str | None:
+    if not metadata:
+        return None
+    mm = (metadata.get('multimodel_plan_b_route') or '').strip()
+    if mm:
+        return mm
+    m1 = (metadata.get('m1_tactical_route') or '').strip()
+    if not m1:
+        return None
+    return {'M1_TREND_CONTINUATION': 'TREND_CONTINUATION',
+            'M1_CONFIRMED_REVERSAL': 'CONFIRMED_REVERSAL',
+            'M1_EARLY_TRANSITION': 'EARLY_TRANSITION'}.get(m1, m1)
+
+
+class Fixture:
+    def __init__(self, conn):
+        self.conn = conn
+        self.rng = random.Random(SEED)
+        self.gt = {
+            'fixtureUser': FIXTURE_USER, 'seed': SEED,
+            'windowFrom': iso(WINDOW_FROM), 'windowTo': iso(WINDOW_TO),
+            'connections': {}, 'trades': {}, 'expected': {},
+        }
+
+    # ── connections ────────────────────────────────────────────────────────
+    def create_connections(self):
+        specs = [
+            ('conn-demo', 'pepperstone-ctrader', 'Pepperstone cTrader', 'DEMO'),
+            ('conn-live', 'pepperstone-ctrader', 'Pepperstone cTrader', 'LIVE'),
+            ('conn-mt5', 'direct-mt5', 'Direct MT5', 'DEMO'),
+        ]
+        for key, broker_id, name, acct in specs:
+            cid = str(uuid.uuid5(uuid.NAMESPACE_URL, f'irexpro-r3:{key}'))
+            self.conn.run(
+                """INSERT INTO broker.broker_connections
+                     (id, user_id, broker_id, broker_name, account_type, status)
+                   VALUES (:id, :u, :b, :n, :a, 'CONNECTED')""",
+                id=cid, u=FIXTURE_USER, b=broker_id, n=name, a=acct)
+            self.gt['connections'][key] = {
+                'id': cid, 'brokerId': broker_id, 'accountType': acct}
+
+    # ── candles (shared per-pair stream; per-trade windows) ────────────────
+    def insert_trade_window(self, conn_id: str, instrument: str,
+                            opened: datetime, minutes: int, entry: float,
+                            drift: float, meta_every_3rd=False):
+        """Insert `minutes` M1 candles at opened+1..opened+minutes.
+
+        One row per minute (the table's unique key is (connection, instrument,
+        timeframe, bucket_time) — source is NOT part of it, mirroring
+        production where a minute is written by exactly one collector).
+        Returns (rows_inserted, native_rows).
+        """
+        pip = pip_size(instrument)
+        price = entry
+        native = 0
+        for i in range(1, minutes + 1):
+            t = opened + timedelta(minutes=i)
+            o = price
+            wiggle = self.rng.uniform(0.2, 1.6) * pip * self.rng.choice([-1, 1])
+            c = round_price(o + wiggle + drift * pip, instrument)
+            h = round_price(max(o, c) + self.rng.uniform(0.1, 0.8) * pip, instrument)
+            l = round_price(min(o, c) - self.rng.uniform(0.1, 0.8) * pip, instrument)
+            src = SOURCE_META if (meta_every_3rd and i % 3 == 0) else SOURCE_NATIVE
+            if src == SOURCE_NATIVE:
+                native += 1
+            self.conn.run(
+                """INSERT INTO market_data.provider_quote_candles
+                     (connection_id, instrument, timeframe, source, bucket_time,
+                      open, high, low, close, sample_count, first_sample_at,
+                      last_sample_at, positive_quote_sample_count, last_quote_sample_at)
+                   VALUES (:cid, :inst, 'M1', :src, :t, :o, :h, :l, :c, 12, :t, :t, 12, :t)""",
+                cid=conn_id, inst=instrument, src=src, t=t, o=o, h=h, l=l, c=c)
+            price = c
+        return minutes, native
+
+    # ── intents + allocations ──────────────────────────────────────────────
+    def create_intent(self, trade_key: str, conn_id: str, instrument: str,
+                      direction: str, opened: datetime, metadata, lot: float):
+        iid = str(uuid.uuid5(uuid.NAMESPACE_URL, f'irexpro-r3:intent:{trade_key}'))
+        self.conn.run(
+            """INSERT INTO trading.trade_intents
+                 (id, user_id, intent_key, signal_id, signal_generated_at,
+                  broker_connection_id, instrument, direction, requested_lot_size,
+                  expires_at, authority_generation, metadata, status)
+               VALUES (:id, :u, :k, :s, :sg, :bc, :inst, :d, :lot, :exp, 1, :meta, 'EXECUTED')""",
+            id=iid, u=FIXTURE_USER, k=f'r3-{trade_key}', s=f'sig-{trade_key}',
+            sg=opened - timedelta(seconds=30), bc=conn_id, inst=instrument,
+            d=direction, lot=lot, exp=opened + timedelta(minutes=5),
+            meta=json.dumps(metadata) if metadata is not None else None)
+        return iid
+
+    def create_allocation(self, trade_key: str, intent_id: str, conn_id: str,
+                          instrument: str, direction: str, lot: float,
+                          final_risk: float):
+        aid = str(uuid.uuid5(uuid.NAMESPACE_URL, f'irexpro-r3:alloc:{trade_key}'))
+        self.conn.run(
+            """INSERT INTO trading.capital_allocations
+                 (id, user_id, trade_intent_id, broker_connection_id,
+                  logical_account_key, account_currency, instrument, direction,
+                  allocated_lots, allocated_capital, sizing_inputs, status)
+               VALUES (:id, :u, :ti, :bc, :lak, 'USD', :inst, :d, :lot, :cap, :si, 'RELEASED')""",
+            id=aid, u=FIXTURE_USER, ti=intent_id, bc=conn_id,
+            lak=f'r3-{trade_key}-account', inst=instrument, d=direction,
+            lot=lot, cap=lot * 100000.0,
+            si=json.dumps({'finalRiskAtStop': final_risk}))
+        return aid
+
+    # ── trades ─────────────────────────────────────────────────────────────
+    def create_trade(self, key: str, conn_key: str, instrument: str,
+                     direction: str, opened: datetime, hold_min: int, lot: float,
+                     entry: float, stop, tp, exit_price, realized, commission,
+                     swap, close_reason, status='CLOSED',
+                     closed: 'datetime|None' = None, no_close=False,
+                     mfe=0.0, mae=0.0, giveback=0.0,
+                     fill_price=None, requested_entry=None, currency='USD',
+                     intent_id=None):
+        conn_id = self.gt['connections'][conn_key]['id']
+        tid = str(uuid.uuid5(uuid.NAMESPACE_URL, f'irexpro-r3:trade:{key}'))
+        closed_at = None if no_close else (closed or (opened + timedelta(minutes=hold_min)))
+        self.conn.run(
+            """INSERT INTO trading.trades
+                 (id, user_id, broker_connection_id, idempotency_key, instrument,
+                  direction, lot_size, requested_entry_price, fill_price, stop_loss,
+                  take_profit, status, exit_price, realised_pnl, commission, swap,
+                  close_reason, account_currency, opened_at, closed_at,
+                  max_favorable_pnl, max_adverse_pnl, profit_giveback, trade_intent_id)
+               VALUES (:id, :u, :bc, :ik, :inst, :d, :lot, :req, :fill, :sl, :tp,
+                       :status, :exit, :pnl, :comm, :swap, :cr, :cur, :open, :close,
+                       :mfe, :mae, :gb, :ti)""",
+            id=tid, u=FIXTURE_USER, bc=conn_id, ik=f'r3-{key}', inst=instrument,
+            d=direction, lot=lot, req=requested_entry, fill=fill_price, sl=stop,
+            tp=tp, status=status, exit=exit_price, pnl=realized, comm=commission,
+            swap=swap, cr=close_reason, cur=currency, open=opened, close=closed_at,
+            mfe=mfe, mae=mae, gb=giveback, ti=intent_id)
+        return tid, closed_at
+
+    # ── fixture body ───────────────────────────────────────────────────────
+    def build(self):
+        self.cleanup()
+        self.create_connections()
+
+        gt_trades = {}
+        exported_demo = exported_live = 0
+        skip_counts = {}
+        rng = self.rng
+
+        outcomes = (['winner'] * 9 + ['initially_profitable_loser'] * 8 +
+                    ['never_profitable_loser'] * 7)
+        rng.shuffle(outcomes)
+        route_kinds = (['multimodel'] * 12 + ['m1'] * 7 + ['m1_odd'] * 1 +
+                       ['none'] * 4)
+
+        # per (conn, instrument) occupancy for the non-overlap assertion
+        pair_windows = {}
+
+        for i in range(24):
+            key = f't{i:02d}'
+            conn_key = 'conn-demo' if i % 12 < 7 else 'conn-live'
+            instrument = INSTRUMENTS[i % 6]
+            direction = 'BUY' if i % 3 else 'SELL'
+            opened = datetime(2026, 12, 2 + (i % 17), 8 + (i % 9),
+                              (i * 7) % 60, tzinfo=timezone.utc)
+            lot = round(rng.choice([0.10, 0.20, 0.35, 0.50, 1.00, 2.00]), 2)
+            outcome = outcomes[i]
+
+            pip = pip_size(instrument)
+            entry = round_price(BASE_PRICES[instrument] +
+                                rng.uniform(-30, 30) * pip, instrument)
+            sign = 1 if direction == 'BUY' else -1
+            stop_dist = rng.uniform(8, 20) * pip
+            stop = round_price(entry - sign * stop_dist, instrument)
+            tp = None
+            if key != 't23':  # t23: no take profit (analyzer NO_ORIGINAL_SL_TP case)
+                tp = round_price(entry + sign * stop_dist * rng.uniform(1.2, 2.2),
+                                 instrument)
+
+            if outcome == 'winner':
+                exit_price = round_price(
+                    entry + sign * stop_dist * rng.uniform(0.5, 1.4), instrument)
+                drift = sign * rng.uniform(0.05, 0.25)
+                close_reason = 'TAKE_PROFIT_HIT'
+            elif outcome == 'initially_profitable_loser':
+                exit_price = round_price(
+                    entry - sign * stop_dist * rng.uniform(0.3, 0.9), instrument)
+                drift = sign * rng.uniform(0.15, 0.45)
+                close_reason = 'AI_CLOSE_SIGNAL'
+            else:
+                exit_price = round_price(entry - sign * stop_dist, instrument)
+                drift = -sign * rng.uniform(0.10, 0.35)
+                close_reason = 'STOP_LOSS_HIT'
+
+            minutes = WINDOW_MINUTES[i]
+            # non-overlap assertion per (conn, instrument): shared-stream model
+            # with spaced windows (production streams are continuous; only the
+            # union of windows matters for the export)
+            occ = pair_windows.setdefault((conn_key, instrument), [])
+            for s, e in occ:
+                assert not (opened < e and (opened + timedelta(minutes=minutes + 5)) > s), \
+                    f'fixture windows overlap on {conn_key}/{instrument} for {key}'
+            occ.append((opened, opened + timedelta(minutes=minutes + 5)))
+
+            conn_id = self.gt['connections'][conn_key]['id']
+            rows, native = self.insert_trade_window(
+                conn_id, instrument, opened, minutes, entry, drift,
+                meta_every_3rd=(key == 't01'))
+
+            r_multiple = ((exit_price - entry) * sign) / stop_dist
+            realized = round(r_multiple * 50.0, 2)
+            commission = None if key == 't05' else round(-rng.uniform(3.0, 9.0), 2)
+            swap = None if key in ('t05', 't09') else round(-rng.uniform(0.0, 1.5), 2)
+            mfe = round(abs(exit_price - entry) / pip * (1.1 if outcome == 'winner' else 0.4), 2)
+            mae = round(abs(exit_price - entry) / pip * 0.5, 2)
+
+            route_kind = route_kinds[i]
+            metadata = None
+            if route_kind == 'multimodel':
+                metadata = {'multimodel_plan_b_route': f'PLAN_B_SLEEVE_{i % 4}',
+                            'finalRiskAtStop': None}
+            elif route_kind == 'm1':
+                metadata = {'m1_tactical_route':
+                            ['M1_TREND_CONTINUATION', 'M1_CONFIRMED_REVERSAL',
+                             'M1_EARLY_TRANSITION', 'M1_OTHER'][i % 4]}
+            elif route_kind == 'm1_odd':
+                metadata = {'m1_tactical_route': ROUTE_ODD}
+            intent_id = None
+            if route_kind != 'none':
+                intent_id = self.create_intent(key, conn_id, instrument, direction,
+                                               opened, metadata, lot)
+
+            expected_risk = None
+            if i % 3 != 0 and intent_id:
+                expected_risk = round(rng.uniform(20, 120), 2)
+                self.create_allocation(key, intent_id, conn_id, instrument,
+                                       direction, lot, expected_risk)
+            elif intent_id and route_kind == 'multimodel':
+                metadata['finalRiskAtStop'] = round(rng.uniform(20, 120), 2)
+                expected_risk = metadata['finalRiskAtStop']
+                self.conn.run('UPDATE trading.trade_intents SET metadata = :m WHERE id = :id',
+                              m=json.dumps(metadata), id=intent_id)
+
+            hold = max(3, min(minutes, rng.randint(4, 90)))
+            tid, closed_at = self.create_trade(
+                key=key, conn_key=conn_key, instrument=instrument,
+                direction=direction, opened=opened, hold_min=hold, lot=lot,
+                entry=entry, stop=stop, tp=tp, exit_price=exit_price,
+                realized=realized, commission=commission, swap=swap,
+                close_reason=close_reason, mfe=mfe, mae=mae,
+                giveback=round(mfe * 0.4, 2),
+                fill_price=entry, requested_entry=entry,
+                currency='EUR' if key == 't07' else 'USD',
+                intent_id=intent_id)
+
+            gt_trades[tid] = {
+                'tradeKey': key, 'lifecycleId': f'actual-{tid}',
+                'instrument': instrument, 'direction': direction,
+                'accountType': 'DEMO' if conn_key == 'conn-demo' else 'LIVE',
+                'exported': True, 'skipReason': None,
+                'openedAtISO': iso(opened), 'closedAtISO': iso(closed_at),
+                'entry': entry, 'stop': stop, 'tp': tp, 'exitPrice': exit_price,
+                'realized': realized, 'commission': commission, 'swap': swap,
+                'lot': lot, 'closeReason': close_reason,
+                'initialRisk': expected_risk,
+                'strategyRoute': expected_route(metadata),
+                'candleCount': min(native, 240),
+                'candlesRaw': rows,
+                'nativeCandleCount': native,
+                'mixedSource': key == 't01',
+                'accountCurrency': 'EUR' if key == 't07' else 'USD',
+            }
+            if conn_key == 'conn-demo':
+                exported_demo += 1
+            else:
+                exported_live += 1
+
+        # ── skip-reason / exclusion cases ──────────────────────────────────
+        # NOTE: the export window predicate is on closed_at, so a trade whose
+        # closed_at is NULL never enters the window at all — NO_CONFIRMED_CLOSE
+        # is reachable only via exit_price IS NULL with closed_at set.
+        skip_cases = [
+            ('s-nosl', 'conn-demo', 'NO_ORIGINAL_SL', dict(stop=None)),
+            ('s-noclose', 'conn-live', 'NO_CONFIRMED_CLOSE', dict(exit_price=None)),
+            ('s-noentry', 'conn-demo', 'NO_ENTRY_PRICE',
+             dict(fill_price=None, requested_entry=None)),
+            ('s-nocandles', 'conn-live', 'NO_POST_ENTRY_CANDLES',
+             dict(pre_entry_candles_only=True)),
+        ]
+        for key, conn_key, reason, kw in skip_cases:
+            instrument = 'EURUSD'
+            opened = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
+            entry, stop, tp = 1.0810, 1.0790, 1.0830
+            if kw.get('pre_entry_candles_only'):
+                conn_id = self.gt['connections'][conn_key]['id']
+                # candles strictly BEFORE opened_at (2026-12-17 22:00 → 09:59)
+                walk_start = opened - timedelta(minutes=720)
+                price = entry
+                pip = pip_size(instrument)
+                for i in range(720):
+                    t = walk_start + timedelta(minutes=i + 1)
+                    o = price
+                    c = round_price(o + self.rng.uniform(0.2, 1.6) * pip *
+                                    self.rng.choice([-1, 1]), instrument)
+                    h = round_price(max(o, c) + self.rng.uniform(0.1, 0.8) * pip, instrument)
+                    l = round_price(min(o, c) - self.rng.uniform(0.1, 0.8) * pip, instrument)
+                    self.conn.run(
+                        """INSERT INTO market_data.provider_quote_candles
+                             (connection_id, instrument, timeframe, source, bucket_time,
+                              open, high, low, close, sample_count, first_sample_at,
+                              last_sample_at, positive_quote_sample_count, last_quote_sample_at)
+                           VALUES (:cid, :inst, 'M1', :src, :t, :o, :h, :l, :c, 12, :t, :t, 12, :t)""",
+                        cid=conn_id, inst=instrument, src=SOURCE_NATIVE, t=t,
+                        o=o, h=h, l=l, c=c)
+                    price = c
+            tid, closed_at = self.create_trade(
+                key=key, conn_key=conn_key, instrument=instrument, direction='BUY',
+                opened=opened, hold_min=30, lot=0.5, entry=entry,
+                stop=kw.get('stop', stop), tp=tp,
+                exit_price=kw.get('exit_price', 1.0805), realized=-25.0,
+                commission=-5.0, swap=-0.2, close_reason='MANUAL_CLOSE',
+                no_close=bool(kw.get('no_close')),
+                fill_price=kw.get('fill_price', entry),
+                requested_entry=kw.get('requested_entry', entry))
+            gt_trades[tid] = {
+                'tradeKey': key, 'lifecycleId': f'actual-{tid}',
+                'instrument': instrument, 'direction': 'BUY',
+                'accountType': 'DEMO' if conn_key == 'conn-demo' else 'LIVE',
+                'exported': False, 'skipReason': reason,
+                'openedAtISO': iso(opened), 'candleCount': 0,
+            }
+            skip_counts[reason] = skip_counts.get(reason, 0) + 1
+
+        # out-of-window CLOSED complete trade (Nov) — not counted at all
+        tid, _ = self.create_trade(
+            key='s-outwindow', conn_key='conn-demo', instrument='GBPUSD',
+            direction='SELL', opened=datetime(2026, 11, 14, 9, 0, tzinfo=timezone.utc),
+            hold_min=1440, lot=0.5, entry=1.2700, stop=1.2720, tp=1.2660,
+            exit_price=1.2690, realized=42.0, commission=-6.0, swap=-0.3,
+            close_reason='TAKE_PROFIT_HIT',
+            closed=datetime(2026, 11, 15, 9, 0, tzinfo=timezone.utc))
+        conn_id = self.gt['connections']['conn-demo']['id']
+        self.insert_trade_window(conn_id, 'GBPUSD',
+                                 datetime(2026, 11, 14, 9, 0, tzinfo=timezone.utc),
+                                 60, 1.2700, 0.0)
+        gt_trades[tid] = {'tradeKey': 's-outwindow', 'lifecycleId': f'actual-{tid}',
+                          'accountType': 'DEMO', 'exported': False,
+                          'skipReason': 'OUT_OF_WINDOW', 'candleCount': 0}
+
+        # OPEN trade in window — not counted (status filter)
+        tid, _ = self.create_trade(
+            key='s-open', conn_key='conn-demo', instrument='USDJPY',
+            direction='BUY', opened=datetime(2026, 12, 19, 7, 0, tzinfo=timezone.utc),
+            hold_min=0, lot=0.2, entry=151.00, stop=150.80, tp=151.40,
+            exit_price=None, realized=None, commission=None, swap=None,
+            close_reason=None, status='OPEN', no_close=True)
+        gt_trades[tid] = {'tradeKey': 's-open', 'lifecycleId': f'actual-{tid}',
+                          'accountType': 'DEMO', 'exported': False,
+                          'skipReason': 'NOT_CLOSED', 'candleCount': 0}
+
+        # complete CLOSED trade on the MT5 connection — excluded by broker filter
+        tid, _ = self.create_trade(
+            key='s-mt5', conn_key='conn-mt5', instrument='EURUSD',
+            direction='BUY', opened=datetime(2026, 12, 19, 9, 0, tzinfo=timezone.utc),
+            hold_min=30, lot=0.3, entry=1.0830, stop=1.0810, tp=1.0860,
+            exit_price=1.0850, realized=18.0, commission=-4.0, swap=-0.1,
+            close_reason='TAKE_PROFIT_HIT')
+        gt_trades[tid] = {'tradeKey': 's-mt5', 'lifecycleId': f'actual-{tid}',
+                          'accountType': 'DEMO', 'exported': False,
+                          'skipReason': 'NON_CTRADER_BROKER', 'candleCount': 0}
+
+        self.gt['trades'] = gt_trades
+        self.gt['expected'] = {
+            'closedTradesInWindow': 24 + len(skip_cases),
+            'exported': 24,
+            'exportedDemo': exported_demo,
+            'exportedLive': exported_live,
+            'skipped': len(skip_cases),
+            'skipCounts': skip_counts,
+            'candleCap': 240,
+            'oddRouteValue': ROUTE_ODD,
+            'takeProfitNullTradeKey': 't23',
+            'mixedSourceTradeKey': 't01',
+            'capTradeKey': 't00',
+        }
+        return self.gt
+
+    def cleanup(self):
+        """Remove previous fixture rows (fixture user only)."""
+        self.conn.run(
+            "DELETE FROM market_data.provider_quote_candles WHERE connection_id IN "
+            "(SELECT id FROM broker.broker_connections WHERE user_id = :u)", u=FIXTURE_USER)
+        self.conn.run("DELETE FROM trading.capital_allocations WHERE user_id = :u", u=FIXTURE_USER)
+        self.conn.run("DELETE FROM trading.trade_intents WHERE user_id = :u", u=FIXTURE_USER)
+        self.conn.run("DELETE FROM trading.trades WHERE user_id = :u", u=FIXTURE_USER)
+        self.conn.run("DELETE FROM broker.broker_connections WHERE user_id = :u", u=FIXTURE_USER)
+
+
+def main():
+    ap = argparse.ArgumentParser(description='ATI-001 R3 representative fixture builder')
+    ap.add_argument('--socket-dir', default='/tmp')
+    ap.add_argument('--port', type=int, default=5543)
+    ap.add_argument('--user', default='z')
+    ap.add_argument('--password', default='')
+    ap.add_argument('--database', default='irexpro_r3_export_test')
+    ap.add_argument('--ground-truth', required=True)
+    args = ap.parse_args()
+
+    conn = pg8000.native.Connection(
+        args.user, unix_sock=f'{args.socket_dir}/.s.PGSQL.{args.port}',
+        database=args.database, password=args.password or None, timeout=60)
+    try:
+        conn.run('BEGIN')
+        fx = Fixture(conn)
+        gt = fx.build()
+        conn.run('COMMIT')
+    except Exception:
+        conn.run('ROLLBACK')
+        raise
+    finally:
+        conn.close()
+
+    with open(args.ground_truth, 'w') as f:
+        json.dump(gt, f, indent=2)
+    exp = gt['expected']
+    print(f"fixture built: {exp['exported']} exportable "
+          f"(DEMO {exp['exportedDemo']} / LIVE {exp['exportedLive']}), "
+          f"{exp['skipped']} in-window skips {exp['skipCounts']}, "
+          f"+3 exclusions (out-of-window / OPEN / non-ctrader)")
+    print(f"ground truth -> {args.ground_truth}")
+
+
+if __name__ == '__main__':
+    main()
