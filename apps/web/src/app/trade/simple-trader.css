@@ -85,6 +85,9 @@
 .simple-trader__capital>strong { font-size:13px; }
 .simple-trader__capital small { color:var(--simple-muted); font-size:12px; }
 .simple-trader__capital .simple-trader__metrics>div { background:#142338; }
+@media(min-width:768px) {
+  .simple-trader__metrics--allocation { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
 
 
 /* AI Pulse-inspired visual refinement; keep all trading actions in the
