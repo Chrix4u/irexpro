@@ -472,6 +472,50 @@ test("places the LIVE start warning title above the explanation", async ({ page 
   assertNoExternalRequests(page);
 });
 
+test("scrolls the Trade page through position and history panels at their lower edge", async ({ page }) => {
+  await gotoAiTrader(page, { noOpenPositions: true });
+  await expect(page.getByText("No positions open right now")).toBeVisible();
+  const mobile = page.viewportSize()!.width <= 700;
+  const input = mobile ? await page.context().newCDPSession(page) : null;
+  await input?.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+
+  for (const selector of [
+    ".ai-positions-viewport",
+    ".ai-section--closed-trades .ai-history-viewport",
+    ".ai-section--activity .ai-history-viewport",
+  ]) {
+    const panel = page.locator(selector);
+    // Test real phone swipes on all three panels; desktop uses a separate
+    // main scroll pane, so check its wheel handoff from Open Positions.
+    if (!mobile && selector !== ".ai-positions-viewport") {
+      await expect(panel).toHaveCSS("overscroll-behavior-y", "auto");
+      await expect(panel.locator(".ai-activity-list--scroll")).toHaveCSS("overscroll-behavior-y", "auto");
+      continue;
+    }
+    await panel.evaluate((element) => {
+      element.scrollIntoView({ block: "end" });
+      element.scrollTop = element.scrollHeight;
+      for (const child of element.querySelectorAll(".ai-activity-list--scroll")) {
+        child.scrollTop = child.scrollHeight;
+      }
+    });
+    const box = (await panel.boundingBox())!;
+    const x = Math.round(box.x + box.width * 0.6);
+    const y = Math.round(box.y + box.height * 0.45);
+    if (input) {
+      await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      for (const delta of [15, 30, 50, 70, 90, 110, 130]) {
+        await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - delta }] });
+      }
+      await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } else {
+      await page.mouse.move(x, y);
+      await page.mouse.wheel(0, 110);
+    }
+    await expect.poll(async () => (await panel.boundingBox())!.y, { message: `A gesture over ${selector} should scroll the page` }).toBeLessThan(box.y - 25);
+  }
+});
+
 test("opens LIVE policy as a scrollable native modal without changing Trade page height", async ({ page }) => {
   await gotoAiTrader(page, {
     active: false,
