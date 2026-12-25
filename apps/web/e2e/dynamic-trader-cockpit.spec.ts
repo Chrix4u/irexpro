@@ -652,6 +652,23 @@ test.describe("focused four-pair trader charts", () => {
 });
 
 test.describe("Simple Mode presentation", () => {
+  test("aligns all three capital cards on tablet and desktop only", async ({ page }, testInfo) => {
+    await gotoAiTrader(page, { active: false });
+    await page.getByRole("button", { name: "Simple Mode", exact: true }).click();
+    const allocation = page.locator(".simple-trader__capital").filter({
+      has: page.getByText("AI capital allocation", { exact: true }),
+    });
+    const cards = allocation.locator(".simple-trader__metrics > div");
+    await expect(cards).toHaveCount(3);
+    await expect(cards.locator("span")).toHaveText(["Allocated", "Committed", "Available"]);
+    const rows = await cards.evaluateAll((elements) =>
+      elements.map((element) => Math.round(element.getBoundingClientRect().top)),
+    );
+    expect(new Set(rows).size).toBe(testInfo.project.name.startsWith("mobile") ? 2 : 1);
+    await assertNoHorizontalOverflow(page);
+    assertNoExternalRequests(page);
+  });
+
   test("animates only decorative ring layers and respects reduced motion", async ({page}) => {
     let writes=0;
     await page.emulateMedia({reducedMotion:"no-preference"});
