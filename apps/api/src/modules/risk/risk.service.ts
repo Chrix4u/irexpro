@@ -2207,15 +2207,22 @@ export class RiskService {
     ) {
       throw new ForbiddenException('Exact eligible LIVE broker account required');
     }
-    // Owner saves must not depend on landing within the 30s freshness window
-    // of a slower background job. Only missing/stale evidence may be refreshed.
-    // The refresh uses the same strict native account proof and never trades.
-    const readSnapshot = () =>
-      this.brokerAccountSnapshotService.resolveFreshSnapshotForNewExposure(connection.id);
+    // A recent health check may carry balances but no native position count.
+    // Refresh that incomplete observation just as we refresh a missing or stale one.
+    const missingNativeCount = new Error('Broker snapshot lacks native position count');
+    const readSnapshot = async () => {
+      const snapshot = await this.brokerAccountSnapshotService.resolveFreshSnapshotForNewExposure(
+        connection.id,
+      );
+      if (ownerProposal && snapshot.openPositionsCount == null) throw missingNativeCount;
+      return snapshot;
+    };
+    // Never refresh malformed financial evidence into an authorization.
     const canRefresh = (error: unknown) =>
       !!ownerProposal &&
-      error instanceof SnapshotNotFreshError &&
-      (error.failure.code === 'SNAPSHOT_STALE' || error.failure.code === 'SNAPSHOT_MISSING');
+      (error === missingNativeCount ||
+        (error instanceof SnapshotNotFreshError &&
+          (error.failure.code === 'SNAPSHOT_STALE' || error.failure.code === 'SNAPSHOT_MISSING')));
     let refreshSnapshot = false;
     if (ownerProposal) {
       try {
@@ -2248,7 +2255,10 @@ export class RiskService {
         snapshot = await readSnapshot();
       }
     } catch (error) {
-      if (ownerProposal && error instanceof SnapshotNotFreshError) {
+      if (
+        ownerProposal &&
+        (error instanceof SnapshotNotFreshError || error === missingNativeCount)
+      ) {
         throw new ConflictException('Fresh broker account evidence could not be verified');
       }
       throw error;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api } from "@/lib/api";
 
 type Policy = {
@@ -108,6 +108,15 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
   const [reducePercent, setReducePercent] = useState("");
   const [blockPercent, setBlockPercent] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
+  const lotCapRef = useRef<HTMLInputElement>(null);
+  const lotCapErrorId = useId();
+  const lotCap = draft.maxLotsPerOrder ?? "1";
+  const lotCapMaximum = view?.ownerAuthorizationLimits?.maxLotsPerOrder;
+  const lotCapError = lotCapMaximum && !validLotCap(lotCap, Number(lotCapMaximum))
+    ? Number(lotCap) > Number(lotCapMaximum)
+      ? `Maximum lots per order cannot exceed ${Number(lotCapMaximum)} lots.`
+      : `Enter a maximum from 1 to ${Number(lotCapMaximum)} lots, with up to two decimal places.`
+    : null;
   function loadDraft(policy: Policy) {
     setDraft({ version: 1, maxTradeRiskPercent: policy.maxTradeRiskPercent,
       maxDailyLossPercent: policy.maxDailyLossPercent, maxEffectiveLeverage: policy.maxEffectiveLeverage,
@@ -210,9 +219,8 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
       return;
     }
     const capacity = draft.maxConcurrentPositions ?? 1;
-    const lotCap = draft.maxLotsPerOrder ?? "1";
     if (!validLotCap(lotCap, Number(limits.maxLotsPerOrder ?? "1"))) {
-      setMessage("Choose a valid maximum lots per order.");
+      lotCapRef.current?.focus();
       return;
     }
     if (!Number.isInteger(capacity) || capacity < 1 || capacity > (limits.maxConcurrentPositions ?? 1)) {
@@ -413,11 +421,14 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
               <div className="live-policy__field">
                 <label>
                   <span>Maximum lots per order</span>
-                  <input aria-label="Maximum lots per order" type="number" min="1"
+                  <input ref={lotCapRef} aria-label="Maximum lots per order" type="number" min="1"
+                    aria-invalid={lotCapError ? true : undefined}
+                    aria-describedby={lotCapError ? lotCapErrorId : undefined}
                     max={ownerLimits.maxLotsPerOrder} step="0.01" disabled={busy}
                     value={draft.maxLotsPerOrder ?? "1"}
                     onChange={e => editDraft({ maxLotsPerOrder: e.target.value })} />
                 </label>
+                {lotCapError && <p id={lotCapErrorId} className="live-policy__notice" role="alert">{lotCapError}</p>}
                 <small>A ceiling, not a target. The signal, stop-loss risk, available margin, exposure and broker limits can still require a smaller order.</small>
               </div>
             )}

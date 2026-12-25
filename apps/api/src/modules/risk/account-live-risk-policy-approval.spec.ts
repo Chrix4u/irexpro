@@ -240,6 +240,19 @@ describe('release-gated account policy approval', () => {
     },
   );
 
+  it('refreshes a recent health snapshot that has no verified position count', async () => {
+    const f = fixture();
+    const fresh = { currency: 'USD', equity: '100', leverage: 500, openPositionsCount: 0 };
+    f.resolveSnapshot.mockResolvedValue(fresh).mockResolvedValueOnce({
+      ...fresh,
+      openPositionsCount: null,
+    });
+    await expect(f.service.authorizeAccountLiveRiskPolicy(owner, ownerDto)).resolves.toMatchObject({
+      sessionStarted: false,
+    });
+    expect(f.broker.readLivePolicyNativeExposure.mock.calls).toEqual([[connectionId, owner, true]]);
+  });
+
   it('fails closed if refreshing the exact broker evidence does not yield a usable snapshot', async () => {
     const f = fixture();
     f.resolveSnapshot.mockRejectedValue(

@@ -228,6 +228,30 @@ describe("self-service owner authorization", () => {
     expect(screen.getByLabelText("LIVE risk policy status")).toHaveTextContent("Authorized settings (revision 8)");
   });
 
+  it("shows an accessible limit error after editing even when authorization is disabled", async () => {
+    request.mockResolvedValueOnce({
+      ...ownerView, ownerAuthorizationLimits: { ...ownerLimits, maxLotsPerOrder: "10" },
+    });
+    render(<AccountLiveRiskPolicy brokerConnectionId="account" />);
+    fireEvent.click(screen.getByRole("button", { name: "LIVE risk policy settings" }));
+    const cap = await screen.findByLabelText("Maximum lots per order");
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.change(cap, { target: { value: "10.01" } });
+    const authorize = screen.getByRole("button", { name: "Authorize & save settings" });
+    expect(authorize).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Maximum lots per order cannot exceed 10 lots.");
+    expect(cap).toHaveAttribute("aria-invalid", "true");
+    expect(cap).toHaveAccessibleDescription(/cannot exceed 10 lots/);
+
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(authorize);
+    expect(cap).toHaveFocus();
+    expect(request).toHaveBeenCalledTimes(1);
+    fireEvent.change(cap, { target: { value: "10" } });
+    expect(cap).not.toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it.each([true, false])("requires the exact lot cap on readback (matches=%s)", async (matches) => {
     const eligible = { ...ownerView, ownerAuthorizationLimits: { ...ownerLimits, maxLotsPerOrder: "10" } };
     const approved = { ...configured, maxLotsPerOrder: "10" };
