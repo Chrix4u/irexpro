@@ -206,6 +206,20 @@ async function gotoAiTrader(
       if (options.sessionDataEnvelope) return fulfill(200, { data: session });
       return fulfill(200, options.sessionEnvelope ? { session } : session);
     }
+    if (apiPath === "trading/daily-loss/protection-settings" && route.request().method() === "GET") {
+      return fulfill(200, { mode: "AUTOMATIC_PROTECTION" });
+    }
+    if (apiPath === "execution/account-live-risk-policy" && route.request().method() === "GET") {
+      return fulfill(200, {
+        active: { version: 1, maxTradeRiskPercent: "2", maxDailyLossPercent: "4", maxEffectiveLeverage: 30, preferredLots: "0.04" },
+        proposal: null,
+        proposalOnly: true,
+        approvedPolicyActive: false,
+        approvedPolicyStale: false,
+        brokerLeverage: 500,
+        independentLimits: { currencyExposureReducePercent: "2", currencyExposureBlockPercent: "3" },
+      });
+    }
     if (apiPath === "broker/connections") {
       return fulfill(200, options.brokerPayload ?? mockBrokerConnections);
     }
@@ -420,6 +434,55 @@ async function gotoAiTrader(
     ).toBeVisible();
   }
 }
+
+test("opens LIVE policy as a scrollable native modal without changing Trade page height", async ({ page }) => {
+  await gotoAiTrader(page, {
+    active: false,
+    brokerPayload: [{ ...mockBrokerConnections[0], accountType: "LIVE", brokerId: "pepperstone-ctrader" }],
+  });
+
+  await page.getByRole("combobox", { name: "Broker account" }).selectOption(mockBrokerConnections[0].id);
+  const group = page.getByRole("region", { name: "Risk settings" });
+  const trigger = group.getByRole("button", { name: "Edit LIVE risk policy settings" });
+  const daily = group.getByRole("button", { name: "Edit daily-loss protection" });
+  const dialog = page.getByRole("dialog", { name: "LIVE risk policy settings" });
+  const trade = page.getByTestId("ai-trader-workspace");
+  await expect(trigger).toBeVisible();
+  await expect(group.getByRole("status", { name: "Saved protection mode" })).toHaveText("Automatic Protection");
+  await expect(group.getByRole("status", { name: "Current LIVE policy limits" })).toContainText("Up to 1 position");
+  await expect(page.getByRole("radio", { name: "Automatic Protection" })).toHaveCount(0);
+  await daily.click();
+  const dailyDialog = page.getByRole("dialog", { name: "Daily-loss protection" });
+  await expect(dailyDialog.getByRole("radio", { name: "Automatic Protection" })).toBeChecked();
+  await dailyDialog.getByRole("radio", { name: "Disabled" }).check();
+  await dailyDialog.getByRole("button", { name: "Close" }).click();
+  await expect(daily).toBeFocused();
+  await expect(group.getByRole("status", { name: "Saved protection mode" })).toHaveText("Automatic Protection");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByLabel("Preferred lot size")).toHaveCount(0);
+  const height = await trade.evaluate(element => element.scrollHeight);
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  await expect(dialog.getByLabel("Preferred lot size")).toBeHidden();
+  await dialog.getByText("Advanced settings", { exact: true }).click();
+  await expect(dialog.getByLabel("Preferred lot size")).toBeVisible();
+  await expect(dialog.getByLabel("Preferred lot size")).toHaveValue("0.04");
+  expect(await dialog.evaluate(element => element.matches(":modal"))).toBe(true);
+  expect(await trade.evaluate(element => element.scrollHeight)).toBe(height);
+  const scroller = dialog.locator(".live-policy-modal__body");
+  expect(await scroller.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+  await scroller.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeInViewport();
+  await assertNoHorizontalOverflow(page);
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+});
 
 test.describe("AI Trader market schedule", () => {
   test("replaces the AI workspace with the closed-market state during the weekend pause", async ({ page }) => {
