@@ -29,6 +29,9 @@
 # Configuration: /etc/irexpro-export.conf  (root-owned, 0644)
 #   DB_NAME=irexpro          (production database name)
 #   DB_PORT=5432
+#   OWNER_USER_IDS=<uuid>[,<uuid>...]   (MANDATORY — the owner user(s) whose
+#         registered connections may be exported; the export guard refuses
+#         to run without it, matching the operator-local path)
 #   SPOOL=/var/lib/irexpro-export/spool
 #   LOG=/var/log/irexpro-export/audit.log
 #   EXPIRY_UTC=2027-01-09T23:59:59Z   (mandatory — self-expiring authorization)
@@ -39,7 +42,7 @@ set -euo pipefail
 CONF="${IREXPRO_EXPORT_CONF:-/etc/irexpro-export.conf}"
 SCRIPTS="${IREXPRO_EXPORT_SCRIPTS:-/usr/local/share/irexpro-export}"
 PGUSER=apg_research_export
-PGHOST=127.0.0.1
+PGHOST="${PGHOST:-127.0.0.1}"   # overridable via the root-owned conf (e.g. a socket dir)
 
 [ -r "$CONF" ] || { echo "ERROR: missing $CONF" >&2; exit 1; }
 # shellcheck disable=SC1090
@@ -47,7 +50,10 @@ PGHOST=127.0.0.1
 : "${DB_NAME:?DB_NAME unset in $CONF}" "${DB_PORT:=5432}"
 : "${SPOOL:=/var/lib/irexpro-export/spool}" "${LOG:=/var/log/irexpro-export/audit.log}"
 : "${EXPIRY_UTC:?EXPIRY_UTC unset in $CONF — set the authorization expiry (UTC)}"
+: "${OWNER_USER_IDS:?OWNER_USER_IDS unset in $CONF — set the owner user uuid(s) whose registered connections may be exported (mandatory owner scoping)}"
 : "${SPOOL_MAX_MB:=512}" "${MAX_WINDOW_DAYS:=45}"
+UUID_LIST_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(,[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})*$'
+[[ "$OWNER_USER_IDS" =~ $UUID_LIST_RE ]] || { echo "ERROR: OWNER_USER_IDS malformed in $CONF (comma-separated uuids expected)" >&2; exit 1; }
 mkdir -p "$SPOOL" 2>/dev/null || true
 export PGPASSFILE="${PGPASSFILE:-$HOME/.pgpass}"
 
@@ -130,15 +136,19 @@ case "$CMD" in
 
   verify)
     log "verify"
-    echo "wrapper:  irexpro-export-wrapper (IREX-APG-006)"
+    echo "wrapper:  irexpro-export-wrapper (IREX-APG-006 security closure)"
     echo "server:   $(uname -sr) @ $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "expires:  $EXPIRY_UTC (in $(( (EXPIRY_EPOCH - NOW_EPOCH) / 3600 ))h \
 $(( (EXPIRY_EPOCH - NOW_EPOCH) % 3600 / 60 ))m)"
     echo "limits:   spool<=${SPOOL_MAX_MB}MB (now $(spool_usage_mb)MB), \
 window<=${MAX_WINDOW_DAYS}d, 1 session, 300 CPU-s, 64MB/file"
+    echo "scope:    owner allow-list of $(echo "$OWNER_USER_IDS" | tr ',' '\n' | wc -l) user(s); \
+server-side registration + restricted views enforce the connection scope"
     psql -q -h "$PGHOST" -p "$DB_PORT" -U "$PGUSER" "$DB_NAME" -At \
+      -v owner_user_ids="$OWNER_USER_IDS" \
       -c "SELECT 'postgres: ' || version();" \
-      -c "SELECT count(*) || ' relations granted to ' || current_user FROM information_schema.role_table_grants WHERE grantee = current_user;"
+      -c "SELECT count(*) || ' view grants for ' || current_user FROM information_schema.role_table_grants WHERE grantee = current_user AND table_name LIKE 'apg\_export\_%';" \
+      -c "SET apg.export_salt='wrapper-verify'; SELECT 'authorized connections: ' || authorized_connections || ' (demo ' || authorized_demo || ' / live ' || authorized_live || ')' FROM trading.apg_export_scope_report;"
     echo "scripts:  $(ls -1 "$SCRIPTS" 2>/dev/null | tr '\n' ' ')"
     echo "spool:    $SPOOL"
     ;;
@@ -150,8 +160,9 @@ window<=${MAX_WINDOW_DAYS}d, 1 session, 300 CPU-s, 64MB/file"
     [ "$(spool_usage_mb)" -lt "$SPOOL_MAX_MB" ] \
       || reject "spool at ${SPOOL_MAX_MB}MB cap — ask the operator to clear it"
     OUT="$SPOOL/ati1-actual-${FROM}_${TO}.jsonl"
-    log "export-ati1 $FROM $TO -> $OUT"
+    log "export-ati1 $FROM $TO -> $OUT (owner-scoped)"
     run_psql "$SCRIPTS/ati1-actual-trade-forensics-export.sql" \
+      -v owner_user_ids="$OWNER_USER_IDS" \
       -v from_date="'$FROM'" -v to_date="'$TO'" -v out_path="$OUT"
     sha256sum "$OUT"
     echo "rows: $(grep -c '' "$OUT")"
@@ -164,8 +175,9 @@ window<=${MAX_WINDOW_DAYS}d, 1 session, 300 CPU-s, 64MB/file"
     [ "$(spool_usage_mb)" -lt "$SPOOL_MAX_MB" ] \
       || reject "spool at ${SPOOL_MAX_MB}MB cap — ask the operator to clear it"
     OUT="$SPOOL/apg4-actual-${FROM}_${TO}.jsonl"
-    log "export-apg4 $FROM $TO -> $OUT"
+    log "export-apg4 $FROM $TO -> $OUT (owner-scoped)"
     run_psql "$SCRIPTS/apg4-actual-trade-replay-export.sql" \
+      -v owner_user_ids="$OWNER_USER_IDS" \
       -v from_date="'$FROM'" -v to_date="'$TO'" -v out_path="$OUT"
     sha256sum "$OUT"
     echo "rows: $(grep -c '' "$OUT")"
@@ -174,8 +186,8 @@ window<=${MAX_WINDOW_DAYS}d, 1 session, 300 CPU-s, 64MB/file"
   export-csv90)
     [ "${#ARGS[@]}" -eq 1 ] || reject "export-csv90 takes no arguments"
     OUT="$SPOOL/apg1-forensics-90d-$(date -u +%Y%m%dT%H%M%SZ).csv"
-    log "export-csv90 -> $OUT"
-    run_psql "$SCRIPTS/trade-forensics-export.sql" -o "$OUT"
+    log "export-csv90 -> $OUT (owner-scoped, pseudonymized)"
+    run_psql "$SCRIPTS/trade-forensics-export.sql" -v owner_user_ids="$OWNER_USER_IDS" -o "$OUT"
     sha256sum "$OUT"
     echo "rows: $(grep -c '' "$OUT") (incl. header)"
     ;;
@@ -184,9 +196,10 @@ window<=${MAX_WINDOW_DAYS}d, 1 session, 300 CPU-s, 64MB/file"
     [ "${#ARGS[@]}" -eq 3 ] || reject "summary-ati1 needs <from> <to>"
     FROM="${ARGS[1]}" TO="${ARGS[2]}"
     check_window "$FROM" "$TO"
-    log "summary-ati1 $FROM $TO (summary only)"
+    log "summary-ati1 $FROM $TO (summary only, owner-scoped)"
     # data goes to a throwaway spool file; only the stderr summary is shown
     run_psql "$SCRIPTS/ati1-actual-trade-forensics-export.sql" \
+      -v owner_user_ids="$OWNER_USER_IDS" \
       -v from_date="'$FROM'" -v to_date="'$TO'" \
       -v out_path="$SPOOL/.summary-throwaway.jsonl" 2>&1
     rm -f "$SPOOL/.summary-throwaway.jsonl"

@@ -46,12 +46,26 @@ APG-006 §3 additions (enrichment field passthrough):
  16. entry slippage: requested/fill/signed-slippage passthrough
  17. APG/ATI shadow decision arrays: counts, structure, chronological order
 
+APG-006 SECURITY-CLOSURE additions (round 2):
+ 18. pseudonymized identifiers — every lifecycleId is 'actual-' + 64-hex
+     HMAC-SHA256(trade_id, salt) and matches the ground truth EXACTLY;
+     raw trade/user/connection/intent/allocation/decision uuids (the
+     ground-truth identifiersToScrub list) appear NOWHERE in the export file
+ 19. adversarial scope — the four adversarial trades (another user's
+     connection, revoked, expired, soft-deleted) are absent BY PSEUDONYM
+ 20. scope summary — the stderr summary's scope columns match the ground
+     truth (registered/revoked/expired/authorized totals) and the summary's
+     trade counts prove the SAME scope restrictions as the export body
+     (SC-2: unauthorized trades are not even counted)
+
 Usage:
   python3 scripts/apg/ati1-export-validation.py \
     --export /tmp/ati1-export-test.jsonl \
     --ground-truth /tmp/ati1-ground-truth.json \
     [--summary-log /tmp/ati1-export-test.stderr] \
     [--compare /tmp/ati1-export-test-mode2.jsonl] \
+    [--salt ati1-actual-forensics-export] \\   # default; apg4 mode defaults
+                                              # to apg4-actual-replay-export
     [--apg4]   # validate an apg4-actual-trade-replay-export.sql output
                # (shared fields + candle windows; ATI-only fields skipped)
 
@@ -60,12 +74,17 @@ Exits 0 when every check passes; prints a PASS/FAIL line per check group.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 import json
 import re
 import sys
 from datetime import datetime, timedelta
 
 ISO_RE = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
+DEFAULT_SALTS = {'ati1': 'ati1-actual-forensics-export',
+                 'apg4': 'apg4-actual-replay-export'}
+HEX64_RE = re.compile(r'^actual-[0-9a-f]{64}$')
 REQUIRED_KEYS = [
     'lifecycleId', 'instrument', 'direction', 'entryPrice', 'stopLoss',
     'takeProfit', 'openedAtISO', 'initialRiskPnl', 'strategyRoute',
@@ -113,13 +132,29 @@ class Result:
         return not self.failures
 
 
+def pseudo_lifecycle_id(trade_id: str, salt: str) -> str:
+    """The export's pseudonymized lifecycleId (SC-3): HMAC-SHA256(trade_id,
+    salt), hex, prefixed. Must match the SQL expression
+    'actual-' || encode(hmac(t.id::text, salt, 'sha256'), 'hex')."""
+    return 'actual-' + hmac.new(salt.encode(), trade_id.encode(),
+                                hashlib.sha256).hexdigest()
+
+
 def validate(export_path: str, gt_path: str, summary_log: str | None,
-             compare_path: str | None, apg4_mode: bool = False) -> Result:
+             compare_path: str | None, apg4_mode: bool = False,
+             salt: str | None = None) -> Result:
     r = Result()
+    if salt is None:
+        salt = DEFAULT_SALTS['apg4' if apg4_mode else 'ati1']
     gt = json.load(open(gt_path))
     expected = gt['expected']
     trades_by_key = {t['tradeKey']: t for t in gt['trades'].values()}
-    exported_gt = {t['lifecycleId']: t for t in gt['trades'].values() if t['exported']}
+    # SC-3: ground-truth trades keyed by the EXPECTED PSEUDONYM (computed
+    # with the same salt the export used), not by raw lifecycleId.
+    exported_gt = {pseudo_lifecycle_id(tid, salt): t
+                   for tid, t in gt['trades'].items() if t['exported']}
+    all_pseudonyms = {pseudo_lifecycle_id(tid, salt): (tid, t)
+                      for tid, t in gt['trades'].items()}
 
     rows = []
     with open(export_path) as f:
@@ -133,6 +168,32 @@ def validate(export_path: str, gt_path: str, summary_log: str | None,
     if r.failures:
         return r
     r.check(True, 'json-integrity', f'{len(rows)} lines parse as JSON')
+
+    # 18. pseudonymized identifiers (SC-3) -----------------------------------
+    raw_export_text = open(export_path, 'rb').read().decode()
+    for row in rows:
+        r.check(bool(HEX64_RE.match(row['lifecycleId'])), 'pseudonyms',
+                f"lifecycleId {row['lifecycleId']!r} is not 'actual-' + 64 hex")
+    leaks = [i for i in gt.get('identifiersToScrub', [])
+             if i in raw_export_text]
+    r.check(not leaks, 'pseudonyms',
+            f'{len(leaks)} RAW identifier(s) leaked into the export file: '
+            f'{leaks[:5]}')
+
+    # 19. adversarial scope (SC-1/SC-2) ---------------------------------------
+    adversarial_keys = expected.get('adversarialTradeKeys', [])
+    adversarial_pseudonyms = {
+        pseudo_lifecycle_id(tid, salt): t['tradeKey']
+        for tid, t in gt['trades'].items()
+        if t.get('skipReason') == 'OUT_OF_SCOPE'}
+    leaked_adv = [k for k in adversarial_pseudonyms if k in raw_export_text]
+    r.check(not leaked_adv, 'adversarial-scope',
+            f'{len(leaked_adv)} adversarial (out-of-scope) trade(s) leaked by '
+            f'pseudonym: {[adversarial_pseudonyms[k] for k in leaked_adv]}')
+    r.check(len(adversarial_pseudonyms) == len(adversarial_keys),
+            'adversarial-scope',
+            f'ground truth lists {len(adversarial_keys)} adversarial trades '
+            f'but {len(adversarial_pseudonyms)} are keyed OUT_OF_SCOPE')
 
     # 1. trade counts ---------------------------------------------------------
     r.check(len(rows) == expected['exported'], 'trade-counts',
@@ -151,7 +212,7 @@ def validate(export_path: str, gt_path: str, summary_log: str | None,
     for tid, t in gt['trades'].items():
         if t['exported']:
             continue
-        r.check(t['lifecycleId'] not in set(ids), 'trade-counts',
+        r.check(pseudo_lifecycle_id(tid, salt) not in set(ids), 'trade-counts',
                 f"excluded trade {t['tradeKey']} ({t['skipReason']}) leaked into export")
 
     # 2. timestamps + ordering ------------------------------------------------
@@ -332,44 +393,88 @@ def validate(export_path: str, gt_path: str, summary_log: str | None,
     # summary log -------------------------------------------------------------
     if summary_log:
         text = open(summary_log).read()
-        m = re.search(
-            r'ATI1-EXPORT-SUMMARY \| '
-            r'([^|\n]+) \| ([^|\n]+) \| ([^|\n]+) \| ([^|\n]+) \| '
-            r'([^|\n]+) \| ([^|\n]+) \| ([^|\n]+) \| ([^|\n]+) \| '
-            r'([^|\n]+) \| ([^|\n]+) \| ([^|\n]+) \| ([^|\n]+) \| '
-            r'([^|\n]+) \| ([^|\n]+) \| ([^|\n]+) \| ([^|\n]+) \| '
-            r'([^|\n]+) \| ([^|\n]+)[ \t]*$', text, re.M)
-        if not m:
-            r.check(False, 'summary', 'could not parse ATI1-EXPORT-SUMMARY row from stderr log')
+        # name-based parsing (robust to the security-closure scope columns and
+        # to the ati1/apg4 column differences): zip the header row with the
+        # ATI1/APG4-EXPORT-SUMMARY value row.
+        header = None
+        values = None
+        for line in text.splitlines():
+            if 'section' in line and 'window_from' in line and '|' in line:
+                header = [c.strip() for c in line.split('|')]
+            if re.match(r'\s*(ATI1|APG4)-EXPORT-SUMMARY \|', line):
+                values = [c.strip() for c in line.split('|')]
+        if not header or not values or len(header) != len(values):
+            r.check(False, 'summary',
+                    f'could not parse the EXPORT-SUMMARY row from stderr log '
+                    f'(header={header is not None}, values={values is not None})')
         else:
-            def num(idx):
-                return int(m.group(idx).strip())
-            r.check(num(3) == expected['closedTradesInWindow'], 'summary',
-                    f'closed_in_window {num(3)} != {expected["closedTradesInWindow"]}')
-            r.check(num(4) == expected['exported'], 'summary', 'exported count')
-            r.check(num(5) == expected['exportedDemo'], 'summary', 'exported_demo')
-            r.check(num(6) == expected['exportedLive'], 'summary', 'exported_live')
-            r.check(num(7) == expected['skipped'], 'summary', 'skipped count')
-            reason_cols = {'NO_ORIGINAL_SL': 8, 'NO_CONFIRMED_CLOSE': 9,
-                           'NO_ENTRY_PRICE': 10, 'NO_POST_ENTRY_CANDLES': 11}
-            for reason, idx in reason_cols.items():
-                want = expected['skipCounts'].get(reason, 0)
-                r.check(num(idx) == want, 'summary', f'skip {reason} {num(idx)} != {want}')
-            # APG-006: M5 coverage + shadow-evidence coverage columns
+            cols = dict(zip(header, values))
+
+            def num(col: str, default: int | None = None) -> int:
+                if col not in cols:
+                    if default is not None:
+                        return default
+                    r.check(False, 'summary', f'missing column {col!r}')
+                    return -1
+                return int(cols[col])
+
+            r.check(num('closed_trades_in_window') == expected['closedTradesInWindow'],
+                    'summary',
+                    f"closed_in_window {num('closed_trades_in_window')} != "
+                    f"{expected['closedTradesInWindow']} (unauthorized trades must "
+                    f'not even be COUNTED — identical scope restrictions on the '
+                    f'summary)')
+            r.check(num('exported') == expected['exported'], 'summary', 'exported count')
+            r.check(num('exported_demo') == expected['exportedDemo'], 'summary', 'exported_demo')
+            r.check(num('exported_live') == expected['exportedLive'], 'summary', 'exported_live')
+            r.check(num('skipped') == expected['skipped'], 'summary', 'skipped count')
+            # apg4-mode semantics: the APG-004 replay export does not require
+            # a confirmed close, so trades the ATI-001 export classifies
+            # NO_CONFIRMED_CLOSE classify as NO_POST_ENTRY_CANDLES there.
+            want_skips = dict(expected['skipCounts'])
+            if apg4_mode:
+                want_skips['NO_POST_ENTRY_CANDLES'] = (
+                    want_skips.get('NO_POST_ENTRY_CANDLES', 0)
+                    + want_skips.pop('NO_CONFIRMED_CLOSE', 0))
+                want_skips['NO_CONFIRMED_CLOSE'] = 0
+            for reason, col in (('NO_ORIGINAL_SL', 'skip_no_original_sl'),
+                                ('NO_CONFIRMED_CLOSE', 'skip_no_confirmed_close'),
+                                ('NO_ENTRY_PRICE', 'skip_no_entry_price'),
+                                ('NO_POST_ENTRY_CANDLES', 'skip_no_post_entry_candles')):
+                if col not in cols:
+                    continue
+                want = want_skips.get(reason, 0)
+                r.check(num(col) == want, 'summary',
+                        f'skip {reason} {num(col)} != {want}')
+            # APG-006 §3: M5 + shadow coverage columns (ati1 only)
             if not apg4_mode:
                 m5_counts = sorted(t['m5CandleCount'] for t in exported_gt.values())
                 n = len(m5_counts)
                 want_median = (m5_counts[n // 2] if n % 2 else
                                (m5_counts[n // 2 - 1] + m5_counts[n // 2]) / 2)
-                r.check(num(15) == round(want_median), 'summary',
-                        f'median_m5 {num(15)} != {round(want_median)}')
+                r.check(num('median_m5', 0) == round(want_median), 'summary',
+                        f"median_m5 {num('median_m5', 0)} != {round(want_median)}")
                 want_apg = sum(1 for t in exported_gt.values() if t.get('apgShadowCount'))
                 want_ati = sum(1 for t in exported_gt.values() if t.get('atiShadowCount'))
-                r.check(num(17) == want_apg, 'summary',
-                        f'trades_with_apg_shadow {num(17)} != {want_apg}')
-                r.check(num(18) == want_ati, 'summary',
-                        f'trades_with_ati_shadow {num(18)} != {want_ati}')
-            r.check('ATI1-EXPORT-DONE' in text, 'summary', 'completion marker missing')
+                r.check(num('trades_with_apg_shadow', 0) == want_apg, 'summary',
+                        f"trades_with_apg_shadow {num('trades_with_apg_shadow', 0)} != {want_apg}")
+                r.check(num('trades_with_ati_shadow', 0) == want_ati, 'summary',
+                        f"trades_with_ati_shadow {num('trades_with_ati_shadow', 0)} != {want_ati}")
+            # APG-006 security closure: scope columns (SC-2) — the summary
+            # documents its own authorization state and it must match the
+            # ground truth
+            scope = expected.get('scope')
+            if scope:
+                for col, want in (('scope_registered_total', scope['registeredTotal']),
+                                  ('scope_revoked_total', scope['revokedTotal']),
+                                  ('scope_expired_total', scope['expiredTotal']),
+                                  ('scope_connections', scope['authorizedConnections']),
+                                  ('scope_demo', scope['authorizedDemo']),
+                                  ('scope_live', scope['authorizedLive'])):
+                    r.check(num(col, -1) == want, 'scope-summary',
+                            f'{col} {num(col, -1)} != {want}')
+            r.check('ATI1-EXPORT-DONE' in text or 'APG4-EXPORT-DONE' in text,
+                    'summary', 'completion marker missing')
 
     # cross-mode byte identity -------------------------------------------------
     if compare_path:
@@ -387,18 +492,22 @@ def main():
     ap.add_argument('--ground-truth', required=True)
     ap.add_argument('--summary-log')
     ap.add_argument('--compare')
+    ap.add_argument('--salt', default=None,
+                    help='pseudonym salt (default: ati1-actual-forensics-export; '
+                         'apg4 mode: apg4-actual-replay-export)')
     ap.add_argument('--apg4', action='store_true',
                     help='validate an APG-004 replay export (shared fields + windows)')
     args = ap.parse_args()
 
     r = validate(args.export, args.ground_truth, args.summary_log, args.compare,
-                 apg4_mode=args.apg4)
+                 apg4_mode=args.apg4, salt=args.salt)
 
     groups = ['json-integrity', 'trade-counts', 'timestamps', 'schema', 'fields',
               'realized-pnl', 'commissions', 'candles', 'window',
               'window-boundary', 'window-gap', 'spread', 'm5-history',
               'slippage', 'shadow-decisions', 'demo-live',
-              'rc4-escaping', 'summary', 'cross-mode']
+              'rc4-escaping', 'pseudonyms', 'adversarial-scope',
+              'scope-summary', 'summary', 'cross-mode']
     print(f'ATI1-EXPORT-VALIDATION: {r.checks} checks, '
           f'{len(r.failures)} failures')
     seen = set()

@@ -1,0 +1,23 @@
+ATI1-EXPORT-VALIDATION: 7442 checks, 0 failures
+  [PASS] json-integrity
+  [PASS] trade-counts
+  [PASS] timestamps
+  [PASS] schema
+  [PASS] fields
+  [PASS] realized-pnl
+  [PASS] commissions
+  [PASS] candles
+  [PASS] window
+  [PASS] window-boundary
+  [PASS] window-gap
+  [PASS] spread
+  [PASS] m5-history
+  [PASS] slippage
+  [PASS] shadow-decisions
+  [PASS] demo-live
+  [PASS] rc4-escaping
+  [PASS] pseudonyms
+  [PASS] adversarial-scope
+  [PASS] scope-summary
+  [PASS] summary
+  [PASS] cross-mode

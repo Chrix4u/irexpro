@@ -30,6 +30,9 @@ mkdir -p "$WORK"
 # TEST-ONLY credential for the LOCAL representative fixture database
 # (synthetic data, throwaway instance) — never a production secret.
 export READONLY_URL="postgresql://apg_research_export:r3-test-export-pw@${PGDATABASE}?host=${PGSOCK}&port=${PGPORT}"
+# APG-006 security closure: the fixture owner (owner A) — the export guard's
+# MANDATORY owner allow-list variable (proven by apg006s-adversarial-scope-proof.sh)
+export FIXTURE_OWNER="11111111-1111-4111-8111-111111111111"
 
 RC=0
 
@@ -75,6 +78,7 @@ echo "--------------------------------------------------------------------------
 echo "[4] enriched ATI-001 export — MODE 1 (out_path), secure read-only role"
 echo "--------------------------------------------------------------------------------"
 "$PSQL" -q "$READONLY_URL" \
+  -v owner_user_ids="$FIXTURE_OWNER" \
   -v from_date="'2026-12-01'" -v to_date="'2026-12-20'" \
   -v out_path="$WORK/ati1-export.jsonl" \
   -f "$REPO/scripts/apg/ati1-actual-trade-forensics-export.sql" 2>"$WORK/ati1-export.stderr"
@@ -89,6 +93,7 @@ echo "--------------------------------------------------------------------------
 echo "[5] MODE 2 (stdout redirect) — must be byte-identical"
 echo "--------------------------------------------------------------------------------"
 "$PSQL" -q "$READONLY_URL" \
+  -v owner_user_ids="$FIXTURE_OWNER" \
   -v from_date="'2026-12-01'" -v to_date="'2026-12-20'" \
   -f "$REPO/scripts/apg/ati1-actual-trade-forensics-export.sql" \
   > "$WORK/ati1-export-mode2.jsonl" 2>/dev/null
@@ -127,6 +132,7 @@ echo "--------------------------------------------------------------------------
 echo "[8] APG-004 replay export — window validation + engine consumability"
 echo "--------------------------------------------------------------------------------"
 "$PSQL" -q "$READONLY_URL" \
+  -v owner_user_ids="$FIXTURE_OWNER" \
   -v from_date="'2026-12-01'" -v to_date="'2026-12-20'" \
   -v out_path="$WORK/apg4-export.jsonl" \
   -f "$REPO/scripts/apg/apg4-actual-trade-replay-export.sql" 2>"$WORK/apg4-export.stderr"

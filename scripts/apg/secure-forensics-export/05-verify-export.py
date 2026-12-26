@@ -31,6 +31,16 @@ TRADES_COLUMNS = {
     "path_observation_count", "path_peak_observed_at", "initial_risk_pnl",
     "strategy_route", "entry_model_version", "hold_minutes",
 }
+# APG-006 security closure: trade_id is now the HMAC-SHA256 pseudonym of the
+# raw uuid (64 hex), never a raw uuid. The checkpoints CSV shares the same
+# pseudonym columns (trade_id + user_pseudonym) but has its own schema.
+CHECKPOINT_COLUMNS = {
+    "trade_id", "user_pseudonym", "artifact", "checkpoint_minutes",
+    "checkpoint_at", "state", "reason", "probability", "current_r",
+    "eligible_profit_state", "action",
+}
+RAW_UUID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 FORBIDDEN_PATTERNS = [
     re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),  # emails
     re.compile(r"access_token|refresh_token|api_key|secret|password", re.I),
@@ -80,6 +90,14 @@ def verify_csv(root: Path, name: str, expected_columns: set[str]) -> list[str]:
                 if pseudo and not HEX64.match(pseudo):
                     problems.append(f"{name}: user_pseudonym not 64-hex at row {rows}")
                     break
+                # APG-006 security closure: trade_id must be the 64-hex
+                # pseudonym, never a raw uuid
+                trade_id = row.get("trade_id", "")
+                if trade_id and not HEX64.match(trade_id):
+                    problems.append(
+                        f"{name}: trade_id not 64-hex pseudonym at row {rows} "
+                        f"(got {trade_id[:40]!r})")
+                    break
                 direction = row.get("direction", "")
                 if direction and direction not in ("BUY", "SELL"):
                     problems.append(f"{name}: bad direction {direction!r} at row {rows}")
@@ -102,6 +120,10 @@ def verify_csv(root: Path, name: str, expected_columns: set[str]) -> list[str]:
         m = pattern.search(text)
         if m:
             problems.append(f"{name}: forbidden content pattern matched: {m.group(0)!r}")
+    # APG-006 security closure: no raw uuid-shaped identifier anywhere
+    m = RAW_UUID.search(text)
+    if m:
+        problems.append(f"{name}: raw uuid-shaped token leaked: {m.group(0)!r}")
     if rows == 0:
         problems.append(f"{name}: no data rows (empty export — confirm with operator)")
     else:
@@ -120,7 +142,9 @@ def main() -> int:
     if not csvs:
         problems.append("no apg002-*.csv exports found")
     for name in csvs:
-        problems += verify_csv(root, name, TRADES_COLUMNS)
+        columns = (CHECKPOINT_COLUMNS if "checkpoints" in name
+                   else TRADES_COLUMNS)
+        problems += verify_csv(root, name, columns)
     if problems:
         print("VERIFICATION FAILED:")
         for p in problems:
