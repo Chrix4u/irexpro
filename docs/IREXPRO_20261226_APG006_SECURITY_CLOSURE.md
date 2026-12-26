@@ -235,10 +235,14 @@ is an acceptable outcome), an explicit statistical-power disclosure, and a
 ## 12. Evidence package checksums
 
 All supplementary evidence is in `artifacts/apg006s/evidence/` on this branch
-(integrity file: `SHA256SUMS`):
+(integrity file: `SHA256SUMS`; the master regression log is committed with
+`git add -f` — `*.log` is gitignored repo-wide). The four deterministic
+artifacts are REPRODUCIBLE: an independent re-run (§13) regenerated all four
+byte-identical. The log's hash changes per run by design (it embeds the run
+timestamp and repo head); the pin below is the committed run.
 
 ```
-5a3adeef9da04e358784c38b58e5b55908fff39fcaab6c1b26dd97c8ad8a04ef  apg006s-security-regression.log
+11ceee85b6f94ea57ea7bd7e47048eca3fd27a3b6a44d8027579b9908c130565  apg006s-security-regression.log
 ed2b5cc7167ae3561dc33f552c0106288ed378971e47028e217ba75298801da9  ati1-validation-full.txt
 05b8fb0b4c51d64beee3dae524ad9b24cdbaf21b9e8c475ce7785d0f36e11070  apg4-validation-full.txt
 9133348ddeaa0c7fff82e77e531931f7268ee3d68267793ecad40810ed7053c5  fixture-ground-truth.json
@@ -249,7 +253,42 @@ Pinned-file integrity (unchanged this round, verified):
 `apps/api/scripts/apg-replay-v2.ts`
 `f0fec3a07d6a0ab0a170686de388dd672633c473e0c6c3438a476ba15bb8677f`.
 
-## 13. Research-integrity statement
+## 13. Independent reproducibility verification (post-recycle re-run)
+
+After a full sandbox recycle (a fresh clone of the branch at `6dece0c3`, a
+rebuilt user-space PostgreSQL 17.12 with the full 98-migration production
+chain, no reused state), the ENTIRE battery was re-executed by a second,
+independent implementation session on 2026-12-26:
+
+* **Master security regression** `apg006s-security-regression.sh` — exit 0,
+  all 12 steps green: role + 10 restricted views + self-verification;
+  operator registration path incl. owner-mismatch rollback; ATI-001
+  validation **7,442 checks / 0 failures**; MODE 2 byte-identity OK;
+  window-predicate mutation proofs P1–P4 hold; **adversarial scope proof
+  29 passed / 0 failed**; APG-004 validation **5,454 checks / 0 failures**;
+  02/03 CSV family + content assertions + verifier PASS; legacy CSV 0 raw
+  uuids; VPS wrapper functional test incl. both refusal paths PASS.
+* **Lifecycle-window regression battery** `apg006-lifecycle-window-
+  regression.sh` — exit 0 (all groups PASS, incl. adversarial-scope,
+  scope-summary, cross-mode).
+* **Replay-engine bridge** — the pinned engine (`apg-replay-v2.ts` v2.2.0,
+  sha256 `f0fec3a0…`) consumed the re-run's freshly exported, scoped,
+  pseudonymized APG-004 JSONL (26 lifecycles) and produced summary +
+  outcomes, exit 0 (synthetic-fixture bridge correctness only; the numbers
+  are economically meaningless).
+* **Deterministic artifacts reproduced byte-identically (4/4):** the fresh
+  run's `ati1-validation-full.txt`, `apg4-validation-full.txt`,
+  `fixture-ground-truth.json` and `apg4-replay-bridge-summary.json` hash
+  exactly to the pins in §12 — same HEAD + deterministic seed ⇒ identical
+  evidence. Only the master log differs (run timestamp), which is why the
+  committed log is now part of the package (§12).
+* **Frozen-protocol integrity re-verified:** `docs/research/apg/19-…-pre-
+  registration.md` and the pinned engine are byte-identical to the
+  instruction base `8791b2f7d658c7585c3bcf1864ab6276e203ca97` (`git diff`
+  empty); the fresh log was scanned for credentials before commit (0
+  secret-pattern matches).
+
+## 14. Research-integrity statement
 
 Evidence classes in this round: **synthetic-fixture evidence** (the
 representative-database regression battery — its only claims are scoping,
