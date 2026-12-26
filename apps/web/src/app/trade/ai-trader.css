@@ -179,6 +179,16 @@
   line-height: 1.65;
 }
 
+.ai-confirm-dialog__live-warning {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.ai-confirm-dialog__live-warning p {
+  margin: 0;
+}
+
 .ai-confirm-facts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -719,7 +729,7 @@
   overflow-y: auto;
   padding-right: 0.25rem;
   scrollbar-gutter: stable;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
 }
 
 .ai-activity-list--scroll::-webkit-scrollbar {
@@ -3188,7 +3198,6 @@
   overflow: auto;
   overflow-wrap: anywhere;
   scrollbar-gutter: stable;
-  overscroll-behavior-y: contain;
   align-content: start;
 }
 .ai-readiness__score-caption { block-size: 3.2rem; }
@@ -3284,7 +3293,7 @@
 .ai-dashboard-details > summary { cursor: pointer; font-size: .8rem; font-weight: 650; color: var(--text-secondary); overflow-wrap: anywhere; }
 .ai-dashboard-details > summary:hover { color: var(--text); }
 .ai-dashboard-details[open] > summary { margin-bottom: .65rem; }
-.ai-dashboard-details__body { max-height: 17rem; overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; display: grid; gap: .5rem; }
+.ai-dashboard-details__body { max-height: 17rem; overflow: auto; scrollbar-gutter: stable; overscroll-behavior-x: contain; display: grid; gap: .5rem; }
 .ai-readiness__simple-status { display: grid; align-content: start; gap: .25rem; block-size: 3.7rem; text-align: center; overflow: auto; scrollbar-gutter: stable; overflow-wrap: anywhere; }
 .ai-readiness__simple-status strong { font-size: .86rem; line-height: 1.3; }
 .ai-readiness__simple-status span { color: var(--text-muted); font-size: .75rem; }
@@ -3305,7 +3314,8 @@
 @media (max-width: 980px) {
   .ai-trading-grid--history { grid-template-columns: minmax(0, 1fr); }
 }
-.ai-positions-viewport, .ai-history-viewport { min-width: 0; block-size: 22rem; overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; }
+/* Let vertical gestures reach the page when a list is empty or at its edge. */
+.ai-positions-viewport, .ai-history-viewport { min-width: 0; block-size: 22rem; overflow: auto; scrollbar-gutter: stable; overscroll-behavior-x: contain; }
 .ai-positions-viewport > .ai-empty-card, .ai-history-viewport > .ai-empty-card { margin: 0; }
 .ai-history-viewport > .ai-activity-list--scroll { max-height: 100%; }
 .ai-position-close-slot { min-inline-size: 6.5rem; min-block-size: 2rem; display: flex; justify-content: flex-end; }

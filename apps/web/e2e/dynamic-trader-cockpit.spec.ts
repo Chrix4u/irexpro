@@ -435,6 +435,87 @@ async function gotoAiTrader(
   }
 }
 
+test("places the LIVE start warning title above the explanation", async ({ page }) => {
+  let startRequests = 0;
+  await gotoAiTrader(page, {
+    active: false,
+    noLivePositions: true,
+    brokerPayload: [
+      { ...mockBrokerConnections[0], accountType: "LIVE", brokerId: "pepperstone-ctrader" },
+    ],
+    onStart: () => { startRequests += 1; },
+  });
+
+  await page.getByRole("combobox", { name: "Broker account" }).selectOption(mockBrokerConnections[0].id);
+  await page.getByRole("button", { name: "Start AI Trading", exact: true }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Start AI Trading?" });
+  const warning = dialog.getByRole("status").filter({ hasText: "You selected a real-money LIVE account." });
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText("If certification is incomplete, no session is started.");
+  const geometry = await warning.evaluate((alert) => {
+    const title = alert.querySelector("strong")!.getBoundingClientRect();
+    const walker = document.createTreeWalker(alert, NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      if (!text.textContent?.includes("Confirming requests")) continue;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const description = range.getClientRects()[0];
+      return { titleBottom: title.bottom, descriptionTop: description.top, offset: Math.abs(description.left - title.left) };
+    }
+    throw new Error("LIVE warning explanation not found");
+  });
+  expect(geometry.descriptionTop).toBeGreaterThanOrEqual(geometry.titleBottom);
+  expect(geometry.offset).toBeLessThan(2);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(startRequests).toBe(0);
+  assertNoExternalRequests(page);
+});
+
+test("scrolls the Trade page through position and history panels at their lower edge", async ({ page }) => {
+  await gotoAiTrader(page, { noOpenPositions: true });
+  await expect(page.getByText("No positions open right now")).toBeVisible();
+  const mobile = page.viewportSize()!.width <= 700;
+  const input = mobile ? await page.context().newCDPSession(page) : null;
+  await input?.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+
+  for (const selector of [
+    ".ai-positions-viewport",
+    ".ai-section--closed-trades .ai-history-viewport",
+    ".ai-section--activity .ai-history-viewport",
+  ]) {
+    const panel = page.locator(selector);
+    // Test real phone swipes on all three panels; desktop uses a separate
+    // main scroll pane, so check its wheel handoff from Open Positions.
+    if (!mobile && selector !== ".ai-positions-viewport") {
+      await expect(panel).toHaveCSS("overscroll-behavior-y", "auto");
+      await expect(panel.locator(".ai-activity-list--scroll")).toHaveCSS("overscroll-behavior-y", "auto");
+      continue;
+    }
+    await panel.evaluate((element) => {
+      element.scrollIntoView({ block: "end" });
+      element.scrollTop = element.scrollHeight;
+      for (const child of element.querySelectorAll(".ai-activity-list--scroll")) {
+        child.scrollTop = child.scrollHeight;
+      }
+    });
+    const box = (await panel.boundingBox())!;
+    const x = Math.round(box.x + box.width * 0.6);
+    const y = Math.round(box.y + box.height * 0.45);
+    if (input) {
+      await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      for (const delta of [15, 30, 50, 70, 90, 110, 130]) {
+        await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - delta }] });
+      }
+      await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } else {
+      await page.mouse.move(x, y);
+      await page.mouse.wheel(0, 110);
+    }
+    await expect.poll(async () => (await panel.boundingBox())!.y, { message: `A gesture over ${selector} should scroll the page` }).toBeLessThan(box.y - 25);
+  }
+});
+
 test("opens LIVE policy as a scrollable native modal without changing Trade page height", async ({ page }) => {
   await gotoAiTrader(page, {
     active: false,
@@ -571,6 +652,23 @@ test.describe("focused four-pair trader charts", () => {
 });
 
 test.describe("Simple Mode presentation", () => {
+  test("aligns all three capital cards on tablet and desktop only", async ({ page }, testInfo) => {
+    await gotoAiTrader(page, { active: false });
+    await page.getByRole("button", { name: "Simple Mode", exact: true }).click();
+    const allocation = page.locator(".simple-trader__capital").filter({
+      has: page.getByText("AI capital allocation", { exact: true }),
+    });
+    const cards = allocation.locator(".simple-trader__metrics > div");
+    await expect(cards).toHaveCount(3);
+    await expect(cards.locator("span")).toHaveText(["Allocated", "Committed", "Available"]);
+    const rows = await cards.evaluateAll((elements) =>
+      elements.map((element) => Math.round(element.getBoundingClientRect().top)),
+    );
+    expect(new Set(rows).size).toBe(testInfo.project.name.startsWith("mobile") ? 2 : 1);
+    await assertNoHorizontalOverflow(page);
+    assertNoExternalRequests(page);
+  });
+
   test("animates only decorative ring layers and respects reduced motion", async ({page}) => {
     let writes=0;
     await page.emulateMedia({reducedMotion:"no-preference"});
