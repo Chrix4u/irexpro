@@ -59,6 +59,11 @@
 --   RC-7  DEMO/LIVE counts + per-reason skip accounting in the summary.
 --   RC-8  candle window TIME-bounded to the first 240 post-entry minutes
 --         (was rows-only: later trades' candles leaked into the array).
+--
+-- APG-006 (2026-12-26): candle objects additionally carry bid/ask/spread
+-- (bid_close/ask_close/spread_close; NULL where not recorded). The replay
+-- engine maps candle.spread to spreadClose (apg-replay-v2.ts ReplayCandle);
+-- unknown keys are ignored, so earlier consumers are unaffected.
 
 \set ON_ERROR_STOP on
 \pset pager off
@@ -156,10 +161,12 @@ SELECT json_build_object(
       SELECT json_agg(json_build_object(
         't', to_char(c.bucket_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
         'o', c.open::float8, 'h', c.high::float8,
-        'l', c.low::float8,  'c', c.close::float8
+        'l', c.low::float8,  'c', c.close::float8,
+        'bid', c.bid_close::float8, 'ask', c.ask_close::float8,
+        'spread', c.spread_close::float8
       ) ORDER BY c.bucket_time)
       FROM (
-        SELECT bucket_time, open, high, low, close
+        SELECT bucket_time, open, high, low, close, bid_close, ask_close, spread_close
         FROM market_data.provider_quote_candles
         WHERE connection_id = t.broker_connection_id
           AND instrument = t.instrument

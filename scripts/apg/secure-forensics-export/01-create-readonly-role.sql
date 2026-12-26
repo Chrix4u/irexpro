@@ -56,6 +56,12 @@ GRANT SELECT ON trading.post_entry_shadow_observations TO apg_research_export;
 GRANT SELECT ON trading.ensemble_post_entry_shadow_observations TO apg_research_export;
 GRANT SELECT ON market_data.provider_quote_candles TO apg_research_export;
 
+-- APG-006 §3 (2026-12-26): the actual-trade export now carries APG/ATI shadow
+-- decision evidence where available. Both tables are decision-diagnostic only
+-- (no credentials, no PII, no order authority); grants are idempotent.
+GRANT SELECT ON trading.apg_decision_evidence TO apg_research_export;
+GRANT SELECT ON trading.ati_decision_evidence TO apg_research_export;
+
 -- broker_connections: only the identity columns research needs. A view
 -- exposes account_type/broker_id WITHOUT any token/credential columns.
 -- (Requires the per-run export salt: SET apg.export_salt = '...'; by the

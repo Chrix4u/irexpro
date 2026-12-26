@@ -57,6 +57,22 @@
 --         LIMIT retained as a safety net); found by the representative-DB
 --         validation harness (ati1-export-fixture.py + ati1-export-validation.py).
 --
+-- APG-006 EXTENSION (2026-12-26) — §2 window regression + §3 enrichment:
+--   A6-1  eligibility and aggregation now provably share the SAME 240-minute
+--         time predicate (regression battery: ati1-export-fixture.py b-cases,
+--         mutation proof ati1-window-predicate-mutation-proof.sh).
+--   A6-2  every candle object additionally carries bid/ask/spread (from
+--         bid_close/ask_close/spread_close; NULL where the collector did not
+--         record them — never fabricated).
+--   A6-3  new fields: entryRequestedPrice / entryFillPrice /
+--         entrySlippageSigned ((fill - requested) * direction sign),
+--         candlesM5 (broker-native M5 history, same 240-minute window),
+--         apgShadowDecisions / atiShadowDecisions (§3 shadow evidence rows
+--         keyed by trade_id; EMPTY ARRAYS where none exist — explicitly
+--         missing, not fabricated).
+--   A6-4  the stderr summary now also reports M5 coverage and shadow-evidence
+--         coverage so missing data is visible without parsing the JSONL.
+--
 -- Usage (MODE 1 — recommended: explicit output path; summary → stderr):
 --   psql -q "$READONLY_DATABASE_URL" \
 --     -v from_date="'2026-11-25'" -v to_date="'2026-12-26'" \
@@ -102,7 +118,11 @@ SELECT 'ATI1-EXPORT-SUMMARY' AS section,
        count(*) FILTER (WHERE NOT COALESCE(included, false) AND skipped_reason = 'NO_POST_ENTRY_CANDLES') AS skip_no_post_entry_candles,
        round(min(candle_count) FILTER (WHERE included))                       AS min_candles,
        round(percentile_cont(0.5) WITHIN GROUP (ORDER BY candle_count) FILTER (WHERE included)) AS median_candles,
-       round(avg(candle_count) FILTER (WHERE included))                       AS mean_candles
+       round(avg(candle_count) FILTER (WHERE included))                       AS mean_candles,
+       round(percentile_cont(0.5) WITHIN GROUP (ORDER BY m5_count) FILTER (WHERE included))    AS median_m5,
+       round(avg(m5_count) FILTER (WHERE included))                           AS mean_m5,
+       count(*) FILTER (WHERE included AND apg_shadow > 0)                    AS trades_with_apg_shadow,
+       count(*) FILTER (WHERE included AND ati_shadow > 0)                    AS trades_with_ati_shadow
 FROM (
   SELECT t.id,
          bc.account_type AS account_type,
@@ -132,7 +152,19 @@ FROM (
             AND c.timeframe = 'M1'
             AND c.source = 'ctrader-broker-native'
             AND c.bucket_time > t.opened_at
-            AND c.bucket_time <= t.opened_at + interval '240 minutes') AS candle_count
+            AND c.bucket_time <= t.opened_at + interval '240 minutes') AS candle_count,
+         (SELECT count(*)
+          FROM market_data.provider_quote_candles c
+          WHERE c.connection_id = t.broker_connection_id
+            AND c.instrument = t.instrument
+            AND c.timeframe = 'M5'
+            AND c.source = 'ctrader-broker-native'
+            AND c.bucket_time > t.opened_at
+            AND c.bucket_time <= t.opened_at + interval '240 minutes') AS m5_count,
+         (SELECT count(*) FROM trading.apg_decision_evidence d
+          WHERE d.trade_id = t.id) AS apg_shadow,
+         (SELECT count(*) FROM trading.ati_decision_evidence d
+          WHERE d.trade_id = t.id) AS ati_shadow
   FROM trading.trades t
   JOIN trading.apg_export_broker_connections bc ON bc.id = t.broker_connection_id
   WHERE t.status = 'CLOSED'
@@ -187,14 +219,26 @@ SELECT json_build_object(
     'telemetryMfePnl', t.max_favorable_pnl::float8,
     'telemetryMaePnl', t.max_adverse_pnl::float8,
     'telemetryGiveback', t.profit_giveback::float8,
+    -- APG-006 §3: entry slippage (signed adverse-positive; NULL when either
+    -- price is unknown — never fabricated)
+    'entryRequestedPrice', t.requested_entry_price::float8,
+    'entryFillPrice', t.fill_price::float8,
+    'entrySlippageSigned',
+      CASE WHEN t.fill_price IS NOT NULL
+                AND t.requested_entry_price IS NOT NULL
+           THEN (t.fill_price - t.requested_entry_price)
+                * CASE WHEN t.direction::text = 'BUY' THEN 1 ELSE -1 END
+           ELSE NULL END::float8,
     'candles', (
       SELECT json_agg(json_build_object(
         't', to_char(c.bucket_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
         'o', c.open::float8, 'h', c.high::float8,
-        'l', c.low::float8,  'c', c.close::float8
+        'l', c.low::float8,  'c', c.close::float8,
+        'bid', c.bid_close::float8, 'ask', c.ask_close::float8,
+        'spread', c.spread_close::float8
       ) ORDER BY c.bucket_time)
       FROM (
-        SELECT bucket_time, open, high, low, close
+        SELECT bucket_time, open, high, low, close, bid_close, ask_close, spread_close
         FROM market_data.provider_quote_candles
         WHERE connection_id = t.broker_connection_id
           AND instrument = t.instrument
@@ -205,7 +249,50 @@ SELECT json_build_object(
         ORDER BY bucket_time
         LIMIT 240
       ) c
-    )
+    ),
+    -- APG-006 §3: broker-native M5 history, same 240-minute window
+    'candlesM5', (
+      SELECT json_agg(json_build_object(
+        't', to_char(c.bucket_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+        'o', c.open::float8, 'h', c.high::float8,
+        'l', c.low::float8,  'c', c.close::float8,
+        'bid', c.bid_close::float8, 'ask', c.ask_close::float8,
+        'spread', c.spread_close::float8
+      ) ORDER BY c.bucket_time)
+      FROM (
+        SELECT bucket_time, open, high, low, close, bid_close, ask_close, spread_close
+        FROM market_data.provider_quote_candles
+        WHERE connection_id = t.broker_connection_id
+          AND instrument = t.instrument
+          AND timeframe = 'M5'
+          AND source = 'ctrader-broker-native'
+          AND bucket_time > t.opened_at
+          AND bucket_time <= t.opened_at + interval '240 minutes'
+        ORDER BY bucket_time
+        LIMIT 48
+      ) c
+    ),
+    -- APG-006 §3: APG/ATI shadow decision evidence (EMPTY ARRAY = none exist)
+    'apgShadowDecisions', COALESCE((
+      SELECT json_agg(json_build_object(
+        'tickObservedAtISO', to_char(d.tick_observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+        'situationClass', d.situation_class,
+        'selectedAction', d.selected_action,
+        'reasonCodes', d.reason_codes,
+        'operatingMode', d.operating_mode,
+        'executionStatus', d.execution_status
+      ) ORDER BY d.tick_observed_at)
+      FROM trading.apg_decision_evidence d WHERE d.trade_id = t.id), '[]'::json),
+    'atiShadowDecisions', COALESCE((
+      SELECT json_agg(json_build_object(
+        'tickObservedAtISO', to_char(d.tick_observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+        'family', d.family,
+        'action', d.action,
+        'reason', d.reason,
+        'operatingMode', d.operating_mode,
+        'executionStatus', d.execution_status
+      ) ORDER BY d.tick_observed_at)
+      FROM trading.ati_decision_evidence d WHERE d.trade_id = t.id), '[]'::json)
   ) AS lifecycle_json
   FROM trading.trades t
   JOIN trading.apg_export_broker_connections bc ON bc.id = t.broker_connection_id
