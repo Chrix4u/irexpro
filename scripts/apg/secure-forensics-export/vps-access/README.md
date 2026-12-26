@@ -90,11 +90,11 @@ psql -U postgres -d irexpro \
 # set the role password explicitly (it is only ever used VPS-side):
 NEWPW="$(openssl rand -hex 24)"
 psql -U postgres -c "ALTER ROLE apg_research_export PASSWORD '$NEWPW';"
-install -d -o irexpro_export -g irexpro_export -m 0700 /var/lib/irexpro-export
+umask 077
 printf '127.0.0.1:5432:*:apg_research_export:%s\n' "$NEWPW" \
-  > /var/lib/irexpro-export/.pgpass
-chown irexpro_export:irexpro_export /var/lib/irexpro-export/.pgpass
-chmod 0600 /var/lib/irexpro-export/.pgpass
+  > /home/irexpro_export/.pgpass
+chown irexpro_export:irexpro_export /home/irexpro_export/.pgpass
+chmod 0600 /home/irexpro_export/.pgpass
 unset NEWPW
 # loopback password auth must exist in pg_hba.conf (Debian/Ubuntu default):
 #   host all all 127.0.0.1/32 scram-sha-256

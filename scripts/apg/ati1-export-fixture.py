@@ -395,6 +395,11 @@ class Fixture:
                         cid=conn_id, inst=instrument, src=SOURCE_NATIVE, t=t,
                         o=o, h=h, l=l, c=c)
                     price = c
+                # A later native quote exists, but is OUTSIDE the 240-minute
+                # export window. It must not qualify this trade for export.
+                self.insert_trade_window(conn_id, instrument,
+                                         opened + timedelta(minutes=240),
+                                         1, entry, 0.0)
             tid, closed_at = self.create_trade(
                 key=key, conn_key=conn_key, instrument=instrument, direction='BUY',
                 opened=opened, hold_min=30, lot=0.5, entry=entry,

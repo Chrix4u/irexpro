@@ -94,6 +94,7 @@ FROM (
               AND c.timeframe = 'M1'
               AND c.source = 'ctrader-broker-native'
               AND c.bucket_time > t.opened_at
+              AND c.bucket_time <= t.opened_at + interval '240 minutes'
           )) AS included,
          CASE
            WHEN t.stop_loss IS NULL THEN 'NO_ORIGINAL_SL'
@@ -188,6 +189,7 @@ SELECT json_build_object(
         AND c.timeframe = 'M1'
         AND c.source = 'ctrader-broker-native'
         AND c.bucket_time > t.opened_at
+        AND c.bucket_time <= t.opened_at + interval '240 minutes'
     )
   ORDER BY t.opened_at ASC;
 \pset format aligned
