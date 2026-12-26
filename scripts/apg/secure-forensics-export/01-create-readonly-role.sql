@@ -22,6 +22,22 @@
 --   SC-3  Views are intentionally NOT security_invoker: they execute with
 --         this script owner's privileges, so the role cannot bypass the
 --         scope predicate baked into the view definitions.
+--   SC-4  OWNER-CONSISTENCY AT QUERY TIME (2026-12-26 round 2, review item
+--         2): every view ALSO requires broker_connections.user_id =
+--         apg_research_export_scope.owner_user_id. A connection whose
+--         ownership changes AFTER registration becomes invisible in every
+--         view immediately, until the operator re-registers it under the
+--         new owner via 01a (upsert). Registration is bound to the
+--         (owner, connection) pair.
+--   SC-5  SENSITIVE METADATA MINIMIZATION (round 2, review item 3): the
+--         free-form jsonb columns (trade_intents.metadata,
+--         capital_allocations.sizing_inputs) are exported through
+--         trading.apg_redact_jsonb(): credential-named keys are dropped,
+--         and any string value containing a uuid-shaped or email-like
+--         token is replaced by "[REDACTED]". Diagnostic keys the research
+--         exports actually read (finalRiskAtStop, riskAmount,
+--         multimodel_plan_b_route, m1_tactical_route, signalModelVersion)
+--         survive unchanged.
 --
 -- Usage (superuser or schema owner):
 --   psql "$ADMIN_DATABASE_URL" -v export_password="$(openssl rand -hex 24)" \
@@ -71,6 +87,57 @@ CREATE TABLE IF NOT EXISTS trading.apg_research_export_scope (
 );
 REVOKE ALL ON trading.apg_research_export_scope FROM PUBLIC;
 
+-- ── SC-5: jsonb metadata minimizer ────────────────────────────────────────
+-- Pure, IMMUTABLE, recursion-bounded by the jsonb tree itself. Drops keys
+-- whose NAME looks credential-bearing; redacts string VALUES that contain a
+-- raw uuid-shaped or email-like token. Everything else passes through.
+-- Inert by design (no IO, no side effects). EXECUTE is revoked from PUBLIC
+-- and granted to the export role explicitly: PostgreSQL checks function
+-- EXECUTE against the QUERYING user (even inside non-security_invoker
+-- views), so without the grant the restricted views are unqueryable.
+CREATE OR REPLACE FUNCTION trading.apg_redact_jsonb(j jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql IMMUTABLE STRICT
+AS $redact$
+DECLARE
+  k   text;
+  v   jsonb;
+  acc jsonb;
+  t   text;
+BEGIN
+  CASE jsonb_typeof(j)
+    WHEN 'object' THEN
+      acc := '{}'::jsonb;
+      FOR k, v IN SELECT jsonb_each.* FROM jsonb_each(j) AS jsonb_each(key, value) LOOP
+        IF k ~* '(password|secret|token|api_?key|credential|authorization|cookie)' THEN
+          CONTINUE;  -- credential-named keys are dropped entirely
+        END IF;
+        acc := acc || jsonb_build_object(k, trading.apg_redact_jsonb(v));
+      END LOOP;
+      RETURN acc;
+    WHEN 'array' THEN
+      acc := '[]'::jsonb;
+      FOR v IN SELECT jsonb_array_elements(j) AS e LOOP
+        acc := acc || to_jsonb(trading.apg_redact_jsonb(v));
+      END LOOP;
+      RETURN acc;
+    WHEN 'string' THEN
+      t := j #>> '{}';
+      IF t ~ '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+         OR t ~* '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' THEN
+        RETURN to_jsonb('[REDACTED]'::text);
+      END IF;
+      RETURN j;
+    ELSE
+      RETURN j;
+  END CASE;
+END;
+$redact$;
+COMMENT ON FUNCTION trading.apg_redact_jsonb(jsonb) IS
+  'APG-006 SC-5: jsonb metadata minimizer for research export views (pure).';
+REVOKE ALL ON FUNCTION trading.apg_redact_jsonb(jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION trading.apg_redact_jsonb(jsonb) TO apg_research_export;
+
 -- ── SC-2: restricted views (the ONLY relations the role can read) ─────────
 -- Drop-and-recreate so this script is idempotent and supersedes any earlier
 -- shape (grants are re-issued below).
@@ -102,7 +169,8 @@ CREATE VIEW trading.apg_export_broker_connections AS
   JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = bc.id
   WHERE sc.revoked_at IS NULL
     AND (sc.expires_at IS NULL OR sc.expires_at > now())
-    AND bc.deleted_at IS NULL;
+    AND bc.deleted_at IS NULL
+    AND bc.user_id = sc.owner_user_id;  -- SC-4: ownership consistency at query time
 
 -- Trades on authorized connections only. Column set = exactly what the
 -- export family (ati1 / apg4 / apg002 02-03 / apg001 legacy) reads; raw
@@ -130,15 +198,18 @@ CREATE VIEW trading.apg_export_trades AS
   JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = t.broker_connection_id
   JOIN broker.broker_connections bcx ON bcx.id = t.broker_connection_id AND bcx.deleted_at IS NULL
   WHERE sc.revoked_at IS NULL
-    AND (sc.expires_at IS NULL OR sc.expires_at > now());
+    AND (sc.expires_at IS NULL OR sc.expires_at > now())
+    AND bcx.user_id = sc.owner_user_id;  -- SC-4: ownership consistency at query time
 
 -- Trade intents referenced by in-scope trades (id + lineage metadata only).
+-- metadata is passed through SC-5 minimization before exposure.
 CREATE VIEW trading.apg_export_trade_intents AS
   SELECT
     ti.id,
     encode(hmac(ti.user_id::text, current_setting('apg.export_salt'), 'sha256'), 'hex')
       AS user_pseudonym,
-    ti.instrument, ti.direction, ti.status, ti.created_at, ti.metadata
+    ti.instrument, ti.direction, ti.status, ti.created_at,
+    trading.apg_redact_jsonb(ti.metadata) AS metadata  -- SC-5 minimization
   FROM trading.trade_intents ti
   WHERE ti.id IN (
     SELECT t.trade_intent_id FROM trading.trades t
@@ -146,6 +217,7 @@ CREATE VIEW trading.apg_export_trade_intents AS
     JOIN broker.broker_connections bcx ON bcx.id = t.broker_connection_id AND bcx.deleted_at IS NULL
     WHERE sc.revoked_at IS NULL
       AND (sc.expires_at IS NULL OR sc.expires_at > now())
+      AND bcx.user_id = sc.owner_user_id  -- SC-4
       AND t.trade_intent_id IS NOT NULL);
 
 -- Capital allocations for in-scope trades' intents (sizing lineage only).
@@ -157,12 +229,14 @@ CREATE VIEW trading.apg_export_capital_allocations AS
       AS user_pseudonym,
     ca.trade_intent_id, ca.broker_connection_id,
     ca.account_currency, ca.instrument, ca.direction,
-    ca.allocated_lots, ca.allocated_capital, ca.status, ca.sizing_inputs
+    ca.allocated_lots, ca.allocated_capital, ca.status,
+    trading.apg_redact_jsonb(ca.sizing_inputs) AS sizing_inputs  -- SC-5 minimization
   FROM trading.capital_allocations ca
   JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = ca.broker_connection_id
   JOIN broker.broker_connections bcx ON bcx.id = ca.broker_connection_id AND bcx.deleted_at IS NULL
   WHERE sc.revoked_at IS NULL
-    AND (sc.expires_at IS NULL OR sc.expires_at > now());
+    AND (sc.expires_at IS NULL OR sc.expires_at > now())
+    AND bcx.user_id = sc.owner_user_id;  -- SC-4
 
 -- Broker-native quote candles on authorized connections only (the M1/M5
 -- history the exports embed). Scope joins the registration table DIRECTLY
@@ -177,7 +251,8 @@ CREATE VIEW market_data.apg_export_quote_candles AS
   JOIN broker.broker_connections bc ON bc.id = c.connection_id
   WHERE sc.revoked_at IS NULL
     AND (sc.expires_at IS NULL OR sc.expires_at > now())
-    AND bc.deleted_at IS NULL;
+    AND bc.deleted_at IS NULL
+    AND bc.user_id = sc.owner_user_id;  -- SC-4
 
 -- Checkpoint shadow observations for in-scope trades (APG-002 priority run).
 CREATE VIEW trading.apg_export_post_entry_shadow_observations AS
@@ -194,7 +269,8 @@ CREATE VIEW trading.apg_export_post_entry_shadow_observations AS
     JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = t.broker_connection_id
     JOIN broker.broker_connections bcx ON bcx.id = t.broker_connection_id AND bcx.deleted_at IS NULL
     WHERE sc.revoked_at IS NULL
-      AND (sc.expires_at IS NULL OR sc.expires_at > now()));
+      AND (sc.expires_at IS NULL OR sc.expires_at > now())
+      AND bcx.user_id = sc.owner_user_id);  -- SC-4
 
 -- Ensemble checkpoint observations: no trade linkage exists on this table,
 -- so scope by owner user (the registered owners' rows only; registrations
@@ -213,7 +289,8 @@ CREATE VIEW trading.apg_export_ensemble_post_entry_shadow_observations AS
     JOIN broker.broker_connections bcx ON bcx.id = sc.broker_connection_id
     WHERE sc.revoked_at IS NULL
       AND (sc.expires_at IS NULL OR sc.expires_at > now())
-      AND bcx.deleted_at IS NULL);
+      AND bcx.deleted_at IS NULL
+      AND bcx.user_id = sc.owner_user_id);  -- SC-4
 
 -- APG/ATI shadow decision evidence for in-scope trades (ATI-001/APG-006
 -- enrichment). Decision-diagnostic columns only.
@@ -227,7 +304,8 @@ CREATE VIEW trading.apg_export_apg_decision_evidence AS
     JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = t.broker_connection_id
     JOIN broker.broker_connections bcx ON bcx.id = t.broker_connection_id AND bcx.deleted_at IS NULL
     WHERE sc.revoked_at IS NULL
-      AND (sc.expires_at IS NULL OR sc.expires_at > now()));
+      AND (sc.expires_at IS NULL OR sc.expires_at > now())
+      AND bcx.user_id = sc.owner_user_id);  -- SC-4
 
 CREATE VIEW trading.apg_export_ati_decision_evidence AS
   SELECT
@@ -239,7 +317,8 @@ CREATE VIEW trading.apg_export_ati_decision_evidence AS
     JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = t.broker_connection_id
     JOIN broker.broker_connections bcx ON bcx.id = t.broker_connection_id AND bcx.deleted_at IS NULL
     WHERE sc.revoked_at IS NULL
-      AND (sc.expires_at IS NULL OR sc.expires_at > now()));
+      AND (sc.expires_at IS NULL OR sc.expires_at > now())
+      AND bcx.user_id = sc.owner_user_id);  -- SC-4
 
 -- Aggregate scope report (what the export summaries print; no raw ids).
 CREATE VIEW trading.apg_export_scope_report AS
@@ -264,7 +343,8 @@ CREATE VIEW trading.apg_export_scope_report AS
      JOIN broker.broker_connections bc ON bc.id = sc.broker_connection_id
      WHERE sc.revoked_at IS NULL
        AND (sc.expires_at IS NULL OR sc.expires_at > now())
-       AND bc.deleted_at IS NULL)                                         AS owner_pseudonyms;
+       AND bc.deleted_at IS NULL
+       AND bc.user_id = sc.owner_user_id)                                 AS owner_pseudonyms;  -- SC-4
 
 -- ── Grants: schemas + views ONLY ──────────────────────────────────────────
 GRANT USAGE ON SCHEMA trading TO apg_research_export;

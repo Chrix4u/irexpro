@@ -164,15 +164,30 @@ report.
    connections are invisible to every view, every summary and every export.
 3. Mandatory owner allow-list — exports refuse to run without it and refuse
    on any owner mismatch (salted-pseudonym check).
-4. Anonymization at source — raw trade and user ids never leave the
+4. OWNER-CONSISTENCY AT QUERY TIME (SC-4) — every restricted view ALSO
+   requires `broker_connections.user_id = scope.owner_user_id`. If a
+   connection's ownership changes AFTER registration, the connection and
+   all of its rows become invisible in every view IMMEDIATELY — no operator
+   action required — until it is re-registered under the new owner via `01a`
+   (upsert). Registration is bound to the (owner, connection) pair.
+5. Anonymization at source — raw trade and user ids never leave the
    database; the packager and the operator-local command both REFUSE to ship
    anything containing a raw uuid-shaped token.
-5. Per-run salt for the APG-002 CSV family (cross-run linkage impossible;
-   within-run linkage preserved). Deterministic default salt for the
-   lifecycle exports (stable cross-run lifecycle ids) unless overridden.
-6. Salt ships with the package (needed to reproduce HMAC verification of
+6. METADATA MINIMIZATION (SC-5) — the free-form jsonb columns
+   (`trade_intents.metadata`, `capital_allocations.sizing_inputs`) are
+   exported through `trading.apg_redact_jsonb()`: credential-named keys are
+   dropped and any string value containing a uuid-shaped or email-like
+   token becomes `"[REDACTED]"`. The diagnostic keys the research exports
+   read survive unchanged.
+7. Per-run salt for the APG-002 CSV family and the operator-local command
+   (cross-run linkage impossible; within-run linkage preserved). The
+   operator-local command generates a fresh 256-bit salt per run unless the
+   operator supplies one for a deliberate repeat. Deterministic default
+   salt for the lifecycle exports (stable cross-run lifecycle ids) unless
+   overridden.
+8. Salt ships with the package (needed to reproduce HMAC verification of
    within-run consistency) but is useless for identity recovery on its own.
-7. Rotate/drop the role after the export: `DROP ROLE apg_research_export;`
+9. Rotate/drop the role after the export: `DROP ROLE apg_research_export;`
    and revoke scope registrations with `01a` (`-v conn_id=... -v revoke=1`)
    or drop the scope table entirely (`DROP TABLE
    trading.apg_research_export_scope;`) — re-running 01/01a restores.
@@ -187,8 +202,16 @@ revoked/expired/deleted registrations), both export modes, the extended
 validation harness (pseudonyms, adversarial absence, scope summary), the
 window-predicate mutation proof, the adversarial scope proof (A1–A10: no
 base-table access, invisibility of unauthorized data, every refusal path,
-guard byte-identity, legacy-export scoping) and the 02/03/04 CSV path with
-the research-side verifier.
+guard byte-identity, legacy-export scoping; B1–B4: post-registration
+ownership transfer invisible in EVERY view with the documented 01a
+re-registration remediation, strict half-open date-window boundaries
+[inclusive from, exclusive to], the role's complete privilege surface — no
+memberships, no privileged attributes, no writes via any view, no SET ROLE
+escalation — and SC-5 metadata minimization with hostile payloads),
+the 02/03/04 CSV path with the research-side verifier, and the
+operator-local command end-to-end (step 13: fresh private dir, generated
+per-run salt, both JSONL exports, DEMO/LIVE split, leak scans, checksums,
+manifest).
 
 ## 9. After receipt (research side)
 

@@ -252,6 +252,42 @@ IREXPRO_EXPORT_CONF="$WRAPDIR/conf-noowner" \
   bash "$REPO/scripts/apg/secure-forensics-export/vps-access/irexpro-export-wrapper.sh" 2>/dev/null | head -1
 echo "(both refusals above must be REJECTED/ERROR lines)"
 
+step 13 "operator-local export command end-to-end (export-actual-trades.sh)"
+# The PREFERRED data path, run exactly as an operator would run it: fresh
+# private output dir (created BY the script — it refuses an existing dir),
+# auto-generated per-run salt, scope self-check, both JSONL exports,
+# DEMO/LIVE split, leak scans, checksums + manifest.
+rm -rf "$WORK/op-export"
+export READONLY_DATABASE_URL="$READONLY_URL"
+export OWNER_USER_IDS="$FIXTURE_OWNER"
+bash "$REPO/scripts/apg/secure-forensics-export/export-actual-trades.sh" \
+  "$WORK/op-export" --from 2026-12-01 --to 2026-12-20 --apg4 \
+  > "$WORK/op-export.stdout" 2>&1
+OP=$?
+echo "operator export exit=$OP"
+tail -3 "$WORK/op-export.stdout"
+[ "$OP" -ne 0 ] && RC=1
+python3 - "$WORK/op-export" <<'PY'
+import json, sys
+d = sys.argv[1]
+ati = [json.loads(l) for l in open(f'{d}/ati1-actual-lifecycles.jsonl') if l.strip()]
+apg4 = [json.loads(l) for l in open(f'{d}/apg4-actual-lifecycles.jsonl') if l.strip()]
+ids_a = {r['lifecycleId'] for r in ati}
+ids_b = {r['lifecycleId'] for r in apg4}
+common = ids_a & ids_b
+demo = sum(1 for r in ati if r.get('accountType') == 'DEMO')
+live = sum(1 for r in ati if r.get('accountType') == 'LIVE')
+print(f"operator E2E rows: ati1={len(ati)} apg4={len(apg4)} sharedLifecycleIds={len(common)} demo={demo} live={live}")
+ok = len(ati) == 26 and len(apg4) == 26 and len(common) == 26 and demo + live == len(ati)
+print("OPERATOR-E2E:", "OK" if ok else "FAIL")
+sys.exit(0 if ok else 1)
+PY
+P=$?
+echo "operator E2E assertions exit=$P"
+[ "$P" -ne 0 ] && RC=1
+( cd "$WORK/op-export" && sha256sum -c SHA256SUMS >/dev/null 2>&1 && echo "SHA256SUMS verify: OK" ) || { echo "SHA256SUMS verify: FAIL"; RC=1; }
+grep -q "salt_mode: per-run" "$WORK/op-export/MANIFEST.txt" && echo "manifest salt_mode: per-run OK" || { echo "manifest salt_mode missing"; RC=1; }
+
 echo
 echo "== END — exit code $RC (0 = every step passed) =="
 } > "$OUT" 2>&1
