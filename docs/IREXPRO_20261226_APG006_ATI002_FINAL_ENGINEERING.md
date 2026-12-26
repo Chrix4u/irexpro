@@ -25,12 +25,13 @@
 
 ## 1. Branch, commit, PR
 
-* Branch: **`feat/apg-006-ati-002`** on `github.com/Chrix4u/irexpro`.
+* Branch: **`feat/apg-006-ati-002`** on `github.com/Chrix4u/irexpro` — **tip `cbce9ce3a331c8067a0879056498b1aedd38e610`**.
 * Commits on the branch (this document's commit is the tip):
   1. `5bba3a50` — fix(apg006): lifecycle-window regression battery + enriched actual-trade export
   2. `98093802` — security(apg006): complete VPS research-access security model
   3. `e289897a` — research(apg006): §5 profit-preservation challengers + §6 ATI regime discrimination
-  4. *(this commit)* — docs + evidence package
+  4. `1f1cf0ac` — docs(apg006): implementation report + evidence package
+  5. `cbce9ce3` — style(apg006): api eslint/prettier on the research script (outputs unchanged)
 * PR: opened against `main` (draft, mirrors the PR #1097 review flow). URL is
   reported in the push handoff; PR #1097 itself is untouched and remains open
   in draft — **nothing in this branch merges #1097 or changes its state.**
