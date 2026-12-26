@@ -394,12 +394,22 @@ The adversarial battery extends from 29 to **59 checks** (all PASS):
 
 The PostgreSQL 18.1 production migration, backup and rollback evidence
 package lives at `scripts/apg/secure-forensics-export/production-pg18/`
-(§R2.5 in `PRODUCTION_MIGRATION_PG18.md`); the F6B stop-priced fill
-sensitivity study is doc 25 (`docs/research/apg/25-f6b-stop-fill-
-sensitivity.md`) with its research script `apps/api/scripts/apg006s-f6b-
-fill-sensitivity.ts` — both prepared WITHOUT touching the frozen protocol
-or the pinned engine (`apg-replay-v2.ts` sha256 `f0fec3a0…` re-verified
-unchanged at this round's head; doc 19 byte-identical to `25db8f99`).
+(`PRODUCTION_MIGRATION_PG18.md`; drill exit 0 on exact 18.1: full 98-migration
+chain deploys clean, backup sha256 `5769ba59…`, restore-drill inventory
+54 = 54, rollback/re-apply machine-verified). The F6B stop-priced fill
+sensitivity study is doc 25 (`docs/research/apg/25-f6b-stop-fill-sensitivity.md`)
+with its research script `apps/api/scripts/apg006s-f6b-fill-sensitivity.ts`,
+run ONLY on the two consumed windows (DEV = APG-003 fresh, EVAL = R2 eval).
+Headline result: the engine's stop-touch fill assumption is worth
+**≈ +0.22 R/trade** to F6B (F1 − F0: −0.2230 [−0.2905, −0.1604] on DEV;
+−0.2151 [−0.2699, −0.1637] on EVAL) — larger than the F6B − C15 edge
+itself; under realistic fills the edge inverts on DEV (−0.064) and
+compresses ≈ 6× on EVAL (+0.011). Mirror faithfulness proven: F0
+reproduces the pinned engine EXACTLY (C15 +0.0208 / F6B +0.0351 DEV;
++0.1251 / +0.1907 EVAL). Doc 19 and the pinned engine are NOT modified
+(`apg-replay-v2.ts` sha256 `f0fec3a0…` re-verified at this round's head;
+doc 19 byte-identical to `25db8f99`); the study is mandatory disclosure
+context for the December-28 read, not a protocol change.
 
 ## R2.8 Round-2 test results (master regression, exit 0)
 

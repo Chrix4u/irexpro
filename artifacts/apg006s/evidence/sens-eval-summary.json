@@ -1,0 +1,269 @@
+{
+  "study": "apg006s-f6b-fill-sensitivity",
+  "researchOnly": true,
+  "pinnedEngineUntouched": "apps/api/scripts/apg-replay-v2.ts (sha256 f0fec3a0…, doc 19 pin)",
+  "window": "EVAL",
+  "input": "/home/z/my-project/scripts/ati1/eval-lifecycles.jsonl",
+  "costScale": 1,
+  "fillModels": [
+    "F0_ENGINE_STOP",
+    "F1_CONFIRM_CLOSE",
+    "F2_NEXT_OPEN",
+    "F3_NEXT_OPEN_SLIP"
+  ],
+  "note": "Research-only sensitivity study on ALREADY-CONSUMED windows; broker SL/TP fills engine-identical in every model; the study isolates the trail-exit fill assumption only. NOT part of the frozen doc-19 protocol; must never run on the doc-19 fresh window.",
+  "perModel": {
+    "F0_ENGINE_STOP": {
+      "C15": {
+        "n": 45,
+        "meanR": 0.1251,
+        "medianR": -0.0045,
+        "winRate": 0.4889,
+        "profitFactor": 1.7597
+      },
+      "TD30": {
+        "n": 45,
+        "meanR": 0.1295,
+        "medianR": -0.0045,
+        "winRate": 0.4889,
+        "profitFactor": 1.7863
+      },
+      "F6B": {
+        "n": 45,
+        "meanR": 0.1907,
+        "medianR": -0.0045,
+        "winRate": 0.4889,
+        "profitFactor": 2.046
+      }
+    },
+    "F1_CONFIRM_CLOSE": {
+      "C15": {
+        "n": 45,
+        "meanR": -0.035,
+        "medianR": -0.12,
+        "winRate": 0.3333,
+        "profitFactor": 0.8721
+      },
+      "TD30": {
+        "n": 45,
+        "meanR": -0.0297,
+        "medianR": -0.12,
+        "winRate": 0.3333,
+        "profitFactor": 0.8917
+      },
+      "F6B": {
+        "n": 45,
+        "meanR": -0.0244,
+        "medianR": -0.22,
+        "winRate": 0.3111,
+        "profitFactor": 0.9178
+      }
+    },
+    "F2_NEXT_OPEN": {
+      "C15": {
+        "n": 45,
+        "meanR": -0.0339,
+        "medianR": -0.12,
+        "winRate": 0.3333,
+        "profitFactor": 0.8758
+      },
+      "TD30": {
+        "n": 45,
+        "meanR": -0.0291,
+        "medianR": -0.12,
+        "winRate": 0.3333,
+        "profitFactor": 0.8934
+      },
+      "F6B": {
+        "n": 45,
+        "meanR": -0.0232,
+        "medianR": -0.2033,
+        "winRate": 0.3111,
+        "profitFactor": 0.9212
+      }
+    },
+    "F3_NEXT_OPEN_SLIP": {
+      "C15": {
+        "n": 45,
+        "meanR": -0.0598,
+        "medianR": -0.1533,
+        "winRate": 0.2889,
+        "profitFactor": 0.7938
+      },
+      "TD30": {
+        "n": 45,
+        "meanR": -0.055,
+        "medianR": -0.1533,
+        "winRate": 0.2889,
+        "profitFactor": 0.8104
+      },
+      "F6B": {
+        "n": 45,
+        "meanR": -0.0484,
+        "medianR": -0.2367,
+        "winRate": 0.2889,
+        "profitFactor": 0.8447
+      }
+    }
+  },
+  "trailExitCounts": {
+    "F0_ENGINE_STOP": {
+      "C15": 40,
+      "TD30": 40,
+      "F6B": 39
+    },
+    "F1_CONFIRM_CLOSE": {
+      "C15": 40,
+      "TD30": 40,
+      "F6B": 39
+    },
+    "F2_NEXT_OPEN": {
+      "C15": 40,
+      "TD30": 40,
+      "F6B": 39
+    },
+    "F3_NEXT_OPEN_SLIP": {
+      "C15": 40,
+      "TD30": 40,
+      "F6B": 39
+    }
+  },
+  "pairedDeltas": {
+    "F0_ENGINE_STOP:F6B-C15": {
+      "n": 45,
+      "meanDelta": 0.0656,
+      "ci95": [
+        -0.0278,
+        0.1827
+      ]
+    },
+    "F0_ENGINE_STOP:TD30-F6B": {
+      "n": 45,
+      "meanDelta": -0.0612,
+      "ci95": [
+        -0.1783,
+        0.0329
+      ]
+    },
+    "F1_CONFIRM_CLOSE:F6B-C15": {
+      "n": 45,
+      "meanDelta": 0.0106,
+      "ci95": [
+        -0.0922,
+        0.1347
+      ]
+    },
+    "F1_CONFIRM_CLOSE:TD30-F6B": {
+      "n": 45,
+      "meanDelta": -0.0052,
+      "ci95": [
+        -0.13,
+        0.0992
+      ]
+    },
+    "F2_NEXT_OPEN:F6B-C15": {
+      "n": 45,
+      "meanDelta": 0.0107,
+      "ci95": [
+        -0.0917,
+        0.1344
+      ]
+    },
+    "F2_NEXT_OPEN:TD30-F6B": {
+      "n": 45,
+      "meanDelta": -0.0059,
+      "ci95": [
+        -0.1304,
+        0.0984
+      ]
+    },
+    "F3_NEXT_OPEN_SLIP:F6B-C15": {
+      "n": 45,
+      "meanDelta": 0.0114,
+      "ci95": [
+        -0.0898,
+        0.1346
+      ]
+    },
+    "F3_NEXT_OPEN_SLIP:TD30-F6B": {
+      "n": 45,
+      "meanDelta": -0.0066,
+      "ci95": [
+        -0.1306,
+        0.0968
+      ]
+    },
+    "F6B:F1_CONFIRM_CLOSE-F0": {
+      "n": 45,
+      "meanDelta": -0.2151,
+      "ci95": [
+        -0.2699,
+        -0.1637
+      ]
+    },
+    "C15:F1_CONFIRM_CLOSE-F0": {
+      "n": 45,
+      "meanDelta": -0.1602,
+      "ci95": [
+        -0.2118,
+        -0.1137
+      ]
+    },
+    "TD30:F1_CONFIRM_CLOSE-F0": {
+      "n": 45,
+      "meanDelta": -0.1592,
+      "ci95": [
+        -0.2103,
+        -0.1132
+      ]
+    },
+    "F6B:F2_NEXT_OPEN-F0": {
+      "n": 45,
+      "meanDelta": -0.2139,
+      "ci95": [
+        -0.2696,
+        -0.1624
+      ]
+    },
+    "C15:F2_NEXT_OPEN-F0": {
+      "n": 45,
+      "meanDelta": -0.159,
+      "ci95": [
+        -0.2097,
+        -0.113
+      ]
+    },
+    "TD30:F2_NEXT_OPEN-F0": {
+      "n": 45,
+      "meanDelta": -0.1586,
+      "ci95": [
+        -0.209,
+        -0.1126
+      ]
+    },
+    "F6B:F3_NEXT_OPEN_SLIP-F0": {
+      "n": 45,
+      "meanDelta": -0.2391,
+      "ci95": [
+        -0.2968,
+        -0.1855
+      ]
+    },
+    "C15:F3_NEXT_OPEN_SLIP-F0": {
+      "n": 45,
+      "meanDelta": -0.185,
+      "ci95": [
+        -0.2374,
+        -0.1372
+      ]
+    },
+    "TD30:F3_NEXT_OPEN_SLIP-F0": {
+      "n": 45,
+      "meanDelta": -0.1846,
+      "ci95": [
+        -0.2365,
+        -0.1366
+      ]
+    }
+  }
+}
