@@ -1,0 +1,476 @@
+{
+  "DEV": {
+    "pairedDeltas": {
+      "TD30-C15": {
+        "n": 35,
+        "meanDeltaR": 0.0076,
+        "ci95": [
+          0.0014,
+          0.0171
+        ],
+        "improved": 10,
+        "harmed": 0,
+        "significant": true
+      },
+      "TD30-F6B": {
+        "n": 35,
+        "meanDeltaR": -0.0068,
+        "ci95": [
+          -0.0817,
+          0.0742
+        ],
+        "improved": 14,
+        "harmed": 18,
+        "significant": false
+      },
+      "TD30-A": {
+        "n": 35,
+        "meanDeltaR": 0.1658,
+        "ci95": [
+          -0.1044,
+          0.3907
+        ],
+        "improved": 23,
+        "harmed": 9,
+        "significant": false
+      },
+      "CP3-C15": {
+        "n": 35,
+        "meanDeltaR": 0.0002,
+        "ci95": [
+          -0.004,
+          0.0029
+        ],
+        "improved": 8,
+        "harmed": 1,
+        "significant": false
+      },
+      "CP3-F6B": {
+        "n": 35,
+        "meanDeltaR": -0.0142,
+        "ci95": [
+          -0.0885,
+          0.0661
+        ],
+        "improved": 12,
+        "harmed": 20,
+        "significant": false
+      },
+      "CP3-A": {
+        "n": 35,
+        "meanDeltaR": 0.1584,
+        "ci95": [
+          -0.1124,
+          0.3812
+        ],
+        "improved": 23,
+        "harmed": 9,
+        "significant": false
+      },
+      "PP50-075-C15": {
+        "n": 35,
+        "meanDeltaR": -0.0086,
+        "ci95": [
+          -0.0664,
+          0.0354
+        ],
+        "improved": 8,
+        "harmed": 6,
+        "significant": false
+      },
+      "PP50-075-F6B": {
+        "n": 35,
+        "meanDeltaR": -0.023,
+        "ci95": [
+          -0.1072,
+          0.0667
+        ],
+        "improved": 14,
+        "harmed": 18,
+        "significant": false
+      },
+      "PP50-075-A": {
+        "n": 35,
+        "meanDeltaR": 0.1496,
+        "ci95": [
+          -0.1231,
+          0.376
+        ],
+        "improved": 23,
+        "harmed": 9,
+        "significant": false
+      },
+      "GB25-C15": {
+        "n": 35,
+        "meanDeltaR": -0.2114,
+        "ci95": [
+          -0.4417,
+          0.071
+        ],
+        "improved": 12,
+        "harmed": 20,
+        "significant": false
+      },
+      "GB25-F6B": {
+        "n": 35,
+        "meanDeltaR": -0.2257,
+        "ci95": [
+          -0.4586,
+          0.0593
+        ],
+        "improved": 12,
+        "harmed": 19,
+        "significant": false
+      },
+      "GB25-A": {
+        "n": 35,
+        "meanDeltaR": -0.0532,
+        "ci95": [
+          -0.1795,
+          0.0595
+        ],
+        "improved": 10,
+        "harmed": 5,
+        "significant": false
+      },
+      "CR60-C15": {
+        "n": 35,
+        "meanDeltaR": -0.1764,
+        "ci95": [
+          -0.4282,
+          0.1098
+        ],
+        "improved": 10,
+        "harmed": 24,
+        "significant": false
+      },
+      "CR60-F6B": {
+        "n": 35,
+        "meanDeltaR": -0.1907,
+        "ci95": [
+          -0.4727,
+          0.115
+        ],
+        "improved": 11,
+        "harmed": 23,
+        "significant": false
+      },
+      "CR60-A": {
+        "n": 35,
+        "meanDeltaR": -0.0181,
+        "ci95": [
+          -0.2193,
+          0.1695
+        ],
+        "improved": 15,
+        "harmed": 11,
+        "significant": false
+      }
+    },
+    "perInstrumentMeanR": {
+      "F6B": {
+        "AUDUSD": 0.4057,
+        "EURUSD": -0.3293,
+        "GBPUSD": -0.3297,
+        "USDCAD": -0.1736,
+        "USDCHF": 0.8723,
+        "USDJPY": 0.1112
+      },
+      "C15": {
+        "AUDUSD": 0.4107,
+        "EURUSD": -0.3282,
+        "GBPUSD": -0.2976,
+        "USDCAD": -0.1981,
+        "USDCHF": 0.681,
+        "USDJPY": 0.1039
+      },
+      "TD30": {
+        "AUDUSD": 0.4336,
+        "EURUSD": -0.3282,
+        "GBPUSD": -0.2976,
+        "USDCAD": -0.1897,
+        "USDCHF": 0.6893,
+        "USDJPY": 0.1106
+      },
+      "CP3": {
+        "AUDUSD": 0.4107,
+        "EURUSD": -0.3282,
+        "GBPUSD": -0.2976,
+        "USDCAD": -0.1897,
+        "USDCHF": 0.6893,
+        "USDJPY": 0.0972
+      }
+    },
+    "perInstrumentN": {
+      "F6B": {
+        "AUDUSD": 6,
+        "EURUSD": 5,
+        "GBPUSD": 7,
+        "USDCAD": 5,
+        "USDCHF": 3,
+        "USDJPY": 9
+      },
+      "C15": {
+        "AUDUSD": 6,
+        "EURUSD": 5,
+        "GBPUSD": 7,
+        "USDCAD": 5,
+        "USDCHF": 3,
+        "USDJPY": 9
+      },
+      "TD30": {
+        "AUDUSD": 6,
+        "EURUSD": 5,
+        "GBPUSD": 7,
+        "USDCAD": 5,
+        "USDCHF": 3,
+        "USDJPY": 9
+      },
+      "CP3": {
+        "AUDUSD": 6,
+        "EURUSD": 5,
+        "GBPUSD": 7,
+        "USDCAD": 5,
+        "USDCHF": 3,
+        "USDJPY": 9
+      }
+    }
+  },
+  "EVAL": {
+    "pairedDeltas": {
+      "TD30-C15": {
+        "n": 45,
+        "meanDeltaR": 0.0064,
+        "ci95": [
+          0.0017,
+          0.0139
+        ],
+        "improved": 13,
+        "harmed": 0,
+        "significant": true
+      },
+      "TD30-F6B": {
+        "n": 45,
+        "meanDeltaR": -0.0591,
+        "ci95": [
+          -0.1754,
+          0.0341
+        ],
+        "improved": 15,
+        "harmed": 25,
+        "significant": false
+      },
+      "TD30-A": {
+        "n": 45,
+        "meanDeltaR": 0.1799,
+        "ci95": [
+          -0.0492,
+          0.3735
+        ],
+        "improved": 30,
+        "harmed": 12,
+        "significant": false
+      },
+      "CP3-C15": {
+        "n": 45,
+        "meanDeltaR": 0.0007,
+        "ci95": [
+          -0.0026,
+          0.003
+        ],
+        "improved": 11,
+        "harmed": 1,
+        "significant": false
+      },
+      "CP3-F6B": {
+        "n": 45,
+        "meanDeltaR": -0.0649,
+        "ci95": [
+          -0.181,
+          0.0275
+        ],
+        "improved": 13,
+        "harmed": 27,
+        "significant": false
+      },
+      "CP3-A": {
+        "n": 45,
+        "meanDeltaR": 0.1742,
+        "ci95": [
+          -0.0541,
+          0.3682
+        ],
+        "improved": 30,
+        "harmed": 12,
+        "significant": false
+      },
+      "PP50-075-C15": {
+        "n": 45,
+        "meanDeltaR": -0.0351,
+        "ci95": [
+          -0.1098,
+          0.0242
+        ],
+        "improved": 11,
+        "harmed": 8,
+        "significant": false
+      },
+      "PP50-075-F6B": {
+        "n": 45,
+        "meanDeltaR": -0.1006,
+        "ci95": [
+          -0.2247,
+          0.0076
+        ],
+        "improved": 15,
+        "harmed": 26,
+        "significant": false
+      },
+      "PP50-075-A": {
+        "n": 45,
+        "meanDeltaR": 0.1384,
+        "ci95": [
+          -0.0937,
+          0.3409
+        ],
+        "improved": 28,
+        "harmed": 14,
+        "significant": false
+      },
+      "GB25-C15": {
+        "n": 45,
+        "meanDeltaR": -0.2024,
+        "ci95": [
+          -0.4023,
+          0.0302
+        ],
+        "improved": 15,
+        "harmed": 26,
+        "significant": false
+      },
+      "GB25-F6B": {
+        "n": 45,
+        "meanDeltaR": -0.268,
+        "ci95": [
+          -0.4837,
+          -0.0231
+        ],
+        "improved": 14,
+        "harmed": 26,
+        "significant": true
+      },
+      "GB25-A": {
+        "n": 45,
+        "meanDeltaR": -0.0289,
+        "ci95": [
+          -0.1313,
+          0.0622
+        ],
+        "improved": 14,
+        "harmed": 7,
+        "significant": false
+      },
+      "CR60-C15": {
+        "n": 45,
+        "meanDeltaR": -0.1974,
+        "ci95": [
+          -0.415,
+          0.0472
+        ],
+        "improved": 14,
+        "harmed": 29,
+        "significant": false
+      },
+      "CR60-F6B": {
+        "n": 45,
+        "meanDeltaR": -0.263,
+        "ci95": [
+          -0.5143,
+          0.0011
+        ],
+        "improved": 14,
+        "harmed": 29,
+        "significant": false
+      },
+      "CR60-A": {
+        "n": 45,
+        "meanDeltaR": -0.0239,
+        "ci95": [
+          -0.1999,
+          0.1394
+        ],
+        "improved": 20,
+        "harmed": 13,
+        "significant": false
+      }
+    },
+    "perInstrumentMeanR": {
+      "F6B": {
+        "AUDUSD": 0.3277,
+        "EURUSD": -0.2306,
+        "GBPUSD": 0.0508,
+        "USDCAD": 0.176,
+        "USDCHF": 1.0096,
+        "USDJPY": 0.0925
+      },
+      "C15": {
+        "AUDUSD": 0.3318,
+        "EURUSD": -0.2293,
+        "GBPUSD": 0.0751,
+        "USDCAD": 0.1175,
+        "USDCHF": 0.4556,
+        "USDJPY": 0.0855
+      },
+      "TD30": {
+        "AUDUSD": 0.3515,
+        "EURUSD": -0.2293,
+        "GBPUSD": 0.0751,
+        "USDCAD": 0.1259,
+        "USDCHF": 0.4639,
+        "USDJPY": 0.0905
+      },
+      "CP3": {
+        "AUDUSD": 0.3318,
+        "EURUSD": -0.2293,
+        "GBPUSD": 0.0751,
+        "USDCAD": 0.1259,
+        "USDCHF": 0.4639,
+        "USDJPY": 0.0804
+      }
+    },
+    "perInstrumentN": {
+      "F6B": {
+        "AUDUSD": 7,
+        "EURUSD": 6,
+        "GBPUSD": 9,
+        "USDCAD": 6,
+        "USDCHF": 5,
+        "USDJPY": 12
+      },
+      "C15": {
+        "AUDUSD": 7,
+        "EURUSD": 6,
+        "GBPUSD": 9,
+        "USDCAD": 6,
+        "USDCHF": 5,
+        "USDJPY": 12
+      },
+      "TD30": {
+        "AUDUSD": 7,
+        "EURUSD": 6,
+        "GBPUSD": 9,
+        "USDCAD": 6,
+        "USDCHF": 5,
+        "USDJPY": 12
+      },
+      "CP3": {
+        "AUDUSD": 7,
+        "EURUSD": 6,
+        "GBPUSD": 9,
+        "USDCAD": 6,
+        "USDCHF": 5,
+        "USDJPY": 12
+      }
+    }
+  }
+}
