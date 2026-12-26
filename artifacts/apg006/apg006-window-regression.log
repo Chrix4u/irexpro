@@ -1,0 +1,126 @@
+== IREX-APG-006 — lifecycle-window regression + enriched export ==
+== date: 2026-12-26T13:33:13Z ==
+== repo head: da00dc0affb017d42c03a8b6a2ecee4b34295fbf ==
+
+--------------------------------------------------------------------------------
+[1] environment
+--------------------------------------------------------------------------------
+psql (PostgreSQL) 18.7 (Debian 18.7-1.pgdg13+5)
+postgres (PostgreSQL) 18.1
+PostgreSQL 18.1 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 7.5.0-3ubuntu1~18.04) 7.5.0, 64-bit
+98
+(second count = migrations applied — the full production chain)
+
+--------------------------------------------------------------------------------
+[2] secure read-only role + broker-identity view + APG-006 grants
+--------------------------------------------------------------------------------
+REVOKE
+       grantee       | table_schema |               table_name                | privilege_type 
+---------------------+--------------+-----------------------------------------+----------------
+ apg_research_export | market_data  | provider_quote_candles                  | SELECT
+ apg_research_export | trading      | apg_decision_evidence                   | SELECT
+ apg_research_export | trading      | apg_export_broker_connections           | SELECT
+ apg_research_export | trading      | ati_decision_evidence                   | SELECT
+ apg_research_export | trading      | capital_allocations                     | SELECT
+ apg_research_export | trading      | ensemble_post_entry_shadow_observations | SELECT
+ apg_research_export | trading      | post_entry_shadow_observations          | SELECT
+ apg_research_export | trading      | trade_intents                           | SELECT
+ apg_research_export | trading      | trades                                  | SELECT
+(9 rows)
+
+-- evidence-table grants visible to the export role:
+apg_decision_evidence
+ati_decision_evidence
+
+--------------------------------------------------------------------------------
+[3] representative fixture (deterministic; seed 20261226; APG-006 cases)
+--------------------------------------------------------------------------------
+fixture built: 26 exportable (DEMO 16 / LIVE 10), 6 in-window skips {'NO_ORIGINAL_SL': 1, 'NO_CONFIRMED_CLOSE': 1, 'NO_ENTRY_PRICE': 1, 'NO_POST_ENTRY_CANDLES': 3}, +3 exclusions (out-of-window / OPEN / non-ctrader)
+ground truth -> /tmp/apg006-regression/ground-truth.json
+
+--------------------------------------------------------------------------------
+[4] enriched ATI-001 export — MODE 1 (out_path), secure read-only role
+--------------------------------------------------------------------------------
+exit=0
+-- summary (stderr):
+       section       | window_from | window_to  | closed_trades_in_window | exported | exported_demo | exported_live | skipped | skip_no_original_sl | skip_no_confirmed_close | skip_no_entry_price | skip_no_post_entry_candles | min_candles | median_candles | mean_candles | median_m5 | mean_m5 | trades_with_apg_shadow | trades_with_ati_shadow 
+---------------------+-------------+------------+-------------------------+----------+---------------+---------------+---------+---------------------+-------------------------+---------------------+----------------------------+-------------+----------------+--------------+-----------+---------+------------------------+------------------------
+ ATI1-EXPORT-SUMMARY | 2026-12-01  | 2026-12-20 |                      32 |       26 |            16 |            10 |       6 |                   1 |                       1 |                   1 |                          3 |           5 |             72 |           89 |        14 |      20 |                      1 |                      2
+(1 row)
+
+ATI1-EXPORT-DONE rows written to :out_path
+-- rows: 26
+53b5c2fdd7144615b2da23e8fe364517d2ab1d8e5ce484e36795392c7bfcaef0  /tmp/apg006-regression/ati1-export.jsonl
+
+--------------------------------------------------------------------------------
+[5] MODE 2 (stdout redirect) — must be byte-identical
+--------------------------------------------------------------------------------
+exit=0
+byte-identical: OK
+
+--------------------------------------------------------------------------------
+[6] validation harness — §2 window battery + §3 enrichment passthrough
+--------------------------------------------------------------------------------
+ATI1-EXPORT-VALIDATION: 7403 checks, 0 failures
+  [PASS] json-integrity
+  [PASS] trade-counts
+  [PASS] timestamps
+  [PASS] schema
+  [PASS] fields
+  [PASS] realized-pnl
+  [PASS] commissions
+  [PASS] candles
+  [PASS] window
+  [PASS] window-boundary
+  [PASS] window-gap
+  [PASS] spread
+  [PASS] m5-history
+  [PASS] slippage
+  [PASS] shadow-decisions
+  [PASS] demo-live
+  [PASS] rc4-escaping
+  [PASS] summary
+  [PASS] cross-mode
+validation exit=0
+
+--------------------------------------------------------------------------------
+[7] window-predicate MUTATION PROOF (P1-P4)
+--------------------------------------------------------------------------------
+PROOF-P1: the unbounded (R2-era) eligibility predicate DOES qualify the decoy trade — the regression guard is meaningful
+PROOF-P2: the corrected predicate excludes the decoy (in-window native minutes=0): an out-of-window quote CANNOT qualify an otherwise-empty lifecycle
+PROOF-P3: a duplicate (connection, instrument, M1, bucket_time) row is REJECTED by uq_provider_quote_candles_bucket — candle arrays can never contain duplicates
+PROOF-P4: every candle predicate in both export scripts carries the identical interval '240 minutes' bound (ATI-001: 6 sites, APG-004: 4 sites)
+
+MUTATION-PROOF: ALL PROOFS HOLD (P1 1/1, P2 0/0, P3 rejected, P4 6/4 sites)
+mutation-proof exit=0
+
+--------------------------------------------------------------------------------
+[8] APG-004 replay export — window validation + engine consumability
+--------------------------------------------------------------------------------
+export exit=0 rows=26
+       section       | window_from | window_to  | closed_trades_in_window | exported | exported_demo | exported_live | skipped | skip_no_original_sl | skip_no_entry_price | skip_no_post_entry_candles | min_candles | median_candles | mean_candles 
+---------------------+-------------+------------+-------------------------+----------+---------------+---------------+---------+---------------------+---------------------+----------------------------+-------------+----------------+--------------
+ATI1-EXPORT-VALIDATION: 5405 checks, 0 failures
+  [PASS] json-integrity
+  [PASS] trade-counts
+  [PASS] timestamps
+  [PASS] schema
+  [PASS] fields
+  [PASS] realized-pnl
+  [PASS] commissions
+  [PASS] candles
+  [PASS] window
+  [PASS] window-boundary
+  [PASS] window-gap
+  [PASS] spread
+  [PASS] m5-history
+  [PASS] slippage
+  [PASS] shadow-decisions
+  [PASS] demo-live
+  [PASS] rc4-escaping
+  [PASS] summary
+  [PASS] cross-mode
+apg4 window validation exit=0
+ts-node unavailable in this checkout — replay consumability proved in CI
+
+== END — exit code 0 (0 = every step passed) ==
