@@ -112,34 +112,34 @@ export type AtiUserStrategyMode =
  *  the defaults below. */
 export interface AtiMphConfig {
   /** Minimum NET profit (R) that makes an immediate harvest rational. */
-  minNetHarvestR: number;        // default 0.05, clamp [0.02, 0.30]
+  minNetHarvestR: number; // default 0.05, clamp [0.02, 0.30]
   /** Volatility-scaled target multiplier on round-trip cost. */
-  targetCostMultiple: number;    // default 1.6, clamp [1.0, 4.0]
+  targetCostMultiple: number; // default 1.6, clamp [1.0, 4.0]
   /** Cap on the dynamic target (R). */
-  maxTargetR: number;            // default 0.35, clamp [0.10, 1.00]
+  maxTargetR: number; // default 0.35, clamp [0.10, 1.00]
   /** Early unsuccessful-entry cut: adverse R within `earlyWindowMin`. */
-  earlyCutAdverseR: number;      // default 0.55, clamp [0.25, 1.00]
-  earlyWindowMin: number;        // default 5, clamp [2, 15]
+  earlyCutAdverseR: number; // default 0.55, clamp [0.25, 1.00]
+  earlyWindowMin: number; // default 5, clamp [2, 15]
   /** Small-profit trailing once netR >= trailActivationR (×ATR15 fraction). */
-  trailActivationR: number;      // default 0.08, clamp [0.02, 0.50]
-  trailAtrFraction: number;      // default 0.9, clamp [0.3, 2.0]
+  trailActivationR: number; // default 0.08, clamp [0.02, 0.50]
+  trailAtrFraction: number; // default 0.9, clamp [0.3, 2.0]
 }
 
 /** Adaptive Trend Harvesting (5–30 min; §3B). C15 is the base; F6B the
  *  pre-registered APG-005 challenger (3-bar confirmation). */
 export interface AtiAthConfig {
   /** Base ATR trailing multiple (C15-qualified 1.5). */
-  baseTrailK: number;            // default 1.5, clamp [0.5, 3.0]
+  baseTrailK: number; // default 1.5, clamp [0.5, 3.0]
   /** Bars of confirmation before a trail exit fires (F6B: 3; C15: 1). */
-  confirmationBars: number;      // default 3, clamp [1, 5]
+  confirmationBars: number; // default 3, clamp [1, 5]
   /** Momentum continuation widens the trail up to momentumTrailK. */
-  momentumTrailK: number;        // default 2.5, clamp [1.5, 4.0]
+  momentumTrailK: number; // default 2.5, clamp [1.5, 4.0]
   /** Continuation probability above which the wider trail applies. */
   continuationWidenThreshold: number; // default 0.55, clamp [0.35, 0.90]
   /** Pullback shallower than this ATR fraction counts as NORMAL_PULLBACK. */
-  pullbackAtrFraction: number;   // default 1.0, clamp [0.3, 2.5]
+  pullbackAtrFraction: number; // default 1.0, clamp [0.3, 2.5]
   /** Peak-retention floor fraction once netR >= 1R (APG F3 semantics). */
-  peakRetentionFloor: number;    // default 0.60, clamp [0.30, 0.95]
+  peakRetentionFloor: number; // default 0.60, clamp [0.30, 0.95]
   /** Partial harvest fraction when reversal risk rises with peak >= 1R. */
   partialHarvestFraction: number; // default 0.5, clamp [0.25, 0.75]
   /** Reversal probability above which partial harvest is considered. */
@@ -149,15 +149,15 @@ export interface AtiAthConfig {
 /** Predictive Swing Trading (30–120+ min; §3C). */
 export interface AtiPstConfig {
   /** Higher-timeframe trend alignment window (M15 bars, composed from M1). */
-  htfWindowBars: number;         // default 8 (=2h of M15), clamp [4, 16]
+  htfWindowBars: number; // default 8 (=2h of M15), clamp [4, 16]
   /** HTF trend strength (ATR-normalized net move) for full alignment. */
-  htfTrendThreshold: number;     // default 0.5, clamp [0.1, 3.0]
+  htfTrendThreshold: number; // default 0.5, clamp [0.1, 3.0]
   /** Reversal probability (60/120min) above which a swing exit is proposed. */
   reversalExitThreshold: number; // default 0.60, clamp [0.30, 0.95]
   /** Minimum peak netR before predictive exits may fire (protects early). */
   protectionActivationR: number; // default 0.30, clamp [0.05, 2.00]
   /** Trail multiple while HTF-aligned (wide — trend following). */
-  alignedTrailK: number;         // default 3.0, clamp [1.5, 5.0]
+  alignedTrailK: number; // default 3.0, clamp [1.5, 5.0]
 }
 
 export interface AtiFamilyConfigs {
@@ -249,15 +249,15 @@ export type AtiCounterDecisionKind =
 
 export interface AtiCounterGuards {
   /** Minimum minutes between opposite-direction entries per instrument. */
-  reversalCooldownMin: number;   // default 20, clamp [5, 120]
+  reversalCooldownMin: number; // default 20, clamp [5, 120]
   /** Max opposite-direction sequences per instrument per UTC day. */
-  maxReversalsPerDay: number;    // default 4, clamp [1, 12]
+  maxReversalsPerDay: number; // default 4, clamp [1, 12]
   /** Max same-direction re-entries per position per UTC day. */
-  maxReentriesPerDay: number;    // default 3, clamp [1, 8]
+  maxReentriesPerDay: number; // default 3, clamp [1, 8]
   /** Minimum sequence EV (R, after BOTH cost sets) to qualify a reversal. */
-  minSequenceEvR: number;        // default 0.05, clamp [0.0, 0.50]
+  minSequenceEvR: number; // default 0.05, clamp [0.0, 0.50]
   /** Minimum |expectedMove| of the counter (ATR) — guards sideways churn. */
-  minCounterEdgeAtr: number;    // default 0.25, clamp [0.05, 1.00]
+  minCounterEdgeAtr: number; // default 0.25, clamp [0.05, 1.00]
 }
 
 export interface AtiCounterEvaluationInput {
@@ -337,12 +337,12 @@ export type AtiOperatingMode = 'DISABLED' | 'SHADOW' | 'DEMO_ACTIVE';
 export type AtiLiveOperatingMode = 'DISABLED' | 'SHADOW';
 
 export interface AtiComponentModes {
-  orchestrator: AtiOperatingMode;      // DEMO default SHADOW
+  orchestrator: AtiOperatingMode; // DEMO default SHADOW
   orchestratorLive: AtiLiveOperatingMode; // LIVE default DISABLED
-  mhpe: AtiOperatingMode;              // forecast engine; SHADOW = compute + evidence only
-  counterEngine: AtiOperatingMode;     // ICPE; even DEMO_ACTIVE only emits
-                                       // signal CANDIDATES into the standard
-                                       // entry pipeline (never direct orders)
+  mhpe: AtiOperatingMode; // forecast engine; SHADOW = compute + evidence only
+  counterEngine: AtiOperatingMode; // ICPE; even DEMO_ACTIVE only emits
+  // signal CANDIDATES into the standard
+  // entry pipeline (never direct orders)
   counterEngineLive: AtiLiveOperatingMode;
 }
 

@@ -20,10 +20,10 @@
  * isMonotoneReprobabilityCurve stays only as a final assertion guard.
  */
 import * as fs from 'fs';
+import * as nodePath from 'path';
 import {
   ApgFeatureVector,
   ApgRecoveryHorizonMinutes,
-  ApgRecoveryProbabilities,
   APG_RECOVERY_HORIZONS,
 } from './apg-contracts';
 
@@ -224,9 +224,11 @@ export function pavAcrossHorizons(byHorizon: Record<number, number>): Record<num
   // Pool adjacent violators (isotonic regression, increasing). A block carries
   // {sum, remaining, size}: the average divides by the block's ORIGINAL size,
   // never the remaining count (distribution bug fixed 2026-12-22).
-  const blocks: Array<{ sum: number; remaining: number; size: number }> = values.map(
-    (v) => ({ sum: v.p, remaining: 1, size: 1 }),
-  );
+  const blocks: Array<{ sum: number; remaining: number; size: number }> = values.map((v) => ({
+    sum: v.p,
+    remaining: 1,
+    size: 1,
+  }));
   let i = 0;
   while (i < blocks.length - 1) {
     if (blocks[i].sum / blocks[i].size > blocks[i + 1].sum / blocks[i + 1].size + 1e-12) {
@@ -304,20 +306,32 @@ export function loadRecoveryModelArtifact(path: string): {
   version: string;
   kind: ApgModelArtifact['kind'];
   /** target -> horizon map (already calibrated + PAV-monotone). */
-  predictTarget: (target: string, features: ApgFeatureVector, distanceR: number) => Record<number, number>;
-  predictProbability: (input: { distanceR: number; horizonMinutes: number; features: ApgFeatureVector }) => number | null;
+  predictTarget: (
+    target: string,
+    features: ApgFeatureVector,
+    distanceR: number,
+  ) => Record<number, number>;
+  predictProbability: (input: {
+    distanceR: number;
+    horizonMinutes: number;
+    features: ApgFeatureVector;
+  }) => number | null;
   uncertainty: number;
   artifact: ApgModelArtifact;
 } {
   const artifact = JSON.parse(fs.readFileSync(path, 'utf-8')) as ApgModelArtifact;
-  if (artifact.kind !== 'lgbm-recovery' && artifact.kind !== 'hazard-survival' && artifact.kind !== 'ensemble-hybrid') {
+  if (
+    artifact.kind !== 'lgbm-recovery' &&
+    artifact.kind !== 'hazard-survival' &&
+    artifact.kind !== 'ensemble-hybrid'
+  ) {
     throw new Error(`not a recovery artifact: ${artifact.kind}`);
   }
   const memberArtifacts: Array<{ weight: number; artifact: ApgModelArtifact | null }> = [];
   if (artifact.kind === 'ensemble-hybrid' && artifact.members) {
     for (const member of artifact.members) {
       try {
-        const memberPath = require('path').resolve(require('path').dirname(path), member.path);
+        const memberPath = nodePath.resolve(nodePath.dirname(path), member.path);
         memberArtifacts.push({
           weight: member.weight,
           artifact: JSON.parse(fs.readFileSync(memberPath, 'utf-8')) as ApgModelArtifact,
@@ -361,14 +375,19 @@ export function loadRecoveryModelArtifact(path: string): {
     return out;
   };
 
-  const predictTarget = (target: string, features: ApgFeatureVector, distanceR: number): Record<number, number> => {
+  const predictTarget = (
+    target: string,
+    features: ApgFeatureVector,
+    distanceR: number,
+  ): Record<number, number> => {
     if (artifact.kind === 'ensemble-hybrid' && memberArtifacts.length > 0) {
       const out: Record<number, number> = {};
       let wsum = 0;
       for (const member of memberArtifacts) {
         if (!member.artifact) continue;
         const memberOut = predictTargetOnce(member.artifact, target, features, distanceR);
-        for (const h of APG_RECOVERY_HORIZONS) out[h] = (out[h] ?? 0) + member.weight * (memberOut[h] ?? 0);
+        for (const h of APG_RECOVERY_HORIZONS)
+          out[h] = (out[h] ?? 0) + member.weight * (memberOut[h] ?? 0);
         wsum += member.weight;
       }
       if (wsum > 0) for (const h of APG_RECOVERY_HORIZONS) out[h] /= wsum;
@@ -412,10 +431,7 @@ export function loadTaxonomyModelArtifact(path: string): {
     if (trees.length === 0) return null;
     // distanceR convention MUST match training (distance to the lifecycle
     // peak in R) — the APG-002 train/serve skew fix.
-    const peakDistance = Math.max(
-      0.01,
-      (features.peakR ?? 0) - (features.pnlR ?? 0),
-    );
+    const peakDistance = Math.max(0.01, (features.peakR ?? 0) - (features.pnlR ?? 0));
     const row = apgModelFeatureRow(features, peakDistance, 30);
     const values = rowValues(artifact, row);
     let score = 0;

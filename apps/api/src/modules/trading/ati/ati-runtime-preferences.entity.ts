@@ -18,11 +18,21 @@ export class AtiRuntimePreferencesEntity {
   userId: string;
 
   /** §9 user strategy options — DEMO account type. */
-  @Column({ name: 'demo_strategy_mode', type: 'varchar', length: 32, default: 'INTELLIGENT_AUTOMATIC' })
+  @Column({
+    name: 'demo_strategy_mode',
+    type: 'varchar',
+    length: 32,
+    default: 'INTELLIGENT_AUTOMATIC',
+  })
   demoStrategyMode: string;
 
   /** §9 user strategy options — LIVE account type (independent). */
-  @Column({ name: 'live_strategy_mode', type: 'varchar', length: 32, default: 'INTELLIGENT_AUTOMATIC' })
+  @Column({
+    name: 'live_strategy_mode',
+    type: 'varchar',
+    length: 32,
+    default: 'INTELLIGENT_AUTOMATIC',
+  })
   liveStrategyMode: string;
 
   /** Dashboard display preferences (forecast panel default open, etc.). */

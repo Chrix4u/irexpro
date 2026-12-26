@@ -17,7 +17,6 @@ import {
   ApgFeatureVector,
   ApgM1Candle,
   ApgPositionFacts,
-  ApgRecoveryHorizonMinutes,
   ApgRecoveryProbabilities,
   ApgRecoveryTarget,
   APG_RECOVERY_HORIZONS,
@@ -70,7 +69,7 @@ export function parametricBarrierHitProbability(
     // Abramowitz–Stegun 7.1.26 approximation of the normal CDF.
     const t = 1 / (1 + 0.2316419 * Math.abs(x));
     const poly =
-      0.319381530 * t -
+      0.31938153 * t -
       0.356563782 * t ** 2 +
       1.781477937 * t ** 3 -
       1.821255978 * t ** 4 +
@@ -101,7 +100,10 @@ export function predictRecoveryProbabilities(input: ApgRecoveryInput): ApgRecove
     // method marker — the EV engine then fails closed (never optimistic).
     return targetsFor(features, peakR, currentR, facts, stopR ?? null).map((t) => ({
       target: t.target,
-      byHorizon: Object.fromEntries(APG_RECOVERY_HORIZONS.map((h) => [h, 0])) as Record<number, number>,
+      byHorizon: Object.fromEntries(APG_RECOVERY_HORIZONS.map((h) => [h, 0])) as Record<
+        number,
+        number
+      >,
       method: 'PARAMETRIC_BASELINE' as const,
       modelVersion: null,
       uncertainty: null,
@@ -121,8 +123,7 @@ export function predictRecoveryProbabilities(input: ApgRecoveryInput): ApgRecove
   // persistence, regime and microstructure — treat its probabilities as
   // uncertain (drives a conservative action margin in the EV engine). Model
   // overrides carry their own calibrated uncertainty via the model contract.
-  const parametricUncertainty = (horizon: number): number =>
-    Math.min(0.4, 0.15 + 0.002 * horizon);
+  const parametricUncertainty = (horizon: number): number => Math.min(0.4, 0.15 + 0.002 * horizon);
 
   const perRPrice = riskDistance; // price units per 1R
   const targets = targetsFor(features, peakR, currentR, facts, stopR ?? null);
@@ -139,7 +140,11 @@ export function predictRecoveryProbabilities(input: ApgRecoveryInput): ApgRecove
       );
       let uncertainty = parametricUncertainty(horizon);
       if (model) {
-        const override = model.predictProbability({ distanceR: Math.abs(distanceR), horizonMinutes: horizon, features });
+        const override = model.predictProbability({
+          distanceR: Math.abs(distanceR),
+          horizonMinutes: horizon,
+          features,
+        });
         if (override !== null && Number.isFinite(override)) {
           probability = clamp01(override);
           uncertainty = 0.12; // calibrated model — materially lower uncertainty
@@ -170,13 +175,14 @@ function targetsFor(
   if (currentR < 0) result.push({ target: 'BREAKEVEN', distanceR: -currentR });
   const tpR =
     facts.initialRiskPnl !== null && facts.initialRiskPnl > 0
-      ? (Math.abs(facts.originalTakeProfit - facts.entryPrice) /
-          Math.abs(facts.entryPrice - facts.originalStopLoss))
+      ? Math.abs(facts.originalTakeProfit - facts.entryPrice) /
+        Math.abs(facts.entryPrice - facts.originalStopLoss)
       : null;
   if (tpR !== null && tpR > currentR) result.push({ target: 'TP', distanceR: tpR - currentR });
   // APG-002: adverse continuation — distance to the (possibly tightened) stop.
   const effectiveStopR = stopR ?? -1;
-  if (currentR > effectiveStopR) result.push({ target: 'STOP', distanceR: effectiveStopR - currentR });
+  if (currentR > effectiveStopR)
+    result.push({ target: 'STOP', distanceR: effectiveStopR - currentR });
   if (result.length === 0) result.push({ target: 'PEAK', distanceR: 0 });
   return result;
 }

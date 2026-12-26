@@ -306,14 +306,14 @@ def main() -> int:
 
     lifecycle_path = args.out_dir / "trade-lifecycle-analysis.csv"
     with lifecycle_path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(asdict(records[0]).keys()))
+        writer = csv.DictWriter(handle, fieldnames=list(asdict(records[0]).keys()), lineterminator="\n")
         writer.writeheader()
         for rec in records:
             writer.writerow(asdict(rec))
 
     giveback_path = args.out_dir / "profit-giveback-analysis.csv"
     with giveback_path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle)
+        writer = csv.writer(handle, lineterminator="\n")
         writer.writerow(
             ["giveback_class", "trades", "share", "mean_mfe_r", "mean_final_r",
              "mean_giveback_r", "winner_to_loser_rate"]

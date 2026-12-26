@@ -109,10 +109,17 @@ describe('computeApgTrailStop (pure C15 semantics)', () => {
   test('warmup: not ready before activationBar+1 closed post-entry bars', () => {
     const observedAt = new Date(openedAt.getTime() + 11 * MIN);
     const candles = makeM1Series({
-      from: new Date(openedAt.getTime() + MIN), bars: 10, start: 1.1, drift: 0.00001, noise: 0.00002,
+      from: new Date(openedAt.getTime() + MIN),
+      bars: 10,
+      start: 1.1,
+      drift: 0.00001,
+      noise: 0.00002,
     });
     const trail = computeApgTrailStop({
-      facts: { ...facts(), openedAt }, m1Candles: candles, observedAt, settings: SETTINGS,
+      facts: { ...facts(), openedAt },
+      m1Candles: candles,
+      observedAt,
+      settings: SETTINGS,
     });
     expect(trail.ready).toBe(false);
     expect(trail.barsSinceEntry).toBe(10);
@@ -132,7 +139,10 @@ describe('computeApgTrailStop (pure C15 semantics)', () => {
     // forming bucket: bucket_time = observedAt − 30s ⇒ closes at +30s > observedAt
     candles.push(candle(new Date(observedAt.getTime() - 30_000), 9, 9, 9, 9));
     const trail = computeApgTrailStop({
-      facts: { ...facts(), openedAt }, m1Candles: candles, observedAt, settings: SETTINGS,
+      facts: { ...facts(), openedAt },
+      m1Candles: candles,
+      observedAt,
+      settings: SETTINGS,
     });
     expect(trail.barsSinceEntry).toBe(15);
     expect(trail.ready).toBe(true);
@@ -142,11 +152,26 @@ describe('computeApgTrailStop (pure C15 semantics)', () => {
   test('restart determinism: candle order does not matter', () => {
     const observedAt = new Date(openedAt.getTime() + 20 * MIN);
     const candles = makeM1Series({
-      from: new Date(openedAt.getTime() + MIN), bars: 20, start: 1.1, drift: 0.00003, noise: 0.00004, seed: 7,
+      from: new Date(openedAt.getTime() + MIN),
+      bars: 20,
+      start: 1.1,
+      drift: 0.00003,
+      noise: 0.00004,
+      seed: 7,
     });
-    const a = computeApgTrailStop({ facts: { ...facts(), openedAt }, m1Candles: candles, observedAt, settings: SETTINGS });
+    const a = computeApgTrailStop({
+      facts: { ...facts(), openedAt },
+      m1Candles: candles,
+      observedAt,
+      settings: SETTINGS,
+    });
     const shuffled = [...candles].reverse(); // deployed order is newest-first anyway
-    const b = computeApgTrailStop({ facts: { ...facts(), openedAt }, m1Candles: shuffled, observedAt, settings: SETTINGS });
+    const b = computeApgTrailStop({
+      facts: { ...facts(), openedAt },
+      m1Candles: shuffled,
+      observedAt,
+      settings: SETTINGS,
+    });
     expect(a.trailStop).toBe(b.trailStop);
     expect(a.peakPrice).toBe(b.peakPrice);
     expect(a.atr).toBe(b.atr);
@@ -156,7 +181,13 @@ describe('computeApgTrailStop (pure C15 semantics)', () => {
 describe('parseApgTrailSettings (fail-closed config)', () => {
   test('defaults: DEMO SHADOW, LIVE DISABLED, k=1.5, ATR 15, activation 14', () => {
     const s = parseApgTrailSettings({});
-    expect(s).toEqual({ demoMode: 'SHADOW', liveMode: 'DISABLED', k: 1.5, atrBars: 15, activationBar: 14 });
+    expect(s).toEqual({
+      demoMode: 'SHADOW',
+      liveMode: 'DISABLED',
+      k: 1.5,
+      atrBars: 15,
+      activationBar: 14,
+    });
   });
 
   test('invalid values fail closed', () => {
@@ -173,9 +204,15 @@ describe('parseApgTrailSettings (fail-closed config)', () => {
   });
 
   test('LIVE mode space has no executing value', () => {
-    expect(parseApgTrailSettings({ IREXPRO_APG_TRAIL_LIVE_MODE: 'SHADOW' }).liveMode).toBe('SHADOW');
-    expect(parseApgTrailSettings({ IREXPRO_APG_TRAIL_LIVE_MODE: 'LIVE' }).liveMode).toBe('DISABLED');
-    expect(parseApgTrailSettings({ IREXPRO_APG_TRAIL_LIVE_MODE: 'ACTIVE' }).liveMode).toBe('DISABLED');
+    expect(parseApgTrailSettings({ IREXPRO_APG_TRAIL_LIVE_MODE: 'SHADOW' }).liveMode).toBe(
+      'SHADOW',
+    );
+    expect(parseApgTrailSettings({ IREXPRO_APG_TRAIL_LIVE_MODE: 'LIVE' }).liveMode).toBe(
+      'DISABLED',
+    );
+    expect(parseApgTrailSettings({ IREXPRO_APG_TRAIL_LIVE_MODE: 'ACTIVE' }).liveMode).toBe(
+      'DISABLED',
+    );
   });
 });
 
@@ -188,7 +225,9 @@ describe('ApgTrailProtectionService (runtime behavior)', () => {
     for (let i = 0; i < bars; i++) {
       const o = price;
       const c = o + 0.00006;
-      candles.push(candle(new Date(openedAt.getTime() + (i + 1) * MIN), o, c + 0.00002, o - 0.00002, c));
+      candles.push(
+        candle(new Date(openedAt.getTime() + (i + 1) * MIN), o, c + 0.00002, o - 0.00002, c),
+      );
       price = c;
     }
     return candles; // oldest first
@@ -303,7 +342,10 @@ describe('ApgTrailProtectionService (runtime behavior)', () => {
       { ...SETTINGS, liveMode: 'DISABLED' },
     );
     const liveInput = input(20, { facts: { ...facts(), openedAt, accountType: 'LIVE' as const } });
-    expect(await service.observe(liveInput)).toMatchObject({ action: 'NOOP', reason: 'TRAIL_DISABLED' });
+    expect(await service.observe(liveInput)).toMatchObject({
+      action: 'NOOP',
+      reason: 'TRAIL_DISABLED',
+    });
 
     const shadowLive = new ApgTrailProtectionService(
       evidence as unknown as ApgDecisionEvidenceService,

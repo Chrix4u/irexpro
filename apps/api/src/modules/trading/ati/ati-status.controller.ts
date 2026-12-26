@@ -62,14 +62,26 @@ export class AtiStatusController {
       prefs = null; // read-only projection never fails on preference I/O
     }
     // Register the effective user mode so the decision pipeline sees it.
-    this.orchestrator.registerUserStrategyMode(principal.userId, 'DEMO', parseUserStrategyMode(prefs?.demoStrategyMode));
-    this.orchestrator.registerUserStrategyMode(principal.userId, 'LIVE', parseUserStrategyMode(prefs?.liveStrategyMode));
+    this.orchestrator.registerUserStrategyMode(
+      principal.userId,
+      'DEMO',
+      parseUserStrategyMode(prefs?.demoStrategyMode),
+    );
+    this.orchestrator.registerUserStrategyMode(
+      principal.userId,
+      'LIVE',
+      parseUserStrategyMode(prefs?.liveStrategyMode),
+    );
     return {
       operatingMode: { demo: cfg.orchestrator, live: cfg.orchestratorLive },
       mhpe: {
         mode: cfg.mhpe,
         tier: this.orchestrator.mhpeTier,
-        registryVersion: this.orchestrator.mhpeTier === 'EMPIRICAL_GBT' ? (this.orchestrator as unknown as { engine: { registryVersion: string | null } }).engine.registryVersion : null,
+        registryVersion:
+          this.orchestrator.mhpeTier === 'EMPIRICAL_GBT'
+            ? (this.orchestrator as unknown as { engine: { registryVersion: string | null } })
+                .engine.registryVersion
+            : null,
         horizons: [...ATI_HORIZONS],
       },
       counterEngine: {
@@ -83,7 +95,12 @@ export class AtiStatusController {
         demo: parseUserStrategyMode(prefs?.demoStrategyMode),
         live: parseUserStrategyMode(prefs?.liveStrategyMode),
       },
-      researchMode: cfg.orchestrator === 'DISABLED' ? 'RESEARCH' : cfg.orchestrator === 'SHADOW' ? 'SHADOW' : 'DEMO',
+      researchMode:
+        cfg.orchestrator === 'DISABLED'
+          ? 'RESEARCH'
+          : cfg.orchestrator === 'SHADOW'
+            ? 'SHADOW'
+            : 'DEMO',
       positions: this.orchestrator.positionSummaries(),
       forecasts: this.orchestrator.forecastSummaries(),
       stats: this.orchestrator.stats,

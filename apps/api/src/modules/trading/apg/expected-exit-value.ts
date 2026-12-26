@@ -26,7 +26,6 @@
 import {
   ApgActionEvaluation,
   ApgExpectedExitValue,
-  ApgExitAction,
   ApgFeatureVector,
   ApgPositionFacts,
   ApgRecoveryProbabilities,
@@ -55,8 +54,10 @@ export interface ApgEvInput {
   classificationUncertainty?: number | null;
 }
 
-const findTarget = (recovery: ApgRecoveryProbabilities[], target: string): ApgRecoveryProbabilities | null =>
-  recovery.find((r) => r.target === target) ?? null;
+const findTarget = (
+  recovery: ApgRecoveryProbabilities[],
+  target: string,
+): ApgRecoveryProbabilities | null => recovery.find((r) => r.target === target) ?? null;
 
 /** Base margin (R) an optional exit must clear before acting, before the
  *  uncertainty inflation. Costs are already inside the EVs; the base margin
@@ -76,8 +77,16 @@ const UNCERTAINTY_MARGIN_K = 1.2;
  */
 export function evaluateExpectedExitValue(input: ApgEvInput): ApgExpectedExitValue {
   const {
-    facts, features, currentR, peakR, floorR, recovery, estimatedCloseCostR, stopR,
-    adverseEvidenceProbability, maeBreachUnconfirmed, classificationUncertainty,
+    facts,
+    currentR,
+    peakR,
+    floorR,
+    recovery,
+    estimatedCloseCostR,
+    stopR,
+    adverseEvidenceProbability,
+    maeBreachUnconfirmed,
+    classificationUncertainty,
   } = input;
   const evaluations: ApgActionEvaluation[] = [];
 
@@ -110,7 +119,9 @@ export function evaluateExpectedExitValue(input: ApgEvInput): ApgExpectedExitVal
   // ── HOLD ───────────────────────────────────────────────────────────────
   const holdEv = (() => {
     const pTp = tpProbs ? Math.max(tpProbs.byHorizon[30] ?? 0, tpProbs.byHorizon[60] ?? 0) : null;
-    const pPeak = peakProbs ? Math.max(peakProbs.byHorizon[15] ?? 0, peakProbs.byHorizon[30] ?? 0) : null;
+    const pPeak = peakProbs
+      ? Math.max(peakProbs.byHorizon[15] ?? 0, peakProbs.byHorizon[30] ?? 0)
+      : null;
     const pBe = beProbs ? (beProbs.byHorizon[30] ?? 0) : null;
     if (pTp === null || pPeak === null) return null;
     const effectiveStopR = stopR ?? -1;
@@ -145,17 +156,32 @@ export function evaluateExpectedExitValue(input: ApgEvInput): ApgExpectedExitVal
   // ── TIGHTEN_STOP ───────────────────────────────────────────────────────
   const tightenEv = (() => {
     if (floorR === null) return null;
-    const secured = Math.min(floorR - estimatedCloseCostR, currentR > floorR ? floorR - estimatedCloseCostR : floorR - estimatedCloseCostR);
+    const secured = Math.min(
+      floorR - estimatedCloseCostR,
+      currentR > floorR ? floorR - estimatedCloseCostR : floorR - estimatedCloseCostR,
+    );
     // Forfeited upside: the continuation value above the old stop that a
     // tighter stop can cut off when noise tags it.
-    const pPeak = peakProbs ? Math.max(peakProbs.byHorizon[15] ?? 0, peakProbs.byHorizon[30] ?? 0) : 0;
+    const pPeak = peakProbs
+      ? Math.max(peakProbs.byHorizon[15] ?? 0, peakProbs.byHorizon[30] ?? 0)
+      : 0;
     const forfeited = pPeak * Math.max(0, peakR - Math.max(floorR, currentR)) * 0.5;
     return secured - forfeited;
   })();
 
   evaluations.push(
-    { action: 'HOLD', expectedValueR: holdEv === null ? null : round(holdEv), feasible: true, infeasibleReason: null },
-    { action: 'CLOSE_FULL', expectedValueR: round(closeFullEv), feasible: true, infeasibleReason: null },
+    {
+      action: 'HOLD',
+      expectedValueR: holdEv === null ? null : round(holdEv),
+      feasible: true,
+      infeasibleReason: null,
+    },
+    {
+      action: 'CLOSE_FULL',
+      expectedValueR: round(closeFullEv),
+      feasible: true,
+      infeasibleReason: null,
+    },
     {
       action: 'CLOSE_HALF',
       expectedValueR: closeHalfEv === null ? null : round(closeHalfEv),
@@ -171,7 +197,9 @@ export function evaluateExpectedExitValue(input: ApgEvInput): ApgExpectedExitVal
   );
 
   const feasible = evaluations.filter((e) => e.feasible && e.expectedValueR !== null);
-  const best = feasible.sort((a, b) => (b.expectedValueR as number) - (a.expectedValueR as number))[0];
+  const best = feasible.sort(
+    (a, b) => (b.expectedValueR as number) - (a.expectedValueR as number),
+  )[0];
   const hold = evaluations.find((e) => e.action === 'HOLD');
 
   const marginOverHoldR =
@@ -189,8 +217,7 @@ export function evaluateExpectedExitValue(input: ApgEvInput): ApgExpectedExitVal
   const requiredMarginR = round(BASE_ACTION_MARGIN_R + UNCERTAINTY_MARGIN_K * sigmaMargin);
 
   // ── v2: opportunity cost of premature closure ──────────────────────────
-  const opportunityCostOfCloseR =
-    holdEv !== null ? round(Math.max(0, holdEv - closeFullEv)) : null;
+  const opportunityCostOfCloseR = holdEv !== null ? round(Math.max(0, holdEv - closeFullEv)) : null;
 
   return {
     evaluations,

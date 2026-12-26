@@ -40,11 +40,7 @@ import {
   baselineStatsFor,
   evalAtiMhpeGbt,
 } from './mhpe-models';
-import {
-  atiExitCostR,
-  atiPipSize,
-  buildAtiMarketFeatureSnapshot,
-} from './market-features';
+import { atiExitCostR, atiPipSize, buildAtiMarketFeatureSnapshot } from './market-features';
 import { ApgM1Candle } from '../../apg/apg-contracts';
 
 export const ATI_MHPE_ENGINE_VERSION = 'ati-mhpe-v1';
@@ -64,7 +60,10 @@ function normCdf(x: number): number {
   // Abramowitz-Stegun 7.1.26 approximation (|eps| < 7.5e-8).
   const t = 1 / (1 + 0.2316419 * Math.abs(x));
   const d = 0.3989422804014327 * Math.exp((-x * x) / 2);
-  const p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  const p =
+    d *
+    t *
+    (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
   return x >= 0 ? 1 - p : p;
 }
 
@@ -80,7 +79,11 @@ function parametricHorizon(
   const drift5 = f.ret5Atr / 5;
   const drift30 = f.ret30Atr / 30;
   const streakBias = clamp(f.momStreakAtr / 15, -0.4, 0.4) / 10;
-  const drift = clamp(0.5 * drift5 + 0.3 * drift30 + 0.2 * streakBias, -PARAMETRIC_DRIFT_CAP_ATR, PARAMETRIC_DRIFT_CAP_ATR);
+  const drift = clamp(
+    0.5 * drift5 + 0.3 * drift30 + 0.2 * streakBias,
+    -PARAMETRIC_DRIFT_CAP_ATR,
+    PARAMETRIC_DRIFT_CAP_ATR,
+  );
 
   const sigma = Math.max(1e-9, PARAMETRIC_SIGMA_PER_MIN_ATR * Math.sqrt(horizon));
   const band = ATI_MHPE_NEUTRAL_BAND_ATR;
@@ -163,7 +166,10 @@ export class AtiMhpeEngine {
   private readonly models: AtiMhpeLoadedModels | null;
   /** Forecast cache: one snapshot per (instrument, minute) shared across all
    *  positions on that instrument (§11 shared computation). */
-  private readonly cache = new Map<string, { forecast: AtiMultiHorizonForecast; expiresAtMs: number }>();
+  private readonly cache = new Map<
+    string,
+    { forecast: AtiMultiHorizonForecast; expiresAtMs: number }
+  >();
   private readonly cacheTtlMs: number;
 
   constructor(models: AtiMhpeLoadedModels | null, cacheTtlMs = 50_000) {
@@ -256,7 +262,8 @@ export class AtiMhpeEngine {
     const rel = [5, 10, 15, 30].map((h) => horizons[h as AtiHorizonMinutes]);
     const bull = rel.reduce((a, f) => a + f.bullishProbability, 0) / rel.length;
     const bear = rel.reduce((a, f) => a + f.bearishProbability, 0) / rel.length;
-    const dominantDirection = bull > bear + 0.05 ? 'BULLISH' : bear > bull + 0.05 ? 'BEARISH' : 'NEUTRAL';
+    const dominantDirection =
+      bull > bear + 0.05 ? 'BULLISH' : bear > bull + 0.05 ? 'BEARISH' : 'NEUTRAL';
     const dominantConfidence = Math.round(Math.max(bull, bear) * 1000) / 1000;
 
     const forecast: AtiMultiHorizonForecast = {

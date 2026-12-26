@@ -31,7 +31,14 @@ function flag(name: string): string | null {
   return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : null;
 }
 
-interface CorpusCandle { openTime: string; open: number; high: number; low: number; close: number; spread?: number }
+interface CorpusCandle {
+  openTime: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  spread?: number;
+}
 
 function main() {
   const corpusDir = flag('corpus-dir') ?? '';
@@ -40,7 +47,9 @@ function main() {
   const to = flag('to');
   const sampleEvery = Number(flag('sample-every') ?? '5');
   if (!corpusDir || !out) {
-    console.error('usage: --corpus-dir DIR --out FILE [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--sample-every N]');
+    console.error(
+      'usage: --corpus-dir DIR --out FILE [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--sample-every N]',
+    );
     process.exit(2);
   }
 
@@ -64,10 +73,15 @@ function main() {
       if (to && t > `${to}T23:59:59Z`) continue;
       const view = rows.slice(i - 239, i + 1).map((r) => ({
         bucketTime: new Date(r.openTime),
-        open: r.open, high: r.high, low: r.low, close: r.close,
+        open: r.open,
+        high: r.high,
+        low: r.low,
+        close: r.close,
         spreadClose: r.spread ?? null,
-        sampleCount: 12, positiveQuoteSampleCount: 12,
-        lastQuoteSampleAt: new Date(r.openTime), source: 'corpus',
+        sampleCount: 12,
+        positiveQuoteSampleCount: 12,
+        lastQuoteSampleAt: new Date(r.openTime),
+        source: 'corpus',
       }));
       // Decision minute: the bucket END of the last closed bar.
       const observedAtISO = new Date(new Date(t).getTime() + 60_000)
@@ -75,21 +89,28 @@ function main() {
         .replace(/\.\d{3}Z$/, 'Z');
       const snap = buildAtiMarketFeatureSnapshot(instrument, view, observedAtISO);
       if (!snap) continue;
-      fs.writeSync(fd, JSON.stringify({
-        instrument,
-        observedAtISO,
-        decisionBarISO: t, // the decision bar's own openTime (label join key)
-        schemaVersion: ATI_MHPE_FEATURE_SCHEMA_VERSION,
-        features: snap.features,
-        atr15: snap.atr15,
-        price: snap.price,
-      }) + '\n');
+      fs.writeSync(
+        fd,
+        JSON.stringify({
+          instrument,
+          observedAtISO,
+          decisionBarISO: t, // the decision bar's own openTime (label join key)
+          schemaVersion: ATI_MHPE_FEATURE_SCHEMA_VERSION,
+          features: snap.features,
+          atr15: snap.atr15,
+          price: snap.price,
+        }) + '\n',
+      );
       emitted += 1;
     }
   }
   fs.closeSync(fd);
-  console.log(`emitted ${emitted} snapshots across ${instruments.length} instruments (${instruments.join(',')})`);
-  console.log(`feature schema: ${ATI_MHPE_FEATURE_SCHEMA_VERSION} (${ATI_MHPE_FEATURE_NAMES.length} features)`);
+  console.log(
+    `emitted ${emitted} snapshots across ${instruments.length} instruments (${instruments.join(',')})`,
+  );
+  console.log(
+    `feature schema: ${ATI_MHPE_FEATURE_SCHEMA_VERSION} (${ATI_MHPE_FEATURE_NAMES.length} features)`,
+  );
 }
 
 main();

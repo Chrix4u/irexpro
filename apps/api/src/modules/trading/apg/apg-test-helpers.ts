@@ -5,12 +5,7 @@
  * flat), broker marks, position facts and telemetry with fully controlled
  * freshness so every scenario is deterministic.
  */
-import {
-  ApgBrokerMark,
-  ApgM1Candle,
-  ApgPathTelemetry,
-  ApgPositionFacts,
-} from './apg-contracts';
+import { ApgBrokerMark, ApgM1Candle, ApgPathTelemetry, ApgPositionFacts } from './apg-contracts';
 
 const MIN = 60_000;
 
@@ -106,7 +101,10 @@ export function facts(overrides: Partial<ApgPositionFacts> = {}): ApgPositionFac
   };
 }
 
-export function mark(overrides: Partial<ApgBrokerMark> = {}, now = new Date('2026-12-22T09:00:00Z')): ApgBrokerMark {
+export function mark(
+  overrides: Partial<ApgBrokerMark> = {},
+  now = new Date('2026-12-22T09:00:00Z'),
+): ApgBrokerMark {
   return {
     observedAt: now,
     netPnl: 0,

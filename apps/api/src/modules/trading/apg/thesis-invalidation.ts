@@ -18,10 +18,16 @@
 import { ApgFeatureVector, ApgPositionFacts } from './apg-contracts';
 
 export type ApgThesisVerdict =
-  | { invalid: false; reason: 'NO_EVIDENCE' | 'THESIS_INTACT' | 'WITHIN_ROUTE_BUDGET' | 'MAE_BREACH_UNCONFIRMED' }
+  | {
+      invalid: false;
+      reason: 'NO_EVIDENCE' | 'THESIS_INTACT' | 'WITHIN_ROUTE_BUDGET' | 'MAE_BREACH_UNCONFIRMED';
+    }
   | {
       invalid: true;
-      reason: 'MAE_BUDGET_EXCEEDED' | 'STRUCTURE_INVALIDATED' | 'TIME_BUDGET_EXCEEDED_MOMENTUM_ABSENT';
+      reason:
+        | 'MAE_BUDGET_EXCEEDED'
+        | 'STRUCTURE_INVALIDATED'
+        | 'TIME_BUDGET_EXCEEDED_MOMENTUM_ABSENT';
       severity: 'HARD' | 'SOFT';
     };
 
@@ -48,10 +54,7 @@ export function effectiveMaeBudget(
 }
 
 /** Route-specific adverse excursion budgets before entry thesis failure (R). */
-export function routeMaeBudget(
-  route: ApgPositionFacts['strategyRoute'],
-  isM1: boolean,
-): number {
+export function routeMaeBudget(route: ApgPositionFacts['strategyRoute'], isM1: boolean): number {
   if (route === 'TREND_CONTINUATION') return isM1 ? 0.8 : 0.9;
   if (route === 'CONFIRMED_REVERSAL') return 0.6;
   if (route === 'EARLY_TRANSITION') return 0.65;
@@ -96,8 +99,8 @@ export function assessMaeConfirmation(
   // still-adverse prior bar — otherwise steady declines randomly fail to
   // confirm on single-bar noise (replay evidence: scenario E, 2026-12-22).
   const momentumTurning =
-    (momentum3Prev !== null && momentum3 !== null && momentum3 > momentum3Prev + 0.10) ||
-    (bodyPressure !== null && bodyPressure > 0.10);
+    (momentum3Prev !== null && momentum3 !== null && momentum3 > momentum3Prev + 0.1) ||
+    (bodyPressure !== null && bodyPressure > 0.1);
   const decelerating = features.structure.retraceDecelerating === true;
   const velocityPositive = features.profitVelocityR !== null && features.profitVelocityR > 0.005;
   const recovering = momentumTurning || decelerating || velocityPositive;
@@ -110,8 +113,7 @@ export function assessMaeConfirmation(
   // CONFIRMED thesis failure: beyond budget AND the adverse move is either
   // still pressing or confirmed structurally. A decelerating/turning spike
   // (V-signature) without adverse momentum is explicitly UNCONFIRMED.
-  const confirmed =
-    beyondBudget && !recovering && (adversePersisting || structureConfirmed);
+  const confirmed = beyondBudget && !recovering && (adversePersisting || structureConfirmed);
 
   return { beyondBudget, adversePersisting, recovering, structureConfirmed, confirmed };
 }
@@ -147,7 +149,9 @@ export function evaluateThesisInvalidation(input: ApgThesisInput): ApgThesisVerd
   //    position is not in meaningful profit (v2: break must have persisted).
   const structureBreak = features.structure.structureBreak === true;
   const structureConfirmed =
-    structureBreak && features.structure.breakAgeBars !== null && features.structure.breakAgeBars >= 1;
+    structureBreak &&
+    features.structure.breakAgeBars !== null &&
+    features.structure.breakAgeBars >= 1;
   const bodyPressure = features.m1.bodyPressure;
   const momentum3 = features.m1.momentum3;
   const momentumAgainst =

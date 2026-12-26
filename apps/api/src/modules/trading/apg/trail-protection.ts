@@ -86,7 +86,9 @@ function parsePositiveNumber(value: unknown, fallback: number, min: number, max:
   return n;
 }
 
-export function parseApgTrailSettings(env: NodeJS.ProcessEnv = process.env): ApgTrailProtectionSettings {
+export function parseApgTrailSettings(
+  env: NodeJS.ProcessEnv = process.env,
+): ApgTrailProtectionSettings {
   return {
     demoMode: parseDemoMode(env.IREXPRO_APG_TRAIL_DEMO_MODE),
     liveMode: parseLiveMode(env.IREXPRO_APG_TRAIL_LIVE_MODE),
@@ -114,7 +116,10 @@ export function computeApgTrailStop(input: {
   const closedAfterEntry = m1Candles
     .filter((c) => {
       const closedAt = new Date(c.bucketTime.getTime() + 60_000);
-      return closedAt.getTime() <= observedAt.getTime() && c.bucketTime.getTime() > facts.openedAt.getTime();
+      return (
+        closedAt.getTime() <= observedAt.getTime() &&
+        c.bucketTime.getTime() > facts.openedAt.getTime()
+      );
     })
     .sort((a, b) => a.bucketTime.getTime() - b.bucketTime.getTime());
   const bars = closedAfterEntry.length;
@@ -126,12 +131,12 @@ export function computeApgTrailStop(input: {
   if (!(atr > 0)) {
     return { ready: false, trailStop: null, atr: null, peakPrice: null, barsSinceEntry: bars };
   }
-  const peakPrice = facts.direction === 'BUY'
-    ? Math.max(...closedAfterEntry.map((c) => c.high))
-    : Math.min(...closedAfterEntry.map((c) => c.low));
-  const trailStop = facts.direction === 'BUY'
-    ? peakPrice - settings.k * atr
-    : peakPrice + settings.k * atr;
+  const peakPrice =
+    facts.direction === 'BUY'
+      ? Math.max(...closedAfterEntry.map((c) => c.high))
+      : Math.min(...closedAfterEntry.map((c) => c.low));
+  const trailStop =
+    facts.direction === 'BUY' ? peakPrice - settings.k * atr : peakPrice + settings.k * atr;
   return { ready: true, trailStop, atr, peakPrice, barsSinceEntry: bars };
 }
 
@@ -213,7 +218,12 @@ export class ApgTrailProtectionService {
     const snapshot = lifecycle.tick(mark, facts.initialRiskPnl, observedAt);
     const lifecycleState = lifecycle.state;
     const features = buildApgFeatureVector({
-      facts, mark, lifecycle: snapshot, telemetry, m1Candles, observedAt,
+      facts,
+      mark,
+      lifecycle: snapshot,
+      telemetry,
+      m1Candles,
+      observedAt,
     });
 
     const trail = computeApgTrailStop({ facts, m1Candles, observedAt, settings: this.settings });
@@ -235,12 +245,17 @@ export class ApgTrailProtectionService {
       selectedAction: 'HOLD',
       reasonCodes: ['APG4_C15_TRAIL'],
       executionStatus: 'NOT_DISPATCHED_SHADOW',
-      hysteresisState: { consecutiveSignalTicks: 0, requiredSignalTicks: 1, candidateAction: 'HOLD' },
+      hysteresisState: {
+        consecutiveSignalTicks: 0,
+        requiredSignalTicks: 1,
+        candidateAction: 'HOLD',
+      },
     };
 
     if (!trail.ready) {
       await this.recordEvidence(baseDecision, facts, features, lifecycleState, {
-        trailReady: false, barsSinceEntry: trail.barsSinceEntry,
+        trailReady: false,
+        barsSinceEntry: trail.barsSinceEntry,
       });
       return { action: 'NOOP', reason: 'TRAIL_WARMUP', mode, trail };
     }
@@ -256,21 +271,25 @@ export class ApgTrailProtectionService {
       });
     } catch (error) {
       await this.recordEvidence(baseDecision, facts, features, lifecycleState, {
-        trailReady: true, error: (error as Error).message,
+        trailReady: true,
+        error: (error as Error).message,
       });
       return { action: 'REFUSED', reason: 'REFUSED_UNPROVABLE_STATE', mode, trail };
     }
     if (brokerStop === null || !Number.isFinite(brokerStop) || brokerStop <= 0) {
       await this.recordEvidence(baseDecision, facts, features, lifecycleState, {
-        trailReady: true, brokerStop, reason: 'NO_BROKER_STOP',
+        trailReady: true,
+        brokerStop,
+        reason: 'NO_BROKER_STOP',
       });
       return { action: 'REFUSED', reason: 'REFUSED_UNPROVABLE_STATE', mode, trail };
     }
 
     const proposed = trail.trailStop as number;
-    const tightens = facts.direction === 'BUY'
-      ? proposed > brokerStop && proposed < mark.currentPrice
-      : proposed < brokerStop && proposed > mark.currentPrice;
+    const tightens =
+      facts.direction === 'BUY'
+        ? proposed > brokerStop && proposed < mark.currentPrice
+        : proposed < brokerStop && proposed > mark.currentPrice;
     if (!tightens) {
       const decision: ApgDecision = {
         ...baseDecision,
@@ -279,7 +298,10 @@ export class ApgTrailProtectionService {
           : ['APG4_C15_TRAIL', 'TRAIL_BELOW_BROKER_STOP'],
       };
       await this.recordEvidence(decision, facts, features, lifecycleState, {
-        trailReady: true, brokerStop, proposed, held: true,
+        trailReady: true,
+        brokerStop,
+        proposed,
+        held: true,
       });
       return { action: 'HOLD', reason: 'NEVER_WIDEN_OR_INFEASIBLE', mode, trail };
     }
@@ -290,7 +312,10 @@ export class ApgTrailProtectionService {
         reasonCodes: ['APG4_C15_TRAIL', 'SHADOW_PROPOSAL', `K_${this.settings.k}`],
       };
       await this.recordEvidence(decision, facts, features, lifecycleState, {
-        trailReady: true, brokerStop, proposed, shadowProposal: true,
+        trailReady: true,
+        brokerStop,
+        proposed,
+        shadowProposal: true,
       });
       return { action: 'SHADOW_PROPOSAL', reason: 'SHADOW', mode, trail, proposedStop: proposed };
     }
@@ -312,9 +337,19 @@ export class ApgTrailProtectionService {
             : 'CONFIRMED',
     };
     await this.recordEvidence(executed, facts, features, lifecycleState, {
-      trailReady: true, brokerStop, proposed, outcome,
+      trailReady: true,
+      brokerStop,
+      proposed,
+      outcome,
     });
-    return { action: 'TIGHTEN_STOP', reason: outcome.status, mode, trail, proposedStop: proposed, outcome };
+    return {
+      action: 'TIGHTEN_STOP',
+      reason: outcome.status,
+      mode,
+      trail,
+      proposedStop: proposed,
+      outcome,
+    };
   }
 
   private async recordEvidence(
@@ -359,7 +394,10 @@ function latestClosedBucket(candles: ApgM1Candle[], observedAt: Date): Date | nu
   let latest: Date | null = null;
   for (const c of candles) {
     const closedAt = c.bucketTime.getTime() + 60_000;
-    if (closedAt <= observedAt.getTime() && (latest === null || c.bucketTime.getTime() > latest.getTime())) {
+    if (
+      closedAt <= observedAt.getTime() &&
+      (latest === null || c.bucketTime.getTime() > latest.getTime())
+    ) {
       latest = c.bucketTime;
     }
   }

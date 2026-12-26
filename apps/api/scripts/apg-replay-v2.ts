@@ -137,7 +137,12 @@ interface ReplayLifecycle {
 // ─── Instrument cost table (research defaults; pips) ────────────────────────
 
 const INSTRUMENT_SPREAD_PIPS: Record<string, number> = {
-  EURUSD: 0.6, GBPUSD: 0.9, USDJPY: 0.7, AUDUSD: 0.8, USDCAD: 1.0, USDCHF: 1.1,
+  EURUSD: 0.6,
+  GBPUSD: 0.9,
+  USDJPY: 0.7,
+  AUDUSD: 0.8,
+  USDCAD: 1.0,
+  USDCHF: 1.1,
 };
 const EXIT_SLIPPAGE_PIPS = 0.2;
 const COMMISSION_R = 0.02;
@@ -219,7 +224,12 @@ interface FState {
 function newFState(direction: 'BUY' | 'SELL'): FState {
   return {
     peakPrice: direction === 'BUY' ? -Infinity : Infinity,
-    atr: 0, armed: false, streakWith: 0, streakAgainst: 0, breachBars: 0, prevClose: null,
+    atr: 0,
+    armed: false,
+    streakWith: 0,
+    streakAgainst: 0,
+    breachBars: 0,
+    prevClose: null,
   };
 }
 
@@ -247,7 +257,11 @@ interface ChallengerModels {
   recovery: {
     version: string;
     kind: string;
-    predictTarget: (target: string, features: ApgFeatureVector, distanceR: number) => Record<number, number>;
+    predictTarget: (
+      target: string,
+      features: ApgFeatureVector,
+      distanceR: number,
+    ) => Record<number, number>;
     uncertainty: number;
   } | null;
   taxonomy: {
@@ -321,9 +335,7 @@ function challengerRecovery(
       byHorizon,
       method: 'MODEL_OVERRIDE' as const,
       modelVersion: model.version,
-      uncertainty: Object.fromEntries(
-        Object.keys(byHorizon).map((h) => [h, model.uncertainty]),
-      ),
+      uncertainty: Object.fromEntries(Object.keys(byHorizon).map((h) => [h, model.uncertainty])),
     };
   });
 }
@@ -405,7 +417,9 @@ function computeMetrics(
     meanExitR: Number(mean(rs).toFixed(4)),
     medianExitR: Number(median.toFixed(4)),
     winRate: Number((wins.length / Math.max(1, rs.length)).toFixed(4)),
-    profitFactor: Number((grossLoss === 0 ? (grossWin > 0 ? 99 : 0) : grossWin / grossLoss).toFixed(4)),
+    profitFactor: Number(
+      (grossLoss === 0 ? (grossWin > 0 ? 99 : 0) : grossWin / grossLoss).toFixed(4),
+    ),
     netExpectancyR: Number(mean(rs).toFixed(4)),
     maxDrawdownR: Number(dd.toFixed(4)),
     winnerToLoserRate: Number((winnerToLoser / Math.max(1, outcomes.length)).toFixed(4)),
@@ -451,12 +465,7 @@ function computeComparison(
     // Premature TP closure: this policy closed by its own signal BEFORE the
     // path later reached TP (a later TP barrier existed and was unfulfilled).
     const tpAt = tpAtMinuteByLifecycle.get(id) ?? null;
-    if (
-      p.exitReason !== 'TP' &&
-      tpAt !== null &&
-      p.exitMinute !== null &&
-      p.exitMinute < tpAt
-    ) {
+    if (p.exitReason !== 'TP' && tpAt !== null && p.exitMinute !== null && p.exitMinute < tpAt) {
       prematureTp += 1;
     }
   }
@@ -552,7 +561,9 @@ function main(): void {
     COST_SCALE = s;
   }
   if (!inputPath) {
-    console.error('usage: apg-replay-v2.ts --input lifecycles.jsonl [--out d.jsonl] [--summary s.json] [--dump-features f.jsonl] [--e2-models DIR] [--e2r-models DIR] [--c15r-map MAP.json] ...');
+    console.error(
+      'usage: apg-replay-v2.ts --input lifecycles.jsonl [--out d.jsonl] [--summary s.json] [--dump-features f.jsonl] [--e2-models DIR] [--e2r-models DIR] [--c15r-map MAP.json] ...',
+    );
     process.exit(2);
   }
   const c15rMap = loadC15rMap(c15rMapPath);
@@ -571,24 +582,37 @@ function main(): void {
   // Used for outcome maps, policy states, finalization and metrics so no list
   // can drift from another.)
   const allPolicyKeys: string[] = [
-    'A', 'B', 'C15', 'C20', 'C25', 'D',
+    'A',
+    'B',
+    'C15',
+    'C20',
+    'C25',
+    'D',
     ...(c15rMap ? ['C15R'] : []),
     ...Object.keys(F_FAMILY),
     ...challengers.map((c) => c.key),
   ];
   let policyKeys = allPolicyKeys;
   if (policiesArg) {
-    const wanted = policiesArg.split(',').map((k) => k.trim()).filter(Boolean);
+    const wanted = policiesArg
+      .split(',')
+      .map((k) => k.trim())
+      .filter(Boolean);
     for (const k of wanted) {
       if (!allPolicyKeys.includes(k)) {
-        console.error(`unknown policy key in --policies: ${k} (canonical: ${allPolicyKeys.join(',')})`);
+        console.error(
+          `unknown policy key in --policies: ${k} (canonical: ${allPolicyKeys.join(',')})`,
+        );
         process.exit(2);
       }
     }
     policyKeys = allPolicyKeys.filter((k) => wanted.includes(k));
   }
 
-  const lines = fs.readFileSync(inputPath, 'utf-8').split('\n').filter((l) => l.trim());
+  const lines = fs
+    .readFileSync(inputPath, 'utf-8')
+    .split('\n')
+    .filter((l) => l.trim());
   const decisionRows: unknown[] = [];
   const featureRows: unknown[] = [];
   const featuresOut = featuresPath ? fs.openSync(featuresPath, 'w') : null;
@@ -610,7 +634,6 @@ function main(): void {
     const openedAt = new Date(life.openedAtISO);
     const risk = life.initialRiskPnl && life.initialRiskPnl > 0 ? life.initialRiskPnl : null;
     const distance = Math.abs(life.entryPrice - life.stopLoss);
-    const pip = pipSize(life.instrument);
     const exitCost = exitCostR(life.instrument, distance);
     const facts: ApgPositionFacts = {
       positionId: lifecycleId,
@@ -640,7 +663,10 @@ function main(): void {
       let peak = -Infinity;
       for (const c of life.candles) {
         const favorable = life.direction === 'BUY' ? c.h : -c.l;
-        peak = Math.max(peak, (favorable - (life.direction === 'BUY' ? life.entryPrice : -life.entryPrice)) / distance);
+        peak = Math.max(
+          peak,
+          (favorable - (life.direction === 'BUY' ? life.entryPrice : -life.entryPrice)) / distance,
+        );
       }
       return Number.isFinite(peak) ? peak : 0;
     })();
@@ -649,8 +675,12 @@ function main(): void {
     // Lifecycle state (shared, decision-time only).
     const lifecycle = new ApgPositionLifecycle(facts);
     let telemetry: ApgPathTelemetry = {
-      maxFavorablePnl: 0, maxAdversePnl: 0, profitGiveback: 0,
-      observationCount: 0, peakObservedAt: null, lastObservedAt: null,
+      maxFavorablePnl: 0,
+      maxAdversePnl: 0,
+      profitGiveback: 0,
+      observationCount: 0,
+      peakObservedAt: null,
+      lastObservedAt: null,
     };
 
     // ── Policy states ──────────────────────────────────────────────────────
@@ -682,7 +712,10 @@ function main(): void {
       if (policyKeys.includes(key)) fStates.set(key, newFState(life.direction));
     }
     const regimeCounts = new Map<string, number>();
-    const eStates = new Map<string, { previousDecision: ApgDecision | null; stopPrice: number; tightened: boolean }>();
+    const eStates = new Map<
+      string,
+      { previousDecision: ApgDecision | null; stopPrice: number; tightened: boolean }
+    >();
     for (const c of challengers) {
       eStates.set(c.key, { previousDecision: null, stopPrice: life.stopLoss, tightened: false });
     }
@@ -695,7 +728,9 @@ function main(): void {
       const raw = life.candles[m];
       const hit = life.direction === 'BUY' ? raw.l <= eState.stopPrice : raw.h >= eState.stopPrice;
       if (!hit) return false;
-      const r = ((eState.stopPrice - life.entryPrice) * (life.direction === 'BUY' ? 1 : -1)) / Math.max(1e-9, distance);
+      const r =
+        ((eState.stopPrice - life.entryPrice) * (life.direction === 'BUY' ? 1 : -1)) /
+        Math.max(1e-9, distance);
       st[key].exited = true;
       st[key].signalMinute = m;
       st[key].exitR = Number((r - exitCost).toFixed(4));
@@ -708,9 +743,15 @@ function main(): void {
       const move = life.direction === 'BUY' ? raw.c - life.entryPrice : life.entryPrice - raw.c;
       const netPnl = risk !== null && distance > 0 ? (move / distance) * risk : 0;
       return {
-        observedAt: at, netPnl, currentPrice: raw.c,
-        stopLoss: life.stopLoss, takeProfit: life.takeProfit,
-        markIsStale: false, markObservedAt: at, commission: 0.03, swap: 0,
+        observedAt: at,
+        netPnl,
+        currentPrice: raw.c,
+        stopLoss: life.stopLoss,
+        takeProfit: life.takeProfit,
+        markIsStale: false,
+        markObservedAt: at,
+        commission: 0.03,
+        swap: 0,
       };
     };
     const markR = (raw: ReplayCandle): number => {
@@ -718,7 +759,12 @@ function main(): void {
       return distance > 0 ? move / distance : 0;
     };
     /** Fill an exit signalled at minute m at bar m+1's open, with exit-leg cost. */
-    const fillExit = (policy: string, m: number, reason: string, barrierR: number | null): boolean => {
+    const fillExit = (
+      policy: string,
+      m: number,
+      reason: string,
+      barrierR: number | null,
+    ): boolean => {
       const next = life.candles[m + 1];
       let r: number;
       if (barrierR !== null) {
@@ -763,8 +809,12 @@ function main(): void {
         lastObservedAt: at,
       };
       const features = buildApgFeatureVector({
-        facts, mark, lifecycle: snapshot, telemetry,
-        m1Candles: candles.slice(0, m + 1).reverse(), observedAt: at,
+        facts,
+        mark,
+        lifecycle: snapshot,
+        telemetry,
+        m1Candles: candles.slice(0, m + 1).reverse(),
+        observedAt: at,
       });
       const currentR = markR(raw);
       const peakR = risk !== null ? snapshot.peakPnl / risk : 0;
@@ -778,7 +828,7 @@ function main(): void {
       }
 
       // ── Feature dump (every 2 minutes + every exit minute) ──────────────
-      if (featuresOut && (m % 2 === 0)) {
+      if (featuresOut && m % 2 === 0) {
         featureRows.push({
           lifecycleId,
           instrument: life.instrument,
@@ -796,18 +846,24 @@ function main(): void {
       // ── Baseline policies (data <= m; fills next bar) ────────────────────
       if (!st.A.exited) {
         cfA.peak = Math.max(cfA.peak, mark.netPnl);
-        if (risk && evaluatePaperProfitLock({
-          maxFavorablePnl: cfA.peak.toFixed(8), currentPnl: mark.netPnl.toFixed(8),
-          initialRiskPnl: risk.toFixed(8), isM1Strategy: true,
-          strategyRoute: life.strategyRoute ?? null,
-        }).shouldClose) {
+        if (
+          risk &&
+          evaluatePaperProfitLock({
+            maxFavorablePnl: cfA.peak.toFixed(8),
+            currentPnl: mark.netPnl.toFixed(8),
+            initialRiskPnl: risk.toFixed(8),
+            isM1Strategy: true,
+            strategyRoute: life.strategyRoute ?? null,
+          }).shouldClose
+        ) {
           fillExit('A', m, 'PROFIT_PROTECTION', null);
         } else if (currentR <= -1 || barrierOutcome(raw) === 'SL') fillExit('A', m, 'STOP', -1);
         else if (barrierOutcome(raw) === 'TP') fillExit('A', m, 'TP', tpR);
       }
       if (!st.B.exited) {
         cfB.peak = Math.max(cfB.peak, mark.netPnl);
-        if (risk && cfB.peak > 0 && mark.netPnl <= cfB.peak * 0.5) fillExit('B', m, 'FIXED_50', null);
+        if (risk && cfB.peak > 0 && mark.netPnl <= cfB.peak * 0.5)
+          fillExit('B', m, 'FIXED_50', null);
         else if (currentR <= -1 || barrierOutcome(raw) === 'SL') fillExit('B', m, 'STOP', -1);
         else if (barrierOutcome(raw) === 'TP') fillExit('B', m, 'TP', tpR);
       }
@@ -816,24 +872,31 @@ function main(): void {
         if (s.exited) continue;
         const window = life.candles.slice(Math.max(0, m - 14), m + 1);
         t.atr = window.reduce((a, c) => a + (c.h - c.l), 0) / Math.max(1, window.length);
-        t.peakPrice = life.direction === 'BUY' ? Math.max(t.peakPrice, raw.h) : Math.min(t.peakPrice, raw.l);
+        t.peakPrice =
+          life.direction === 'BUY' ? Math.max(t.peakPrice, raw.h) : Math.min(t.peakPrice, raw.l);
         // C15R uses the frozen per-regime k (DEFAULT fallback = 1.5).
-        const k = key === 'C15R'
-          ? (c15rMap!.k[c15rRegime] ?? c15rMap!.k.DEFAULT ?? 1.5)
-          : t.k;
+        const k = key === 'C15R' ? (c15rMap!.k[c15rRegime] ?? c15rMap!.k.DEFAULT ?? 1.5) : t.k;
         t.k = k;
-        const stopPrice = life.direction === 'BUY' ? t.peakPrice - k * t.atr : t.peakPrice + k * t.atr;
+        const stopPrice =
+          life.direction === 'BUY' ? t.peakPrice - k * t.atr : t.peakPrice + k * t.atr;
         if (m >= 14 && (life.direction === 'BUY' ? raw.c <= stopPrice : raw.c >= stopPrice)) {
-          const r = ((stopPrice - life.entryPrice) * (life.direction === 'BUY' ? 1 : -1)) / Math.max(1e-9, distance);
+          const r =
+            ((stopPrice - life.entryPrice) * (life.direction === 'BUY' ? 1 : -1)) /
+            Math.max(1e-9, distance);
           fillExit(key, m, key === 'C15R' ? `ATR_TRAIL_REGIME_${k}` : `ATR_TRAIL_${k}`, r);
         } else if (currentR <= -1 || barrierOutcome(raw) === 'SL') fillExit(key, m, 'STOP', -1);
         else if (barrierOutcome(raw) === 'TP') fillExit(key, m, 'TP', tpR);
       }
       if (!st.D.exited) {
-        if (!cfD.moved && currentR >= 1) { cfD.moved = true; cfD.stop = life.entryPrice; }
+        if (!cfD.moved && currentR >= 1) {
+          cfD.moved = true;
+          cfD.stop = life.entryPrice;
+        }
         const hitStop = life.direction === 'BUY' ? raw.l <= cfD.stop : raw.h >= cfD.stop;
         if (cfD.moved && hitStop) {
-          const r = ((cfD.stop - life.entryPrice) * (life.direction === 'BUY' ? 1 : -1)) / Math.max(1e-9, distance);
+          const r =
+            ((cfD.stop - life.entryPrice) * (life.direction === 'BUY' ? 1 : -1)) /
+            Math.max(1e-9, distance);
           fillExit('D', m, 'BREAKEVEN', r);
         } else if (currentR <= -1 || barrierOutcome(raw) === 'SL') fillExit('D', m, 'STOP', -1);
         else if (barrierOutcome(raw) === 'TP') fillExit('D', m, 'TP', tpR);
@@ -846,11 +909,18 @@ function main(): void {
         const s = fStates.get(key);
         if (!s || st[key].exited) continue;
         // Broker barriers first — identical to every baseline policy.
-        if (currentR <= -1 || barrierOutcome(raw) === 'SL') { fillExit(key, m, 'STOP', -1); continue; }
-        if (barrierOutcome(raw) === 'TP') { fillExit(key, m, 'TP', tpR); continue; }
+        if (currentR <= -1 || barrierOutcome(raw) === 'SL') {
+          fillExit(key, m, 'STOP', -1);
+          continue;
+        }
+        if (barrierOutcome(raw) === 'TP') {
+          fillExit(key, m, 'TP', tpR);
+          continue;
+        }
         const win = life.candles.slice(Math.max(0, m - 14), m + 1);
         s.atr = win.reduce((a, c) => a + (c.h - c.l), 0) / Math.max(1, win.length);
-        s.peakPrice = life.direction === 'BUY' ? Math.max(s.peakPrice, raw.h) : Math.min(s.peakPrice, raw.l);
+        s.peakPrice =
+          life.direction === 'BUY' ? Math.max(s.peakPrice, raw.h) : Math.min(s.peakPrice, raw.l);
         const sign = life.direction === 'BUY' ? 1 : -1;
         const trailStop = (k: number): number =>
           life.direction === 'BUY' ? s.peakPrice - k * s.atr : s.peakPrice + k * s.atr;
@@ -871,16 +941,24 @@ function main(): void {
             if (s.prevClose !== null) {
               const up = raw.c > s.prevClose;
               const down = raw.c < s.prevClose;
-              if ((life.direction === 'BUY' ? up : down)) { s.streakWith += 1; s.streakAgainst = 0; }
-              else if ((life.direction === 'BUY' ? down : up)) { s.streakAgainst += 1; s.streakWith = 0; }
-              else { s.streakWith = 0; s.streakAgainst = 0; }
+              if (life.direction === 'BUY' ? up : down) {
+                s.streakWith += 1;
+                s.streakAgainst = 0;
+              } else if (life.direction === 'BUY' ? down : up) {
+                s.streakAgainst += 1;
+                s.streakWith = 0;
+              } else {
+                s.streakWith = 0;
+                s.streakAgainst = 0;
+              }
             }
             s.prevClose = raw.c;
-            const k = s.streakWith >= (cfg.mom as number)
-              ? (cfg.kHi as number)
-              : s.streakAgainst >= (cfg.mom as number)
-                ? (cfg.kLo as number)
-                : 1.5;
+            const k =
+              s.streakWith >= (cfg.mom as number)
+                ? (cfg.kHi as number)
+                : s.streakAgainst >= (cfg.mom as number)
+                  ? (cfg.kLo as number)
+                  : 1.5;
             const stop = trailStop(k);
             if (m >= 14 && (life.direction === 'BUY' ? raw.c <= stop : raw.c >= stop)) {
               fillExit(key, m, `HYBRID_${k}`, rOf(stop));
@@ -913,8 +991,14 @@ function main(): void {
             if (crossed && beFill) {
               // Both triggers fire this bar: the tighter (higher for BUY)
               // stop level governs the fill.
-              const tighter = life.direction === 'BUY' ? Math.max(stop, beStop) : Math.min(stop, beStop);
-              fillExit(key, m, tighter === stop ? `C15BE_TRAIL@${cfg.act}` : `C15BE_FLOOR@${cfg.act}`, rOf(tighter));
+              const tighter =
+                life.direction === 'BUY' ? Math.max(stop, beStop) : Math.min(stop, beStop);
+              fillExit(
+                key,
+                m,
+                tighter === stop ? `C15BE_TRAIL@${cfg.act}` : `C15BE_FLOOR@${cfg.act}`,
+                rOf(tighter),
+              );
             } else if (crossed) {
               fillExit(key, m, `C15BE_TRAIL@${cfg.act}`, rOf(stop));
             } else if (beFill) {
@@ -973,21 +1057,38 @@ function main(): void {
         if (tightenedStopHit(key, m)) continue;
 
         const detector = runDeterministicDetectors({
-          features, peakR, currentR: features.pnlR, givebackR: features.givebackR,
+          features,
+          peakR,
+          currentR: features.pnlR,
+          givebackR: features.givebackR,
         });
         const thesis = evaluateThesisInvalidation({
-          facts, features, currentR: features.pnlR, maeR: features.maeR,
+          facts,
+          features,
+          currentR: features.pnlR,
+          maeR: features.maeR,
         });
         // Effective stop in R (tightened stops move the adverse boundary up).
-        const effectiveStopR = ((eState.stopPrice - life.entryPrice) * (life.direction === 'BUY' ? 1 : -1)) /
+        const effectiveStopR =
+          ((eState.stopPrice - life.entryPrice) * (life.direction === 'BUY' ? 1 : -1)) /
           Math.max(1e-9, distance);
         let recovery = predictRecoveryProbabilities({
-          facts, features, peakR, currentR: features.pnlR ?? 0,
-          m1Candles: candles.slice(0, m + 1).reverse(), stopR: effectiveStopR,
+          facts,
+          features,
+          peakR,
+          currentR: features.pnlR ?? 0,
+          m1Candles: candles.slice(0, m + 1).reverse(),
+          stopR: effectiveStopR,
         });
         if (challenger.models.recovery) {
           recovery = challengerRecovery(
-            recovery, challenger.models, features, facts, peakR, features.pnlR ?? 0, effectiveStopR,
+            recovery,
+            challenger.models,
+            features,
+            facts,
+            peakR,
+            features.pnlR ?? 0,
+            effectiveStopR,
           );
         }
         const closeCostR = estimateCloseCostR({
@@ -1000,33 +1101,57 @@ function main(): void {
           ? challenger.models.taxonomy.adverseEvidenceProbability(features)
           : adverseEvidenceProbability(detector);
         const floor = computeDynamicGivebackFloor({
-          features, peakR, currentR: features.pnlR,
+          features,
+          peakR,
+          currentR: features.pnlR,
           estimatedCloseCostR: closeCostR,
           reversalProbability: adverseProb,
           recoveryProbability15m: recovery.find((r) => r.target === 'PEAK')?.byHorizon[15] ?? null,
         });
         const ev = evaluateExpectedExitValue({
-          facts, features, currentR: features.pnlR ?? 0, peakR,
-          floorR: floor.floorR, recovery, estimatedCloseCostR: closeCostR, stopR: effectiveStopR,
+          facts,
+          features,
+          currentR: features.pnlR ?? 0,
+          peakR,
+          floorR: floor.floorR,
+          recovery,
+          estimatedCloseCostR: closeCostR,
+          stopR: effectiveStopR,
           adverseEvidenceProbability: adverseProb,
           maeBreachUnconfirmed: !thesis.invalid && thesis.reason === 'MAE_BREACH_UNCONFIRMED',
           classificationUncertainty: detector.uncertainty ?? null,
         });
         const decision = decideExit({
-          facts, features, detector, thesis, givebackFloor: floor, recovery,
-          expectedExitValue: ev, mode: 'DEMO_ACTIVE', observedAt: at, tickIndex: m,
+          facts,
+          features,
+          detector,
+          thesis,
+          givebackFloor: floor,
+          recovery,
+          expectedExitValue: ev,
+          mode: 'DEMO_ACTIVE',
+          observedAt: at,
+          tickIndex: m,
           previousDecision: eState.previousDecision,
           decisionId: `replay-${lifecycleId}-${key}-${m}`,
         });
         eState.previousDecision = decision;
 
         if (decision.selectedAction === 'CLOSE_FULL') {
-          pendingFills.set(key, { minute: m, action: 'CLOSE_FULL', reason: decision.reasonCodes.join('|') });
+          pendingFills.set(key, {
+            minute: m,
+            action: 'CLOSE_FULL',
+            reason: decision.reasonCodes.join('|'),
+          });
         } else if (decision.selectedAction === 'CLOSE_HALF') {
           // Model the half-close as an exit at half size and continued half:
           // approximate the full-policy outcome by closing half at the next
           // open and continuing the remainder (tracked as a blended exit).
-          pendingFills.set(key, { minute: m, action: 'CLOSE_HALF', reason: decision.reasonCodes.join('|') });
+          pendingFills.set(key, {
+            minute: m,
+            action: 'CLOSE_HALF',
+            reason: decision.reasonCodes.join('|'),
+          });
         } else if (
           decision.selectedAction === 'TIGHTEN_STOP' &&
           floor.floorR !== null &&
@@ -1038,16 +1163,15 @@ function main(): void {
           const sign = life.direction === 'BUY' ? 1 : -1;
           const proposed = life.entryPrice + sign * floor.floorR * distance;
           const candidate = eState.tightened
-            ? (life.direction === 'BUY'
-                ? Math.max(eState.stopPrice, proposed)
-                : Math.min(eState.stopPrice, proposed))
+            ? life.direction === 'BUY'
+              ? Math.max(eState.stopPrice, proposed)
+              : Math.min(eState.stopPrice, proposed)
             : proposed;
-          const neverWider = life.direction === 'BUY'
-            ? candidate >= life.stopLoss && candidate > eState.stopPrice
-            : candidate <= life.stopLoss && candidate < eState.stopPrice;
-          const belowMark = life.direction === 'BUY'
-            ? candidate <= raw.c
-            : candidate >= raw.c;
+          const neverWider =
+            life.direction === 'BUY'
+              ? candidate >= life.stopLoss && candidate > eState.stopPrice
+              : candidate <= life.stopLoss && candidate < eState.stopPrice;
+          const belowMark = life.direction === 'BUY' ? candidate <= raw.c : candidate >= raw.c;
           if (neverWider && belowMark && Number.isFinite(candidate)) {
             eState.stopPrice = candidate;
             eState.tightened = true;
@@ -1056,8 +1180,13 @@ function main(): void {
 
         if (key === 'E1' && (m % 5 === 0 || decision.selectedAction !== 'HOLD')) {
           decisionRows.push({
-            lifecycleId, instrument: life.instrument, minute: m,
-            policy: key, decision, markR: Number(currentR.toFixed(4)), peakR: Number(peakR.toFixed(4)),
+            lifecycleId,
+            instrument: life.instrument,
+            minute: m,
+            policy: key,
+            decision,
+            markR: Number(currentR.toFixed(4)),
+            peakR: Number(peakR.toFixed(4)),
           });
         }
       }
@@ -1066,7 +1195,8 @@ function main(): void {
       for (const [key, fill] of [...pendingFills.entries()]) {
         if (fill.minute === m - 1) {
           const next = life.candles[m];
-          const move = life.direction === 'BUY' ? next.o - life.entryPrice : life.entryPrice - next.o;
+          const move =
+            life.direction === 'BUY' ? next.o - life.entryPrice : life.entryPrice - next.o;
           const openR = distance > 0 ? move / distance : 0;
           if (fill.action === 'CLOSE_FULL') {
             st[key].exited = true;
@@ -1110,8 +1240,12 @@ function main(): void {
         exitR = 0.5 * halfRealized + 0.5 * (s.exitR ?? finalMarkR);
       }
       outcomes.get(p)!.set(lifecycleId, {
-        policy: p, exited: s.exited, exitMinute: s.signalMinute,
-        exitR: Number(exitR.toFixed(4)), exitReason: reason, lifecycleId,
+        policy: p,
+        exited: s.exited,
+        exitMinute: s.signalMinute,
+        exitR: Number(exitR.toFixed(4)),
+        exitReason: reason,
+        lifecycleId,
       } as Outcome & { lifecycleId: string });
     }
 
@@ -1120,7 +1254,10 @@ function main(): void {
     // decisions.)
     let tpAt: number | null = null;
     for (let m = 0; m < n; m++) {
-      if (barrierOutcome(life.candles[m]) === 'TP') { tpAt = m; break; }
+      if (barrierOutcome(life.candles[m]) === 'TP') {
+        tpAt = m;
+        break;
+      }
     }
     tpAtMinuteByLifecycle.set(lifecycleId, tpAt);
 
@@ -1129,7 +1266,10 @@ function main(): void {
       let best = 'INCOMPLETE';
       let bestCount = -1;
       for (const [reg, count] of regimeCounts) {
-        if (count > bestCount) { best = reg; bestCount = count; }
+        if (count > bestCount) {
+          best = reg;
+          bestCount = count;
+        }
       }
       regimeRows.push({
         lifecycleId,
@@ -1166,15 +1306,19 @@ function main(): void {
     for (const p of policyKeys) {
       for (const o of outcomes.get(p)!.values()) {
         const meta = instrumentById.get(o.lifecycleId ?? '');
-        rows.push(JSON.stringify({
-          ...o,
-          instrument: meta?.instrument ?? null,
-          openedAtISO: meta?.openedAtISO ?? null,
-        }));
+        rows.push(
+          JSON.stringify({
+            ...o,
+            instrument: meta?.instrument ?? null,
+            openedAtISO: meta?.openedAtISO ?? null,
+          }),
+        );
       }
     }
     fs.writeFileSync(outcomesPath, rows.join('\n') + '\n');
-    console.log(`outcome rows: ${rows.length} (${policyKeys.length} policies x ${lifecycles} lifecycles)`);
+    console.log(
+      `outcome rows: ${rows.length} (${policyKeys.length} policies x ${lifecycles} lifecycles)`,
+    );
   }
   if (regimesPath) {
     fs.writeFileSync(regimesPath, regimeRows.map((r) => JSON.stringify(r)).join('\n') + '\n');
@@ -1183,16 +1327,29 @@ function main(): void {
 
   // ── Summary ──────────────────────────────────────────────────────────────
   const policyLabels: Record<string, string> = {
-    A: 'A:DEPLOYED_LADDER', B: 'B:FIXED_50', C15: 'C15:ATR_TRAIL_1.5',
+    A: 'A:DEPLOYED_LADDER',
+    B: 'B:FIXED_50',
+    C15: 'C15:ATR_TRAIL_1.5',
     C15R: 'C15R:ATR_TRAIL_REGIME_ADAPTIVE',
-    C20: 'C20:ATR_TRAIL_2.0', C25: 'C25:ATR_TRAIL_2.5', D: 'D:BREAKEVEN',
-    F1A: 'F1A:BE_COST@0.3', F1B: 'F1B:BE_COST@0.5', F1C: 'F1C:BE_COST@1.0',
-    F2A: 'F2A:HYBRID(1.0/2.25,m3)', F2B: 'F2B:HYBRID(1.25/2.0,m2)',
-    F3A: 'F3A:PEAK_RET(1.0,0.5)', F3B: 'F3B:PEAK_RET(1.0,0.6)',
-    F3C: 'F3C:PEAK_RET(0.5,0.5)', F3D: 'F3D:PEAK_RET(1.0,0.4)',
-    F4A: 'F4A:EARLY_CUT(30,0.50)', F4B: 'F4B:EARLY_CUT(30,0.65)', F4C: 'F4C:EARLY_CUT(60,0.50)',
-    F5A: 'F5A:C15+BE@0.5', F5B: 'F5B:C15+BE@1.0',
-    F6A: 'F6A:C15_CONF2', F6B: 'F6B:C15_CONF3',
+    C20: 'C20:ATR_TRAIL_2.0',
+    C25: 'C25:ATR_TRAIL_2.5',
+    D: 'D:BREAKEVEN',
+    F1A: 'F1A:BE_COST@0.3',
+    F1B: 'F1B:BE_COST@0.5',
+    F1C: 'F1C:BE_COST@1.0',
+    F2A: 'F2A:HYBRID(1.0/2.25,m3)',
+    F2B: 'F2B:HYBRID(1.25/2.0,m2)',
+    F3A: 'F3A:PEAK_RET(1.0,0.5)',
+    F3B: 'F3B:PEAK_RET(1.0,0.6)',
+    F3C: 'F3C:PEAK_RET(0.5,0.5)',
+    F3D: 'F3D:PEAK_RET(1.0,0.4)',
+    F4A: 'F4A:EARLY_CUT(30,0.50)',
+    F4B: 'F4B:EARLY_CUT(30,0.65)',
+    F4C: 'F4C:EARLY_CUT(60,0.50)',
+    F5A: 'F5A:C15+BE@0.5',
+    F5B: 'F5B:C15+BE@1.0',
+    F6A: 'F6A:C15_CONF2',
+    F6B: 'F6B:C15_CONF3',
     F7A: 'F7A:C15+EARLY_CUT(30,0.65)',
   };
   const metrics: PolicyMetrics[] = [];
@@ -1202,8 +1359,13 @@ function main(): void {
     const outsById = outcomes.get(p)!;
     const label = p.startsWith('E')
       ? (challengers.find((c) => c.key === p)?.models.label ?? p)
-      : policyLabels[p] ?? p;
-    const metricsForPolicy = computeMetrics(p, label, [...outsById.values()].map((o) => o as Outcome & { lifecycleId: string }), peakByLifecycle);
+      : (policyLabels[p] ?? p);
+    const metricsForPolicy = computeMetrics(
+      p,
+      label,
+      [...outsById.values()].map((o) => o as Outcome & { lifecycleId: string }),
+      peakByLifecycle,
+    );
     metrics.push(metricsForPolicy);
     if (p !== 'A' && baselineOutcomes) {
       const comp = computeComparison(p, outsById, baselineOutcomes, tpAtMinuteByLifecycle);
@@ -1219,11 +1381,16 @@ function main(): void {
     lifecycles,
     challengers: Object.fromEntries(challengers.map((c) => [c.key, c.models.label])),
     c15rMap: c15rMap
-      ? { stressedVolR: c15rMap.stressedVolR, k: c15rMap.k, provenance: (c15rMap as { provenance?: string }).provenance ?? null }
+      ? {
+          stressedVolR: c15rMap.stressedVolR,
+          k: c15rMap.k,
+          provenance: (c15rMap as { provenance?: string }).provenance ?? null,
+        }
       : null,
     fFamily: {
       variants: F_FAMILY,
-      provenance: 'IREX-APG-004 pre-registered a priori; selection = train-window pick among these keys with the 1-SE rule; no tuning on validation/dev/OOS/fresh/final windows',
+      provenance:
+        'IREX-APG-004 pre-registered a priori; selection = train-window pick among these keys with the 1-SE rule; no tuning on validation/dev/OOS/fresh/final windows',
     },
     costScale: COST_SCALE,
     metrics,
@@ -1244,15 +1411,15 @@ function main(): void {
   for (const m of metrics) {
     console.log(
       `${m.policy.padEnd(4)} meanR=${m.meanExitR.toFixed(3).padStart(7)} win=${(100 * m.winRate).toFixed(1).padStart(5)}% ` +
-      `PF=${m.profitFactor.toFixed(2).padStart(5)} w2l=${(100 * m.winnerToLoserRate).toFixed(1).padStart(5)}% ` +
-      `gb=${m.meanGivebackR.toFixed(3).padStart(6)} dd=${m.maxDrawdownR.toFixed(2).padStart(6)} ${m.label}`,
+        `PF=${m.profitFactor.toFixed(2).padStart(5)} w2l=${(100 * m.winnerToLoserRate).toFixed(1).padStart(5)}% ` +
+        `gb=${m.meanGivebackR.toFixed(3).padStart(6)} dd=${m.maxDrawdownR.toFixed(2).padStart(6)} ${m.label}`,
     );
   }
   for (const c of comparisons) {
     console.log(
       `${c.policy} vs A: rescued=${c.rescuedCount} sacrificed=${c.sacrificedCount} ` +
-      `netBenefit=${c.netBenefitR.toFixed(2)}R CI=[${c.bootstrapCi95.netBenefitLowR.toFixed(3)}, ${c.bootstrapCi95.netBenefitHighR.toFixed(3)}] ` +
-      `prematureTP=${c.prematureTpClosures}`,
+        `netBenefit=${c.netBenefitR.toFixed(2)}R CI=[${c.bootstrapCi95.netBenefitLowR.toFixed(3)}, ${c.bootstrapCi95.netBenefitHighR.toFixed(3)}] ` +
+        `prematureTP=${c.prematureTpClosures}`,
     );
   }
 }
@@ -1260,9 +1427,13 @@ function main(): void {
 function toM1(candle: ReplayCandle): ApgM1Candle {
   return {
     bucketTime: new Date(candle.t),
-    open: candle.o, high: candle.h, low: candle.l, close: candle.c,
+    open: candle.o,
+    high: candle.h,
+    low: candle.l,
+    close: candle.c,
     spreadClose: candle.spread ?? null,
-    sampleCount: 10, positiveQuoteSampleCount: 10,
+    sampleCount: 10,
+    positiveQuoteSampleCount: 10,
     lastQuoteSampleAt: new Date(new Date(candle.t).getTime() + 30_000),
     source: 'ctrader-broker-native',
   };

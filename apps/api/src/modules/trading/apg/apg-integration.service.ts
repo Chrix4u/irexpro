@@ -169,8 +169,12 @@ export class ApgIntegrationService {
       spreadClose: row.spread_close === null ? null : Number(row.spread_close),
       sampleCount: Number(row.sample_count ?? 0),
       positiveQuoteSampleCount:
-        row.positive_quote_sample_count === null ? undefined : Number(row.positive_quote_sample_count),
-      lastQuoteSampleAt: row.last_quote_sample_at ? new Date(row.last_quote_sample_at as string) : null,
+        row.positive_quote_sample_count === null
+          ? undefined
+          : Number(row.positive_quote_sample_count),
+      lastQuoteSampleAt: row.last_quote_sample_at
+        ? new Date(row.last_quote_sample_at as string)
+        : null,
       source: String(row.source ?? ''),
     }));
   }

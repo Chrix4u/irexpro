@@ -23,11 +23,7 @@
  *  - Sequence EV must clear the guard AFTER BOTH SETS of transaction costs
  *    (primary exit leg + counter entry leg + counter exit leg).
  */
-import {
-  ATI_REASON_CODES,
-  AtiCounterEvaluation,
-  AtiCounterEvaluationInput,
-} from './ati-contracts';
+import { ATI_REASON_CODES, AtiCounterEvaluation, AtiCounterEvaluationInput } from './ati-contracts';
 
 /** Reversal evidence threshold on the forecast's mid horizons. */
 const REVERSAL_EVIDENCE_PROB = 0.58;
@@ -39,7 +35,6 @@ export function evaluateCounterPosition(input: AtiCounterEvaluationInput): AtiCo
   const sign = facts.direction === 'BUY' ? 1 : -1;
   const counterDirection = facts.direction === 'BUY' ? 'SELL' : 'BUY';
   const counterSign = -sign;
-  const reasons: string[] = [];
 
   // ── Churn guards FIRST (§6: prevent repeated switching) ──────────────────
   if (input.consecutiveFlips >= MAX_CONSECUTIVE_FLIPS) {
@@ -54,7 +49,10 @@ export function evaluateCounterPosition(input: AtiCounterEvaluationInput): AtiCo
         `sideways-market churn protection refuses any counter evaluation.`,
     };
   }
-  if (input.lastReversalMinuteAgo !== null && input.lastReversalMinuteAgo < guards.reversalCooldownMin) {
+  if (
+    input.lastReversalMinuteAgo !== null &&
+    input.lastReversalMinuteAgo < guards.reversalCooldownMin
+  ) {
     return {
       kind: 'NEUTRAL',
       counterQualified: false,
@@ -73,8 +71,7 @@ export function evaluateCounterPosition(input: AtiCounterEvaluationInput): AtiCo
       counterDirection: null,
       sequenceEvR: null,
       reasons: [ATI_REASON_CODES.ICPE_DAILY_CAP],
-      explanation:
-        `Daily reversal cap reached (${input.reversalsToday}/${guards.maxReversalsPerDay}).`,
+      explanation: `Daily reversal cap reached (${input.reversalsToday}/${guards.maxReversalsPerDay}).`,
     };
   }
 
@@ -93,11 +90,13 @@ export function evaluateCounterPosition(input: AtiCounterEvaluationInput): AtiCo
   // Counter-direction probability across the decision horizons (5/10/15/30):
   // for a BUY position the counter is SELL ⇒ bearish probability is the
   // counter evidence.
-  const counterProbs = [5, 10, 15, 30].map((h) => {
-    const fh = forecast.horizons[h as 5 | 10 | 15 | 30];
-    if (!fh) return null;
-    return counterSign === 1 ? fh.bullishProbability : fh.bearishProbability;
-  }).filter((p): p is number => p !== null);
+  const counterProbs = [5, 10, 15, 30]
+    .map((h) => {
+      const fh = forecast.horizons[h as 5 | 10 | 15 | 30];
+      if (!fh) return null;
+      return counterSign === 1 ? fh.bullishProbability : fh.bearishProbability;
+    })
+    .filter((p): p is number => p !== null);
   const counterEvidence = counterProbs.length
     ? counterProbs.reduce((a, b) => a + b, 0) / counterProbs.length
     : 0;
@@ -118,14 +117,20 @@ export function evaluateCounterPosition(input: AtiCounterEvaluationInput): AtiCo
   const sequenceEvR = input.primaryRealizedNetR + counterNetR;
 
   // ── Classification ───────────────────────────────────────────────────────
-  if (counterEvidence >= REVERSAL_EVIDENCE_PROB && Math.abs(counterMoveAtr) >= guards.minCounterEdgeAtr) {
+  if (
+    counterEvidence >= REVERSAL_EVIDENCE_PROB &&
+    Math.abs(counterMoveAtr) >= guards.minCounterEdgeAtr
+  ) {
     if (sequenceEvR >= guards.minSequenceEvR) {
       return {
         kind: 'CONFIRMED_REVERSAL',
         counterQualified: true,
         counterDirection,
         sequenceEvR,
-        reasons: [ATI_REASON_CODES.ICPE_REVERSAL_QUALIFIED, `counterEvidence=${counterEvidence.toFixed(2)}`],
+        reasons: [
+          ATI_REASON_CODES.ICPE_REVERSAL_QUALIFIED,
+          `counterEvidence=${counterEvidence.toFixed(2)}`,
+        ],
         explanation:
           `Credible ${counterDirection} reversal evidence (mean counter probability ` +
           `${counterEvidence.toFixed(2)} >= ${REVERSAL_EVIDENCE_PROB}; edge ` +
@@ -139,7 +144,10 @@ export function evaluateCounterPosition(input: AtiCounterEvaluationInput): AtiCo
       counterQualified: false,
       counterDirection: null,
       sequenceEvR,
-      reasons: [ATI_REASON_CODES.ICPE_SEQUENCE_EV_NEGATIVE, `counterEvidence=${counterEvidence.toFixed(2)}`],
+      reasons: [
+        ATI_REASON_CODES.ICPE_SEQUENCE_EV_NEGATIVE,
+        `counterEvidence=${counterEvidence.toFixed(2)}`,
+      ],
       explanation:
         `Reversal evidence is credible (counter probability ${counterEvidence.toFixed(2)}) but the ` +
         `full sequence EV after both cost sets is ${sequenceEvR.toFixed(2)}R < ${guards.minSequenceEvR}R ` +
@@ -149,8 +157,10 @@ export function evaluateCounterPosition(input: AtiCounterEvaluationInput): AtiCo
 
   // Pullback vs re-entry: adverse primary move but counter evidence weak and
   // continuation plausible ⇒ TEMPORARY_PULLBACK (hold/re-enter logic).
-  const continuationProb = forecast.horizons[10]?.continuationProbability
-    ?? forecast.horizons[15]?.continuationProbability ?? 0;
+  const continuationProb =
+    forecast.horizons[10]?.continuationProbability ??
+    forecast.horizons[15]?.continuationProbability ??
+    0;
   if (counterEvidence < REVERSAL_EVIDENCE_PROB && continuationProb >= 0.5) {
     if (input.reentriesToday < guards.maxReentriesPerDay) {
       return {
@@ -158,7 +168,10 @@ export function evaluateCounterPosition(input: AtiCounterEvaluationInput): AtiCo
         counterQualified: false,
         counterDirection: null,
         sequenceEvR,
-        reasons: [ATI_REASON_CODES.ICPE_TEMPORARY_PULLBACK, `continuation=${continuationProb.toFixed(2)}`],
+        reasons: [
+          ATI_REASON_CODES.ICPE_TEMPORARY_PULLBACK,
+          `continuation=${continuationProb.toFixed(2)}`,
+        ],
         explanation:
           `Adverse move classified as a temporary pullback (continuation ` +
           `${continuationProb.toFixed(2)}, counter evidence only ${counterEvidence.toFixed(2)}) — ` +
@@ -180,14 +193,20 @@ export function evaluateCounterPosition(input: AtiCounterEvaluationInput): AtiCo
   // Same-direction re-entry qualification (a harvest already happened or the
   // family policy recommends close): re-entry in the ORIGINAL direction is a
   // candidate when continuation evidence is strong and the cooldown allows.
-  if (continuationProb >= 0.6 && Math.abs(counterMoveAtr) < guards.minCounterEdgeAtr
-    && input.reentriesToday < guards.maxReentriesPerDay) {
+  if (
+    continuationProb >= 0.6 &&
+    Math.abs(counterMoveAtr) < guards.minCounterEdgeAtr &&
+    input.reentriesToday < guards.maxReentriesPerDay
+  ) {
     return {
       kind: 'SAME_DIRECTION_REENTRY',
       counterQualified: true,
       counterDirection: facts.direction,
       sequenceEvR,
-      reasons: [ATI_REASON_CODES.ICPE_REENTRY_QUALIFIED, `continuation=${continuationProb.toFixed(2)}`],
+      reasons: [
+        ATI_REASON_CODES.ICPE_REENTRY_QUALIFIED,
+        `continuation=${continuationProb.toFixed(2)}`,
+      ],
       explanation:
         `Continuation ${continuationProb.toFixed(2)} with no counter edge — same-direction ` +
         `${facts.direction} re-entry candidate qualified for the standard entry pipeline.`,
@@ -208,7 +227,10 @@ export function evaluateCounterPosition(input: AtiCounterEvaluationInput): AtiCo
 
 /** Duplicate/overlap protection keys for the execution plane (§6):
  *  one closure request and one candidate signal per (position, minute). */
-export function atiCounterIdempotencyKeys(positionId: string, decisionMinuteISO: string): {
+export function atiCounterIdempotencyKeys(
+  positionId: string,
+  decisionMinuteISO: string,
+): {
   closeRequestId: string;
   counterSignalId: string;
 } {

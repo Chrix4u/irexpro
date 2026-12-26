@@ -6,7 +6,6 @@
  * broker-unconfirmed honesty.
  */
 import { ApgDecision } from './apg-contracts';
-import { ApgPositionFacts } from './apg-contracts';
 import {
   ApgExecutionSafetyAdapter,
   ApgExecutionDelegate,
@@ -45,7 +44,7 @@ function recordingDelegate(calls: string[]): ApgExecutionDelegate {
       calls.push(`modify:${input.newStopLoss}`);
       return { confirmed: true, stopLoss: input.newStopLoss };
     },
-    getCurrentStop: async () => 1.0990,
+    getCurrentStop: async () => 1.099,
     getCurrentLots: async () => 0.05,
   };
 }
@@ -60,11 +59,7 @@ describe('ApgExecutionSafetyAdapter (IREX-APG-001)', () => {
 
   test('LIVE accounts are structurally refused regardless of mode', async () => {
     const adapter = new ApgExecutionSafetyAdapter(recordingDelegate([]));
-    const outcome = await adapter.execute(
-      decision(),
-      facts({ accountType: 'LIVE' }),
-      null,
-    );
+    const outcome = await adapter.execute(decision(), facts({ accountType: 'LIVE' }), null);
     expect(outcome.status).toBe('REFUSED');
     if (outcome.status === 'REFUSED') expect(outcome.code).toBe('REFUSED_ACCOUNT_TYPE');
   });
@@ -157,7 +152,8 @@ describe('ApgExecutionSafetyAdapter (IREX-APG-001)', () => {
       null,
     );
     expect(infeasible.status).toBe('REFUSED');
-    if (infeasible.status === 'REFUSED') expect(infeasible.code).toBe('REFUSED_PARTIAL_BELOW_MIN_LOT');
+    if (infeasible.status === 'REFUSED')
+      expect(infeasible.code).toBe('REFUSED_PARTIAL_BELOW_MIN_LOT');
   });
 
   test('concurrent decisions for the SAME position serialize (per-position lock)', async () => {
@@ -201,12 +197,20 @@ describe('ApgExecutionSafetyAdapter (IREX-APG-001)', () => {
     const adapter = new ApgExecutionSafetyAdapter(delegate);
     await Promise.all([
       adapter.execute(
-        decision({ decisionId: 'd-1', positionId: 'pos-1', tradeId: '00000000-0000-4000-8000-0000000000a1' }),
+        decision({
+          decisionId: 'd-1',
+          positionId: 'pos-1',
+          tradeId: '00000000-0000-4000-8000-0000000000a1',
+        }),
         facts({ positionId: 'pos-1', tradeId: '00000000-0000-4000-8000-0000000000a1' }),
         null,
       ),
       adapter.execute(
-        decision({ decisionId: 'd-2', positionId: 'pos-2', tradeId: '00000000-0000-4000-8000-0000000000a2' }),
+        decision({
+          decisionId: 'd-2',
+          positionId: 'pos-2',
+          tradeId: '00000000-0000-4000-8000-0000000000a2',
+        }),
         facts({ positionId: 'pos-2', tradeId: '00000000-0000-4000-8000-0000000000a2' }),
         null,
       ),

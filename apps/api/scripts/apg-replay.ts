@@ -100,10 +100,15 @@ function toM1(candle: ReplayCandle): ApgM1Candle {
 }
 
 /** Synthetic mark from the candle close (BUY at bid approximation mid). */
-function markFor(candle: ReplayCandle, facts: ApgPositionFacts, risk: number | null): ApgBrokerMark {
+function markFor(
+  candle: ReplayCandle,
+  facts: ApgPositionFacts,
+  risk: number | null,
+): ApgBrokerMark {
   const at = new Date(new Date(candle.t).getTime() + 60_000);
   const distance = Math.abs(facts.entryPrice - facts.originalStopLoss);
-  const move = facts.direction === 'BUY' ? candle.c - facts.entryPrice : facts.entryPrice - candle.c;
+  const move =
+    facts.direction === 'BUY' ? candle.c - facts.entryPrice : facts.entryPrice - candle.c;
   const netPnl = risk !== null && distance > 0 ? (move / distance) * risk : 0;
   return {
     observedAt: at,
@@ -119,7 +124,11 @@ function markFor(candle: ReplayCandle, facts: ApgPositionFacts, risk: number | n
 }
 
 /** Baseline A: the deployed fixed ladder (evaluated per tick, closes at floor). */
-function baselineA(state: { peak: number; current: number; risk: number }, route: string, isM1: boolean): boolean {
+function baselineA(
+  state: { peak: number; current: number; risk: number },
+  route: string,
+  isM1: boolean,
+): boolean {
   const verdict = evaluatePaperProfitLock({
     maxFavorablePnl: state.peak.toFixed(8),
     currentPnl: state.current.toFixed(8),
@@ -140,11 +149,16 @@ function main(): void {
   const outPath = flag('out');
   const summaryPath = flag('summary');
   if (!inputPath) {
-    console.error('usage: ts-node scripts/apg-replay.ts --input lifecycles.jsonl --out decisions.jsonl --summary summary.json');
+    console.error(
+      'usage: ts-node scripts/apg-replay.ts --input lifecycles.jsonl --out decisions.jsonl --summary summary.json',
+    );
     process.exit(2);
   }
 
-  const lines = fs.readFileSync(inputPath, 'utf-8').split('\n').filter((l) => l.trim());
+  const lines = fs
+    .readFileSync(inputPath, 'utf-8')
+    .split('\n')
+    .filter((l) => l.trim());
   const rows: ReplayRow[] = [];
   const finalOutcomes: Record<string, Record<string, PolicyOutcome>> = {};
   let lifecycles = 0;
@@ -187,15 +201,38 @@ function main(): void {
     };
 
     // Counterfactual states.
-    const cfA = { peak: 0, current: 0, exited: false, minute: null as number | null, r: null as number | null, reason: 'RUN_TO_END' };
+    const cfA = {
+      peak: 0,
+      current: 0,
+      exited: false,
+      minute: null as number | null,
+      r: null as number | null,
+      reason: 'RUN_TO_END',
+    };
     const cfB = { peak: 0, exited: false, minute: null as number | null, r: null as number | null };
-    const cfC = { peakPrice: life.entryPrice, atr: 0, exited: false, minute: null as number | null, r: null as number | null };
-    const cfD = { moved: false, exited: false, minute: null as number | null, r: null as number | null, stop: life.stopLoss };
-    const cfE = { exited: false, minute: null as number | null, r: null as number | null, reason: '' };
+    const cfC = {
+      peakPrice: life.entryPrice,
+      atr: 0,
+      exited: false,
+      minute: null as number | null,
+      r: null as number | null,
+    };
+    const cfD = {
+      moved: false,
+      exited: false,
+      minute: null as number | null,
+      r: null as number | null,
+      stop: life.stopLoss,
+    };
+    const cfE = {
+      exited: false,
+      minute: null as number | null,
+      r: null as number | null,
+      reason: '',
+    };
 
     const distance = Math.abs(life.entryPrice - life.stopLoss);
     const candles = life.candles.map(toM1);
-    const openedTime = openedAt.getTime();
 
     for (let m = 0; m < life.candles.length; m++) {
       const raw = life.candles[m];
@@ -219,52 +256,126 @@ function main(): void {
       if (!cfA.exited && risk) {
         cfA.peak = Math.max(cfA.peak, mark.netPnl);
         cfA.current = mark.netPnl;
-        if (baselineA({ peak: cfA.peak, current: cfA.current, risk }, life.strategyRoute ?? '', true)) {
-          cfA.exited = true; cfA.minute = m; cfA.r = markR; cfA.reason = 'PROFIT_PROTECTION';
+        if (
+          baselineA({ peak: cfA.peak, current: cfA.current, risk }, life.strategyRoute ?? '', true)
+        ) {
+          cfA.exited = true;
+          cfA.minute = m;
+          cfA.r = markR;
+          cfA.reason = 'PROFIT_PROTECTION';
         } else if (markR <= -1) {
-          cfA.exited = true; cfA.minute = m; cfA.r = -1; cfA.reason = 'STOP';
-        } else if (risk && Math.abs(life.takeProfit - life.entryPrice) / distance > 0 && barrierOutcome(raw, life) === 'TP') {
-          cfA.exited = true; cfA.minute = m; cfA.r = Math.abs(life.takeProfit - life.entryPrice) / distance; cfA.reason = 'TP';
+          cfA.exited = true;
+          cfA.minute = m;
+          cfA.r = -1;
+          cfA.reason = 'STOP';
+        } else if (
+          risk &&
+          Math.abs(life.takeProfit - life.entryPrice) / distance > 0 &&
+          barrierOutcome(raw, life) === 'TP'
+        ) {
+          cfA.exited = true;
+          cfA.minute = m;
+          cfA.r = Math.abs(life.takeProfit - life.entryPrice) / distance;
+          cfA.reason = 'TP';
         }
       }
       // B: fixed 50% capture from first profit.
       if (!cfB.exited && risk) {
         cfB.peak = Math.max(cfB.peak, mark.netPnl);
         if (cfB.peak > 0 && mark.netPnl <= cfB.peak * 0.5) {
-          cfB.exited = true; cfB.minute = m; cfB.r = markR;
-        } else if (markR <= -1 || barrierOutcome(raw, life) === 'SL') { cfB.exited = true; cfB.minute = m; cfB.r = -1; }
-        else if (barrierOutcome(raw, life) === 'TP') { cfB.exited = true; cfB.minute = m; cfB.r = Math.abs(life.takeProfit - life.entryPrice) / distance; }
+          cfB.exited = true;
+          cfB.minute = m;
+          cfB.r = markR;
+        } else if (markR <= -1 || barrierOutcome(raw, life) === 'SL') {
+          cfB.exited = true;
+          cfB.minute = m;
+          cfB.r = -1;
+        } else if (barrierOutcome(raw, life) === 'TP') {
+          cfB.exited = true;
+          cfB.minute = m;
+          cfB.r = Math.abs(life.takeProfit - life.entryPrice) / distance;
+        }
       }
       // C: 1.5×ATR trailing stop from the peak price.
       if (!cfC.exited) {
         const window = life.candles.slice(Math.max(0, m - 14), m + 1);
         cfC.atr = window.reduce((a, c) => a + (c.h - c.l), 0) / Math.max(1, window.length);
-        cfC.peakPrice = life.direction === 'BUY'
-          ? Math.max(cfC.peakPrice, raw.h)
-          : Math.min(cfC.peakPrice, raw.l);
-        const stopPrice = life.direction === 'BUY' ? cfC.peakPrice - 1.5 * cfC.atr : cfC.peakPrice + 1.5 * cfC.atr;
+        cfC.peakPrice =
+          life.direction === 'BUY'
+            ? Math.max(cfC.peakPrice, raw.h)
+            : Math.min(cfC.peakPrice, raw.l);
+        const stopPrice =
+          life.direction === 'BUY' ? cfC.peakPrice - 1.5 * cfC.atr : cfC.peakPrice + 1.5 * cfC.atr;
         if (m >= 14 && (life.direction === 'BUY' ? raw.c <= stopPrice : raw.c >= stopPrice)) {
-          cfC.exited = true; cfC.minute = m; cfC.r = risk ? ((stopPrice - life.entryPrice) * (life.direction === 'BUY' ? 1 : -1)) / distance : null;
-        } else if (markR <= -1 || barrierOutcome(raw, life) === 'SL') { cfC.exited = true; cfC.minute = m; cfC.r = -1; }
-        else if (barrierOutcome(raw, life) === 'TP') { cfC.exited = true; cfC.minute = m; cfC.r = Math.abs(life.takeProfit - life.entryPrice) / distance; }
+          cfC.exited = true;
+          cfC.minute = m;
+          cfC.r = risk
+            ? ((stopPrice - life.entryPrice) * (life.direction === 'BUY' ? 1 : -1)) / distance
+            : null;
+        } else if (markR <= -1 || barrierOutcome(raw, life) === 'SL') {
+          cfC.exited = true;
+          cfC.minute = m;
+          cfC.r = -1;
+        } else if (barrierOutcome(raw, life) === 'TP') {
+          cfC.exited = true;
+          cfC.minute = m;
+          cfC.r = Math.abs(life.takeProfit - life.entryPrice) / distance;
+        }
       }
       // D: breakeven stop after +1R.
       if (!cfD.exited) {
-        if (!cfD.moved && risk && markR >= 1) { cfD.moved = true; cfD.stop = life.entryPrice; }
+        if (!cfD.moved && risk && markR >= 1) {
+          cfD.moved = true;
+          cfD.stop = life.entryPrice;
+        }
         const hitStop = life.direction === 'BUY' ? raw.l <= cfD.stop : raw.h >= cfD.stop;
         if (cfD.moved && hitStop) {
-          cfD.exited = true; cfD.minute = m; cfD.r = risk ? ((cfD.stop - life.entryPrice) * (life.direction === 'BUY' ? 1 : -1)) / distance : null;
-        } else if (markR <= -1 || barrierOutcome(raw, life) === 'SL') { cfD.exited = true; cfD.minute = m; cfD.r = -1; }
-        else if (barrierOutcome(raw, life) === 'TP') { cfD.exited = true; cfD.minute = m; cfD.r = Math.abs(life.takeProfit - life.entryPrice) / distance; }
+          cfD.exited = true;
+          cfD.minute = m;
+          cfD.r = risk
+            ? ((cfD.stop - life.entryPrice) * (life.direction === 'BUY' ? 1 : -1)) / distance
+            : null;
+        } else if (markR <= -1 || barrierOutcome(raw, life) === 'SL') {
+          cfD.exited = true;
+          cfD.minute = m;
+          cfD.r = -1;
+        } else if (barrierOutcome(raw, life) === 'TP') {
+          cfD.exited = true;
+          cfD.minute = m;
+          cfD.r = Math.abs(life.takeProfit - life.entryPrice) / distance;
+        }
       }
 
       // ── Candidate E: the full production pipeline ────────────────────────
       let decision: ApgDecision | null = null;
       if (!cfE.exited) {
-        const features = buildApgFeatureVector({ facts, mark, lifecycle: snapshot, telemetry, m1Candles: candles.slice(0, m + 1).reverse(), observedAt: at });
-        const detector = runDeterministicDetectors({ features, peakR: snapshot.peakR, currentR: features.pnlR, givebackR: features.givebackR });
-        const thesis = evaluateThesisInvalidation({ facts, features, currentR: features.pnlR, maeR: features.maeR });
-        const recovery = predictRecoveryProbabilities({ facts, features, peakR: snapshot.peakR, currentR: features.pnlR ?? 0, m1Candles: candles.slice(0, m + 1).reverse() });
+        const features = buildApgFeatureVector({
+          facts,
+          mark,
+          lifecycle: snapshot,
+          telemetry,
+          m1Candles: candles.slice(0, m + 1).reverse(),
+          observedAt: at,
+        });
+        const detector = runDeterministicDetectors({
+          features,
+          peakR: snapshot.peakR,
+          currentR: features.pnlR,
+          givebackR: features.givebackR,
+        });
+        const thesis = evaluateThesisInvalidation({
+          facts,
+          features,
+          currentR: features.pnlR,
+          maeR: features.maeR,
+        });
+        const recovery = predictRecoveryProbabilities({
+          facts,
+          features,
+          peakR: snapshot.peakR,
+          currentR: features.pnlR ?? 0,
+          m1Candles: candles.slice(0, m + 1).reverse(),
+        });
         const closeCostR = estimateCloseCostR({
           spreadPrice: raw.spread ?? null,
           entryPrice: life.entryPrice,
@@ -276,21 +387,40 @@ function main(): void {
           peakR: snapshot.peakR,
           currentR: features.pnlR,
           estimatedCloseCostR: closeCostR,
-          reversalProbability: detector.situationClass === 'GENUINE_REVERSAL' ? detector.confidence : null,
+          reversalProbability:
+            detector.situationClass === 'GENUINE_REVERSAL' ? detector.confidence : null,
           recoveryProbability15m: recovery.find((r) => r.target === 'PEAK')?.byHorizon[15] ?? null,
         });
         const ev = evaluateExpectedExitValue({
-          facts, features, currentR: features.pnlR ?? 0, peakR: snapshot.peakR,
-          floorR: floor.floorR, recovery, estimatedCloseCostR: closeCostR, stopR: -1,
+          facts,
+          features,
+          currentR: features.pnlR ?? 0,
+          peakR: snapshot.peakR,
+          floorR: floor.floorR,
+          recovery,
+          estimatedCloseCostR: closeCostR,
+          stopR: -1,
         });
         decision = decideExit({
-          facts, features, detector, thesis, givebackFloor: floor, recovery,
-          expectedExitValue: ev, mode: 'DEMO_ACTIVE', observedAt: at, tickIndex: m,
-          previousDecision, decisionId: `replay-${lifecycleId}-${m}`,
+          facts,
+          features,
+          detector,
+          thesis,
+          givebackFloor: floor,
+          recovery,
+          expectedExitValue: ev,
+          mode: 'DEMO_ACTIVE',
+          observedAt: at,
+          tickIndex: m,
+          previousDecision,
+          decisionId: `replay-${lifecycleId}-${m}`,
         });
         previousDecision = decision;
         if (decision.selectedAction === 'CLOSE_FULL' || decision.selectedAction === 'CLOSE_HALF') {
-          cfE.exited = true; cfE.minute = m; cfE.r = markR - 0.05; cfE.reason = decision.reasonCodes.join('|');
+          cfE.exited = true;
+          cfE.minute = m;
+          cfE.r = markR - 0.05;
+          cfE.reason = decision.reasonCodes.join('|');
         }
       }
 
@@ -303,11 +433,51 @@ function main(): void {
           markR: Number(markR.toFixed(4)),
           peakR: Number(peakR.toFixed(4)),
           policies: {
-            A: cfA.exited ? { policy: 'A', exited: true, exitMinute: cfA.minute, exitR: round(cfA.r), exitReason: cfA.reason } : null,
-            B: cfB.exited ? { policy: 'A_FIXED', exited: true, exitMinute: cfB.minute, exitR: round(cfB.r), exitReason: 'FIXED_50' } : null,
-            C: cfC.exited ? { policy: 'C_ATR_TRAIL', exited: true, exitMinute: cfC.minute, exitR: round(cfC.r), exitReason: 'ATR_TRAIL' } : null,
-            D: cfD.exited ? { policy: 'D_BREAKEVEN', exited: true, exitMinute: cfD.minute, exitR: round(cfD.r), exitReason: 'BREAKEVEN' } : null,
-            E: cfE.exited ? { policy: 'E_APG', exited: true, exitMinute: cfE.minute, exitR: round(cfE.r), exitReason: cfE.reason } : null,
+            A: cfA.exited
+              ? {
+                  policy: 'A',
+                  exited: true,
+                  exitMinute: cfA.minute,
+                  exitR: round(cfA.r),
+                  exitReason: cfA.reason,
+                }
+              : null,
+            B: cfB.exited
+              ? {
+                  policy: 'A_FIXED',
+                  exited: true,
+                  exitMinute: cfB.minute,
+                  exitR: round(cfB.r),
+                  exitReason: 'FIXED_50',
+                }
+              : null,
+            C: cfC.exited
+              ? {
+                  policy: 'C_ATR_TRAIL',
+                  exited: true,
+                  exitMinute: cfC.minute,
+                  exitR: round(cfC.r),
+                  exitReason: 'ATR_TRAIL',
+                }
+              : null,
+            D: cfD.exited
+              ? {
+                  policy: 'D_BREAKEVEN',
+                  exited: true,
+                  exitMinute: cfD.minute,
+                  exitR: round(cfD.r),
+                  exitReason: 'BREAKEVEN',
+                }
+              : null,
+            E: cfE.exited
+              ? {
+                  policy: 'E_APG',
+                  exited: true,
+                  exitMinute: cfE.minute,
+                  exitR: round(cfE.r),
+                  exitReason: cfE.reason,
+                }
+              : null,
           },
         });
       }
@@ -315,13 +485,39 @@ function main(): void {
       if (cfA.exited && cfB.exited && cfC.exited && cfD.exited && cfE.exited) break;
     }
 
-    const finalMarkR = risk ? markFor(life.candles[life.candles.length - 1], facts, risk).netPnl / risk : 0;
+    const finalMarkR = risk
+      ? markFor(life.candles[life.candles.length - 1], facts, risk).netPnl / risk
+      : 0;
     finalOutcomes[lifecycleId] = {
       A: outcome('A', cfA.exited, cfA.minute, cfA.r ?? finalMarkR, cfA.reason),
-      B: outcome('B_FIXED_50', cfB.exited, cfB.minute, cfB.r ?? finalMarkR, cfB.exited ? 'FIXED_50' : 'RUN_TO_END'),
-      C: outcome('C_ATR_TRAIL', cfC.exited, cfC.minute, cfC.r ?? finalMarkR, cfC.exited ? 'ATR_TRAIL' : 'RUN_TO_END'),
-      D: outcome('D_BREAKEVEN', cfD.exited, cfD.minute, cfD.r ?? finalMarkR, cfD.exited ? 'BREAKEVEN' : 'RUN_TO_END'),
-      E: outcome('E_APG', cfE.exited, cfE.minute, cfE.r ?? finalMarkR, cfE.exited ? cfE.reason : 'RUN_TO_END'),
+      B: outcome(
+        'B_FIXED_50',
+        cfB.exited,
+        cfB.minute,
+        cfB.r ?? finalMarkR,
+        cfB.exited ? 'FIXED_50' : 'RUN_TO_END',
+      ),
+      C: outcome(
+        'C_ATR_TRAIL',
+        cfC.exited,
+        cfC.minute,
+        cfC.r ?? finalMarkR,
+        cfC.exited ? 'ATR_TRAIL' : 'RUN_TO_END',
+      ),
+      D: outcome(
+        'D_BREAKEVEN',
+        cfD.exited,
+        cfD.minute,
+        cfD.r ?? finalMarkR,
+        cfD.exited ? 'BREAKEVEN' : 'RUN_TO_END',
+      ),
+      E: outcome(
+        'E_APG',
+        cfE.exited,
+        cfE.minute,
+        cfE.r ?? finalMarkR,
+        cfE.exited ? cfE.reason : 'RUN_TO_END',
+      ),
     };
   }
 
@@ -334,8 +530,20 @@ function main(): void {
   console.log(`replayed ${lifecycles} lifecycles -> ${rows.length} decision rows`);
 }
 
-function outcome(policy: string, exited: boolean, minute: number | null, r: number | null, reason: string): PolicyOutcome {
-  return { policy, exited, exitMinute: minute, exitR: r === null ? null : round(r), exitReason: reason };
+function outcome(
+  policy: string,
+  exited: boolean,
+  minute: number | null,
+  r: number | null,
+  reason: string,
+): PolicyOutcome {
+  return {
+    policy,
+    exited,
+    exitMinute: minute,
+    exitR: r === null ? null : round(r),
+    exitReason: reason,
+  };
 }
 
 function round(x: number | null): number | null {

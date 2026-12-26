@@ -6,11 +6,7 @@
  * positions (audit 00 §3.6). State is rebuilt from persisted telemetry after a
  * process restart (resume, not reset) so a restart cannot erase a peak.
  */
-import {
-  ApgBrokerMark,
-  ApgPathTelemetry,
-  ApgPositionFacts,
-} from './apg-contracts';
+import { ApgBrokerMark, ApgPathTelemetry, ApgPositionFacts } from './apg-contracts';
 
 export type ApgLifecyclePhase =
   | 'OPEN' // fresh, no peak yet
@@ -98,9 +94,7 @@ export class ApgPositionLifecycle {
     const latest = lastObservedPnl ?? null;
     this.maxPullbackPnl = Math.max(
       this.maxPullbackPnl,
-      latest !== null
-        ? Math.max(0, telemetry.maxFavorablePnl - latest)
-        : 0,
+      latest !== null ? Math.max(0, telemetry.maxFavorablePnl - latest) : 0,
     );
     if (!this.peakObservedAt && telemetry.peakObservedAt) {
       this.peakObservedAt = telemetry.peakObservedAt;
@@ -140,7 +134,10 @@ export class ApgPositionLifecycle {
       if (open) {
         open.resolved = true;
         open.resolvedReachedPeak = true;
-        open.maxRDuringAttempt = Math.max(open.maxRDuringAttempt, this.toR(currentPnl, riskPnl) ?? 0);
+        open.maxRDuringAttempt = Math.max(
+          open.maxRDuringAttempt,
+          this.toR(currentPnl, riskPnl) ?? 0,
+        );
       }
       this.phase = 'PEAK_NEW';
       this.recoveryHighWaterPnl = Number.NEGATIVE_INFINITY;
@@ -228,12 +225,8 @@ export class ApgPositionLifecycle {
       currentR: currentR ?? 0,
       recoveryAttempts: this.recoveryAttempts,
       ticksObserved: this.ticksObserved,
-      positionAgeMinutes:
-        (now.getTime() - this.facts.openedAt.getTime()) / 60_000,
-      nearPeak:
-        currentR !== null &&
-        peakR !== null &&
-        currentR >= peakR - NEAR_PEAK_TOLERANCE_R,
+      positionAgeMinutes: (now.getTime() - this.facts.openedAt.getTime()) / 60_000,
+      nearPeak: currentR !== null && peakR !== null && currentR >= peakR - NEAR_PEAK_TOLERANCE_R,
       lastTickAt: this.lastTickAt,
     };
   }

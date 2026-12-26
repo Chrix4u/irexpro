@@ -80,7 +80,9 @@ export class CreateAtiStores1796400000000 implements MigrationInterface {
 
   async down(q: QueryRunner): Promise<void> {
     await q.query(`DROP TABLE IF EXISTS trading.ati_runtime_preferences`);
-    await q.query(`DROP TRIGGER IF EXISTS trg_ati_evidence_append_only ON trading.ati_decision_evidence`);
+    await q.query(
+      `DROP TRIGGER IF EXISTS trg_ati_evidence_append_only ON trading.ati_decision_evidence`,
+    );
     await q.query(`DROP FUNCTION IF EXISTS trading.ati_evidence_append_only()`);
     await q.query(`DROP TABLE IF EXISTS trading.ati_decision_evidence`);
   }

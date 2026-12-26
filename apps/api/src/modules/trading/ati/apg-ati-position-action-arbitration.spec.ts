@@ -39,10 +39,7 @@
  * ApgExecutionSafetyAdapter and the REAL AtiOrchestratorService.
  */
 import 'reflect-metadata';
-import {
-  AtiOrchestratorService,
-  AtiExecutionDelegate,
-} from './ati-orchestrator.service';
+import { AtiOrchestratorService, AtiExecutionDelegate } from './ati-orchestrator.service';
 import { AtiRuntimeSettings } from './ati-contracts';
 import { ApgExecutionSafetyAdapter, ApgExecutionDelegate } from '../apg/execution-safety';
 import { ApgDecision, ApgPositionFacts } from '../apg/apg-contracts';
@@ -140,7 +137,11 @@ function atiDelegateOver(world: BrokerWorld): AtiExecutionDelegate {
   return {
     closeTrade: (tradeId, userId, reason) => world.closeTrade(tradeId, userId, reason),
     modifyProtectiveStop: (positionId, stopPrice) =>
-      world.modifyProtectiveStop({ externalOrderId: positionId, newStopLoss: stopPrice, direction: 'BUY' }),
+      world.modifyProtectiveStop({
+        externalOrderId: positionId,
+        newStopLoss: stopPrice,
+        direction: 'BUY',
+      }),
     getCurrentStop: (positionId) => world.getCurrentStop(positionId),
   };
 }
@@ -190,11 +191,40 @@ function atiSettings(overrides: Partial<AtiRuntimeSettings> = {}): AtiRuntimeSet
     counterEngine: 'SHADOW',
     counterEngineLive: 'DISABLED',
     families: {
-      mph: { minNetHarvestR: 0.05, targetCostMultiple: 1.6, maxTargetR: 0.35, earlyCutAdverseR: 0.55, earlyWindowMin: 5, trailActivationR: 0.08, trailAtrFraction: 0.9 },
-      ath: { baseTrailK: 1.5, confirmationBars: 3, momentumTrailK: 2.5, continuationWidenThreshold: 0.55, pullbackAtrFraction: 1.0, peakRetentionFloor: 0.6, partialHarvestFraction: 0.5, partialHarvestReversalThreshold: 0.45 },
-      pst: { htfWindowBars: 8, htfTrendThreshold: 0.5, reversalExitThreshold: 0.6, protectionActivationR: 0.3, alignedTrailK: 3.0 },
+      mph: {
+        minNetHarvestR: 0.05,
+        targetCostMultiple: 1.6,
+        maxTargetR: 0.35,
+        earlyCutAdverseR: 0.55,
+        earlyWindowMin: 5,
+        trailActivationR: 0.08,
+        trailAtrFraction: 0.9,
+      },
+      ath: {
+        baseTrailK: 1.5,
+        confirmationBars: 3,
+        momentumTrailK: 2.5,
+        continuationWidenThreshold: 0.55,
+        pullbackAtrFraction: 1.0,
+        peakRetentionFloor: 0.6,
+        partialHarvestFraction: 0.5,
+        partialHarvestReversalThreshold: 0.45,
+      },
+      pst: {
+        htfWindowBars: 8,
+        htfTrendThreshold: 0.5,
+        reversalExitThreshold: 0.6,
+        protectionActivationR: 0.3,
+        alignedTrailK: 3.0,
+      },
     },
-    counterGuards: { reversalCooldownMin: 20, maxReversalsPerDay: 4, maxReentriesPerDay: 3, minSequenceEvR: 0.05, minCounterEdgeAtr: 0.25 },
+    counterGuards: {
+      reversalCooldownMin: 20,
+      maxReversalsPerDay: 4,
+      maxReentriesPerDay: 3,
+      minSequenceEvR: 0.05,
+      minCounterEdgeAtr: 0.25,
+    },
     mhpeArtifactDir: null,
     ...overrides,
   };
@@ -208,7 +238,10 @@ function atiSettings(overrides: Partial<AtiRuntimeSettings> = {}): AtiRuntimeSet
  * then prints four closes well below the trail — the deterministic
  * 3-bar-confirmed CLOSE_FULL fixture.
  */
-function trendRows(kind: 'rising' | 'breakdown', from = new Date('2026-12-26T08:00:00Z')): Array<Record<string, unknown>> {
+function trendRows(
+  kind: 'rising' | 'breakdown',
+  from = new Date('2026-12-26T08:00:00Z'),
+): Array<Record<string, unknown>> {
   const rows: Array<Record<string, unknown>> = [];
   const push = (i: number, open: number, high: number, low: number, close: number) =>
     rows.push({
@@ -290,8 +323,11 @@ function atiInput(overrides: Partial<ApgObserveInput> = {}): ApgObserveInput {
       swap: 0,
     },
     telemetry: {
-      maxFavorablePnl: 10, maxAdversePnl: -1, profitGiveback: 0.5,
-      observationCount: 10, peakObservedAt: new Date('2026-12-26T08:40:00Z'),
+      maxFavorablePnl: 10,
+      maxAdversePnl: -1,
+      profitGiveback: 0.5,
+      observationCount: 10,
+      peakObservedAt: new Date('2026-12-26T08:40:00Z'),
       lastObservedAt: new Date('2026-12-26T08:41:00Z'),
     },
     observedAt: new Date('2026-12-26T08:41:00Z'),
@@ -300,7 +336,10 @@ function atiInput(overrides: Partial<ApgObserveInput> = {}): ApgObserveInput {
 }
 
 /** A real AtiOrchestratorService in DEMO_ACTIVE over the shared world. */
-function makeAti(world: BrokerWorld, rowSets: Array<Array<Record<string, unknown>>>): AtiOrchestratorService {
+function makeAti(
+  world: BrokerWorld,
+  rowSets: Array<Array<Record<string, unknown>>>,
+): AtiOrchestratorService {
   return new AtiOrchestratorService(
     atiDataSource(rowSets),
     atiDelegateOver(world),
@@ -354,9 +393,17 @@ describe('IREX-ATI-001 — APG × ATI position-action arbitration (single CAS fu
     const ati = makeAti(world, [trendRows('breakdown')]);
     const apg = new ApgExecutionSafetyAdapter(apgDelegateOver(world));
 
-    const first = await apg.execute(apgDecision({ decisionId: 'apg-replay-1' }), arbitrationFacts(), null);
+    const first = await apg.execute(
+      apgDecision({ decisionId: 'apg-replay-1' }),
+      arbitrationFacts(),
+      null,
+    );
     expect(first.status).toBe('DISPATCHED');
-    const replay = await apg.execute(apgDecision({ decisionId: 'apg-replay-1' }), arbitrationFacts(), null);
+    const replay = await apg.execute(
+      apgDecision({ decisionId: 'apg-replay-1' }),
+      arbitrationFacts(),
+      null,
+    );
     expect(replay.status).toBe('REFUSED');
     if (replay.status === 'REFUSED') expect(replay.code).toBe('REFUSED_IDEMPOTENT_DUPLICATE');
 
@@ -372,7 +419,10 @@ describe('IREX-ATI-001 — APG × ATI position-action arbitration (single CAS fu
   it('conflicting TIGHTEN proposals converge monotonically; neither subsystem can widen the other’s stop', async () => {
     const world = makeBrokerWorld(1.097);
     // 41 rising bars for tick 2 (one NEW closed bucket ⇒ a fresh decision).
-    const ati = makeAti(world, [trendRows('rising'), trendRows('rising', new Date('2026-12-26T08:01:00Z'))]);
+    const ati = makeAti(world, [
+      trendRows('rising'),
+      trendRows('rising', new Date('2026-12-26T08:01:00Z')),
+    ]);
     const apg = new ApgExecutionSafetyAdapter(apgDelegateOver(world));
 
     // 1) ATI trails first: its 40-bar trail (≈1.1046) is tighter than the
@@ -425,7 +475,11 @@ describe('IREX-ATI-001 — APG × ATI position-action arbitration (single CAS fu
     const apg = new ApgExecutionSafetyAdapter(apgDelegateOver(world));
 
     // APG closes the position…
-    const closed = await apg.execute(apgDecision({ decisionId: 'apg-close-1' }), arbitrationFacts(), null);
+    const closed = await apg.execute(
+      apgDecision({ decisionId: 'apg-close-1' }),
+      arbitrationFacts(),
+      null,
+    );
     expect(closed.status).toBe('DISPATCHED');
 
     // …APG then attempts a tighten: its own close marked the position

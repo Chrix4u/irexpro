@@ -227,9 +227,10 @@ export class ApgGuardianService {
 
     // Execution (DEMO_ACTIVE only; safety adapter enforces everything).
     if (decision.selectedAction !== 'HOLD' && this.mode === 'DEMO_ACTIVE') {
-      const proposedStop = givebackFloor.floorR !== null && features.pnlR !== null
-        ? this.floorToStopPrice(facts, givebackFloor.floorR)
-        : null;
+      const proposedStop =
+        givebackFloor.floorR !== null && features.pnlR !== null
+          ? this.floorToStopPrice(facts, givebackFloor.floorR)
+          : null;
       const outcome = await this.executionAdapter.execute(decision, facts, proposedStop);
       decision.executionStatus =
         outcome.status === 'REFUSED'

@@ -24,7 +24,6 @@ import { createHash } from 'crypto';
 
 import { AtiHorizonMinutes } from '../ati-contracts';
 import { ATI_HORIZONS } from '../ati-contracts';
-import { ATI_MHPE_FEATURE_NAMES } from './market-features';
 
 // ─── LightGBM dump_model evaluation (APG parity) ────────────────────────────
 
@@ -99,15 +98,23 @@ export interface AtiBaselineStatsArtifact {
 // ─── GBT artifact (per horizon × target) ────────────────────────────────────
 
 export type AtiMhpeTarget =
-  | 'up'        // binary: move > +band
-  | 'down'      // binary: move < -band
-  | 'move'      // regression: signed move (ATR units)
-  | 'rev'       // binary: adverse excursion >= 1 ATR within horizon
-  | 'cont'      // binary: favourable excursion >= 1 ATR within horizon
-  | 'mfe'       // regression: expected favourable excursion (ATR units)
-  | 'mae';      // regression: expected adverse excursion (ATR units)
+  | 'up' // binary: move > +band
+  | 'down' // binary: move < -band
+  | 'move' // regression: signed move (ATR units)
+  | 'rev' // binary: adverse excursion >= 1 ATR within horizon
+  | 'cont' // binary: favourable excursion >= 1 ATR within horizon
+  | 'mfe' // regression: expected favourable excursion (ATR units)
+  | 'mae'; // regression: expected adverse excursion (ATR units)
 
-export const ATI_MHPE_TARGETS: AtiMhpeTarget[] = ['up', 'down', 'move', 'rev', 'cont', 'mfe', 'mae'];
+export const ATI_MHPE_TARGETS: AtiMhpeTarget[] = [
+  'up',
+  'down',
+  'move',
+  'rev',
+  'cont',
+  'mfe',
+  'mae',
+];
 
 export interface AtiMhpeGbtArtifact {
   kind: 'ati-mhpe-gbt';
@@ -183,7 +190,10 @@ export function loadAtiMhpeModels(dir: string): AtiMhpeLoadedModels {
   const baselinePath = path.join(dir, 'baseline-stats.json');
   if (!fs.existsSync(baselinePath)) throw new Error('MHPE baseline-stats.json missing');
   const baselineSha = sha256File(baselinePath);
-  if (registry.members['baseline-stats.json'] && registry.members['baseline-stats.json'] !== baselineSha) {
+  if (
+    registry.members['baseline-stats.json'] &&
+    registry.members['baseline-stats.json'] !== baselineSha
+  ) {
     throw new Error('MHPE baseline-stats.json sha256 mismatch');
   }
   const baseline = readJson(baselinePath) as AtiBaselineStatsArtifact;
@@ -201,7 +211,11 @@ export function loadAtiMhpeModels(dir: string): AtiMhpeLoadedModels {
         throw new Error(`MHPE member sha256 mismatch: ${rel}`);
       }
       const artifact = readJson(p) as AtiMhpeGbtArtifact;
-      if (artifact.kind !== 'ati-mhpe-gbt' || artifact.horizonMinutes !== h || artifact.target !== target) {
+      if (
+        artifact.kind !== 'ati-mhpe-gbt' ||
+        artifact.horizonMinutes !== h ||
+        artifact.target !== target
+      ) {
         throw new Error(`MHPE member malformed: ${rel}`);
       }
       perTarget.set(target, artifact);

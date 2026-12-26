@@ -32,11 +32,7 @@
  * EV engine and the giveback floor; only thesis HARD invalidation (a different
  * module) can bypass EV arbitration.
  */
-import {
-  ApgDetectorVerdict,
-  ApgFeatureVector,
-  ApgSituationClass,
-} from './apg-contracts';
+import { ApgDetectorVerdict, ApgFeatureVector } from './apg-contracts';
 
 export interface ApgDetectorInput {
   features: ApgFeatureVector;
@@ -95,7 +91,11 @@ export interface ApgAdverseEvidenceScores {
 
 /** Graded evidence scores for an adverse excursion (0..1 each). Exported for
  *  tests, the EV engine's evidence adjustment, and evidence rows. */
-export function scoreAdverseEvidence(f: ApgFeatureVector, peakR: number, currentR: number): ApgAdverseEvidenceScores | null {
+export function scoreAdverseEvidence(
+  f: ApgFeatureVector,
+  _peakR: number,
+  _currentR: number,
+): ApgAdverseEvidenceScores | null {
   const atr = f.volatility.atrR;
   const depthAtr = f.structure.pullbackDepthAtr;
   if (atr === null || depthAtr === null) return null;
@@ -121,8 +121,7 @@ export function scoreAdverseEvidence(f: ApgFeatureVector, peakR: number, current
   // is explicitly unconfirmed and contributes almost nothing.
   const structureBreak = f.structure.structureBreak === true;
   const breakAge = f.structure.breakAgeBars;
-  const confirmed =
-    structureBreak && breakAge !== null && breakAge >= 1;
+  const confirmed = structureBreak && breakAge !== null && breakAge >= 1;
   const structure = confirmed ? (breakAge >= 3 ? 1.0 : 0.75) : structureBreak ? 0.25 : 0;
 
   // Higher-timeframe adverse alignment.
@@ -157,11 +156,7 @@ export function classifyAdverseExcursion(input: ApgDetectorInput): ApgDetectorVe
   const pullbackR = Math.max(0, peak - current);
 
   // CONTINUATION: near peak, momentum supportive (unchanged semantics).
-  if (
-    pullbackR < 0.1 * Math.max(0.2, peak) &&
-    f.m1.bodyPressure > 0.05 &&
-    f.m1.momentum3 > 0
-  ) {
+  if (pullbackR < 0.1 * Math.max(0.2, peak) && f.m1.bodyPressure > 0.05 && f.m1.momentum3 > 0) {
     return {
       situationClass: 'CONTINUATION_LIKELY',
       confidence: 0.6 + (f.m5.emaSlope !== null && f.m5.emaSlope > 0 ? 0.15 : 0),
@@ -193,11 +188,12 @@ export function classifyAdverseExcursion(input: ApgDetectorInput): ApgDetectorVe
   // depth for the strong classes; each alone stays in the hold family.
   const composite =
     decelerationDiscount *
-    (0.32 * depth + 0.22 * persistence + 0.30 * structure + 0.16 * htfAdverse);
+    (0.32 * depth + 0.22 * persistence + 0.3 * structure + 0.16 * htfAdverse);
 
   // Uncertainty: highest when evidence channels disagree or inputs are
   // missing; also raised when the composite sits in the ambiguous mid-band.
-  const spread = Math.max(depth, persistence, structure, htfAdverse) -
+  const spread =
+    Math.max(depth, persistence, structure, htfAdverse) -
     Math.min(depth, persistence, structure, htfAdverse);
   const midBand = 1 - Math.abs(composite - 0.45) / 0.45; // 1 at the ambiguous middle
   const uncertainty = Math.min(0.85, Math.max(0.1, 0.25 * spread + 0.35 * midBand));
@@ -270,7 +266,10 @@ export function classifyAdverseExcursion(input: ApgDetectorInput): ApgDetectorVe
     return {
       situationClass: 'HEALTHY_PULLBACK',
       confidence: 0.65,
-      reasonCodes: ['PULLBACK_SHALLOW', `DEPTH_ATR_${(f.structure.pullbackDepthAtr ?? 0).toFixed(2)}`],
+      reasonCodes: [
+        'PULLBACK_SHALLOW',
+        `DEPTH_ATR_${(f.structure.pullbackDepthAtr ?? 0).toFixed(2)}`,
+      ],
       grade: 'HOLD_FAMILY',
       uncertainty: Math.min(0.5, uncertainty),
     };
@@ -313,13 +312,36 @@ export function detectMomentumExhaustion(input: ApgDetectorInput): ApgDetectorVe
   }
   const reasons: string[] = [];
   let score = 0;
-  if (f.m1.bodyPressure < -0.1) score += 1, reasons.push('M1_BODY_PRESSURE_FADED');
-  if (f.m1.momentum3 < -0.1) score += 1, reasons.push('M1_MOMENTUM3_NEGATIVE');
-  if (f.m5.emaSlope < -0.15) score += 1, reasons.push('M5_EMA_SLOPE_ROLLED');
-  if (f.m15.emaSlope !== null && f.m15.emaSlope < -0.1) score += 1, reasons.push('M15_SLOPE_NEGATIVE');
-  if (f.profitVelocityR !== null && f.profitVelocityR < 0) score += 1, reasons.push('PROFIT_VELOCITY_NEGATIVE');
-  if (f.m1.rangeExpansion !== null && f.m1.rangeExpansion > 1.5 && f.m1.closeVsMid !== null && f.m1.closeVsMid < -0.3) {
-    score += 1, reasons.push('EXPANSION_BAR_CLOSED_ADVERSE');
+  if (f.m1.bodyPressure < -0.1) {
+    score += 1;
+    reasons.push('M1_BODY_PRESSURE_FADED');
+  }
+  if (f.m1.momentum3 < -0.1) {
+    score += 1;
+    reasons.push('M1_MOMENTUM3_NEGATIVE');
+  }
+  if (f.m5.emaSlope < -0.15) {
+    score += 1;
+    reasons.push('M5_EMA_SLOPE_ROLLED');
+  }
+  if (f.m15.emaSlope !== null && f.m15.emaSlope < -0.1) {
+    score += 1;
+    reasons.push('M15_SLOPE_NEGATIVE');
+  }
+  if (f.profitVelocityR !== null && f.profitVelocityR < 0) {
+    score += 1;
+    reasons.push('PROFIT_VELOCITY_NEGATIVE');
+  }
+  if (
+    f.m1.rangeExpansion !== null &&
+    f.m1.rangeExpansion > 1.5 &&
+    f.m1.closeVsMid !== null &&
+    f.m1.closeVsMid < -0.3
+  ) {
+    {
+      score += 1;
+      reasons.push('EXPANSION_BAR_CLOSED_ADVERSE');
+    }
   }
   const peakMaterial = input.peakR >= 0.15;
   if (!peakMaterial || score < 3) return null;

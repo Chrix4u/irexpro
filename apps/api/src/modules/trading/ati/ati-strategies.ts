@@ -111,7 +111,10 @@ export function manageMph(input: AtiManagementInput): AtiManagementAction {
   //    capped by maxTargetR.
   const costTarget = input.exitCostR * cfg.targetCostMultiple + cfg.minNetHarvestR;
   const volFloor = 0.12 * (atr15 / Math.max(EPS, input.stopDistance)); // ATR-relative floor
-  const target = Math.min(cfg.maxTargetR, Math.max(costTarget, volFloor, cfg.minNetHarvestR + input.exitCostR));
+  const target = Math.min(
+    cfg.maxTargetR,
+    Math.max(costTarget, volFloor, cfg.minNetHarvestR + input.exitCostR),
+  );
 
   if (input.currentR >= target) {
     return {
@@ -142,7 +145,8 @@ export function manageMph(input: AtiManagementInput): AtiManagementAction {
   //    ATR-fraction trail from the post-entry peak.
   if (input.currentR >= cfg.trailActivationR + input.exitCostR && atr15 > 0) {
     const peak = peakPriceOf(input);
-    const trail = sign === 1 ? peak - cfg.trailAtrFraction * atr15 : peak + cfg.trailAtrFraction * atr15;
+    const trail =
+      sign === 1 ? peak - cfg.trailAtrFraction * atr15 : peak + cfg.trailAtrFraction * atr15;
     const trailR = rOfPrice(input, trail);
     // Only propose when the trail is at least at breakeven-cost (protecting
     // profit, not manufacturing a loss exit).
@@ -179,34 +183,37 @@ export function manageAth(input: AtiManagementInput): AtiManagementAction {
 
   // Momentum continuation detection: high continuation probability widens
   // the trail so healthy trends can extend (F2A-style adaptive k).
-  const cont = input.forecast?.horizons?.[10]?.continuationProbability
-    ?? input.forecast?.horizons?.[15]?.continuationProbability
-    ?? null;
+  const cont =
+    input.forecast?.horizons?.[10]?.continuationProbability ??
+    input.forecast?.horizons?.[15]?.continuationProbability ??
+    null;
   const widened = cont !== null && cont >= cfg.continuationWidenThreshold;
   const k = widened ? cfg.momentumTrailK : cfg.baseTrailK;
 
   const trail = sign === 1 ? peak - k * atr15 : peak + k * atr15;
-  const trailR = rOfPrice(input, trail);
 
   // Peak-retention floor (F3 semantics): once peak >= 1R gross, the stop must
   // retain at least peakRetentionFloor of the peak.
-  const retentionStopR = input.peakR >= 1
-    ? input.peakR * cfg.peakRetentionFloor
-    : -Infinity;
+  const retentionStopR = input.peakR >= 1 ? input.peakR * cfg.peakRetentionFloor : -Infinity;
   const retentionPrice = input.facts.entryPrice + sign * retentionStopR * input.stopDistance;
-  const effectiveStopPrice = sign === 1 ? Math.max(trail, retentionPrice) : Math.min(trail, retentionPrice);
+  const effectiveStopPrice =
+    sign === 1 ? Math.max(trail, retentionPrice) : Math.min(trail, retentionPrice);
   const effectiveStopR = rOfPrice(input, effectiveStopPrice);
 
   // F6B confirmation state: consecutive closes beyond the base-k trail,
   // recomputed causally per bar (C15 activation-bar parity: bar index >= 14).
   let breachBars = 0;
   for (let i = 0; i < n; i++) {
-    if (i < 14) { breachBars = 0; continue; }
+    if (i < 14) {
+      breachBars = 0;
+      continue;
+    }
     const view = input.candles.slice(0, i + 1);
     const peakI = peakPriceOf(input, i + 1);
     const atrI = atrOf(view, 15);
     const baseTrail = sign === 1 ? peakI - cfg.baseTrailK * atrI : peakI + cfg.baseTrailK * atrI;
-    const breach = sign === 1 ? input.candles[i].close <= baseTrail : input.candles[i].close >= baseTrail;
+    const breach =
+      sign === 1 ? input.candles[i].close <= baseTrail : input.candles[i].close >= baseTrail;
     breachBars = breach ? breachBars + 1 : 0;
   }
   const confirmed = breachBars >= cfg.confirmationBars;
@@ -214,8 +221,9 @@ export function manageAth(input: AtiManagementInput): AtiManagementAction {
   // Normal pullback recognition: pullback from the peak within the ATR
   // budget and continuation still plausible ⇒ hold through (state feeds the
   // lifecycle NORMAL_PULLBACK).
-  const pullbackDepth = sign === 1 ? (peak - last.close) : (last.close - peak);
-  const isNormalPullback = pullbackDepth <= cfg.pullbackAtrFraction * atr15 && (cont === null || cont >= 0.4);
+  const pullbackDepth = sign === 1 ? peak - last.close : last.close - peak;
+  const isNormalPullback =
+    pullbackDepth <= cfg.pullbackAtrFraction * atr15 && (cont === null || cont >= 0.4);
 
   // Partial harvest where economically justified: peak >= 1R and reversal
   // risk elevated ⇒ realize half, let the remainder run under the trail.
@@ -232,11 +240,15 @@ export function manageAth(input: AtiManagementInput): AtiManagementAction {
   }
 
   // Trail exit: base trail crossed AND (F6B) confirmed by consecutive bars.
-  const trailCrossed = n > 14 && (sign === 1 ? last.close <= effectiveStopPrice : last.close >= effectiveStopPrice);
+  const trailCrossed =
+    n > 14 && (sign === 1 ? last.close <= effectiveStopPrice : last.close >= effectiveStopPrice);
   if (trailCrossed && (cfg.confirmationBars <= 1 || confirmed)) {
     return {
       kind: 'CLOSE_FULL',
-      reason: cfg.confirmationBars > 1 ? ATI_REASON_CODES.ATH_TRAIL_CONFIRMED : ATI_REASON_CODES.ATH_TRAIL_C15,
+      reason:
+        cfg.confirmationBars > 1
+          ? ATI_REASON_CODES.ATH_TRAIL_CONFIRMED
+          : ATI_REASON_CODES.ATH_TRAIL_C15,
       explanation:
         `ATH trail exit: ${widened ? 'momentum-widened ' : ''}${k}×ATR15 trail at ` +
         `${effectiveStopR.toFixed(2)}R${cfg.confirmationBars > 1 ? ` confirmed by ${breachBars} consecutive closes` : ''}` +
@@ -291,7 +303,11 @@ export function managePst(input: AtiManagementInput): AtiManagementAction {
   const rev60 = input.forecast?.horizons?.[60]?.reversalProbability ?? null;
   const rev120 = input.forecast?.horizons?.[120]?.reversalProbability ?? null;
   const revMax = rev60 !== null || rev120 !== null ? Math.max(rev60 ?? 0, rev120 ?? 0) : null;
-  if (revMax !== null && revMax >= cfg.reversalExitThreshold && input.peakR >= cfg.protectionActivationR) {
+  if (
+    revMax !== null &&
+    revMax >= cfg.reversalExitThreshold &&
+    input.peakR >= cfg.protectionActivationR
+  ) {
     return {
       kind: 'CLOSE_FULL',
       reason: ATI_REASON_CODES.PST_REVERSAL_EXIT,
@@ -307,9 +323,12 @@ export function managePst(input: AtiManagementInput): AtiManagementAction {
   const min30 = Math.min(...win30.map((c) => c.low));
   const max30 = Math.max(...win30.map((c) => c.high));
   const rangePos = (input.candles[n - 1].close - min30) / Math.max(EPS, max30 - min30);
-  const m15Net = ((input.candles[n - 1].close - input.candles[Math.max(0, n - 16)].close) * sign) / Math.max(EPS, atr15);
-  const structureBroken = (sign === 1 && rangePos <= 0.08 && m15Net < -0.3)
-    || (sign === -1 && rangePos >= 0.92 && m15Net < -0.3);
+  const m15Net =
+    ((input.candles[n - 1].close - input.candles[Math.max(0, n - 16)].close) * sign) /
+    Math.max(EPS, atr15);
+  const structureBroken =
+    (sign === 1 && rangePos <= 0.08 && m15Net < -0.3) ||
+    (sign === -1 && rangePos >= 0.92 && m15Net < -0.3);
   if (structureBroken && input.peakR >= cfg.protectionActivationR) {
     return {
       kind: 'CLOSE_FULL',
@@ -324,7 +343,10 @@ export function managePst(input: AtiManagementInput): AtiManagementAction {
   const peak = peakPriceOf(input);
   const trail = sign === 1 ? peak - cfg.alignedTrailK * atr15 : peak + cfg.alignedTrailK * atr15;
   const trailR = rOfPrice(input, trail);
-  if (n > 14 && (sign === 1 ? input.candles[n - 1].close <= trail : input.candles[n - 1].close >= trail)) {
+  if (
+    n > 14 &&
+    (sign === 1 ? input.candles[n - 1].close <= trail : input.candles[n - 1].close >= trail)
+  ) {
     return {
       kind: 'CLOSE_FULL',
       reason: ATI_REASON_CODES.ATH_TRAIL_C15,
@@ -351,7 +373,10 @@ export function managePst(input: AtiManagementInput): AtiManagementAction {
   };
 }
 
-export const ATI_FAMILY_MANAGERS: Record<AtiStrategyFamily, (input: AtiManagementInput) => AtiManagementAction> = {
+export const ATI_FAMILY_MANAGERS: Record<
+  AtiStrategyFamily,
+  (input: AtiManagementInput) => AtiManagementAction
+> = {
   MPH: manageMph,
   ATH: manageAth,
   PST: managePst,

@@ -62,36 +62,55 @@ const isMandatoryExit = (thesis: ApgThesisVerdict): boolean =>
   thesis.invalid && thesis.severity === 'HARD';
 
 export function decideExit(input: ApgEnsembleInput): ApgDecision {
-  const {
-    facts,
-    features,
-    detector,
-    thesis,
-    givebackFloor,
-    recovery,
-    expectedExitValue,
-    mode,
-    observedAt,
-    previousDecision,
-    decisionId,
-  } = input;
+  const { features, detector, thesis, givebackFloor, recovery, expectedExitValue, mode } = input;
 
-  const reasonCodes: string[] = [];
   const currentR = features.pnlR;
   const peakR = features.peakR;
 
   // ── Fail-closed vetoes (no action can pass while these hold) ────────────
   if (mode === 'DISABLED') {
-    return decision(input, 'HOLD', 'INDETERMINATE', ['VETO_MODE_DISABLED'], 'NOT_DISPATCHED_SHADOW', 0, 1);
+    return decision(
+      input,
+      'HOLD',
+      'INDETERMINATE',
+      ['VETO_MODE_DISABLED'],
+      'NOT_DISPATCHED_SHADOW',
+      0,
+      1,
+    );
   }
   if (!features.availability.initialRiskProven || currentR === null || peakR === null) {
-    return decision(input, 'HOLD', 'INDETERMINATE', ['VETO_RISK_UNPROVEN'], 'NOT_DISPATCHED_SHADOW', 0, 1);
+    return decision(
+      input,
+      'HOLD',
+      'INDETERMINATE',
+      ['VETO_RISK_UNPROVEN'],
+      'NOT_DISPATCHED_SHADOW',
+      0,
+      1,
+    );
   }
   if (!features.availability.m1Candles || !features.availability.m1Fresh) {
-    return decision(input, 'HOLD', 'INDETERMINATE', ['VETO_DATA_UNAVAILABLE'], 'NOT_DISPATCHED_SHADOW', 0, 1);
+    return decision(
+      input,
+      'HOLD',
+      'INDETERMINATE',
+      ['VETO_DATA_UNAVAILABLE'],
+      'NOT_DISPATCHED_SHADOW',
+      0,
+      1,
+    );
   }
   if (!features.availability.brokerMarkFresh) {
-    return decision(input, 'HOLD', 'INDETERMINATE', ['VETO_MARK_STALE'], 'NOT_DISPATCHED_SHADOW', 0, 1);
+    return decision(
+      input,
+      'HOLD',
+      'INDETERMINATE',
+      ['VETO_MARK_STALE'],
+      'NOT_DISPATCHED_SHADOW',
+      0,
+      1,
+    );
   }
 
   // ── Situation resolution (evidence grades; thesis outranks the detector) ─
@@ -107,8 +126,7 @@ export function decideExit(input: ApgEnsembleInput): ApgDecision {
   // ── OPTIONAL exits: everything below is EV-arbitrated ───────────────────
   const evMargin = expectedExitValue.marginOverHoldR;
   const requiredMargin = expectedExitValue.requiredMarginR ?? 0.15;
-  const evQualifies =
-    evMargin !== null && evMargin >= requiredMargin;
+  const evQualifies = evMargin !== null && evMargin >= requiredMargin;
   const classificationUncertain = (detector.uncertainty ?? 0) >= 0.7;
 
   const recoveryToPeak15m = recovery.find((r) => r.target === 'PEAK')?.byHorizon[15] ?? null;
@@ -142,15 +160,24 @@ export function decideExit(input: ApgEnsembleInput): ApgDecision {
   } else if (givebackFloor.shouldProtectNow && !holdSupported) {
     // EV qualifies AND the floor is breached AND the situation is not in the
     // hold family: scale the exit by how much profit there is to protect.
-    candidate = givebackFloor.floorR !== null && currentR > givebackFloor.floorR + 0.15 && peakR >= 0.8
-      ? 'CLOSE_HALF'
-      : 'CLOSE_FULL';
+    candidate =
+      givebackFloor.floorR !== null && currentR > givebackFloor.floorR + 0.15 && peakR >= 0.8
+        ? 'CLOSE_HALF'
+        : 'CLOSE_FULL';
     candidateReasons = ['ACTION_CLOSE_EV_QUALIFIED', 'GIVEBACK_FLOOR_BREACHED'];
-    if (situation === 'MOMENTUM_EXHAUSTION') candidateReasons.unshift('ACTION_CLOSE_MOMENTUM_EXHAUSTION');
-    if (situation === 'ADVERSE_STRUCTURAL_CHANGE' || situation === 'PERSISTENT_REVERSAL' || situation === 'GENUINE_REVERSAL') {
+    if (situation === 'MOMENTUM_EXHAUSTION')
+      candidateReasons.unshift('ACTION_CLOSE_MOMENTUM_EXHAUSTION');
+    if (
+      situation === 'ADVERSE_STRUCTURAL_CHANGE' ||
+      situation === 'PERSISTENT_REVERSAL' ||
+      situation === 'GENUINE_REVERSAL'
+    ) {
       candidateReasons.unshift('ACTION_CLOSE_GENUINE_REVERSAL');
     }
-  } else if (situation === 'MOMENTUM_EXHAUSTION' && expectedExitValue.bestAction === 'TIGHTEN_STOP') {
+  } else if (
+    situation === 'MOMENTUM_EXHAUSTION' &&
+    expectedExitValue.bestAction === 'TIGHTEN_STOP'
+  ) {
     candidate = 'TIGHTEN_STOP';
     candidateReasons = ['ACTION_TIGHTEN_EXHAUSTION', 'ACTION_CLOSE_EV_QUALIFIED'];
   } else if (
@@ -159,7 +186,10 @@ export function decideExit(input: ApgEnsembleInput): ApgDecision {
     expectedExitValue.bestAction === 'CLOSE_FULL'
   ) {
     candidate = 'CLOSE_FULL';
-    candidateReasons = ['ACTION_CLOSE_EV_QUALIFIED', `ACTION_CLOSE_THESIS_INVALIDATED:${thesis.reason}`];
+    candidateReasons = [
+      'ACTION_CLOSE_EV_QUALIFIED',
+      `ACTION_CLOSE_THESIS_INVALIDATED:${thesis.reason}`,
+    ];
   } else if (
     givebackFloor.shouldProtectNow &&
     holdSupported &&
@@ -205,14 +235,15 @@ function withHysteresis(
   required: number,
 ): ApgDecision {
   const { previousDecision, mode } = input;
-  const previousCandidate = previousDecision?.hysteresisState.candidateAction
-    ?? previousDecision?.selectedAction
-    ?? null;
+  const previousCandidate =
+    previousDecision?.hysteresisState.candidateAction ?? previousDecision?.selectedAction ?? null;
   const sameSignalAsPrevious =
     previousDecision !== null &&
     previousCandidate === candidate &&
     previousDecision.situationClass === situation;
-  const consecutive = sameSignalAsPrevious ? (previousDecision?.hysteresisState.consecutiveSignalTicks ?? 0) + 1 : 1;
+  const consecutive = sameSignalAsPrevious
+    ? (previousDecision?.hysteresisState.consecutiveSignalTicks ?? 0) + 1
+    : 1;
 
   if (candidate !== 'HOLD' && consecutive < required) {
     return decision(
@@ -227,9 +258,27 @@ function withHysteresis(
     );
   }
   if (candidate !== 'HOLD' && mode === 'SHADOW') {
-    return decision(input, candidate, situation, [...candidateReasons, 'VETO_MODE_SHADOW'], 'NOT_DISPATCHED_SHADOW', consecutive, required, candidate);
+    return decision(
+      input,
+      candidate,
+      situation,
+      [...candidateReasons, 'VETO_MODE_SHADOW'],
+      'NOT_DISPATCHED_SHADOW',
+      consecutive,
+      required,
+      candidate,
+    );
   }
-  return decision(input, candidate, situation, candidateReasons, 'NOT_DISPATCHED_SHADOW', consecutive, required, candidate);
+  return decision(
+    input,
+    candidate,
+    situation,
+    candidateReasons,
+    'NOT_DISPATCHED_SHADOW',
+    consecutive,
+    required,
+    candidate,
+  );
 }
 
 function decision(

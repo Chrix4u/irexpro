@@ -17,11 +17,7 @@
  * Close/modify authority is delegated to the EXISTING ExecutionService and
  * BrokerService paths — the adapter never calls a broker adapter directly.
  */
-import {
-  ApgDecision,
-  ApgOperatingMode,
-  ApgPositionFacts,
-} from './apg-contracts';
+import { ApgDecision, ApgPositionFacts } from './apg-contracts';
 
 export interface ApgExecutionDelegate {
   /** Existing ExecutionService.closeTrade — CAS-guarded, idempotent, audited. */
@@ -151,7 +147,12 @@ export class ApgExecutionSafetyAdapter {
 
       try {
         if (decision.selectedAction === 'CLOSE_FULL') {
-          await this.delegate.closeTrade(facts.tradeId, facts.userId, 'APG_PROTECTIVE_CLOSE', metadata);
+          await this.delegate.closeTrade(
+            facts.tradeId,
+            facts.userId,
+            'APG_PROTECTIVE_CLOSE',
+            metadata,
+          );
           this.executedDecisionIds.add(decision.decisionId);
           this.markTerminal(facts.positionId);
           return { status: 'DISPATCHED', action: 'CLOSE_FULL', detail: { ...metadata } };
@@ -184,11 +185,19 @@ export class ApgExecutionSafetyAdapter {
             partialLots: half,
           });
           this.executedDecisionIds.add(decision.decisionId);
-          return { status: 'DISPATCHED', action: 'CLOSE_HALF', detail: { ...metadata, partialLots: half } };
+          return {
+            status: 'DISPATCHED',
+            action: 'CLOSE_HALF',
+            detail: { ...metadata, partialLots: half },
+          };
         }
 
         if (decision.selectedAction === 'TIGHTEN_STOP') {
-          if (proposedStopLoss === null || !Number.isFinite(proposedStopLoss) || proposedStopLoss <= 0) {
+          if (
+            proposedStopLoss === null ||
+            !Number.isFinite(proposedStopLoss) ||
+            proposedStopLoss <= 0
+          ) {
             return refused('REFUSED_UNPROVABLE_STATE', { proposedStopLoss });
           }
           const currentStop = await this.delegate.getCurrentStop({
@@ -223,9 +232,17 @@ export class ApgExecutionSafetyAdapter {
           });
           this.executedDecisionIds.add(decision.decisionId);
           if (result.confirmed && result.stopLoss !== null) {
-            return { status: 'CONFIRMED', action: 'TIGHTEN_STOP', detail: { ...metadata, stopLoss: result.stopLoss } };
+            return {
+              status: 'CONFIRMED',
+              action: 'TIGHTEN_STOP',
+              detail: { ...metadata, stopLoss: result.stopLoss },
+            };
           }
-          return { status: 'DISPATCHED', action: 'TIGHTEN_STOP', detail: { ...metadata, brokerConfirmed: false } };
+          return {
+            status: 'DISPATCHED',
+            action: 'TIGHTEN_STOP',
+            detail: { ...metadata, brokerConfirmed: false },
+          };
         }
 
         return { status: 'CONFIRMED', action: 'HOLD', detail: { ...metadata } };

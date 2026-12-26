@@ -39,7 +39,6 @@ import * as path from 'path';
 import { AtiMhpeEngine } from '../src/modules/trading/ati/mhpe/mhpe-engine';
 import { loadAtiMhpeModels } from '../src/modules/trading/ati/mhpe/mhpe-models';
 import {
-  atiExitCostR,
   atiPipSize,
   ATI_INSTRUMENT_SPREAD_PIPS,
   ATI_EXIT_SLIPPAGE_PIPS,
@@ -50,7 +49,6 @@ import { selectStrategy } from '../src/modules/trading/ati/ati-strategy-selector
 import { evaluateCounterPosition } from '../src/modules/trading/ati/ati-counter-engine';
 import {
   ATI_REASON_CODES,
-  AtiHorizonMinutes,
   AtiManagementAction,
   AtiManagementInput,
   AtiRuntimeSettings,
@@ -69,7 +67,14 @@ function flag(name: string): string | null {
   return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : null;
 }
 
-interface CorpusCandle { openTime: string; open: number; high: number; low: number; close: number; spread?: number }
+interface CorpusCandle {
+  openTime: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  spread?: number;
+}
 interface ReplayLifecycle {
   lifecycleId?: string;
   instrument: string;
@@ -89,12 +94,12 @@ type PolicyKey = 'MPH' | 'MPH_P2L' | 'ATH' | 'PST' | 'ISS' | 'ISS_COUNTER';
 
 interface PolicyState {
   exited: boolean;
-  exitR: number | null;        // NET of exit cost (engine convention)
+  exitR: number | null; // NET of exit cost (engine convention)
   exitMinute: number | null;
   reason: string;
-  stopPrice: number;           // current protective stop (starts at original SL)
+  stopPrice: number; // current protective stop (starts at original SL)
   family: AtiStrategyFamily | null; // for ISS policies
-  halfRealizedR?: number;      // blended half-exit bookkeeping
+  halfRealizedR?: number; // blended half-exit bookkeeping
   lastReversalMinute: number | null;
   reversalsToday: number;
   reentriesToday: number;
@@ -112,8 +117,8 @@ interface Outcome {
   direction: string;
   exited: boolean;
   exitMinute: number | null;
-  exitR: number | null;        // primary net R (counter excluded)
-  totalNetR: number | null;    // primary + counter (ISS_COUNTER)
+  exitR: number | null; // primary net R (counter excluded)
+  totalNetR: number | null; // primary + counter (ISS_COUNTER)
   exitReason: string;
   counterKind?: string | null;
   selectedFamily?: string | null;
@@ -188,40 +193,17 @@ class Corpus {
     const view = rows.slice(-count);
     return view.map((r) => ({
       bucketTime: new Date(r.openTime),
-      open: r.open, high: r.high, low: r.low, close: r.close,
+      open: r.open,
+      high: r.high,
+      low: r.low,
+      close: r.close,
       spreadClose: r.spread ?? null,
-      sampleCount: 12, positiveQuoteSampleCount: 12,
-      lastQuoteSampleAt: new Date(r.openTime), source: 'corpus',
+      sampleCount: 12,
+      positiveQuoteSampleCount: 12,
+      lastQuoteSampleAt: new Date(r.openTime),
+      source: 'corpus',
     }));
   }
-}
-
-// ─── Deterministic bootstrap CI (engine parity) ─────────────────────────────
-
-function mulberry32(seed: number) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function bootstrapPairedCi(deltas: number[], seed = 20261225, n = 1000): { mean: number; ci95: [number, number] } {
-  if (deltas.length === 0) return { mean: 0, ci95: [0, 0] };
-  const rand = mulberry32(seed);
-  const means: number[] = [];
-  for (let i = 0; i < n; i++) {
-    let s = 0;
-    for (let j = 0; j < deltas.length; j++) s += deltas[Math.floor(rand() * deltas.length)];
-    means.push(s / deltas.length);
-  }
-  means.sort((a, b) => a - b);
-  return {
-    mean: deltas.reduce((a, b) => a + b, 0) / deltas.length,
-    ci95: [means[Math.floor(0.025 * n)], means[Math.floor(0.975 * n) - 1]],
-  };
 }
 
 // ─── Family policy evaluation per lifecycle ─────────────────────────────────
@@ -299,7 +281,7 @@ const MPH_P2L_PARAMS = {
    *  short-horizon forecast agrees with the position (hold into strength). */
   momTargetBonusR: 0.25,
   /** Hard cap on the scaled target (R). */
-  targetCapR: 0.60,
+  targetCapR: 0.6,
   /** Target FLOOR (R) — the registered repair. The production target is
    *  cost-driven (~0.18–0.20R): costs consume ~30% of every win and the
    *  payoff ratio lands at 0.25–0.27 vs the ~2.0 breakeven requirement at
@@ -307,9 +289,9 @@ const MPH_P2L_PARAMS = {
    *  +0.24→+0.32R, payoff 0.34→0.44 and net −0.136→−0.118R/trade while the
    *  win rate DROPS 0.607→0.582 — a profit-to-loss repair, not a win-rate
    *  patch. 0.8/1.2 floors saturate (identical means) — 0.5 is the knee. */
-  minTargetR: 0.50,
+  minTargetR: 0.5,
   /** Bar-close adverse R that ARMS the hard early stop (stateless re-arm). */
-  armAdverseR: 0.40,
+  armAdverseR: 0.4,
   /** The armed hard stop sits at this adverse-R PRICE level — a barrier
    *  fill realizes ≈ −0.55R − cost instead of the next-open early cut that
    *  realized −0.71R on average (DEV anatomy, doc 20 §2). */
@@ -366,10 +348,10 @@ function manageMphP2L(input: AtiManagementInput): AtiManagementAction {
   // the close is between the arm level and the cut level; the harness
   // never-widens, so the proposal sticks once accepted).
   if (input.currentR <= -MPH_P2L_PARAMS.armAdverseR) {
-    const cutPrice = input.facts.entryPrice
-      - sign * MPH_P2L_PARAMS.cutLevelR * input.stopDistance;
-    if (sign === 1 ? cutPrice < input.candles[n - 1].close
-                   : cutPrice > input.candles[n - 1].close) {
+    const cutPrice = input.facts.entryPrice - sign * MPH_P2L_PARAMS.cutLevelR * input.stopDistance;
+    if (
+      sign === 1 ? cutPrice < input.candles[n - 1].close : cutPrice > input.candles[n - 1].close
+    ) {
       return {
         kind: 'TIGHTEN_STOP',
         proposedStopPrice: cutPrice,
@@ -393,8 +375,10 @@ function manageMphP2L(input: AtiManagementInput): AtiManagementAction {
   // Base target: production MPH geometry (cost-adjusted + volatility floor).
   const costTarget = input.exitCostR * cfg.targetCostMultiple + cfg.minNetHarvestR;
   const volFloor = 0.12 * (atr15 / Math.max(1e-12, input.stopDistance));
-  const baseTarget = Math.min(p2lBaseCapR < 1 ? Math.max(p2lBaseCapR, p2lMinTargetR) : p2lBaseCapR,
-    Math.max(costTarget, volFloor, cfg.minNetHarvestR + input.exitCostR, p2lMinTargetR));
+  const baseTarget = Math.min(
+    p2lBaseCapR < 1 ? Math.max(p2lBaseCapR, p2lMinTargetR) : p2lBaseCapR,
+    Math.max(costTarget, volFloor, cfg.minNetHarvestR + input.exitCostR, p2lMinTargetR),
+  );
 
   // P1: momentum-scaled target — hold into agreement (bigger target),
   // harvest at the base target into opposition/neutral.
@@ -434,12 +418,12 @@ function manageMphP2L(input: AtiManagementInput): AtiManagementAction {
   // tight 0.9×ATR(15) trail from the peak once net-profitable — locks partial
   // gains on pullbacks that never reach the target.
   if (input.currentR >= cfg.trailActivationR + input.exitCostR && atr15 > 0) {
-    const peak = sign === 1
-      ? Math.max(input.facts.entryPrice, ...input.candles.map((c) => c.high))
-      : Math.min(input.facts.entryPrice, ...input.candles.map((c) => c.low));
-    const trail = sign === 1
-      ? peak - cfg.trailAtrFraction * atr15
-      : peak + cfg.trailAtrFraction * atr15;
+    const peak =
+      sign === 1
+        ? Math.max(input.facts.entryPrice, ...input.candles.map((c) => c.high))
+        : Math.min(input.facts.entryPrice, ...input.candles.map((c) => c.low));
+    const trail =
+      sign === 1 ? peak - cfg.trailAtrFraction * atr15 : peak + cfg.trailAtrFraction * atr15;
     const trailR = rOfPriceH(input, trail);
     if (trailR >= input.exitCostR) {
       return {
@@ -456,8 +440,7 @@ function manageMphP2L(input: AtiManagementInput): AtiManagementAction {
   return {
     kind: 'HOLD',
     reason: ATI_REASON_CODES.HOLD_NO_ACTION,
-    explanation:
-      `MPH_P2L holding: gross ${input.currentR.toFixed(2)}R below target ${target.toFixed(2)}R.`,
+    explanation: `MPH_P2L holding: gross ${input.currentR.toFixed(2)}R below target ${target.toFixed(2)}R.`,
   };
 }
 
@@ -469,10 +452,14 @@ async function main() {
   const outDir = flag('out-dir') ?? '';
   const artifactsDir = flag('artifacts-dir');
   const costScale = Number(flag('cost-scale') ?? '1');
-  const policiesArg = (flag('policies') ?? 'MPH,MPH_P2L,ATH,PST,ISS,ISS_COUNTER').split(',').map((s) => s.trim().toUpperCase());
+  const policiesArg = (flag('policies') ?? 'MPH,MPH_P2L,ATH,PST,ISS,ISS_COUNTER')
+    .split(',')
+    .map((s) => s.trim().toUpperCase());
   const userMode = (flag('user-mode') ?? 'INTELLIGENT_AUTOMATIC') as AtiUserStrategyMode;
   if (!lifecyclesPath || !corpusDir || !outDir) {
-    console.error('usage: --lifecycles --corpus-dir --out-dir [--artifacts-dir] [--cost-scale] [--policies] [--user-mode]');
+    console.error(
+      'usage: --lifecycles --corpus-dir --out-dir [--artifacts-dir] [--cost-scale] [--policies] [--user-mode]',
+    );
     process.exit(2);
   }
   COST_SCALE = costScale;
@@ -493,7 +480,8 @@ async function main() {
 
   const corpus = new Corpus(corpusDir);
   const policyKeys = policiesArg.filter((p): p is PolicyKey =>
-    ['MPH', 'MPH_P2L', 'ATH', 'PST', 'ISS', 'ISS_COUNTER'].includes(p));
+    ['MPH', 'MPH_P2L', 'ATH', 'PST', 'ISS', 'ISS_COUNTER'].includes(p),
+  );
 
   const outcomes: Outcome[] = [];
   const forecastCache = new Map<string, ReturnType<AtiMhpeEngine['forecast']>>();
@@ -501,12 +489,18 @@ async function main() {
   let lifecycles = 0;
   let missingCorpus = 0;
 
-  const lines = fs.readFileSync(lifecyclesPath, 'utf-8').split('\n').filter((l) => l.trim());
+  const lines = fs
+    .readFileSync(lifecyclesPath, 'utf-8')
+    .split('\n')
+    .filter((l) => l.trim());
   for (const line of lines) {
     const life = JSON.parse(line) as ReplayLifecycle;
     lifecycles += 1;
     const lifecycleId = life.lifecycleId ?? `${life.instrument}-${life.openedAtISO}`;
-    if (!corpus.has(life.instrument)) { missingCorpus += 1; continue; }
+    if (!corpus.has(life.instrument)) {
+      missingCorpus += 1;
+      continue;
+    }
 
     const sign = life.direction === 'BUY' ? 1 : -1;
     const distance = Math.abs(life.entryPrice - life.stopLoss);
@@ -515,15 +509,25 @@ async function main() {
     const tpR = Math.abs(life.takeProfit - life.entryPrice) / distance;
     const n = life.candles.length;
     const openedMin = new Date(life.openedAtISO).getTime();
-    const bucketISO = (m: number) => new Date(openedMin + m * 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const bucketISO = (m: number) =>
+      new Date(openedMin + m * 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
     const states = new Map<PolicyKey, PolicyState>();
     for (const p of policyKeys) {
       states.set(p, {
-        exited: false, exitR: null, exitMinute: null, reason: 'RUN_TO_END',
-        stopPrice: life.stopLoss, family: p === 'MPH' || p === 'MPH_P2L' ? 'MPH' : p === 'ATH' ? 'ATH' : p === 'PST' ? 'PST' : null,
-        lastReversalMinute: null, reversalsToday: 0, reentriesToday: 0, consecutiveFlips: 0,
-        counterNetR: null, counterKind: null,
+        exited: false,
+        exitR: null,
+        exitMinute: null,
+        reason: 'RUN_TO_END',
+        stopPrice: life.stopLoss,
+        family:
+          p === 'MPH' || p === 'MPH_P2L' ? 'MPH' : p === 'ATH' ? 'ATH' : p === 'PST' ? 'PST' : null,
+        lastReversalMinute: null,
+        reversalsToday: 0,
+        reentriesToday: 0,
+        consecutiveFlips: 0,
+        counterNetR: null,
+        counterKind: null,
       });
     }
 
@@ -543,27 +547,42 @@ async function main() {
       for (const [key, st] of states) {
         if (st.exited) continue;
         if (barrier === 'SL') {
-          st.exited = true; st.exitMinute = m; st.exitR = -1 - exitCost; st.reason = 'STOP';
+          st.exited = true;
+          st.exitMinute = m;
+          st.exitR = -1 - exitCost;
+          st.reason = 'STOP';
           continue;
         }
         if (barrier === 'TP') {
-          st.exited = true; st.exitMinute = m; st.exitR = tpR - exitCost; st.reason = 'TP';
+          st.exited = true;
+          st.exitMinute = m;
+          st.exitR = tpR - exitCost;
+          st.reason = 'TP';
           continue;
         }
         // Protective-stop touch (tightened stops fill at the stop).
         const hitStop = sign === 1 ? raw.l <= st.stopPrice : raw.h >= st.stopPrice;
         if (hitStop && st.stopPrice !== life.stopLoss) {
           const r = ((st.stopPrice - life.entryPrice) * sign) / distance;
-          st.exited = true; st.exitMinute = m; st.exitR = r - exitCost;
+          st.exited = true;
+          st.exitMinute = m;
+          st.exitR = r - exitCost;
           st.reason = key.startsWith('ISS') ? `ATI_${st.family}_STOP` : `ATI_${key}_STOP`;
           continue;
         }
 
         // ── ATI decision on this closed bar ──────────────────────────────
         const postEntry = life.candles.slice(0, m + 1).map((c) => ({
-          bucketTime: new Date(c.t), open: c.o, high: c.h, low: c.l, close: c.c,
-          spreadClose: c.spread ?? null, sampleCount: 12, positiveQuoteSampleCount: 12,
-          lastQuoteSampleAt: new Date(c.t), source: 'replay',
+          bucketTime: new Date(c.t),
+          open: c.o,
+          high: c.h,
+          low: c.l,
+          close: c.c,
+          spreadClose: c.spread ?? null,
+          sampleCount: 12,
+          positiveQuoteSampleCount: 12,
+          lastQuoteSampleAt: new Date(c.t),
+          source: 'replay',
         })) as ApgM1Candle[];
 
         // Shared forecast from the instrument stream (with pre-entry context).
@@ -590,14 +609,24 @@ async function main() {
           if (st.family === null || m === 0) {
             const selection = selectStrategy({
               facts: {
-                positionId: lifecycleId, tradeId: lifecycleId, userId: 'replay',
-                brokerConnectionId: 'replay', accountKey: 'replay',
-                accountType: life.accountType ?? 'DEMO', accountCurrency: life.accountCurrency ?? 'USD',
-                brokerId: 'pepperstone-ctrader', instrument: life.instrument,
-                direction: life.direction, lotSize: 0.05, entryPrice: life.entryPrice,
-                originalStopLoss: life.stopLoss, originalTakeProfit: life.takeProfit,
-                openedAt: new Date(life.openedAtISO), initialRiskPnl: life.initialRiskPnl,
-                strategyRoute: life.strategyRoute ?? null, isM1Strategy: true,
+                positionId: lifecycleId,
+                tradeId: lifecycleId,
+                userId: 'replay',
+                brokerConnectionId: 'replay',
+                accountKey: 'replay',
+                accountType: life.accountType ?? 'DEMO',
+                accountCurrency: life.accountCurrency ?? 'USD',
+                brokerId: 'pepperstone-ctrader',
+                instrument: life.instrument,
+                direction: life.direction,
+                lotSize: 0.05,
+                entryPrice: life.entryPrice,
+                originalStopLoss: life.stopLoss,
+                originalTakeProfit: life.takeProfit,
+                openedAt: new Date(life.openedAtISO),
+                initialRiskPnl: life.initialRiskPnl,
+                strategyRoute: life.strategyRoute ?? null,
+                isM1Strategy: true,
               },
               forecast,
               regime: 'RANGE',
@@ -614,17 +643,27 @@ async function main() {
 
         const family = st.family ?? 'ATH';
         const managementInput = buildManagementInput(
-          family, life, postEntry, m, forecast, settings, exitCost, distance,
+          family,
+          life,
+          postEntry,
+          m,
+          forecast,
+          settings,
+          exitCost,
+          distance,
         );
-        const action = key === 'MPH_P2L'
-          ? manageMphP2L(managementInput)
-          : ATI_FAMILY_MANAGERS[family](managementInput);
+        const action =
+          key === 'MPH_P2L'
+            ? manageMphP2L(managementInput)
+            : ATI_FAMILY_MANAGERS[family](managementInput);
 
         if (action.kind === 'CLOSE_FULL' || action.kind === 'HARVEST_FULL') {
           const next = life.candles[m + 1];
           const fillPrice = next ? next.o : life.candles[n - 1].c;
           const r = (sign * (fillPrice - life.entryPrice)) / distance - exitCost;
-          st.exited = true; st.exitMinute = m; st.exitR = r;
+          st.exited = true;
+          st.exitMinute = m;
+          st.exitR = r;
           st.reason = `ATI_${family}_${action.reason}`;
         } else if (action.kind === 'HARVEST_HALF') {
           // Blended half-realized + half-continues (engine CLOSE_HALF parity).
@@ -633,14 +672,16 @@ async function main() {
             const fillPrice = next ? next.o : life.candles[n - 1].c;
             st.halfRealizedR = ((sign * (fillPrice - life.entryPrice)) / distance - exitCost) / 2;
             // Lock the realized half at breakeven-ish: stop at the fill.
-            st.stopPrice = sign === 1 ? Math.max(st.stopPrice, fillPrice) : Math.min(st.stopPrice, fillPrice);
+            st.stopPrice =
+              sign === 1 ? Math.max(st.stopPrice, fillPrice) : Math.min(st.stopPrice, fillPrice);
             st.reason = `ATI_${family}_HALF`;
           }
         } else if (action.kind === 'TIGHTEN_STOP' && action.proposedStopPrice !== undefined) {
           // Never-widen (proposal must move the stop toward the price).
-          const tighter = sign === 1
-            ? action.proposedStopPrice > st.stopPrice && action.proposedStopPrice < raw.c
-            : action.proposedStopPrice < st.stopPrice && action.proposedStopPrice > raw.c;
+          const tighter =
+            sign === 1
+              ? action.proposedStopPrice > st.stopPrice && action.proposedStopPrice < raw.c
+              : action.proposedStopPrice < st.stopPrice && action.proposedStopPrice > raw.c;
           if (tighter) st.stopPrice = action.proposedStopPrice;
         }
       }
@@ -651,7 +692,10 @@ async function main() {
       if (!st.exited) {
         const last = life.candles[n - 1];
         const r = (sign * (last.c - life.entryPrice)) / distance - exitCost;
-        st.exited = true; st.exitMinute = n - 1; st.exitR = r; st.reason = 'RUN_TO_END';
+        st.exited = true;
+        st.exitMinute = n - 1;
+        st.exitR = r;
+        st.reason = 'RUN_TO_END';
       }
       if (st.halfRealizedR !== undefined) {
         st.exitR = (st.exitR ?? 0) / 2 + st.halfRealizedR;
@@ -663,17 +707,28 @@ async function main() {
         const exitMinute = st.exitMinute ?? n - 1;
         const counterISO = bucketISO(exitMinute + 1);
         const stream = corpus.closedBefore(life.instrument, counterISO, 240);
-        const forecast = stream.length >= 20 ? engine.forecast(life.instrument, stream, counterISO) : null;
+        const forecast =
+          stream.length >= 20 ? engine.forecast(life.instrument, stream, counterISO) : null;
         const evaluation = evaluateCounterPosition({
           facts: {
-            positionId: lifecycleId, tradeId: lifecycleId, userId: 'replay',
-            brokerConnectionId: 'replay', accountKey: 'replay',
-            accountType: life.accountType ?? 'DEMO', accountCurrency: life.accountCurrency ?? 'USD',
-            brokerId: 'pepperstone-ctrader', instrument: life.instrument,
-            direction: life.direction, lotSize: 0.05, entryPrice: life.entryPrice,
-            originalStopLoss: life.stopLoss, originalTakeProfit: life.takeProfit,
-            openedAt: new Date(life.openedAtISO), initialRiskPnl: life.initialRiskPnl,
-            strategyRoute: life.strategyRoute ?? null, isM1Strategy: true,
+            positionId: lifecycleId,
+            tradeId: lifecycleId,
+            userId: 'replay',
+            brokerConnectionId: 'replay',
+            accountKey: 'replay',
+            accountType: life.accountType ?? 'DEMO',
+            accountCurrency: life.accountCurrency ?? 'USD',
+            brokerId: 'pepperstone-ctrader',
+            instrument: life.instrument,
+            direction: life.direction,
+            lotSize: 0.05,
+            entryPrice: life.entryPrice,
+            originalStopLoss: life.stopLoss,
+            originalTakeProfit: life.takeProfit,
+            openedAt: new Date(life.openedAtISO),
+            initialRiskPnl: life.initialRiskPnl,
+            strategyRoute: life.strategyRoute ?? null,
+            isM1Strategy: true,
           },
           forecast,
           primaryRealizedNetR: st.exitR ?? 0,
@@ -694,12 +749,16 @@ async function main() {
           if (entryBar) {
             const cEntry = entryBar.open;
             const cStop = cEntry - cSign * distance;
-            const cCost = entryCostR(life.instrument, distance) + exitCostR(life.instrument, distance);
+            const cCost =
+              entryCostR(life.instrument, distance) + exitCostR(life.instrument, distance);
             let counterR: number | null = null;
             for (let i = 1; i < Math.min(31, afterExit.length); i++) {
               const b = afterExit[i];
               const hitSl = cSign === 1 ? b.low <= cStop : b.high >= cStop;
-              if (hitSl) { counterR = -1 - cCost; break; }
+              if (hitSl) {
+                counterR = -1 - cCost;
+                break;
+              }
             }
             if (counterR === null) {
               const exitBar = afterExit[Math.min(30, afterExit.length - 1)] ?? entryBar;
@@ -720,9 +779,10 @@ async function main() {
         exited: st.exited,
         exitMinute: st.exitMinute,
         exitR: Number((st.exitR ?? 0).toFixed(4)),
-        totalNetR: st.counterNetR !== null && st.counterNetR !== undefined
-          ? Number(((st.exitR ?? 0) + st.counterNetR).toFixed(4))
-          : Number((st.exitR ?? 0).toFixed(4)),
+        totalNetR:
+          st.counterNetR !== null && st.counterNetR !== undefined
+            ? Number(((st.exitR ?? 0) + st.counterNetR).toFixed(4))
+            : Number((st.exitR ?? 0).toFixed(4)),
         exitReason: st.reason,
         counterKind: st.counterKind ?? null,
         selectedFamily: st.family ?? null,
@@ -772,7 +832,9 @@ async function main() {
     const losses = -rs.filter((r) => r < 0).reduce((a, b) => a + b, 0);
     const mean = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : 0;
     // Drawdown on the chronological cumulative curve.
-    let cum = 0; let peak = 0; let mdd = 0;
+    let cum = 0;
+    let peak = 0;
+    let mdd = 0;
     for (const o of [...rows].sort((a, b) => a.openedAtISO.localeCompare(b.openedAtISO))) {
       cum += o.exitR ?? 0;
       if (cum > peak) peak = cum;
@@ -790,7 +852,8 @@ async function main() {
     }
     const familyCounts: Record<string, number> = {};
     for (const o of rows) {
-      if (o.selectedFamily) familyCounts[o.selectedFamily] = (familyCounts[o.selectedFamily] ?? 0) + 1;
+      if (o.selectedFamily)
+        familyCounts[o.selectedFamily] = (familyCounts[o.selectedFamily] ?? 0) + 1;
     }
     const counterKinds: Record<string, number> = {};
     for (const o of rows) {
@@ -811,12 +874,19 @@ async function main() {
   }
 
   fs.writeFileSync(path.join(outDir, 'ati-summary.json'), JSON.stringify(summary, null, 2));
-  console.log(`lifecycles=${lifecycles} missingCorpus=${missingCorpus} outcomes=${outcomes.length}`);
+  console.log(
+    `lifecycles=${lifecycles} missingCorpus=${missingCorpus} outcomes=${outcomes.length}`,
+  );
   console.log(`forecasts: computed=${forecastStats.computed} cacheHits=${forecastStats.cacheHits}`);
   for (const p of policyKeys) {
-    const s = (summary.perPolicy as Record<string, { n: number; meanNetR: number; totalNetR: number }>)[p];
+    const s = (
+      summary.perPolicy as Record<string, { n: number; meanNetR: number; totalNetR: number }>
+    )[p];
     console.log(`  ${p}: n=${s.n} meanR=${s.meanNetR} totalR=${s.totalNetR}`);
   }
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

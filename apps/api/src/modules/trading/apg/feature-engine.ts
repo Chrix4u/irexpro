@@ -17,7 +17,6 @@ import {
   ApgM1Candle,
   ApgPathTelemetry,
   ApgPositionFacts,
-  ApgRecoveryHorizonMinutes,
 } from './apg-contracts';
 import type { ApgLifecycleSnapshot } from './position-lifecycle';
 
@@ -118,27 +117,17 @@ function emaSlope(bars: ComposedBar[], period: number, slopeBars: number): numbe
     if (emas.length > slopeBars + 1) break;
   }
   const slope = emas[emas.length - 1] - emas[emas.length - 1 - slopeBars];
-  const avgRange = bars
-    .slice(0, slopeBars + 1)
-    .reduce((a, b) => a + (b.high - b.low), 0) / (slopeBars + 1);
+  const avgRange =
+    bars.slice(0, slopeBars + 1).reduce((a, b) => a + (b.high - b.low), 0) / (slopeBars + 1);
   if (avgRange <= 0) return null;
   return slope / avgRange;
 }
 
-function rsi(closes: number[], period: number): number | null {
-  if (closes.length < period + 1) return null;
-  let gains = 0;
-  let losses = 0;
-  for (let i = closes.length - period; i < closes.length; i++) {
-    const delta = closes[i] - closes[i - 1];
-    if (delta >= 0) gains += delta;
-    else losses -= delta;
-  }
-  if (gains + losses === 0) return 50;
-  return 100 * (gains / period) / (gains / period + losses / period);
-}
-
-function atrR(candles: ApgM1Candle[], period: number, riskPriceDistance: number | null): number | null {
+function atrR(
+  candles: ApgM1Candle[],
+  period: number,
+  riskPriceDistance: number | null,
+): number | null {
   if (candles.length < period || riskPriceDistance === null || riskPriceDistance <= 0) return null;
   let sum = 0;
   for (let i = 0; i < period; i++) sum += candles[i].high - candles[i].low;
@@ -154,7 +143,10 @@ function realizedVolR(
   if (candles.length < period + 1 || riskPriceDistance === null || riskPriceDistance <= 0) {
     return null;
   }
-  const closes = candles.slice(0, period + 1).map((c) => c.close).reverse();
+  const closes = candles
+    .slice(0, period + 1)
+    .map((c) => c.close)
+    .reverse();
   const returns: number[] = [];
   for (let i = 1; i < closes.length; i++) returns.push(sign * (closes[i] - closes[i - 1]));
   const mean = returns.reduce((a, b) => a + b, 0) / returns.length;
@@ -185,7 +177,8 @@ function barBreaksStructure(bars: ComposedBar[], sign: number, lookback: number)
   let lastPivot = pivot(window[1]);
   let lastPeak = peak(window[1]);
   for (let i = 2; i < window.length; i++) {
-    lastPivot = sign > 0 ? Math.max(lastPivot, pivot(window[i])) : Math.min(lastPivot, pivot(window[i]));
+    lastPivot =
+      sign > 0 ? Math.max(lastPivot, pivot(window[i])) : Math.min(lastPivot, pivot(window[i]));
     lastPeak = sign > 0 ? Math.max(lastPeak, peak(window[i])) : Math.min(lastPeak, peak(window[i]));
   }
   const latest = window[0];
@@ -198,7 +191,12 @@ function barBreaksStructure(bars: ComposedBar[], sign: number, lookback: number)
 /** v2: completed M5 bars since the most recent structure break (null when the
  *  window is too short or no break is present in it). Fresh breaks (age 0–1)
  *  are unconfirmed; aged breaks that persisted are stronger evidence. */
-function breakAgeBars(bars: ComposedBar[], sign: number, lookback: number, maxScan: number): number | null {
+function breakAgeBars(
+  bars: ComposedBar[],
+  sign: number,
+  lookback: number,
+  maxScan: number,
+): number | null {
   if (bars.length < lookback + 2) return null;
   for (let offset = 0; offset < Math.min(maxScan, bars.length - lookback - 2); offset++) {
     const broke = barBreaksStructure(bars.slice(offset), sign, lookback);
@@ -224,7 +222,8 @@ const RISK_DISTANCE_FALLBACK = (facts: ApgPositionFacts): number | null => {
 export function buildApgFeatureVector(input: ApgFeatureInput): ApgFeatureVector {
   const { facts, mark, lifecycle, telemetry, m1Candles, observedAt } = input;
   const sign = directionSign(facts.direction);
-  const risk = facts.initialRiskPnl !== null && facts.initialRiskPnl > 0 ? facts.initialRiskPnl : null;
+  const risk =
+    facts.initialRiskPnl !== null && facts.initialRiskPnl > 0 ? facts.initialRiskPnl : null;
   const riskPriceDistance = RISK_DISTANCE_FALLBACK(facts);
 
   const completed = m1Candles.filter((c) => isCompletedM1(c, observedAt));
@@ -239,14 +238,16 @@ export function buildApgFeatureVector(input: ApgFeatureInput): ApgFeatureVector 
 
   const spreads = completed
     .slice(0, 60)
-    .map((c) => (c.spreadClose ?? null))
+    .map((c) => c.spreadClose ?? null)
     .filter((s): s is number => s !== null && s > 0);
   const currentSpread = fresh[0]?.spreadClose ?? null;
   const spreadObserved = spreads.length >= 10 && currentSpread !== null && currentSpread > 0;
   const medianSpread =
     spreads.length > 0 ? [...spreads].sort((a, b) => a - b)[Math.floor(spreads.length / 2)] : null;
   const spreadExpansionRatio =
-    spreadObserved && medianSpread !== null && medianSpread > 0 ? currentSpread! / medianSpread : null;
+    spreadObserved && medianSpread !== null && medianSpread > 0
+      ? currentSpread! / medianSpread
+      : null;
 
   // M1 momentum (latest completed bar evidence).
   const latest = completed[0] ?? null;
@@ -259,13 +260,19 @@ export function buildApgFeatureVector(input: ApgFeatureInput): ApgFeatureVector 
       : null;
   const adverseBars = completed
     .slice(0, 3)
-    .filter((c) => bodyPressure(c, sign) !== null && (bodyPressure(c, sign) as number) < -0.2).length;
+    .filter(
+      (c) => bodyPressure(c, sign) !== null && (bodyPressure(c, sign) as number) < -0.2,
+    ).length;
   const recentRanges = completed.slice(0, 20).map((c) => c.high - c.low);
-  const avgRange = recentRanges.length >= 10 ? recentRanges.reduce((a, b) => a + b, 0) / recentRanges.length : null;
+  const avgRange =
+    recentRanges.length >= 10
+      ? recentRanges.reduce((a, b) => a + b, 0) / recentRanges.length
+      : null;
   const rangeExpansion =
     latest && avgRange !== null && avgRange > 0 ? (latest.high - latest.low) / avgRange : null;
   const closeVsMid = latest
-    ? (2 * latest.close - latest.high - latest.low) / Math.max(1e-9, latest.high - latest.low) * sign
+    ? ((2 * latest.close - latest.high - latest.low) / Math.max(1e-9, latest.high - latest.low)) *
+      sign
     : null;
 
   // Composed higher timeframes from the same M1 stream.
@@ -279,8 +286,13 @@ export function buildApgFeatureVector(input: ApgFeatureInput): ApgFeatureVector 
   const m15Slope = emaSlope(m15Bars, 8, 2);
   const h1Slope = emaSlope(h1Bars, 8, 2);
   const h4Slope = emaSlope(h4Bars, 8, 1);
-  const m5Pressure = m5Bars[0] ? ((sign * (m5Bars[0].close - m5Bars[0].open)) / Math.max(1e-9, m5Bars[0].high - m5Bars[0].low)) : null;
-  const m15Pressure = m15Bars[0] ? ((sign * (m15Bars[0].close - m15Bars[0].open)) / Math.max(1e-9, m15Bars[0].high - m15Bars[0].low)) : null;
+  const m5Pressure = m5Bars[0]
+    ? (sign * (m5Bars[0].close - m5Bars[0].open)) / Math.max(1e-9, m5Bars[0].high - m5Bars[0].low)
+    : null;
+  const m15Pressure = m15Bars[0]
+    ? (sign * (m15Bars[0].close - m15Bars[0].open)) /
+      Math.max(1e-9, m15Bars[0].high - m15Bars[0].low)
+    : null;
 
   // Volatility.
   const atr = atrR(completed, 14, riskPriceDistance);
@@ -324,10 +336,15 @@ export function buildApgFeatureVector(input: ApgFeatureInput): ApgFeatureVector 
   // Profit velocity over the last 5 minutes, R/minute (v2: also the PRIOR
   // 5-minute window, for deceleration detection).
   const velocityOf = (fromOffset: number, toOffset: number): number | null => {
-    if (risk === null || completed.length <= Math.max(fromOffset, toOffset) || riskPriceDistance === null) return null;
+    if (
+      risk === null ||
+      completed.length <= Math.max(fromOffset, toOffset) ||
+      riskPriceDistance === null
+    )
+      return null;
     const p1 = completed[toOffset].close;
     const p0 = completed[fromOffset].close;
-    return ((sign * (p1 - p0)) / riskPriceDistance) / Math.max(1, fromOffset - toOffset);
+    return (sign * (p1 - p0)) / riskPriceDistance / Math.max(1, fromOffset - toOffset);
   };
   const profitVelocityR = velocityOf(5, 0);
   const profitVelocityPrevR = velocityOf(10, 5);

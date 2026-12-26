@@ -28,7 +28,12 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import type { ApgObserveInput } from '../apg/apg-integration.service';
-import { ApgBrokerMark, ApgFeatureVector, ApgM1Candle, ApgPositionFacts } from '../apg/apg-contracts';
+import {
+  ApgBrokerMark,
+  ApgFeatureVector,
+  ApgM1Candle,
+  ApgPositionFacts,
+} from '../apg/apg-contracts';
 import { apgMarketRegime } from '../apg/model-adapters';
 
 import {
@@ -54,12 +59,7 @@ import { atiExitCostR } from './mhpe/market-features';
 import { ATI_FAMILY_MANAGERS } from './ati-strategies';
 import { selectStrategy } from './ati-strategy-selector';
 import { evaluateCounterPosition } from './ati-counter-engine';
-import {
-  isTerminal,
-  seedFromBroker,
-  withTransition,
-} from './ati-lifecycle';
-import { AtiDecisionEvidenceEntity } from './ati-decision-evidence.entity';
+import { isTerminal, seedFromBroker, withTransition } from './ati-lifecycle';
 import { AtiDecisionEvidenceService } from './ati-decision-evidence.service';
 
 const M1_LOAD_LIMIT = 300;
@@ -97,7 +97,16 @@ export class AtiOrchestratorService {
   private readonly peakRByPosition = new Map<string, number>();
   private readonly currentRByPosition = new Map<string, number>();
   private readonly userStrategyModes = new Map<string, AtiUserStrategyMode>();
-  private readonly counterState = new Map<string, { lastReversalMinuteISO: string | null; reversalsToday: number; reentriesToday: number; consecutiveFlips: number; lastDirection: 'BUY' | 'SELL' | null }>();
+  private readonly counterState = new Map<
+    string,
+    {
+      lastReversalMinuteISO: string | null;
+      reversalsToday: number;
+      reentriesToday: number;
+      consecutiveFlips: number;
+      lastDirection: 'BUY' | 'SELL' | null;
+    }
+  >();
 
   constructor(
     private readonly dataSource: DataSource,
@@ -135,13 +144,20 @@ export class AtiOrchestratorService {
 
   /** §9: user strategy mode override per user+account type (DB-loaded by the
    *  status controller; registered here for the decision pipeline). */
-  registerUserStrategyMode(userId: string, accountType: 'DEMO' | 'LIVE', mode: AtiUserStrategyMode): void {
+  registerUserStrategyMode(
+    userId: string,
+    accountType: 'DEMO' | 'LIVE',
+    mode: AtiUserStrategyMode,
+  ): void {
     this.userStrategyModes.set(`${userId}|${accountType}`, mode);
   }
 
   /** Called by the deployed loop; never throws, never delays materially. */
   observePosition(input: ApgObserveInput): Promise<void> {
-    if (this.settings.orchestrator === 'DISABLED' && this.settings.orchestratorLive === 'DISABLED') {
+    if (
+      this.settings.orchestrator === 'DISABLED' &&
+      this.settings.orchestratorLive === 'DISABLED'
+    ) {
       return Promise.resolve();
     }
     const previous = this.locks.get(input.positionId) ?? Promise.resolve();
@@ -214,9 +230,14 @@ export class AtiOrchestratorService {
       const win = candles.slice(-15);
       return win.reduce((a, c) => a + (c.high - c.low), 0) / Math.max(1, win.length);
     })();
-    const realizedVolR = atr15 > 0
-      ? Math.abs(candles[candles.length - 1].close - candles[Math.max(0, candles.length - 30)].close) / atr15 / Math.sqrt(30)
-      : 0;
+    const realizedVolR =
+      atr15 > 0
+        ? Math.abs(
+            candles[candles.length - 1].close - candles[Math.max(0, candles.length - 30)].close,
+          ) /
+          atr15 /
+          Math.sqrt(30)
+        : 0;
     const regime = apgMarketRegime(
       {
         volatility: { realizedVolR },
@@ -228,12 +249,19 @@ export class AtiOrchestratorService {
 
     // ── Position R references (engine conventions, gross R). ───────────────
     const stopDistance = Math.abs(input.entryPrice - (input.originalStopLoss || input.entryPrice));
-    const exitCostR = atiExitCostR(input.instrument, stopDistance || forecast?.referenceStopDistance || 1);
+    const exitCostR = atiExitCostR(
+      input.instrument,
+      stopDistance || forecast?.referenceStopDistance || 1,
+    );
     const sign = input.direction === 'BUY' ? 1 : -1;
-    const currentR = stopDistance > 0 ? (sign * (input.mark.currentPrice - input.entryPrice)) / stopDistance : 0;
+    const currentR =
+      stopDistance > 0 ? (sign * (input.mark.currentPrice - input.entryPrice)) / stopDistance : 0;
     let peakR = currentR;
     for (const c of candles) {
-      const r = stopDistance > 0 ? (sign * ((sign === 1 ? c.high : c.low) - input.entryPrice)) / stopDistance : 0;
+      const r =
+        stopDistance > 0
+          ? (sign * ((sign === 1 ? c.high : c.low) - input.entryPrice)) / stopDistance
+          : 0;
       if (r > peakR) peakR = r;
     }
 
@@ -246,7 +274,8 @@ export class AtiOrchestratorService {
     const lifecycleBefore: AtiLifecycleState = lifecycle.state;
 
     // ── ISS selection (first tick after open; re-evaluated on transitions).──
-    const userMode = this.userStrategyModes.get(`${input.userId}|${input.accountType}`) ?? 'INTELLIGENT_AUTOMATIC';
+    const userMode =
+      this.userStrategyModes.get(`${input.userId}|${input.accountType}`) ?? 'INTELLIGENT_AUTOMATIC';
     let selection: AtiStrategySelection | null = null;
     if (lifecycle.state === 'POSITION_OPEN' || lifecycle.activeFamily === null) {
       selection = selectStrategy({
@@ -284,7 +313,9 @@ export class AtiOrchestratorService {
     try {
       action = ATI_FAMILY_MANAGERS[family](manageInput);
     } catch (error) {
-      this.logger.warn(`ATI family policy error position=${input.positionId}: ${(error as Error).message}`);
+      this.logger.warn(
+        `ATI family policy error position=${input.positionId}: ${(error as Error).message}`,
+      );
       action = {
         kind: 'HOLD',
         reason: ATI_REASON_CODES.HOLD_NO_ACTION,
@@ -296,7 +327,13 @@ export class AtiOrchestratorService {
     const targetState = this.mapState(lifecycle.state, action, forecast, currentR, peakR);
     let transitionApplied = false;
     if (targetState !== lifecycle.state) {
-      const result = withTransition(lifecycle, targetState, decisionMinuteISO, decisionId, action.reason);
+      const result = withTransition(
+        lifecycle,
+        targetState,
+        decisionMinuteISO,
+        decisionId,
+        action.reason,
+      );
       lifecycle = result.snapshot;
       transitionApplied = result.applied;
       this.lifecycles.set(input.positionId, lifecycle);
@@ -307,13 +344,26 @@ export class AtiOrchestratorService {
     const counterMode = effectiveMode(this.settings, input.accountType, 'counterEngine');
     if (
       counterMode !== 'DISABLED' &&
-      (action.kind === 'CLOSE_FULL' || action.kind === 'HARVEST_FULL' || lifecycle.state === 'CLOSE_RECOMMENDED')
+      (action.kind === 'CLOSE_FULL' ||
+        action.kind === 'HARVEST_FULL' ||
+        lifecycle.state === 'CLOSE_RECOMMENDED')
     ) {
       const cs = this.counterState.get(input.instrument) ?? {
-        lastReversalMinuteISO: null, reversalsToday: 0, reentriesToday: 0, consecutiveFlips: 0, lastDirection: null,
+        lastReversalMinuteISO: null,
+        reversalsToday: 0,
+        reentriesToday: 0,
+        consecutiveFlips: 0,
+        lastDirection: null,
       };
       const minutesAgo = cs.lastReversalMinuteISO
-        ? Math.max(0, Math.round((new Date(decisionMinuteISO).getTime() - new Date(cs.lastReversalMinuteISO).getTime()) / 60000))
+        ? Math.max(
+            0,
+            Math.round(
+              (new Date(decisionMinuteISO).getTime() -
+                new Date(cs.lastReversalMinuteISO).getTime()) /
+                60000,
+            ),
+          )
         : null;
       counter = evaluateCounterPosition({
         facts,
@@ -329,14 +379,23 @@ export class AtiOrchestratorService {
       if (counter.kind === 'CONFIRMED_REVERSAL') {
         cs.lastReversalMinuteISO = decisionMinuteISO;
         cs.reversalsToday += 1;
-        cs.consecutiveFlips = cs.lastDirection && cs.lastDirection !== counter.counterDirection ? cs.consecutiveFlips + 1 : 0;
+        cs.consecutiveFlips =
+          cs.lastDirection && cs.lastDirection !== counter.counterDirection
+            ? cs.consecutiveFlips + 1
+            : 0;
         cs.lastDirection = counter.counterDirection;
       } else if (counter.kind === 'SAME_DIRECTION_REENTRY') {
         cs.reentriesToday += 1;
         cs.consecutiveFlips = 0;
       }
       this.counterState.set(input.instrument, cs);
-      const closeState = withTransition(lifecycle, 'COUNTER_ENTRY_EVALUATION', decisionMinuteISO, decisionId, counter.kind);
+      const closeState = withTransition(
+        lifecycle,
+        'COUNTER_ENTRY_EVALUATION',
+        decisionMinuteISO,
+        decisionId,
+        counter.kind,
+      );
       if (closeState.applied) lifecycle = closeState.snapshot;
     }
 
@@ -354,11 +413,18 @@ export class AtiOrchestratorService {
       try {
         const brokerStop = await this.delegate.getCurrentStop(input.positionId);
         const price = input.mark.currentPrice;
-        const tighter = input.direction === 'BUY'
-          ? action.proposedStopPrice > (brokerStop ?? -Infinity) && action.proposedStopPrice < price
-          : action.proposedStopPrice < (brokerStop ?? Infinity) && action.proposedStopPrice > price;
+        const tighter =
+          input.direction === 'BUY'
+            ? action.proposedStopPrice > (brokerStop ?? -Infinity) &&
+              action.proposedStopPrice < price
+            : action.proposedStopPrice < (brokerStop ?? Infinity) &&
+              action.proposedStopPrice > price;
         if (tighter) {
-          await this.delegate.modifyProtectiveStop(input.positionId, action.proposedStopPrice, action.reason);
+          await this.delegate.modifyProtectiveStop(
+            input.positionId,
+            action.proposedStopPrice,
+            action.reason,
+          );
           executed = true;
         } else {
           executionRefusalReason = ATI_REASON_CODES.NEVER_WIDEN_HELD;
@@ -370,7 +436,13 @@ export class AtiOrchestratorService {
       try {
         await this.delegate.closeTrade(input.tradeId, input.userId, `ATI_${action.reason}`);
         executed = true;
-        const executing = withTransition(lifecycle, 'CLOSE_EXECUTING', decisionMinuteISO, decisionId, action.reason);
+        const executing = withTransition(
+          lifecycle,
+          'CLOSE_EXECUTING',
+          decisionMinuteISO,
+          decisionId,
+          action.reason,
+        );
         if (executing.applied) lifecycle = executing.snapshot;
       } catch (error) {
         executionRefusalReason = `DISPATCH_ERROR:${(error as Error).message}`;
@@ -442,7 +514,11 @@ export class AtiOrchestratorService {
         mode: record.mode,
         dominantDirection: fs?.dominantDirection ?? null,
         dominantConfidence: fs?.dominantConfidence ?? null,
-        expectedNetR: { h5: fs?.h5NetR ?? null, h15: fs?.h15NetR ?? null, h30: fs?.h30NetR ?? null },
+        expectedNetR: {
+          h5: fs?.h5NetR ?? null,
+          h15: fs?.h15NetR ?? null,
+          h30: fs?.h30NetR ?? null,
+        },
         continuationProbability30: fs?.continuation30 ?? null,
         reversalProbability30: fs?.reversal30 ?? null,
         counterEvaluation: record.counter
@@ -550,12 +626,7 @@ export class AtiOrchestratorService {
          AND bucket_time + interval '60 seconds' <= $3
        ORDER BY bucket_time DESC
        LIMIT $4`,
-      [
-        input.brokerConnectionId,
-        input.instrument.toUpperCase(),
-        input.observedAt,
-        M1_LOAD_LIMIT,
-      ],
+      [input.brokerConnectionId, input.instrument.toUpperCase(), input.observedAt, M1_LOAD_LIMIT],
     )) as Array<Record<string, unknown>>;
     // Newest-first LIMIT query → chronological order (candles[n-1] = latest).
     // Non-mutating (the driver owns the original array).
@@ -566,7 +637,8 @@ export class AtiOrchestratorService {
       high: Number(r.high),
       low: Number(r.low),
       close: Number(r.close),
-      spreadClose: r.spread_close !== null && r.spread_close !== undefined ? Number(r.spread_close) : null,
+      spreadClose:
+        r.spread_close !== null && r.spread_close !== undefined ? Number(r.spread_close) : null,
       sampleCount: Number(r.sample_count ?? 0),
       positiveQuoteSampleCount: Number(r.positive_quote_sample_count ?? 0),
       lastQuoteSampleAt: r.last_quote_sample_at ? new Date(r.last_quote_sample_at as Date) : null,
@@ -597,8 +669,12 @@ export class AtiOrchestratorService {
         counterEvaluation: (record.counter as unknown as Record<string, unknown>) ?? null,
         forecastSummary: (record.forecastSummary as unknown as Record<string, unknown>) ?? null,
         operatingMode: record.mode,
-        executionStatus: record.executed ? 'DISPATCHED' : (record.executionRefusalReason ?? 'EVIDENCE_ONLY'),
-        executionDetail: record.executionRefusalReason ? { refusal: record.executionRefusalReason } : null,
+        executionStatus: record.executed
+          ? 'DISPATCHED'
+          : (record.executionRefusalReason ?? 'EVIDENCE_ONLY'),
+        executionDetail: record.executionRefusalReason
+          ? { refusal: record.executionRefusalReason }
+          : null,
         tickObservedAt: new Date(record.observedAtISO),
       });
     } catch {

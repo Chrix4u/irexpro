@@ -5,11 +5,7 @@
  * thesis → recovery → giveback floor → EV → ensemble) with deterministic
  * fixtures and asserts the selected action + reason codes + invariants.
  */
-import {
-  ApgDecision,
-  ApgPathTelemetry,
-  ApgPositionFacts,
-} from './apg-contracts';
+import { ApgDecision, ApgPathTelemetry, ApgPositionFacts } from './apg-contracts';
 import { ApgPositionLifecycle } from './position-lifecycle';
 import { buildApgFeatureVector } from './feature-engine';
 import { runDeterministicDetectors } from './detectors';
@@ -19,13 +15,7 @@ import { computeDynamicGivebackFloor } from './giveback-controller';
 import { evaluateExpectedExitValue } from './expected-exit-value';
 import { decideExit } from './decision-ensemble';
 import { estimateCloseCostR } from './apg-guardian.service';
-import {
-  candle,
-  facts,
-  makeM1Series,
-  mark,
-  telemetry,
-} from './apg-test-helpers';
+import { candle, facts, makeM1Series, mark, telemetry } from './apg-test-helpers';
 
 /** Run one full pipeline evaluation (the guardian tick, factored for tests). */
 function evaluateTick(config: {
@@ -41,12 +31,13 @@ function evaluateTick(config: {
 }) {
   const { facts: f, peakPnl, currentPnl, maePnl, candles, observedAt } = config;
   const life = new ApgPositionLifecycle(f);
-  const markNow = mark(
-    { netPnl: currentPnl, observedAt, markObservedAt: observedAt },
-    observedAt,
-  );
+  const markNow = mark({ netPnl: currentPnl, observedAt, markObservedAt: observedAt }, observedAt);
   // Feed a prior peak tick then the current tick so lifecycle peak is exact.
-  life.tick(mark({ netPnl: peakPnl }, new Date(observedAt.getTime() - 60_000)), f.initialRiskPnl, new Date(observedAt.getTime() - 60_000));
+  life.tick(
+    mark({ netPnl: peakPnl }, new Date(observedAt.getTime() - 60_000)),
+    f.initialRiskPnl,
+    new Date(observedAt.getTime() - 60_000),
+  );
   const snapshot = life.tick(markNow, f.initialRiskPnl, observedAt);
 
   const telemetryNow = telemetry({
@@ -191,7 +182,7 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
     const candles = makeM1Series({
       from: new Date(T0.getTime() - 40 * 60_000),
       bars: 40,
-      start: 1.1000,
+      start: 1.1,
       drift: 0.00005, // still rising overall
       noise: 0.00004,
       seed: 7,
@@ -247,7 +238,7 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
     const candles = makeM1Series({
       from: new Date(T0.getTime() - 20 * 60_000),
       bars: 20,
-      start: 1.1000,
+      start: 1.1,
       drift: -0.00009,
       noise: 0.00003,
       seed: 5,
@@ -282,7 +273,7 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
     const base = makeM1Series({
       from: new Date(T0.getTime() - 30 * 60_000),
       bars: 30,
-      start: 1.1010,
+      start: 1.101,
       drift: -0.00004,
       noise: 0.00003,
       seed: 31,
@@ -292,7 +283,7 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
     // so the expansion ratio measures current-vs-median correctly.
     const expanded = base.map((c, i) => ({
       ...c,
-      spreadClose: i < 5 ? 0.00040 : c.spreadClose,
+      spreadClose: i < 5 ? 0.0004 : c.spreadClose,
     })); // recent 5x spread
     const normal = evaluateTick({
       facts: facts(),
@@ -323,7 +314,7 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
     const candles = makeM1Series({
       from: new Date(T0.getTime() - 30 * 60_000),
       bars: 30,
-      start: 1.1000,
+      start: 1.1,
       drift: 0.00005,
       noise: 0.00002,
       seed: 77,
@@ -351,7 +342,7 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
     const candles = makeM1Series({
       from: new Date(T0.getTime() - 30 * 60_000),
       bars: 30,
-      start: 1.1000,
+      start: 1.1,
       drift: 0.00005,
       noise: 0.00002,
       seed: 78,
@@ -374,8 +365,16 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
     const life1 = new ApgPositionLifecycle(f1);
     const life2 = new ApgPositionLifecycle(f2);
     // Position 1 peaks at +$8; position 2 never exceeds +$0.5.
-    life1.tick(mark({ netPnl: 8 }, new Date(T0.getTime() - 60_000)), 5, new Date(T0.getTime() - 60_000));
-    life2.tick(mark({ netPnl: 0.5 }, new Date(T0.getTime() - 60_000)), 5, new Date(T0.getTime() - 60_000));
+    life1.tick(
+      mark({ netPnl: 8 }, new Date(T0.getTime() - 60_000)),
+      5,
+      new Date(T0.getTime() - 60_000),
+    );
+    life2.tick(
+      mark({ netPnl: 0.5 }, new Date(T0.getTime() - 60_000)),
+      5,
+      new Date(T0.getTime() - 60_000),
+    );
     const s1 = life1.tick(mark({ netPnl: 2 }, T0), 5, T0);
     const s2 = life2.tick(mark({ netPnl: 0.4 }, T0), 5, T0);
     expect(s1.peakR).toBeCloseTo(8 / 5, 5);
@@ -390,7 +389,11 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
   test('SCENARIO I: restart recovery — lifecycle resumes from persisted telemetry (peak survives)', () => {
     const f = facts();
     const before = new ApgPositionLifecycle(f);
-    before.tick(mark({ netPnl: 7.5 }, new Date(T0.getTime() - 120_000)), 5, new Date(T0.getTime() - 120_000));
+    before.tick(
+      mark({ netPnl: 7.5 }, new Date(T0.getTime() - 120_000)),
+      5,
+      new Date(T0.getTime() - 120_000),
+    );
     const persisted = before.state; // what the trade row telemetry would hold
     const after = new ApgPositionLifecycle(f, persisted);
     after.seedFromTelemetry(
@@ -452,7 +455,9 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
     });
     if (result.decision.reasonCodes.includes('VETO_MODE_SHADOW')) {
       expect(result.decision.executionStatus).toBe('NOT_DISPATCHED_SHADOW');
-      expect(['CLOSE_FULL', 'CLOSE_HALF', 'TIGHTEN_STOP']).toContain(result.decision.selectedAction);
+      expect(['CLOSE_FULL', 'CLOSE_HALF', 'TIGHTEN_STOP']).toContain(
+        result.decision.selectedAction,
+      );
     } else {
       expect(result.decision.selectedAction).toBe('HOLD');
     }
@@ -462,7 +467,7 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
     const candles = makeM1Series({
       from: new Date(T0.getTime() - 30 * 60_000),
       bars: 30,
-      start: 1.1000,
+      start: 1.1,
       drift: 0.00005,
       noise: 0.00002,
       seed: 88,
@@ -498,7 +503,9 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
     };
     const tick1 = evaluateTick({ ...config, observedAt: T0, mode: 'DEMO_ACTIVE' as const });
     // Emergency classes dispatch on tick 1; non-emergency need tick 2.
-    const emergency = ['GENUINE_REVERSAL', 'THESIS_INVALIDATED'].includes(tick1.decision.situationClass);
+    const emergency = ['GENUINE_REVERSAL', 'THESIS_INVALIDATED'].includes(
+      tick1.decision.situationClass,
+    );
     if (!emergency && tick1.decision.selectedAction !== 'HOLD') {
       expect(tick1.decision.hysteresisState.consecutiveSignalTicks).toBe(1);
       expect(tick1.decision.hysteresisState.requiredSignalTicks).toBe(2);
@@ -516,7 +523,7 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
     const candles = makeM1Series({
       from: new Date(T0.getTime() - 30 * 60_000),
       bars: 30,
-      start: 1.1000,
+      start: 1.1,
       drift: 0,
       noise: 0.00004,
       seed: 13,
@@ -559,7 +566,7 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
       );
     }
     // An EVOLVING bar (bucket + 1min > observedAt) must be excluded.
-    bars.push(candle(new Date(observedAt.getTime() - 30_000), 1.1002, 1.1006, 1.1000, 1.1005));
+    bars.push(candle(new Date(observedAt.getTime() - 30_000), 1.1002, 1.1006, 1.1, 1.1005));
     const result = buildApgFeatureVector({
       facts: facts(),
       mark: mark({ netPnl: 1 }, observedAt),

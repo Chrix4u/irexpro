@@ -5,13 +5,7 @@
  * the migration rejects UPDATE and DELETE — identical ledger discipline to
  * trading.apg_decision_evidence (APG-001 Phase 15).
  */
-import {
-  Column,
-  CreateDateColumn,
-  Entity,
-  Index,
-  PrimaryGeneratedColumn,
-} from 'typeorm';
+import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
 @Entity({ name: 'ati_decision_evidence', schema: 'trading' })
 @Index('ati_evidence_position_time_idx', ['positionId', 'tickObservedAt'])

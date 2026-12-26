@@ -51,15 +51,29 @@ const clampFactor = (x: number | null, lo: number, hi: number, neutral: number):
   x === null || !Number.isFinite(x) ? neutral : Math.min(hi, Math.max(lo, x));
 
 export function computeDynamicGivebackFloor(input: ApgGivebackInput): ApgGivebackFloor {
-  const { features, peakR, currentR, estimatedCloseCostR, reversalProbability, recoveryProbability15m } = input;
+  const {
+    features,
+    peakR,
+    currentR,
+    estimatedCloseCostR,
+    reversalProbability,
+    recoveryProbability15m,
+  } = input;
   if (!Number.isFinite(peakR) || peakR <= 0 || currentR === null) {
-    return { floorR: null, retentionFraction: null, factors: {}, shouldProtectNow: false, reason: 'PEAK_OR_RISK_UNPROVEN' };
+    return {
+      floorR: null,
+      retentionFraction: null,
+      factors: {},
+      shouldProtectNow: false,
+      reason: 'PEAK_OR_RISK_UNPROVEN',
+    };
   }
 
   // Momentum: adverse M1/M5 momentum tightens the floor (retain more).
   const momentumFactor = clampFactor(
-    (features.m1.bodyPressure !== null ? 1 + 0.12 * Math.min(0, features.m1.bodyPressure) : null) !== null &&
-      features.m5.emaSlope !== null
+    (features.m1.bodyPressure !== null
+      ? 1 + 0.12 * Math.min(0, features.m1.bodyPressure)
+      : null) !== null && features.m5.emaSlope !== null
       ? 1 + 0.1 * Math.min(0, features.m5.emaSlope)
       : null,
     0.75,
@@ -90,7 +104,12 @@ export function computeDynamicGivebackFloor(input: ApgGivebackInput): ApgGivebac
   );
 
   // Structure: intact structure loosens; break tightens hard.
-  const structureFactor = features.structure.structureBreak === null ? 0.95 : features.structure.structureBreak ? 0.7 : 1.05;
+  const structureFactor =
+    features.structure.structureBreak === null
+      ? 0.95
+      : features.structure.structureBreak
+        ? 0.7
+        : 1.05;
 
   // Spread expansion: closing costs rise with spread → protect earlier.
   const spreadFactor = clampFactor(

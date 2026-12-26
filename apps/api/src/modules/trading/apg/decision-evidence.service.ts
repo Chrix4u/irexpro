@@ -10,16 +10,9 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import {
-  ApgDecision,
-  ApgFeatureVector,
-  ApgOperatingMode,
-} from './apg-contracts';
+import { ApgDecision, ApgFeatureVector, ApgOperatingMode } from './apg-contracts';
 import type { ApgLifecycleState } from './position-lifecycle';
-import {
-  ApgDecisionEvidenceEntity,
-  ApgModelRegistryEntity,
-} from './decision-evidence.entity';
+import { ApgDecisionEvidenceEntity, ApgModelRegistryEntity } from './decision-evidence.entity';
 import { AuditService } from '../../audit/audit.service';
 
 export const APG_RECOVERY_BASELINE_MODEL_VERSION = 'apg-recovery-baseline-v1';
@@ -107,7 +100,7 @@ export class ApgModelRegistryService {
     });
     if (existing) return;
     await this.registryRepository.insert(
-      (this.registryRepository.create({
+      this.registryRepository.create({
         modelKind: 'recovery-probability',
         version: APG_RECOVERY_BASELINE_MODEL_VERSION,
         artifactSha256: 'deterministic-inline-no-artifact',
@@ -118,7 +111,7 @@ export class ApgModelRegistryService {
           note: 'Deterministic baseline; no training data. ML overlay requires the Phase 1 production forensics export.',
         },
         registeredAt: new Date(),
-      }) as never),
+      }) as never,
     );
     this.logger.log('APG model registry: pinned deterministic baseline (SHADOW)');
   }

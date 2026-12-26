@@ -1,14 +1,8 @@
 /**
  * IREX-ATI-001 §5 + §8 — ISS selector and 15-state lifecycle unit tests.
  */
-import {
-  ATI_LIFECYCLE_STATES,
-  AtiStrategyFamily,
-} from './ati-contracts';
-import {
-  familyConstraintForUserMode,
-  selectStrategy,
-} from './ati-strategy-selector';
+import { ATI_LIFECYCLE_STATES, AtiStrategyFamily } from './ati-contracts';
+import { familyConstraintForUserMode, selectStrategy } from './ati-strategy-selector';
 import {
   isLegalTransition,
   isTerminal,
@@ -47,11 +41,16 @@ describe('IREX-ATI-001 §5 ISS — Intelligent Strategy Selector', () => {
 
   it('defaults to the protection-first ATH band when no horizon clears costs', () => {
     const forecast = atiForecastFixture({
-      1: { expectedNetReturnR: -0.05 }, 2: { expectedNetReturnR: -0.05 },
-      3: { expectedNetReturnR: -0.05 }, 5: { expectedNetReturnR: -0.05 },
-      10: { expectedNetReturnR: -0.05 }, 15: { expectedNetReturnR: -0.05 },
-      20: { expectedNetReturnR: -0.05 }, 30: { expectedNetReturnR: -0.05 },
-      60: { expectedNetReturnR: -0.05 }, 120: { expectedNetReturnR: -0.05 },
+      1: { expectedNetReturnR: -0.05 },
+      2: { expectedNetReturnR: -0.05 },
+      3: { expectedNetReturnR: -0.05 },
+      5: { expectedNetReturnR: -0.05 },
+      10: { expectedNetReturnR: -0.05 },
+      15: { expectedNetReturnR: -0.05 },
+      20: { expectedNetReturnR: -0.05 },
+      30: { expectedNetReturnR: -0.05 },
+      60: { expectedNetReturnR: -0.05 },
+      120: { expectedNetReturnR: -0.05 },
     });
     const sel = selectStrategy(baseInput({ forecast }));
     expect(sel.family).toBe('ATH');
@@ -66,7 +65,10 @@ describe('IREX-ATI-001 §5 ISS — Intelligent Strategy Selector', () => {
   });
 
   it('compresses PST to ATH in STRESSED regimes', () => {
-    const forecast = atiForecastFixture({ 60: { expectedNetReturnR: 0.3 }, 120: { expectedNetReturnR: 0.3 } });
+    const forecast = atiForecastFixture({
+      60: { expectedNetReturnR: 0.3 },
+      120: { expectedNetReturnR: 0.3 },
+    });
     const sel = selectStrategy(baseInput({ forecast, regime: 'STRESSED' }));
     expect(sel.family).toBe('ATH');
     expect(sel.reasons.join(' ')).toContain('ISS_REGIME');
@@ -87,29 +89,35 @@ describe('IREX-ATI-001 §5 ISS — Intelligent Strategy Selector', () => {
   });
 
   it('prefers the user-preferred family absent decisive forecast edge', () => {
-    const sel = selectStrategy(baseInput({
-      userStrategyMode: 'EXTENDED_TRADING',
-      forecast: atiForecastFixture({ 5: { expectedNetReturnR: 0.01 } }),
-    }));
+    const sel = selectStrategy(
+      baseInput({
+        userStrategyMode: 'EXTENDED_TRADING',
+        forecast: atiForecastFixture({ 5: { expectedNetReturnR: 0.01 } }),
+      }),
+    );
     expect(sel.family).toBe('PST');
   });
 
   it('a family with strong shrunk rolling performance wins', () => {
     const forecast = atiForecastFixture({ 2: { expectedNetReturnR: 0.15 } });
-    const sel = selectStrategy(baseInput({
-      forecast,
-      familyPerformance: { ATH: { meanR: 0.4, n: 120 }, MPH: { meanR: -0.1, n: 50 } },
-    }));
+    const sel = selectStrategy(
+      baseInput({
+        forecast,
+        familyPerformance: { ATH: { meanR: 0.4, n: 120 }, MPH: { meanR: -0.1, n: 50 } },
+      }),
+    );
     expect(sel.family).toBe('ATH');
     expect(sel.reasons.join(' ')).toContain('ISS_PERFORMANCE');
   });
 
   it('weak performance evidence never flips the selection (shrinkage)', () => {
     const forecast = atiForecastFixture({ 2: { expectedNetReturnR: 0.2 } });
-    const sel = selectStrategy(baseInput({
-      forecast,
-      familyPerformance: { ATH: { meanR: 0.9, n: 2 } },
-    }));
+    const sel = selectStrategy(
+      baseInput({
+        forecast,
+        familyPerformance: { ATH: { meanR: 0.9, n: 2 } },
+      }),
+    );
     expect(sel.family).toBe('MPH'); // n=2 is shrunk to irrelevance
   });
 
@@ -134,7 +142,12 @@ describe('IREX-ATI-001 §5 ISS — Intelligent Strategy Selector', () => {
   });
 
   it('user mode constraint map is complete and bounded', () => {
-    for (const mode of ['INTELLIGENT_AUTOMATIC', 'QUICK_PROFIT', 'TREND_TRADING', 'EXTENDED_TRADING'] as const) {
+    for (const mode of [
+      'INTELLIGENT_AUTOMATIC',
+      'QUICK_PROFIT',
+      'TREND_TRADING',
+      'EXTENDED_TRADING',
+    ] as const) {
       const c = familyConstraintForUserMode(mode);
       expect(c.allowed.length).toBeGreaterThan(0);
       for (const f of c.allowed) expect(['MPH', 'ATH', 'PST']).toContain(f);

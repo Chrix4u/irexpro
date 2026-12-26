@@ -31,7 +31,8 @@ import { ApgStatusController } from './apg-status.controller';
       // No execution delegate by default: SHADOW cannot execute anything even
       // if the env flag were flipped (fail-closed construction).
       provide: ApgGuardianService,
-      useFactory: (evidence: ApgDecisionEvidenceService) => new ApgGuardianService(null, evidence, null),
+      useFactory: (evidence: ApgDecisionEvidenceService) =>
+        new ApgGuardianService(null, evidence, null),
       inject: [ApgDecisionEvidenceService],
     },
     {
@@ -39,12 +40,18 @@ import { ApgStatusController } from './apg-status.controller';
       // (no broker delegate ⇒ proposals are evidence-only forever until the
       // activation runbook supplies one).
       provide: ApgTrailProtectionService,
-      useFactory: (evidence: ApgDecisionEvidenceService) => new ApgTrailProtectionService(evidence, null),
+      useFactory: (evidence: ApgDecisionEvidenceService) =>
+        new ApgTrailProtectionService(evidence, null),
       inject: [ApgDecisionEvidenceService],
     },
     ApgIntegrationService,
   ],
   controllers: [ApgStatusController],
-  exports: [ApgDecisionEvidenceService, ApgModelRegistryService, ApgIntegrationService, ApgTrailProtectionService],
+  exports: [
+    ApgDecisionEvidenceService,
+    ApgModelRegistryService,
+    ApgIntegrationService,
+    ApgTrailProtectionService,
+  ],
 })
 export class ApgModule {}

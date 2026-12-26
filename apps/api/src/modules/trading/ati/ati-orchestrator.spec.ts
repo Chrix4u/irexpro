@@ -12,8 +12,8 @@ import { AtiRuntimeSettings } from './ati-contracts';
 import { ExecutionModule } from '../../execution/execution.module';
 import { ApgModule } from '../apg/apg.module';
 import { AtiModule } from './ati.module';
+import { TradingModule } from '../trading.module';
 import type { ApgObserveInput } from '../apg/apg-integration.service';
-import { atiCandle } from './ati-test-helpers';
 
 const MIN = 60_000;
 
@@ -25,18 +25,50 @@ function makeSettings(overrides: Partial<AtiRuntimeSettings> = {}): AtiRuntimeSe
     counterEngine: 'SHADOW',
     counterEngineLive: 'DISABLED',
     families: {
-      mph: { minNetHarvestR: 0.05, targetCostMultiple: 1.6, maxTargetR: 0.35, earlyCutAdverseR: 0.55, earlyWindowMin: 5, trailActivationR: 0.08, trailAtrFraction: 0.9 },
-      ath: { baseTrailK: 1.5, confirmationBars: 3, momentumTrailK: 2.5, continuationWidenThreshold: 0.55, pullbackAtrFraction: 1.0, peakRetentionFloor: 0.6, partialHarvestFraction: 0.5, partialHarvestReversalThreshold: 0.45 },
-      pst: { htfWindowBars: 8, htfTrendThreshold: 0.5, reversalExitThreshold: 0.6, protectionActivationR: 0.3, alignedTrailK: 3.0 },
+      mph: {
+        minNetHarvestR: 0.05,
+        targetCostMultiple: 1.6,
+        maxTargetR: 0.35,
+        earlyCutAdverseR: 0.55,
+        earlyWindowMin: 5,
+        trailActivationR: 0.08,
+        trailAtrFraction: 0.9,
+      },
+      ath: {
+        baseTrailK: 1.5,
+        confirmationBars: 3,
+        momentumTrailK: 2.5,
+        continuationWidenThreshold: 0.55,
+        pullbackAtrFraction: 1.0,
+        peakRetentionFloor: 0.6,
+        partialHarvestFraction: 0.5,
+        partialHarvestReversalThreshold: 0.45,
+      },
+      pst: {
+        htfWindowBars: 8,
+        htfTrendThreshold: 0.5,
+        reversalExitThreshold: 0.6,
+        protectionActivationR: 0.3,
+        alignedTrailK: 3.0,
+      },
     },
-    counterGuards: { reversalCooldownMin: 20, maxReversalsPerDay: 4, maxReentriesPerDay: 3, minSequenceEvR: 0.05, minCounterEdgeAtr: 0.25 },
+    counterGuards: {
+      reversalCooldownMin: 20,
+      maxReversalsPerDay: 4,
+      maxReentriesPerDay: 3,
+      minSequenceEvR: 0.05,
+      minCounterEdgeAtr: 0.25,
+    },
     mhpeArtifactDir: null,
     ...overrides,
   };
 }
 
 /** Candle rows in the raw SQL shape the orchestrator query returns. */
-function candleRows(bars: number, from = new Date('2026-12-21T08:00:00Z')): Array<Record<string, unknown>> {
+function candleRows(
+  bars: number,
+  from = new Date('2026-12-21T08:00:00Z'),
+): Array<Record<string, unknown>> {
   const rows: Array<Record<string, unknown>> = [];
   let price = 1.1;
   for (let i = 0; i < bars; i++) {
@@ -88,8 +120,11 @@ function observeInput(overrides: Partial<ApgObserveInput> = {}): ApgObserveInput
       swap: 0,
     },
     telemetry: {
-      maxFavorablePnl: 2, maxAdversePnl: -1, profitGiveback: 0.5,
-      observationCount: 10, peakObservedAt: new Date('2026-12-21T08:50:00Z'),
+      maxFavorablePnl: 2,
+      maxAdversePnl: -1,
+      profitGiveback: 0.5,
+      observationCount: 10,
+      peakObservedAt: new Date('2026-12-21T08:50:00Z'),
       lastObservedAt: new Date('2026-12-21T09:00:00Z'),
     },
     observedAt: new Date('2026-12-21T09:00:00Z'),
@@ -178,7 +213,9 @@ describe('IREX-ATI-001 — AtiOrchestratorService safety', () => {
     const dataSource = makeDataSource([candleRows(60)]);
     const querySpy = jest.spyOn(dataSource as never as { query: unknown }, 'query' as never);
     const service = new AtiOrchestratorService(
-      dataSource, null, null,
+      dataSource,
+      null,
+      null,
       makeSettings({ orchestrator: 'DISABLED', orchestratorLive: 'DISABLED' }),
     );
     await service.observePosition(observeInput());
@@ -223,17 +260,16 @@ describe('IREX-ATI-001 — module wiring regression (the observer wiring fix)', 
     for (const ModuleRef of [ApgModule, AtiModule]) {
       const imports = Reflect.getMetadata('imports', ModuleRef) as Array<unknown>;
       for (const entry of imports) {
-        const target = entry && typeof entry === 'object' && 'module' in (entry as Record<string, unknown>)
-          ? (entry as { module: unknown }).module
-          : entry;
+        const target =
+          entry && typeof entry === 'object' && 'module' in (entry as Record<string, unknown>)
+            ? (entry as { module: unknown }).module
+            : entry;
         expect(target).not.toBe(ExecutionModule);
       }
     }
   });
 
   it('TradingModule still imports ApgModule (unchanged APG lineage wiring)', () => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { TradingModule } = require('../trading.module');
     const imports = Reflect.getMetadata('imports', TradingModule) as Array<unknown>;
     const flattened = imports.map((e) =>
       e && typeof e === 'object' && 'module' in (e as Record<string, unknown>)

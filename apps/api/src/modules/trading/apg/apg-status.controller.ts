@@ -23,7 +23,7 @@ export class ApgStatusController {
   ) {}
 
   @Get('status')
-  async status(@CurrentUser() principal: AuthenticatedPrincipal): Promise<{
+  async status(@CurrentUser() _principal: AuthenticatedPrincipal): Promise<{
     operatingMode: ApgOperatingMode;
     liveReachable: false;
     evidence: Record<string, number>;

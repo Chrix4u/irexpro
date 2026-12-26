@@ -25,29 +25,46 @@ import { ApgM1Candle } from '../../apg/apg-contracts';
 
 export const ATI_MHPE_FEATURE_NAMES = [
   // Momentum / returns (log-return over k minutes, ATR-normalized)
-  'ret1Atr', 'ret2Atr', 'ret3Atr', 'ret5Atr', 'ret10Atr', 'ret15Atr', 'ret30Atr', 'ret60Atr',
+  'ret1Atr',
+  'ret2Atr',
+  'ret3Atr',
+  'ret5Atr',
+  'ret10Atr',
+  'ret15Atr',
+  'ret30Atr',
+  'ret60Atr',
   // Volatility
-  'atr15',              // price units (raw scale anchor)
-  'atrRatio',           // atr15 / atr60 (vol expansion > 1, contraction < 1)
-  'rvRatio',            // 30-min realized close-move sigma / atr15
+  'atr15', // price units (raw scale anchor)
+  'atrRatio', // atr15 / atr60 (vol expansion > 1, contraction < 1)
+  'rvRatio', // 30-min realized close-move sigma / atr15
   // Range / structure
-  'rangePos30',         // (price - min30) / (max30 - min30), 0..1
-  'distHigh240Atr',     // distance below rolling 240-min high (ATR units, >= 0)
-  'distLow240Atr',      // distance above rolling 240-min low (ATR units, >= 0)
+  'rangePos30', // (price - min30) / (max30 - min30), 0..1
+  'distHigh240Atr', // distance below rolling 240-min high (ATR units, >= 0)
+  'distLow240Atr', // distance above rolling 240-min low (ATR units, >= 0)
   // Momentum streaks
-  'momStreak',          // signed consecutive same-direction closes (bounded +-10)
-  'momStreakAtr',       // streak net move / atr15
+  'momStreak', // signed consecutive same-direction closes (bounded +-10)
+  'momStreakAtr', // streak net move / atr15
   // Higher-timeframe trend (composed from M1; APG composeHigherTimeframe parity)
-  'm15TrendAtr',        // net move over last 4 M15 bars (1h) / atr15
-  'h1TrendAtr',         // net move over last 4 H1 bars (4h) / atr15 — needs 240 M1
+  'm15TrendAtr', // net move over last 4 M15 bars (1h) / atr15
+  'h1TrendAtr', // net move over last 4 H1 bars (4h) / atr15 — needs 240 M1
   // Costs / microstructure
-  'spreadAtr',          // last candle spread / atr15 (0 when unobserved)
+  'spreadAtr', // last candle spread / atr15 (0 when unobserved)
   // Session one-hots (UTC)
-  'sessAsia', 'sessLondon', 'sessOverlap', 'sessPacific',
+  'sessAsia',
+  'sessLondon',
+  'sessOverlap',
+  'sessPacific',
   // Time-of-day cyclical
-  'hourSin', 'hourCos',
+  'hourSin',
+  'hourCos',
   // Instrument one-hots (pooled-model categorical, frozen order)
-  'instEURUSD', 'instGBPUSD', 'instUSDJPY', 'instAUDUSD', 'instUSDCAD', 'instUSDCHF', 'instOTHER',
+  'instEURUSD',
+  'instGBPUSD',
+  'instUSDJPY',
+  'instAUDUSD',
+  'instUSDCAD',
+  'instUSDCHF',
+  'instOTHER',
 ] as const;
 
 export type AtiMhpeFeatureName = (typeof ATI_MHPE_FEATURE_NAMES)[number];
@@ -199,7 +216,12 @@ export function atiPipSize(instrument: string): number {
 
 /** Instrument spread table (engine parity: apg-replay-v2 research defaults). */
 export const ATI_INSTRUMENT_SPREAD_PIPS: Record<string, number> = {
-  EURUSD: 0.6, GBPUSD: 0.9, USDJPY: 0.7, AUDUSD: 0.8, USDCAD: 1.0, USDCHF: 1.1,
+  EURUSD: 0.6,
+  GBPUSD: 0.9,
+  USDJPY: 0.7,
+  AUDUSD: 0.8,
+  USDCAD: 1.0,
+  USDCHF: 1.1,
 };
 export const ATI_EXIT_SLIPPAGE_PIPS = 0.2;
 export const ATI_COMMISSION_R = 0.02;
@@ -207,7 +229,8 @@ export const ATI_COMMISSION_R = 0.02;
 /** Exit-leg cost in R (engine parity: max(0.03, (spread/2 + slip)*pip/d + 0.02R)). */
 export function atiExitCostR(instrument: string, stopDistance: number, costScale = 1): number {
   const spreadPips = (ATI_INSTRUMENT_SPREAD_PIPS[instrument] ?? 1.0) * costScale;
-  const exitLegPrice = (spreadPips / 2 + ATI_EXIT_SLIPPAGE_PIPS * costScale) * atiPipSize(instrument);
+  const exitLegPrice =
+    (spreadPips / 2 + ATI_EXIT_SLIPPAGE_PIPS * costScale) * atiPipSize(instrument);
   if (stopDistance <= 0) return 0.08 * costScale;
   return Math.max(0.03, exitLegPrice / stopDistance + ATI_COMMISSION_R * costScale);
 }

@@ -35,23 +35,26 @@ export const ATI_FAMILY_BANDS: Record<AtiStrategyFamily, { min: number; max: num
 };
 
 /** User-facing strategy modes (§9) mapped onto family constraints. */
-export function familyConstraintForUserMode(
-  mode: AtiUserStrategyMode,
-): { allowed: AtiStrategyFamily[]; preferred: AtiStrategyFamily | null } {
+export function familyConstraintForUserMode(mode: AtiUserStrategyMode): {
+  allowed: AtiStrategyFamily[];
+  preferred: AtiStrategyFamily | null;
+} {
   switch (mode) {
-    case 'QUICK_PROFIT': return { allowed: ['MPH', 'ATH'], preferred: 'MPH' };
-    case 'TREND_TRADING': return { allowed: ['ATH', 'PST'], preferred: 'ATH' };
-    case 'EXTENDED_TRADING': return { allowed: ['PST', 'ATH'], preferred: 'PST' };
+    case 'QUICK_PROFIT':
+      return { allowed: ['MPH', 'ATH'], preferred: 'MPH' };
+    case 'TREND_TRADING':
+      return { allowed: ['ATH', 'PST'], preferred: 'ATH' };
+    case 'EXTENDED_TRADING':
+      return { allowed: ['PST', 'ATH'], preferred: 'PST' };
     case 'INTELLIGENT_AUTOMATIC':
-    default: return { allowed: ['MPH', 'ATH', 'PST'], preferred: null };
+    default:
+      return { allowed: ['MPH', 'ATH', 'PST'], preferred: null };
   }
 }
 
 /** Shrink a family's rolling meanR toward 0 with its sample size (James-Stein
  * style, k=20 pseudo-observations): weak evidence never flips selections. */
-function shrunkPerformance(
-  perf: { meanR: number; n: number } | undefined,
-): number | null {
+function shrunkPerformance(perf: { meanR: number; n: number } | undefined): number | null {
   if (!perf || perf.n <= 0) return null;
   const k = 20;
   return (perf.meanR * perf.n) / (perf.n + k);
@@ -100,15 +103,21 @@ export function selectStrategy(
     if (best.horizonMinutes <= 5) family = 'MPH';
     else if (best.horizonMinutes <= 30) family = 'ATH';
     else family = 'PST';
-    reasons.push(`${ATI_REASON_CODES.ISS_FORECAST_HORIZON}: best net horizon ${best.horizonMinutes}min (${best.netR.toFixed(2)}R)`);
+    reasons.push(
+      `${ATI_REASON_CODES.ISS_FORECAST_HORIZON}: best net horizon ${best.horizonMinutes}min (${best.netR.toFixed(2)}R)`,
+    );
   } else if (best) {
     // No positive-expectation horizon: the conservative default is ATH
     // (the qualified C15 base lives there — protection-first).
     family = 'ATH';
     expectedHorizonMinutes = 15;
-    reasons.push(`${ATI_REASON_CODES.ISS_COST_GATE}: no horizon clears costs (best ${best.netR.toFixed(2)}R @ ${best.horizonMinutes}min) — defaulting to the protection-first ATH band`);
+    reasons.push(
+      `${ATI_REASON_CODES.ISS_COST_GATE}: no horizon clears costs (best ${best.netR.toFixed(2)}R @ ${best.horizonMinutes}min) — defaulting to the protection-first ATH band`,
+    );
   } else {
-    reasons.push(`${ATI_REASON_CODES.NO_FORECAST_FALLBACK}: no forecast available — protection-first ATH band`);
+    reasons.push(
+      `${ATI_REASON_CODES.NO_FORECAST_FALLBACK}: no forecast available — protection-first ATH band`,
+    );
   }
 
   // 3) Regime adjustment: STRESSED favors faster families (volatility
@@ -116,30 +125,40 @@ export function selectStrategy(
   //    favors trend/swing families.
   if (input.regime === 'STRESSED' && family === 'PST') {
     family = 'ATH';
-    reasons.push(`${ATI_REASON_CODES.ISS_REGIME}: STRESSED regime — swing horizon compressed to ATH band`);
+    reasons.push(
+      `${ATI_REASON_CODES.ISS_REGIME}: STRESSED regime — swing horizon compressed to ATH band`,
+    );
   } else if (input.regime === 'TRENDING' && family === 'MPH') {
     family = 'ATH';
-    reasons.push(`${ATI_REASON_CODES.ISS_REGIME}: TRENDING regime — micro-profit band widened to ATH`);
+    reasons.push(
+      `${ATI_REASON_CODES.ISS_REGIME}: TRENDING regime — micro-profit band widened to ATH`,
+    );
   }
 
   // 4) Cost gate: when round-trip costs are extreme relative to the short
   //    horizons' expected moves, MPH's edge is structurally gone — ATH.
-  if (family === 'MPH' && input.exitCostR * input.slippageMultiplier > 0.30) {
+  if (family === 'MPH' && input.exitCostR * input.slippageMultiplier > 0.3) {
     family = 'ATH';
-    reasons.push(`${ATI_REASON_CODES.ISS_COST_GATE}: exit cost ${(input.exitCostR * input.slippageMultiplier).toFixed(2)}R too high for the micro-profit band`);
+    reasons.push(
+      `${ATI_REASON_CODES.ISS_COST_GATE}: exit cost ${(input.exitCostR * input.slippageMultiplier).toFixed(2)}R too high for the micro-profit band`,
+    );
   }
 
   // 5) User preference constraint (§9): respect the allowed set.
   if (!constraint.allowed.includes(family)) {
     family = constraint.allowed.includes('ATH') ? 'ATH' : constraint.allowed[0];
-    reasons.push(`${ATI_REASON_CODES.ISS_USER_MODE}: user mode ${input.userStrategyMode} constrains to [${constraint.allowed.join(',')}]`);
+    reasons.push(
+      `${ATI_REASON_CODES.ISS_USER_MODE}: user mode ${input.userStrategyMode} constrains to [${constraint.allowed.join(',')}]`,
+    );
   }
   if (constraint.preferred && family !== constraint.preferred) {
     // Preferred family honored unless the forecast evidence is materially
     // against it (no arbitrary overrides either way — evidence-gated).
     if (!best || best.netR <= 0.02) {
       family = constraint.preferred;
-      reasons.push(`${ATI_REASON_CODES.ISS_USER_MODE}: preferred ${constraint.preferred} applied (no decisive forecast edge)`);
+      reasons.push(
+        `${ATI_REASON_CODES.ISS_USER_MODE}: preferred ${constraint.preferred} applied (no decisive forecast edge)`,
+      );
     }
   }
 
@@ -154,9 +173,15 @@ export function selectStrategy(
     perfScores.sort((a, b) => b.score - a.score);
     const top = perfScores[0];
     const currentScore = shrunkPerformance(input.familyPerformance[family]);
-    if (top.family !== family && top.score > 0.10 && (currentScore === null || top.score > currentScore + 0.10)) {
+    if (
+      top.family !== family &&
+      top.score > 0.1 &&
+      (currentScore === null || top.score > currentScore + 0.1)
+    ) {
       if (constraint.allowed.includes(top.family)) {
-        reasons.push(`${ATI_REASON_CODES.ISS_PERFORMANCE}: ${top.family} rolling edge ${top.score.toFixed(3)}R (shrunk) over ${family}`);
+        reasons.push(
+          `${ATI_REASON_CODES.ISS_PERFORMANCE}: ${top.family} rolling edge ${top.score.toFixed(3)}R (shrunk) over ${family}`,
+        );
         family = top.family;
       }
     }
@@ -169,7 +194,9 @@ export function selectStrategy(
   if (transitionFrom && transitionFrom !== family) {
     const cont10 = input.forecast?.horizons?.[10]?.continuationProbability ?? null;
     if (transitionFrom === 'MPH' && family !== 'MPH' && cont10 !== null && cont10 >= 0.55) {
-      reasons.push(`${ATI_REASON_CODES.ISS_TRANSITION_CONTINUATION}: MPH→${family} on continuation ${cont10.toFixed(2)} @10min`);
+      reasons.push(
+        `${ATI_REASON_CODES.ISS_TRANSITION_CONTINUATION}: MPH→${family} on continuation ${cont10.toFixed(2)} @10min`,
+      );
     }
   }
 

@@ -40,37 +40,72 @@ export function atiCandle(
 }
 
 /** Rising series: each bar up `step`, range `range`. */
-export function risingSeries(bars: number, start = 1.1000, step = 0.00012, range = 0.00006, from = new Date('2026-12-21T08:00:00Z')): ApgM1Candle[] {
+export function risingSeries(
+  bars: number,
+  start = 1.1,
+  step = 0.00012,
+  range = 0.00006,
+  from = new Date('2026-12-21T08:00:00Z'),
+): ApgM1Candle[] {
   const out: ApgM1Candle[] = [];
   let price = start;
   for (let i = 0; i < bars; i++) {
     const open = price;
     const close = price + step;
-    out.push(atiCandle(new Date(from.getTime() + i * MIN), open, Math.max(open, close) + range / 2, Math.min(open, close) - range / 2, close));
+    out.push(
+      atiCandle(
+        new Date(from.getTime() + i * MIN),
+        open,
+        Math.max(open, close) + range / 2,
+        Math.min(open, close) - range / 2,
+        close,
+      ),
+    );
     price = close;
   }
   return out;
 }
 
 /** Falling series: each bar down `step`. */
-export function fallingSeries(bars: number, start = 1.1000, step = 0.00012, range = 0.00006, from = new Date('2026-12-21T08:00:00Z')): ApgM1Candle[] {
+export function fallingSeries(
+  bars: number,
+  start = 1.1,
+  step = 0.00012,
+  range = 0.00006,
+  from = new Date('2026-12-21T08:00:00Z'),
+): ApgM1Candle[] {
   const out: ApgM1Candle[] = [];
   let price = start;
   for (let i = 0; i < bars; i++) {
     const open = price;
     const close = price - step;
-    out.push(atiCandle(new Date(from.getTime() + i * MIN), open, Math.max(open, close) + range / 2, Math.min(open, close) - range / 2, close));
+    out.push(
+      atiCandle(
+        new Date(from.getTime() + i * MIN),
+        open,
+        Math.max(open, close) + range / 2,
+        Math.min(open, close) - range / 2,
+        close,
+      ),
+    );
     price = close;
   }
   return out;
 }
 
 /** Flat series with controllable intrabar wiggles. */
-export function flatSeries(bars: number, mid = 1.1000, wiggle = 0.00005, from = new Date('2026-12-21T08:00:00Z')): ApgM1Candle[] {
+export function flatSeries(
+  bars: number,
+  mid = 1.1,
+  wiggle = 0.00005,
+  from = new Date('2026-12-21T08:00:00Z'),
+): ApgM1Candle[] {
   const out: ApgM1Candle[] = [];
   for (let i = 0; i < bars; i++) {
     const w = (i % 2 === 0 ? 1 : -1) * wiggle;
-    out.push(atiCandle(new Date(from.getTime() + i * MIN), mid, mid + wiggle, mid - wiggle, mid + w));
+    out.push(
+      atiCandle(new Date(from.getTime() + i * MIN), mid, mid + wiggle, mid - wiggle, mid + w),
+    );
   }
   return out;
 }
@@ -88,9 +123,9 @@ export function atiFacts(overrides: Partial<ApgPositionFacts> = {}): ApgPosition
     instrument: 'EURUSD',
     direction: 'BUY',
     lotSize: 0.05,
-    entryPrice: 1.1000,
-    originalStopLoss: 1.0970,
-    originalTakeProfit: 1.1060,
+    entryPrice: 1.1,
+    originalStopLoss: 1.097,
+    originalTakeProfit: 1.106,
     openedAt: new Date('2026-12-21T08:00:00Z'),
     initialRiskPnl: 15,
     strategyRoute: 'TREND_CONTINUATION',
@@ -99,13 +134,17 @@ export function atiFacts(overrides: Partial<ApgPositionFacts> = {}): ApgPosition
   };
 }
 
-export function atiMark(price: number, at = new Date('2026-12-21T09:00:00Z'), overrides: Partial<ApgBrokerMark> = {}): ApgBrokerMark {
+export function atiMark(
+  price: number,
+  at = new Date('2026-12-21T09:00:00Z'),
+  overrides: Partial<ApgBrokerMark> = {},
+): ApgBrokerMark {
   return {
     observedAt: at,
     netPnl: 0,
     currentPrice: price,
-    stopLoss: 1.0970,
-    takeProfit: 1.1060,
+    stopLoss: 1.097,
+    takeProfit: 1.106,
     markIsStale: false,
     markObservedAt: at,
     commission: 0.03,
@@ -162,17 +201,30 @@ export function atiForecastFixture(
 export function defaultFamilyConfigs() {
   return {
     mph: {
-      minNetHarvestR: 0.05, targetCostMultiple: 1.6, maxTargetR: 0.35,
-      earlyCutAdverseR: 0.55, earlyWindowMin: 5, trailActivationR: 0.08, trailAtrFraction: 0.9,
+      minNetHarvestR: 0.05,
+      targetCostMultiple: 1.6,
+      maxTargetR: 0.35,
+      earlyCutAdverseR: 0.55,
+      earlyWindowMin: 5,
+      trailActivationR: 0.08,
+      trailAtrFraction: 0.9,
     },
     ath: {
-      baseTrailK: 1.5, confirmationBars: 3, momentumTrailK: 2.5, continuationWidenThreshold: 0.55,
-      pullbackAtrFraction: 1.0, peakRetentionFloor: 0.6, partialHarvestFraction: 0.5,
+      baseTrailK: 1.5,
+      confirmationBars: 3,
+      momentumTrailK: 2.5,
+      continuationWidenThreshold: 0.55,
+      pullbackAtrFraction: 1.0,
+      peakRetentionFloor: 0.6,
+      partialHarvestFraction: 0.5,
       partialHarvestReversalThreshold: 0.45,
     },
     pst: {
-      htfWindowBars: 8, htfTrendThreshold: 0.5, reversalExitThreshold: 0.6,
-      protectionActivationR: 0.3, alignedTrailK: 3.0,
+      htfWindowBars: 8,
+      htfTrendThreshold: 0.5,
+      reversalExitThreshold: 0.6,
+      protectionActivationR: 0.3,
+      alignedTrailK: 3.0,
     },
   };
 }

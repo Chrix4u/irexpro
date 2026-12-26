@@ -5,13 +5,7 @@
  * trigger in the migration rejects UPDATE and DELETE — the same ledger
  * discipline as the PR #1074 decision table.
  */
-import {
-  Column,
-  CreateDateColumn,
-  Entity,
-  Index,
-  PrimaryGeneratedColumn,
-} from 'typeorm';
+import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
 @Entity({ name: 'apg_decision_evidence', schema: 'trading' })
 @Index('apg_evidence_position_time_idx', ['positionId', 'tickObservedAt'])

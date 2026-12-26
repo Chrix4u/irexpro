@@ -396,7 +396,11 @@ describe('IREX-ATI-001 — production composition: the 5s loop actually invokes 
     // DEMO_ACTIVE close decision still fails closed at the adapter.
     const guardian = moduleRef.get(ApgGuardianService) as unknown as {
       executionAdapter: {
-        execute: (decision: unknown, facts: unknown, stop: unknown) => Promise<{
+        execute: (
+          decision: unknown,
+          facts: unknown,
+          stop: unknown,
+        ) => Promise<{
           status: string;
           code?: string;
         }>;

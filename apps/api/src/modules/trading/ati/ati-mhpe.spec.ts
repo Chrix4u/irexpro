@@ -4,7 +4,12 @@
  */
 import { AtiMhpeEngine, ATI_MHPE_NEUTRAL_BAND_ATR } from './mhpe/mhpe-engine';
 import { ATI_HORIZONS } from './ati-contracts';
-import { atiExitCostR, atiPipSize, buildAtiMarketFeatureSnapshot, ATI_MHPE_MIN_CANDLES } from './mhpe/market-features';
+import {
+  atiExitCostR,
+  atiPipSize,
+  buildAtiMarketFeatureSnapshot,
+  ATI_MHPE_MIN_CANDLES,
+} from './mhpe/market-features';
 import { atiCandle, fallingSeries, flatSeries, risingSeries } from './ati-test-helpers';
 
 const MIN = 60_000;
@@ -15,10 +20,24 @@ describe('IREX-ATI-001 §4 MHPE — market feature snapshot', () => {
     const snap = buildAtiMarketFeatureSnapshot('EURUSD', candles, '2026-12-21T09:00:00Z');
     expect(snap).not.toBeNull();
     const required = [
-      'ret1Atr', 'ret5Atr', 'ret30Atr', 'atr15', 'atrRatio', 'rangePos30',
-      'momStreak', 'm15TrendAtr', 'h1TrendAtr', 'spreadAtr',
-      'sessAsia', 'sessLondon', 'sessOverlap', 'sessPacific',
-      'instEURUSD', 'instOTHER', 'hourSin', 'hourCos',
+      'ret1Atr',
+      'ret5Atr',
+      'ret30Atr',
+      'atr15',
+      'atrRatio',
+      'rangePos30',
+      'momStreak',
+      'm15TrendAtr',
+      'h1TrendAtr',
+      'spreadAtr',
+      'sessAsia',
+      'sessLondon',
+      'sessOverlap',
+      'sessPacific',
+      'instEURUSD',
+      'instOTHER',
+      'hourSin',
+      'hourCos',
     ];
     for (const name of required) expect(Object.keys(snap!.features)).toContain(name);
     expect(snap!.schemaVersion).toBe('ati-mhpe-features-v1');
@@ -39,7 +58,11 @@ describe('IREX-ATI-001 §4 MHPE — market feature snapshot', () => {
   it('session classification matches the UTC bands', () => {
     const candles = risingSeries(30);
     const at = (h: number) =>
-      buildAtiMarketFeatureSnapshot('EURUSD', candles, `2026-12-21T${String(h).padStart(2, '0')}:30:00Z`)!.session;
+      buildAtiMarketFeatureSnapshot(
+        'EURUSD',
+        candles,
+        `2026-12-21T${String(h).padStart(2, '0')}:30:00Z`,
+      )!.session;
     expect(at(3)).toBe('ASIA');
     expect(at(9)).toBe('LONDON');
     expect(at(14)).toBe('LONDON_NY_OVERLAP');
@@ -47,9 +70,18 @@ describe('IREX-ATI-001 §4 MHPE — market feature snapshot', () => {
   });
 
   it('cost model parity with apg-replay-v2 (spread table + formula)', () => {
-    expect(atiExitCostR('EURUSD', 0.0030)).toBeCloseTo(Math.max(0.03, ((0.6 / 2 + 0.2) * 0.0001) / 0.0030 + 0.02), 6);
-    expect(atiExitCostR('USDCHF', 0.0030)).toBeCloseTo(Math.max(0.03, ((1.1 / 2 + 0.2) * 0.0001) / 0.0030 + 0.02), 6);
-    expect(atiExitCostR('USDJPY', 0.30)).toBeCloseTo(Math.max(0.03, ((0.7 / 2 + 0.2) * 0.01) / 0.30 + 0.02), 6);
+    expect(atiExitCostR('EURUSD', 0.003)).toBeCloseTo(
+      Math.max(0.03, ((0.6 / 2 + 0.2) * 0.0001) / 0.003 + 0.02),
+      6,
+    );
+    expect(atiExitCostR('USDCHF', 0.003)).toBeCloseTo(
+      Math.max(0.03, ((1.1 / 2 + 0.2) * 0.0001) / 0.003 + 0.02),
+      6,
+    );
+    expect(atiExitCostR('USDJPY', 0.3)).toBeCloseTo(
+      Math.max(0.03, ((0.7 / 2 + 0.2) * 0.01) / 0.3 + 0.02),
+      6,
+    );
     expect(atiExitCostR('EURUSD', 0)).toBeCloseTo(0.08, 6); // fail-closed fallback
     expect(atiPipSize('USDJPY')).toBe(0.01);
     expect(atiPipSize('EURUSD')).toBe(0.0001);
@@ -61,7 +93,10 @@ describe('IREX-ATI-001 §4 MHPE — market feature snapshot', () => {
     const candles = risingSeries(40);
     const at = new Date(candles[candles.length - 1].bucketTime.getTime() + MIN).toISOString();
     const snap1 = buildAtiMarketFeatureSnapshot('EURUSD', candles, at);
-    const withFuture = [...candles, atiCandle(new Date(candles[candles.length - 1].bucketTime.getTime() + 2 * MIN), 9, 9, 9, 9)];
+    const withFuture = [
+      ...candles,
+      atiCandle(new Date(candles[candles.length - 1].bucketTime.getTime() + 2 * MIN), 9, 9, 9, 9),
+    ];
     const snap2 = buildAtiMarketFeatureSnapshot('EURUSD', withFuture, at);
     // snap2 computed on the same decision minute must equal snap1 (the future
     // bar is beyond the observed minute — the caller slices, and the builder
@@ -78,14 +113,19 @@ describe('IREX-ATI-001 §4 MHPE — engine (PARAMETRIC tier)', () => {
     const candles = risingSeries(60);
     const f = engine.forecast('EURUSD', candles, '2026-12-21T09:00:00Z');
     expect(f).not.toBeNull();
-    expect(Object.keys(f!.horizons).sort((a, b) => Number(a) - Number(b))).toEqual(ATI_HORIZONS.map(String));
+    expect(Object.keys(f!.horizons).sort((a, b) => Number(a) - Number(b))).toEqual(
+      ATI_HORIZONS.map(String),
+    );
     for (const h of ATI_HORIZONS) {
       const fh = f!.horizons[h];
       expect(fh.horizonMinutes).toBe(h);
       expect(fh.bullishProbability).toBeGreaterThanOrEqual(0);
       expect(fh.bearishProbability).toBeGreaterThanOrEqual(0);
       expect(fh.neutralProbability).toBeGreaterThanOrEqual(0);
-      expect(fh.bullishProbability + fh.bearishProbability + fh.neutralProbability).toBeCloseTo(1, 6);
+      expect(fh.bullishProbability + fh.bearishProbability + fh.neutralProbability).toBeCloseTo(
+        1,
+        6,
+      );
       expect(Number.isFinite(fh.expectedMovePips)).toBe(true);
       expect(Number.isFinite(fh.expectedNetReturnR)).toBe(true);
       expect(Number.isFinite(fh.moveSigmaPips)).toBe(true);
@@ -100,7 +140,9 @@ describe('IREX-ATI-001 §4 MHPE — engine (PARAMETRIC tier)', () => {
     const up = engine.forecast('EURUSD', risingSeries(60), '2026-12-21T09:00:00Z')!;
     const down = engine.forecast('EURUSD', fallingSeries(60), '2026-12-21T10:00:00Z')!;
     expect(up.horizons[5].bullishProbability).toBeGreaterThan(up.horizons[5].bearishProbability);
-    expect(down.horizons[5].bearishProbability).toBeGreaterThan(down.horizons[5].bullishProbability);
+    expect(down.horizons[5].bearishProbability).toBeGreaterThan(
+      down.horizons[5].bullishProbability,
+    );
     expect(up.horizons[5].expectedMoveAtr).toBeGreaterThan(0);
     expect(down.horizons[5].expectedMoveAtr).toBeLessThan(0);
   });
@@ -109,8 +151,9 @@ describe('IREX-ATI-001 §4 MHPE — engine (PARAMETRIC tier)', () => {
     const engine = new AtiMhpeEngine(null);
     const f = engine.forecast('EURUSD', flatSeries(60), '2026-12-21T09:00:00Z')!;
     const h5 = f.horizons[5];
-    const expectedNet = (h5.expectedMoveAtr * f.atr15) / f.referenceStopDistance
-      - atiExitCostR('EURUSD', f.referenceStopDistance);
+    const expectedNet =
+      (h5.expectedMoveAtr * f.atr15) / f.referenceStopDistance -
+      atiExitCostR('EURUSD', f.referenceStopDistance);
     expect(h5.expectedNetReturnR).toBeCloseTo(expectedNet, 6);
   });
 

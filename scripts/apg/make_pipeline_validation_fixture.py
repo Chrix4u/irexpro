@@ -89,7 +89,7 @@ for i in range(240):
 
 out = Path(__file__).parent / "pipeline-validation-fixture.csv"
 with out.open("w", newline="", encoding="utf-8") as handle:
-    writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()))
+    writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()), lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
 print(f"wrote {len(rows)} synthetic rows -> {out}")
