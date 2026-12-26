@@ -72,6 +72,11 @@ export default function BrokerScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [selectedNewBrokerId, setSelectedNewBrokerId] = useState<string | null>(null);
+  // Re-resolve against the current catalog and fail closed on a failed refresh.
+  const newBrokerChoices = error ? [] : registry.filter(isConnectableEntry);
+  const selectedNewBroker = newBrokerChoices.find(({ id }) => id === selectedNewBrokerId);
 
   const [connectTarget, setConnectTarget] =
     useState<BrokerRegistryEntry | null>(null);
@@ -305,6 +310,53 @@ export default function BrokerScreen() {
             </Pressable>
           </View>
         ) : null}
+
+        <View style={styles.card}>
+          <Text accessibilityRole="header" style={styles.cardTitle}>Connect a new broker account</Text>
+          {newBrokerChoices.some(entry => entry.id === "paper-broker") && (
+            <Text style={styles.muted}>Paper Broker is simulated and a good starting point.</Text>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={selectedNewBroker ? `Selected broker: ${selectedNewBroker.name}. Change broker` : "Select a broker"}
+            accessibilityState={{ expanded: pickerOpen, disabled: newBrokerChoices.length === 0 }}
+            disabled={newBrokerChoices.length === 0}
+            style={[styles.secondaryButton, newBrokerChoices.length === 0 && styles.buttonDisabled]}
+            onPress={() => setPickerOpen(!pickerOpen)}
+          >
+            <Text style={styles.secondaryButtonText}>
+              {selectedNewBroker?.name ?? "Select a broker"} {pickerOpen ? "▴" : "▾"}
+            </Text>
+          </Pressable>
+          {pickerOpen && newBrokerChoices.map((entry) => (
+            <Pressable
+              key={entry.id}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selectedNewBroker?.id === entry.id }}
+              onPress={() => {
+                setSelectedNewBrokerId(entry.id);
+                setPickerOpen(false);
+              }}
+              style={styles.secondaryButton}
+            >
+              <Text style={styles.secondaryButtonText}>{entry.name}</Text>
+            </Pressable>
+          ))}
+          {newBrokerChoices.length === 0 && (
+            <Text style={styles.mutedSmall}>No broker is currently available to connect. Refresh to check again.</Text>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !selectedNewBroker }}
+            disabled={!selectedNewBroker}
+            style={[styles.primaryButton, !selectedNewBroker && styles.buttonDisabled]}
+            onPress={() => {
+              if (selectedNewBroker) setConnectTarget(selectedNewBroker);
+            }}
+          >
+            <Text style={styles.primaryButtonText}>Continue to connect</Text>
+          </Pressable>
+        </View>
 
         <Text style={styles.sectionTitle}>Your connections</Text>
         {connections.length === 0 ? (

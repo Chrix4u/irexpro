@@ -26,20 +26,20 @@ const BANNERS: Record<LiveAccountEnvironment, EnvironmentBannerStyle> = {
   PAPER: {
     label: "PAPER",
     borderColor: "#0d9488",
-    backgroundColor: "#ccfbf1",
-    textColor: "#134e4a",
+    backgroundColor: "#123338",
+    textColor: "#99f6e4",
   },
   DEMO: {
     label: "DEMO",
     borderColor: "#f59e0b",
-    backgroundColor: "#fef3c7",
-    textColor: "#78350f",
+    backgroundColor: "#34261a",
+    textColor: "#fde68a",
   },
   LIVE: {
     label: "LIVE TRADING",
     borderColor: "#e11d48",
-    backgroundColor: "#ffe4e6",
-    textColor: "#881337",
+    backgroundColor: "#361726",
+    textColor: "#fecdd3",
   },
   /**
    * UNKNOWN (Phase F) — environment provenance could not be established.
@@ -49,8 +49,8 @@ const BANNERS: Record<LiveAccountEnvironment, EnvironmentBannerStyle> = {
   UNKNOWN: {
     label: "UNKNOWN",
     borderColor: "#92400e",
-    backgroundColor: "#ffedd5",
-    textColor: "#7c2d12",
+    backgroundColor: "#351f18",
+    textColor: "#fed7aa",
   },
 };
 
@@ -85,13 +85,13 @@ export function sortAlerts(
 export function alertSeverityColor(severity: LiveAccountAlertSeverity): string {
   switch (severity) {
     case "CRITICAL":
-      return "#e11d48";
+      return "#fda4af";
     case "WARNING":
-      return "#f59e0b";
+      return "#fbbf24";
     case "INFO":
-      return "#0d9488";
+      return "#5eead4";
     default:
-      return "#6b7280";
+      return "#aebbd1";
   }
 }
 
