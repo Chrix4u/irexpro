@@ -49,18 +49,34 @@ done
 : "${OWNER_USER_IDS:?OWNER_USER_IDS must be set (comma-separated owner user uuids — the export guard refuses to run without it)}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-mkdir -p "$OUT_DIR"; cd "$OUT_DIR"
-
 DATE_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
 [[ "$FROM" =~ $DATE_RE ]] && [[ "$TO" =~ $DATE_RE ]] || { echo "bad --from/--to date" >&2; exit 2; }
 
-SALT_ARGS=()
-[ -n "$SALT" ] && SALT_ARGS=(-v export_salt="$SALT")
+# Reject invalid/reversed/oversized date ranges before writing an artifact.
+python3 - "$FROM" "$TO" <<'PY'
+from datetime import date
+import sys
+try:
+    span = (date.fromisoformat(sys.argv[2]) - date.fromisoformat(sys.argv[1])).days
+except ValueError:
+    sys.exit("REFUSED: invalid calendar date")
+if not 0 < span <= 45:
+    sys.exit("REFUSED: export window must be 1–45 days")
+PY
+# A new private directory prevents stale or partially exported files from
+# being confused with a verified evidence package. Resolve relative paths.
+umask 077
+mkdir -- "$OUT_DIR"
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+cd "$OUT_DIR"
+# Use a fresh salt unless an operator supplies one for a deliberate repeat.
+if [ -z "$SALT" ]; then SALT="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"; fi
+SALT_ARGS=(-v export_salt="$SALT")
 
 echo "== [1] scope self-check (server-side registration + owner allow-list) =="
 { echo "SET apg.export_salt = 'scope-self-check';"
   echo "SELECT * FROM trading.apg_export_scope_report;"
-  echo "SELECT bc.broker_id, bc.account_type, encode(hmac(bc.user_id::text, current_setting('apg.export_salt'), 'sha256'), 'hex') AS owner_pseudonym FROM trading.apg_export_broker_connections bc ORDER BY 1, 2;"
+  echo "SELECT bc.broker_id, bc.account_type, bc.user_pseudonym AS owner_pseudonym FROM trading.apg_export_broker_connections bc ORDER BY 1, 2;"
 } | psql "$READONLY_DATABASE_URL" -q -v ON_ERROR_STOP=1 -v owner_user_ids="$OWNER_USER_IDS" -f - 2>&1
 SCOPE_N="$(psql "$READONLY_DATABASE_URL" -q -At -v owner_user_ids="$OWNER_USER_IDS" \
   -c "SET apg.export_salt='scope-self-check'; SELECT count(*) FROM trading.apg_export_broker_connections;")"
@@ -87,8 +103,15 @@ if [ "$WITH_APG4" = "1" ]; then
 fi
 
 echo "== [4] DEMO/LIVE split =="
-python3 "$REPO/scripts/apg/ati1-split-demo-live.py" "$OUT_DIR/ati1-actual-lifecycles.jsonl" || {
-  echo "split tooling unavailable — shipping the combined file only" >&2; }
+python3 "$REPO/scripts/apg/ati1-split-demo-live.py" "$OUT_DIR/ati1-actual-lifecycles.jsonl"
+# Unknown account types cannot silently disappear in the separate cohorts.
+python3 - "$OUT_DIR/ati1-actual-lifecycles.jsonl" <<'PY'
+import json, sys
+with open(sys.argv[1]) as source:
+    for line in source:
+        if line.strip() and json.loads(line).get("accountType") not in ("DEMO", "LIVE"):
+            sys.exit("REFUSED: unexpected accountType in export")
+PY
 
 echo "== [5] local leak scans (raw uuid / email / credential tokens) =="
 UUID_RE='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
@@ -108,10 +131,10 @@ done
 echo "scans clean"
 
 echo "== [6] checksums + manifest =="
-( cd "$OUT_DIR" && sha256sum ati1-actual-lifecycles.jsonl \
-  ati1-actual-lifecycles-demo.jsonl ati1-actual-lifecycles-live.jsonl \
-  apg4-actual-lifecycles.jsonl 2>/dev/null > SHA256SUMS || \
-  sha256sum ati1-actual-lifecycles.jsonl > SHA256SUMS )
+files=(ati1-actual-lifecycles.jsonl ati1-actual-lifecycles-demo.jsonl ati1-actual-lifecycles-live.jsonl)
+if [ "$WITH_APG4" = "1" ]; then files+=(apg4-actual-lifecycles.jsonl); fi
+sha256sum "${files[@]}" > SHA256SUMS
+sha256sum -c SHA256SUMS
 {
   echo "IREX-APG-006 secure operator-local actual-trade export"
   echo "generated_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -121,7 +144,7 @@ echo "== [6] checksums + manifest =="
   echo "scope: server-side trading.apg_research_export_scope ($SCOPE_N authorized connection(s))"
   echo "window_utc: $FROM .. $TO (exclusive end)"
   echo "pseudonyms: lifecycleId = actual- + HMAC-SHA256(trade_id, apg.export_salt); user ids HMAC-pseudonymized"
-  echo "salt_mode: $([ -n "$SALT" ] && echo "per-run (-v export_salt)" || echo "deterministic default (stable cross-run lifecycle ids)")"
+  echo "salt_mode: per-run (operator-supplied or securely generated)"
   echo "rows:"
   for f in ati1-actual-lifecycles.jsonl ati1-actual-lifecycles-demo.jsonl \
            ati1-actual-lifecycles-live.jsonl apg4-actual-lifecycles.jsonl; do
