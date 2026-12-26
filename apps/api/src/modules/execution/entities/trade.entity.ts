@@ -29,6 +29,8 @@ export enum TradeCloseReason {
   /** Provider explicitly reports this PAPER time-to-work exit; never coerce it to a generic AI close. */
   TIME_TO_WORK = 'TIME_TO_WORK',
   PROFIT_PROTECTION = 'PROFIT_PROTECTION',
+  /** IREX-APG-001 Adaptive Profit Guardian protective close (DEMO_ACTIVE only, env-gated). */
+  APG_PROTECTIVE_CLOSE = 'APG_PROTECTIVE_CLOSE',
   KILL_SWITCH_FORCE_CLOSE = 'KILL_SWITCH_FORCE_CLOSE',
   BROKER_CLOSE = 'BROKER_CLOSE',
   STRATEGY_CUTOVER = 'STRATEGY_CUTOVER',

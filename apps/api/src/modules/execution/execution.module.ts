@@ -46,6 +46,14 @@ import { AuditModule } from '../audit/audit.module';
 import { ExecutionControlModule } from '../execution-control/execution-control.module';
 import { ExecutionAuthorityModule } from '../execution-authority/execution-authority.module';
 import { DailyRiskPeriodModule } from './daily-risk-period.module';
+// IREX-ATI-001 wiring fix: the deployed 5s protection loop hosts the
+// optional APG/ATI observer injections, but its host module never imported
+// the modules that PROVIDE them — the optional parameters silently resolved
+// to undefined, so the APG observation hook (APG-001..004) was a structural
+// no-op in the composed application. Importing the leaf modules here makes
+// the observers actually injectable (acyclic: neither imports this module).
+import { ApgModule } from '../trading/apg/apg.module';
+import { AtiModule } from '../trading/ati/ati.module';
 import { TradeIntentService } from './services/trade-intent.service';
 // Round 6 live-execution completion (§3/§4): the portfolio allocation
 // engine + the deterministic fail-closed position-sizing engine.
@@ -129,6 +137,17 @@ import { DemoProtectedProfitRunnerOrchestrator } from './reconciliation/demo-pro
     // stacked onto the existing RiskModule cycle.
     ExecutionAuthorityModule,
     DailyRiskPeriodModule,
+    // IREX-ATI-001 wiring fix, LAYER 1 (root-cause report: docs/research/apg/16):
+    // the observer providers for the deployed 5s loop live here, so their
+    // modules must be imported HERE for the optional injections to resolve
+    // (import graph). Frozen by the reflect-metadata wiring spec
+    // (ati-orchestrator.spec.ts). LAYER 2 (the `import type` metadata
+    // defect — design:paramtypes emitted `Object`) is fixed at the service
+    // file and proven by the production-composition spec
+    // (execution-module-observers.spec.ts): the real graph boots and the
+    // loop actually invokes both observers.
+    ApgModule,
+    AtiModule,
   ],
   controllers: [ExecutionController, ExecutionConfirmationController],
   providers: [

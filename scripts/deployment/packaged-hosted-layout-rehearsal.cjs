@@ -794,6 +794,8 @@ async function main() {
       "AddCountedBrokerPositionIdentities1796270006000",
       "CreateDailyLossProtectionDecisions1796280000000",
       "CreateLiveDailyLossRecovery1796280001000",
+      "CreateApgDecisionEvidence1796300000000",
+      "CreateAtiStores1796400000000",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),

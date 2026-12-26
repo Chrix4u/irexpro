@@ -1,0 +1,5 @@
+giveback_class,trades,share,mean_mfe_r,mean_final_r,mean_giveback_r,winner_to_loser_rate
+PROFIT_TO_LOSS_LARGE,85,0.3542,1.1553,-0.96,2.1153,1.0
+HEALTHY_CAPTURE,80,0.3333,1.0013,0.8768,0.1245,0.0
+PROFIT_TO_LOSS_SMALL,48,0.2,0.2646,-0.9688,1.2333,1.0
+NEVER_PROFITABLE,27,0.1125,0.0178,-0.9796,0.9974,0.5926

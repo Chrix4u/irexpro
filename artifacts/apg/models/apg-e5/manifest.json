@@ -1,0 +1,15 @@
+{
+  "challenger": "apg-e5",
+  "irex": "IREX-APG-002",
+  "operatingMode": "SHADOW",
+  "featureSchema": "apg-features-v2",
+  "trainedAt": "2026-12-22T12:21:51.719077+00:00",
+  "trainWindow": {
+    "from": "2026-10-01T09:00:00Z",
+    "to": "2026-10-30T21:00:00Z"
+  },
+  "validationWindow": {
+    "from": "2026-10-30T21:00:00Z",
+    "to": "2026-11-08T21:00:00Z"
+  }
+}
