@@ -26,6 +26,10 @@ OUT="$EVDIR/r3-export-run-corrected.log"
 WORK=/tmp/ati1-r3-pipeline
 mkdir -p "$WORK"
 
+# TEST-ONLY credential: the password below guards the LOCAL representative
+# fixture database (synthetic data, throwaway instance) — it is never a
+# production secret and exists only so the pipeline exercises the real
+# password-auth path of the corrected role script.
 export READONLY_URL="postgresql://apg_research_export:r3-test-export-pw@${PGDATABASE}?host=${PGSOCK}&port=${PGPORT}"
 
 run() { echo "+ $*"; "$@"; }
