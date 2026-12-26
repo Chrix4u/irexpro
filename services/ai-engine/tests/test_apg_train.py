@@ -11,20 +11,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app" / "domain" / 
 
 from apg_train import (  # noqa: E402
     HORIZONS,
-    extract_observations,
-    walk_forward_folds,
     brier,
+    extract_observations,
     reliability_bins,
+    walk_forward_folds,
 )
 
 
-def _row(lid, minute, markR, peakR):
+def _row(lid, minute, mark_r, peak_r):
     return {
         "lifecycleId": lid,
         "instrument": "EURUSD",
         "minute": minute,
-        "markR": markR,
-        "peakR": peakR,
+        "markR": mark_r,
+        "peakR": peak_r,
         "decision": {
             "decisionId": f"{lid}-{minute}",
             "selectedAction": "HOLD",

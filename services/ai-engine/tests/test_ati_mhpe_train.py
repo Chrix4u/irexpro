@@ -18,9 +18,9 @@ from ati_mhpe_train import (  # noqa: E402
     NEUTRAL_BAND_ATR,
     TARGET_LABEL_KEY,
     Corpus,
-    fit_isotonic,
     _apply_steps,
     build_baseline,
+    fit_isotonic,
 )
 
 

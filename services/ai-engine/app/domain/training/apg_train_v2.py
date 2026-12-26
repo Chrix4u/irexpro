@@ -41,7 +41,7 @@ import argparse
 import json
 import math
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -118,10 +118,8 @@ def build_labels(row: dict, paths: dict) -> dict | None:
     path = paths.get(lc_id)
     if path is None:
         return None
-    n = path["n"]
     later_high = path["highs"][m + 1:]
     later_low = path["lows"][m + 1:]
-    later_mark = path["marks"][m + 1:]
     peak_r = row["peakR"]
     current_r = row["currentR"]
 
@@ -180,7 +178,7 @@ def horizon_rows(rows: list[dict], paths: dict, target: str, horizons: list[int]
     target-specific distance at inference — the APG-002 train/serve skew
     fix): PEAK = peak - current, TP = tp - current, STOP = current - stop,
     BREAKEVEN = max(0, -current)."""
-    X, y, groups = [], [], []
+    feature_rows, y, groups = [], [], []
     for row in rows:
         labels = build_labels(row, paths)
         if labels is None:
@@ -205,14 +203,14 @@ def horizon_rows(rows: list[dict], paths: dict, target: str, horizons: list[int]
         for h in horizons:
             x = dict(base)
             x["logHorizon"] = math.log(h)
-            X.append(x)
+            feature_rows.append(x)
             y.append(labels[f"{target}_{h}"])
             groups.append(row["lifecycleId"])
-    return X, np.array(y, dtype=int), groups
+    return feature_rows, np.array(y, dtype=int), groups
 
 
-def flat_matrix(X: list[dict], feature_names: list[str]) -> np.ndarray:
-    return np.array([[row.get(name, 0.0) for name in feature_names] for row in X], dtype=float)
+def flat_matrix(feature_rows: list[dict], feature_names: list[str]) -> np.ndarray:
+    return np.array([[row.get(name, 0.0) for name in feature_names] for row in feature_rows], dtype=float)
 
 
 # ─── Artifact exporters ─────────────────────────────────────────────────────
@@ -223,7 +221,7 @@ def export_lgbm_artifact(model, feature_names: list[str], target: str, calibrati
     artifact = {
         "kind": "lgbm-recovery",
         "version": f"apg-e2-lgbm-{target.lower()}-20261222",
-        "trainedAt": datetime.now(timezone.utc).isoformat(),
+        "trainedAt": datetime.now(UTC).isoformat(),
         "trainWindow": train_window,
         "validationWindow": val_window,
         "featureNames": feature_names,
@@ -244,7 +242,7 @@ def export_hazard_artifact(spec: dict, feature_names: list[str], target: str,
     artifact = {
         "kind": "hazard-survival",
         "version": f"apg-e4-hazard-{target.lower()}-20261222",
-        "trainedAt": datetime.now(timezone.utc).isoformat(),
+        "trainedAt": datetime.now(UTC).isoformat(),
         "trainWindow": train_window,
         "validationWindow": val_window,
         "featureNames": feature_names,
@@ -260,7 +258,7 @@ def export_ensemble_artifact(members: list[dict], feature_names: list[str], targ
     artifact = {
         "kind": "ensemble-hybrid",
         "version": f"apg-e5-ensemble-{target.lower()}-20261222",
-        "trainedAt": datetime.now(timezone.utc).isoformat(),
+        "trainedAt": datetime.now(UTC).isoformat(),
         "trainWindow": train_window,
         "validationWindow": val_window,
         "featureNames": feature_names,
@@ -329,7 +327,7 @@ def train_hazard(rows: list[dict], paths: dict, target: str, feature_names: list
     n_bins = len(boundaries) - 1
     bin_event_counts = []
     for k in range(n_bins):
-        X_bin, y_bin = [], []
+        x_bin, y_bin = [], []
         for row in rows:
             labels = build_labels(row, paths)
             if labels is None:
@@ -353,15 +351,15 @@ def train_hazard(rows: list[dict], paths: dict, target: str, feature_names: list
                 dist = max(0.01, -current_r) if current_r < 0 else 0.01
             base = {name: row["flat"].get(name, 0.0) for name in bin_features}
             base["distanceR"] = dist
-            X_bin.append(base)
+            x_bin.append(base)
             y_bin.append(event)
         if len(y_bin) < 30 or sum(y_bin) < 8:
             bins.append({"intercept": -3.0, "weights": {}})
             bin_event_counts.append({"bin": k, "n": len(y_bin), "events": int(sum(y_bin)), "fitted": False})
             continue
-        X = flat_matrix(X_bin, bin_features)
+        feature_rows = flat_matrix(x_bin, bin_features)
         clf = LogisticRegression(max_iter=4000, C=0.5, solver="lbfgs")
-        clf.fit(X, np.array(y_bin))
+        clf.fit(feature_rows, np.array(y_bin))
         bins.append({
             "intercept": float(clf.intercept_[0]),
             "weights": {name: float(w) for name, w in zip(bin_features, clf.coef_[0])},
@@ -370,12 +368,12 @@ def train_hazard(rows: list[dict], paths: dict, target: str, feature_names: list
     return {"boundaries": boundaries, "bins": bins}, bin_features, bin_event_counts
 
 
-def hazard_predict(spec: dict, X: list[dict], horizons: list[int]) -> dict[int, list[float]]:
+def hazard_predict(spec: dict, feature_rows: list[dict], horizons: list[int]) -> dict[int, list[float]]:
     """Predict cumulative hit probability per horizon for each row."""
     preds: dict[int, list[float]] = {h: [] for h in horizons}
     bins = spec["bins"]
     boundaries = spec["boundaries"]
-    for row in X:
+    for row in feature_rows:
         survival = 1.0
         cumulative: dict[int, float] = {}
         for k, bin_spec in enumerate(bins):
@@ -478,8 +476,8 @@ def main() -> int:
     val_curves_by_target: dict[str, list[dict[int, float]]] = {}
     for target in TARGETS:
         print(f"\n=== target {target} ===")
-        Xtr, ytr, _ = horizon_rows(train_rows, paths, target, DECISION_HORIZONS)
-        Xva, yva, _ = horizon_rows(val_rows, paths, target, DECISION_HORIZONS)
+        xtr, ytr, _ = horizon_rows(train_rows, paths, target, DECISION_HORIZONS)
+        xva, yva, _ = horizon_rows(val_rows, paths, target, DECISION_HORIZONS)
         print(f"train samples={len(ytr)} pos={ytr.sum()} ({ytr.mean():.1%}) | "
               f"val samples={len(yva)} pos={yva.sum()} ({yva.mean():.1%})")
         if len(ytr) < 200 or yva.sum() < 5:
@@ -487,18 +485,18 @@ def main() -> int:
             report["targets"][target] = {"status": "SKIPPED_INSUFFICIENT_DATA"}
             continue
 
-        Atr = flat_matrix(Xtr, feature_names)
-        Ava = flat_matrix(Xva, feature_names)
+        atr = flat_matrix(xtr, feature_names)
+        ava = flat_matrix(xva, feature_names)
 
         # E2: LightGBM with monotone constraints.
         model = lgb.train(
             lgbm_params,
-            lgb.Dataset(Atr, label=ytr),
+            lgb.Dataset(atr, label=ytr),
             num_boost_round=400 if not args.quick else 100,
-            valid_sets=[lgb.Dataset(Ava, label=yva)],
+            valid_sets=[lgb.Dataset(ava, label=yva)],
             callbacks=[lgb.early_stopping(40, verbose=False), lgb.log_evaluation(0)],
         )
-        pva_raw = model.predict(Ava, num_iteration=model.best_iteration or None)
+        pva_raw = model.predict(ava, num_iteration=model.best_iteration or None)
         auc = roc_auc_score(yva, pva_raw)
         brier_raw = brier_score_loss(yva, pva_raw)
         # Isotonic calibration on validation.
@@ -507,7 +505,6 @@ def main() -> int:
         pva_cal = iso.predict(pva_raw)
         brier_cal = brier_score_loss(yva, pva_cal)
         # Monotonicity violations across horizons (per validation row).
-        curves_raw = [{} for _ in range(len(val_rows) * 0 + 1)]  # placeholder
         # Build per-(row) horizon curves for violation counting.
         curves: list[dict[int, float]] = []
         idx = 0
@@ -538,10 +535,10 @@ def main() -> int:
             train_rows, paths, target, feature_names, [0] + DECISION_HORIZONS
         )
         # Validation predictions per horizon.
-        Xva_rows = []
+        xva_rows = []
         for row in val_rows:
-            Xva_rows.append({name: row["flat"].get(name, 0.0) for name in bin_features})
-        hz_preds = hazard_predict(spec, Xva_rows, DECISION_HORIZONS)
+            xva_rows.append({name: row["flat"].get(name, 0.0) for name in bin_features})
+        hz_preds = hazard_predict(spec, xva_rows, DECISION_HORIZONS)
         # Align with labels: expand labels per horizon.
         yva_by_h: dict[int, np.ndarray] = {}
         for h in DECISION_HORIZONS:
@@ -608,22 +605,22 @@ def main() -> int:
 
     # ── E3: CatBoost adverse-evidence classifier ────────────────────────────
     print("\n=== E3 catboost adverse evidence ===")
-    Xtr3, ytr3 = [], []
-    Xva3, yva3 = [], []
-    for rows, Xs, ys in ((train_rows, Xtr3, ytr3), (val_rows, Xva3, yva3)):
+    xtr3, ytr3 = [], []
+    xva3, yva3 = [], []
+    for rows, feature_set, ys in ((train_rows, xtr3, ytr3), (val_rows, xva3, yva3)):
         for row in rows:
             labels = build_labels(row, paths)
             if labels is None:
                 continue
             flat = {k: v for k, v in row["flat"].items() if k != "logHorizon"}
-            Xs.append(flat)
+            feature_set.append(flat)
             ys.append(labels["ADVERSE_EVIDENCE"])
     ytr3 = np.array(ytr3)
     yva3 = np.array(yva3)
     base_features = [f for f in feature_names if f != "logHorizon"]
     if len(ytr3) > 200 and ytr3.sum() >= 10 and yva3.sum() >= 5:
-        Atr3 = flat_matrix(Xtr3, base_features)
-        Ava3 = flat_matrix(Xva3, base_features)
+        atr3 = flat_matrix(xtr3, base_features)
+        ava3 = flat_matrix(xva3, base_features)
         cb = catboost.CatBoostClassifier(
             iterations=300 if not args.quick else 80,
             depth=5,
@@ -633,8 +630,8 @@ def main() -> int:
             random_seed=SEED,
             verbose=False,
         )
-        cb.fit(Atr3, ytr3, eval_set=(Ava3, yva3), early_stopping_rounds=40)
-        p3 = cb.predict_proba(Ava3)[:, 1]
+        cb.fit(atr3, ytr3, eval_set=(ava3, yva3), early_stopping_rounds=40)
+        p3 = cb.predict_proba(ava3)[:, 1]
         auc3 = roc_auc_score(yva3, p3)
         iso3 = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0)
         iso3.fit(p3, yva3)
@@ -646,7 +643,7 @@ def main() -> int:
         artifact = {
             "kind": "catboost-taxonomy",
             "version": "apg-e3-catboost-adverse-20261222",
-            "trainedAt": datetime.now(timezone.utc).isoformat(),
+            "trainedAt": datetime.now(UTC).isoformat(),
             "trainWindow": train_window,
             "validationWindow": val_window,
             "featureNames": base_features,
@@ -682,7 +679,7 @@ def main() -> int:
             "irex": "IREX-APG-002",
             "operatingMode": "SHADOW",
             "featureSchema": "apg-features-v2",
-            "trainedAt": datetime.now(timezone.utc).isoformat(),
+            "trainedAt": datetime.now(UTC).isoformat(),
             "trainWindow": train_window,
             "validationWindow": val_window,
         }

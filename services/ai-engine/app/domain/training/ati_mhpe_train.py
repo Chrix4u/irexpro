@@ -44,8 +44,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -94,13 +93,15 @@ def fit_isotonic(scores: np.ndarray, labels: np.ndarray, bins: int = 24) -> list
         if yy < py[-1]:
             # merge backward
             while len(py) > 1 and yy < py[-1]:
-                py.pop(); px.pop()
+                py.pop()
+                px.pop()
             if not py:
                 px, py = [x], [yy]
             else:
                 px[-1] = x  # extend the pool
         else:
-            px.append(x); py.append(yy)
+            px.append(x)
+            py.append(yy)
     return [{"x": x, "y": yy} for x, yy in zip(px, py)]
 
 
@@ -112,7 +113,7 @@ class Corpus:
         self.rows: dict[str, list[dict]] = {}
         for f in sorted(corpus_dir.glob("*-m1.jsonl")):
             inst = f.stem.split("-")[0].upper()
-            rows = [json.loads(l) for l in f.read_text().splitlines() if l.strip()]
+            rows = [json.loads(label_row) for label_row in f.read_text().splitlines() if label_row.strip()]
             rows.sort(key=lambda r: r["openTime"])
             self.rows[inst] = rows
             self.by_inst[inst] = {r["openTime"]: i for i, r in enumerate(rows)}
@@ -174,31 +175,31 @@ def build_baseline(train_rows: list[dict], corpus: Corpus) -> dict:
     for inst, per_h in stats.items():
         baseline[inst] = {}
         for h, labs in per_h.items():
-            moves = np.array([l["moveAtr"] for l in labs])
+            moves = np.array([label_row["moveAtr"] for label_row in labs])
             baseline[inst][h] = {
-                "pUp": float(np.mean([l["up"] for l in labs])),
-                "pDown": float(np.mean([l["down"] for l in labs])),
+                "pUp": float(np.mean([label_row["up"] for label_row in labs])),
+                "pDown": float(np.mean([label_row["down"] for label_row in labs])),
                 "meanMoveAtr": float(moves.mean()),
                 "sigmaAtr": float(moves.std()),
-                "meanMfeAtr": float(np.mean([l["mfeAtr"] for l in labs])),
-                "meanMaeAtr": float(np.mean([l["maeAtr"] for l in labs])),
-                "reversalRate": float(np.mean([l["rev"] for l in labs])),
-                "continuationRate": float(np.mean([l["cont"] for l in labs])),
+                "meanMfeAtr": float(np.mean([label_row["mfeAtr"] for label_row in labs])),
+                "meanMaeAtr": float(np.mean([label_row["maeAtr"] for label_row in labs])),
+                "reversalRate": float(np.mean([label_row["rev"] for label_row in labs])),
+                "continuationRate": float(np.mean([label_row["cont"] for label_row in labs])),
                 "n": len(labs),
             }
     # Pooled fallback across instruments.
     pooled = {}
     for h, labs in all_rows.items():
-        moves = np.array([l["moveAtr"] for l in labs])
+        moves = np.array([label_row["moveAtr"] for label_row in labs])
         pooled[h] = {
-            "pUp": float(np.mean([l["up"] for l in labs])),
-            "pDown": float(np.mean([l["down"] for l in labs])),
+            "pUp": float(np.mean([label_row["up"] for label_row in labs])),
+            "pDown": float(np.mean([label_row["down"] for label_row in labs])),
             "meanMoveAtr": float(moves.mean()),
             "sigmaAtr": float(moves.std()),
-            "meanMfeAtr": float(np.mean([l["mfeAtr"] for l in labs])),
-            "meanMaeAtr": float(np.mean([l["maeAtr"] for l in labs])),
-            "reversalRate": float(np.mean([l["rev"] for l in labs])),
-            "continuationRate": float(np.mean([l["cont"] for l in labs])),
+            "meanMfeAtr": float(np.mean([label_row["mfeAtr"] for label_row in labs])),
+            "meanMaeAtr": float(np.mean([label_row["maeAtr"] for label_row in labs])),
+            "reversalRate": float(np.mean([label_row["rev"] for label_row in labs])),
+            "continuationRate": float(np.mean([label_row["cont"] for label_row in labs])),
             "n": len(labs),
         }
     baseline["ALL"] = pooled
@@ -223,7 +224,7 @@ LGBM_PARAMS = {
 }
 
 
-def train_target(X, y, target: str):
+def train_target(features, y, target: str):
     if lgb is None:
         raise RuntimeError("lightgbm not installed in this environment")
     params = dict(LGBM_PARAMS)
@@ -233,7 +234,7 @@ def train_target(X, y, target: str):
     else:
         params["objective"] = "regression"
         params["metric"] = "l1"
-    dtrain = lgb.Dataset(X, label=y)
+    dtrain = lgb.Dataset(features, label=y)
     model = lgb.train(params, dtrain, num_boost_round=120)
     return model
 
@@ -245,7 +246,7 @@ def export_gbt(model, feature_names: list[str], horizon: int, target: str,
     artifact = {
         "kind": "ati-mhpe-gbt",
         "version": f"ati-mhpe-gbt-h{horizon}-{target}-20261225",
-        "trainedAt": datetime.now(timezone.utc).isoformat(),
+        "trainedAt": datetime.now(UTC).isoformat(),
         "trainWindow": train_window,
         "validationWindow": val_window,
         "horizonMinutes": horizon,
@@ -320,7 +321,7 @@ def main() -> None:
     baseline_artifact = {
         "kind": "ati-mhpe-baseline",
         "version": "ati-mhpe-baseline-20261225",
-        "trainedAt": datetime.now(timezone.utc).isoformat(),
+        "trainedAt": datetime.now(UTC).isoformat(),
         "trainWindow": train_window,
         "stats": baseline,
         "neutralBandAtr": NEUTRAL_BAND_ATR,
@@ -332,30 +333,30 @@ def main() -> None:
     members: dict[str, str] = {}
     for h in HORIZONS:
         # Build train/val matrices for this horizon.
-        Xtr, rows_tr = [], []
+        xtr, rows_tr = [], []
         for r in train_rows:
             lab = corpus.labels_for(r["instrument"], r["decisionBarISO"], r["atr15"], h)
             if lab is not None:
-                Xtr.append([r["features"].get(n, 0.0) for n in feature_names])
+                xtr.append([r["features"].get(n, 0.0) for n in feature_names])
                 rows_tr.append((r, lab))
-        Xval, rows_val = [], []
+        xval, rows_val = [], []
         for r in val_rows:
             lab = corpus.labels_for(r["instrument"], r["decisionBarISO"], r["atr15"], h)
             if lab is not None:
-                Xval.append([r["features"].get(n, 0.0) for n in feature_names])
+                xval.append([r["features"].get(n, 0.0) for n in feature_names])
                 rows_val.append((r, lab))
-        if len(Xtr) < 500 or len(Xval) < 100:
-            print(f"h={h}: insufficient data (train {len(Xtr)}, val {len(Xval)}) — skipped")
-            registry_metrics[f"h{h}"] = {"skipped": True, "trainN": len(Xtr), "valN": len(Xval)}
+        if len(xtr) < 500 or len(xval) < 100:
+            print(f"h={h}: insufficient data (train {len(xtr)}, val {len(xval)}) — skipped")
+            registry_metrics[f"h{h}"] = {"skipped": True, "trainN": len(xtr), "valN": len(xval)}
             continue
-        Xtr, Xval = np.array(Xtr), np.array(Xval)
+        xtr, xval = np.array(xtr), np.array(xval)
         h_metrics: dict[str, dict] = {}
         for target in TARGETS:
             label_key = TARGET_LABEL_KEY[target]
             ytr = np.array([lab[label_key] for _, lab in rows_tr])
             yval = np.array([lab[label_key] for _, lab in rows_val])
-            model = train_target(Xtr, ytr, target)
-            raw = model.predict(Xval)
+            model = train_target(xtr, ytr, target)
+            raw = model.predict(xval)
             if target in ("up", "down", "rev", "cont"):
                 cal = fit_isotonic(raw, yval)
                 from math import isnan
@@ -402,7 +403,7 @@ def main() -> None:
         "version": "ati-mhpe-20261225",
         "engineVersion": ENGINE_VERSION,
         "featureSchema": FEATURE_SCHEMA,
-        "trainedAt": datetime.now(timezone.utc).isoformat(),
+        "trainedAt": datetime.now(UTC).isoformat(),
         "windows": {"train": train_window, "validation": val_window},
         "horizons": HORIZONS,
         "neutralBandAtr": NEUTRAL_BAND_ATR,

@@ -37,7 +37,7 @@ import json
 import math
 import sys
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 HORIZONS = [1, 3, 5, 10, 15, 30, 60, 120]
@@ -116,14 +116,14 @@ def decision_features(row):
     if isinstance(stored, dict):
         for key in FEATURE_KEYS:
             value = stored.get(key)
-            if isinstance(value, (int, float)) and math.isfinite(value):
+            if isinstance(value, int | float) and math.isfinite(value):
                 feats[key] = value
-    if not isinstance(feats.get("peakR"), (int, float)):
+    if not isinstance(feats.get("peakR"), int | float):
         return None
     # Derived: giveback depth and recency from what is always present.
     mark = feats.get("markR")
     peak = feats.get("peakR")
-    if isinstance(mark, (int, float)) and isinstance(peak, (int, float)):
+    if isinstance(mark, int | float) and isinstance(peak, int | float):
         feats["givebackFromPeak"] = peak - mark
         feats["retentionOfPeak"] = mark / peak if peak > 0 else 1.0
     return feats
@@ -226,7 +226,7 @@ def main() -> int:
     folds = walk_forward_folds(observations)
     report = {
         "artifact": "apg-recovery-model-training-v1",
-        "generatedAtUtc": datetime.now(timezone.utc).isoformat(),
+        "generatedAtUtc": datetime.now(UTC).isoformat(),
         "engine": args.engine,
         "input": str(args.decisions),
         "observations": len(observations),
@@ -285,7 +285,7 @@ def main() -> int:
     report_path.write_text(json.dumps(report, indent=2))
     manifest = {
         "modelKind": "recovery-probability",
-        "version": f"apg-recovery-ml-{datetime.now(timezone.utc).strftime('%Y%m%d')}",
+        "version": f"apg-recovery-ml-{datetime.now(UTC).strftime('%Y%m%d')}",
         "engine": args.engine,
         "trainingReportSha256": hashlib.sha256(report_path.read_bytes()).hexdigest(),
         "qualification": "SHADOW",
