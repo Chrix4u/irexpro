@@ -21,6 +21,9 @@ import type {
 import { api } from "../lib/api";
 import { ActionDialog, Banner } from "../components/ui";
 import { SimpleTraderOverview } from "../components/SimpleTraderOverview";
+import { NativeRiskSettings } from "../components/NativeRiskSettings";
+import { projectAccountSnapshot } from "./trade-web-parity.logic";
+import { useTradeAccountSnapshot } from "./use-trade-account-snapshot";
 import { reportedSessions } from "./simple-trader-overview.logic";
 import {
   describeStopSummary,
@@ -151,6 +154,19 @@ export default function AiTradingScreen() {
       null,
     [connections, selectedBrokerId],
   );
+
+  const [snapshotRefresh, refreshSnapshot] = useState(0);
+  const snapshot = useTradeAccountSnapshot(
+    selectedBroker?.id ?? null, traderView === "simple", snapshotRefresh,
+  );
+  const scopedAllocation = selectedBroker && allocation?.brokerConnectionId === selectedBroker.id ? allocation : null;
+  const financials = projectAccountSnapshot({
+    id: selectedBroker?.id ?? "",
+    currency: scopedAllocation?.accountCurrency ?? null,
+    before: snapshot?.before ?? null,
+    after: snapshot?.after ?? null,
+    summary: snapshot?.summary ?? null,
+  });
 
   const sessionBroker = useMemo(
     () =>
@@ -329,6 +345,7 @@ export default function AiTradingScreen() {
 
   const refresh = useCallback(() => {
     setRefreshing(true);
+    refreshSnapshot(version => version + 1);
     void load();
   }, [load]);
 
@@ -565,9 +582,10 @@ export default function AiTradingScreen() {
 
     setActionDialog({
       kind: "START",
-      title: "Start AI Trading?",
-      message:
-        "The AI may open, manage and close positions automatically until you stop it, within the capital allocation and server-enforced protections.",
+      title: selectedBroker.accountType === "LIVE" ? "You selected a real-money LIVE account" : "Start AI Trading?",
+      message: selectedBroker.accountType === "LIVE"
+        ? "AI Trading can open and close real-money positions. Losses are possible. Review the account and allocation before you start."
+        : "The AI may open, manage and close positions automatically until you stop it, within the capital allocation and server-enforced protections.",
       detailLines: [
         `Broker: ${brokerLabel(selectedBroker)} (${selectedBroker.accountType})`,
         `AI allocation: ${money(allocation.allocatedCapital, allocation.accountCurrency)}`,
@@ -625,7 +643,8 @@ export default function AiTradingScreen() {
         <ScrollView
           style={styles.flex}
           contentContainerStyle={[styles.scrollContent, styles.marketClosedContent]}
-          refreshControl={
+          keyboardShouldPersistTaps="handled"
+        refreshControl={
             <RefreshControl
               refreshing={refreshing}
               onRefresh={refresh}
@@ -675,6 +694,7 @@ export default function AiTradingScreen() {
       <ScrollView
         style={styles.flex}
         contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -685,7 +705,7 @@ export default function AiTradingScreen() {
       >
         <View style={styles.hero}>
           <View style={styles.heroCopy}>
-            <Text style={styles.eyebrow}>NOVICE AI TRADER</Text>
+            <Text style={styles.eyebrow}>iRexPro · AI TRADER</Text>
             <Text style={styles.title}>AI Trading</Text>
             <Text style={styles.subtitle}>
               Connect your broker, allocate capital, then start or stop the AI.
@@ -722,7 +742,8 @@ export default function AiTradingScreen() {
         {traderView === "simple" && (
           <>
             <SimpleTraderOverview broker={selectedBroker} sessions={accountSessions}
-              allocation={allocation} runtime={runtime} runtimeWarning={runtimeWarning} />
+              allocation={scopedAllocation} runtime={runtime} runtimeWarning={runtimeWarning}
+              financials={financials} refreshing={!!selectedBroker && (snapshot === null || refreshing)} />
             {(accountSessions?.length ?? 0) > 1 && (
               <Banner variant="info">Multiple sessions reported. The account overview is read-only; the existing native session controls are not an account-specific session manager.</Banner>
             )}
@@ -762,6 +783,7 @@ export default function AiTradingScreen() {
           </View>
         ) : null}
 
+        <NativeRiskSettings broker={selectedBroker} />
         <View style={styles.card}>
           <Text style={styles.cardKicker}>1 · BROKER ACCOUNT</Text>
           {selectableConnections.length === 0 ? (
