@@ -2,7 +2,7 @@
 """IREX-ATI-001 R3 §4 — ACTUAL-vs-policy counterfactual comparison.
 
 Joins the ACTUAL realized outcome of every exported lifecycle (from
-ati-actual-trade-forensics.py per-lifecycle output, realizedSource=ACTUAL_EXPORT)
+ati-actual-trade-forensics.py per-lifecycle output, realizedSource=ACTUAL_SETTLEMENT_CERTIFIED)
 with the counterfactual outcomes of replay policies run on the SAME lifecycles
 (apg-replay-v2 --dump-outcomes), and answers the review question directly:
 
@@ -127,7 +127,7 @@ def main():
         'semantics': ('policy exits fill at next-bar open; barriers at the barrier; '
                       'identical cost model as the analyzer (exit leg on every exit)'),
         'seed': BOOTSTRAP_SEED, 'bootstrapN': BOOTSTRAP_N}}
-    md = ['# IREX-ATI-001 — ACTUAL vs counterfactual exit policies',
+    md = ['# IREX-ATI-001 — Settlement-certified ACTUAL vs counterfactual exit policies',
           '',
           f'Input lifecycles: {len(actual)} (per-lifecycle forensics, ACTUAL realized) · '
           f'policies: {", ".join(policies)}',
@@ -143,7 +143,7 @@ def main():
                 continue
             p = rows[lid]
             a_r = a.get('realizedNetR')
-            if a_r is None or a.get('realizedSource') != 'ACTUAL_EXPORT':
+            if a_r is None or a.get('realizedSource') != 'ACTUAL_SETTLEMENT_CERTIFIED':
                 continue
             delta = p['exitR'] - a_r
             pairs_all.append(delta)
@@ -157,7 +157,7 @@ def main():
                 unchanged += 1
 
         if not pairs_all:
-            md.append(f'## {pol}\n\n(no joinable rows)\n')
+            md.append(f'## {pol}\n\n(no independently settlement-certified comparable rows)\n')
             continue
         trade_ci, day_ci = bootstrap(pairs_all, BOOTSTRAP_SEED + hash(pol) % 100000, days_all)
         mean = sum(pairs_all) / len(pairs_all)
@@ -190,6 +190,7 @@ def main():
            '* These are counterfactual exit comparisons on the exported window only — '
            'they inform the pre-registered qualification protocols and NEVER activate '
            'anything by themselves (SHADOW discipline).']
+    report['comparisonStatus'] = 'RESEARCH_COMPARISON' if report['policies'] else 'BLOCKED_NO_CERTIFIED_SETTLEMENT'
     report['interpretationRules'] = [line[2:] for line in md[-6:-1]]
 
     with open(args.out_md, 'w') as f:

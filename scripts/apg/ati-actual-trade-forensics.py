@@ -27,14 +27,16 @@ Cost model: EXACTLY the replay engine v2.2.0 conventions
     (both-sets-of-costs requirement, ATI-001 §6)
 
 Realized (actual) exit source, first that applies:
-  a) actualClosePrice/actualClosedAtISO fields (ATI-001 extended SQL export)
+  a) actualClosePrice/actualClosedAtISO fields (price-based proxy, not settled P&L)
   b) --actual-outcomes policy outcomes JSONL (replay engine --dump-outcomes;
      default policy A = deployed ladder)  [REPLAY-lifecycle mode]
   c) run-to-end of the candle window (censored; flagged)
 
 The analyzer NEVER fabricates records: input is exactly the export it is given,
 skipped lifecycles are counted and reported, and the output is stamped with the
-input sha256, parameters and the ACTUAL/REPLAY source label.
+input sha256, parameters and the ACTUAL_PRICE_PROXY/REPLAY source label.
+Price-proxy R is modeled from prices and assumed costs; complete signed ledger
+net P&L is shown separately and is not a settlement certification.
 
 Usage:
   python3 scripts/apg/ati-actual-trade-forensics.py \
@@ -56,7 +58,7 @@ import math
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 # ── Cost model (mirrors apg-replay-v2.ts exactly) ───────────────────────────
 
@@ -182,26 +184,21 @@ def analyze_lifecycle(life: dict, args, actual_outcomes: dict, regime_map: dict)
     def r_of(price: float) -> float:
         return ((price - entry) * sign) / distance
 
-    # Path arrays (close-based gross R; intrabar excursions).
-    close_r = [r_of(float(c['c'])) for c in candles]
-    highs = [float(c['h']) for c in candles]
-    lows = [float(c['l']) for c in candles]
+    # A bar is observable only at its end. Preserve the full post-entry
+    # window solely for counterfactual holding/counter simulations.
+    def timestamp(value):
+        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        if parsed.tzinfo is None:
+            raise ValueError('timestamp must include timezone')
+        return parsed
 
-    # Maximum favourable / adverse excursion (intrabar, in R).
-    if sign == 1:
-        mfe_r = (max(highs) - entry) / distance
-        mae_r = (entry - min(lows)) / distance
-    else:
-        mfe_r = (entry - min(lows)) / distance
-        mae_r = (max(highs) - entry) / distance
-
-    net_close_r = [r - exit_cost for r in close_r]
-
-    # Time to first net profit / peak (close-based).
-    first_net_profit_min = next((m for m in range(n) if net_close_r[m] > 0), None)
-    peak_net_r = max(net_close_r)
-    peak_min = net_close_r.index(peak_net_r)
-    ever_net_profitable_intrabar = (mfe_r - exit_cost) > 0
+    opened = timestamp(life['openedAtISO'])
+    bar_starts = [timestamp(c['t']) for c in candles]
+    minute = timedelta(minutes=1)
+    if any(t < opened for t in bar_starts) or any(b <= a for a, b in zip(bar_starts, bar_starts[1:])):
+        return None, 'INVALID_CANDLE_TIMELINE'
+    # A missing bar must never be silently relabelled as the next minute.
+    contiguous = all(b - a == minute for a, b in zip(bar_starts, bar_starts[1:]))
 
     # ── Realized exit (actual / policy / run-to-end) ────────────────────────
     realized_source = None
@@ -209,32 +206,79 @@ def analyze_lifecycle(life: dict, args, actual_outcomes: dict, regime_map: dict)
     realized_net_r = None
     realized_gross_r = None
     censored = False
-    if life.get('actualClosePrice') is not None and life.get('actualClosedAtISO'):
+    actual_ledger_pnl = None
+    actual_risk = None
+    original_exit_time = bar_starts[-1] + minute
+    next_entry_index = n
+    if 'actualClosePrice' in life or 'actualClosedAtISO' in life:
+        if life.get('actualClosePrice') is None or not life.get('actualClosedAtISO'):
+            return None, 'MISSING_ACTUAL_EXIT'
         try:
             close_price = float(life['actualClosePrice'])
-            opened = datetime.fromisoformat(life['openedAtISO'].replace('Z', '+00:00'))
-            closed = datetime.fromisoformat(life['actualClosedAtISO'].replace('Z', '+00:00'))
+            closed = timestamp(life['actualClosedAtISO'])
+            if closed < opened or not math.isfinite(close_price) or close_price <= 0:
+                return None, 'INVALID_ACTUAL_EXIT'
             realized_gross_r = r_of(close_price)
             realized_net_r = realized_gross_r - exit_cost
-            realized_exit_min = max(0, int((closed - opened).total_seconds() // 60))
-            realized_source = 'ACTUAL_EXPORT'
-            if realized_exit_min >= n:
-                censored = True  # actual trade outlived the candle window
-        except Exception:
-            realized_source = None
+            original_exit_time = closed
+            realized_exit_min = (closed - opened).total_seconds() / 60
+            next_entry_index = next((i for i, t in enumerate(bar_starts) if t > closed), n)
+            realized_source = 'ACTUAL_PRICE_PROXY'
+            censored = closed > bar_starts[-1] + minute
+            # Report complete signed ledger fields separately. The export
+            # does not certify settlement provenance or initial-risk lineage.
+            values = [life.get(k) for k in ('actualRealizedPnl', 'actualCommission', 'actualSwap')]
+            if all(v is not None and math.isfinite(float(v)) for v in values):
+                actual_ledger_pnl = sum(float(v) for v in values)
+            raw_risk = life.get('initialRiskPnl')
+            if raw_risk is not None and math.isfinite(float(raw_risk)) and float(raw_risk) > 0:
+                actual_risk = float(raw_risk)
+        except (ValueError, TypeError, KeyError):
+            return None, 'INVALID_ACTUAL_EXIT'
     if realized_net_r is None:
         row = actual_outcomes.get(lid)
         if row is not None and row.get('exited'):
             realized_net_r = float(row.get('exitR'))
-            realized_exit_min = row.get('exitMinute')
+            signal = row.get('exitMinute')
+            if not isinstance(signal, int) or not 0 <= signal < n:
+                return None, 'INVALID_POLICY_EXIT'
+            reason = row.get('exitReason') or row.get('reason')
+            # An intrabar barrier may have hit before the candle's other
+            # extreme. No OHLC ordering proof: exclude the whole exit bar.
+            if reason in ('SL', 'TP', 'TIGHTENED_STOP'):
+                original_exit_time = bar_starts[signal]
+                next_entry_index = signal + 1
+            elif signal + 1 < n:
+                original_exit_time = bar_starts[signal + 1]
+                next_entry_index = signal + 2
+            else:
+                original_exit_time = bar_starts[signal] + minute
+                censored = True
+            realized_exit_min = (original_exit_time - opened).total_seconds() / 60
             realized_source = f"POLICY_{args.actual_policy}"
         else:
             last = candles[-1]
             realized_gross_r = r_of(float(last['c']))
             realized_net_r = realized_gross_r - exit_cost
-            realized_exit_min = n - 1
+            realized_exit_min = (original_exit_time - opened).total_seconds() / 60
             realized_source = 'RUN_TO_END'
             censored = True
+
+    observed_path = [(c, t) for c, t in zip(candles, bar_starts) if t + minute <= original_exit_time]
+    if not observed_path:
+        return None, 'NO_COMPLETE_IN_LIFECYCLE_CANDLES'
+    # Never include post-close candles, nor the intra-minute close bar when
+    # its high/low may have occurred after the original trade had closed.
+    net_close_r = [r_of(float(c['c'])) - exit_cost for c, _ in observed_path]
+    highs = [float(c['h']) for c, _ in observed_path]
+    lows = [float(c['l']) for c, _ in observed_path]
+    mfe_r = max(0.0, ((max(highs) - entry) if sign == 1 else (entry - min(lows))) / distance)
+    mae_r = max(0.0, ((entry - min(lows)) if sign == 1 else (max(highs) - entry)) / distance)
+    elapsed = [(t + minute - opened).total_seconds() / 60 for _, t in observed_path]
+    first_net_profit_min = next((elapsed[i] for i, r in enumerate(net_close_r) if r > 0), None)
+    peak_net_r = max(net_close_r)
+    peak_min = elapsed[net_close_r.index(peak_net_r)]
+    ever_net_profitable_intrabar = (mfe_r - exit_cost) > 0
 
     surrendered_r = max(0.0, peak_net_r - realized_net_r)
     surrendered_share = (surrendered_r / peak_net_r) if peak_net_r > 0 else None
@@ -256,28 +300,29 @@ def analyze_lifecycle(life: dict, args, actual_outcomes: dict, regime_map: dict)
 
     holding = {}
     for k in args.horizons:
-        if k > n:
-            holding[str(k)] = {'status': 'INSUFFICIENT_DATA'}
+        target = opened + k * minute
+        idx = next((i for i, t in enumerate(bar_starts) if t >= target), n)
+        if not contiguous or bar_starts[0] - opened > minute or idx >= n or bar_starts[idx] - target >= minute:
+            holding[str(k)] = {'status': 'INSUFFICIENT_TIMED_DATA'}
             continue
-        bar = barrier_exit_within(k)
+        bar = barrier_exit_within(idx)
         if bar is not None:
             reason, r, m = bar
-            holding[str(k)] = {'status': 'BARRIER', 'netR': round(r, 4), 'reason': reason, 'exitMin': m}
-        elif k < n:
-            fill_price = float(candles[k]['o'])
-            holding[str(k)] = {'status': 'TIME_EXIT', 'netR': round(r_of(fill_price) - exit_cost, 4), 'exitMin': k}
+            holding[str(k)] = {'status': 'BARRIER', 'netR': round(r, 4), 'reason': reason,
+                               'exitMin': (bar_starts[m] - opened).total_seconds() / 60}
         else:
-            fill_price = float(candles[-1]['c'])
-            holding[str(k)] = {'status': 'TIME_EXIT_CENSORED', 'netR': round(r_of(fill_price) - exit_cost, 4), 'exitMin': n - 1}
+            fill_price = float(candles[idx]['o'])
+            holding[str(k)] = {'status': 'TIME_EXIT', 'netR': round(r_of(fill_price) - exit_cost, 4),
+                               'exitMin': (bar_starts[idx] - opened).total_seconds() / 60}
         holding[str(k)]['deltaVsRealized'] = round(holding[str(k)]['netR'] - realized_net_r, 4)
 
     # ── §2.7 Immediate counter-position grid ────────────────────────────────
     # Counter entry at the open of the candle AFTER the realized exit minute,
     # opposite direction, same stop distance, TP mirrored at the same tpR.
     counter = {}
-    e = realized_exit_min
-    e = int(e) if e is not None else n - 1
-    if e + 1 >= n:
+    e = next_entry_index - 1
+    # No counter simulation if the immediate next minute was not observed.
+    if not contiguous or e + 1 >= n or bar_starts[e + 1] - original_exit_time > minute:
         for h in args.counter_horizons:
             counter[str(h)] = {'status': 'NO_POST_EXIT_CANDLES'}
     else:
@@ -315,7 +360,7 @@ def analyze_lifecycle(life: dict, args, actual_outcomes: dict, regime_map: dict)
                     out = ('TIME_EXIT_CENSORED', c_r_of(float(candles[-1]['c'])) - c_round_cost, n - 1)
             reason, r, m = out
             counter[str(h)] = {
-                'status': reason, 'netR': round(r, 4), 'exitMin': m,
+                'status': reason, 'netR': round(r, 4), 'exitMin': (bar_starts[m] - opened).total_seconds() / 60,
                 'sequenceNetR': round(realized_net_r + r, 4),
             }
 
@@ -380,6 +425,12 @@ def analyze_lifecycle(life: dict, args, actual_outcomes: dict, regime_map: dict)
         'peakMinute': peak_min,
         'realizedNetR': round(realized_net_r, 4),
         'realizedSource': realized_source,
+        'actualLedgerNetPnl': actual_ledger_pnl,
+        'actualLedgerCurrency': life.get('accountCurrency') if actual_ledger_pnl is not None else None,
+        'reportedInitialRiskPnlUnverified': actual_risk,
+        'actualLedgerNetRUnverified': round(actual_ledger_pnl / actual_risk, 4) if actual_ledger_pnl is not None and actual_risk else None,
+        'pathCandlesBeforeExit': len(observed_path),
+        'continuousCandleWindow': contiguous,
         'realizedExitMinute': realized_exit_min,
         'censored': censored,
         'surrenderedR': round(surrendered_r, 4),
@@ -546,7 +597,7 @@ def main():
     ap.add_argument('--limit', type=int, default=500, help='analyze the most recent N trades (default 500)')
     ap.add_argument('--cost-scale', type=float, default=1.0)
     ap.add_argument('--source-label', default=None,
-                    help="ACTUAL or REPLAY (default: inferred; ACTUAL only if actualClosePrice present)")
+                    help="Legacy label request (reported source is inferred from evidence, never overridden)")
     ap.add_argument('--horizons', default='1,2,3,5,10,15,20,30,60,120')
     ap.add_argument('--counter-horizons', default='5,15,30,60')
     ap.add_argument('--bootstrap-n', type=int, default=BOOTSTRAP_N)
@@ -612,9 +663,12 @@ def main():
     for r in rows:
         r['volBand'] = vol_band(r['volProxy'])
 
-    source_label = args.source_label
-    if not source_label:
-        source_label = 'ACTUAL' if any(r['realizedSource'] == 'ACTUAL_EXPORT' for r in rows) else 'REPLAY'
+    sources = {r['realizedSource'] for r in rows}
+    has_price_proxy = 'ACTUAL_PRICE_PROXY' in sources
+    # A caller-provided label must not convert modeled exits into broker-settled evidence.
+    if has_price_proxy and len(sources) > 1:
+        raise SystemExit('Mixed actual-price-proxy and replay baselines: run separate cohorts')
+    source_label = 'ACTUAL_PRICE_PROXY' if has_price_proxy else 'REPLAY'
 
     def cohort(name, sel):
         sub = [r for r in rows if sel(r)]
@@ -676,9 +730,9 @@ def main():
         'disclosure': (
             'REPLAY sourceLabel means the input lifecycles are constructed/replay lifecycles '
             '(synthetic entries on real M1), NOT production trading records — results are '
-            'harness-validation and indicative research only. ACTUAL requires the operator-run '
+            'harness-validation and indicative research only. ACTUAL_PRICE_PROXY uses the operator-run '
             'read-only export (scripts/apg/apg4-actual-trade-replay-export.sql or the ATI-001 '
-            'extended export). No production qualification is claimed from REPLAY runs.'
+            'extended export). Price-proxy returns and unverified ledger fields are not independently settled broker evidence. No production qualification is claimed.'
         ),
     }
 
@@ -693,6 +747,7 @@ def main():
     md = [f"# IREX-ATI-001 §2 — Actual-trade forensic analysis ({source_label})", '',
           f"Generated: {report['generatedAt']}  ·  input sha256: `{input_sha[:16]}…`", '',
           f"Cohort: {len(rows)} analyzed / {len(lifecycles)} input  ·  skips: {skips}",
+          'Research only: all headline R values use modeled price-based returns; ledger P&L fields are separate and unverified.',
           f"Date range: {report['cohort']['dateRange']}", '']
     for name in ('DEMO', 'LIVE', 'POOLED'):
         c = report[name]
