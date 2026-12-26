@@ -149,7 +149,7 @@ runs the scope self-check, the enriched ATI-001 export (+ optional APG-004),
 the DEMO/LIVE split, local leak scans (raw-uuid / email / credential tokens),
 and writes SHA256SUMS + a MANIFEST recording the scope, window, salt mode and
 row counts. Master regression `scripts/apg/apg006s-security-regression.sh`
-(exit 0; evidence at `artifacts/apg006s/evidence/apg006s-security-regression.log`):
+(reported exit 0; generated run log is local-only at `artifacts/apg006s/evidence/apg006s-security-regression.log` and must not be tracked):
 
 | Step | Result |
 | --- | --- |
@@ -229,20 +229,21 @@ is an acceptable outcome), an explicit statistical-power disclosure, and a
    or run against any fresh window before that.
 4. **28 pre-existing AI-engine test failures** — documented pre-existing
    baseline, unchanged by this branch (no `src/` changes).
-5. **CI parity.** No workflow triggers on `scripts/apg/**`; the branch's 16
-   green workflows at base are unaffected by this round's paths.
+5. **CI parity.** The required CI gate and Release Security run for the
+   follow-up PR. The release policy prohibits tracking generated `.log`
+   artifacts. Keep the raw master log local; validate the four committed
+   deterministic evidence files via `SHA256SUMS`.
 
 ## 12. Evidence package checksums
 
-All supplementary evidence is in `artifacts/apg006s/evidence/` on this branch
-(integrity file: `SHA256SUMS`; the master regression log is committed with
-`git add -f` — `*.log` is gitignored repo-wide). The four deterministic
-artifacts are REPRODUCIBLE: an independent re-run (§13) regenerated all four
-byte-identical. The log's hash changes per run by design (it embeds the run
-timestamp and repo head); the pin below is the committed run.
+The four committed deterministic evidence files are in
+`artifacts/apg006s/evidence/` (integrity file: `SHA256SUMS`). An independent
+re-run (§13) regenerated all four byte-identically. The master regression
+log embeds its run timestamp and repo head; it is a local-only generated
+artifact and must not be force-added to Git. Generate it again using the
+master regression script when a complete run log is needed.
 
 ```
-11ceee85b6f94ea57ea7bd7e47048eca3fd27a3b6a44d8027579b9908c130565  apg006s-security-regression.log
 ed2b5cc7167ae3561dc33f552c0106288ed378971e47028e217ba75298801da9  ati1-validation-full.txt
 05b8fb0b4c51d64beee3dae524ad9b24cdbaf21b9e8c475ce7785d0f36e11070  apg4-validation-full.txt
 9133348ddeaa0c7fff82e77e531931f7268ee3d68267793ecad40810ed7053c5  fixture-ground-truth.json
@@ -280,13 +281,13 @@ independent implementation session on 2026-12-26:
   run's `ati1-validation-full.txt`, `apg4-validation-full.txt`,
   `fixture-ground-truth.json` and `apg4-replay-bridge-summary.json` hash
   exactly to the pins in §12 — same HEAD + deterministic seed ⇒ identical
-  evidence. Only the master log differs (run timestamp), which is why the
-  committed log is now part of the package (§12).
+  evidence. The master log differs by run timestamp and is intentionally
+  kept local rather than committed (§12).
 * **Frozen-protocol integrity re-verified:** `docs/research/apg/19-…-pre-
   registration.md` and the pinned engine are byte-identical to the
   instruction base `8791b2f7d658c7585c3bcf1864ab6276e203ca97` (`git diff`
-  empty); the fresh log was scanned for credentials before commit (0
-  secret-pattern matches).
+  empty); the implementation report recorded 0 secret-pattern matches
+  in the fresh local run log.
 
 ## 14. Research-integrity statement
 
@@ -299,4 +300,5 @@ windows only). **Actual broker evidence: none** (blocked on D1, unchanged).
 No production qualification is claimed; all intelligence remains SHADOW; no
 trades were placed, closed or altered; no LIVE/DEMO risk settings,
 daily-loss protection, broker authorization or execution authority changed;
-PR #1098 remains open for independent review and is NOT merged by this work.
+The security-closure commits are reviewed separately in PR #1099; original
+PRs #1097 and #1098 have been merged. No production deployment is claimed.
