@@ -1,34 +1,39 @@
--- IREX-APG-002 §4 — Secure read-only export role (OPERATOR EXECUTES ONCE).
--- ** R3 CORRECTED VERSION (2026-12-26) — verified against a representative
---    PostgreSQL 18.1 database running the full iRexPro migration chain. **
+-- IREX-APG-006 SECURITY CLOSURE — Secure read-only export role + MANDATORY
+-- owner/authorized-connection scoping (OPERATOR EXECUTES ONCE, superuser).
+-- ** 2026-12-26 security-closure rewrite — verified against a representative
+--    PostgreSQL 17.12 database running the FULL 98-migration production
+--    chain (docker-compose deploys postgres:15-alpine; every construct used
+--    here is PG 14+ compatible). **
 --
--- Creates a dedicated role with SELECT grants on EXACTLY the research tables.
--- No INSERT/UPDATE/DELETE, no schema DDL, no access to auth tokens, broker
--- credentials, payment profiles or user PII tables.
+-- WHAT CHANGED VS THE APG-002/R3 VERSION (review round APG-006 security
+-- closure, items 1-3):
+--   SC-1  MANDATORY SCOPE. A new registration table
+--         trading.apg_research_export_scope is the single source of truth for
+--         which broker connections may EVER be exported (per owner user).
+--         Every export view defined here joins it; with an empty/expired/
+--         revoked scope the views return ZERO rows and the export scripts
+--         REFUSE to run (APG-EXPORT-ABORT). There is no unscoped path.
+--   SC-2  BASE-TABLE GRANTS ARE REPLACED BY RESTRICTED VIEWS. The previous
+--         script granted SELECT on the raw research tables (trading.trades,
+--         trading.trade_intents, ... — every user's rows). Those grants are
+--         REVOKED; the role now sees ONLY the scope-filtered, column-minimal
+--         views below. Raw user ids are never exposed (HMAC pseudonyms via
+--         the per-session apg.export_salt GUC, as before).
+--   SC-3  Views are intentionally NOT security_invoker: they execute with
+--         this script owner's privileges, so the role cannot bypass the
+--         scope predicate baked into the view definitions.
 --
--- Usage (superuser or role-owner):
+-- Usage (superuser or schema owner):
 --   psql "$ADMIN_DATABASE_URL" -v export_password="$(openssl rand -hex 24)" \
 --     -f 01-create-readonly-role.sql
 --
--- The role password is passed via the psql variable (never a shell history
--- argument list beyond this one command; rotate after the export completes:
--- ALTER ROLE apg_research_export PASSWORD NULL; / DROP ROLE ...).
--- NOTE: no inner quotes on -v export_password — the :'export_password' form
--- below adds the SQL quoting itself.
+-- After this script: register the authorized connections with
+-- 01a-register-export-scope.sql (per owner user), then run the exports.
 --
--- R3 corrections:
---   RC-1  the original CREATE ROLE lived inside a DO $$ ... $$ block, where
---         psql does NOT substitute :'export_password' (dollar-quoted bodies
---         are opaque to psql) — the role was silently never created and every
---         subsequent GRANT failed (`syntax error at or near ":"`). The
---         password now travels through a session GUC read via current_setting
---         inside the DO block, and is RESET immediately after.
---   RC-2  the view read unqualified `broker_connections`, which resolves to
---         the `broker` schema only via search_path; it failed with
---         `relation "broker_connections" does not exist` on a default
---         search_path. Now schema-qualified: broker.broker_connections.
---   RC-3  ON_ERROR_STOP is now set so the script fails loudly instead of
---         cascading past a failed step.
+-- The role password is passed via the psql variable (rotate after use:
+-- ALTER ROLE apg_research_export PASSWORD NULL; / DROP ROLE ...).
+-- NOTE: no inner quotes on -v export_password — :'export_password' below
+-- adds the SQL quoting itself.
 
 \set ON_ERROR_STOP on
 
@@ -46,38 +51,273 @@ BEGIN
 END $$;
 RESET apg.role_password;
 
--- Research tables (allow-list — nothing else is granted).
-GRANT USAGE ON SCHEMA trading TO apg_research_export;
-GRANT USAGE ON SCHEMA market_data TO apg_research_export;
-GRANT SELECT ON trading.trades TO apg_research_export;
-GRANT SELECT ON trading.trade_intents TO apg_research_export;
-GRANT SELECT ON trading.capital_allocations TO apg_research_export;
-GRANT SELECT ON trading.post_entry_shadow_observations TO apg_research_export;
-GRANT SELECT ON trading.ensemble_post_entry_shadow_observations TO apg_research_export;
-GRANT SELECT ON market_data.provider_quote_candles TO apg_research_export;
+-- ── SC-1: the export-scope registration table ─────────────────────────────
+-- One row = ONE broker connection the owner explicitly authorized for
+-- research export. Revocation = revoked_at; time-boxing = expires_at.
+-- Managed ONLY through 01a-register-export-scope.sql (which enforces that
+-- owner_user_id really owns the connection). Not readable by the export role
+-- directly (views expose only aggregate, salted reporting).
+CREATE TABLE IF NOT EXISTS trading.apg_research_export_scope (
+  id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_user_id        uuid NOT NULL,
+  broker_connection_id uuid NOT NULL UNIQUE
+                         REFERENCES broker.broker_connections (id) ON DELETE CASCADE,
+  authorized_by        varchar(100) NOT NULL DEFAULT current_user,
+  authorized_at        timestamptz NOT NULL DEFAULT now(),
+  expires_at           timestamptz,
+  revoked_at           timestamptz,
+  reason               text NOT NULL,
+  CHECK (expires_at IS NULL OR expires_at > authorized_at)
+);
+REVOKE ALL ON trading.apg_research_export_scope FROM PUBLIC;
 
--- APG-006 §3 (2026-12-26): the actual-trade export now carries APG/ATI shadow
--- decision evidence where available. Both tables are decision-diagnostic only
--- (no credentials, no PII, no order authority); grants are idempotent.
-GRANT SELECT ON trading.apg_decision_evidence TO apg_research_export;
-GRANT SELECT ON trading.ati_decision_evidence TO apg_research_export;
+-- ── SC-2: restricted views (the ONLY relations the role can read) ─────────
+-- Drop-and-recreate so this script is idempotent and supersedes any earlier
+-- shape (grants are re-issued below).
+DROP VIEW IF EXISTS trading.apg_export_scope_report;
+DROP VIEW IF EXISTS trading.apg_export_broker_connections;
+DROP VIEW IF EXISTS trading.apg_export_trades;
+DROP VIEW IF EXISTS trading.apg_export_trade_intents;
+DROP VIEW IF EXISTS trading.apg_export_capital_allocations;
+DROP VIEW IF EXISTS trading.apg_export_post_entry_shadow_observations;
+DROP VIEW IF EXISTS trading.apg_export_ensemble_post_entry_shadow_observations;
+DROP VIEW IF EXISTS trading.apg_export_apg_decision_evidence;
+DROP VIEW IF EXISTS trading.apg_export_ati_decision_evidence;
+DROP VIEW IF EXISTS market_data.apg_export_quote_candles;
 
--- broker_connections: only the identity columns research needs. A view
--- exposes account_type/broker_id WITHOUT any token/credential columns.
--- (Requires the per-run export salt: SET apg.export_salt = '...'; by the
--- operator in the session that runs 02/03 — see RUNBOOK.md step 3.)
-CREATE OR REPLACE VIEW trading.apg_export_broker_connections AS
+-- Active-scope helper predicate (inline everywhere; NOT a view):
+--   JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = <bc.id>
+--   WHERE sc.revoked_at IS NULL AND (sc.expires_at IS NULL OR sc.expires_at > now())
+--     AND bc.deleted_at IS NULL
+
+-- Broker identity, scoped (same four columns as before, now scope-filtered).
+CREATE VIEW trading.apg_export_broker_connections AS
   SELECT
     bc.id,
     encode(hmac(bc.user_id::text, current_setting('apg.export_salt'), 'sha256'), 'hex')
       AS user_pseudonym,
     bc.account_type,
     bc.broker_id
-  FROM broker.broker_connections bc;
-GRANT SELECT ON trading.apg_export_broker_connections TO apg_research_export;
-REVOKE ALL ON trading.apg_export_broker_connections FROM PUBLIC;
+  FROM broker.broker_connections bc
+  JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = bc.id
+  WHERE sc.revoked_at IS NULL
+    AND (sc.expires_at IS NULL OR sc.expires_at > now())
+    AND bc.deleted_at IS NULL;
 
--- Verify: no write privileges anywhere.
+-- Trades on authorized connections only. Column set = exactly what the
+-- export family (ati1 / apg4 / apg002 02-03 / apg001 legacy) reads; raw
+-- user_id is replaced by the salted pseudonym; broker-side identifiers
+-- (external_order_id, external_position_id, idempotency_key, signal_id,
+-- session/grant ids) are deliberately NOT exposed.
+-- The scope predicate includes the soft-deleted-connection exclusion
+-- (adversarial case x-deleted): a live registration on a connection whose
+-- broker_connections row is soft-deleted authorizes NOTHING.
+CREATE VIEW trading.apg_export_trades AS
+  SELECT
+    t.id,
+    encode(hmac(t.user_id::text, current_setting('apg.export_salt'), 'sha256'), 'hex')
+      AS user_pseudonym,
+    t.broker_connection_id,
+    t.instrument, t.direction, t.lot_size,
+    t.requested_entry_price, t.fill_price, t.stop_loss, t.take_profit,
+    t.status, t.exit_price, t.realised_pnl, t.commission, t.swap,
+    t.close_reason, t.account_currency,
+    t.opened_at, t.closed_at,
+    t.max_favorable_pnl, t.max_adverse_pnl, t.profit_giveback,
+    t.path_observation_count, t.path_peak_observed_at,
+    t.trade_intent_id
+  FROM trading.trades t
+  JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = t.broker_connection_id
+  JOIN broker.broker_connections bcx ON bcx.id = t.broker_connection_id AND bcx.deleted_at IS NULL
+  WHERE sc.revoked_at IS NULL
+    AND (sc.expires_at IS NULL OR sc.expires_at > now());
+
+-- Trade intents referenced by in-scope trades (id + lineage metadata only).
+CREATE VIEW trading.apg_export_trade_intents AS
+  SELECT
+    ti.id,
+    encode(hmac(ti.user_id::text, current_setting('apg.export_salt'), 'sha256'), 'hex')
+      AS user_pseudonym,
+    ti.instrument, ti.direction, ti.status, ti.created_at, ti.metadata
+  FROM trading.trade_intents ti
+  WHERE ti.id IN (
+    SELECT t.trade_intent_id FROM trading.trades t
+    JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = t.broker_connection_id
+    JOIN broker.broker_connections bcx ON bcx.id = t.broker_connection_id AND bcx.deleted_at IS NULL
+    WHERE sc.revoked_at IS NULL
+      AND (sc.expires_at IS NULL OR sc.expires_at > now())
+      AND t.trade_intent_id IS NOT NULL);
+
+-- Capital allocations for in-scope trades' intents (sizing lineage only).
+-- Scoped directly by connection (same full predicate incl. soft-delete).
+CREATE VIEW trading.apg_export_capital_allocations AS
+  SELECT
+    ca.id,
+    encode(hmac(ca.user_id::text, current_setting('apg.export_salt'), 'sha256'), 'hex')
+      AS user_pseudonym,
+    ca.trade_intent_id, ca.broker_connection_id,
+    ca.account_currency, ca.instrument, ca.direction,
+    ca.allocated_lots, ca.allocated_capital, ca.status, ca.sizing_inputs
+  FROM trading.capital_allocations ca
+  JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = ca.broker_connection_id
+  JOIN broker.broker_connections bcx ON bcx.id = ca.broker_connection_id AND bcx.deleted_at IS NULL
+  WHERE sc.revoked_at IS NULL
+    AND (sc.expires_at IS NULL OR sc.expires_at > now());
+
+-- Broker-native quote candles on authorized connections only (the M1/M5
+-- history the exports embed). Scope joins the registration table DIRECTLY
+-- (no pseudonym computation → usable without apg.export_salt set).
+CREATE VIEW market_data.apg_export_quote_candles AS
+  SELECT
+    c.connection_id, c.instrument, c.timeframe, c.source, c.bucket_time,
+    c.open, c.high, c.low, c.close,
+    c.bid_close, c.ask_close, c.spread_close
+  FROM market_data.provider_quote_candles c
+  JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = c.connection_id
+  JOIN broker.broker_connections bc ON bc.id = c.connection_id
+  WHERE sc.revoked_at IS NULL
+    AND (sc.expires_at IS NULL OR sc.expires_at > now())
+    AND bc.deleted_at IS NULL;
+
+-- Checkpoint shadow observations for in-scope trades (APG-002 priority run).
+CREATE VIEW trading.apg_export_post_entry_shadow_observations AS
+  SELECT
+    o.id,
+    encode(hmac(o.user_id::text, current_setting('apg.export_salt'), 'sha256'), 'hex')
+      AS user_pseudonym,
+    o.trade_id, o.artifact, o.checkpoint_minutes, o.checkpoint_at,
+    o.state, o.reason, o.probability, o.current_r,
+    o.eligible_profit_state, o.action
+  FROM trading.post_entry_shadow_observations o
+  WHERE o.trade_id IN (
+    SELECT t.id FROM trading.trades t
+    JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = t.broker_connection_id
+    JOIN broker.broker_connections bcx ON bcx.id = t.broker_connection_id AND bcx.deleted_at IS NULL
+    WHERE sc.revoked_at IS NULL
+      AND (sc.expires_at IS NULL OR sc.expires_at > now()));
+
+-- Ensemble checkpoint observations: no trade linkage exists on this table,
+-- so scope by owner user (the registered owners' rows only; registrations
+-- on soft-deleted connections authorize nothing).
+CREATE VIEW trading.apg_export_ensemble_post_entry_shadow_observations AS
+  SELECT
+    o.id,
+    encode(hmac(o.user_id::text, current_setting('apg.export_salt'), 'sha256'), 'hex')
+      AS user_pseudonym,
+    o.artifact, o.checkpoint_minutes, o.checkpoint_at,
+    o.state, o.reason, o.probability, o.current_r,
+    o.eligible_profit_state, o.action
+  FROM trading.ensemble_post_entry_shadow_observations o
+  WHERE o.user_id IN (
+    SELECT sc.owner_user_id FROM trading.apg_research_export_scope sc
+    JOIN broker.broker_connections bcx ON bcx.id = sc.broker_connection_id
+    WHERE sc.revoked_at IS NULL
+      AND (sc.expires_at IS NULL OR sc.expires_at > now())
+      AND bcx.deleted_at IS NULL);
+
+-- APG/ATI shadow decision evidence for in-scope trades (ATI-001/APG-006
+-- enrichment). Decision-diagnostic columns only.
+CREATE VIEW trading.apg_export_apg_decision_evidence AS
+  SELECT
+    d.trade_id, d.tick_observed_at, d.situation_class, d.selected_action,
+    d.reason_codes, d.operating_mode, d.execution_status
+  FROM trading.apg_decision_evidence d
+  WHERE d.trade_id IN (
+    SELECT t.id FROM trading.trades t
+    JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = t.broker_connection_id
+    JOIN broker.broker_connections bcx ON bcx.id = t.broker_connection_id AND bcx.deleted_at IS NULL
+    WHERE sc.revoked_at IS NULL
+      AND (sc.expires_at IS NULL OR sc.expires_at > now()));
+
+CREATE VIEW trading.apg_export_ati_decision_evidence AS
+  SELECT
+    d.trade_id, d.tick_observed_at, d.family, d.action, d.reason,
+    d.operating_mode, d.execution_status
+  FROM trading.ati_decision_evidence d
+  WHERE d.trade_id IN (
+    SELECT t.id FROM trading.trades t
+    JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = t.broker_connection_id
+    JOIN broker.broker_connections bcx ON bcx.id = t.broker_connection_id AND bcx.deleted_at IS NULL
+    WHERE sc.revoked_at IS NULL
+      AND (sc.expires_at IS NULL OR sc.expires_at > now()));
+
+-- Aggregate scope report (what the export summaries print; no raw ids).
+CREATE VIEW trading.apg_export_scope_report AS
+  SELECT
+    (SELECT count(*) FROM trading.apg_research_export_scope)              AS registered_total,
+    (SELECT count(*) FROM trading.apg_research_export_scope
+      WHERE revoked_at IS NOT NULL)                                       AS revoked_total,
+    (SELECT count(*) FROM trading.apg_research_export_scope
+      WHERE revoked_at IS NULL AND expires_at IS NOT NULL
+        AND expires_at <= now())                                          AS expired_total,
+    (SELECT count(*) FROM trading.apg_export_broker_connections)          AS authorized_connections,
+    (SELECT count(*) FROM trading.apg_export_broker_connections
+      WHERE account_type = 'DEMO')                                        AS authorized_demo,
+    (SELECT count(*) FROM trading.apg_export_broker_connections
+      WHERE account_type = 'LIVE')                                        AS authorized_live,
+    (SELECT min(expires_at) FROM trading.apg_research_export_scope
+      WHERE revoked_at IS NULL AND expires_at IS NOT NULL AND expires_at > now())
+                                                                          AS next_expiry_utc,
+    (SELECT array_agg(DISTINCT encode(hmac(sc.owner_user_id::text,
+                current_setting('apg.export_salt'), 'sha256'), 'hex'))
+     FROM trading.apg_research_export_scope sc
+     JOIN broker.broker_connections bc ON bc.id = sc.broker_connection_id
+     WHERE sc.revoked_at IS NULL
+       AND (sc.expires_at IS NULL OR sc.expires_at > now())
+       AND bc.deleted_at IS NULL)                                         AS owner_pseudonyms;
+
+-- ── Grants: schemas + views ONLY ──────────────────────────────────────────
+GRANT USAGE ON SCHEMA trading TO apg_research_export;
+GRANT USAGE ON SCHEMA market_data TO apg_research_export;
+
+-- SC-2 upgrade path: revoke the previous broad base-table grants (no-op on
+-- fresh installs; REQUIRED on deployments that ran the APG-002/R3 script).
+REVOKE SELECT ON trading.trades FROM apg_research_export;
+REVOKE SELECT ON trading.trade_intents FROM apg_research_export;
+REVOKE SELECT ON trading.capital_allocations FROM apg_research_export;
+REVOKE SELECT ON trading.post_entry_shadow_observations FROM apg_research_export;
+REVOKE SELECT ON trading.ensemble_post_entry_shadow_observations FROM apg_research_export;
+REVOKE SELECT ON market_data.provider_quote_candles FROM apg_research_export;
+REVOKE SELECT ON trading.apg_decision_evidence FROM apg_research_export;
+REVOKE SELECT ON trading.ati_decision_evidence FROM apg_research_export;
+
+GRANT SELECT ON trading.apg_export_scope_report TO apg_research_export;
+GRANT SELECT ON trading.apg_export_broker_connections TO apg_research_export;
+GRANT SELECT ON trading.apg_export_trades TO apg_research_export;
+GRANT SELECT ON trading.apg_export_trade_intents TO apg_research_export;
+GRANT SELECT ON trading.apg_export_capital_allocations TO apg_research_export;
+GRANT SELECT ON trading.apg_export_post_entry_shadow_observations TO apg_research_export;
+GRANT SELECT ON trading.apg_export_ensemble_post_entry_shadow_observations TO apg_research_export;
+GRANT SELECT ON trading.apg_export_apg_decision_evidence TO apg_research_export;
+GRANT SELECT ON trading.apg_export_ati_decision_evidence TO apg_research_export;
+GRANT SELECT ON market_data.apg_export_quote_candles TO apg_research_export;
+REVOKE ALL ON trading.apg_export_scope_report,
+              trading.apg_export_broker_connections,
+              trading.apg_export_trades,
+              trading.apg_export_trade_intents,
+              trading.apg_export_capital_allocations,
+              trading.apg_export_post_entry_shadow_observations,
+              trading.apg_export_ensemble_post_entry_shadow_observations,
+              trading.apg_export_apg_decision_evidence,
+              trading.apg_export_ati_decision_evidence,
+              market_data.apg_export_quote_candles
+  FROM PUBLIC;
+
+-- ── Self-verification: views only, SELECT only, base tables ABSENT ────────
+DO $$
+DECLARE base_grants int;
+BEGIN
+  SELECT count(*) INTO base_grants
+  FROM information_schema.role_table_grants g
+  WHERE g.grantee = 'apg_research_export'
+    AND g.privilege_type = 'SELECT'
+    AND g.table_schema IN ('trading', 'market_data', 'broker')
+    AND g.table_name NOT LIKE 'apg\_export\_%' ESCAPE '\';
+  IF base_grants > 0 THEN
+    RAISE EXCEPTION 'apg_research_export still holds % non-view SELECT grant(s) — the least-privilege replacement is incomplete', base_grants;
+  END IF;
+END $$;
+
 SELECT grantee, table_schema, table_name, privilege_type
 FROM information_schema.role_table_grants
 WHERE grantee = 'apg_research_export'

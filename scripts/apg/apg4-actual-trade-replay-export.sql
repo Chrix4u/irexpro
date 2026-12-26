@@ -64,18 +64,71 @@
 -- (bid_close/ask_close/spread_close; NULL where not recorded). The replay
 -- engine maps candle.spread to spreadClose (apg-replay-v2.ts ReplayCandle);
 -- unknown keys are ignored, so earlier consumers are unaffected.
+--
+-- APG-006 SECURITY CLOSURE (2026-12-26 round 2):
+--   SC-1  MANDATORY owner + authorized-connection scoping — reads ONLY the
+--         restricted views from secure-forensics-export/01-create-readonly-
+--         role.sql (scope-filtered through trading.apg_research_export_scope)
+--         and REFUSES to run without -v owner_user_ids=<uuid[,uuid...]>, with
+--         an empty scope, or when an in-scope connection is owned by a user
+--         outside the allow-list (checked via salted pseudonyms).
+--   SC-2  the stderr summary and the JSONL read the SAME scoped views and the
+--         summary reports the active scope (identical scope restrictions).
+--   SC-3  lifecycleId = 'actual-' || HMAC-SHA256(trade_id, apg.export_salt)
+--         (64 hex) — raw trade ids never leave the database. Deterministic
+--         at the default salt; -v export_salt=<value> for a per-run salt.
 
 \set ON_ERROR_STOP on
 \pset pager off
 
--- Session GUC for the secure broker-identity view (no side effects).
+-- SC-3: pseudonym salt — deterministic default or per-run override.
+\if :{?export_salt}
+SET apg.export_salt = :'export_salt';
+\else
 SET apg.export_salt = 'apg4-actual-replay-export';
+\endif
+
+-- ── SC-1: MANDATORY SCOPE GUARD ───────────────────────────────────────────
+-- (byte-identical block in ati1/apg4/02/03 exports; the adversarial battery
+--  proves the copies cannot drift)
+\if :{?owner_user_ids}
+\else
+\warn 'APG-EXPORT-FATAL: -v owner_user_ids=<uuid[,uuid...]> is MANDATORY (owner + authorized-connection scoping)'
+DO $$ BEGIN RAISE EXCEPTION 'APG-EXPORT-ABORT: owner scope variable missing'; END $$;
+\endif
+SET apg.owner_user_ids = :'owner_user_ids';
+DO $$
+DECLARE n int; owners uuid[];
+BEGIN
+  SELECT count(*) INTO n FROM trading.apg_export_broker_connections;
+  IF n = 0 THEN
+    RAISE EXCEPTION 'APG-EXPORT-ABORT: export scope is EMPTY — register the authorized broker connections (01a-register-export-scope.sql); unscoped exports are refused';
+  END IF;
+  owners := ARRAY(SELECT trim(x)::uuid FROM unnest(string_to_array(current_setting('apg.owner_user_ids'), ',')) AS x WHERE trim(x) <> '');
+  IF array_length(owners, 1) IS NULL THEN
+    RAISE EXCEPTION 'APG-EXPORT-ABORT: owner_user_ids is empty — owner scoping is mandatory';
+  END IF;
+  SELECT count(*) INTO n
+  FROM trading.apg_export_broker_connections bc
+  WHERE bc.user_pseudonym <> ALL (
+    SELECT encode(hmac(o::text, current_setting('apg.export_salt'), 'sha256'), 'hex')
+    FROM unnest(owners) AS o);
+  IF n > 0 THEN
+    RAISE EXCEPTION 'APG-EXPORT-ABORT: % in-scope broker connection(s) belong to a user outside the owner_user_ids allow-list — refusing', n;
+  END IF;
+END $$;
 
 -- ── Skipped-trade summary (routed to STDERR; the export file stays pure JSONL) ──
 \o |cat >&2
 SELECT 'APG4-EXPORT-SUMMARY' AS section,
        :from_date::text     AS window_from,
        :to_date::text       AS window_to,
+       (SELECT registered_total      FROM trading.apg_export_scope_report) AS scope_registered_total,
+       (SELECT revoked_total         FROM trading.apg_export_scope_report) AS scope_revoked_total,
+       (SELECT expired_total         FROM trading.apg_export_scope_report) AS scope_expired_total,
+       (SELECT authorized_connections FROM trading.apg_export_scope_report) AS scope_connections,
+       (SELECT authorized_demo       FROM trading.apg_export_scope_report) AS scope_demo,
+       (SELECT authorized_live       FROM trading.apg_export_scope_report) AS scope_live,
        count(*)                                         AS closed_trades_in_window,
        count(*) FILTER (WHERE included)                 AS exported,
        count(*) FILTER (WHERE included AND account_type = 'DEMO') AS exported_demo,
@@ -93,7 +146,7 @@ FROM (
          (t.stop_loss IS NOT NULL
           AND COALESCE(t.fill_price, t.requested_entry_price) IS NOT NULL
           AND EXISTS (
-            SELECT 1 FROM market_data.provider_quote_candles c
+            SELECT 1 FROM market_data.apg_export_quote_candles c
             WHERE c.connection_id = t.broker_connection_id
               AND c.instrument = t.instrument
               AND c.timeframe = 'M1'
@@ -107,14 +160,14 @@ FROM (
            ELSE 'NO_POST_ENTRY_CANDLES'
          END AS skipped_reason,
          (SELECT count(*)
-          FROM market_data.provider_quote_candles c
+          FROM market_data.apg_export_quote_candles c
           WHERE c.connection_id = t.broker_connection_id
             AND c.instrument = t.instrument
             AND c.timeframe = 'M1'
             AND c.source = 'ctrader-broker-native'
             AND c.bucket_time > t.opened_at
             AND c.bucket_time <= t.opened_at + interval '240 minutes') AS candle_count
-  FROM trading.trades t
+  FROM trading.apg_export_trades t
   JOIN trading.apg_export_broker_connections bc ON bc.id = t.broker_connection_id
   WHERE t.status = 'CLOSED'
     AND bc.broker_id IN ('pepperstone-ctrader', 'ctrader', 'icmarkets-ctrader')
@@ -132,7 +185,8 @@ FROM (
 \warn 'APG4-NOTE: -v out_path not set — JSONL goes to STDOUT (redirect with > file.jsonl)'
 \endif
 SELECT json_build_object(
-    'lifecycleId', 'actual-' || t.id::text,
+    -- SC-3: pseudonymized, salt-stable lifecycle identity
+    'lifecycleId', 'actual-' || encode(hmac(t.id::text, current_setting('apg.export_salt'), 'sha256'), 'hex'),
     'instrument', t.instrument,
     'direction', t.direction::text,
     'entryPrice', COALESCE(t.fill_price, t.requested_entry_price)::float8,
@@ -167,7 +221,7 @@ SELECT json_build_object(
       ) ORDER BY c.bucket_time)
       FROM (
         SELECT bucket_time, open, high, low, close, bid_close, ask_close, spread_close
-        FROM market_data.provider_quote_candles
+        FROM market_data.apg_export_quote_candles
         WHERE connection_id = t.broker_connection_id
           AND instrument = t.instrument
           AND timeframe = 'M1'
@@ -179,10 +233,10 @@ SELECT json_build_object(
       ) c
     )
   ) AS lifecycle_json
-  FROM trading.trades t
+  FROM trading.apg_export_trades t
   JOIN trading.apg_export_broker_connections bc ON bc.id = t.broker_connection_id
-  LEFT JOIN trading.trade_intents ti ON ti.id = t.trade_intent_id
-  LEFT JOIN trading.capital_allocations ca ON ca.trade_intent_id = t.trade_intent_id
+  LEFT JOIN trading.apg_export_trade_intents ti ON ti.id = t.trade_intent_id
+  LEFT JOIN trading.apg_export_capital_allocations ca ON ca.trade_intent_id = t.trade_intent_id
   WHERE t.status = 'CLOSED'
     AND bc.broker_id IN ('pepperstone-ctrader', 'ctrader', 'icmarkets-ctrader')
     AND t.closed_at >= :from_date::timestamptz
@@ -190,7 +244,7 @@ SELECT json_build_object(
     AND t.stop_loss IS NOT NULL
     AND COALESCE(t.fill_price, t.requested_entry_price) IS NOT NULL
     AND EXISTS (
-      SELECT 1 FROM market_data.provider_quote_candles c
+      SELECT 1 FROM market_data.apg_export_quote_candles c
       WHERE c.connection_id = t.broker_connection_id
         AND c.instrument = t.instrument
         AND c.timeframe = 'M1'

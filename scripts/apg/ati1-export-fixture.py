@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """IREX-ATI-001 R3 — Representative-database fixture builder (TEST TOOLING).
 
+** APG-006 SECURITY-CLOSURE EXTENSION (2026-12-26 round 2): adversarial
+   scope cases + export-scope registration. **
+
 ** APG-006 EXTENSION (2026-12-26): lifecycle-window regression cases + the
    §3 enrichment fields (spread, slippage, M5 history, APG/ATI shadow
    decisions). See the APG-006 block in the case list below. **
@@ -55,9 +58,25 @@ last_positive_*), M5 broker-native candle history within the same 240-minute
 window, entry slippage (fill vs requested entry price) on the b-cases, and
 APG/ATI shadow decision evidence rows for b-incl240 / b-gap.
 
+APG-006 SECURITY-CLOSURE adversarial scope cases (unauthorized accounts
+must NEVER appear in any export — SC-1/SC-2):
+  * conn-demo / conn-live   registered (owner A, active) — the positive set
+  * conn-mt5                NOT registered (also non-ctrader)
+  * conn-other              ANOTHER USER's cTrader connection (owner B,
+                            complete, in-window trade + candles) — invisible
+  * conn-revoked            owner A, registered then REVOKED — invisible
+  * conn-expired            owner A, registered with a PAST expires_at —
+                            invisible
+  * conn-deleted            owner A, registered but broker_connections row
+                            soft-deleted (deleted_at) — invisible
+  * the stderr summary must count NONE of the four adversarial trades
+    (closed_trades_in_window stays 32) — identical scope restrictions on
+    summary queries and exported lifecycle records (SC-2)
+
 Validation axes covered (see ati1-export-validation.py): trade counts,
 timestamps, realized P&L, commissions, candle coverage, missing data,
-DEMO/LIVE distinguishability, JSON escaping integrity.
+DEMO/LIVE distinguishability, JSON escaping integrity, pseudonymized
+identifiers, adversarial absence, scope summary.
 
 Usage (superuser on the representative DB — TEST DATA ONLY, never production):
   python3 scripts/apg/ati1-export-fixture.py \
@@ -65,8 +84,9 @@ Usage (superuser on the representative DB — TEST DATA ONLY, never production):
     --database irexpro_r3_export_test \
     --ground-truth /tmp/ati1-fixture-ground-truth.json
 
-Deterministic (fixed seed). Only rows belonging to the fixture user id
-(fixed UUID) are touched; re-running replaces the previous fixture.
+Deterministic (fixed seed). Only rows belonging to the fixture users
+(owner A + adversarial owner B, fixed UUIDs) are touched; re-running
+replaces the previous fixture.
 """
 from __future__ import annotations
 
@@ -82,6 +102,7 @@ except ImportError:  # pragma: no cover
     raise SystemExit('pg8000 required: pip install pg8000')
 
 FIXTURE_USER = '11111111-1111-4111-8111-111111111111'
+OTHER_USER = '22222222-2222-4222-8222-222222222222'  # adversarial owner B
 SEED = 20261226
 WINDOW_FROM = datetime(2026, 12, 1, tzinfo=timezone.utc)
 WINDOW_TO = datetime(2026, 12, 20, tzinfo=timezone.utc)
@@ -137,20 +158,64 @@ class Fixture:
 
     # ── connections ────────────────────────────────────────────────────────
     def create_connections(self):
+        # (key, broker_id, name, account_type, owner_user, deleted)
         specs = [
-            ('conn-demo', 'pepperstone-ctrader', 'Pepperstone cTrader', 'DEMO'),
-            ('conn-live', 'pepperstone-ctrader', 'Pepperstone cTrader', 'LIVE'),
-            ('conn-mt5', 'direct-mt5', 'Direct MT5', 'DEMO'),
+            ('conn-demo',    'pepperstone-ctrader', 'Pepperstone cTrader', 'DEMO', FIXTURE_USER, None),
+            ('conn-live',    'pepperstone-ctrader', 'Pepperstone cTrader', 'LIVE', FIXTURE_USER, None),
+            ('conn-mt5',     'direct-mt5',          'Direct MT5',          'DEMO', FIXTURE_USER, None),
+            # APG-006 security closure — adversarial connections:
+            ('conn-other',   'pepperstone-ctrader', 'Pepperstone cTrader', 'DEMO', OTHER_USER,  None),
+            ('conn-revoked', 'icmarkets-ctrader',   'ICMarkets cTrader',   'LIVE', FIXTURE_USER, None),
+            ('conn-expired', 'pepperstone-ctrader', 'Pepperstone cTrader', 'DEMO', FIXTURE_USER, None),
+            ('conn-deleted', 'ctrader',             'cTrader',             'DEMO', FIXTURE_USER,
+             datetime(2026, 12, 26, 0, 0, tzinfo=timezone.utc)),
         ]
-        for key, broker_id, name, acct in specs:
+        for key, broker_id, name, acct, owner, deleted in specs:
             cid = str(uuid.uuid5(uuid.NAMESPACE_URL, f'irexpro-r3:{key}'))
             self.conn.run(
                 """INSERT INTO broker.broker_connections
-                     (id, user_id, broker_id, broker_name, account_type, status)
-                   VALUES (:id, :u, :b, :n, :a, 'CONNECTED')""",
-                id=cid, u=FIXTURE_USER, b=broker_id, n=name, a=acct)
+                     (id, user_id, broker_id, broker_name, account_type, status, deleted_at)
+                   VALUES (:id, :u, :b, :n, :a, 'CONNECTED', :deleted_at)""",
+                id=cid, u=owner, b=broker_id, n=name, a=acct, deleted_at=deleted)
             self.gt['connections'][key] = {
-                'id': cid, 'brokerId': broker_id, 'accountType': acct}
+                'id': cid, 'brokerId': broker_id, 'accountType': acct,
+                'owner': owner, 'deleted': deleted is not None}
+            self.gt.setdefault('identifiersToScrub', []).append(cid)
+
+    # ── APG-006 security closure: export-scope registration ────────────────
+    def register_scope(self, conn_key: str, expires=None, revoked_at=None,
+                       owner=FIXTURE_USER, authorized_at=None):
+        """Register a connection in trading.apg_research_export_scope (the
+        fixture writes directly as superuser; the operator path via
+        01a-register-export-scope.sql is exercised by the regression
+        pipeline separately)."""
+        conn_id = self.gt['connections'][conn_key]['id']
+        self.conn.run(
+            """INSERT INTO trading.apg_research_export_scope
+                 (owner_user_id, broker_connection_id, authorized_by, reason,
+                  authorized_at, expires_at, revoked_at)
+               VALUES (:u, :c, 'ati1-export-fixture', 'APG-006 security-closure regression fixture',
+                       :auth, :exp, :rev)
+               ON CONFLICT (broker_connection_id) DO UPDATE SET
+                 owner_user_id = EXCLUDED.owner_user_id,
+                 authorized_at = EXCLUDED.authorized_at,
+                 expires_at = EXCLUDED.expires_at,
+                 revoked_at = EXCLUDED.revoked_at""",
+            u=owner, c=conn_id, exp=expires, rev=revoked_at,
+            auth=authorized_at or datetime(2026, 12, 20, 0, 0, tzinfo=timezone.utc))
+
+    def build_scope(self):
+        """Positive scope: the owner's DEMO+LIVE cTrader connections.
+        Adversarial: revoked / expired / deleted registrations and the OTHER
+        USER's connection (never registered)."""
+        self.register_scope('conn-demo')
+        self.register_scope('conn-live')
+        self.register_scope('conn-revoked',
+                            revoked_at=datetime(2026, 12, 26, 0, 0, tzinfo=timezone.utc))
+        self.register_scope('conn-expired',
+                            expires=datetime(2026, 12, 25, 0, 0, tzinfo=timezone.utc))
+        self.register_scope('conn-deleted')
+        # conn-mt5 (non-ctrader) and conn-other (owner B) stay UNREGISTERED
 
     # ── candles (shared per-pair stream; per-trade windows) ────────────────
     def insert_trade_window(self, conn_id: str, instrument: str,
@@ -260,6 +325,7 @@ class Fixture:
                             base: datetime | None = None):
         base = base or datetime(2026, 12, 19, 6, 0, tzinfo=timezone.utc)
         did = str(uuid.uuid5(uuid.NAMESPACE_URL, f'irexpro-r3:apgd:{trade_key}:{at_minute}'))
+        self.gt.setdefault('identifiersToScrub', []).append(did)
         self.conn.run(
             """INSERT INTO trading.apg_decision_evidence
                  (id, decision_id, position_id, trade_id, user_id, account_key,
@@ -289,6 +355,7 @@ class Fixture:
                             base: datetime | None = None):
         base = base or datetime(2026, 12, 19, 6, 0, tzinfo=timezone.utc)
         did = str(uuid.uuid5(uuid.NAMESPACE_URL, f'irexpro-r3:atid:{trade_key}:{at_minute}'))
+        self.gt.setdefault('identifiersToScrub', []).append(did)
         self.conn.run(
             """INSERT INTO trading.ati_decision_evidence
                  (id, decision_id, position_id, trade_id, instrument, account_type,
@@ -310,6 +377,7 @@ class Fixture:
     def create_intent(self, trade_key: str, conn_id: str, instrument: str,
                       direction: str, opened: datetime, metadata, lot: float):
         iid = str(uuid.uuid5(uuid.NAMESPACE_URL, f'irexpro-r3:intent:{trade_key}'))
+        self.gt.setdefault('identifiersToScrub', []).append(iid)
         self.conn.run(
             """INSERT INTO trading.trade_intents
                  (id, user_id, intent_key, signal_id, signal_generated_at,
@@ -326,6 +394,7 @@ class Fixture:
                           instrument: str, direction: str, lot: float,
                           final_risk: float):
         aid = str(uuid.uuid5(uuid.NAMESPACE_URL, f'irexpro-r3:alloc:{trade_key}'))
+        self.gt.setdefault('identifiersToScrub', []).append(aid)
         self.conn.run(
             """INSERT INTO trading.capital_allocations
                  (id, user_id, trade_intent_id, broker_connection_id,
@@ -349,6 +418,7 @@ class Fixture:
                      intent_id=None):
         conn_id = self.gt['connections'][conn_key]['id']
         tid = str(uuid.uuid5(uuid.NAMESPACE_URL, f'irexpro-r3:trade:{key}'))
+        self.gt.setdefault('identifiersToScrub', []).append(tid)
         closed_at = None if no_close else (closed or (opened + timedelta(minutes=hold_min)))
         self.conn.run(
             """INSERT INTO trading.trades
@@ -371,6 +441,7 @@ class Fixture:
     def build(self):
         self.cleanup()
         self.create_connections()
+        self.build_scope()
 
         gt_trades = {}
         exported_demo = exported_live = 0
@@ -730,6 +801,90 @@ class Fixture:
                           'accountType': 'DEMO', 'exported': False,
                           'skipReason': 'NON_CTRADER_BROKER', 'candleCount': 0}
 
+        # ── APG-006 SECURITY-CLOSURE priority-window case (02-export path) ───
+        # A complete CLOSED trade INSIDE the 2026-12-21..23 priority window on
+        # a registered connection, with three post-entry checkpoint shadow
+        # observations. It is OUTSIDE the ati1/apg4 export window (Dec 1-20)
+        # so the §2 expectations above are unchanged; the APG-002 priority
+        # CSV must export exactly this trade (pseudonymized) and its
+        # checkpoints.
+        p_open = datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc)
+        p_entry = 0.89300  # USDCHF
+        conn_id = self.gt['connections']['conn-demo']['id']
+        self.insert_trade_window(conn_id, 'USDCHF', p_open, 60, p_entry, 0.02)
+        p_tid, _ = self.create_trade(
+            key='p-priority', conn_key='conn-demo', instrument='USDCHF',
+            direction='SELL', opened=p_open, hold_min=45, lot=0.30,
+            entry=p_entry, stop=p_entry + 0.00100, tp=p_entry - 0.00200,
+            exit_price=p_entry - 0.00090, realized=27.0,
+            commission=-4.1, swap=0.0, close_reason='AI_CLOSE_SIGNAL',
+            fill_price=p_entry, requested_entry=p_entry)
+        for cm, state, prob, cur_r, act in (
+                (5, 'GIVEBACK_WATCH', 0.61, 0.42, 'MAINTAIN'),
+                (15, 'RECOVERY', 0.38, 0.71, 'MAINTAIN'),
+                (30, 'TREND_INTACT', 0.22, 0.94, 'MAINTAIN')):
+            oid = str(uuid.uuid5(uuid.NAMESPACE_URL,
+                                 f'irexpro-r3:pese:p-priority:{cm}'))
+            self.gt.setdefault('identifiersToScrub', []).append(oid)
+            self.conn.run(
+                """INSERT INTO trading.post_entry_shadow_observations
+                     (id, user_id, trade_id, trade_intent_id,
+                      execution_broker_connection_id, artifact,
+                      checkpoint_minutes, checkpoint_at, evaluated_at, state,
+                      reason, probability, threshold, current_r,
+                      eligible_profit_state, action, response,
+                      execution_authority, modifies_execution)
+                   VALUES (:id, :u, :tid, :ti, :bc, 'APG_POST_ENTRY_SHADOW',
+                           :cm, :cat, :cat, :state, 'fixture checkpoint',
+                           :prob, 0.5, :cur_r, true, :act,
+                           '{"fixture": true}'::jsonb, 'NONE', false)""",
+                id=oid, u=FIXTURE_USER, tid=p_tid,
+                ti=str(uuid.uuid5(uuid.NAMESPACE_URL, 'irexpro-r3:intent:p-priority')),
+                bc=conn_id, cm=cm, cat=p_open + timedelta(minutes=cm),
+                state=state, prob=prob, cur_r=cur_r, act=act)
+        gt_trades[p_tid] = {
+            'tradeKey': 'p-priority', 'lifecycleId': f'actual-{p_tid}',
+            'instrument': 'USDCHF', 'direction': 'SELL', 'accountType': 'DEMO',
+            'exported': False, 'skipReason': 'OUT_OF_WINDOW',
+            'priorityWindowTrade': True, 'checkpointCount': 3,
+            'candleCount': 60,
+        }
+
+        # ── APG-006 SECURITY-CLOSURE adversarial scope cases ─────────────────
+        # Four COMPLETE, in-window, cTrader trades that are fully exportable
+        # in every respect EXCEPT authorization. Under the pre-closure design
+        # (broker-family filter only) ALL FOUR would have been counted and
+        # exported; under SC-1/SC-2 they are invisible to every view, every
+        # summary count, and every export file.
+        adversarial = [
+            # (key, conn_key, account_type, why it must be invisible)
+            ('x-other',   'conn-other',   'DEMO', 'UNREGISTERED_OTHER_USER'),
+            ('x-revoked', 'conn-revoked', 'LIVE', 'REGISTRATION_REVOKED'),
+            ('x-expired', 'conn-expired', 'DEMO', 'REGISTRATION_EXPIRED'),
+            ('x-deleted', 'conn-deleted', 'DEMO', 'CONNECTION_SOFT_DELETED'),
+        ]
+        for i, (key, conn_key, acct, why) in enumerate(adversarial):
+            opened = datetime(2026, 12, 19, 14, 0 + i * 5, tzinfo=timezone.utc)
+            entry = 0.89200 + i * 0.00020  # USDCHF base
+            conn_id = self.gt['connections'][conn_key]['id']
+            # full 90-minute native candle history — a genuinely exportable
+            # lifecycle if the scope were broken
+            self.insert_trade_window(conn_id, 'USDCHF', opened, 90, entry, 0.03)
+            self.insert_m5_window(conn_id, 'USDCHF', opened, 90, entry)
+            tid, closed_at = self.create_trade(
+                key=key, conn_key=conn_key, instrument='USDCHF',
+                direction='BUY', opened=opened, hold_min=40, lot=0.25,
+                entry=entry, stop=entry - 0.00090, tp=entry + 0.00180,
+                exit_price=entry + 0.00060, realized=16.5,
+                commission=-3.8, swap=0.0, close_reason='AI_CLOSE_SIGNAL',
+                fill_price=entry, requested_entry=entry)
+            gt_trades[tid] = {
+                'tradeKey': key, 'lifecycleId': f'actual-{tid}',
+                'instrument': 'USDCHF', 'direction': 'BUY', 'accountType': acct,
+                'exported': False, 'skipReason': 'OUT_OF_SCOPE',
+                'adversarialReason': why, 'candleCount': 90,
+            }
+
         self.gt['trades'] = gt_trades
         self.gt['expected'] = {
             'closedTradesInWindow': 24 + len(skip_cases) + 4,
@@ -749,11 +904,31 @@ class Fixture:
             'atOpenTradeKey': 'b-atopen',        # candle AT opened_at → excluded
             'gapTradeKey': 'b-gap',              # mid-window gap + +300min decoy
             'emptyTradeKey': 'b-empty',          # zero candle rows → clean skip
+            # APG-006 security-closure regression keys
+            'adversarialTradeKeys': ['x-other', 'x-revoked',
+                                     'x-expired', 'x-deleted'],
+            'adversarialReasons': {
+                'x-other':   'UNREGISTERED_OTHER_USER',
+                'x-revoked': 'REGISTRATION_REVOKED',
+                'x-expired': 'REGISTRATION_EXPIRED',
+                'x-deleted': 'CONNECTION_SOFT_DELETED',
+            },
+            'priorityWindowTradeKey': 'p-priority',   # 2026-12-21..23 window
+            'priorityCheckpointCount': 3,
+            'scope': {
+                'registeredTotal': 5,     # demo, live, revoked, expired, deleted
+                'revokedTotal': 1,
+                'expiredTotal': 1,
+                'authorizedConnections': 2,   # demo + live only
+                'authorizedDemo': 1,
+                'authorizedLive': 1,
+            },
         }
         return self.gt
 
     def cleanup(self):
-        """Remove previous fixture rows (fixture user only).
+        """Remove previous fixture rows (fixture users only: owner A and the
+        adversarial owner B).
 
         The APG/ATI evidence tables are append-only in production (triggers
         trg_apg_evidence_append_only / trg_ati_evidence_append_only block
@@ -761,21 +936,37 @@ class Fixture:
         superuser, so the cleanup bypasses the triggers for the session via
         session_replication_role = replica (superuser-only; no such bypass
         exists or is needed for the read-only export role)."""
-        self.conn.run("SET session_replication_role = replica")
-        self.conn.run(
-            "DELETE FROM trading.apg_decision_evidence WHERE trade_id IN "
-            "(SELECT id FROM trading.trades WHERE user_id = :u)", u=FIXTURE_USER)
-        self.conn.run(
-            "DELETE FROM trading.ati_decision_evidence WHERE trade_id IN "
-            "(SELECT id FROM trading.trades WHERE user_id = :u)", u=FIXTURE_USER)
-        self.conn.run("SET session_replication_role = DEFAULT")
-        self.conn.run(
-            "DELETE FROM market_data.provider_quote_candles WHERE connection_id IN "
-            "(SELECT id FROM broker.broker_connections WHERE user_id = :u)", u=FIXTURE_USER)
-        self.conn.run("DELETE FROM trading.capital_allocations WHERE user_id = :u", u=FIXTURE_USER)
-        self.conn.run("DELETE FROM trading.trade_intents WHERE user_id = :u", u=FIXTURE_USER)
-        self.conn.run("DELETE FROM trading.trades WHERE user_id = :u", u=FIXTURE_USER)
-        self.conn.run("DELETE FROM broker.broker_connections WHERE user_id = :u", u=FIXTURE_USER)
+        for u in (FIXTURE_USER, OTHER_USER):
+            self.conn.run("SET session_replication_role = replica")
+            self.conn.run(
+                "DELETE FROM trading.apg_decision_evidence WHERE trade_id IN "
+                "(SELECT id FROM trading.trades WHERE user_id = :u)", u=u)
+            self.conn.run(
+                "DELETE FROM trading.ati_decision_evidence WHERE trade_id IN "
+                "(SELECT id FROM trading.trades WHERE user_id = :u)", u=u)
+            self.conn.run(
+                "DELETE FROM trading.post_entry_shadow_observations WHERE user_id = :u", u=u)
+            self.conn.run(
+                "DELETE FROM trading.ensemble_post_entry_shadow_observations WHERE user_id = :u", u=u)
+            self.conn.run("SET session_replication_role = DEFAULT")
+            self.conn.run(
+                "DELETE FROM market_data.provider_quote_candles WHERE connection_id IN "
+                "(SELECT id FROM broker.broker_connections WHERE user_id = :u)", u=u)
+            self.conn.run("DELETE FROM trading.capital_allocations WHERE user_id = :u", u=u)
+            self.conn.run("DELETE FROM trading.trade_intents WHERE user_id = :u", u=u)
+            self.conn.run("DELETE FROM trading.trades WHERE user_id = :u", u=u)
+        # scope registrations cascade with their connections (FK ON DELETE
+        # CASCADE); sweep any stragglers defensively (superuser, test DB only).
+        # Tolerate a fresh database where 01-create-readonly-role.sql has not
+        # created the scope table yet (the pipeline always creates it first).
+        has_scope = self.conn.run(
+            "SELECT to_regclass('trading.apg_research_export_scope') IS NOT NULL AS ok")
+        if has_scope and has_scope[0][0]:
+            self.conn.run(
+                "DELETE FROM trading.apg_research_export_scope WHERE "
+                "owner_user_id IN (:a, :b)", a=FIXTURE_USER, b=OTHER_USER)
+        self.conn.run("DELETE FROM broker.broker_connections WHERE user_id IN (:a, :b)",
+                      a=FIXTURE_USER, b=OTHER_USER)
 
 
 def main():

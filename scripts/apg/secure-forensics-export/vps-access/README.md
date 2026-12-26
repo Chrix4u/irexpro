@@ -62,7 +62,7 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID1IZTE4Wpl+Upumax04jc00WhNgegz1xsKm36zXUOTk
 | Source IP allowlisting | The assignment environment egress is **47.57.232.232 (AS45102, Hong Kong)**. If a firewall allowlist is used, open the SSH port to this IP for the scheduled window only. (Egress IP is re-stated at scheduling time in case of change.) |
 | Scheduling | A named window (date/time UTC) and an operator contact reachable during the session |
 | Software on the VPS | OpenSSH server (7.8+ for the `restrict` key option; 9.x recommended), `psql` client 12+ (15/17/18 all validated for the export scripts), `openssl` |
-| Database | The iRexPro production PostgreSQL instance, with the corrected `scripts/apg/secure-forensics-export/01-create-readonly-role.sql` executed (creates the `apg_research_export` role + broker-identity view — R3-corrected version; the r2 version fails on a real schema, see doc 17 §3) |
+| Database | The iRexPro production PostgreSQL instance, with the APG-006 security-closure `scripts/apg/secure-forensics-export/01-create-readonly-role.sql` executed (creates the `apg_research_export` role + scope table + TEN restricted views; base-table grants are revoked — least privilege) AND `01a-register-export-scope.sql` used to register the owner's connections (mandatory scope; the R2-era version fails on a real schema, see doc 17 §3) |
 | Not provided (by design) | No root credentials, no production database superuser passwords, no broker credentials, no existing private SSH keys are requested or accepted. The read-only role password is generated ON THE VPS and never transmitted to the assignment. |
 
 ## 3. Exact VPS-side setup commands (operator, root, once)
@@ -94,11 +94,15 @@ touch /var/log/irexpro-export/audit.log
 chown irexpro_export:irexpro_export /var/log/irexpro-export/audit.log
 chmod 0600 /var/log/irexpro-export/audit.log
 
-# ── 3.5 configuration (root-owned; set DB_NAME + EXPIRY_UTC) ───────────
+# ── 3.5 configuration (root-owned; set DB_NAME + EXPIRY_UTC + OWNER_USER_IDS)
 cat > /etc/irexpro-export.conf <<'EOF'
 DB_NAME=irexpro            # <- EDIT: production database name
 DB_PORT=5432
 PGHOST=127.0.0.1
+OWNER_USER_IDS=<owner-uuid> # <- EDIT (MANDATORY, APG-006 security closure):
+                             #    the owner user uuid(s), comma-separated, whose
+                             #    REGISTERED connections may be exported. The
+                             #    export guard refuses to run without it.
 SPOOL=/var/lib/irexpro-export/spool
 LOG=/var/log/irexpro-export/audit.log
 EXPIRY_UTC=2027-01-09T23:59:59Z   # <- EDIT: authorization expiry (UTC).
@@ -115,6 +119,12 @@ chown root:root /etc/irexpro-export.conf && chmod 0644 /etc/irexpro-export.conf
 psql -U postgres -d irexpro \
   -v export_password="$(openssl rand -hex 24)" \
   -f scripts/apg/secure-forensics-export/01-create-readonly-role.sql
+# register the owner's connections (APG-006 security closure — MANDATORY;
+# without a registration the views return nothing and the exports refuse):
+psql -U postgres -d irexpro -1 \
+  -v conn_id=<broker-connection-uuid> -v owner_user_id=<owner-uuid> \
+  -v reason="VPS export authorization <date>" \
+  -f scripts/apg/secure-forensics-export/01a-register-export-scope.sql
 # set the role password explicitly (it is only ever used VPS-side):
 NEWPW="$(openssl rand -hex 24)"
 psql -U postgres -c "ALTER ROLE apg_research_export PASSWORD '$NEWPW';"

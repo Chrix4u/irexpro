@@ -1,5 +1,5 @@
 -- IREX-ATI-001 (APG-005) §2 — Extended actual-trade forensic export
--- (OPERATOR EXECUTES, READ-ONLY).  ** R3 CORRECTED VERSION (2026-12-26) **
+-- (OPERATOR EXECUTES, READ-ONLY).  ** APG-006 SECURITY CLOSURE (2026-12-26) **
 --
 -- Superset of the APG-004 replay export (scripts/apg/apg4-actual-trade-replay-export.sql):
 -- identical scope guardrails and candle semantics, plus the ACTUAL exit facts the
@@ -20,93 +20,111 @@
 -- skipped) and consumed by scripts/apg/ati-actual-trade-forensics.py, which
 -- switches to sourceLabel=ACTUAL when actualClosePrice is present.
 --
--- R3 CORRECTIONS (review findings + representative-database test results):
---   RC-1  summary used a nonexistent `included.id` alias → `missing
---         FROM-clause entry` ERROR. Fixed (boolean column `included`).
---   RC-2  the export used a multi-line `\copy (` — psql meta-commands cannot
---         span lines → `\copy: parse error at end of line`. Replaced with a
---         plain SQL SELECT rendered through psql unaligned tuples-only output
---         (see RC-4 for why SQL COPY is NOT used).
---   RC-3  `LEFT JOIN trading.capital_allocations ca ON ca.trade_id = t.id`
---         referenced a nonexistent column (the ledger keys on
---         trade_intent_id, UNIQUE). Fixed join: ca.trade_intent_id =
---         t.trade_intent_id.
---   RC-4  COPY/`\copy` text format backslash-escapes values (`\"` → `\\"`),
---         which would silently corrupt any exported JSON containing a quote
---         or backslash. Verified empirically on psql 18.7 / PG 18.1. The
---         psql unaligned query output passes JSON text through unescaped —
---         json text can never contain a raw newline, so one row = one line.
---   RC-5  `broker_connections` was referenced unqualified; the table lives in
---         the `broker` schema and the APG-002 secure export role has no USAGE
---         on it. The export now joins the allow-listed view
---         trading.apg_export_broker_connections (id / account_type / broker_id
---         — exactly what this export needs; zero credential exposure),
---         created by scripts/apg/secure-forensics-export/01-create-readonly-role.sql.
---   RC-6  the summary previously landed in the same stream as the JSONL when
---         `-o` was used (and `\o` restoration breaks `-o` routing). The
---         summary is now routed to STDERR and the JSONL to -v out_path (or
---         stdout), so the export file is pure JSONL in both modes.
---   RC-7  DEMO/LIVE distinguishability + missing-data accounting: the summary
---         now reports exported/skipped counts per account type and per skip
---         reason (was: a single min(skipped_reason)).
---   RC-8  the candle subquery was bounded by ROWS only (LIMIT 240) — candles
---         from LATER trades on the same connection+instrument (days later)
---         leaked into earlier trades' exports, silently corrupting the
---         analyzer's minute-index mapping. The window is now TIME-bounded to
---         the first 240 post-entry MINUTES (bucket_time <= opened_at + 240m,
---         LIMIT retained as a safety net); found by the representative-DB
---         validation harness (ati1-export-fixture.py + ati1-export-validation.py).
---
--- APG-006 EXTENSION (2026-12-26) — §2 window regression + §3 enrichment:
---   A6-1  eligibility and aggregation now provably share the SAME 240-minute
---         time predicate (regression battery: ati1-export-fixture.py b-cases,
---         mutation proof ati1-window-predicate-mutation-proof.sh).
---   A6-2  every candle object additionally carries bid/ask/spread (from
---         bid_close/ask_close/spread_close; NULL where the collector did not
---         record them — never fabricated).
---   A6-3  new fields: entryRequestedPrice / entryFillPrice /
---         entrySlippageSigned ((fill - requested) * direction sign),
---         candlesM5 (broker-native M5 history, same 240-minute window),
---         apgShadowDecisions / atiShadowDecisions (§3 shadow evidence rows
---         keyed by trade_id; EMPTY ARRAYS where none exist — explicitly
---         missing, not fabricated).
---   A6-4  the stderr summary now also reports M5 coverage and shadow-evidence
---         coverage so missing data is visible without parsing the JSONL.
+-- SECURITY-CLOSURE CHANGES (APG-006 round 2, 2026-12-26):
+--   SC-1  MANDATORY OWNER + AUTHORIZED-CONNECTION SCOPING. The export reads
+--         ONLY the restricted views created by
+--         secure-forensics-export/01-create-readonly-role.sql, which filter
+--         every row through trading.apg_research_export_scope (owner-registered
+--         broker connections; unregistered / revoked / expired / deleted
+--         connections are invisible). The guard below additionally REFUSES to
+--         run unless (a) -v owner_user_ids=<uuid[,uuid...]> is provided, and
+--         (b) every in-scope connection belongs to one of those owners
+--         (checked via salted pseudonyms — raw user ids never leave the DB).
+--         An EMPTY scope is a hard refusal, not a silent empty export.
+--   SC-2  IDENTICAL SCOPING EVERYWHERE: the stderr summary and the JSONL
+--         lifecycle records read the SAME scoped views, so summary counts and
+--         exported rows can never disagree about scope.
+--   SC-3  TRADE IDENTIFIERS ARE PSEUDONYMIZED: lifecycleId =
+--         'actual-' || HMAC-SHA256(trade_id, apg.export_salt) (64 hex chars).
+--         Stable within and across runs at the default salt; use
+--         -v export_salt=<value> for a per-run salt (then pseudonyms are
+--         stable only within that run). Raw trade/user/connection ids are
+--         never emitted.
+--   Carried from the R3/APG-006 rounds: RC-1..RC-8 corrections (see git
+--   history) and the A6-1..A6-4 enrichment (240-minute window parity,
+--   bid/ask/spread per candle, M5 history, entry slippage, APG/ATI shadow
+--   decision arrays).
 --
 -- Usage (MODE 1 — recommended: explicit output path; summary → stderr):
 --   psql -q "$READONLY_DATABASE_URL" \
+--     -v owner_user_ids="<owner-uuid>[,<owner2-uuid>...]" \
 --     -v from_date="'2026-11-25'" -v to_date="'2026-12-26'" \
 --     -v out_path=/tmp/ati1-actual-lifecycles.jsonl \
 --     -f scripts/apg/ati1-actual-trade-forensics-export.sql
 --
 -- Usage (MODE 2 — stdout redirect; summary → stderr):
 --   psql -q "$READONLY_DATABASE_URL" \
+--     -v owner_user_ids="<owner-uuid>[,<owner2-uuid>...]" \
 --     -v from_date="'2026-11-25'" -v to_date="'2026-12-26'" \
 --     -f scripts/apg/ati1-actual-trade-forensics-export.sql \
 --     > /tmp/ati1-actual-lifecycles.jsonl
 --
+-- Prerequisite (once): secure-forensics-export/01-create-readonly-role.sql
+-- (role + scope table + restricted views) and 01a-register-export-scope.sql
+-- (register the owner's connections to export).
+--
 -- NOTE  from_date/to_date need the INNER quotes (they are interpolated as SQL
---       literals); out_path must NOT have inner quotes (it is a file path, not
---       SQL). `-q` suppresses \pset chatter so stdout stays pure JSONL.
+--       literals); out_path and owner_user_ids must NOT have inner quotes
+--       (file path / GUC value, not SQL). `-q` suppresses \pset chatter so
+--       stdout stays pure JSONL.
 --
 -- Recommended window: the most recent 100–500 CLOSED trades. The default below
 -- targets the last ~30 days; narrow/extend with -v from_date / -v to_date.
--- Prerequisite (once): scripts/apg/secure-forensics-export/01-create-readonly-role.sql
--- (creates the apg_research_export role and the broker-identity view).
 
 \set ON_ERROR_STOP on
 \pset pager off
 
--- The secure view's user_pseudonym column reads this GUC. This export never
--- selects that column, but SET keeps the view total and the session uniform
--- with the APG-002 runbook (no side effects; session-local).
+-- SC-3: pseudonym salt — deterministic default (stable lifecycle ids across
+-- runs) or a per-run value via -v export_salt.
+\if :{?export_salt}
+SET apg.export_salt = :'export_salt';
+\else
 SET apg.export_salt = 'ati1-actual-forensics-export';
+\endif
+
+-- ── SC-1: MANDATORY SCOPE GUARD ───────────────────────────────────────────
+-- (byte-identical block in ati1/apg4/02/03 exports; the adversarial battery
+--  proves the copies cannot drift)
+\if :{?owner_user_ids}
+\else
+\warn 'APG-EXPORT-FATAL: -v owner_user_ids=<uuid[,uuid...]> is MANDATORY (owner + authorized-connection scoping)'
+DO $$ BEGIN RAISE EXCEPTION 'APG-EXPORT-ABORT: owner scope variable missing'; END $$;
+\endif
+SET apg.owner_user_ids = :'owner_user_ids';
+DO $$
+DECLARE n int; owners uuid[];
+BEGIN
+  SELECT count(*) INTO n FROM trading.apg_export_broker_connections;
+  IF n = 0 THEN
+    RAISE EXCEPTION 'APG-EXPORT-ABORT: export scope is EMPTY — register the authorized broker connections (01a-register-export-scope.sql); unscoped exports are refused';
+  END IF;
+  owners := ARRAY(SELECT trim(x)::uuid FROM unnest(string_to_array(current_setting('apg.owner_user_ids'), ',')) AS x WHERE trim(x) <> '');
+  IF array_length(owners, 1) IS NULL THEN
+    RAISE EXCEPTION 'APG-EXPORT-ABORT: owner_user_ids is empty — owner scoping is mandatory';
+  END IF;
+  SELECT count(*) INTO n
+  FROM trading.apg_export_broker_connections bc
+  WHERE bc.user_pseudonym <> ALL (
+    SELECT encode(hmac(o::text, current_setting('apg.export_salt'), 'sha256'), 'hex')
+    FROM unnest(owners) AS o);
+  IF n > 0 THEN
+    RAISE EXCEPTION 'APG-EXPORT-ABORT: % in-scope broker connection(s) belong to a user outside the owner_user_ids allow-list — refusing', n;
+  END IF;
+END $$;
 
 -- ── Skipped-trade summary (routed to STDERR; the export file stays pure JSONL) ──
+-- SC-2: reads the SAME scoped views as the JSONL below + reports the active
+-- scope so every run documents its own authorization state.
 \o |cat >&2
 SELECT 'ATI1-EXPORT-SUMMARY' AS section,
        :from_date::text     AS window_from,
        :to_date::text       AS window_to,
+       (SELECT registered_total      FROM trading.apg_export_scope_report) AS scope_registered_total,
+       (SELECT revoked_total         FROM trading.apg_export_scope_report) AS scope_revoked_total,
+       (SELECT expired_total         FROM trading.apg_export_scope_report) AS scope_expired_total,
+       (SELECT authorized_connections FROM trading.apg_export_scope_report) AS scope_connections,
+       (SELECT authorized_demo       FROM trading.apg_export_scope_report) AS scope_demo,
+       (SELECT authorized_live       FROM trading.apg_export_scope_report) AS scope_live,
        count(*)                                         AS closed_trades_in_window,
        count(*) FILTER (WHERE included)                 AS exported,
        count(*) FILTER (WHERE included AND account_type = 'DEMO') AS exported_demo,
@@ -131,7 +149,7 @@ FROM (
           AND t.closed_at IS NOT NULL
           AND COALESCE(t.fill_price, t.requested_entry_price) IS NOT NULL
           AND EXISTS (
-            SELECT 1 FROM market_data.provider_quote_candles c
+            SELECT 1 FROM market_data.apg_export_quote_candles c
             WHERE c.connection_id = t.broker_connection_id
               AND c.instrument = t.instrument
               AND c.timeframe = 'M1'
@@ -146,7 +164,7 @@ FROM (
            ELSE 'NO_POST_ENTRY_CANDLES'
          END AS skipped_reason,
          (SELECT count(*)
-          FROM market_data.provider_quote_candles c
+          FROM market_data.apg_export_quote_candles c
           WHERE c.connection_id = t.broker_connection_id
             AND c.instrument = t.instrument
             AND c.timeframe = 'M1'
@@ -154,18 +172,18 @@ FROM (
             AND c.bucket_time > t.opened_at
             AND c.bucket_time <= t.opened_at + interval '240 minutes') AS candle_count,
          (SELECT count(*)
-          FROM market_data.provider_quote_candles c
+          FROM market_data.apg_export_quote_candles c
           WHERE c.connection_id = t.broker_connection_id
             AND c.instrument = t.instrument
             AND c.timeframe = 'M5'
             AND c.source = 'ctrader-broker-native'
             AND c.bucket_time > t.opened_at
             AND c.bucket_time <= t.opened_at + interval '240 minutes') AS m5_count,
-         (SELECT count(*) FROM trading.apg_decision_evidence d
+         (SELECT count(*) FROM trading.apg_export_apg_decision_evidence d
           WHERE d.trade_id = t.id) AS apg_shadow,
-         (SELECT count(*) FROM trading.ati_decision_evidence d
+         (SELECT count(*) FROM trading.apg_export_ati_decision_evidence d
           WHERE d.trade_id = t.id) AS ati_shadow
-  FROM trading.trades t
+  FROM trading.apg_export_trades t
   JOIN trading.apg_export_broker_connections bc ON bc.id = t.broker_connection_id
   WHERE t.status = 'CLOSED'
     AND bc.broker_id IN ('pepperstone-ctrader', 'ctrader', 'icmarkets-ctrader')
@@ -183,7 +201,9 @@ FROM (
 \warn 'ATI1-NOTE: -v out_path not set — JSONL goes to STDOUT (redirect with > file.jsonl)'
 \endif
 SELECT json_build_object(
-    'lifecycleId', 'actual-' || t.id::text,
+    -- SC-3: pseudonymized, salt-stable lifecycle identity (raw trade id
+    -- never leaves the database; same trade => same id at the same salt)
+    'lifecycleId', 'actual-' || encode(hmac(t.id::text, current_setting('apg.export_salt'), 'sha256'), 'hex'),
     'instrument', t.instrument,
     'direction', t.direction::text,
     'entryPrice', COALESCE(t.fill_price, t.requested_entry_price)::float8,
@@ -239,7 +259,7 @@ SELECT json_build_object(
       ) ORDER BY c.bucket_time)
       FROM (
         SELECT bucket_time, open, high, low, close, bid_close, ask_close, spread_close
-        FROM market_data.provider_quote_candles
+        FROM market_data.apg_export_quote_candles
         WHERE connection_id = t.broker_connection_id
           AND instrument = t.instrument
           AND timeframe = 'M1'
@@ -261,7 +281,7 @@ SELECT json_build_object(
       ) ORDER BY c.bucket_time)
       FROM (
         SELECT bucket_time, open, high, low, close, bid_close, ask_close, spread_close
-        FROM market_data.provider_quote_candles
+        FROM market_data.apg_export_quote_candles
         WHERE connection_id = t.broker_connection_id
           AND instrument = t.instrument
           AND timeframe = 'M5'
@@ -282,7 +302,7 @@ SELECT json_build_object(
         'operatingMode', d.operating_mode,
         'executionStatus', d.execution_status
       ) ORDER BY d.tick_observed_at)
-      FROM trading.apg_decision_evidence d WHERE d.trade_id = t.id), '[]'::json),
+      FROM trading.apg_export_apg_decision_evidence d WHERE d.trade_id = t.id), '[]'::json),
     'atiShadowDecisions', COALESCE((
       SELECT json_agg(json_build_object(
         'tickObservedAtISO', to_char(d.tick_observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
@@ -292,12 +312,12 @@ SELECT json_build_object(
         'operatingMode', d.operating_mode,
         'executionStatus', d.execution_status
       ) ORDER BY d.tick_observed_at)
-      FROM trading.ati_decision_evidence d WHERE d.trade_id = t.id), '[]'::json)
+      FROM trading.apg_export_ati_decision_evidence d WHERE d.trade_id = t.id), '[]'::json)
   ) AS lifecycle_json
-  FROM trading.trades t
+  FROM trading.apg_export_trades t
   JOIN trading.apg_export_broker_connections bc ON bc.id = t.broker_connection_id
-  LEFT JOIN trading.trade_intents ti ON ti.id = t.trade_intent_id
-  LEFT JOIN trading.capital_allocations ca ON ca.trade_intent_id = t.trade_intent_id
+  LEFT JOIN trading.apg_export_trade_intents ti ON ti.id = t.trade_intent_id
+  LEFT JOIN trading.apg_export_capital_allocations ca ON ca.trade_intent_id = t.trade_intent_id
   WHERE t.status = 'CLOSED'
     AND bc.broker_id IN ('pepperstone-ctrader', 'ctrader', 'icmarkets-ctrader')
     AND t.closed_at >= :from_date::timestamptz
@@ -307,8 +327,8 @@ SELECT json_build_object(
     AND t.closed_at IS NOT NULL
     AND COALESCE(t.fill_price, t.requested_entry_price) IS NOT NULL
     AND EXISTS (
-      SELECT 1 FROM market_data.provider_quote_candles c
-      WHERE c.connection_id = t.broker_connection_id
+      SELECT 1 FROM market_data.apg_export_quote_candles c
+        WHERE c.connection_id = t.broker_connection_id
         AND c.instrument = t.instrument
         AND c.timeframe = 'M1'
         AND c.source = 'ctrader-broker-native'
