@@ -1,15 +1,38 @@
-# IREX-ATI-001 R3 — Controlled VPS Access Package (read-only diagnostics + trade exports)
+# IREX-APG-006 — Controlled VPS Access Package (read-only diagnostics + trade exports)
 
-**Owner:** Lightworld Technologies Limited · **Assignment:** iRexPro ATI-001 R3 §3 · **Date:** 2026-12-26 · **Posture:** least-privilege, temporary, auditable, revocable in one command
+**Owner:** Lightworld Technologies Limited · **Assignment:** iRexPro APG-006 / ATI-002 §4 · **Date:** 2026-12-26 · **Posture:** least-privilege, temporary, self-expiring, auditable, revocable in one command
 
-## 0. Environment capability finding
+## 0. Security-model review status (APG-006 §4)
+
+The previously supplied package is **not installed unchanged** — this revision
+completes the §4 checklist (findings against each requirement):
+
+| §4 requirement | Status in this package |
+| --- | --- |
+| Dedicated unprivileged research account | `irexpro_export` — locked password, no sudo, own group (§3.1) |
+| Read-only database permissions | `apg_research_export` role: SELECT on 9 allow-listed relations only; evidence tables additionally append-only by trigger |
+| Restricted account, owner and date scope | date scope regex-validated per command; window span capped at `MAX_WINDOW_DAYS` (default 45); owner scope: the broker-identity view pseudonymizes user identity and exposes no credential columns |
+| **Expiring SSH authorization** | **NEW (APG-006)** — mandatory `EXPIRY_UTC` in the root-owned config; the wrapper refuses every command at/after expiry (self-enforcing), and a systemd timer removes the authorized_keys line at the same instant (§3.8). Default recommendation: 14 days. |
+| Forced-command restrictions | `restrict,command=...` authorized_keys line; wrapper whitelists subcommands, no eval, argument validation |
+| No unrestricted interactive shell | `restrict` (no PTY/X11/forwarding/agent) + forced command |
+| No access to production secrets | role sees no credential/token/PII columns; .pgpass is account-owned 0600 and never transmitted; the export scripts select no secret columns |
+| No database mutation privileges | SELECT-only grants; append-only triggers on evidence tables; wrapper runs no arbitrary SQL |
+| Auditable access and immediate revocation | every invocation (allowed and rejected) appended to audit.log with source IP; sshd log independent; one-command revocation (§6) |
+| **Disk-space and resource limits** | **NEW (APG-006)** — spool cap (`SPOOL_MAX_MB`, default 512 MB, new exports refused beyond it), `ulimit -f` ~64 MB per written file, `ulimit -t` 300 CPU-s, single concurrent session (flock), `nice -n 10 ionice -c2 -n7` on psql, window-span cap |
+
+Preferred path (per the assignment): the **operator-local export** (§7) needs
+no VPS access at all. The package below applies only if direct access is
+genuinely necessary, and every command is independently reviewable before
+installation.
+
+## 0.1 Environment capability finding (carried from R3)
 
 The assignment environment **supports outbound SSH** (OpenSSH 10.0p2 client;
 verified by a completed SSH transport handshake to an external port-22
 endpoint — authentication was declined as expected since no key was
 registered, which proves full TCP + SSH protocol reachability). Direct
-outbound SSH is therefore the recommended path; the operator-executable
-export script remains available as a fallback (§7) and ships in the same
+outbound SSH is therefore available if needed; the operator-executable
+export script remains the recommended default (§7) and ships in the same
 delivery.
 
 Outbound restrictions that shape this package (stated for completeness): the
@@ -71,13 +94,18 @@ touch /var/log/irexpro-export/audit.log
 chown irexpro_export:irexpro_export /var/log/irexpro-export/audit.log
 chmod 0600 /var/log/irexpro-export/audit.log
 
-# ── 3.5 configuration (root-owned; set DB_NAME to the production database) ─
+# ── 3.5 configuration (root-owned; set DB_NAME + EXPIRY_UTC) ───────────
 cat > /etc/irexpro-export.conf <<'EOF'
 DB_NAME=irexpro            # <- EDIT: production database name
 DB_PORT=5432
 PGHOST=127.0.0.1
 SPOOL=/var/lib/irexpro-export/spool
 LOG=/var/log/irexpro-export/audit.log
+EXPIRY_UTC=2027-01-09T23:59:59Z   # <- EDIT: authorization expiry (UTC).
+                                   #    The wrapper refuses EVERYTHING at/after
+                                   #    this instant (self-expiring authorization)
+SPOOL_MAX_MB=512                   # refuse new exports beyond this spool usage
+MAX_WINDOW_DAYS=45                 # max from→to span per export request
 EOF
 chown root:root /etc/irexpro-export.conf && chmod 0644 /etc/irexpro-export.conf
 
@@ -112,6 +140,32 @@ chmod 0600 /home/irexpro_export/.ssh/authorized_keys
 anything but running the forced command. The wrapper additionally whitelists
 subcommands and validates every argument (no eval; dates by regex; filenames
 by basename+charset).
+
+```bash
+# ── 3.8 EXPIRING AUTHORIZATION — systemd timer removes the key at EXPIRY_UTC ─
+# Belt and braces with the wrapper's built-in self-expiry: even if the
+# wrapper were replaced or bypassed, the key line disappears at expiry.
+# EDIT the OnCalendar date to match EXPIRY_UTC (UTC time = OnCalendar + UTC).
+cat > /etc/systemd/system/irexpro-export-expire.service <<'EOF'
+[Unit]
+Description=Remove the iRexPro export SSH authorization (expiry)
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sed -i '\#irexpro-ati001-r3-readonly-export@zai-sandbox#d' /home/irexpro_export/.ssh/authorized_keys
+EOF
+cat > /etc/systemd/system/irexpro-export-expire.timer <<'EOF'
+[Unit]
+Description=Expire the iRexPro export SSH authorization
+[Timer]
+OnCalendar=2027-01-09 23:59:59 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now irexpro-export-expire.timer
+systemctl list-timers irexpro-export-expire.timer   # confirm the scheduled instant
+```
 
 ## 4. Read-only access policy (what the assignment may and may not do)
 
@@ -149,10 +203,16 @@ role).
 ssh -i <assignment-private-key> -o IdentitiesOnly=yes -o BatchMode=yes \
     irexpro_export@<VPS-HOST> -p <PORT> verify
 # expected output ends with:
+#   expires:  2027-01-09T23:59:59Z (in ...h ...m)     <- APG-006: self-expiry
+#   limits:   spool<=512MB (now 0MB), window<=45d, 1 session, 300 CPU-s, 64MB/file
 #   postgres: PostgreSQL 1x.x ...
-#   7 relations granted to apg_research_export
+#   9 relations granted to apg_research_export         <- 7 + the 2 evidence tables
 #   scripts:  apg4-... ati1-... trade-forensics-export.sql
 #   spool:    /var/lib/irexpro-export/spool
+
+# expiry self-enforcement proof (operator may move EXPIRY_UTC to the past
+# temporarily and observe): EVERY command, including verify, is refused with
+# 'REJECTED: authorization expired' and the attempt is audited.
 
 # round-trip integrity test (small window first):
 ssh -i <key> irexpro_export@<VPS> -p <PORT> export-ati1 2026-12-20 2026-12-21
@@ -161,10 +221,16 @@ ssh -i <key> irexpro_export@<VPS> -p <PORT> fetch ati1-actual-2026-12-20_2026-12
   > ati1-actual-2026-12-20_2026-12-21.jsonl
 sha256sum ati1-actual-2026-12-20_2026-12-21.jsonl   # must match the server-side value
 
+# resource-limit proofs (operator):
+#   a 46-day window request -> REJECTED: window span 46d exceeds MAX_WINDOW_DAYS=45
+#   a second concurrent export while one runs -> REJECTED: another export session is already running
+#   fill the spool past SPOOL_MAX_MB (test with SPOOL_MAX_MB=1) -> new exports refused
+
 # ── VPS side (operator) ─────────────────────────────────────────────────────
 tail /var/log/irexpro-export/audit.log              # every command, with source IP
 journalctl -u ssh -n 50                             # sshd session log
 psql -U postgres -c "\du+ apg_research_export"      # role posture unchanged
+systemctl list-timers irexpro-export-expire.timer   # the scheduled key removal
 ```
 
 ## 6. Revocation and cleanup (operator, root)
@@ -179,8 +245,12 @@ pkill -u irexpro_export
 tar czf /root/irexpro-export-audit-$(date -u +%Y%m%d).tgz \
   /var/log/irexpro-export/audit.log /var/lib/irexpro-export/spool
 userdel -r irexpro_export
+systemctl disable --now irexpro-export-expire.timer   # APG-006: the expiry timer
 rm -rf /usr/local/share/irexpro-export /usr/local/bin/irexpro-export-wrapper \
-       /var/lib/irexpro-export /var/log/irexpro-export /etc/irexpro-export.conf
+       /var/lib/irexpro-export /var/log/irexpro-export /etc/irexpro-export.conf \
+       /etc/systemd/system/irexpro-export-expire.service \
+       /etc/systemd/system/irexpro-export-expire.timer
+systemctl daemon-reload
 # keep the read-only role if other exports use it; otherwise remove it:
 psql -U postgres -c "ALTER ROLE apg_research_export PASSWORD NULL;" \
                     -c "DROP ROLE IF EXISTS apg_research_export;"
@@ -191,25 +261,32 @@ ssh -i <key> irexpro_export@<VPS> verify            # must now FAIL (Permission 
 getent passwd irexpro_export                        # must return nothing
 ```
 
-## 7. Fallback: operator-executable export (no VPS access needed)
+## 7. Preferred: operator-local export (no VPS access needed)
 
-If controlled SSH is declined, the same outputs are produced by the operator
-directly (the corrected scripts are operator-runnable with any read-only
-credential):
+Per the assignment this is the PREFERRED mechanism - the corrected scripts
+are operator-runnable with any read-only credential and produce the same
+outputs as the wrapper channel (byte-identical, verified in R3):
 
 ```bash
 # 1. create the read-only role once (root):
 psql "$ADMIN_DATABASE_URL" -v export_password="$(openssl rand -hex 24)" \
   -f scripts/apg/secure-forensics-export/01-create-readonly-role.sql
 
-# 2. run the export (the recommended 30-day window; adjust dates as directed):
+# 2. run the enriched ATI-001 export (the recommended 30-day window; adjust):
 psql -q "$READONLY_DATABASE_URL" \
   -v from_date="'2026-11-26'" -v to_date="'2026-12-27'" \
   -v out_path=/tmp/ati1-actual-lifecycles.jsonl \
   -f scripts/apg/ati1-actual-trade-forensics-export.sql
 sha256sum /tmp/ati1-actual-lifecycles.jsonl
 
-# 3. transfer the file plus its sha256 to the assignment by any agreed channel.
+# 3. (optional) split DEMO and LIVE datasets for independent analysis
+#    (python3 split-demo-live.py ati1-actual-lifecycles.jsonl — ships in
+#     scripts/apg/ati1-split-demo-live.py):
+python3 scripts/apg/ati1-split-demo-live.py /tmp/ati1-actual-lifecycles.jsonl
+#    -> /tmp/ati1-actual-demo.jsonl + /tmp/ati1-actual-live.jsonl
+
+# 4. transfer the file(s) plus their sha256 to the assignment by any agreed
+#    channel.
 ```
 
 ## 8. Provenance
