@@ -23,6 +23,27 @@ const MODE_LABELS: Record<ApgStatusResponse['operatingMode'], string> = {
   LIVE_REVIEW_REQUIRED: 'LIVE — under separate review (unreachable from this subsystem)',
 };
 
+// Status is optional to the trading workspace. A successful HTTP response can
+// still contain an older, incomplete or unexpected payload; never render it
+// as evidence of operating mode or let it crash the surrounding controls.
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isApgStatus(value: unknown): value is ApgStatusResponse {
+  return isRecord(value) &&
+    typeof value.operatingMode === 'string' &&
+    Object.prototype.hasOwnProperty.call(MODE_LABELS, value.operatingMode) &&
+    value.liveReachable === false &&
+    isRecord(value.evidence) &&
+    Object.values(value.evidence).every((count) => typeof count === 'number' && Number.isFinite(count) && count >= 0) &&
+    Array.isArray(value.models) &&
+    value.models.every((model) => isRecord(model) &&
+      typeof model.kind === 'string' &&
+      typeof model.version === 'string' &&
+      typeof model.qualification === 'string');
+}
+
 export function ApgStatusPanel({ apiBase = '' }: { apiBase?: string }) {
   const [status, setStatus] = useState<ApgStatusResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -35,13 +56,17 @@ export function ApgStatusPanel({ apiBase = '' }: { apiBase?: string }) {
           credentials: 'include',
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const body = (await response.json()) as ApgStatusResponse;
+        const body: unknown = await response.json();
+        if (!isApgStatus(body)) throw new Error('Unexpected guardian status response');
         if (!cancelled) {
           setStatus(body);
           setError(null);
         }
       } catch (err) {
-        if (!cancelled) setError((err as Error).message);
+        if (!cancelled) {
+          setStatus(null);
+          setError(err instanceof Error ? err.message : 'Unknown status error');
+        }
       }
     };
     void load();

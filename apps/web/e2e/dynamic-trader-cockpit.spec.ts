@@ -206,6 +206,11 @@ async function gotoAiTrader(
       if (options.sessionDataEnvelope) return fulfill(200, { data: session });
       return fulfill(200, options.sessionEnvelope ? { session } : session);
     }
+    // Simulate a successful but incomplete status response during a mixed
+    // release. Optional APG/ATI panels must not unmount trading controls.
+    if (apiPath === "trading/apg/status" || apiPath === "trading/ati/status") {
+      return fulfill(200, {});
+    }
     if (apiPath === "trading/daily-loss/protection-settings" && route.request().method() === "GET") {
       return fulfill(200, { mode: "AUTOMATIC_PROTECTION" });
     }
@@ -447,6 +452,8 @@ test("places the LIVE start warning title above the explanation", async ({ page 
   });
 
   await page.getByRole("combobox", { name: "Broker account" }).selectOption(mockBrokerConnections[0].id);
+  await expect(page.getByTestId("apg-status-error")).toContainText("Status unavailable");
+  await expect(page.getByTestId("ati-status-error")).toContainText("Status unavailable");
   await page.getByRole("button", { name: "Start AI Trading", exact: true }).click();
   const dialog = page.getByRole("alertdialog", { name: "Start AI Trading?" });
   const warning = dialog.getByRole("status").filter({ hasText: "You selected a real-money LIVE account." });
@@ -523,6 +530,8 @@ test("opens LIVE policy as a scrollable native modal without changing Trade page
   });
 
   await page.getByRole("combobox", { name: "Broker account" }).selectOption(mockBrokerConnections[0].id);
+  await expect(page.getByTestId("apg-status-error")).toContainText("Status unavailable");
+  await expect(page.getByTestId("ati-status-error")).toContainText("Status unavailable");
   const group = page.getByRole("region", { name: "Risk settings" });
   const trigger = group.getByRole("button", { name: "Edit LIVE risk policy settings" });
   const daily = group.getByRole("button", { name: "Edit daily-loss protection" });
@@ -613,6 +622,7 @@ test.describe("focused four-pair trader charts", () => {
         if (instrument === "AUDUSD" && limit !== "1") await delayed;
       },
     });
+    await expect(page.getByTestId("ati-status-error")).toContainText("Status unavailable");
     const chart = page.locator(".ai-market-chart");
     await expect(chart).toHaveAttribute("data-series-key", "EURUSD-M1");
     await chart.getByRole("button", { name: "Line", exact: true }).click();

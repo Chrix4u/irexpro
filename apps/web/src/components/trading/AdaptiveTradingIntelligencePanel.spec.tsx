@@ -121,6 +121,22 @@ describe('AdaptiveTradingIntelligencePanel', () => {
     });
   });
 
+  test.each([
+    {},
+    null,
+    { ...STATUS, positions: [null] },
+    { ...STATUS, positions: [{ ...STATUS.positions[0], expectedNetR: null }] },
+    { ...STATUS, mhpe: { ...STATUS.mhpe, horizons: null } },
+    { ...STATUS, forecasts: [{ instrument: 'EURUSD', horizons: [{ horizonMinutes: 5 }] }] },
+  ])('contains an invalid successful status response (%j)', async (body) => {
+    mockFetch(body);
+    render(<><button>Start AI Trading</button><AdaptiveTradingIntelligencePanel /></>);
+    expect(await screen.findByTestId('ati-status-error')).toHaveTextContent('Status unavailable');
+    expect(screen.getByRole('button', { name: 'Start AI Trading' })).toBeEnabled();
+    expect(screen.queryByTestId('ati-status-mode')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ati-settings-open')).not.toBeInTheDocument();
+  });
+
   test('unavailability degrades honestly without claiming system failure', async () => {
     mockFetch({}, false);
     render(<AdaptiveTradingIntelligencePanel accountType="DEMO" />);

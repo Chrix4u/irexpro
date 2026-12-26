@@ -97,6 +97,86 @@ const pct = (v: number | null | undefined) =>
 const r = (v: number | null | undefined) =>
   v === null || v === undefined ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value);
+const isNullableNumber = (value: unknown) => value === null || isFiniteNumber(value);
+const isNullableString = (value: unknown) => value === null || typeof value === 'string';
+const isStrategyMode = (value: unknown) => STRATEGY_MODES.some((mode) => mode.value === value);
+
+function isPosition(value: unknown): value is AtiPositionSummary {
+  return isRecord(value) &&
+    typeof value.positionId === 'string' &&
+    (value.accountType === 'DEMO' || value.accountType === 'LIVE') &&
+    isNullableString(value.family) &&
+    typeof value.lifecycleState === 'string' &&
+    isFiniteNumber(value.currentNetR) && isFiniteNumber(value.peakNetR) &&
+    isNullableNumber(value.profitRetention) &&
+    typeof value.recommendedAction === 'string' &&
+    typeof value.decisionExplanation === 'string' &&
+    typeof value.reason === 'string' &&
+    typeof value.executed === 'boolean' &&
+    typeof value.mode === 'string' &&
+    isNullableString(value.dominantDirection) &&
+    isNullableNumber(value.dominantConfidence) &&
+    isRecord(value.expectedNetR) &&
+    ['h5', 'h15', 'h30'].every((key) => isNullableNumber((value.expectedNetR as Record<string, unknown>)[key])) &&
+    isNullableNumber(value.continuationProbability30) &&
+    isNullableNumber(value.reversalProbability30) &&
+    (value.counterEvaluation === null || (isRecord(value.counterEvaluation) &&
+      typeof value.counterEvaluation.kind === 'string' &&
+      typeof value.counterEvaluation.qualified === 'boolean')) &&
+    typeof value.observedAtISO === 'string';
+}
+
+function isForecast(value: unknown): value is AtiForecastSummary {
+  return isRecord(value) && typeof value.instrument === 'string' &&
+    (value.observedAtISO === undefined || typeof value.observedAtISO === 'string') &&
+    (value.dominantDirection === undefined || typeof value.dominantDirection === 'string') &&
+    (value.dominantConfidence === undefined || isFiniteNumber(value.dominantConfidence)) &&
+    (value.horizons === undefined || (Array.isArray(value.horizons) &&
+      value.horizons.every((horizon) => isRecord(horizon) &&
+        [
+          'horizonMinutes', 'bullishProbability', 'bearishProbability', 'neutralProbability',
+          'expectedMovePips', 'expectedNetReturnR', 'moveSigmaPips', 'reversalProbability',
+          'continuationProbability', 'expectedMfeAtr', 'expectedMaeAtr',
+        ].every((key) => isFiniteNumber(horizon[key])) &&
+        typeof horizon.source === 'string')));
+}
+
+// Keep this optional dashboard surface isolated from the trade workspace,
+// including during rolling upgrades or malformed status responses.
+function isAtiStatus(value: unknown): value is AtiStatusResponse {
+  return isRecord(value) &&
+    value.liveReachable === false &&
+    isRecord(value.operatingMode) &&
+    typeof value.operatingMode.demo === 'string' &&
+    typeof value.operatingMode.live === 'string' &&
+    isRecord(value.mhpe) &&
+    typeof value.mhpe.mode === 'string' &&
+    typeof value.mhpe.tier === 'string' &&
+    isNullableString(value.mhpe.registryVersion) &&
+    Array.isArray(value.mhpe.horizons) && value.mhpe.horizons.every(isFiniteNumber) &&
+    isRecord(value.counterEngine) &&
+    typeof value.counterEngine.demoMode === 'string' &&
+    typeof value.counterEngine.liveMode === 'string' &&
+    value.counterEngine.liveExecutionPossible === false &&
+    isRecord(value.families) &&
+    isRecord(value.userPreference) &&
+    isStrategyMode(value.userPreference.demo) &&
+    isStrategyMode(value.userPreference.live) &&
+    (value.researchMode === 'RESEARCH' || value.researchMode === 'SHADOW' || value.researchMode === 'DEMO') &&
+    Array.isArray(value.positions) && value.positions.every(isPosition) &&
+    Array.isArray(value.forecasts) && value.forecasts.every(isForecast) &&
+    isRecord(value.stats) &&
+    isFiniteNumber(value.stats.decisions) &&
+    isFiniteNumber(value.stats.idempotentSkips) &&
+    isFiniteNumber(value.stats.containedErrors);
+}
+
 export function AdaptiveTradingIntelligencePanel({
   apiBase = '',
   accountType = 'DEMO',
@@ -117,13 +197,19 @@ export function AdaptiveTradingIntelligencePanel({
           credentials: 'include',
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const body = (await response.json()) as AtiStatusResponse;
+        const body: unknown = await response.json();
+        if (!isAtiStatus(body)) throw new Error('Unexpected intelligence status response');
         if (!cancelled) {
           setStatus(body);
           setError(null);
         }
       } catch (err) {
-        if (!cancelled) setError((err as Error).message);
+        if (!cancelled) {
+          setStatus(null);
+          setForecastOpen(false);
+          setSettingsOpen(false);
+          setError(err instanceof Error ? err.message : 'Unknown status error');
+        }
       }
     };
     void load();

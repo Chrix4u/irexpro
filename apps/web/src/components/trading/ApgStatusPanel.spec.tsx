@@ -43,6 +43,18 @@ describe('ApgStatusPanel', () => {
     expect(await screen.findByTestId('apg-status-error')).toHaveTextContent('Status unavailable');
   });
 
+  test.each([
+    {},
+    null,
+    { operatingMode: 'SHADOW', liveReachable: false, evidence: {}, models: [null] },
+  ])('contains an invalid successful status response (%j)', async (body) => {
+    mockFetch(body);
+    render(<><button>Start AI Trading</button><ApgStatusPanel /></>);
+    expect(await screen.findByTestId('apg-status-error')).toHaveTextContent('Status unavailable');
+    expect(screen.getByRole('button', { name: 'Start AI Trading' })).toBeEnabled();
+    expect(screen.queryByTestId('apg-status-mode')).not.toBeInTheDocument();
+  });
+
   test('never renders an execution surface for any mode', async () => {
     mockFetch({
       operatingMode: 'DEMO_ACTIVE',
