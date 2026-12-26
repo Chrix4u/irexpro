@@ -550,6 +550,12 @@ test("opens LIVE policy as a scrollable native modal without changing Trade page
   await expect(group.getByRole("status", { name: "Saved protection mode" })).toHaveText("Automatic Protection");
   await expect(dialog).toHaveCount(0);
   await expect(page.getByLabel("Preferred lot size")).toHaveCount(0);
+  // The first execution/positions refresh can change KPI and performance
+  // card height independently of the modal. Measure only after the mocked
+  // closed-trade data and all four financial cards have settled.
+  await expect(trade.locator(".ai-kpi-card")).toHaveCount(4);
+  await expect(trade.locator('.ai-kpi-card[aria-busy="true"]')).toHaveCount(0);
+  await expect(trade.locator(".ai-section--closed-trades").getByText("CLOSED", { exact: true })).toBeVisible();
   const height = await trade.evaluate(element => element.scrollHeight);
   await trigger.click();
   await expect(dialog).toBeVisible();
