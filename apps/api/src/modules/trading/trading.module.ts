@@ -20,6 +20,7 @@ import { DailyLossProtectionController } from './daily-loss-protection.controlle
 import { DailyLossProtectionService } from './daily-loss-protection.service';
 
 import { AiEngineClientModule } from '../ai-engine-client/ai-engine-client.module';
+import { ApgModule } from './apg/apg.module';
 
 /**
  * TradingModule — Trading session lifecycle management.
@@ -42,6 +43,7 @@ import { AiEngineClientModule } from '../ai-engine-client/ai-engine-client.modul
  */
 @Module({
   imports: [
+    ApgModule,
     TypeOrmModule.forFeature([AiRuntimePreference, RiskProfile, DailyRiskPeriod]),
     AuthModule,
     BrokerModule,

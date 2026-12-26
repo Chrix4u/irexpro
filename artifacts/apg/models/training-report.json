@@ -1,0 +1,99 @@
+{
+  "protocol": {
+    "trainEnd": "2026-10-30T21:00:00Z",
+    "valEnd": "2026-11-08T21:00:00Z",
+    "embargoMinutes": 240,
+    "positionGrouped": true,
+    "calibration": "isotonic on validation only",
+    "finalTestPolicy": "frozen OOS consumed once by apg-replay-v2 after this run"
+  },
+  "targets": {
+    "PEAK": {
+      "trainSamples": 273600,
+      "valSamples": 73920,
+      "valPositiveRate": 0.2202,
+      "e2": {
+        "valAuc": 0.9506,
+        "valBrierCalibrated": 0.0723,
+        "monoViolationsRaw": 0,
+        "monoViolationsAfterPav": 0
+      },
+      "e4": {
+        "valAuc30m": 0.9233,
+        "valBrier30m": 0.1017
+      },
+      "e5": {
+        "wE2": 1.0,
+        "valBrierStacked": 0.0723,
+        "valAucStacked": 0.9509
+      }
+    },
+    "TP": {
+      "trainSamples": 273600,
+      "valSamples": 73920,
+      "valPositiveRate": 0.0753,
+      "e2": {
+        "valAuc": 0.9835,
+        "valBrierCalibrated": 0.0206,
+        "monoViolationsRaw": 0,
+        "monoViolationsAfterPav": 0
+      },
+      "e4": {
+        "valAuc30m": 0.7775,
+        "valBrier30m": 0.132
+      },
+      "e5": {
+        "wE2": 1.0,
+        "valBrierStacked": 0.0206,
+        "valAucStacked": 0.9837
+      }
+    },
+    "STOP": {
+      "trainSamples": 273600,
+      "valSamples": 73920,
+      "valPositiveRate": 0.4155,
+      "e2": {
+        "valAuc": 0.9771,
+        "valBrierCalibrated": 0.0573,
+        "monoViolationsRaw": 0,
+        "monoViolationsAfterPav": 0
+      },
+      "e4": {
+        "valAuc30m": 0.2684,
+        "valBrier30m": 0.3798
+      },
+      "e5": {
+        "wE2": 1.0,
+        "valBrierStacked": 0.0573,
+        "valAucStacked": 0.9773
+      }
+    },
+    "BREAKEVEN": {
+      "trainSamples": 273600,
+      "valSamples": 73920,
+      "valPositiveRate": 0.555,
+      "e2": {
+        "valAuc": 0.9808,
+        "valBrierCalibrated": 0.0549,
+        "monoViolationsRaw": 0,
+        "monoViolationsAfterPav": 0
+      },
+      "e4": {
+        "valAuc30m": 0.9088,
+        "valBrier30m": 0.1737
+      },
+      "e5": {
+        "wE2": 1.0,
+        "valBrierStacked": 0.0549,
+        "valAucStacked": 0.9809
+      }
+    }
+  },
+  "adverseEvidence": {
+    "trainSamples": 34200,
+    "valSamples": 9240,
+    "valPositiveRate": 0.4032,
+    "valAuc": 0.9854,
+    "valBrierCalibrated": 0.0461
+  }
+}

@@ -33,6 +33,8 @@ import { AiTraderLoading } from "./ai-trader-loading";
 import { api } from "@/lib/api";
 import { LotSizingEvidence, PositionLotSize } from "@/components/trading/LotSizingEvidence";
 import { AccountLiveRiskPolicy } from "@/components/trading/AccountLiveRiskPolicy";
+import { ApgStatusPanel } from "@/components/trading/ApgStatusPanel";
+import { AdaptiveTradingIntelligencePanel } from "@/components/trading/AdaptiveTradingIntelligencePanel";
 import { DailyLossProtectionNotice } from "@/components/trading/DailyLossProtectionNotice";
 import { LiveSessionTelemetry } from "@/components/trading/LiveSessionTelemetry";
 import { readBrokerPreference, rememberBrokerPreference, resolveWorkspaceBrokerId } from "@/lib/trader-broker-preference";
@@ -3618,6 +3620,17 @@ export default function AiTradingPage() {
             livePolicySettings={selectedBroker.brokerId === "pepperstone-ctrader" && selectedBroker.accountType === "LIVE"
               ? <AccountLiveRiskPolicy brokerConnectionId={selectedBroker.id} />
               : null}
+          />
+        )}
+        {selectedBroker?.brokerId === "pepperstone-ctrader" &&
+          selectedBroker.accountType === "LIVE" && user && <ApgStatusPanel key={`${user.id}:${selectedBroker.id}`} brokerConnectionId={selectedBroker.id} />}
+        {selectedBroker?.brokerId === "pepperstone-ctrader" && user && (
+          <AdaptiveTradingIntelligencePanel
+            key={`${user.id}:${selectedBroker.id}`}
+            brokerConnectionId={selectedBroker.id}
+            accountType={
+              selectedBroker.accountType === "LIVE" ? "LIVE" : "DEMO"
+            }
           />
         )}
         {!(automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active)) && !error && !terminal?.controlWarnings.length && !automationProtectionMessage && !allocationWarning && !activityWarning && !automationRuntimeWarning && selectedBroker?.brokerId !== "paper-broker" && !hasAccountDailyLossControls && (

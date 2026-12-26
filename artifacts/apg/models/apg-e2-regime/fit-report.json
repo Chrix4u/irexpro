@@ -1,0 +1,97 @@
+{
+  "stressedVolR": 0.21110201914556892,
+  "calibrationWindow": "2026-10-31..2026-11-08",
+  "regimeRows": {
+    "STRESSED": 30920,
+    "TRENDING": 44032,
+    "RANGE": 47368,
+    "INCOMPLETE": 11120
+  },
+  "targets": {
+    "PEAK": {
+      "STRESSED": {
+        "n": 30920,
+        "brierOld": 0.0731,
+        "brierNew": 0.0726,
+        "meanLabel": 0.2067
+      },
+      "TRENDING": {
+        "n": 44032,
+        "brierOld": 0.0496,
+        "brierNew": 0.0485,
+        "meanLabel": 0.1366
+      },
+      "RANGE": {
+        "n": 47368,
+        "brierOld": 0.0919,
+        "brierNew": 0.0909,
+        "meanLabel": 0.3041
+      },
+      "INCOMPLETE_n": 11120
+    },
+    "TP": {
+      "STRESSED": {
+        "n": 30920,
+        "brierOld": 0.0291,
+        "brierNew": 0.0288,
+        "meanLabel": 0.1865
+      },
+      "TRENDING": {
+        "n": 44032,
+        "brierOld": 0.0155,
+        "brierNew": 0.0151,
+        "meanLabel": 0.1471
+      },
+      "RANGE": {
+        "n": 47368,
+        "brierOld": 0.029,
+        "brierNew": 0.0269,
+        "meanLabel": 0.0719
+      },
+      "INCOMPLETE_n": 11120
+    },
+    "STOP": {
+      "STRESSED": {
+        "n": 30920,
+        "brierOld": 0.0498,
+        "brierNew": 0.0494,
+        "meanLabel": 0.4748
+      },
+      "TRENDING": {
+        "n": 44032,
+        "brierOld": 0.0299,
+        "brierNew": 0.0293,
+        "meanLabel": 0.3547
+      },
+      "RANGE": {
+        "n": 47368,
+        "brierOld": 0.0628,
+        "brierNew": 0.0618,
+        "meanLabel": 0.2942
+      },
+      "INCOMPLETE_n": 11120
+    },
+    "BREAKEVEN": {
+      "STRESSED": {
+        "n": 30920,
+        "brierOld": 0.0469,
+        "brierNew": 0.0465,
+        "meanLabel": 0.5388
+      },
+      "TRENDING": {
+        "n": 44032,
+        "brierOld": 0.0335,
+        "brierNew": 0.0321,
+        "meanLabel": 0.5695
+      },
+      "RANGE": {
+        "n": 47368,
+        "brierOld": 0.0602,
+        "brierNew": 0.0598,
+        "meanLabel": 0.6219
+      },
+      "INCOMPLETE_n": 11120
+    }
+  },
+  "valRowsScored": 16680
+}

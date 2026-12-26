@@ -1,0 +1,83 @@
+{
+  "irex": "IREX-APG-004",
+  "artifact": "c15-trail selection \u2014 the qualified exit-policy candidate for operational integration",
+  "engineVersion": "apg-replay-v2 2.2.0",
+  "selectionRule": "pre-registered 1-SE on TRAIN only (2026-10-01..10-30, n=286); simplicity order applied within the band",
+  "candidateSet": [
+    "B",
+    "C15",
+    "C20",
+    "C25",
+    "D",
+    "C15R",
+    "F1A",
+    "F1B",
+    "F1C",
+    "F2A",
+    "F2B",
+    "F3A",
+    "F3B",
+    "F3C",
+    "F3D",
+    "F4A",
+    "F4B",
+    "F4C",
+    "F5A",
+    "F5B",
+    "F6A",
+    "F6B",
+    "F7A"
+  ],
+  "bestByMean": {
+    "key": "F6B",
+    "n": 286,
+    "mean": 0.10501608391608391,
+    "se": 0.046700202873474525
+  },
+  "oneSeBand": [
+    "C15",
+    "C15R",
+    "F2A",
+    "F2B",
+    "F6A",
+    "F6B"
+  ],
+  "selected": "C15",
+  "selectedTrainStats": {
+    "n": 286,
+    "mean": 0.06107832167832169,
+    "se": 0.04508817277377692
+  },
+  "verification": {
+    "val": {
+      "C15": {
+        "n": 76,
+        "mean": 0.2381,
+        "se": 0.08139084704348604
+      },
+      "F6B": {
+        "n": 76,
+        "mean": 0.25184605263157894,
+        "se": 0.0833645133480497
+      }
+    },
+    "dev": {
+      "C15": {
+        "n": 63,
+        "mean": 0.035407936507936506,
+        "se": 0.09412041783406795
+      },
+      "F6B": {
+        "n": 63,
+        "mean": 0.12735714285714286,
+        "se": 0.11269083577906028
+      }
+    }
+  },
+  "postHocFinding": "F6B (C15 + 3-bar confirmation) is paired-better than C15 by +0.047..+0.053 R/trade with CIs excluding zero on every pooled set \u2014 observed AFTER selection, therefore NOT actioned; pre-registered hypothesis for the next qualification cycle (see docs/research/apg/08 \u00a73.2)",
+  "runtime": "apps/api/src/modules/trading/apg/trail-protection.ts (SHADOW by default; LIVE structurally non-executing; see docs/research/apg/09)",
+  "provenance": [
+    "A code smoke test of engine v2.2.0 ran once on the DEV window (63 lifecycles, 12 policies) to validate execution before selection; no choice was made on it and the selection below reads TRAIN outcomes only.",
+    "VAL and DEV are verification-only (the APG-002 protocol); OOS (364) and the APG-003 fresh window (35) were consumed by earlier qualifications and are reported separately with that label; the 2026-12-24 final window (10) is frozen and untouched at this stage."
+  ]
+}
