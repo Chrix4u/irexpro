@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """IREX-ATI-001 R3 — Representative-database fixture builder (TEST TOOLING).
 
+** APG-006 EXTENSION (2026-12-26): lifecycle-window regression cases + the
+   §3 enrichment fields (spread, slippage, M5 history, APG/ATI shadow
+   decisions). See the APG-006 block in the case list below. **
+
 Populates an iRexPro database (full production migration chain) with a
 deterministic, fully-known set of broker connections, trades, intents,
 capital allocations and M1 candles so that the actual-trade export
@@ -26,6 +30,30 @@ at the trade's entry, plus deliberate special cases:
     — a NULL closed_at never enters the window predicate) / NO_ENTRY_PRICE /
     NO_POST_ENTRY_CANDLES (pre-entry candles only)
   * exclusions: out-of-window close, OPEN status, non-ctrader broker
+
+APG-006 §2 lifecycle-window regression cases (eligibility predicate must use
+the SAME 240-minute time window as candle aggregation):
+  * s-nocandles decoy  — the trade's ONLY post-entry native quote sits at
+    opened+241min (OUTSIDE the 240-minute window). It must NOT qualify the
+    otherwise-empty lifecycle for export (NO_POST_ENTRY_CANDLES).
+  * b-incl240          — candles +1..+240min exactly: the +240 boundary minute
+    is INSIDE the window (inclusive) for BOTH eligibility and aggregation;
+    exported with exactly 240 M1 candles, the last at opened+240min.
+  * b-atopen           — the only candles sit at opened-5..opened minutes
+    (the last EXACTLY at opened_at): strictly-pre-entry and at-entry candles
+    must NOT qualify the lifecycle and must never leak into any array
+    (look-ahead prevention at the boundary).
+  * b-gap              — candles +1..+30 and +91..+150 (a 60-minute mid-window
+    gap): the exported array must be non-contiguous but complete and ordered;
+    a far-future decoy candle at +300min must not appear.
+  * b-empty            — no candle rows at all for this trade's connection /
+    instrument: a genuinely empty lifecycle is skipped cleanly.
+
+APG-006 §3 enrichment fields populated for the exported fixture trades:
+per-candle bid/ask/spread (bid_close/ask_close/spread_close + M1
+last_positive_*), M5 broker-native candle history within the same 240-minute
+window, entry slippage (fill vs requested entry price) on the b-cases, and
+APG/ATI shadow decision evidence rows for b-incl240 / b-gap.
 
 Validation axes covered (see ati1-export-validation.py): trade counts,
 timestamps, realized P&L, commissions, candle coverage, missing data,
@@ -133,9 +161,12 @@ class Fixture:
         One row per minute (the table's unique key is (connection, instrument,
         timeframe, bucket_time) — source is NOT part of it, mirroring
         production where a minute is written by exactly one collector).
+        APG-006: every row now also carries bid_close/ask_close/spread_close
+        and (M1-only) last_positive_* — the §3 spread fields.
         Returns (rows_inserted, native_rows).
         """
         pip = pip_size(instrument)
+        spread = round(0.8 * pip, 6)
         price = entry
         native = 0
         for i in range(1, minutes + 1):
@@ -151,12 +182,129 @@ class Fixture:
             self.conn.run(
                 """INSERT INTO market_data.provider_quote_candles
                      (connection_id, instrument, timeframe, source, bucket_time,
-                      open, high, low, close, sample_count, first_sample_at,
-                      last_sample_at, positive_quote_sample_count, last_quote_sample_at)
-                   VALUES (:cid, :inst, 'M1', :src, :t, :o, :h, :l, :c, 12, :t, :t, 12, :t)""",
-                cid=conn_id, inst=instrument, src=src, t=t, o=o, h=h, l=l, c=c)
+                      open, high, low, close, bid_close, ask_close, spread_close,
+                      sample_count, first_sample_at, last_sample_at,
+                      positive_quote_sample_count, last_quote_sample_at,
+                      last_positive_bid, last_positive_ask, last_positive_spread,
+                      last_positive_sample_at)
+                   VALUES (:cid, :inst, 'M1', :src, :t, :o, :h, :l, :c,
+                           :bid, :ask, :spread, 12, :t, :t, 12, :t,
+                           :bid, :ask, :spread, :t)""",
+                cid=conn_id, inst=instrument, src=src, t=t, o=o, h=h, l=l, c=c,
+                bid=round_price(c - spread / 2, instrument),
+                ask=round_price(c + spread / 2, instrument),
+                spread=spread)
             price = c
         return minutes, native
+
+    def insert_m5_window(self, conn_id: str, instrument: str,
+                         opened: datetime, minutes: int, entry: float):
+        """Insert M5 broker-native candles at opened+5..opened+minutes (5-min
+        steps), the §3 M5 history within the same 240-minute export window.
+        Returns the number of M5 rows inserted (min(minutes, 240) // 5)."""
+        pip = pip_size(instrument)
+        spread = round(0.8 * pip, 6)
+        price = entry
+        rows = 0
+        for i in range(5, min(minutes, 240) + 1, 5):
+            t = opened + timedelta(minutes=i)
+            o = price
+            wiggle = self.rng.uniform(0.4, 3.2) * pip * self.rng.choice([-1, 1])
+            c = round_price(o + wiggle, instrument)
+            h = round_price(max(o, c) + self.rng.uniform(0.2, 1.4) * pip, instrument)
+            l = round_price(min(o, c) - self.rng.uniform(0.2, 1.4) * pip, instrument)
+            self.conn.run(
+                """INSERT INTO market_data.provider_quote_candles
+                     (connection_id, instrument, timeframe, source, bucket_time,
+                      open, high, low, close, bid_close, ask_close, spread_close,
+                      sample_count, first_sample_at, last_sample_at,
+                      positive_quote_sample_count, last_quote_sample_at)
+                   VALUES (:cid, :inst, 'M5', 'ctrader-broker-native', :t, :o, :h,
+                           :l, :c, :bid, :ask, :spread, 60, :t, :t, 60, :t)""",
+                cid=conn_id, inst=instrument, t=t, o=o, h=h, l=l, c=c,
+                bid=round_price(c - spread / 2, instrument),
+                ask=round_price(c + spread / 2, instrument),
+                spread=spread)
+            price = c
+            rows += 1
+        return rows
+
+    def insert_single_candle(self, conn_id: str, instrument: str,
+                             t: datetime, price: float, timeframe: str = 'M1'):
+        """Insert ONE broker-native candle at an exact timestamp (boundary and
+        decoy cases). Returns the bucket timestamp."""
+        pip = pip_size(instrument)
+        spread = round(0.8 * pip, 6)
+        wiggle = 0.5 * pip
+        self.conn.run(
+            """INSERT INTO market_data.provider_quote_candles
+                 (connection_id, instrument, timeframe, source, bucket_time,
+                  open, high, low, close, bid_close, ask_close, spread_close,
+                  sample_count, first_sample_at, last_sample_at,
+                  positive_quote_sample_count, last_quote_sample_at)
+               VALUES (:cid, :inst, :tf, 'ctrader-broker-native', :t, :o, :h, :l,
+                       :c, :bid, :ask, :spread, 12, :t, :t, 12, :t)""",
+            cid=conn_id, inst=instrument, tf=timeframe, t=t,
+            o=round_price(price - wiggle, instrument),
+            h=round_price(price + wiggle, instrument),
+            l=round_price(price - 2 * wiggle, instrument),
+            c=round_price(price, instrument),
+            bid=round_price(price - spread / 2, instrument),
+            ask=round_price(price + spread / 2, instrument),
+            spread=spread)
+        return t
+
+    # ── APG/ATI shadow decision evidence (§3) ──────────────────────────────
+    def create_apg_decision(self, trade_key: str, trade_id: str, at_minute: int,
+                            situation: str, action: str, mode: str = 'SHADOW',
+                            base: datetime | None = None):
+        base = base or datetime(2026, 12, 19, 6, 0, tzinfo=timezone.utc)
+        did = str(uuid.uuid5(uuid.NAMESPACE_URL, f'irexpro-r3:apgd:{trade_key}:{at_minute}'))
+        self.conn.run(
+            """INSERT INTO trading.apg_decision_evidence
+                 (id, decision_id, position_id, trade_id, user_id, account_key,
+                  account_type, account_currency, broker_id, instrument,
+                  feature_schema_version, features, lifecycle_state,
+                  situation_class, detector_confidence, recovery_probabilities,
+                  selected_action, reason_codes, operating_mode, execution_status,
+                  tick_observed_at, recorded_at)
+               VALUES (:id, :did, :pid, :tid, :u, 'r3-fixture-account', 'DEMO',
+                       'USD', 'pepperstone-ctrader', 'AUDUSD', 'apg006-fixture-v1',
+                       :features::jsonb, :lifecycle::jsonb, :sit, 0.72,
+                       :recovery::jsonb, :action, :reasons::jsonb, :mode,
+                       'RECORD_ONLY', :tick, :rec)""",
+            id=did, did=f'r3-apg-decision-{trade_key}-{at_minute}',
+            pid=f'r3-position-{trade_key}', tid=trade_id, u=FIXTURE_USER,
+            sit=situation, action=action, mode=mode,
+            features=json.dumps({'fixture': True}),
+            lifecycle=json.dumps({'fixture': True}),
+            recovery=json.dumps({'HOLD': 0.4, 'TIGHTEN': 0.6}),
+            reasons=json.dumps(['FIXTURE_SHADOW_ROW']),
+            tick=base + timedelta(minutes=at_minute),
+            rec=base + timedelta(minutes=at_minute))
+        return did
+
+    def create_ati_decision(self, trade_key: str, trade_id: str, at_minute: int,
+                            family: str, action: str, reason: str,
+                            base: datetime | None = None):
+        base = base or datetime(2026, 12, 19, 6, 0, tzinfo=timezone.utc)
+        did = str(uuid.uuid5(uuid.NAMESPACE_URL, f'irexpro-r3:atid:{trade_key}:{at_minute}'))
+        self.conn.run(
+            """INSERT INTO trading.ati_decision_evidence
+                 (id, decision_id, position_id, trade_id, instrument, account_type,
+                  lifecycle_state, family, action, reason, explanation,
+                  operating_mode, execution_status, tick_observed_at, recorded_at)
+               VALUES (:id, :did, :pid, :tid, 'AUDUSD', 'DEMO',
+                       :lifecycle::jsonb, :family, :action, :reason,
+                       'fixture shadow row', 'SHADOW', 'RECORD_ONLY',
+                       :tick, :rec)""",
+            id=did, did=f'r3-ati-decision-{trade_key}-{at_minute}',
+            pid=f'r3-position-{trade_key}', tid=trade_id,
+            family=family, action=action, reason=reason,
+            lifecycle=json.dumps({'fixture': True}),
+            tick=base + timedelta(minutes=at_minute),
+            rec=base + timedelta(minutes=at_minute))
+        return did
 
     # ── intents + allocations ──────────────────────────────────────────────
     def create_intent(self, trade_key: str, conn_id: str, instrument: str,
@@ -288,6 +436,9 @@ class Fixture:
             rows, native = self.insert_trade_window(
                 conn_id, instrument, opened, minutes, entry, drift,
                 meta_every_3rd=(key == 't01'))
+            # APG-006 §3: M5 broker-native history within the same window
+            m5_rows = self.insert_m5_window(conn_id, instrument, opened,
+                                            minutes, entry)
 
             r_multiple = ((exit_price - entry) * sign) / stop_dist
             realized = round(r_multiple * 50.0, 2)
@@ -349,6 +500,13 @@ class Fixture:
                 'candleCount': min(native, 240),
                 'candlesRaw': rows,
                 'nativeCandleCount': native,
+                'm5CandleCount': m5_rows,
+                'candleSpread': round(0.8 * pip, 6),
+                'requestedEntry': entry,
+                'fillPrice': entry,
+                'slippageSigned': 0.0,
+                'apgShadowCount': 0,
+                'atiShadowCount': 0,
                 'mixedSource': key == 't01',
                 'accountCurrency': 'EUR' if key == 't07' else 'USD',
             }
@@ -418,6 +576,122 @@ class Fixture:
             }
             skip_counts[reason] = skip_counts.get(reason, 0) + 1
 
+        # ── APG-006 §2 lifecycle-window regression cases ────────────────────
+        # b-incl240: inclusive +240-minute boundary (eligibility AND aggregation)
+        b_open = datetime(2026, 12, 19, 6, 0, tzinfo=timezone.utc)
+        b_entry = 0.65500
+        conn_id = self.gt['connections']['conn-demo']['id']
+        pip = pip_size('AUDUSD')
+        self.insert_trade_window(conn_id, 'AUDUSD', b_open, 240, b_entry, 0.0)
+        m5_rows = self.insert_m5_window(conn_id, 'AUDUSD', b_open, 240, b_entry)
+        b_fill = round_price(b_entry + 0.5 * pip, 'AUDUSD')  # adverse BUY slippage
+        tid, closed_at = self.create_trade(
+            key='b-incl240', conn_key='conn-demo', instrument='AUDUSD',
+            direction='BUY', opened=b_open, hold_min=30, lot=0.30,
+            entry=b_entry, stop=0.65380, tp=0.65680, exit_price=0.65590,
+            realized=41.5, commission=-4.2, swap=-0.1,
+            close_reason='AI_CLOSE_SIGNAL', fill_price=b_fill,
+            requested_entry=b_entry)
+        self.create_apg_decision('b-incl240', tid, 10, 'PEAK_GIVEBACK_RISK', 'TIGHTEN_TRAIL')
+        self.create_apg_decision('b-incl240', tid, 22, 'RECOVERY', 'HOLD')
+        self.create_ati_decision('b-incl240', tid, 15, 'ATH', 'MAINTAIN', 'trend_intact')
+        gt_trades[tid] = {
+            'tradeKey': 'b-incl240', 'lifecycleId': f'actual-{tid}',
+            'instrument': 'AUDUSD', 'direction': 'BUY', 'accountType': 'DEMO',
+            'exported': True, 'skipReason': None,
+            'openedAtISO': iso(b_open), 'closedAtISO': iso(closed_at),
+            'entry': b_fill, 'stop': 0.65380, 'tp': 0.65680,
+            'exitPrice': 0.65590, 'realized': 41.5, 'commission': -4.2,
+            'swap': -0.1, 'lot': 0.30, 'closeReason': 'AI_CLOSE_SIGNAL',
+            'accountCurrency': 'USD', 'initialRisk': None, 'strategyRoute': None,
+            'candleCount': 240, 'candlesRaw': 240, 'nativeCandleCount': 240,
+            'm5CandleCount': m5_rows,
+            'candleSpread': round(0.8 * pip, 6),
+            'boundaryCase': 'inclusive240',
+            'requestedEntry': b_entry, 'fillPrice': b_fill,
+            'slippageSigned': round(0.5 * pip, 6),
+            'apgShadowCount': 2, 'atiShadowCount': 1,
+        }
+        exported_demo += 1
+
+        # b-atopen: only pre-entry/at-entry candles — must NOT qualify (look-ahead)
+        a_open = datetime(2026, 12, 19, 6, 0, tzinfo=timezone.utc)
+        a_entry = 0.65500
+        conn_id = self.gt['connections']['conn-live']['id']
+        for m in range(5, -1, -1):  # opened-5 .. opened (inclusive) — 6 candles
+            self.insert_single_candle(conn_id, 'AUDUSD',
+                                      a_open - timedelta(minutes=m), a_entry)
+        tid, closed_at = self.create_trade(
+            key='b-atopen', conn_key='conn-live', instrument='AUDUSD',
+            direction='SELL', opened=a_open, hold_min=25, lot=0.20,
+            entry=a_entry, stop=0.65620, tp=0.65340, exit_price=0.65560,
+            realized=-18.0, commission=-3.5, swap=0.0,
+            close_reason='STOP_LOSS_HIT', fill_price=a_entry,
+            requested_entry=a_entry)
+        gt_trades[tid] = {
+            'tradeKey': 'b-atopen', 'lifecycleId': f'actual-{tid}',
+            'instrument': 'AUDUSD', 'direction': 'SELL', 'accountType': 'LIVE',
+            'exported': False, 'skipReason': 'NO_POST_ENTRY_CANDLES',
+            'boundaryCase': 'at-open-excluded', 'candleCount': 0,
+        }
+        skip_counts['NO_POST_ENTRY_CANDLES'] = skip_counts.get('NO_POST_ENTRY_CANDLES', 0) + 1
+
+        # b-gap: mid-window 60-minute gap + far-future decoy at +300min
+        g_open = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+        g_entry = 1.34500
+        conn_id = self.gt['connections']['conn-demo']['id']
+        self.insert_trade_window(conn_id, 'USDCAD', g_open, 30, g_entry, 0.05)
+        self.insert_trade_window(conn_id, 'USDCAD',
+                                 g_open + timedelta(minutes=90), 60, g_entry, -0.05)
+        m5_rows = self.insert_m5_window(conn_id, 'USDCAD', g_open, 240, g_entry)
+        self.insert_single_candle(conn_id, 'USDCAD',
+                                  g_open + timedelta(minutes=300), g_entry)  # decoy
+        g_fill = round_price(g_entry + 0.4 * pip_size('USDCAD'), 'USDCAD')
+        tid, closed_at = self.create_trade(
+            key='b-gap', conn_key='conn-demo', instrument='USDCAD',
+            direction='SELL', opened=g_open, hold_min=100, lot=0.40,
+            entry=g_entry, stop=1.34680, tp=1.34280, exit_price=1.34420,
+            realized=28.0, commission=-4.0, swap=-0.1,
+            close_reason='AI_CLOSE_SIGNAL', fill_price=g_fill,
+            requested_entry=g_entry)
+        self.create_ati_decision('b-gap', tid, 20, 'PST', 'MAINTAIN',
+                                 'swing_target_intact', base=g_open)
+        gt_trades[tid] = {
+            'tradeKey': 'b-gap', 'lifecycleId': f'actual-{tid}',
+            'instrument': 'USDCAD', 'direction': 'SELL', 'accountType': 'DEMO',
+            'exported': True, 'skipReason': None,
+            'openedAtISO': iso(g_open), 'closedAtISO': iso(closed_at),
+            'entry': g_fill, 'stop': 1.34680, 'tp': 1.34280,
+            'exitPrice': 1.34420, 'realized': 28.0, 'commission': -4.0,
+            'swap': -0.1, 'lot': 0.40, 'closeReason': 'AI_CLOSE_SIGNAL',
+            'accountCurrency': 'USD', 'initialRisk': None, 'strategyRoute': None,
+            'candleCount': 90, 'candlesRaw': 90, 'nativeCandleCount': 90,
+            'm5CandleCount': m5_rows,
+            'candleSpread': round(0.8 * pip_size('USDCAD'), 6),
+            'gapCase': True,
+            'requestedEntry': g_entry, 'fillPrice': g_fill,
+            'slippageSigned': round(-0.4 * pip_size('USDCAD'), 6),
+            'apgShadowCount': 0, 'atiShadowCount': 1,
+        }
+        exported_demo += 1
+
+        # b-empty: no candle rows at all — clean skip, empty lifecycle handling
+        e_open = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+        tid, closed_at = self.create_trade(
+            key='b-empty', conn_key='conn-live', instrument='USDCAD',
+            direction='BUY', opened=e_open, hold_min=45, lot=0.15,
+            entry=1.34500, stop=1.34320, tp=1.34720, exit_price=1.34410,
+            realized=-22.0, commission=-3.0, swap=0.0,
+            close_reason='STOP_LOSS_HIT', fill_price=1.34500,
+            requested_entry=1.34500)
+        gt_trades[tid] = {
+            'tradeKey': 'b-empty', 'lifecycleId': f'actual-{tid}',
+            'instrument': 'USDCAD', 'direction': 'BUY', 'accountType': 'LIVE',
+            'exported': False, 'skipReason': 'NO_POST_ENTRY_CANDLES',
+            'candleCount': 0,
+        }
+        skip_counts['NO_POST_ENTRY_CANDLES'] = skip_counts.get('NO_POST_ENTRY_CANDLES', 0) + 1
+
         # out-of-window CLOSED complete trade (Nov) — not counted at all
         tid, _ = self.create_trade(
             key='s-outwindow', conn_key='conn-demo', instrument='GBPUSD',
@@ -458,22 +732,43 @@ class Fixture:
 
         self.gt['trades'] = gt_trades
         self.gt['expected'] = {
-            'closedTradesInWindow': 24 + len(skip_cases),
-            'exported': 24,
+            'closedTradesInWindow': 24 + len(skip_cases) + 4,
+            'exported': 26,
             'exportedDemo': exported_demo,
             'exportedLive': exported_live,
-            'skipped': len(skip_cases),
+            'skipped': len(skip_cases) + 2,
             'skipCounts': skip_counts,
             'candleCap': 240,
             'oddRouteValue': ROUTE_ODD,
             'takeProfitNullTradeKey': 't23',
             'mixedSourceTradeKey': 't01',
             'capTradeKey': 't00',
+            # APG-006 §2 regression keys
+            'decoyTradeKey': 's-nocandles',      # only quote at +241min → skipped
+            'boundaryTradeKey': 'b-incl240',     # +240min boundary inclusive
+            'atOpenTradeKey': 'b-atopen',        # candle AT opened_at → excluded
+            'gapTradeKey': 'b-gap',              # mid-window gap + +300min decoy
+            'emptyTradeKey': 'b-empty',          # zero candle rows → clean skip
         }
         return self.gt
 
     def cleanup(self):
-        """Remove previous fixture rows (fixture user only)."""
+        """Remove previous fixture rows (fixture user only).
+
+        The APG/ATI evidence tables are append-only in production (triggers
+        trg_apg_evidence_append_only / trg_ati_evidence_append_only block
+        DELETE). This is a TEST fixture on a representative database run as
+        superuser, so the cleanup bypasses the triggers for the session via
+        session_replication_role = replica (superuser-only; no such bypass
+        exists or is needed for the read-only export role)."""
+        self.conn.run("SET session_replication_role = replica")
+        self.conn.run(
+            "DELETE FROM trading.apg_decision_evidence WHERE trade_id IN "
+            "(SELECT id FROM trading.trades WHERE user_id = :u)", u=FIXTURE_USER)
+        self.conn.run(
+            "DELETE FROM trading.ati_decision_evidence WHERE trade_id IN "
+            "(SELECT id FROM trading.trades WHERE user_id = :u)", u=FIXTURE_USER)
+        self.conn.run("SET session_replication_role = DEFAULT")
         self.conn.run(
             "DELETE FROM market_data.provider_quote_candles WHERE connection_id IN "
             "(SELECT id FROM broker.broker_connections WHERE user_id = :u)", u=FIXTURE_USER)

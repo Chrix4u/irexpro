@@ -1,0 +1,306 @@
+{
+  "study": "IREX-APG-006 \u00a76 ATI market-state discrimination (research only)",
+  "checkpointMinute": 15,
+  "lifecycles": 80,
+  "skippedNoSL": 0,
+  "causality": "features at minute m use candles[0..m] only; M5 aggregated from closed M1 bars",
+  "unavailableContext": [
+    "H1",
+    "H4"
+  ],
+  "unavailableReason": "research corpora are entry-anchored 240-minute M1 windows with no pre-entry history; the APG-006 enriched export carries M5 now and can be extended with H1/H4 for actual-trade analysis",
+  "stateDefinitions": {
+    "GENUINE_CONTINUATION": "mf>=1.0R and end>=+0.5R",
+    "PULLBACK_THEN_CONTINUE": "mf>=0.7R and end>=+0.3R (not continuation)",
+    "TREND_EXHAUSTION": "peak>=+0.4R within 15min and end<=0",
+    "FALSE_BREAKOUT": "mf<0.4R and ma<=-0.7R",
+    "SUDDEN_REVERSAL": "mf>=0.6R and ma<=-0.8R",
+    "RANGE_BOUND": "mf<0.6R and ma>-0.7R",
+    "LOW_QUALITY_ENTRY": "end<=-0.5R residual"
+  },
+  "stateDistribution": {
+    "overall": {
+      "LOW_QUALITY_ENTRY": 6,
+      "PULLBACK_THEN_CONTINUE": 2,
+      "RANGE_BOUND": 27,
+      "SUDDEN_REVERSAL": 40,
+      "TREND_EXHAUSTION": 5
+    },
+    "bySide": {
+      "BUY": {
+        "PULLBACK_THEN_CONTINUE": 2,
+        "RANGE_BOUND": 11,
+        "SUDDEN_REVERSAL": 23,
+        "TREND_EXHAUSTION": 2
+      },
+      "SELL": {
+        "LOW_QUALITY_ENTRY": 6,
+        "RANGE_BOUND": 16,
+        "SUDDEN_REVERSAL": 17,
+        "TREND_EXHAUSTION": 3
+      }
+    },
+    "byPair": {
+      "AUDUSD": {
+        "PULLBACK_THEN_CONTINUE": 2,
+        "RANGE_BOUND": 5,
+        "SUDDEN_REVERSAL": 6
+      },
+      "EURUSD": {
+        "RANGE_BOUND": 4,
+        "SUDDEN_REVERSAL": 5,
+        "TREND_EXHAUSTION": 2
+      },
+      "GBPUSD": {
+        "LOW_QUALITY_ENTRY": 4,
+        "RANGE_BOUND": 4,
+        "SUDDEN_REVERSAL": 8
+      },
+      "USDCAD": {
+        "RANGE_BOUND": 2,
+        "SUDDEN_REVERSAL": 7,
+        "TREND_EXHAUSTION": 2
+      },
+      "USDCHF": {
+        "RANGE_BOUND": 1,
+        "SUDDEN_REVERSAL": 7
+      },
+      "USDJPY": {
+        "LOW_QUALITY_ENTRY": 2,
+        "RANGE_BOUND": 11,
+        "SUDDEN_REVERSAL": 7,
+        "TREND_EXHAUSTION": 1
+      }
+    },
+    "byPairSide": {
+      "AUDUSD:BUY": {
+        "PULLBACK_THEN_CONTINUE": 2,
+        "RANGE_BOUND": 4,
+        "SUDDEN_REVERSAL": 4
+      },
+      "AUDUSD:SELL": {
+        "RANGE_BOUND": 1,
+        "SUDDEN_REVERSAL": 2
+      },
+      "EURUSD:BUY": {
+        "RANGE_BOUND": 2,
+        "SUDDEN_REVERSAL": 5
+      },
+      "EURUSD:SELL": {
+        "RANGE_BOUND": 2,
+        "TREND_EXHAUSTION": 2
+      },
+      "GBPUSD:BUY": {
+        "RANGE_BOUND": 2,
+        "SUDDEN_REVERSAL": 6
+      },
+      "GBPUSD:SELL": {
+        "LOW_QUALITY_ENTRY": 4,
+        "RANGE_BOUND": 2,
+        "SUDDEN_REVERSAL": 2
+      },
+      "USDCAD:BUY": {
+        "SUDDEN_REVERSAL": 2,
+        "TREND_EXHAUSTION": 2
+      },
+      "USDCAD:SELL": {
+        "RANGE_BOUND": 2,
+        "SUDDEN_REVERSAL": 5
+      },
+      "USDCHF:BUY": {
+        "RANGE_BOUND": 1,
+        "SUDDEN_REVERSAL": 2
+      },
+      "USDCHF:SELL": {
+        "SUDDEN_REVERSAL": 5
+      },
+      "USDJPY:BUY": {
+        "RANGE_BOUND": 2,
+        "SUDDEN_REVERSAL": 4
+      },
+      "USDJPY:SELL": {
+        "LOW_QUALITY_ENTRY": 2,
+        "RANGE_BOUND": 9,
+        "SUDDEN_REVERSAL": 3,
+        "TREND_EXHAUSTION": 1
+      }
+    }
+  },
+  "ruleEvaluation": {
+    "CONT_MOMENTUM": {
+      "firesOn": 15,
+      "ofTotal": 80,
+      "hitRate": 0.867,
+      "ci95": [
+        0.667,
+        1.0
+      ],
+      "perSide": {
+        "BUY": {
+          "n": 7,
+          "hitRate": 0.714,
+          "ci95": [
+            0.429,
+            1.0
+          ]
+        },
+        "SELL": {
+          "n": 8,
+          "hitRate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "firesPerPair": {
+        "AUDUSD": 2,
+        "EURUSD": 0,
+        "GBPUSD": 7,
+        "USDCAD": 2,
+        "USDCHF": 2,
+        "USDJPY": 2
+      }
+    },
+    "EXH_PEAK_FADE": {
+      "firesOn": 14,
+      "ofTotal": 80,
+      "hitRate": 0.714,
+      "ci95": [
+        0.429,
+        0.929
+      ],
+      "perSide": {
+        "BUY": {
+          "n": 6,
+          "hitRate": 0.667,
+          "ci95": [
+            0.333,
+            1.0
+          ]
+        },
+        "SELL": {
+          "n": 8,
+          "hitRate": 0.75,
+          "ci95": [
+            0.375,
+            1.0
+          ]
+        }
+      },
+      "firesPerPair": {
+        "AUDUSD": 0,
+        "EURUSD": 5,
+        "GBPUSD": 3,
+        "USDCAD": 2,
+        "USDCHF": 2,
+        "USDJPY": 2
+      }
+    },
+    "RANGE_LOW_VOL": {
+      "firesOn": 6,
+      "ofTotal": 80,
+      "hitRate": 0.333,
+      "ci95": [
+        0.0,
+        0.667
+      ],
+      "perSide": {
+        "BUY": {
+          "n": 2,
+          "hitRate": 0.0,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "SELL": {
+          "n": 4,
+          "hitRate": 0.5,
+          "ci95": [
+            0.0,
+            1.0
+          ]
+        }
+      },
+      "firesPerPair": {
+        "AUDUSD": 0,
+        "EURUSD": 0,
+        "GBPUSD": 0,
+        "USDCAD": 0,
+        "USDCHF": 0,
+        "USDJPY": 6
+      }
+    },
+    "CONT_TREND_M5": {
+      "firesOn": 11,
+      "ofTotal": 80,
+      "hitRate": 0.818,
+      "ci95": [
+        0.545,
+        1.0
+      ],
+      "perSide": {
+        "BUY": {
+          "n": 7,
+          "hitRate": 0.714,
+          "ci95": [
+            0.429,
+            1.0
+          ]
+        },
+        "SELL": {
+          "n": 4,
+          "hitRate": 1.0,
+          "ci95": [
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "firesPerPair": {
+        "AUDUSD": 2,
+        "EURUSD": 2,
+        "GBPUSD": 3,
+        "USDCAD": 0,
+        "USDCHF": 2,
+        "USDJPY": 2
+      }
+    },
+    "ADVERSE_STACK": {
+      "firesOn": 10,
+      "ofTotal": 80,
+      "hitRate": 0.6,
+      "ci95": [
+        0.3,
+        0.9
+      ],
+      "perSide": {
+        "BUY": {
+          "n": 5,
+          "hitRate": 0.8,
+          "ci95": [
+            0.4,
+            1.0
+          ]
+        },
+        "SELL": {
+          "n": 5,
+          "hitRate": 0.4,
+          "ci95": [
+            0.0,
+            0.8
+          ]
+        }
+      },
+      "firesPerPair": {
+        "AUDUSD": 3,
+        "EURUSD": 2,
+        "GBPUSD": 3,
+        "USDCAD": 2,
+        "USDCHF": 0,
+        "USDJPY": 0
+      }
+    }
+  }
+}
