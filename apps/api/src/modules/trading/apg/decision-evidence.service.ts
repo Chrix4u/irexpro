@@ -9,7 +9,7 @@
  */
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Like, Repository } from 'typeorm';
 import { ApgDecision, ApgFeatureVector, ApgOperatingMode } from './apg-contracts';
 import type { ApgLifecycleState } from './position-lifecycle';
 import { ApgDecisionEvidenceEntity, ApgModelRegistryEntity } from './decision-evidence.entity';
@@ -79,8 +79,19 @@ export class ApgDecisionEvidenceService {
     }
   }
 
-  async countByMode(mode: ApgOperatingMode): Promise<number> {
-    return this.evidenceRepository.count({ where: { operatingMode: mode } });
+  async countByMode(
+    mode: ApgOperatingMode,
+    userId: string,
+    brokerConnectionId?: string,
+  ): Promise<number> {
+    if (!userId) return 0;
+    return this.evidenceRepository.count({
+      where: {
+        operatingMode: mode,
+        userId,
+        ...(brokerConnectionId ? { accountKey: Like(`${userId}:${brokerConnectionId}:%`) } : {}),
+      },
+    });
   }
 }
 

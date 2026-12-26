@@ -2,15 +2,17 @@
  * IREX-ATI-001 §9 — AdaptiveTradingIntelligencePanel tests.
  */
 import '@testing-library/jest-dom';
+import { setAccessToken } from '@/lib/api';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AdaptiveTradingIntelligencePanel } from './AdaptiveTradingIntelligencePanel';
 
 function mockFetch(body: unknown, ok = true) {
   const globalRef = globalThis as { fetch?: unknown };
-  globalRef.fetch = jest.fn(async () => ({
+  globalRef.fetch = jest.fn(async (_url, init?: RequestInit) => ({
     ok,
     status: ok ? 200 : 500,
-    json: async () => body,
+    statusText: ok ? 'OK' : 'Internal Server Error',
+    json: async () => init?.method === 'PUT' ? { demoStrategyMode: 'QUICK_PROFIT', liveStrategyMode: 'INTELLIGENT_AUTOMATIC', revision: 1 } : body,
   }));
 }
 
@@ -48,6 +50,7 @@ const STATUS = {
   forecasts: [
     {
       instrument: 'EURUSD',
+      accountType: 'DEMO',
       observedAtISO: '2026-12-25T09:00:00Z',
       dominantDirection: 'BULLISH',
       dominantConfidence: 0.61,
@@ -60,15 +63,21 @@ const STATUS = {
 };
 
 describe('AdaptiveTradingIntelligencePanel', () => {
+  beforeEach(() => setAccessToken('test-bearer'));
   afterEach(() => {
+    setAccessToken(null);
     jest.restoreAllMocks();
   });
 
   test('renders the compact section: modes, engine tier, LIVE structural note', async () => {
     mockFetch(STATUS);
-    render(<AdaptiveTradingIntelligencePanel accountType="DEMO" />);
+    render(<AdaptiveTradingIntelligencePanel accountType="DEMO" brokerConnectionId="conn-1" />);
     expect(await screen.findByTestId('ati-status-mode')).toHaveTextContent('SHADOW');
     expect(screen.getByTestId('ati-status-engine')).toHaveTextContent('EMPIRICAL_GBT');
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      `${process.env.NEXT_PUBLIC_API_BASE_URL}/trading/ati/status?brokerConnectionId=conn-1`,
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer test-bearer' }), cache: 'no-store' }),
+    );
     expect(screen.getByTestId('ati-status-mode')).toHaveTextContent(
       /LIVE execution is structurally unavailable/i,
     );
@@ -90,6 +99,8 @@ describe('AdaptiveTradingIntelligencePanel', () => {
     render(<AdaptiveTradingIntelligencePanel accountType="LIVE" />);
     await waitFor(() => expect(screen.getByTestId('ati-positions-empty')).toBeInTheDocument());
     expect(screen.queryByTestId('ati-position-pos-1')).toBeNull();
+    fireEvent.click(screen.getByTestId('ati-forecast-toggle'));
+    expect(screen.queryByTestId('ati-forecast-table-EURUSD')).toBeNull();
   });
 
   test('the multi-horizon forecast panel is collapsed by default and expands', async () => {
@@ -115,8 +126,8 @@ describe('AdaptiveTradingIntelligencePanel', () => {
     fireEvent.click(screen.getByTestId('ati-settings-save'));
     await waitFor(() => {
       expect(globalThis.fetch).toHaveBeenCalledWith(
-        '/api/v1/trading/ati/preferences',
-        expect.objectContaining({ method: 'PUT' }),
+        `${process.env.NEXT_PUBLIC_API_BASE_URL}/trading/ati/preferences`,
+        expect.objectContaining({ method: 'PUT', headers: expect.objectContaining({ Authorization: 'Bearer test-bearer' }), body: JSON.stringify({ accountType: 'DEMO', strategyMode: 'QUICK_PROFIT' }) }),
       );
     });
   });

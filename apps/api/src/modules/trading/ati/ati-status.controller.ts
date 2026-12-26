@@ -8,7 +8,7 @@
  * the preference can only NARROW the selector's choices, never widen
  * execution authority).
  */
-import { Body, Controller, Get, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, ParseUUIDPipe, Put, Query, UseGuards } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsIn, IsObject, IsOptional } from 'class-validator';
 import { Repository } from 'typeorm';
@@ -42,7 +42,10 @@ export class AtiStatusController {
   ) {}
 
   @Get('status')
-  async status(@CurrentUser() principal: AuthenticatedPrincipal): Promise<{
+  async status(
+    @CurrentUser() principal: AuthenticatedPrincipal,
+    @Query('brokerConnectionId', new ParseUUIDPipe({ optional: true })) brokerConnectionId?: string,
+  ): Promise<{
     operatingMode: { demo: string; live: string };
     mhpe: { mode: string; tier: string; registryVersion: string | null; horizons: number[] };
     counterEngine: { demoMode: string; liveMode: string; liveExecutionPossible: false };
@@ -101,9 +104,9 @@ export class AtiStatusController {
           : cfg.orchestrator === 'SHADOW'
             ? 'SHADOW'
             : 'DEMO',
-      positions: this.orchestrator.positionSummaries(),
-      forecasts: this.orchestrator.forecastSummaries(),
-      stats: this.orchestrator.stats,
+      positions: this.orchestrator.positionSummaries(principal.userId, brokerConnectionId),
+      forecasts: this.orchestrator.forecastSummaries(principal.userId, brokerConnectionId),
+      stats: this.orchestrator.ownerStats(principal.userId, brokerConnectionId),
     };
   }
 

@@ -2,6 +2,7 @@
  * IREX-APG-001 — ApgStatusPanel tests.
  */
 import '@testing-library/jest-dom';
+import { setAccessToken } from '@/lib/api';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ApgStatusPanel } from './ApgStatusPanel';
 
@@ -10,6 +11,7 @@ function mockFetch(body: unknown, ok = true) {
   globalRef.fetch = jest.fn(async () => ({
     ok,
     status: ok ? 200 : 500,
+    statusText: ok ? 'OK' : 'Internal Server Error',
     json: async () => body,
   }));
 }
@@ -17,10 +19,12 @@ function mockFetch(body: unknown, ok = true) {
 describe('ApgStatusPanel', () => {
   beforeEach(() => {
     jest.useFakeTimers();
+    setAccessToken('test-bearer');
   });
 
   afterEach(() => {
     jest.useRealTimers();
+    setAccessToken(null);
     jest.restoreAllMocks();
   });
 
@@ -31,10 +35,14 @@ describe('ApgStatusPanel', () => {
       evidence: { SHADOW: 142, DEMO_ACTIVE: 0 },
       models: [{ kind: 'recovery-probability', version: 'apg-recovery-baseline-v1', qualification: 'SHADOW' }],
     });
-    render(<ApgStatusPanel />);
+    render(<ApgStatusPanel brokerConnectionId="conn-1" />);
     expect(await screen.findByTestId('apg-status-mode')).toHaveTextContent('Shadow (observation only)');
     expect(screen.getByTestId('apg-status-evidence')).toHaveTextContent('SHADOW: 142');
     expect(screen.getByTestId('apg-status-models')).toHaveTextContent('apg-recovery-baseline-v1');
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      `${process.env.NEXT_PUBLIC_API_BASE_URL}/trading/apg/status?brokerConnectionId=conn-1`,
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer test-bearer' }), cache: 'no-store' }),
+    );
   });
 
   test('unavailability degrades honestly without claiming guardian failure', async () => {

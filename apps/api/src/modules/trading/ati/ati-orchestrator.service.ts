@@ -59,10 +59,17 @@ import { atiExitCostR } from './mhpe/market-features';
 import { ATI_FAMILY_MANAGERS } from './ati-strategies';
 import { selectStrategy } from './ati-strategy-selector';
 import { evaluateCounterPosition } from './ati-counter-engine';
-import { isTerminal, seedFromBroker, withTransition } from './ati-lifecycle';
+import { seedFromBroker, withTransition } from './ati-lifecycle';
 import { AtiDecisionEvidenceService } from './ati-decision-evidence.service';
 
 const M1_LOAD_LIMIT = 300;
+const emptyStats = () => ({ decisions: 0, idempotentSkips: 0, containedErrors: 0 });
+type AtiStats = ReturnType<typeof emptyStats>;
+type OwnerScope = Pick<ApgObserveInput, 'userId' | 'brokerConnectionId' | 'accountType'>;
+const scopeKey = (scope: OwnerScope) =>
+  JSON.stringify([scope.userId, scope.brokerConnectionId, scope.accountType]);
+const positionKey = (input: ApgObserveInput) =>
+  JSON.stringify([scopeKey(input), input.tradeId, input.positionId]);
 
 /** The ONLY execution path (fail-closed: supplied as null by default). */
 export interface AtiExecutionDelegate {
@@ -91,11 +98,19 @@ export class AtiOrchestratorService {
   private readonly lifecycles = new Map<string, AtiLifecycleSnapshot>();
   private readonly locks = new Map<string, Promise<unknown>>();
   /** Operational counters (status projection; never an authority). */
-  readonly stats = { decisions: 0, idempotentSkips: 0, containedErrors: 0 };
-  /** Last decision record per position (dashboard projection, read-only). */
-  private readonly lastRecordByPosition = new Map<string, AtiDecisionRecord>();
-  private readonly peakRByPosition = new Map<string, number>();
-  private readonly currentRByPosition = new Map<string, number>();
+  readonly stats = emptyStats();
+  private readonly statsByScope = new Map<string, { scope: OwnerScope; counts: AtiStats }>();
+  /** Bounded owner-scoped projection, never used as execution authority. */
+  private readonly lastRecordByPosition = new Map<
+    string,
+    {
+      scope: OwnerScope;
+      record: AtiDecisionRecord;
+      peakR: number;
+      currentR: number;
+      forecast: AtiMultiHorizonForecast | null;
+    }
+  >();
   private readonly userStrategyModes = new Map<string, AtiUserStrategyMode>();
   private readonly counterState = new Map<
     string,
@@ -152,6 +167,43 @@ export class AtiOrchestratorService {
     this.userStrategyModes.set(`${userId}|${accountType}`, mode);
   }
 
+  private incrementStat(input: ApgObserveInput, key: keyof AtiStats): void {
+    this.stats[key] += 1;
+    const scope = {
+      userId: input.userId,
+      brokerConnectionId: input.brokerConnectionId,
+      accountType: input.accountType,
+    };
+    const id = scopeKey(scope);
+    const entry = this.statsByScope.get(id) ?? { scope, counts: emptyStats() };
+    entry.counts[key] += 1;
+    this.statsByScope.delete(id);
+    this.statsByScope.set(id, entry);
+    if (this.statsByScope.size > 4096) {
+      const oldest = this.statsByScope.keys().next().value;
+      if (oldest !== undefined) this.statsByScope.delete(oldest);
+    }
+  }
+
+  private matchesScope(scope: OwnerScope, userId: string, brokerConnectionId?: string): boolean {
+    return (
+      !!userId &&
+      scope.userId === userId &&
+      (brokerConnectionId === undefined || scope.brokerConnectionId === brokerConnectionId)
+    );
+  }
+
+  ownerStats(userId: string, brokerConnectionId?: string): AtiStats {
+    const counts = emptyStats();
+    for (const entry of this.statsByScope.values()) {
+      if (!this.matchesScope(entry.scope, userId, brokerConnectionId)) continue;
+      counts.decisions += entry.counts.decisions;
+      counts.idempotentSkips += entry.counts.idempotentSkips;
+      counts.containedErrors += entry.counts.containedErrors;
+    }
+    return counts;
+  }
+
   /** Called by the deployed loop; never throws, never delays materially. */
   observePosition(input: ApgObserveInput): Promise<void> {
     if (
@@ -160,16 +212,16 @@ export class AtiOrchestratorService {
     ) {
       return Promise.resolve();
     }
-    const previous = this.locks.get(input.positionId) ?? Promise.resolve();
+    const previous = this.locks.get(positionKey(input)) ?? Promise.resolve();
     const task = previous
       .then(() => this.observePositionLocked(input))
       .catch(() => {
-        this.stats.containedErrors += 1; // containment: never propagate to the deployed loop
+        this.incrementStat(input, 'containedErrors'); // containment: never propagate to the deployed loop
       })
       .finally(() => {
-        if (this.locks.get(input.positionId) === task) this.locks.delete(input.positionId);
+        if (this.locks.get(positionKey(input)) === task) this.locks.delete(positionKey(input));
       });
-    this.locks.set(input.positionId, task as Promise<unknown>);
+    this.locks.set(positionKey(input), task as Promise<unknown>);
     return task as Promise<void>;
   }
 
@@ -191,15 +243,15 @@ export class AtiOrchestratorService {
     const decisionMinuteISO = new Date(lastBucket.bucketTime.getTime() + 60_000)
       .toISOString()
       .replace(/\.\d{3}Z$/, 'Z');
-    const decisionId = `ati1-${input.positionId}-${decisionMinuteISO}`;
+    const decisionId = `ati1-${input.tradeId}-${decisionMinuteISO}`;
     // IDEMPOTENCY: one decision per (position, closed M1 bucket) — the 5s
     // loop re-evaluates the same bucket as a no-op.
-    if (this.lastDecisionMinute.get(input.positionId) === decisionMinuteISO) {
-      this.stats.idempotentSkips += 1;
+    if (this.lastDecisionMinute.get(positionKey(input)) === decisionMinuteISO) {
+      this.incrementStat(input, 'idempotentSkips');
       return;
     }
-    this.stats.decisions += 1;
-    this.lastDecisionMinute.set(input.positionId, decisionMinuteISO);
+    this.incrementStat(input, 'decisions');
+    this.lastDecisionMinute.set(positionKey(input), decisionMinuteISO);
     if (this.lastDecisionMinute.size > 4096) {
       // Bounded memory: keep the most recent half (captured before clearing).
       const entries = Array.from(this.lastDecisionMinute.entries()).slice(-2048);
@@ -211,7 +263,12 @@ export class AtiOrchestratorService {
     const forecast: AtiMultiHorizonForecast | null =
       this.settings.mhpe === 'DISABLED'
         ? null
-        : this.engine.forecast(input.instrument, instrumentStream, decisionMinuteISO);
+        : this.engine.forecast(
+            input.instrument,
+            instrumentStream,
+            decisionMinuteISO,
+            scopeKey(input),
+          );
 
     // ── Market regime (frozen APG semantics). ──────────────────────────────
     // ATI-001-RC-002 fix (root-cause report: docs/research/apg/16 §9):
@@ -266,10 +323,10 @@ export class AtiOrchestratorService {
     }
 
     // ── Lifecycle (get-or-seed with restart recovery). ─────────────────────
-    let lifecycle = this.lifecycles.get(input.positionId);
+    let lifecycle = this.lifecycles.get(positionKey(input));
     if (!lifecycle || lifecycle.state === 'POSITION_CLOSED') {
       lifecycle = seedFromBroker(input.positionId, decisionMinuteISO, decisionId, null);
-      this.lifecycles.set(input.positionId, lifecycle);
+      this.lifecycles.set(positionKey(input), lifecycle);
     }
     const lifecycleBefore: AtiLifecycleState = lifecycle.state;
 
@@ -290,7 +347,7 @@ export class AtiOrchestratorService {
         userStrategyMode: userMode,
       });
       lifecycle = { ...lifecycle, activeFamily: selection.family };
-      this.lifecycles.set(input.positionId, lifecycle);
+      this.lifecycles.set(positionKey(input), lifecycle);
     }
     const family: AtiStrategyFamily = lifecycle.activeFamily ?? 'ATH';
 
@@ -336,7 +393,7 @@ export class AtiOrchestratorService {
       );
       lifecycle = result.snapshot;
       transitionApplied = result.applied;
-      this.lifecycles.set(input.positionId, lifecycle);
+      this.lifecycles.set(positionKey(input), lifecycle);
     }
 
     // ── ICPE counter evaluation (close/harvest recommendations only). ──────
@@ -348,7 +405,7 @@ export class AtiOrchestratorService {
         action.kind === 'HARVEST_FULL' ||
         lifecycle.state === 'CLOSE_RECOMMENDED')
     ) {
-      const cs = this.counterState.get(input.instrument) ?? {
+      const cs = this.counterState.get(JSON.stringify([scopeKey(input), input.instrument])) ?? {
         lastReversalMinuteISO: null,
         reversalsToday: 0,
         reentriesToday: 0,
@@ -388,7 +445,7 @@ export class AtiOrchestratorService {
         cs.reentriesToday += 1;
         cs.consecutiveFlips = 0;
       }
-      this.counterState.set(input.instrument, cs);
+      this.counterState.set(JSON.stringify([scopeKey(input), input.instrument]), cs);
       const closeState = withTransition(
         lifecycle,
         'COUNTER_ENTRY_EVALUATION',
@@ -452,8 +509,6 @@ export class AtiOrchestratorService {
     // recommendation + signal candidate (partial closes and entries need the
     // reviewed release path — conservative by design).
 
-    this.peakRByPosition.set(input.positionId, peakR);
-    this.currentRByPosition.set(input.positionId, currentR);
     const record: AtiDecisionRecord = {
       positionId: input.positionId,
       decisionId,
@@ -480,23 +535,32 @@ export class AtiOrchestratorService {
       executed,
       executionRefusalReason,
     };
-    this.lastRecordByPosition.set(input.positionId, record);
-    if (isTerminal(lifecycle)) {
-      // Terminal positions age out of the dashboard projection (bounded).
-      if (this.lastRecordByPosition.size > 256) {
-        const oldest = this.lastRecordByPosition.keys().next().value;
-        if (oldest !== undefined) this.lastRecordByPosition.delete(oldest);
-      }
+    const key = positionKey(input);
+    this.lastRecordByPosition.delete(key);
+    this.lastRecordByPosition.set(key, {
+      scope: {
+        userId: input.userId,
+        brokerConnectionId: input.brokerConnectionId,
+        accountType: input.accountType,
+      },
+      record,
+      peakR,
+      currentR,
+      forecast,
+    });
+    if (this.lastRecordByPosition.size > 256) {
+      const oldest = this.lastRecordByPosition.keys().next().value;
+      if (oldest !== undefined) this.lastRecordByPosition.delete(oldest);
     }
     await this.recordEvidence(input, record, lifecycle, transitionApplied);
   }
 
   /** §9 dashboard projection: per-position ATI summaries (read-only). */
-  positionSummaries(): Array<Record<string, unknown>> {
+  positionSummaries(userId: string, brokerConnectionId?: string): Array<Record<string, unknown>> {
     const out: Array<Record<string, unknown>> = [];
-    for (const [positionId, record] of this.lastRecordByPosition) {
-      const peakR = this.peakRByPosition.get(positionId) ?? 0;
-      const currentR = this.currentRByPosition.get(positionId) ?? 0;
+    for (const { scope, record, peakR, currentR } of this.lastRecordByPosition.values()) {
+      if (!this.matchesScope(scope, userId, brokerConnectionId)) continue;
+      const positionId = record.positionId;
       const retention = peakR > 0 ? Math.max(0, Math.min(1, currentR / peakR)) : null;
       const fs = record.forecastSummary;
       out.push({
@@ -531,10 +595,17 @@ export class AtiOrchestratorService {
   }
 
   /** §9 dashboard projection: latest multi-horizon forecast summaries. */
-  forecastSummaries(): Array<Record<string, unknown>> {
-    return this.engine.latestInstruments().map((instrument) => {
-      const f = this.engine.latestFor(instrument);
-      if (!f) return { instrument };
+  forecastSummaries(userId: string, brokerConnectionId?: string): Array<Record<string, unknown>> {
+    const latest = new Map<string, { scope: OwnerScope; forecast: AtiMultiHorizonForecast }>();
+    for (const { scope, forecast } of this.lastRecordByPosition.values()) {
+      if (!forecast || !this.matchesScope(scope, userId, brokerConnectionId)) continue;
+      const key = JSON.stringify([scopeKey(scope), forecast.instrument]);
+      const prior = latest.get(key)?.forecast;
+      if (!prior || prior.observedAtISO <= forecast.observedAtISO)
+        latest.set(key, { scope, forecast });
+    }
+    return Array.from(latest.values()).map(({ scope, forecast: f }) => {
+      const instrument = f.instrument;
       const pick = (h: number) => {
         const fh = (f.horizons as Record<number, AtiHorizonForecast | undefined>)[h];
         return fh
@@ -556,6 +627,8 @@ export class AtiOrchestratorService {
       };
       return {
         instrument,
+        accountType: scope.accountType,
+        brokerConnectionId: scope.brokerConnectionId,
         observedAtISO: f.observedAtISO,
         dominantDirection: f.dominantDirection,
         dominantConfidence: f.dominantConfidence,

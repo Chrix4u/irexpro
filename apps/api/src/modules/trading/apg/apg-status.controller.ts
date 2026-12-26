@@ -5,7 +5,7 @@
  * recent decisions and model registry state for the authenticated owner,
  * scoped to their own rows only.
  */
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, ParseUUIDPipe, Query, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import type { AuthenticatedPrincipal } from '../../../common/interfaces/authenticated-principal.interface';
@@ -23,7 +23,10 @@ export class ApgStatusController {
   ) {}
 
   @Get('status')
-  async status(@CurrentUser() _principal: AuthenticatedPrincipal): Promise<{
+  async status(
+    @CurrentUser() principal: AuthenticatedPrincipal,
+    @Query('brokerConnectionId', new ParseUUIDPipe({ optional: true })) brokerConnectionId?: string,
+  ): Promise<{
     operatingMode: ApgOperatingMode;
     liveReachable: false;
     evidence: Record<string, number>;
@@ -39,8 +42,8 @@ export class ApgStatusController {
   }> {
     const mode = parseApgMode(process.env.IREXPRO_APG_MODE);
     const [shadow, active] = await Promise.all([
-      this.evidence.countByMode('SHADOW'),
-      this.evidence.countByMode('DEMO_ACTIVE'),
+      this.evidence.countByMode('SHADOW', principal.userId, brokerConnectionId),
+      this.evidence.countByMode('DEMO_ACTIVE', principal.userId, brokerConnectionId),
     ]);
     const models = await this.registry.listActive();
     const trail = parseApgTrailSettings();

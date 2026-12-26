@@ -172,6 +172,63 @@ describe('IREX-ATI-001 — AtiOrchestratorService safety', () => {
     expect(service.stats.idempotentSkips).toBe(2);
   });
 
+  it('isolates owner and connection projections even when broker position IDs collide', async () => {
+    const service = new AtiOrchestratorService(
+      makeDataSource([candleRows(60).reverse()]),
+      null,
+      null,
+      makeSettings({ orchestratorLive: 'SHADOW' }),
+    );
+    const first = observeInput();
+    const second = observeInput({
+      userId: 'other-owner',
+      brokerConnectionId: 'conn-2',
+      tradeId: 'other-trade',
+    });
+    const live = observeInput({
+      accountType: 'LIVE',
+      brokerConnectionId: 'conn-live',
+      tradeId: 'live-trade',
+    });
+    await Promise.all([
+      service.observePosition(first),
+      service.observePosition(second),
+      service.observePosition(live),
+    ]);
+    await service.observePosition(first);
+    expect(service.positionSummaries(first.userId, first.brokerConnectionId)).toEqual([
+      expect.objectContaining({ positionId: first.positionId, accountType: 'DEMO' }),
+    ]);
+    expect(service.positionSummaries(first.userId)).toHaveLength(2);
+    expect(service.positionSummaries(second.userId)).toHaveLength(1);
+    expect(service.positionSummaries('unknown')).toEqual([]);
+    expect(service.positionSummaries(first.userId, second.brokerConnectionId)).toEqual([]);
+    expect(service.forecastSummaries(first.userId, 'conn-live')).toEqual([
+      expect.objectContaining({
+        accountType: 'LIVE',
+        brokerConnectionId: 'conn-live',
+        instrument: 'EURUSD',
+      }),
+    ]);
+    expect(service.forecastSummaries(first.userId, second.brokerConnectionId)).toEqual([]);
+    expect(service.forecastSummaries('unknown')).toEqual([]);
+    expect(service.ownerStats(first.userId, first.brokerConnectionId)).toEqual({
+      decisions: 1,
+      idempotentSkips: 1,
+      containedErrors: 0,
+    });
+    expect(service.ownerStats(second.userId)).toEqual({
+      decisions: 1,
+      idempotentSkips: 0,
+      containedErrors: 0,
+    });
+    expect(service.ownerStats('unknown')).toEqual({
+      decisions: 0,
+      idempotentSkips: 0,
+      containedErrors: 0,
+    });
+  });
+
   it('LIVE accounts are structurally refused even in DEMO_ACTIVE mode', async () => {
     const delegate: AtiExecutionDelegate = {
       closeTrade: jest.fn().mockResolvedValue({}),

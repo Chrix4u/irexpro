@@ -135,6 +135,20 @@ describe('IREX-ATI-001 §4 MHPE — engine (PARAMETRIC tier)', () => {
     }
   });
 
+  it('shares forecasts within a connection but never across independent market feeds', () => {
+    const engine = new AtiMhpeEngine(null);
+    const minute = '2026-12-21T09:00:00Z';
+    const up = engine.forecast('EURUSD', risingSeries(60), minute, 'owner1-demo');
+    const down = engine.forecast('EURUSD', fallingSeries(60), minute, 'owner2-live');
+    expect(up).not.toBeNull();
+    expect(down).not.toBeNull();
+    expect(down).not.toBe(up);
+    expect(up!.horizons[5].bullishProbability).toBeGreaterThan(
+      down!.horizons[5].bullishProbability,
+    );
+    expect(engine.forecast('EURUSD', risingSeries(60), minute, 'owner1-demo')).toBe(up);
+  });
+
   it('rising market ⇒ bullish skew; falling ⇒ bearish skew (sanity, not a fit)', () => {
     const engine = new AtiMhpeEngine(null);
     const up = engine.forecast('EURUSD', risingSeries(60), '2026-12-21T09:00:00Z')!;

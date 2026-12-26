@@ -8,6 +8,7 @@
  * The LIVE mode is displayed as structurally unreachable, matching the API.
  */
 import { useEffect, useState } from 'react';
+import { api } from '@/lib/api';
 
 interface ApgStatusResponse {
   operatingMode: 'DISABLED' | 'SHADOW' | 'DEMO_ACTIVE' | 'LIVE_REVIEW_REQUIRED';
@@ -44,7 +45,7 @@ function isApgStatus(value: unknown): value is ApgStatusResponse {
       typeof model.qualification === 'string');
 }
 
-export function ApgStatusPanel({ apiBase = '' }: { apiBase?: string }) {
+export function ApgStatusPanel({ brokerConnectionId }: { brokerConnectionId?: string }) {
   const [status, setStatus] = useState<ApgStatusResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,11 +53,8 @@ export function ApgStatusPanel({ apiBase = '' }: { apiBase?: string }) {
     let cancelled = false;
     const load = async () => {
       try {
-        const response = await fetch(`${apiBase}/api/v1/trading/apg/status`, {
-          credentials: 'include',
-        });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const body: unknown = await response.json();
+        const query = brokerConnectionId ? `?brokerConnectionId=${encodeURIComponent(brokerConnectionId)}` : '';
+        const body = await api.request<unknown>(`/trading/apg/status${query}`);
         if (!isApgStatus(body)) throw new Error('Unexpected guardian status response');
         if (!cancelled) {
           setStatus(body);
@@ -65,7 +63,7 @@ export function ApgStatusPanel({ apiBase = '' }: { apiBase?: string }) {
       } catch (err) {
         if (!cancelled) {
           setStatus(null);
-          setError(err instanceof Error ? err.message : 'Unknown status error');
+          setError(err instanceof Error && err.message ? err.message : 'Unknown status error');
         }
       }
     };
@@ -75,7 +73,7 @@ export function ApgStatusPanel({ apiBase = '' }: { apiBase?: string }) {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [apiBase]);
+  }, [brokerConnectionId]);
 
   return (
     <section

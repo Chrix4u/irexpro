@@ -185,21 +185,6 @@ export class AtiMhpeEngine {
     return this.models?.registry.version ?? null;
   }
 
-  /** Latest cached forecast for an instrument (status projection, read-only). */
-  latestFor(instrument: string): AtiMultiHorizonForecast | null {
-    for (const entry of this.cache.values()) {
-      if (entry.forecast.instrument === instrument.toUpperCase()) return entry.forecast;
-    }
-    return null;
-  }
-
-  /** Instruments with a live cached forecast (status projection). */
-  latestInstruments(): string[] {
-    const out = new Set<string>();
-    for (const entry of this.cache.values()) out.add(entry.forecast.instrument);
-    return Array.from(out).sort();
-  }
-
   /**
    * Full 10-horizon forecast for one instrument at one decision minute.
    * `candles` = closed M1 buckets (chronological; last = decision minute).
@@ -210,11 +195,12 @@ export class AtiMhpeEngine {
     instrument: string,
     candles: ApgM1Candle[],
     observedAtISO: string,
+    marketScope = 'replay',
   ): AtiMultiHorizonForecast | null {
     const snapshot = buildAtiMarketFeatureSnapshot(instrument, candles, observedAtISO);
     if (!snapshot) return null;
 
-    const cacheKey = `${instrument}|${snapshot.observedAtISO}`;
+    const cacheKey = JSON.stringify([marketScope, instrument, snapshot.observedAtISO]);
     const cached = this.cache.get(cacheKey);
     if (cached && cached.expiresAtMs > Date.now()) return cached.forecast;
 

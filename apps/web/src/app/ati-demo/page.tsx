@@ -9,9 +9,9 @@
  * without a running API. Not linked from the trading page; never an execution
  * surface. The banner states the data is mocked.
  */
-import { AdaptiveTradingIntelligencePanel } from '@/components/trading/AdaptiveTradingIntelligencePanel';
+import { AdaptiveTradingIntelligencePanel, type AtiStatusResponse } from '@/components/trading/AdaptiveTradingIntelligencePanel';
 
-const MOCK_STATUS = {
+const MOCK_STATUS: AtiStatusResponse = {
   operatingMode: { demo: 'SHADOW', live: 'DISABLED' },
   mhpe: {
     mode: 'SHADOW',
@@ -73,6 +73,7 @@ const MOCK_STATUS = {
   forecasts: [
     {
       instrument: 'EURUSD',
+      accountType: 'DEMO',
       observedAtISO: '2026-12-25T09:00:00Z',
       dominantDirection: 'BULLISH',
       dominantConfidence: 0.61,
@@ -93,33 +94,6 @@ const MOCK_STATUS = {
   stats: { decisions: 1284, idempotentSkips: 3710, containedErrors: 0 },
 };
 
-// Install the fetch mock at MODULE scope: child effects run before parent
-// effects, so an in-component mock would install too late for the panel's
-// first status poll.
-if (typeof window !== 'undefined') {
-  const originalFetch = window.fetch.bind(window);
-  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    if (url.includes('/api/v1/trading/ati/status')) {
-      return Promise.resolve(
-        new Response(JSON.stringify(MOCK_STATUS), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      );
-    }
-    if (url.includes('/api/v1/trading/ati/preferences')) {
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({ demoStrategyMode: 'QUICK_PROFIT', liveStrategyMode: 'INTELLIGENT_AUTOMATIC', revision: 1 }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        ),
-      );
-    }
-    return originalFetch(input as never, init);
-  }) as typeof window.fetch;
-}
-
 export default function AtiDemoPage() {
 
   return (
@@ -129,7 +103,7 @@ export default function AtiDemoPage() {
         MOCKED status payload (synthetic values, no live account data).
       </p>
       <div style={{ maxWidth: 980 }}>
-        <AdaptiveTradingIntelligencePanel accountType="DEMO" />
+        <AdaptiveTradingIntelligencePanel accountType="DEMO" previewStatus={MOCK_STATUS} />
       </div>
     </main>
   );

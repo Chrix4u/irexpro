@@ -16,6 +16,7 @@
  *    the preference only narrows what the selector may choose.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { api } from '@/lib/api';
 
 export interface AtiHorizonView {
   horizonMinutes: number;
@@ -56,6 +57,8 @@ export interface AtiPositionSummary {
 
 export interface AtiForecastSummary {
   instrument: string;
+  accountType: 'DEMO' | 'LIVE';
+  brokerConnectionId?: string;
   observedAtISO?: string;
   dominantDirection?: string;
   dominantConfidence?: number;
@@ -134,6 +137,8 @@ function isPosition(value: unknown): value is AtiPositionSummary {
 
 function isForecast(value: unknown): value is AtiForecastSummary {
   return isRecord(value) && typeof value.instrument === 'string' &&
+    (value.accountType === 'DEMO' || value.accountType === 'LIVE') &&
+    (value.brokerConnectionId === undefined || typeof value.brokerConnectionId === 'string') &&
     (value.observedAtISO === undefined || typeof value.observedAtISO === 'string') &&
     (value.dominantDirection === undefined || typeof value.dominantDirection === 'string') &&
     (value.dominantConfidence === undefined || isFiniteNumber(value.dominantConfidence)) &&
@@ -178,10 +183,12 @@ function isAtiStatus(value: unknown): value is AtiStatusResponse {
 }
 
 export function AdaptiveTradingIntelligencePanel({
-  apiBase = '',
+  brokerConnectionId,
+  previewStatus,
   accountType = 'DEMO',
 }: {
-  apiBase?: string;
+  brokerConnectionId?: string;
+  previewStatus?: AtiStatusResponse;
   accountType?: 'DEMO' | 'LIVE';
 }) {
   const [status, setStatus] = useState<AtiStatusResponse | null>(null);
@@ -190,14 +197,15 @@ export function AdaptiveTradingIntelligencePanel({
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
+    if (previewStatus) {
+      setStatus(previewStatus);
+      return;
+    }
     let cancelled = false;
     const load = async () => {
       try {
-        const response = await fetch(`${apiBase}/api/v1/trading/ati/status`, {
-          credentials: 'include',
-        });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const body: unknown = await response.json();
+        const query = brokerConnectionId ? `?brokerConnectionId=${encodeURIComponent(brokerConnectionId)}` : '';
+        const body = await api.request<unknown>(`/trading/ati/status${query}`);
         if (!isAtiStatus(body)) throw new Error('Unexpected intelligence status response');
         if (!cancelled) {
           setStatus(body);
@@ -208,7 +216,7 @@ export function AdaptiveTradingIntelligencePanel({
           setStatus(null);
           setForecastOpen(false);
           setSettingsOpen(false);
-          setError(err instanceof Error ? err.message : 'Unknown status error');
+          setError(err instanceof Error && err.message ? err.message : 'Unknown status error');
         }
       }
     };
@@ -218,13 +226,14 @@ export function AdaptiveTradingIntelligencePanel({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [apiBase]);
+  }, [brokerConnectionId, previewStatus]);
 
   const positions = useMemo(
     () => (status?.positions ?? []).filter((p) => p.accountType === accountType),
     [status, accountType],
   );
 
+  const forecasts = (status?.forecasts ?? []).filter((f) => f.accountType === accountType);
   return (
     <section
       aria-labelledby="ati-status-heading"
@@ -329,14 +338,14 @@ export function AdaptiveTradingIntelligencePanel({
 
           {forecastOpen && (
             <div data-testid="ati-forecast-panel" style={{ marginTop: 8 }}>
-              {(status.forecasts ?? []).length === 0 && (
+              {forecasts.length === 0 && (
                 <p style={{ color: '#9aa3b5', margin: '4px 0' }}>
                   No live forecasts yet (the engine computes one shared snapshot per instrument
                   per minute while positions are observed).
                 </p>
               )}
-              {(status.forecasts ?? []).map((f) => (
-                <div key={f.instrument} style={{ marginBottom: 10 }}>
+              {forecasts.map((f) => (
+                <div key={`${f.brokerConnectionId ?? ''}:${f.instrument}`} style={{ marginBottom: 10 }}>
                   <p style={{ margin: '2px 0' }}>
                     <strong>{f.instrument}</strong> · {f.dominantDirection ?? '—'} · as of{' '}
                     {f.observedAtISO ?? '—'}
@@ -391,7 +400,8 @@ export function AdaptiveTradingIntelligencePanel({
 
       {settingsOpen && status && (
         <AtiSettingsModal
-          apiBase={apiBase}
+          preview={Boolean(previewStatus)}
+          onSaved={(value) => setStatus((previous) => previous ? { ...previous, userPreference: { ...previous.userPreference, [accountType === 'LIVE' ? 'live' : 'demo']: value } } : previous)}
           accountType={accountType}
           initial={
             accountType === 'LIVE' ? status.userPreference.live : status.userPreference.demo
@@ -404,12 +414,14 @@ export function AdaptiveTradingIntelligencePanel({
 }
 
 function AtiSettingsModal({
-  apiBase,
+  preview,
+  onSaved,
   accountType,
   initial,
   onClose,
 }: {
-  apiBase: string;
+  preview: boolean;
+  onSaved: (value: string) => void;
   accountType: 'DEMO' | 'LIVE';
   initial: string;
   onClose: () => void;
@@ -423,13 +435,16 @@ function AtiSettingsModal({
     setSaving(true);
     setError(null);
     try {
-      const response = await fetch(`${apiBase}/api/v1/trading/ati/preferences`, {
-        method: 'PUT',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accountType, strategyMode: mode }),
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!preview) {
+        const response = await api.request<unknown>('/trading/ati/preferences', {
+          method: 'PUT',
+          body: JSON.stringify({ accountType, strategyMode: mode }),
+        });
+        if (!isRecord(response) || response[accountType === 'LIVE' ? 'liveStrategyMode' : 'demoStrategyMode'] !== mode) {
+          throw new Error('Unexpected saved preference response');
+        }
+      }
+      onSaved(mode);
       setSaved(true);
       setTimeout(onClose, 700);
     } catch (err) {
