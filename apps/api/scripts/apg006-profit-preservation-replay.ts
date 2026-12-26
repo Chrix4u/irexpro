@@ -58,7 +58,12 @@ import * as fs from 'fs';
 // ── cost model (mirrored from apg-replay-v2.ts; single source of truth for
 //    both engines is the qualification protocol — keep the constants equal) ──
 const INSTRUMENT_SPREAD_PIPS: Record<string, number> = {
-  EURUSD: 0.6, GBPUSD: 0.9, USDJPY: 0.7, AUDUSD: 0.8, USDCAD: 0.9, USDCHF: 1.0,
+  EURUSD: 0.6,
+  GBPUSD: 0.9,
+  USDJPY: 0.7,
+  AUDUSD: 0.8,
+  USDCAD: 0.9,
+  USDCHF: 1.0,
 };
 const EXIT_SLIPPAGE_PIPS = 0.2;
 const COMMISSION_R = 0.02;
@@ -76,7 +81,13 @@ function exitCostR(instrument: string, stopDistancePrice: number): number {
 }
 
 // ── lifecycle input ─────────────────────────────────────────────────────────
-interface Candle { t: string; o: number; h: number; l: number; c: number }
+interface Candle {
+  t: string;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+}
 interface Lifecycle {
   lifecycleId?: string;
   instrument: string;
@@ -91,13 +102,24 @@ interface Lifecycle {
 }
 
 interface Outcome {
-  policy: string; lifecycleId: string; instrument: string; direction: string;
-  exitR: number; reason: string; minute: number; peakR: number; censored: boolean;
+  policy: string;
+  lifecycleId: string;
+  instrument: string;
+  direction: string;
+  exitR: number;
+  reason: string;
+  minute: number;
+  peakR: number;
+  censored: boolean;
 }
 
 interface PolicyState {
-  exited: boolean; minute: number | null; exitR: number | null; reason: string;
-  peakPrice: number; atr: number;
+  exited: boolean;
+  minute: number | null;
+  exitR: number | null;
+  reason: string;
+  peakPrice: number;
+  atr: number;
   // challengers' own state
   armed: boolean;
   streakAgainst: number;
@@ -105,7 +127,7 @@ interface PolicyState {
   breachBars: number;
   prevCloses: number[];
   ema5: number | null;
-  prevPeakHigh: number;   // BUY: highest h so far; SELL: lowest l
+  prevPeakHigh: number; // BUY: highest h so far; SELL: lowest l
   partialFilled: boolean;
   partialR: number | null;
 }
@@ -124,7 +146,7 @@ type Family =
 const CHALLENGERS: Record<string, Family> = {
   GB25: { kind: 'GIVEBACK', gb: 0.25 },
   GB35: { kind: 'GIVEBACK', gb: 0.35 },
-  GB50: { kind: 'GIVEBACK', gb: 0.50 },
+  GB50: { kind: 'GIVEBACK', gb: 0.5 },
   TE3: { kind: 'EXHAUST', bars: 3 },
   MD5: { kind: 'MOMENTUM_EMA', ema: 5, frac: 0.8 },
   CR60: { kind: 'REJECT', wick: 0.6 },
@@ -134,21 +156,35 @@ const CHALLENGERS: Record<string, Family> = {
   'PP50-100': { kind: 'PARTIAL', arm: 1.0, frac: 0.5, k: 1.5 },
 };
 const POLICY_LABELS: Record<string, string> = {
-  GB25: 'GB25:GIVEBACK_25%@0.5R', GB35: 'GB35:GIVEBACK_35%@0.5R',
-  GB50: 'GB50:GIVEBACK_50%@0.5R', TE3: 'TE3:EXHAUST_3BAR@0.5R',
-  MD5: 'MD5:EMA5_CROSS@0.8PEAK', CR60: 'CR60:PEAK_REJECT_60WICK',
-  CP3: 'CP3:CONT_HOLD(k2.0/1.5,m3)', TD30: 'TD30:TIME_K(1.5→1.0@30m)',
+  GB25: 'GB25:GIVEBACK_25%@0.5R',
+  GB35: 'GB35:GIVEBACK_35%@0.5R',
+  GB50: 'GB50:GIVEBACK_50%@0.5R',
+  TE3: 'TE3:EXHAUST_3BAR@0.5R',
+  MD5: 'MD5:EMA5_CROSS@0.8PEAK',
+  CR60: 'CR60:PEAK_REJECT_60WICK',
+  CP3: 'CP3:CONT_HOLD(k2.0/1.5,m3)',
+  TD30: 'TD30:TIME_K(1.5→1.0@30m)',
   'PP50-075': 'PP50-075:PARTIAL50%@0.75R+C15',
   'PP50-100': 'PP50-100:PARTIAL50%@1.0R+C15',
 };
 
 function freshState(life: Lifecycle): PolicyState {
   return {
-    exited: false, minute: null, exitR: null, reason: 'RUN_TO_END',
+    exited: false,
+    minute: null,
+    exitR: null,
+    reason: 'RUN_TO_END',
     peakPrice: life.direction === 'BUY' ? -Infinity : Infinity,
-    atr: 0, armed: false, streakAgainst: 0, streakWith: 0, breachBars: 0,
-    prevCloses: [], ema5: null, prevPeakHigh: life.direction === 'BUY' ? -Infinity : Infinity,
-    partialFilled: false, partialR: null,
+    atr: 0,
+    armed: false,
+    streakAgainst: 0,
+    streakWith: 0,
+    breachBars: 0,
+    prevCloses: [],
+    ema5: null,
+    prevPeakHigh: life.direction === 'BUY' ? -Infinity : Infinity,
+    partialFilled: false,
+    partialR: null,
   };
 }
 
@@ -160,8 +196,10 @@ function replay(life: Lifecycle, key: string, cfg: Family): Outcome | null {
   const exitCost = exitCostR(life.instrument, distance);
   const sign = life.direction === 'BUY' ? 1 : -1;
   const s = freshState(life);
-  const tpR = life.takeProfit != null
-    ? Math.abs(life.takeProfit - life.entryPrice) / Math.max(1e-9, distance) : Infinity;
+  const tpR =
+    life.takeProfit != null
+      ? Math.abs(life.takeProfit - life.entryPrice) / Math.max(1e-9, distance)
+      : Infinity;
 
   const markR = (c: Candle): number =>
     distance > 0 ? ((c.c - life.entryPrice) * sign) / distance : 0;
@@ -186,8 +224,10 @@ function replay(life: Lifecycle, key: string, cfg: Family): Outcome | null {
     } else {
       totalR = r - exitCost;
     }
-    s.exited = true; s.minute = m;
-    s.exitR = Number(totalR.toFixed(4)); s.reason = why;
+    s.exited = true;
+    s.minute = m;
+    s.exitR = Number(totalR.toFixed(4));
+    s.reason = why;
   };
 
   let peakR = 0;
@@ -195,21 +235,30 @@ function replay(life: Lifecycle, key: string, cfg: Family): Outcome | null {
     const raw = life.candles[m];
     const currentR = markR(raw);
     // broker barriers first (identical to every engine policy; SL wins ties)
-    const hitTp = life.takeProfit != null &&
+    const hitTp =
+      life.takeProfit != null &&
       (life.direction === 'BUY' ? raw.h >= life.takeProfit : raw.l <= life.takeProfit);
     const hitSl = life.direction === 'BUY' ? raw.l <= life.stopLoss : raw.h >= life.stopLoss;
     if (currentR <= -1 || (hitSl && hitTp) || (hitSl && !hitTp)) {
       // partial policies may already have banked a leg
       if (cfg.kind === 'PARTIAL' && s.partialFilled && s.partialR !== null) {
-        s.exitR = Number((cfg.frac * (s.partialR - exitCost) + (1 - cfg.frac) * (-1 - exitCost)).toFixed(4));
-        s.reason = 'STOP+PARTIAL'; s.minute = m; s.exited = true;
+        s.exitR = Number(
+          (cfg.frac * (s.partialR - exitCost) + (1 - cfg.frac) * (-1 - exitCost)).toFixed(4),
+        );
+        s.reason = 'STOP+PARTIAL';
+        s.minute = m;
+        s.exited = true;
       } else fillExit(m, 'STOP', -1);
       break;
     }
     if (hitTp && !hitSl) {
       if (cfg.kind === 'PARTIAL' && s.partialFilled && s.partialR !== null) {
-        s.exitR = Number((cfg.frac * (s.partialR - exitCost) + (1 - cfg.frac) * (tpR - exitCost)).toFixed(4));
-        s.reason = 'TP+PARTIAL'; s.minute = m; s.exited = true;
+        s.exitR = Number(
+          (cfg.frac * (s.partialR - exitCost) + (1 - cfg.frac) * (tpR - exitCost)).toFixed(4),
+        );
+        s.reason = 'TP+PARTIAL';
+        s.minute = m;
+        s.exited = true;
       } else fillExit(m, 'TP', tpR);
       break;
     }
@@ -217,12 +266,13 @@ function replay(life: Lifecycle, key: string, cfg: Family): Outcome | null {
     // shared trail bookkeeping (identical to C15 in the engine)
     const win = life.candles.slice(Math.max(0, m - 14), m + 1);
     s.atr = win.reduce((a, c) => a + (c.h - c.l), 0) / Math.max(1, win.length);
-    s.peakPrice = life.direction === 'BUY'
-      ? Math.max(s.peakPrice, raw.h) : Math.min(s.peakPrice, raw.l);
+    s.peakPrice =
+      life.direction === 'BUY' ? Math.max(s.peakPrice, raw.h) : Math.min(s.peakPrice, raw.l);
     peakR = Math.max(peakR, currentR);
     const trailStop = (k: number): number =>
       life.direction === 'BUY' ? s.peakPrice - k * s.atr : s.peakPrice + k * s.atr;
-    const rOf = (price: number): number => ((price - life.entryPrice) * sign) / Math.max(1e-9, distance);
+    const rOf = (price: number): number =>
+      ((price - life.entryPrice) * sign) / Math.max(1e-9, distance);
 
     switch (cfg.kind) {
       case 'GIVEBACK': {
@@ -237,9 +287,11 @@ function replay(life: Lifecycle, key: string, cfg: Family): Outcome | null {
         const prev = life.candles[m - 1];
         const closedAgainst = life.direction === 'BUY' ? raw.c < raw.o : raw.c > raw.o;
         const madeWorse = prev
-          ? (life.direction === 'BUY' ? raw.l < prev.l : raw.h > prev.h)
+          ? life.direction === 'BUY'
+            ? raw.l < prev.l
+            : raw.h > prev.h
           : false;
-        s.streakAgainst = (closedAgainst && madeWorse) ? s.streakAgainst + 1 : 0;
+        s.streakAgainst = closedAgainst && madeWorse ? s.streakAgainst + 1 : 0;
         if (s.armed && s.streakAgainst >= cfg.bars) {
           fillExit(m, `EXHAUST_${cfg.bars}BAR`, null);
         }
@@ -249,9 +301,10 @@ function replay(life: Lifecycle, key: string, cfg: Family): Outcome | null {
         if (!s.armed && peakR >= 0.5) s.armed = true;
         const a = 2 / (cfg.ema + 1);
         s.ema5 = s.ema5 === null ? raw.c : s.ema5 + a * (raw.c - s.ema5);
-        const crossedAgainst = life.direction === 'BUY'
-          ? raw.c < s.ema5 + 1e-12 && false // EMA below price in uptrend; cross = close < EMA
-          : raw.c > s.ema5 - 1e-12 && false;
+        const crossedAgainst =
+          life.direction === 'BUY'
+            ? raw.c < s.ema5 + 1e-12 && false // EMA below price in uptrend; cross = close < EMA
+            : raw.c > s.ema5 - 1e-12 && false;
         void crossedAgainst;
         const bearishCross = life.direction === 'BUY' ? raw.c < s.ema5 : raw.c > s.ema5;
         if (s.armed && bearishCross && currentR < peakR * cfg.frac) {
@@ -261,19 +314,22 @@ function replay(life: Lifecycle, key: string, cfg: Family): Outcome | null {
       }
       case 'REJECT': {
         const range = raw.h - raw.l;
-        const newPeak = life.direction === 'BUY'
-          ? raw.h > s.prevPeakHigh : raw.l < s.prevPeakHigh;
+        const newPeak = life.direction === 'BUY' ? raw.h > s.prevPeakHigh : raw.l < s.prevPeakHigh;
         if (range > 0 && newPeak) {
-          const adverseWick = life.direction === 'BUY' ? raw.h - Math.max(raw.o, raw.c)
-                                                      : Math.min(raw.o, raw.c) - raw.l;
-          const adverseClose = life.direction === 'BUY'
-            ? (raw.h - raw.c) / range : (raw.c - raw.l) / range;
+          const adverseWick =
+            life.direction === 'BUY'
+              ? raw.h - Math.max(raw.o, raw.c)
+              : Math.min(raw.o, raw.c) - raw.l;
+          const adverseClose =
+            life.direction === 'BUY' ? (raw.h - raw.c) / range : (raw.c - raw.l) / range;
           if (adverseWick / range >= cfg.wick && adverseClose >= cfg.wick) {
             fillExit(m, `PEAK_REJECT_${cfg.wick * 100}`, null);
           }
         }
-        s.prevPeakHigh = life.direction === 'BUY'
-          ? Math.max(s.prevPeakHigh, raw.h) : Math.min(s.prevPeakHigh, raw.l);
+        s.prevPeakHigh =
+          life.direction === 'BUY'
+            ? Math.max(s.prevPeakHigh, raw.h)
+            : Math.min(s.prevPeakHigh, raw.l);
         break;
       }
       case 'CONT_HOLD': {
@@ -299,12 +355,15 @@ function replay(life: Lifecycle, key: string, cfg: Family): Outcome | null {
       }
       case 'PARTIAL': {
         if (!s.partialFilled) {
-          const touched = life.direction === 'BUY' ? raw.h >= life.entryPrice + cfg.arm * distance * sign * 1
-                                                   : raw.l <= life.entryPrice - cfg.arm * distance * sign * -1;
+          const touched =
+            life.direction === 'BUY'
+              ? raw.h >= life.entryPrice + cfg.arm * distance * sign * 1
+              : raw.l <= life.entryPrice - cfg.arm * distance * sign * -1;
           // (BUY: price rises arm*R above entry; SELL: falls arm*R below)
-          const hit = life.direction === 'BUY'
-            ? raw.h - life.entryPrice >= cfg.arm * distance
-            : life.entryPrice - raw.l >= cfg.arm * distance;
+          const hit =
+            life.direction === 'BUY'
+              ? raw.h - life.entryPrice >= cfg.arm * distance
+              : life.entryPrice - raw.l >= cfg.arm * distance;
           void touched;
           if (hit) {
             s.partialFilled = true;
@@ -325,7 +384,9 @@ function replay(life: Lifecycle, key: string, cfg: Family): Outcome | null {
     const last = life.candles[n - 1];
     const r = ((last.c - life.entryPrice) * sign) / distance;
     if (cfg.kind === 'PARTIAL' && s.partialFilled && s.partialR !== null) {
-      s.exitR = Number((cfg.frac * (s.partialR - exitCost) + (1 - cfg.frac) * (r - exitCost)).toFixed(4));
+      s.exitR = Number(
+        (cfg.frac * (s.partialR - exitCost) + (1 - cfg.frac) * (r - exitCost)).toFixed(4),
+      );
       s.reason = 'RUN_TO_END+PARTIAL';
     } else {
       s.exitR = Number((r - exitCost).toFixed(4));
@@ -343,7 +404,9 @@ function replay(life: Lifecycle, key: string, cfg: Family): Outcome | null {
     reason: s.reason,
     minute: s.minute as number,
     peakR: Number(peakR.toFixed(4)),
-    censored: s.reason === 'RUN_TO_END' || s.reason.endsWith('+PARTIAL') === false && s.reason === 'RUN_TO_END+PARTIAL',
+    censored:
+      s.reason === 'RUN_TO_END' ||
+      (s.reason.endsWith('+PARTIAL') === false && s.reason === 'RUN_TO_END+PARTIAL'),
   };
 }
 
@@ -358,22 +421,37 @@ function computeMetrics(rows: Outcome[], label: string) {
   const losses = rs.filter((r) => r <= 0);
   const grossWin = wins.reduce((a, b) => a + b, 0);
   const grossLoss = Math.abs(losses.reduce((a, b) => a + b, 0));
-  let cum = 0; let peak = 0; let maxDD = 0;
-  for (const r of rs) { cum += r; peak = Math.max(peak, cum); maxDD = Math.max(maxDD, peak - cum); }
+  let cum = 0;
+  let peak = 0;
+  let maxDD = 0;
+  for (const r of rs) {
+    cum += r;
+    peak = Math.max(peak, cum);
+    maxDD = Math.max(maxDD, peak - cum);
+  }
   const avgWin = wins.length ? grossWin / wins.length : 0;
   const avgLoss = losses.length ? grossLoss / losses.length : 0;
   const sd = Math.sqrt(rs.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, n - 1));
   return {
-    policy: rows[0]?.policy ?? '?', label: POLICY_LABELS[rows[0]?.policy ?? ''] ?? rows[0]?.policy ?? '?',
-    window: label, n,
-    meanR: Number(mean.toFixed(4)), medianR: Number(median.toFixed(4)),
+    policy: rows[0]?.policy ?? '?',
+    label: POLICY_LABELS[rows[0]?.policy ?? ''] ?? rows[0]?.policy ?? '?',
+    window: label,
+    n,
+    meanR: Number(mean.toFixed(4)),
+    medianR: Number(median.toFixed(4)),
     winRate: Number(((wins.length / Math.max(1, n)) * 100).toFixed(1)),
     profitFactor: grossLoss > 0 ? Number((grossWin / grossLoss).toFixed(2)) : null,
-    avgWinR: Number(avgWin.toFixed(3)), avgLossR: Number(avgLoss.toFixed(3)),
+    avgWinR: Number(avgWin.toFixed(3)),
+    avgLossR: Number(avgLoss.toFixed(3)),
     payoff: avgLoss > 0 ? Number((avgWin / avgLoss).toFixed(2)) : null,
     maxDD_R: Number(maxDD.toFixed(2)),
     sharpePerTrade: sd > 0 ? Number((mean / sd).toFixed(3)) : null,
-    runToEndPct: Number(((rows.filter((r) => r.reason.startsWith('RUN_TO_END')).length / Math.max(1, n)) * 100).toFixed(1)),
+    runToEndPct: Number(
+      (
+        (rows.filter((r) => r.reason.startsWith('RUN_TO_END')).length / Math.max(1, n)) *
+        100
+      ).toFixed(1),
+    ),
   };
 }
 
@@ -381,7 +459,13 @@ function bootstrapMeanCI(pairs: number[], iters = 10000, seed = 20261226): [numb
   // deterministic bootstrap (mulberry32) — day clustering unavailable on
   // anonymized research corpora (no trade dates); iid bootstrap reported.
   let a = seed >>> 0;
-  const rand = () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const rand = () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
   const means: number[] = [];
   for (let i = 0; i < iters; i++) {
     let s = 0;
@@ -405,23 +489,32 @@ function main(): void {
   const dumpPath = get('dump-outcomes');
   const csArg = get('cost-scale');
   if (!inputPath || !summaryPath) {
-    console.error('usage: apg006-profit-preservation-replay.ts --input L.jsonl --label DEV --summary S.json [--dump-outcomes O.jsonl] [--cost-scale 1|2|3]');
+    console.error(
+      'usage: apg006-profit-preservation-replay.ts --input L.jsonl --label DEV --summary S.json [--dump-outcomes O.jsonl] [--cost-scale 1|2|3]',
+    );
     process.exit(2);
   }
   if (csArg) {
     const s = Number(csArg);
-    if (![1, 2, 3].includes(s)) { console.error('invalid --cost-scale (1|2|3)'); process.exit(2); }
+    if (![1, 2, 3].includes(s)) {
+      console.error('invalid --cost-scale (1|2|3)');
+      process.exit(2);
+    }
     COST_SCALE = s;
   }
 
-  const lines = fs.readFileSync(inputPath, 'utf-8').split('\n').filter((l) => l.trim());
+  const lines = fs
+    .readFileSync(inputPath, 'utf-8')
+    .split('\n')
+    .filter((l) => l.trim());
   const outcomes: Outcome[] = [];
   let skipped = 0;
   for (const line of lines) {
     const life = JSON.parse(line) as Lifecycle;
     for (const [key, cfg] of Object.entries(CHALLENGERS)) {
       const o = replay(life, key, cfg);
-      if (o) outcomes.push(o); else skipped++;
+      if (o) outcomes.push(o);
+      else skipped++;
     }
   }
 
@@ -429,29 +522,43 @@ function main(): void {
     fs.writeFileSync(dumpPath, outcomes.map((o) => JSON.stringify(o)).join('\n') + '\n');
   }
 
-  const metrics = Object.keys(CHALLENGERS).map((k) => {
-    const rows = outcomes.filter((o) => o.policy === k);
-    return rows.length ? computeMetrics(rows, label) : null;
-  }).filter(Boolean);
+  const metrics = Object.keys(CHALLENGERS)
+    .map((k) => {
+      const rows = outcomes.filter((o) => o.policy === k);
+      return rows.length ? computeMetrics(rows, label) : null;
+    })
+    .filter(Boolean);
 
   // paired deltas vs the strongest existing challengers on this window are
   // computed in the report step (baselines come from the canonical engine).
   const summary = {
     study: 'IREX-APG-006 §5 profit-preservation challengers',
-    window: label, input: inputPath, lifecycles: lines.length,
-    costScale: COST_SCALE, skippedNoSL: skipped / Object.keys(CHALLENGERS).length,
-    notEvaluable: [{ policy: 'SW25', reason: 'research corpora carry no per-candle spread; shadow-only pending actual-trade export data (APG-006 enriched export provides it)' }],
-    preregistration: 'a priori round parameters only; battery is the whole search space; no tuning on any window',
+    window: label,
+    input: inputPath,
+    lifecycles: lines.length,
+    costScale: COST_SCALE,
+    skippedNoSL: skipped / Object.keys(CHALLENGERS).length,
+    notEvaluable: [
+      {
+        policy: 'SW25',
+        reason:
+          'research corpora carry no per-candle spread; shadow-only pending actual-trade export data (APG-006 enriched export provides it)',
+      },
+    ],
+    preregistration:
+      'a priori round parameters only; battery is the whole search space; no tuning on any window',
     metrics,
   };
   fs.writeFileSync(summaryPath, JSON.stringify(summary, null, 2));
 
-  console.log(`\nIREX-APG-006 §5 — ${label} window (${lines.length} lifecycles, cost ${COST_SCALE}x)`);
+  console.log(
+    `\nIREX-APG-006 §5 — ${label} window (${lines.length} lifecycles, cost ${COST_SCALE}x)`,
+  );
   for (const m of metrics) {
     console.log(
       `${(m.policy + '          ').slice(0, 9)} meanR=${(m.meanR >= 0 ? ' ' : '') + m.meanR.toFixed(4)} ` +
-      `win=${m.winRate}% PF=${m.profitFactor ?? '-'} avgW=${m.avgWinR} avgL=${m.avgLossR} ` +
-      `payoff=${m.payoff ?? '-'} dd=${m.maxDD_R} r2e=${m.runToEndPct}% ${m.label}`,
+        `win=${m.winRate}% PF=${m.profitFactor ?? '-'} avgW=${m.avgWinR} avgL=${m.avgLossR} ` +
+        `payoff=${m.payoff ?? '-'} dd=${m.maxDD_R} r2e=${m.runToEndPct}% ${m.label}`,
     );
   }
 }
