@@ -302,3 +302,119 @@ trades were placed, closed or altered; no LIVE/DEMO risk settings,
 daily-loss protection, broker authorization or execution authority changed;
 The security-closure commits are reviewed separately in PR #1099; original
 PRs #1097 and #1098 have been merged. No production deployment is claimed.
+
+---
+
+# Round 2 — 2026-12-26 (PR #1099, base `25db8f99`): query-time consistency, minimization, operator E2E
+
+## R2.0 Assignment items → where each is closed
+
+| # | Round-2 item | Where |
+| --- | --- | --- |
+| 1 | Run `export-actual-trades.sh` end-to-end against the representative database (incl. the `25db8f99` operator-script corrections) | §R2.1 + regression step [13] |
+| 2 | Owner-to-connection consistency in EVERY restricted view at query time, incl. ownership changes after registration | §R2.2 (SC-4) |
+| 3 | Strict date + connection scoping, inherited permissions, sensitive metadata minimization | §R2.3 (SC-5) + §R2.2 |
+| 4 | Adversarial regression tests for these conditions | §R2.4 (B1–B4) |
+| 5 | Exact production migration + schema compatibility + backup + rollback evidence for PostgreSQL 18.1 | separate package `scripts/apg/secure-forensics-export/production-pg18/` + §R2.5 |
+| 6 | Independent F6B stop-priced fill sensitivity study (frozen protocol untouched) | doc 25 + `apg006s-f6b-fill-sensitivity.ts` |
+| 7 | Preserve the Dec-28 F6B protocol and pinned engine | re-verified byte-identical (§R2.6) |
+
+## R2.1 Operator command end-to-end (item 1)
+
+`export-actual-trades.sh` (with the `25db8f99` corrections: calendar-date
+validation, 1–45-day window, private output dir `umask 077`, auto-generated
+256-bit per-run salt, fatal DEMO/LIVE split with accountType whitelist,
+strict SHA256SUMS) was run EXACTLY as an operator runs it against the
+representative database (full 98-migration chain, deterministic fixture,
+2 authorized connections). Result: scope self-check PASS → ATI-001 export
+26 rows → APG-004 export 26 rows (identical shared lifecycleId set, 26/26)
+→ DEMO/LIVE split 16 + 10 = 26 → leak scans clean → SHA256SUMS verified →
+MANIFEST written (local-only per the release policy — generated run
+artifacts are not tracked; the provenance facts are recorded here: 26+26
+rows, 16 DEMO + 10 LIVE, per-run salt, 2 authorized connections). The run
+is now a PERMANENT regression step (master pipeline
+step [13]) so the operator path cannot regress silently. One integration
+defect was found and fixed during this round: the regression harness must
+NOT pre-create the output directory — the hardened script correctly refuses
+an existing one.
+
+## R2.2 Owner-to-connection consistency at query time (item 2, SC-4)
+
+Every restricted view now ALSO requires
+`broker_connections.user_id = apg_research_export_scope.owner_user_id`
+(SC-4 predicates in all ten views). Registration is bound to the
+(owner, connection) PAIR: an ownership change after registration makes the
+connection and every related row invisible AT QUERY TIME — without waiting
+for the next export guard check — until the operator re-registers the
+connection under the new owner (`01a` upsert; proven as the documented
+remediation path). Defense in depth: write-time owner check (01a, `-1`
+rollback) + query-time view predicate (SC-4) + export-time allow-list guard
+(salted pseudonyms) remain all in force.
+
+## R2.3 Scoping, inherited permissions, metadata minimization (item 3, SC-5)
+
+* Date scoping: the window predicate `closed_at >= from_date AND
+  closed_at < to_date` (half-open) is proven at BOTH boundaries with
+  dedicated boundary trades (B2 below).
+* Connection scoping: unchanged, layered (scope registry in every view +
+  soft-delete exclusion + ownership consistency).
+* Inherited permissions: the role is a member of NO other role, holds no
+  privileged attributes, cannot write through any view (PostgreSQL rejects
+  multi-table view writes outright), cannot forge scope registrations, and
+  cannot `SET ROLE` to any other role (all adversarially proven, B3).
+* Metadata minimization (SC-5): a new pure IMMUTABLE function
+  `trading.apg_redact_jsonb()` guards the free-form jsonb columns.
+  `trade_intents.metadata` and `capital_allocations.sizing_inputs` are
+  exposed through it in the restricted views: credential-named keys
+  (password/secret/token/api_key/credential/authorization/cookie) are
+  DROPPED; any string value containing a uuid-shaped or email-like token
+  becomes `"[REDACTED]"`. Production writers embed run/decision uuids in
+  these columns (verified in `apps/api/src/modules/execution/reconciliation/…`),
+  so the raw columns were a real leak vector the uuid-scan could not see.
+  The diagnostic keys the exports read
+  (`finalRiskAtStop`, `riskAmount`, `multimodel_plan_b_route`,
+  `m1_tactical_route`, `signalModelVersion`) survive unchanged — fixture
+  exports are byte-identical to the pre-round outputs. EXECUTE is revoked
+  from PUBLIC and granted to the export role only (function-EXECUTE checks
+  apply to the QUERYING user even inside non-security_invoker views —
+  caught and fixed during this round's integration).
+
+## R2.4 Adversarial regression battery B1–B4 (item 4)
+
+The adversarial battery extends from 29 to **59 checks** (all PASS):
+
+| Group | Proof | Result |
+| --- | --- | --- |
+| B1 | post-registration ownership transfer: connection/trades/candles/allocations/intents invisible in EVERY view; scope report drops; 01a re-register under the new owner re-authorizes; export refuses on ownership drift; exact restore | 9/9 |
+| B2 | strict half-open window: trade closed exactly AT from_date admitted; exactly AT to_date excluded; interior window == clean baseline; exact cleanup | 6/6 |
+| B3 | role privilege surface: no memberships, no privileged attributes, no INSERT/UPDATE/DELETE via any view, no scope-table writes, no SET ROLE escalation, redactor granted to role only | 8/8 |
+| B4 | SC-5 minimization with hostile payloads: uuids → `[REDACTED]` (4), emails redacted, credential keys dropped, benign diagnostic keys survive, hostile rows removed | 7/7 |
+
+## R2.5–R2.7 Items 5–7
+
+The PostgreSQL 18.1 production migration, backup and rollback evidence
+package lives at `scripts/apg/secure-forensics-export/production-pg18/`
+(`PRODUCTION_MIGRATION_PG18.md`; drill exit 0 on exact 18.1: full 98-migration
+chain deploys clean, backup sha256 `5769ba59…`, restore-drill inventory
+54 = 54, rollback/re-apply machine-verified). The F6B stop-priced fill
+sensitivity study is doc 25 (`docs/research/apg/25-f6b-stop-fill-sensitivity.md`)
+with its research script `apps/api/scripts/apg006s-f6b-fill-sensitivity.ts`,
+run ONLY on the two consumed windows (DEV = APG-003 fresh, EVAL = R2 eval).
+Headline result: the engine's stop-touch fill assumption is worth
+**≈ +0.22 R/trade** to F6B (F1 − F0: −0.2230 [−0.2905, −0.1604] on DEV;
+−0.2151 [−0.2699, −0.1637] on EVAL) — larger than the F6B − C15 edge
+itself; under realistic fills the edge inverts on DEV (−0.064) and
+compresses ≈ 6× on EVAL (+0.011). Mirror faithfulness proven: F0
+reproduces the pinned engine EXACTLY (C15 +0.0208 / F6B +0.0351 DEV;
++0.1251 / +0.1907 EVAL). Doc 19 and the pinned engine are NOT modified
+(`apg-replay-v2.ts` sha256 `f0fec3a0…` re-verified at this round's head;
+doc 19 byte-identical to `25db8f99`); the study is mandatory disclosure
+context for the December-28 read, not a protocol change.
+
+## R2.8 Round-2 test results (master regression, exit 0)
+
+Master pipeline (13 steps incl. the new operator E2E step) exit 0;
+lifecycle-window regression exit 0; adversarial battery 59/59; ATI-001
+validation 7,442 / 0; APG-004 5,454 / 0; mutation proofs P1–P4 hold;
+CSV family + verifier PASS; legacy CSV 0 raw uuids; VPS wrapper refusals
+fire. SHADOW-only posture unchanged.

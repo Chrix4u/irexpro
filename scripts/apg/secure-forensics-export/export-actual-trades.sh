@@ -29,6 +29,7 @@
 #   psql "$ADMIN_DATABASE_URL" -v export_password="$(openssl rand -hex 24)" \
 #     -f 01-create-readonly-role.sql
 #   psql "$ADMIN_DATABASE_URL" -v conn_id=<uuid> -v owner_user_id=<uuid> \
+#     -v data_from="2026-11-26T00:00:00Z" -v data_to="2026-12-27T00:00:00Z" \
 #     -v reason="actual-trade export <date>" -f 01a-register-export-scope.sql
 set -euo pipefail
 
@@ -82,6 +83,18 @@ SCOPE_N="$(psql "$READONLY_DATABASE_URL" -q -At -v owner_user_ids="$OWNER_USER_I
   -c "SET apg.export_salt='scope-self-check'; SELECT count(*) FROM trading.apg_export_broker_connections;")"
 [ "$SCOPE_N" -gt 0 ] || { echo "REFUSED: export scope is EMPTY (register connections with 01a-register-export-scope.sql)" >&2; exit 1; }
 echo "authorized connections: $SCOPE_N"
+# Do not silently deliver a truncated interval when one registered connection
+# does not authorize the requested dates. Direct view access is bounded too.
+OUTSIDE_N="$(psql "$READONLY_DATABASE_URL" -q -At -v ON_ERROR_STOP=1 \
+  -v requested_from="$FROM" -v requested_to="$TO" <<'SQL'
+SET TIME ZONE 'UTC';
+SET apg.export_salt='scope-self-check';
+SELECT count(*) FROM trading.apg_export_broker_connections
+WHERE authorized_from > :'requested_from'::timestamptz
+   OR authorized_to < :'requested_to'::timestamptz;
+SQL
+)"
+[ "$OUTSIDE_N" = "0" ] || { echo "REFUSED: requested date window exceeds registered authorization" >&2; exit 1; }
 
 echo "== [2] ATI-001 enriched actual-trade export ($FROM .. $TO) =="
 psql "$READONLY_DATABASE_URL" -q -v ON_ERROR_STOP=1 \
