@@ -10,7 +10,9 @@ modified and remains content-pinned by the frozen doc-19 protocol)
 DEV = the APG-003 fresh window (35 lifecycles, `apg003-fresh-oos/fresh-
 lifecycles.jsonl`) and EVAL = the ATI-001 R2 eval window (45 lifecycles,
 `scripts/ati1/eval-lifecycles.jsonl`) — the same corpora the APG-006 challenger
-battery consumed. The December-28 F6B fresh window (doc 19) was NOT loaded,
+battery consumed. They are nested cohorts, not independent windows: all 35 DEV
+lifecycle IDs recur in EVAL and all 420 paired model/policy outcomes are
+identical. EVAL contains only 10 additional lifecycle IDs. The December-28 F6B fresh window (doc 19) was NOT loaded,
 replayed or touched, and this script must never be run against it.
 
 ---
@@ -104,6 +106,27 @@ evidence dir). The mirror is a faithful re-pricer, not an approximation.
   [−0.0917, +0.1344] — the advantage compresses ≈ 6× under realistic fills
   (its sign survives on EVAL only).
 
+### Cohort overlap and incremental EVAL-only diagnostic (10 lifecycles)
+
+A direct join on `lifecycleId` across the committed outcome JSONL files
+finds 35 shared IDs, 0 DEV-only IDs and 10 EVAL-only IDs. All 420 shared
+(policy × fill-model × lifecycle) outcomes match in `exitR`, `reason` and
+`minute`. The 960 outcome records therefore do **not** represent 80 independent
+trades; there are 45 distinct lifecycles in total.
+
+| Policy | F0 engine | F1 close | F2 next-open | F3 +slip |
+| --- | --- | --- | --- | --- |
+| C15 | +0.4904 | +0.2771 | +0.2778 | +0.2518 |
+| TD30 | +0.4904 | +0.2771 | +0.2778 | +0.2518 |
+| F6B | +0.7352 | +0.5478 | +0.5494 | +0.5234 |
+
+The EVAL-only diagnostic uses already-consumed outcomes, not the frozen
+fresh window. These ten lifecycles had positive simulated mean returns even
+with realistic fills, but the small, selected, previously consumed cohort
+cannot establish an independent edge or justify promotion. The DEV and EVAL
+results must not be pooled or cited as independent replication. The reported
+whole-cohort estimates and paired within-cohort CIs remain unchanged.
+
 ## 5. Findings
 
 1. **The stop-touch fill assumption is the single largest per-trade effect in
@@ -125,7 +148,9 @@ evidence dir). The mirror is a faithful re-pricer, not an approximation.
 * **Nothing in the frozen protocol changes.** Doc 19 (December-28 F6B
   fresh-window qualification) and the pinned engine are untouched; the single
   run, its decision rule and its content-hash pins operate exactly as
-  registered. This document and its script are research-side disclosure.
+  registered. December 28 begins the window; doc 19 requires fully closed
+  weekly blocks and at least 100 lifecycles unless the owner directs an
+  earlier eligible test. Do not run a partial-window or interim replay. This document and its script are research-side disclosure.
 * **Interpretation discipline (mandatory context for the December-28 read):**
   the frozen protocol's numbers are `F0_ENGINE_STOP` numbers by construction.
   Should the fresh-window run CONFIRM F6B, the confirmation holds under the

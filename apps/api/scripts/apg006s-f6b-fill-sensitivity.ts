@@ -81,7 +81,13 @@ const MODELS: FillModel[] = [
 ];
 
 // ── input ───────────────────────────────────────────────────────────────────
-interface Candle { t: string; o: number; h: number; l: number; c: number }
+interface Candle {
+  t: string;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+}
 interface Lifecycle {
   lifecycleId: string;
   instrument: string;
@@ -92,7 +98,14 @@ interface Lifecycle {
   openedAtISO: string;
   candles: Candle[];
 }
-interface Outcome { policy: string; model: FillModel; lifecycleId: string; exitR: number | null; reason: string; minute: number }
+interface Outcome {
+  policy: string;
+  model: FillModel;
+  lifecycleId: string;
+  exitR: number | null;
+  reason: string;
+  minute: number;
+}
 
 function parseArgs(): { input: string; label: string; summary: string; dump: string | null } {
   const a = process.argv;
@@ -105,16 +118,24 @@ function parseArgs(): { input: string; label: string; summary: string; dump: str
   const summary = get('--summary');
   const dump = get('--dump-outcomes') ?? null;
   if (!input || !summary) {
-    console.error('usage: ... --input lifecycles.jsonl --label L --summary out.json [--dump-outcomes o.jsonl]');
+    console.error(
+      'usage: ... --input lifecycles.jsonl --label L --summary out.json [--dump-outcomes o.jsonl]',
+    );
     process.exit(2);
   }
   return { input, label, summary, dump };
 }
 
 const POLICIES = ['C15', 'TD30', 'F6B'] as const;
-type Policy = typeof POLICIES[number];
+type Policy = (typeof POLICIES)[number];
 
-interface PState { exited: boolean; exitR: number; reason: string; minute: number; breachBars: number }
+interface PState {
+  exited: boolean;
+  exitR: number | null;
+  reason: string;
+  minute: number;
+  breachBars: number;
+}
 
 function runLifecycle(life: Lifecycle, model: FillModel): Record<Policy, Outcome> {
   const sign = life.direction === 'BUY' ? 1 : -1;
@@ -123,7 +144,10 @@ function runLifecycle(life: Lifecycle, model: FillModel): Record<Policy, Outcome
   const pip = pipSize(life.instrument);
   const n = life.candles.length;
   const st = Object.fromEntries(
-    POLICIES.map((p) => [p, { exited: false, exitR: 0, reason: '', minute: -1, breachBars: 0 } as PState]),
+    POLICIES.map((p) => [
+      p,
+      { exited: false, exitR: 0, reason: '', minute: -1, breachBars: 0 } as PState,
+    ]),
   ) as Record<Policy, PState>;
   const peakPrice: Record<Policy, number> = {
     C15: life.direction === 'BUY' ? -Infinity : Infinity,
@@ -148,7 +172,13 @@ function runLifecycle(life: Lifecycle, model: FillModel): Record<Policy, Outcome
 
   /** Trail-signal exit at minute m, priced by the active fill model.
    *  Broker SL/TP fills are engine-identical in every model (see header). */
-  const trailExit = (p: Policy, m: number, reason: string, stopPrice: number, raw: Candle): void => {
+  const trailExit = (
+    p: Policy,
+    m: number,
+    reason: string,
+    stopPrice: number,
+    raw: Candle,
+  ): void => {
     let fillR: number;
     switch (model) {
       case 'F0_ENGINE_STOP':
@@ -166,7 +196,10 @@ function runLifecycle(life: Lifecycle, model: FillModel): Record<Policy, Outcome
         const next = life.candles[m + 1];
         const base = next ? next.o : life.candles[n - 1].c;
         // extra 0.2 pips ADVERSE on top of the standard exit-leg cost
-        const slipped = life.direction === 'BUY' ? base - EXTRA_ADVERSE_SLIP_PIPS * pip : base + EXTRA_ADVERSE_SLIP_PIPS * pip;
+        const slipped =
+          life.direction === 'BUY'
+            ? base - EXTRA_ADVERSE_SLIP_PIPS * pip
+            : base + EXTRA_ADVERSE_SLIP_PIPS * pip;
         fillR = rOf(slipped);
         break;
       }
@@ -213,9 +246,9 @@ function runLifecycle(life: Lifecycle, model: FillModel): Record<Policy, Outcome
       peakPrice[p] =
         life.direction === 'BUY' ? Math.max(peakPrice[p], raw.h) : Math.min(peakPrice[p], raw.l);
       const k = p === 'TD30' ? (m >= 30 ? 1.0 : 1.5) : 1.5;
-      const stopPrice =
-        life.direction === 'BUY' ? peakPrice[p] - k * atr : peakPrice[p] + k * atr;
-      const breach = m >= 14 && (life.direction === 'BUY' ? raw.c <= stopPrice : raw.c >= stopPrice);
+      const stopPrice = life.direction === 'BUY' ? peakPrice[p] - k * atr : peakPrice[p] + k * atr;
+      const breach =
+        m >= 14 && (life.direction === 'BUY' ? raw.c <= stopPrice : raw.c >= stopPrice);
 
       if (p === 'C15') {
         // engine trail loop: breach first, then barriers (parity asymmetry)
@@ -281,7 +314,12 @@ function stats(rs: number[]): Record<string, number> {
 }
 const rOr0 = (o: Outcome): number => o.exitR ?? 0; // engine aggregation parity (exitR ?? 0)
 /** Deterministic seeded bootstrap CI95 of the mean paired delta. */
-function bootstrapDelta(a: number[], b: number[], seed = 20261226, iters = 10000): Record<string, unknown> {
+function bootstrapDelta(
+  a: number[],
+  b: number[],
+  seed = 20261226,
+  iters = 10000,
+): Record<string, unknown> {
   if (a.length !== b.length || a.length === 0) throw new Error('paired bootstrap length mismatch');
   const d = a.map((x, i) => x - b[i]);
   let s = seed >>> 0;
@@ -299,7 +337,10 @@ function bootstrapDelta(a: number[], b: number[], seed = 20261226, iters = 10000
   return {
     n: d.length,
     meanDelta: Number(mean(d).toFixed(4)),
-    ci95: [Number(means[Math.floor(0.025 * iters)].toFixed(4)), Number(means[Math.ceil(0.975 * iters) - 1].toFixed(4))],
+    ci95: [
+      Number(means[Math.floor(0.025 * iters)].toFixed(4)),
+      Number(means[Math.ceil(0.975 * iters) - 1].toFixed(4)),
+    ],
   };
 }
 
@@ -334,7 +375,9 @@ function main(): void {
       const rows = outcomes.filter((o) => o.model === model && o.policy === p);
       byModel[model][p] = stats(rows.map(rOr0));
       arrs[model][p] = rows.map(rOr0);
-      exits[model][p] = rows.filter((o) => o.reason.startsWith('ATR_TRAIL') || o.reason.startsWith('TIME_TRAIL')).length;
+      exits[model][p] = rows.filter(
+        (o) => o.reason.startsWith('ATR_TRAIL') || o.reason.startsWith('TIME_TRAIL'),
+      ).length;
     }
   }
 
@@ -357,8 +400,7 @@ function main(): void {
     input,
     costScale: COST_SCALE,
     fillModels: MODELS,
-    note:
-      'Research-only sensitivity study on ALREADY-CONSUMED windows; broker SL/TP fills engine-identical in every model; the study isolates the trail-exit fill assumption only. NOT part of the frozen doc-19 protocol; must never run on the doc-19 fresh window.',
+    note: 'Research-only sensitivity study on ALREADY-CONSUMED windows; broker SL/TP fills engine-identical in every model; the study isolates the trail-exit fill assumption only. NOT part of the frozen doc-19 protocol; must never run on the doc-19 fresh window.',
     perModel: byModel,
     trailExitCounts: exits,
     pairedDeltas: paired,
