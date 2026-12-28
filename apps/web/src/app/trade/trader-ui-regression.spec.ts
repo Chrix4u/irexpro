@@ -177,6 +177,12 @@ describe('AI Trader production UI regression contract', () => {
     expect(pageSource).toContain('brokerParityResult.status === "fulfilled"');
   });
 
+  it('keeps distinct account-scoped keys for the sibling APG and ATI research panels to avoid remounts', () => {
+    expect(pageSource).toContain('<ApgStatusPanel key={`apg:${user.id}:${selectedBroker.id}`} brokerConnectionId={selectedBroker.id}');
+    expect(pageSource).toMatch(/<AdaptiveTradingIntelligencePanel\s+key=\{`ati:\$\{user\.id\}:\$\{selectedBroker\.id\}`\}\s+brokerConnectionId=\{selectedBroker\.id\}/);
+    expect(pageSource).toContain('selectedBroker.accountType === "LIVE" && user && <ApgStatusPanel');
+  });
+
   it('keeps the selected broker scope and protects against stale allocation replies', () => {
     expect(pageSource).toContain('endedRiskViolationMatchesBroker({');
     expect(pageSource).toContain('endedSession: terminal?.lastEndedSession ?? null');
