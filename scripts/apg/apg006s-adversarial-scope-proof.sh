@@ -46,7 +46,7 @@ CONN_REVOKED="$(python3 -c "import json;print(json.load(open('$GT'))['connection
 CONN_EXPIRED="$(python3 -c "import json;print(json.load(open('$GT'))['connections']['conn-expired']['id'])")"
 CONN_DELETED="$(python3 -c "import json;print(json.load(open('$GT'))['connections']['conn-deleted']['id'])")"
 
-export READONLY_URL="postgresql://apg_research_export@${PGDATABASE}?host=${PGSOCK}&port=${PGPORT}"
+export READONLY_URL="postgresql://apg_research_export@/${PGDATABASE}?host=${PGSOCK}&port=${PGPORT}"
 
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); echo "  [PASS] $1"; }

@@ -182,7 +182,7 @@ DROP VIEW IF EXISTS market_data.apg_export_quote_candles;
 -- Active-scope helper predicate (inline everywhere; NOT a view):
 --   JOIN trading.apg_research_export_scope sc ON sc.broker_connection_id = <bc.id>
 --   WHERE sc.revoked_at IS NULL AND (sc.expires_at IS NULL OR sc.expires_at > now())
-    AND sc.data_from IS NOT NULL AND sc.data_to IS NOT NULL
+--     AND sc.data_from IS NOT NULL AND sc.data_to IS NOT NULL
 --     AND bc.deleted_at IS NULL
 
 -- Broker identity, scoped; includes approved data bounds (not credentials).

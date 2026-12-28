@@ -73,7 +73,7 @@ results of the drill executed at branch head `c1f7b66e`).
    mirrored in 10/20; additive-only, no existing object touched).
 3. **Operator path** — `01-create-readonly-role.sql` (role password via
    `-v export_password="$(openssl rand -hex 24)"`, rotate after use), then
-   `01a-register-export-scope.sql` per authorized connection.
+   `01a-register-export-scope.sql` per authorized connection, with explicit finite UTC `data_from` and `data_to` covering only the owner-approved close-date interval. Old unbounded registrations are inert.
 4. **Verify** — `psql ... -f verify-migration.sql` on production: every check
    must print PASSED ([V1]…[V5]).
 5. **Smoke** — `export-actual-trades.sh` self-check prints the scope report
@@ -102,3 +102,7 @@ results of the drill executed at branch head `c1f7b66e`).
   ran against the sandbox representative 18.1 instance.
 * SHADOW-only preserved: no deployment, no trades, no LIVE/DEMO risk changes,
   no execution authority granted.
+
+## Round 3 evidence limitation
+
+The original 18.1 drill results above predate the historical-owner and bounded-date view changes. They are not certification of the new revision. Re-run the exact-version migration, backup/restore, rollback, and adversarial proof before any production rollout. Hosted PostgreSQL 16 scope regression is additional proof, not an 18.1 substitute.

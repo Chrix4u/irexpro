@@ -34,7 +34,7 @@ OUT="$EVDIR/apg006s-security-regression.log"
 WORK=/tmp/apg006s-regression
 mkdir -p "$WORK"
 
-export READONLY_URL="postgresql://apg_research_export:r3-test-export-pw@${PGDATABASE}?host=${PGSOCK}&port=${PGPORT}"
+export READONLY_URL="postgresql://apg_research_export:r3-test-export-pw@/${PGDATABASE}?host=${PGSOCK}&port=${PGPORT}"
 export FIXTURE_OWNER="11111111-1111-4111-8111-111111111111"
 export PATH="$PGBIN:$PATH"
 
