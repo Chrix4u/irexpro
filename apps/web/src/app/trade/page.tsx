@@ -3623,10 +3623,10 @@ export default function AiTradingPage() {
           />
         )}
         {selectedBroker?.brokerId === "pepperstone-ctrader" &&
-          selectedBroker.accountType === "LIVE" && user && <ApgStatusPanel key={`${user.id}:${selectedBroker.id}`} brokerConnectionId={selectedBroker.id} />}
+          selectedBroker.accountType === "LIVE" && user && <ApgStatusPanel key={`apg:${user.id}:${selectedBroker.id}`} brokerConnectionId={selectedBroker.id} />}
         {selectedBroker?.brokerId === "pepperstone-ctrader" && user && (
           <AdaptiveTradingIntelligencePanel
-            key={`${user.id}:${selectedBroker.id}`}
+            key={`ati:${user.id}:${selectedBroker.id}`}
             brokerConnectionId={selectedBroker.id}
             accountType={
               selectedBroker.accountType === "LIVE" ? "LIVE" : "DEMO"
