@@ -29,7 +29,7 @@
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-source /home/z/my-project/scripts/r3-pg-env.sh
+source "${APG_PG_ENV_FILE:-/home/z/my-project/scripts/r3-pg-env.sh}"
 WORK=/tmp/apg006s-adversarial
 mkdir -p "$WORK"
 GT="${1:-$WORK/ground-truth.json}"
@@ -92,7 +92,7 @@ check "other-user connection in broker view" "$C" "0"
 C="$(role_psql -c "SET apg.export_salt='adversarial-proof'; SELECT count(*) FROM market_data.apg_export_quote_candles WHERE connection_id='$CONN_OTHER'")"
 check "other-user candles in candle view" "$C" "0"
 # every trade in the trades view belongs to an in-scope connection: the count
-# must equal the owner-A trades on conn-demo/conn-live (34 per ground truth)
+# must equal the owner-A trades on conn-demo/conn-live (closed lifecycles per ground truth)
 WANT="$(python3 -c "
 import json
 gt = json.load(open('$GT'))
@@ -101,7 +101,7 @@ in_scope_conns = {gt['connections'][k]['id'] for k in ('conn-demo', 'conn-live')
 # owner-A trades NOT on conn-mt5 and not adversarial
 n = 0
 for tid, t in gt['trades'].items():
-    if t.get('skipReason') == 'OUT_OF_SCOPE': continue
+    if t.get('skipReason') in ('OUT_OF_SCOPE', 'NOT_CLOSED'): continue
     if t['tradeKey'] == 's-mt5': continue
     n += 1
 print(n)")"
@@ -246,9 +246,17 @@ check "B1 scope report drops transferred connection" "$C" "1"
 # documented remediation: 01a re-register under the NEW owner re-authorizes
 "$PSQL" -h "$PGSOCK" -p "$PGPORT" -U "$PGSUPER" -d "$PGDATABASE" -1 \
   -v conn_id="$CONN_DEMO" -v owner_user_id="$OTHER" -v reason="B1 re-register under new owner" \
+  -v data_from="2026-11-01T00:00:00Z" -v data_to="2027-01-01T00:00:00Z" \
   -f "$REPO/scripts/apg/secure-forensics-export/01a-register-export-scope.sql" >/dev/null 2>&1
 C="$(role_psql -c "SET apg.export_salt='adversarial-proof'; SELECT count(*) FROM trading.apg_export_broker_connections WHERE id='$CONN_DEMO'")"
 check "B1 01a re-register under new owner re-authorizes" "$C" "1"
+# Re-registration must NOT authorize the previous owner's historical trades.
+for rel in trading.apg_export_trades trading.apg_export_capital_allocations; do
+  C="$(role_psql -c "SET apg.export_salt='adversarial-proof'; SELECT count(*) FROM $rel WHERE broker_connection_id='$CONN_DEMO'")"
+  check "B1 historical rows remain hidden after re-register: $rel" "$C" "0"
+done
+C="$(role_psql -c "SELECT count(*) FROM market_data.apg_export_quote_candles WHERE connection_id='$CONN_DEMO'")"
+check "B1 historical candles remain hidden after re-register" "$C" "0"
 # ownership drift on the OTHER connection now: exports must refuse — the only
 # visible connection belongs to a user outside the allow-list
 admin_psql -c "UPDATE broker.broker_connections SET user_id='$OTHER' WHERE id='$CONN_LIVE'" >/dev/null
@@ -265,6 +273,7 @@ fi
 admin_psql -c "UPDATE broker.broker_connections SET user_id='$OWNER' WHERE id IN ('$CONN_DEMO','$CONN_LIVE')" >/dev/null
 "$PSQL" -h "$PGSOCK" -p "$PGPORT" -U "$PGSUPER" -d "$PGDATABASE" -1 \
   -v conn_id="$CONN_DEMO" -v owner_user_id="$OWNER" -v reason="B1 restore owner A" \
+  -v data_from="2026-11-01T00:00:00Z" -v data_to="2027-01-01T00:00:00Z" \
   -f "$REPO/scripts/apg/secure-forensics-export/01a-register-export-scope.sql" >/dev/null 2>&1
 C="$(role_psql -c "SET apg.export_salt='adversarial-proof'; SELECT authorized_connections FROM trading.apg_export_scope_report")"
 check "B1 fixture scope fully restored" "$C" "2"
@@ -299,6 +308,18 @@ C3="$(count_window 2026-12-02 2026-12-21)"
 check "B2 from_date strict: -1 day drops the boundary trade" "$(python3 -c "print($C3-$C2+1)")" "0"
 C4="$(count_window 2026-12-02 2026-12-20)"
 check "B2 interior window equals the clean baseline" "$C4" "$C_PRE"
+# The registration itself, not a client-selected WHERE clause, imposes bounds.
+admin_psql -c "UPDATE trading.apg_research_export_scope SET data_from='2026-12-01T00:00:00Z',data_to='2026-12-20T00:00:00Z' WHERE broker_connection_id='$CONN_DEMO'" >/dev/null
+C="$(role_psql -c "SET apg.export_salt='adversarial-proof'; SELECT count(*) FROM trading.apg_export_trades WHERE id='$TB_FROM'")"
+check "B2 view authorizes exact data_from inclusive" "$C" "1"
+C="$(role_psql -c "SET apg.export_salt='adversarial-proof'; SELECT count(*) FROM trading.apg_export_trades WHERE id='$TB_TO'")"
+check "B2 view denies exact data_to exclusive" "$C" "0"
+C="$(role_psql -c "SET apg.export_salt='adversarial-proof'; SELECT count(*) FROM trading.apg_export_trades WHERE broker_connection_id='$CONN_DEMO' AND (closed_at<'2026-12-01T00:00:00Z' OR closed_at>='2026-12-20T00:00:00Z')")"
+check "B2 direct role query cannot broaden authorization" "$C" "0"
+admin_psql -c "UPDATE trading.apg_research_export_scope SET data_from=NULL,data_to=NULL WHERE broker_connection_id='$CONN_DEMO'" >/dev/null
+C="$(role_psql -c "SET apg.export_salt='adversarial-proof'; SELECT count(*) FROM trading.apg_export_broker_connections WHERE id='$CONN_DEMO'")"
+check "B2 old unbounded registration is inert" "$C" "0"
+admin_psql -c "UPDATE trading.apg_research_export_scope SET data_from='2026-11-01T00:00:00Z',data_to='2027-01-01T00:00:00Z' WHERE broker_connection_id='$CONN_DEMO'" >/dev/null
 "${PSQL_ADMIN_ARGS[@]}" -q -c "DELETE FROM trading.trades WHERE id IN ('$TB_FROM','$TB_TO')" >/dev/null
 C5="$(count_window 2026-12-01 2026-12-21)"
 check "B2 boundary trades removed (window back to baseline)" "$C5" "$C_PRE"
@@ -325,7 +346,7 @@ echo "== B4: SC-5 metadata minimization inside the views =="
 B4_INTENT="44444444-4444-4444-8444-444444440001"
 B4_ALLOC="44444444-4444-4444-8444-444444440002"
 # link the hostile intent to an arbitrary in-scope trade (restored afterwards)
-B4_TRADE="$(role_psql -Atc "SET apg.export_salt='adversarial-proof'; SELECT id FROM trading.apg_export_trades LIMIT 1")"
+B4_TRADE="$(role_psql -Atc "SET apg.export_salt='adversarial-proof'; SELECT id FROM trading.apg_export_trades WHERE broker_connection_id='$CONN_DEMO' LIMIT 1")"
 B4_ORIG="$(admin_psql -Atc "SELECT COALESCE(trade_intent_id::text,'NULL') FROM trading.trades WHERE id='$B4_TRADE'")"
 "${PSQL_ADMIN_ARGS[@]}" -q <<SQL >/dev/null
 INSERT INTO trading.trade_intents

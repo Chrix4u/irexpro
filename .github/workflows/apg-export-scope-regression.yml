@@ -1,0 +1,93 @@
+name: APG Export Scope Regression
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/apg/**'
+      - 'apps/api/src/database/migrations/**'
+      - '.github/workflows/apg-export-scope-regression.yml'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apg-export-scope-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CANDIDATE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+  DB_HOST: 127.0.0.1
+  DB_PORT: '5432'
+  DB_USER: postgres
+  DB_PASSWORD: ci_disposable_password
+  DB_NAME: irexpro_apg_scope_test
+  PGPASSWORD: ci_disposable_password
+
+jobs:
+  postgres-scope:
+    name: Restricted export views on disposable PostgreSQL 16
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_disposable_password
+          POSTGRES_DB: irexpro_apg_scope_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d irexpro_apg_scope_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+      - name: Verify candidate
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+        with:
+          version: '10.34.5'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Apply actual TypeORM migrations
+        run: |
+          set -Eeuo pipefail
+          psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS pgcrypto;'
+          pnpm --dir apps/api migration:run
+      - name: Set up deterministic synthetic fixture
+        run: |
+          set -Eeuo pipefail
+          python3 -m venv "$RUNNER_TEMP/apg-venv"
+          "$RUNNER_TEMP/apg-venv/bin/pip" install pg8000==1.31.2
+          psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -v export_password="$DB_PASSWORD" -f scripts/apg/secure-forensics-export/01-create-readonly-role.sql
+          "$RUNNER_TEMP/apg-venv/bin/python" scripts/apg/ati1-export-fixture.py --host "$DB_HOST" --port "$DB_PORT" --user "$DB_USER" --password "$DB_PASSWORD" --database "$DB_NAME" --ground-truth "$RUNNER_TEMP/ground-truth.json"
+          {
+            printf 'PGSOCK=%q\n' "$DB_HOST"
+            printf 'PGPORT=%q\n' "$DB_PORT"
+            printf 'PGSUPER=%q\n' "$DB_USER"
+            printf 'PGDATABASE=%q\n' "$DB_NAME"
+            printf 'PSQL=%q\n' "$(command -v psql)"
+          } > "$RUNNER_TEMP/apg-pg-env.sh"
+      - name: Adversarial direct-view and export proof
+        env:
+          APG_PG_ENV_FILE: ${{ runner.temp }}/apg-pg-env.sh
+        run: bash scripts/apg/apg006s-adversarial-scope-proof.sh "$RUNNER_TEMP/ground-truth.json"
+      - name: Operator-local export smoke
+        run: |
+          set -Eeuo pipefail
+          export READONLY_DATABASE_URL="postgresql://apg_research_export@$DB_HOST:$DB_PORT/$DB_NAME"
+          export OWNER_USER_IDS=11111111-1111-4111-8111-111111111111
+          bash scripts/apg/secure-forensics-export/export-actual-trades.sh "$RUNNER_TEMP/apg-export" --from 2026-12-01 --to 2026-12-20 --apg4
+          (cd "$RUNNER_TEMP/apg-export" && sha256sum -c SHA256SUMS)

@@ -77,6 +77,7 @@ psql "$ADMIN_DATABASE_URL" -v export_password="$(openssl rand -hex 24)" \
 #     Get <conn_id> from the app or: SELECT id, broker_id, account_type FROM broker.broker_connections;
 psql "$ADMIN_DATABASE_URL" -v conn_id=<uuid> -v owner_user_id=<owner-uuid> \
   -v reason="APG-006 actual-trade export $(date -u +%F)" \
+  -v data_from="2026-11-26T00:00:00Z" -v data_to="2026-12-27T00:00:00Z" \
   -f scripts/apg/secure-forensics-export/01a-register-export-scope.sql
 #     optional time-boxing: add  -v expires_at="2027-01-31T00:00:00Z"
 #     revoke later:           -v conn_id=<uuid> -v revoke=1 (same script)
@@ -222,3 +223,20 @@ manifest).
 3. Re-run `apg_train_v2.py` with the production-derived dataset, then the
    frozen-window qualification replay — the same protocol used for the
    research corpus in this delivery.
+
+## Round 3 bounded database authorization (pending exact-head database proof)
+
+Every registration requires finite `data_from` (inclusive) and `data_to` (exclusive),
+expressed in UTC. Existing registrations with both fields NULL are inert; an owner must
+explicitly authorize the correct connection and dates again. The trade view exposes only
+CLOSED trades with a matching historical trade owner and a close inside the approved
+interval. Trade intents, allocations and linked decisions/checkpoints must match that
+lifecycle and available owner/connection lineage. Broker-native quote candles are limited
+to the post-entry 240-minute support of an authorized lifecycle, including support outside
+the close-date interval where necessary for that lifecycle. Owner-wide ensemble rows are
+withheld because connection provenance is unavailable. Re-registration following transfer
+does not authorize former-owner trades. The operator asks for a subset of the registered
+dates; the database views still enforce the bounds independently of the client query.
+Direct grants remain restricted to ten views; old exports may now contain fewer rows.
+Do not use this change on production until the new regression and exact PG18.1 drill
+have passed and the rollout is independently accepted.

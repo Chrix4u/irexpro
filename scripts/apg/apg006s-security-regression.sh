@@ -84,11 +84,13 @@ echo "-- operator-path re-registration (idempotent upsert through 01a, -1):"
 CONN_DEMO="$(python3 -c "import json;print(json.load(open('$WORK/ground-truth.json'))['connections']['conn-demo']['id'])")"
 "$PSQL" -h "$PGSOCK" -p "$PGPORT" -U "$PGSUPER" -d "$PGDATABASE" -1 \
   -v conn_id="$CONN_DEMO" -v owner_user_id="$FIXTURE_OWNER" \
+  -v data_from="2026-11-01T00:00:00Z" -v data_to="2027-01-01T00:00:00Z" \
   -v reason="operator-path idempotent re-registration (regression)" \
   -f "$REPO/scripts/apg/secure-forensics-export/01a-register-export-scope.sql" 2>&1 | tail -1
 echo "-- 01a owner-mismatch refusal (registering with the WRONG owner must fail and roll back):"
 "$PSQL" -h "$PGSOCK" -p "$PGPORT" -U "$PGSUPER" -d "$PGDATABASE" -1 \
   -v conn_id="$CONN_DEMO" -v owner_user_id="22222222-2222-4222-8222-222222222222" \
+  -v data_from="2026-11-01T00:00:00Z" -v data_to="2027-01-01T00:00:00Z" \
   -v reason="must be refused" \
   -f "$REPO/scripts/apg/secure-forensics-export/01a-register-export-scope.sql" >/dev/null 2>"$WORK/01a-mismatch.err"
 MM=$?

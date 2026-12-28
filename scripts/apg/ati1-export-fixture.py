@@ -193,14 +193,16 @@ class Fixture:
         self.conn.run(
             """INSERT INTO trading.apg_research_export_scope
                  (owner_user_id, broker_connection_id, authorized_by, reason,
-                  authorized_at, expires_at, revoked_at)
+                  authorized_at, expires_at, revoked_at, data_from, data_to)
                VALUES (:u, :c, 'ati1-export-fixture', 'APG-006 security-closure regression fixture',
-                       :auth, :exp, :rev)
+                       :auth, :exp, :rev, '2026-11-01T00:00:00Z', '2027-01-01T00:00:00Z')
                ON CONFLICT (broker_connection_id) DO UPDATE SET
                  owner_user_id = EXCLUDED.owner_user_id,
                  authorized_at = EXCLUDED.authorized_at,
                  expires_at = EXCLUDED.expires_at,
-                 revoked_at = EXCLUDED.revoked_at""",
+                 revoked_at = EXCLUDED.revoked_at,
+                 data_from = EXCLUDED.data_from,
+                 data_to = EXCLUDED.data_to""",
             u=owner, c=conn_id, exp=expires, rev=revoked_at,
             auth=authorized_at or datetime(2026, 12, 20, 0, 0, tzinfo=timezone.utc))
 
@@ -972,6 +974,7 @@ class Fixture:
 def main():
     ap = argparse.ArgumentParser(description='ATI-001 R3 representative fixture builder')
     ap.add_argument('--socket-dir', default='/tmp')
+    ap.add_argument('--host', help='TCP host for a disposable test database (default: Unix socket)')
     ap.add_argument('--port', type=int, default=5543)
     ap.add_argument('--user', default='z')
     ap.add_argument('--password', default='')
@@ -979,8 +982,10 @@ def main():
     ap.add_argument('--ground-truth', required=True)
     args = ap.parse_args()
 
+    transport = ({'host': args.host, 'port': args.port} if args.host else
+                 {'unix_sock': f'{args.socket_dir}/.s.PGSQL.{args.port}'})
     conn = pg8000.native.Connection(
-        args.user, unix_sock=f'{args.socket_dir}/.s.PGSQL.{args.port}',
+        args.user, **transport,
         database=args.database, password=args.password or None, timeout=60)
     try:
         conn.run('BEGIN')
