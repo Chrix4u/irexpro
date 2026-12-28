@@ -113,4 +113,3 @@
   JOIN broker.broker_connections bc ON bc.id = s.broker_connection_id
   ORDER BY s.revoked_at NULLS LAST, s.authorized_at;
 \endif
-

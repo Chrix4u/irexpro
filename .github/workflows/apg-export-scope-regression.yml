@@ -27,12 +27,12 @@ env:
 
 jobs:
   postgres-scope:
-    name: Restricted export views on disposable PostgreSQL 16
+    name: Restricted export views and migration drill on disposable PostgreSQL 18.1
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
-        image: postgres:16-bookworm@sha256:92620daddcd947f8d5ab5ba66e848702fe443d87fed30c4cea8e389fd78dfc55
+        image: postgres:18.1-bookworm@sha256:99c4aa9886879ca26fb9fb99185a087ace6299b14fc23f96c2f07033653e04ed
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: ci_disposable_password
@@ -66,6 +66,25 @@ jobs:
           set -Eeuo pipefail
           psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS pgcrypto;'
           pnpm --dir apps/api migration:run
+      - name: Rehearse APG migration, backup, restore, and rollback on exact PostgreSQL 18.1
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -Eeuo pipefail
+          test "$DB_NAME" = irexpro_apg_scope_test
+          test "$(psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -Atc 'SHOW server_version_num')" = 180001
+          # Only this disposable CI service is modified. Reproduce the
+          # documented predecessor by applying the exact operator rollback.
+          docker cp scripts/apg/secure-forensics-export "$PG_CONTAINER:/tmp/apg-secure"
+          docker exec "$PG_CONTAINER" bash -ec 'command -v python3 >/dev/null || (apt-get update -qq && apt-get install -y --no-install-recommends python3)'
+          docker exec -e PGPASSWORD="$DB_PASSWORD" -e EXPORT_ROLE_PASSWORD="$DB_PASSWORD" -e ADMIN_DATABASE_URL="postgresql://postgres@127.0.0.1:5432/$DB_NAME" -e BACKUP_DIR=/tmp/apg-pg18-rehearsal "$PG_CONTAINER" bash -ec '
+            psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -v export_password="$EXPORT_ROLE_PASSWORD" -f /tmp/apg-secure/01-create-readonly-role.sql
+            psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f /tmp/apg-secure/production-pg18/rollback.sql
+            rc=0
+            bash /tmp/apg-secure/production-pg18/run-evidence.sh || rc=$?
+            cat "$BACKUP_DIR/pg18-migration-drill.log"
+            exit "$rc"
+          '
       - name: Set up deterministic synthetic fixture
         run: |
           set -Eeuo pipefail
