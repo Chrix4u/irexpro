@@ -540,6 +540,21 @@ test("opens LIVE policy as a scrollable native modal without changing Trade page
   await expect(trigger).toBeVisible();
   await expect(group.getByRole("status", { name: "Saved protection mode" })).toHaveText("Automatic Protection");
   await expect(group.getByRole("status", { name: "Current LIVE policy limits" })).toContainText("Up to 1 position");
+  // Both cards share a row of equal width on tablet and desktop,
+  // and reflow into a single column on narrow phones.
+  const cards = group.locator(".risk-settings__row");
+  await expect(cards).toHaveCount(2);
+  const first = (await cards.nth(0).boundingBox())!;
+  const second = (await cards.nth(1).boundingBox())!;
+  expect(Math.abs(first.width - second.width)).toBeLessThanOrEqual(2);
+  if (page.viewportSize()!.width >= 768) {
+    expect(Math.abs(first.y - second.y)).toBeLessThanOrEqual(2);
+    expect(second.x).toBeGreaterThan(first.x + first.width - 1);
+    expect(Math.abs(first.height - second.height)).toBeLessThanOrEqual(2);
+  } else {
+    expect(Math.abs(first.x - second.x)).toBeLessThanOrEqual(2);
+    expect(second.y).toBeGreaterThan(first.y + first.height - 1);
+  }
   await expect(page.getByRole("radio", { name: "Automatic Protection" })).toHaveCount(0);
   await daily.click();
   const dailyDialog = page.getByRole("dialog", { name: "Daily-loss protection" });

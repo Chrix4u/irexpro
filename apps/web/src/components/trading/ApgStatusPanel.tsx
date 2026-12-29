@@ -9,6 +9,7 @@
  */
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import './research-panels.css';
 
 interface ApgStatusResponse {
   operatingMode: 'DISABLED' | 'SHADOW' | 'DEMO_ACTIVE' | 'LIVE_REVIEW_REQUIRED';
@@ -79,51 +80,44 @@ export function ApgStatusPanel({ brokerConnectionId }: { brokerConnectionId?: st
     <section
       aria-labelledby="apg-status-heading"
       data-testid="apg-status-panel"
-      style={{
-        border: '1px solid #2a2f3a',
-        borderRadius: 10,
-        padding: '14px 16px',
-        background: '#141822',
-        color: '#e8eaf0',
-        fontSize: 14,
-      }}
+      className="research-panel apg-panel"
     >
-      <h3 id="apg-status-heading" style={{ margin: '0 0 8px', fontSize: 15 }}>
+      <h3 id="apg-status-heading" className="research-panel__heading">
         Adaptive Profit Guardian
       </h3>
       {error && (
-        <p data-testid="apg-status-error" style={{ color: '#f0b45a', margin: '4px 0' }}>
+        <p data-testid="apg-status-error" className="research-panel__error">
           Status unavailable ({error}). The guardian&apos;s trading behavior is unaffected —
           it runs server-side in Shadow mode by default.
         </p>
       )}
       {status && (
-        <div>
-          <p data-testid="apg-status-mode" style={{ margin: '4px 0' }}>
+        <div className="research-panel__details">
+          <p data-testid="apg-status-mode">
             Mode: <strong>{MODE_LABELS[status.operatingMode]}</strong>
             {status.operatingMode === 'SHADOW' && (
-              <span style={{ color: '#8b93a7' }}> — decisions are recorded as evidence only; nothing executes.</span>
+              <span className="research-panel__muted"> — decisions are recorded as evidence only; nothing executes.</span>
             )}
           </p>
-          <p data-testid="apg-status-evidence" style={{ margin: '4px 0', color: '#8b93a7' }}>
+          <p data-testid="apg-status-evidence" className="research-panel__muted">
             Recorded decisions:{' '}
             {Object.entries(status.evidence)
               .map(([mode, count]) => `${mode}: ${count}`)
               .join(' · ') || 'none yet'}
           </p>
           {status.models.length > 0 && (
-            <p data-testid="apg-status-models" style={{ margin: '4px 0', color: '#8b93a7' }}>
+            <p data-testid="apg-status-models" className="research-panel__muted">
               Models: {status.models.map((m) => `${m.version} (${m.qualification})`).join(', ')}
             </p>
           )}
-          <p style={{ margin: '4px 0 0', color: '#8b93a7', fontSize: 12 }}>
+          <p className="research-panel__note">
             Entry logic, sizing and the deployed profit protections are unchanged. The
             guardian only observes exits; no LIVE activation path exists in this subsystem.
           </p>
         </div>
       )}
       {!status && !error && (
-        <p data-testid="apg-status-loading" style={{ color: '#8b93a7', margin: '4px 0' }}>
+        <p data-testid="apg-status-loading" className="research-panel__muted">
           Loading guardian status…
         </p>
       )}

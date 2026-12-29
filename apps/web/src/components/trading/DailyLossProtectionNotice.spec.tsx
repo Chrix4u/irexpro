@@ -95,6 +95,22 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
     jest.useRealTimers();
   });
 
+  it("only enables the paired risk-card layout when LIVE policy content exists", async () => {
+    request.mockImplementation((path: string) => Promise.resolve(
+      path.includes("protection-settings?") ? { mode: "AUTOMATIC_PROTECTION" } : statusResponse(),
+    ));
+    const { rerender } = render(<DailyLossProtectionNotice accountType="DEMO" brokerConnectionId="account-a" />);
+    await act(async () => {});
+    const group = screen.getByRole("region", { name: "Risk settings" });
+    expect(group.querySelector(".risk-settings__cards")).not.toHaveClass("risk-settings__cards--paired");
+    rerender(<DailyLossProtectionNotice accountType="LIVE" brokerConnectionId="account-a"
+      livePolicySettings={<div className="risk-settings__row">Mock LIVE policy</div>} />);
+    await act(async () => {});
+    const liveGroup = screen.getByRole("region", { name: "Risk settings" });
+    expect(liveGroup.querySelector(".risk-settings__cards")).toHaveClass("risk-settings__cards--paired");
+    expect(liveGroup.querySelectorAll(".risk-settings__row")).toHaveLength(2);
+  });
+
   it("shows only the selected mode until the owner opens Edit", async () => {
     request.mockImplementation((path: string) => Promise.resolve(
       path.includes("protection-settings?") ? { mode: "AUTOMATIC_PROTECTION" } : statusResponse(),

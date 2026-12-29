@@ -115,8 +115,10 @@ function AccountProtection({ livePolicySettings, ...props }: {
   return <div className="loss-protection">
     <section className="risk-settings" aria-label="Risk settings">
       <h3>Risk settings</h3>
-      <ProtectionSettings {...props} onSaved={() => setRevision(n => n + 1)} />
-      {livePolicySettings}
+      <div className={livePolicySettings ? "risk-settings__cards risk-settings__cards--paired" : "risk-settings__cards"}>
+        <ProtectionSettings {...props} onSaved={() => setRevision(n => n + 1)} />
+        {livePolicySettings}
+      </div>
     </section>
     <AccountNotice key={revision} {...props} />
   </div>;
