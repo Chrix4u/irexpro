@@ -6,6 +6,11 @@ import { setAccessToken } from '@/lib/api';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AdaptiveTradingIntelligencePanel } from './AdaptiveTradingIntelligencePanel';
 
+Object.defineProperties(HTMLDialogElement.prototype, {
+  showModal: { configurable: true, value(this: HTMLDialogElement) { this.setAttribute('open', ''); } },
+  close: { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute('open'); } },
+});
+
 function mockFetch(body: unknown, ok = true) {
   const globalRef = globalThis as { fetch?: unknown };
   globalRef.fetch = jest.fn(async (_url, init?: RequestInit) => ({
@@ -108,11 +113,42 @@ describe('AdaptiveTradingIntelligencePanel', () => {
     render(<AdaptiveTradingIntelligencePanel accountType="DEMO" />);
     await screen.findByTestId('ati-status-mode');
     expect(screen.queryByTestId('ati-forecast-panel')).toBeNull();
-    fireEvent.click(screen.getByTestId('ati-forecast-toggle'));
+    const toggle = screen.getByTestId('ati-forecast-toggle');
+    expect(toggle).toHaveAccessibleName('Show multi-horizon forecasts');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const region = document.getElementById(toggle.getAttribute('aria-controls')!);
+    expect(region).toHaveAttribute('hidden');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAccessibleName('Hide multi-horizon forecasts');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(region).not.toHaveAttribute('hidden');
     expect(screen.getByTestId('ati-forecast-panel')).toBeInTheDocument();
     expect(screen.getByTestId('ati-forecast-table-EURUSD')).toHaveTextContent('5m');
     expect(screen.getByTestId('ati-forecast-table-EURUSD')).toHaveTextContent('48%');
     expect(screen.getByTestId('ati-forecast-panel')).toHaveTextContent(/risk of loss/i);
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('ati-forecast-panel')).toBeNull();
+  });
+
+  test('configuration uses an accessible modal and cancel restores focus without saving', async () => {
+    mockFetch(STATUS);
+    render(<AdaptiveTradingIntelligencePanel accountType="LIVE" />);
+    const trigger = await screen.findByTestId('ati-settings-open');
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole('dialog', { name: /Adaptive Trading Intelligence configuration — LIVE/ });
+    expect(dialog).toHaveAttribute('open');
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+    fireEvent.click(screen.getByTestId('ati-mode-TREND_TRADING'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByTestId('ati-status-preference')).toHaveTextContent('Intelligent Automatic');
+    expect((globalThis.fetch as jest.Mock).mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
   });
 
   test('the settings modal edits the per-account-type strategy preference (§9)', async () => {

@@ -15,7 +15,9 @@
  *    Extended Trading) with INDEPENDENT DEMO and LIVE preference sets —
  *    the preference only narrows what the selector may choose.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
+import { RiskSettingsDialog } from './RiskSettingsDialog';
+import './research-panels.css';
 import { api } from '@/lib/api';
 
 export interface AtiHorizonView {
@@ -195,6 +197,9 @@ export function AdaptiveTradingIntelligencePanel({
   const [error, setError] = useState<string | null>(null);
   const [forecastOpen, setForecastOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const forecastId = useId();
+  const headingId = useId();
+  const settingsTrigger = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (previewStatus) {
@@ -236,82 +241,81 @@ export function AdaptiveTradingIntelligencePanel({
   const forecasts = (status?.forecasts ?? []).filter((f) => f.accountType === accountType);
   return (
     <section
-      aria-labelledby="ati-status-heading"
+      aria-labelledby={headingId}
       data-testid="ati-status-panel"
-      style={{
-        border: '1px solid #2a2f3a',
-        borderRadius: 10,
-        padding: '14px 16px',
-        background: '#141822',
-        color: '#e8eaf0',
-        fontSize: 14,
-      }}
+      className="research-panel ati-panel"
     >
-      <h3 id="ati-status-heading" style={{ margin: '0 0 8px', fontSize: 15 }}>
-        Adaptive Trading Intelligence
-      </h3>
+      <h3 id={headingId} className="research-panel__heading">Adaptive Trading Intelligence</h3>
 
       {error && (
-        <p data-testid="ati-status-error" style={{ color: '#f0b45a', margin: '4px 0' }}>
+        <p data-testid="ati-status-error" className="research-panel__error">
           Status unavailable ({error}). Trading behavior is unaffected — the ATI layer runs
           server-side and never bypasses the entry/exit pipelines.
         </p>
       )}
 
       {status && (
-        <div>
-          <p data-testid="ati-status-mode" style={{ margin: '4px 0' }}>
-            {accountType} mode:{' '}
-            <strong>
-              {accountType === 'LIVE' ? status.operatingMode.live : status.operatingMode.demo}
-            </strong>{' '}
-            · research tier <strong>{status.researchMode}</strong> · LIVE execution is
-            structurally unavailable from this subsystem.
-          </p>
-          <p data-testid="ati-status-engine" style={{ margin: '4px 0' }}>
-            Prediction engine: <strong>{status.mhpe.tier}</strong>
-            {status.mhpe.registryVersion ? ` (${status.mhpe.registryVersion})` : ''} · horizons{' '}
-            {status.mhpe.horizons.join('/')} min · decisions so far {status.stats.decisions}.
-          </p>
-          <p data-testid="ati-status-preference" style={{ margin: '4px 0 10px' }}>
-            Your {accountType} strategy preference:{' '}
-            <strong>
-              {STRATEGY_MODES.find((m) => m.value === (accountType === 'LIVE' ? status.userPreference.live : status.userPreference.demo))?.label ?? 'Intelligent Automatic'}
-            </strong>{' '}
+        <div className="ati-panel__body">
+          <div className="ati-panel__overview">
+            <p data-testid="ati-status-mode">
+              {accountType} mode:{' '}
+              <strong>
+                {accountType === 'LIVE' ? status.operatingMode.live : status.operatingMode.demo}
+              </strong>{' '}
+              · research tier <strong>{status.researchMode}</strong> · LIVE execution is
+              structurally unavailable from this subsystem.
+            </p>
+            <p data-testid="ati-status-engine" className="research-panel__muted">
+              Prediction engine: <strong>{status.mhpe.tier}</strong>
+              {status.mhpe.registryVersion ? ` (${status.mhpe.registryVersion})` : ''} · horizons{' '}
+              {status.mhpe.horizons.join('/')} min · decisions so far {status.stats.decisions}.
+            </p>
+          </div>
+
+          <div className="ati-panel__preference">
+            <p data-testid="ati-status-preference">
+              <span className="ati-panel__preference-label">Your {accountType} strategy preference:</span>{' '}
+              <strong>
+                {STRATEGY_MODES.find((m) => m.value === (accountType === 'LIVE' ? status.userPreference.live : status.userPreference.demo))?.label ?? 'Intelligent Automatic'}
+              </strong>
+            </p>
             <button
+              ref={settingsTrigger}
               type="button"
+              className="research-button research-button--secondary"
               data-testid="ati-settings-open"
+              aria-haspopup="dialog"
+              aria-expanded={settingsOpen}
               onClick={() => setSettingsOpen(true)}
-              style={{ marginLeft: 8, fontSize: 13 }}
             >
-              Configure…
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+                <path d="M4 7h8m4 0h4M4 12h3m4 0h9M4 17h12" />
+                <circle cx="14" cy="7" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="18" cy="17" r="2" />
+              </svg>
+              Configure
             </button>
-          </p>
+          </div>
 
           {positions.length > 0 ? (
-            <div data-testid="ati-positions">
+            <div data-testid="ati-positions" className="ati-panel__positions">
               {positions.map((p) => (
                 <div
                   key={p.positionId}
                   data-testid={`ati-position-${p.positionId}`}
-                  style={{
-                    borderTop: '1px solid #232837',
-                    paddingTop: 8,
-                    marginTop: 8,
-                  }}
+                  className="ati-panel__position"
                 >
-                  <p style={{ margin: '2px 0' }}>
+                  <p>
                     <strong>{p.family ?? '—'}</strong> · state {p.lifecycleState} · net{' '}
                     <strong>{r(p.currentNetR)}</strong> (peak {r(p.peakNetR)}, retention{' '}
                     {p.profitRetention === null ? '—' : pct(p.profitRetention)})
                   </p>
-                  <p style={{ margin: '2px 0' }}>
+                  <p>
                     Market view {p.dominantDirection ?? '—'} ({pct(p.dominantConfidence)}) ·
                     continuation {pct(p.continuationProbability30)} · reversal{' '}
                     {pct(p.reversalProbability30)} · expected net 5/15/30m:{' '}
                     {r(p.expectedNetR.h5)} / {r(p.expectedNetR.h15)} / {r(p.expectedNetR.h30)}
                   </p>
-                  <p style={{ margin: '2px 0' }}>
+                  <p>
                     Recommended next action:{' '}
                     <strong>{ACTION_LABELS[p.recommendedAction] ?? p.recommendedAction}</strong>
                     {p.counterEvaluation ? ` · counter: ${p.counterEvaluation.kind}` : ''} —{' '}
@@ -321,86 +325,93 @@ export function AdaptiveTradingIntelligencePanel({
               ))}
             </div>
           ) : (
-            <p data-testid="ati-positions-empty" style={{ margin: '4px 0' }}>
+            <p data-testid="ati-positions-empty" className="research-panel__muted">
               No {accountType} positions under adaptive management right now.
             </p>
           )}
 
           <button
             type="button"
+            className="research-button ati-panel__forecast-toggle"
             data-testid="ati-forecast-toggle"
             aria-expanded={forecastOpen}
+            aria-controls={forecastId}
             onClick={() => setForecastOpen((v) => !v)}
-            style={{ marginTop: 10, fontSize: 13 }}
           >
-            {forecastOpen ? 'Hide' : 'Show'} multi-horizon forecasts
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 3v18h18M6 15l4-5 4 3 6-7" />
+            </svg>
+            <span>{forecastOpen ? 'Hide' : 'Show'} multi-horizon forecasts</span>
+            <svg className="ati-panel__chevron" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
           </button>
 
-          {forecastOpen && (
-            <div data-testid="ati-forecast-panel" style={{ marginTop: 8 }}>
-              {forecasts.length === 0 && (
-                <p style={{ color: '#9aa3b5', margin: '4px 0' }}>
-                  No live forecasts yet (the engine computes one shared snapshot per instrument
-                  per minute while positions are observed).
-                </p>
-              )}
-              {forecasts.map((f) => (
-                <div key={`${f.brokerConnectionId ?? ''}:${f.instrument}`} style={{ marginBottom: 10 }}>
-                  <p style={{ margin: '2px 0' }}>
-                    <strong>{f.instrument}</strong> · {f.dominantDirection ?? '—'} · as of{' '}
-                    {f.observedAtISO ?? '—'}
+          <div id={forecastId} hidden={!forecastOpen}>
+            {forecastOpen && (
+              <div data-testid="ati-forecast-panel" className="ati-panel__forecasts">
+                {forecasts.length === 0 && (
+                  <p className="research-panel__muted">
+                    No live forecasts yet (the engine computes one shared snapshot per instrument
+                    per minute while positions are observed).
                   </p>
-                  <table
-                    data-testid={`ati-forecast-table-${f.instrument}`}
-                    style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}
-                  >
-                    <thead>
-                      <tr style={{ textAlign: 'left', color: '#9aa3b5' }}>
-                        <th style={{ padding: '2px 6px' }}>Horizon</th>
-                        <th style={{ padding: '2px 6px' }}>Bull/Bear/Neutral</th>
-                        <th style={{ padding: '2px 6px' }}>E[move]</th>
-                        <th style={{ padding: '2px 6px' }}>E[net]</th>
-                        <th style={{ padding: '2px 6px' }}>σ</th>
-                        <th style={{ padding: '2px 6px' }}>Cont./Rev.</th>
-                        <th style={{ padding: '2px 6px' }}>E[MFE]/E[MAE]</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(f.horizons ?? []).map((h) => (
-                        <tr key={h.horizonMinutes} style={{ borderTop: '1px solid #232837' }}>
-                          <td style={{ padding: '2px 6px' }}>{h.horizonMinutes}m</td>
-                          <td style={{ padding: '2px 6px' }}>
-                            {pct(h.bullishProbability)} / {pct(h.bearishProbability)} /{' '}
-                            {pct(h.neutralProbability)}
-                          </td>
-                          <td style={{ padding: '2px 6px' }}>{h.expectedMovePips.toFixed(1)}p</td>
-                          <td style={{ padding: '2px 6px' }}>{r(h.expectedNetReturnR)}</td>
-                          <td style={{ padding: '2px 6px' }}>{h.moveSigmaPips.toFixed(1)}p</td>
-                          <td style={{ padding: '2px 6px' }}>
-                            {pct(h.continuationProbability)} / {pct(h.reversalProbability)}
-                          </td>
-                          <td style={{ padding: '2px 6px' }}>
-                            {h.expectedMfeAtr.toFixed(2)} / {h.expectedMaeAtr.toFixed(2)} ATR
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ))}
-              <p style={{ color: '#9aa3b5', fontSize: 12, margin: '4px 0' }}>
-                Forecasts are research projections (expected net return uses the reference
-                1.5×ATR stop and full round-trip research costs). Past performance does not
-                guarantee future results. Forex trading involves risk of loss.
-              </p>
-            </div>
-          )}
+                )}
+                {forecasts.map((f) => (
+                  <div key={`${f.brokerConnectionId ?? ''}:${f.instrument}`} className="ati-panel__instrument">
+                    <p>
+                      <strong>{f.instrument}</strong> · {f.dominantDirection ?? '—'} · as of{' '}
+                      {f.observedAtISO ?? '—'}
+                    </p>
+                    <div className="ati-panel__table-scroll" role="region" aria-label={`${f.instrument} multi-horizon forecasts`} tabIndex={0}>
+                      <table data-testid={`ati-forecast-table-${f.instrument}`} className="ati-panel__table">
+                        <thead>
+                          <tr>
+                            <th scope="col">Horizon</th>
+                            <th scope="col">Bull/Bear/Neutral</th>
+                            <th scope="col">E[move]</th>
+                            <th scope="col">E[net]</th>
+                            <th scope="col">σ</th>
+                            <th scope="col">Cont./Rev.</th>
+                            <th scope="col">E[MFE]/E[MAE]</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(f.horizons ?? []).map((h) => (
+                            <tr key={h.horizonMinutes}>
+                              <td>{h.horizonMinutes}m</td>
+                              <td>
+                                {pct(h.bullishProbability)} / {pct(h.bearishProbability)} /{' '}
+                                {pct(h.neutralProbability)}
+                              </td>
+                              <td>{h.expectedMovePips.toFixed(1)}p</td>
+                              <td>{r(h.expectedNetReturnR)}</td>
+                              <td>{h.moveSigmaPips.toFixed(1)}p</td>
+                              <td>
+                                {pct(h.continuationProbability)} / {pct(h.reversalProbability)}
+                              </td>
+                              <td>{h.expectedMfeAtr.toFixed(2)} / {h.expectedMaeAtr.toFixed(2)} ATR</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ))}
+                <p className="research-panel__note">
+                  Forecasts are research projections (expected net return uses the reference
+                  1.5×ATR stop and full round-trip research costs). Past performance does not
+                  guarantee future results. Forex trading involves risk of loss.
+                </p>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
       {settingsOpen && status && (
         <AtiSettingsModal
           preview={Boolean(previewStatus)}
+          triggerRef={settingsTrigger}
           onSaved={(value) => setStatus((previous) => previous ? { ...previous, userPreference: { ...previous.userPreference, [accountType === 'LIVE' ? 'live' : 'demo']: value } } : previous)}
           accountType={accountType}
           initial={
@@ -415,12 +426,14 @@ export function AdaptiveTradingIntelligencePanel({
 
 function AtiSettingsModal({
   preview,
+  triggerRef,
   onSaved,
   accountType,
   initial,
   onClose,
 }: {
   preview: boolean;
+  triggerRef: RefObject<HTMLButtonElement | null>;
   onSaved: (value: string) => void;
   accountType: 'DEMO' | 'LIVE';
   initial: string;
@@ -430,6 +443,8 @@ function AtiSettingsModal({
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (closeTimer.current) clearTimeout(closeTimer.current); }, []);
 
   const save = async () => {
     setSaving(true);
@@ -446,7 +461,7 @@ function AtiSettingsModal({
       }
       onSaved(mode);
       setSaved(true);
-      setTimeout(onClose, 700);
+      closeTimer.current = setTimeout(onClose, 700);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -455,54 +470,24 @@ function AtiSettingsModal({
   };
 
   return (
-    <div
-      data-testid="ati-settings-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Adaptive Trading Intelligence configuration"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(6,8,12,0.72)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 60,
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <RiskSettingsDialog
+      title={`Adaptive Trading Intelligence configuration — ${accountType}`}
+      description={`The strategy preference narrows what the selector may choose for ${accountType} positions. Operational modes (research/SHADOW/DEMO) stay deploy-controlled; LIVE execution is never available from this panel.`}
+      testId="ati-settings-modal"
+      className="ati-settings-dialog"
+      triggerRef={triggerRef}
+      busy={saving}
+      onClose={onClose}
     >
-      <div
-        style={{
-          background: '#141822',
-          border: '1px solid #2a2f3a',
-          borderRadius: 10,
-          padding: '18px 20px',
-          width: 'min(560px, calc(100vw - 32px))',
-          color: '#e8eaf0',
-        }}
-      >
-        <h4 style={{ margin: '0 0 6px' }}>Adaptive Trading Intelligence — {accountType}</h4>
-        <p style={{ color: '#9aa3b5', fontSize: 13, margin: '0 0 12px' }}>
-          The strategy preference narrows what the selector may choose for {accountType}{' '}
-          positions. Operational modes (research/SHADOW/DEMO) stay deploy-controlled; LIVE
-          execution is never available from this panel.
-        </p>
-        <div role="radiogroup" aria-label={`Strategy mode for ${accountType}`}>
+      <div className="ati-settings-dialog__content">
+        <fieldset className="ati-settings-dialog__choices" disabled={saving || saved}>
+          <legend>Strategy mode for {accountType}</legend>
           {STRATEGY_MODES.map((m) => (
             <label
               key={m.value}
               data-testid={`ati-mode-${m.value}`}
-              style={{
-                display: 'block',
-                padding: '8px 10px',
-                margin: '6px 0',
-                border: `1px solid ${mode === m.value ? '#4f7cff' : '#2a2f3a'}`,
-                borderRadius: 8,
-                cursor: 'pointer',
-                fontSize: 13,
-              }}
+              data-selected={mode === m.value}
+              className="ati-settings-dialog__choice"
             >
               <input
                 type="radio"
@@ -510,31 +495,35 @@ function AtiSettingsModal({
                 value={m.value}
                 checked={mode === m.value}
                 onChange={() => setMode(m.value)}
-              />{' '}
-              <strong>{m.label}</strong>
-              <span style={{ color: '#9aa3b5' }}> — {m.hint}</span>
+              />
+              <span className="ati-settings-dialog__choice-copy">
+                <strong>{m.label}</strong>
+                <span>{m.hint}</span>
+              </span>
             </label>
           ))}
-        </div>
+        </fieldset>
         {error && (
-          <p data-testid="ati-settings-error" style={{ color: '#f0b45a', margin: '8px 0 0' }}>
+          <p data-testid="ati-settings-error" className="research-panel__error" role="alert">
             Save failed ({error}). Nothing changed.
           </p>
         )}
-        <div style={{ marginTop: 14, display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-          <button type="button" onClick={onClose} disabled={saving}>
+        {saved && <p className="ati-settings-dialog__saved" role="status">Preference saved.</p>}
+        <div className="ati-settings-dialog__actions">
+          <button className="research-button research-button--secondary" type="button" onClick={onClose} disabled={saving}>
             Cancel
           </button>
           <button
+            className="research-button research-button--primary"
             type="button"
             data-testid="ati-settings-save"
             onClick={() => void save()}
-            disabled={saving || mode === initial}
+            disabled={saving || saved || mode === initial}
           >
             {saved ? 'Saved' : saving ? 'Saving…' : 'Save preference'}
           </button>
         </div>
       </div>
-    </div>
+    </RiskSettingsDialog>
   );
 }

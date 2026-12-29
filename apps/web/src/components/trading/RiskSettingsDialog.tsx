@@ -2,13 +2,15 @@
 
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 
-export function RiskSettingsDialog({ title, description, busy, triggerRef, onClose, children }: {
+export function RiskSettingsDialog({ title, description, busy, triggerRef, onClose, children, className, testId }: {
   title: string;
   description: string;
   busy: boolean;
   triggerRef: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
   children: ReactNode;
+  className?: string;
+  testId?: string;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -28,7 +30,7 @@ export function RiskSettingsDialog({ title, description, busy, triggerRef, onClo
   }, [triggerRef]);
 
   return (
-    <dialog ref={dialogRef} className="live-policy-modal" aria-labelledby={titleId}
+    <dialog ref={dialogRef} className={["live-policy-modal", className].filter(Boolean).join(" ")} data-testid={testId} aria-labelledby={titleId}
       aria-describedby={descriptionId} onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
       <header className="live-policy-modal__header">
         <div>
