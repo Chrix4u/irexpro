@@ -802,6 +802,7 @@ async function main() {
       "CreateApgDecisionEvidence1796300000000",
       "CreateAtiStores1796400000000",
       "CreateF6bShadowEvidence1798500000000",
+      "CreateSphShadowEvidence1798600000000",
       "AddProviderQuoteHistoricalFinalization1798700000000",
     ];
     assert(
@@ -931,6 +932,21 @@ async function main() {
         JSON.stringify(["trg_f6b_shadow_append_only"]),
       "F6B SHADOW append-only trigger must be enabled",
     );
+    const sphLedger = await migratedSnapshot.query(
+      "SELECT to_regclass('trading.sph_shadow_evidence') IS NOT NULL AS present",
+    );
+    assert(
+      sphLedger.rows[0].present === true,
+      "SPH-001 SHADOW evidence table must be present",
+    );
+    const sphTrigger = await migratedSnapshot.query(
+      "SELECT tgname FROM pg_trigger WHERE tgrelid='trading.sph_shadow_evidence'::regclass AND NOT tgisinternal AND tgenabled='O' ORDER BY tgname",
+    );
+    assert(
+      JSON.stringify(sphTrigger.rows.map((row) => row.tgname)) ===
+        JSON.stringify(["trg_sph_shadow_append_only"]),
+      "SPH-001 SHADOW append-only trigger must be enabled",
+    );
     await migratedSnapshot.end();
     assert(
       positionIdentityColumn.rows.length === 1 &&
@@ -939,6 +955,75 @@ async function main() {
       "counted position identity migration must be present and nullable",
     );
     await releaseFence();
+
+    // Review finding 1 (ordered apply/rollback/reapply): the new reviewed
+    // migration must roll back and reapply cleanly on this disposable
+    // database, re-arming its append-only trigger each time. The drill uses
+    // the PACKAGED compiled migration (never the checkout) and the same
+    // minimal query-runner contract as the fixture. It runs after the
+    // ledger assertions and before the ledger negatives, which rebuild the
+    // synthetic ledger from scratch anyway.
+    {
+      const sphModule = require(path.join(
+        args.apiRoot,
+        "dist/database/migrations",
+        "1798600000000-CreateSphShadowEvidence.js",
+      ));
+      const SphMigration = Object.values(sphModule).find(
+        (value) => typeof value === "function",
+      );
+      if (!SphMigration) fail("SPH migration class missing from packaged dist");
+      const drillClient = await connectTo(UPGRADE_DB);
+      const runner = {
+        query: (sql, params) => drillClient.query(sql, params),
+      };
+      const instance = new SphMigration();
+      const sphPresent = async () =>
+        (
+          await drillClient.query(
+            "SELECT to_regclass('trading.sph_shadow_evidence') IS NOT NULL AS present",
+          )
+        ).rows[0].present === true;
+      const sphTriggerArmed = async () =>
+        JSON.stringify(
+          (
+            await drillClient.query(
+              "SELECT tgname FROM pg_trigger WHERE tgrelid='trading.sph_shadow_evidence'::regclass AND NOT tgisinternal AND tgenabled='O' ORDER BY tgname",
+            )
+          ).rows.map((row) => row.tgname),
+        ) === JSON.stringify(["trg_sph_shadow_append_only"]);
+      assert(await sphPresent(), "SPH drill: table present after ordered apply");
+      await instance.down(runner);
+      assert(!(await sphPresent()), "SPH drill: rollback removes the table");
+      assert(!(await sphTriggerArmed()), "SPH drill: rollback removes the trigger");
+      await instance.up(runner);
+      assert(await sphPresent(), "SPH drill: reapply recreates the table");
+      assert(await sphTriggerArmed(), "SPH drill: reapply re-arms the trigger");
+      // Adversarial: the trigger must actually refuse mutation of a row.
+      await drillClient.query(
+        `INSERT INTO trading.sph_shadow_evidence
+         (trade_id, user_id, broker_connection_id, account_type, phase,
+          decision_at, operating_mode, payload, observed_at)
+         VALUES ('11111111-1111-1111-1111-111111111111',
+                 '22222222-2222-2222-2222-222222222222',
+                 '33333333-3333-3333-3333-333333333333',
+                 'DEMO', 'DECISION', '2026-12-30T00:00:00Z', 'SHADOW',
+                 '{}'::jsonb, '2026-12-30T00:00:00Z')`,
+      );
+      for (const mutation of [
+        "UPDATE trading.sph_shadow_evidence SET payload='{\"x\":1}'::jsonb",
+        "DELETE FROM trading.sph_shadow_evidence",
+      ]) {
+        let refused = false;
+        try {
+          await drillClient.query(mutation);
+        } catch {
+          refused = true; // append-only trigger raised
+        }
+        assert(refused, "SPH drill: append-only trigger must refuse " + mutation);
+      }
+      await drillClient.end();
+    }
 
     // Negative: a tampered (non-prefix) ledger refuses the upgrade.
     const tamper = await connectTo(UPGRADE_DB);
