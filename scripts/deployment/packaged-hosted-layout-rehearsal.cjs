@@ -796,6 +796,7 @@ async function main() {
       "CreateLiveDailyLossRecovery1796280001000",
       "CreateApgDecisionEvidence1796300000000",
       "CreateAtiStores1796400000000",
+      "CreateF6bShadowEvidence1798500000000",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),
@@ -908,6 +909,21 @@ async function main() {
           "trg_daily_loss_protection_settings_audit_append_only",
         ]),
       "daily-loss protection append-only triggers must be enabled",
+    );
+    const f6bLedger = await migratedSnapshot.query(
+      "SELECT to_regclass('trading.f6b_shadow_evidence') IS NOT NULL AS present",
+    );
+    assert(
+      f6bLedger.rows[0].present === true,
+      "standalone F6B SHADOW evidence table must be present",
+    );
+    const f6bTrigger = await migratedSnapshot.query(
+      "SELECT tgname FROM pg_trigger WHERE tgrelid='trading.f6b_shadow_evidence'::regclass AND NOT tgisinternal AND tgenabled='O' ORDER BY tgname",
+    );
+    assert(
+      JSON.stringify(f6bTrigger.rows.map((row) => row.tgname)) ===
+        JSON.stringify(["trg_f6b_shadow_append_only"]),
+      "F6B SHADOW append-only trigger must be enabled",
     );
     await migratedSnapshot.end();
     assert(
