@@ -161,6 +161,7 @@ import { ApgIntegrationService } from './modules/trading/apg/apg-integration.ser
 import { ApgGuardianService } from './modules/trading/apg/apg-guardian.service';
 import { ApgTrailProtectionService } from './modules/trading/apg/trail-protection';
 import { AtiOrchestratorService } from './modules/trading/ati/ati-orchestrator.service';
+import { F6bShadowObserverService } from './modules/trading/f6b/f6b-shadow-observer.service';
 
 /** The real feature-module graph — identical to AppModule's import list. */
 function realFeatureModules() {
@@ -264,6 +265,7 @@ describe('IREX-ATI-001 — production composition: the 5s loop actually invokes 
   let loop: LiveDemoProfitProtectionService;
   let apgObserveSpy: jest.SpyInstance;
   let atiObserveSpy: jest.SpyInstance;
+  let f6bObserveSpy: jest.SpyInstance;
   let closeTradeSpy: jest.SpyInstance;
 
   beforeAll(async () => {
@@ -319,10 +321,18 @@ describe('IREX-ATI-001 — production composition: the 5s loop actually invokes 
     atiObserveSpy = jest
       .spyOn(moduleRef.get(AtiOrchestratorService), 'observePosition')
       .mockResolvedValue(undefined);
+    f6bObserveSpy = jest
+      .spyOn(moduleRef.get(F6bShadowObserverService), 'observePosition')
+      .mockResolvedValue(undefined);
   }, 120000);
 
   afterAll(async () => {
     if (moduleRef) await moduleRef.close();
+  });
+
+  it('the composed loop resolves the standalone F6B observer singleton', () => {
+    const internals = loop as unknown as { f6bShadow?: F6bShadowObserverService };
+    expect(internals.f6bShadow).toBe(moduleRef.get(F6bShadowObserverService));
   });
 
   it('the composed loop carries REAL APG/ATI observer instances (not undefined)', () => {
@@ -349,6 +359,23 @@ describe('IREX-ATI-001 — production composition: the 5s loop actually invokes 
 
     expect(apgObserveSpy).toHaveBeenCalledTimes(1);
     expect(atiObserveSpy).toHaveBeenCalledTimes(1);
+    expect(f6bObserveSpy).toHaveBeenCalledTimes(1);
+    expect(f6bObserveSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tradeId: TRADE_ID,
+        userId: USER_ID,
+        brokerConnectionId: CONNECTION_ID,
+        accountType: 'DEMO',
+        admission: expect.objectContaining({
+          originalStop: 1.097,
+          originalTarget: 1.106,
+          riskPnl: 15,
+          direction: 'BUY',
+          entry: 1.1,
+        }),
+        mark: expect.objectContaining({ netPnl: 3.5 }),
+      }),
+    );
 
     const apgInput = apgObserveSpy.mock.calls[0][0] as Record<string, unknown>;
     expect(apgInput).toMatchObject({
