@@ -1,0 +1,47 @@
+bars=1320 window=2026-12-29T00:00:00Z..2026-12-29T21:59:00Z
+day open=1.43492 high=1.44124 low=1.43406 last=1.44067
+net change=+57.5 pips  range=71.8 pips
+position of close in range: 92%
+
+M5 bars=132
+
+H1 candles (UTC): open->close change in pips, direction
+  0000: 1.43492->1.43444   -4.8 pips  range=  8.7
+  0100: 1.43447->1.43490   +4.3 pips  range= 12.2
+  0200: 1.43490->1.43575   +8.5 pips  range= 11.7
+  0300: 1.43573->1.43638   +6.5 pips  range= 14.5
+  0400: 1.43640->1.43620   -2.0 pips  range=  6.1
+  0500: 1.43619->1.43616   -0.3 pips  range=  5.6
+  0600: 1.43615->1.43631   +1.6 pips  range=  6.3
+  0700: 1.43631->1.43711   +8.0 pips  range= 23.6
+  0800: 1.43712->1.43605  -10.7 pips  range= 20.3
+  0900: 1.43603->1.43547   -5.6 pips  range= 19.3
+  1000: 1.43552->1.43700  +14.8 pips  range= 22.5
+  1100: 1.43700->1.43711   +1.1 pips  range= 11.1
+  1200: 1.43712->1.43733   +2.1 pips  range= 11.0
+  1300: 1.43734->1.43858  +12.4 pips  range= 19.4
+  1400: 1.43862->1.43801   -6.1 pips  range= 22.8
+  1500: 1.43799->1.43949  +15.0 pips  range= 24.4
+  1600: 1.43950->1.43974   +2.4 pips  range= 15.1
+  1700: 1.43975->1.43974   -0.1 pips  range=  7.5
+  1800: 1.43976->1.44029   +5.3 pips  range= 12.6
+  1900: 1.44029->1.44107   +7.8 pips  range=  9.7
+  2000: 1.44109->1.44106   -0.3 pips  range=  6.0
+  2100: 1.44106->1.44067   -3.9 pips  range=  7.3
+
+M15 closes sequence (pips vs previous):
+  up M15 bars: 48/88 (55%)
+
+Hypothetical BUY at every minute close (next 15 min / 60 min):
+  favorable 15m: median=2.8 p95=9.9 pips
+  adverse   15m: median=-2.3 p5=-8.7 pips
+  favorable 60m: median=7.5 p95=20.6 pips
+  adverse   60m: median=-4.0 p5=-16.0 pips
+
+  minutes where a BUY never reached +2.0 pips within 15m: 478/1305 (37%)
+  minutes where a BUY never reached +2.0 pips within 60m: 135/1260 (11%)
+  minutes where a BUY never reached +1.0 pip within 15m: 225/1305 (17%)
+  minutes where a BUY reached -7.0 pips within 60m: 343/1260 (27%)
+
+M1+M5 BUY-aligned minutes (M5 EMA12>EMA26 AND 3 consecutive up M1 bars): 11/102 M5 bars (11%)
+  adverse 60m at those entries: median=-5.5 p5=-17.7 pips; 43% reached -7 pips
