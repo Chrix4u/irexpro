@@ -57,6 +57,7 @@ import { evaluatePepperstoneHighPeakGivebackShadow } from './pepperstone-high-pe
 // from execution/reconciliation.
 import { ApgIntegrationService } from '../../trading/apg/apg-integration.service';
 import { AtiOrchestratorService } from '../../trading/ati/ati-orchestrator.service';
+import { F6bShadowObserverService } from '../../trading/f6b/f6b-shadow-observer.service';
 import {
   evaluatePepperstoneDemoRolloverExposure,
   isForexFinalTenMinutesBeforeRollover,
@@ -553,6 +554,9 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
   /** IREX-ATI-001 optional observer token (absent in isolated tests). */
   private readonly atiOrchestrator?: AtiOrchestratorService;
 
+  /** Independent forward-only F6B observation; no order authority. */
+  private readonly f6bShadow?: F6bShadowObserverService;
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly brokerService: BrokerService,
@@ -562,9 +566,11 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
     private readonly protectedRunnerOrchestrator?: DemoProtectedProfitRunnerOrchestrator,
     @Optional() apgIntegration?: ApgIntegrationService,
     @Optional() atiOrchestrator?: AtiOrchestratorService,
+    @Optional() f6bShadow?: F6bShadowObserverService,
   ) {
     this.apgIntegration = apgIntegration ?? undefined;
     this.atiOrchestrator = atiOrchestrator ?? undefined;
+    this.f6bShadow = f6bShadow ?? undefined;
   }
 
   onModuleInit(): void {
@@ -843,6 +849,46 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
                     lastObservedAt: markTime,
                   },
                   observedAt,
+                })
+                .catch(() => undefined);
+            }
+
+            // Standalone F6B uses the authoritative admission prices, NOT the
+            // broker's mutable protective orders. Research only, independently
+            // contained and never awaited by the trading/protection loop.
+            if (
+              this.f6bShadow &&
+              trade.opened_at &&
+              trade.account_currency &&
+              sameLiveFxInstrument(position.instrument, trade.instrument) &&
+              position.direction === trade.direction &&
+              finite(position.lotSize) === finite(trade.lot_size) &&
+              finite(position.openPrice) === finite(trade.fill_price)
+            ) {
+              void this.f6bShadow
+                .observePosition({
+                  tradeId: trade.trade_id,
+                  userId: trade.user_id,
+                  brokerConnectionId: trade.broker_connection_id,
+                  accountType: accountMode as 'DEMO' | 'LIVE',
+                  admission: {
+                    openedAtMs: new Date(trade.opened_at).getTime(),
+                    direction: trade.direction,
+                    entry: finite(trade.fill_price) ?? 0,
+                    originalStop: finite(trade.stop_loss) ?? 0,
+                    originalTarget: finite(trade.take_profit) ?? 0,
+                    riskPnl: finite(trade.initial_risk_pnl) ?? 0,
+                    lotSize: finite(trade.lot_size) ?? 0,
+                    instrument: trade.instrument.toUpperCase(),
+                    currency: trade.account_currency,
+                  },
+                  observedAt,
+                  mark: {
+                    observedAtMs: position.markObservedAt?.getTime() ?? null,
+                    stale: position.markIsStale ?? false,
+                    price: finite(position.currentPrice),
+                    netPnl: currentPnl,
+                  },
                 })
                 .catch(() => undefined);
             }
