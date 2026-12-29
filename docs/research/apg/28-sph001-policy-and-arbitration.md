@@ -43,6 +43,12 @@ SHADOW-observe / DISABLE-everything-else). The frozen replay engine
 
 ## 2. Single exit arbitration (assignment 6)
 
+**Status (PR #1104 review finding 6): future research, NOT an operational
+runtime arbiter.** `arbitrateExit` is a pure function exercised by tests and
+the offline replay only; no runtime service imports it, and nothing in this
+branch makes cross-policy arbitration operational. A runtime arbiter would
+require its own independently qualified and reviewed integration.
+
 `sph-exit-arbiter.ts` is a pure, deterministic arbiter over same-tick exit
 recommendations from any set of policies:
 

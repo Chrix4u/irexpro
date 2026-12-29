@@ -1,23 +1,21 @@
 {
   "assignment": "IREX-SPH-001",
   "evidenceDate": "2026-12-29",
-  "provenance": "Principal architect's independent inspection of the production database (verified production evidence, quoted verbatim in the SPH-001 assignment). This file commits those verified facts so the incident replay and its regression tests are anchored to immutable numbers. Observation-level only: the mark series below reproduces each architect-verified observation in chronological order; it is NOT tick data, NOT executable fills, and NOT evidence of general profitability.",
+  "provenance": "PROVENANCE CORRECTION (PR #1104 review finding 5): the verified FACTS below (peak, realized, commission, observation values, delay ranges, absence of ATI evidence and execution-price proxies) were quoted by the principal architect from an independent production-database inspection. The per-observation mark SERIES, however, is a SYNTHETIC RECONSTRUCTION: it places the architect-reported marks on a constructed 30-second grid, and its breach/peak ordering is NOT the actual production path. It is a regression fixture of the reported values, NOT the owner-scoped dataset: the actual contemporaneous high-water at breach, and the raw trade/position identifiers, live only in the operator-controlled private evidence (the VPS export channel was unavailable during this assignment \u2014 doc 27 section 6). Observation-level only: NOT tick data, NOT executable fills, NOT evidence of general profitability.",
   "architectPreliminaryReplay": {
     "activationUsd": 0.5,
     "retention": 0.8,
     "expectedFirstBreach": {
-      "AUDUSD-691279015": 0.34,
-      "EURUSD-691363058": 0.51
+      "AUDUSD-INCIDENT-1": 0.34,
+      "EURUSD-INCIDENT-2": 0.51
     },
     "note": "The architect's own framing applies: these breach marks are observations, not executable fills or evidence of general profitability."
   },
   "incidents": [
     {
-      "id": "AUDUSD-691279015",
+      "id": "AUDUSD-INCIDENT-1",
       "instrument": "AUDUSD",
       "direction": "BUY",
-      "positionId": "691279015",
-      "tradeUuid": "7a98bd28-bfd4-47f0-a5f7-d226dc6b21cf",
       "accountType": "LIVE",
       "verifiedFacts": {
         "peakPnlUsd": 0.56,
@@ -30,24 +28,61 @@
         "atiDecisionEvidence": false,
         "f6bExecutionPriceProxy": null,
         "c15ExecutionPriceProxy": null,
-        "observationDelaySecondsRange": [20, 64]
+        "observationDelaySecondsRange": [
+          20,
+          64
+        ]
       },
       "verifiedMarkSeries": [
-        { "observedAtMs": 30000, "grossPnlUsd": 0.2, "label": "rise", "provenance": "ARCHITECT_VERIFIED_ENVELOPE" },
-        { "observedAtMs": 60000, "grossPnlUsd": 0.56, "label": "peak", "provenance": "ARCHITECT_VERIFIED_PEAK" },
-        { "observedAtMs": 90000, "grossPnlUsd": 0.34, "label": "first observed breach mark", "provenance": "ARCHITECT_VERIFIED_BREACH" },
-        { "observedAtMs": 120000, "grossPnlUsd": 0.3, "label": "C15 signal-time observation", "provenance": "ARCHITECT_VERIFIED" },
-        { "observedAtMs": 150000, "grossPnlUsd": 0.03, "label": "APG first close mark", "provenance": "ARCHITECT_VERIFIED" },
-        { "observedAtMs": 180000, "grossPnlUsd": 0.01, "label": "F6B signal-time observation", "provenance": "ARCHITECT_VERIFIED" },
-        { "observedAtMs": 210000, "grossPnlUsd": -0.57, "label": "realized close", "provenance": "ARCHITECT_VERIFIED_REALIZED" }
-      ]
+        {
+          "observedAtMs": 30000,
+          "grossPnlUsd": 0.2,
+          "label": "rise",
+          "provenance": "SYNTHETIC_RECONSTRUCTION_FROM_ARCHITECT_REPORTED_ENVELOPE"
+        },
+        {
+          "observedAtMs": 60000,
+          "grossPnlUsd": 0.56,
+          "label": "peak",
+          "provenance": "SYNTHETIC_RECONSTRUCTION_FROM_ARCHITECT_REPORTED_PEAK"
+        },
+        {
+          "observedAtMs": 90000,
+          "grossPnlUsd": 0.34,
+          "label": "first observed breach mark",
+          "provenance": "SYNTHETIC_RECONSTRUCTION_FROM_ARCHITECT_REPORTED_BREACH"
+        },
+        {
+          "observedAtMs": 120000,
+          "grossPnlUsd": 0.3,
+          "label": "C15 signal-time observation",
+          "provenance": "SYNTHETIC_RECONSTRUCTION_FROM_ARCHITECT_REPORTED"
+        },
+        {
+          "observedAtMs": 150000,
+          "grossPnlUsd": 0.03,
+          "label": "APG first close mark",
+          "provenance": "SYNTHETIC_RECONSTRUCTION_FROM_ARCHITECT_REPORTED"
+        },
+        {
+          "observedAtMs": 180000,
+          "grossPnlUsd": 0.01,
+          "label": "F6B signal-time observation",
+          "provenance": "SYNTHETIC_RECONSTRUCTION_FROM_ARCHITECT_REPORTED"
+        },
+        {
+          "observedAtMs": 210000,
+          "grossPnlUsd": -0.57,
+          "label": "realized close",
+          "provenance": "SYNTHETIC_RECONSTRUCTION_FROM_ARCHITECT_REPORTED_REALIZED"
+        }
+      ],
+      "identifierNote": "Raw production position/trade identifiers are NOT tracked in this repository (PR #1104 review finding 5). The operator-held private evidence maps INCIDENT-1/INCIDENT-2 to the production records."
     },
     {
-      "id": "EURUSD-691363058",
+      "id": "EURUSD-INCIDENT-2",
       "instrument": "EURUSD",
       "direction": "BUY",
-      "positionId": "691363058",
-      "tradeUuid": "668f08ee-6982-4bcb-806f-01759cf58eca",
       "accountType": "LIVE",
       "verifiedFacts": {
         "peakPnlUsd": 0.72,
@@ -60,16 +95,59 @@
         "atiDecisionEvidence": false,
         "f6bExecutionPriceProxy": null,
         "c15ExecutionPriceProxy": null,
-        "observationDelaySecondsRange": [20, 64]
+        "observationDelaySecondsRange": [
+          20,
+          64
+        ]
       },
       "verifiedMarkSeries": [
-        { "observedAtMs": 30000, "grossPnlUsd": 0.3, "label": "rise", "provenance": "ARCHITECT_VERIFIED_ENVELOPE" },
-        { "observedAtMs": 60000, "grossPnlUsd": 0.72, "label": "peak", "provenance": "ARCHITECT_VERIFIED_PEAK" },
-        { "observedAtMs": 90000, "grossPnlUsd": 0.51, "label": "first observed breach mark", "provenance": "ARCHITECT_VERIFIED_BREACH" },
-        { "observedAtMs": 120000, "grossPnlUsd": 0.46, "label": "C15 reference signal-time observation", "provenance": "ARCHITECT_VERIFIED" },
-        { "observedAtMs": 150000, "grossPnlUsd": 0.11, "label": "APG first close mark / F6B observation", "provenance": "ARCHITECT_VERIFIED" },
-        { "observedAtMs": 180000, "grossPnlUsd": -0.51, "label": "realized close", "provenance": "ARCHITECT_VERIFIED_REALIZED" }
-      ]
+        {
+          "observedAtMs": 30000,
+          "grossPnlUsd": 0.3,
+          "label": "rise",
+          "provenance": "SYNTHETIC_RECONSTRUCTION_FROM_ARCHITECT_REPORTED_ENVELOPE"
+        },
+        {
+          "observedAtMs": 60000,
+          "grossPnlUsd": 0.72,
+          "label": "peak",
+          "provenance": "SYNTHETIC_RECONSTRUCTION_FROM_ARCHITECT_REPORTED_PEAK"
+        },
+        {
+          "observedAtMs": 90000,
+          "grossPnlUsd": 0.51,
+          "label": "first observed breach mark",
+          "provenance": "SYNTHETIC_RECONSTRUCTION_FROM_ARCHITECT_REPORTED_BREACH"
+        },
+        {
+          "observedAtMs": 120000,
+          "grossPnlUsd": 0.46,
+          "label": "C15 reference signal-time observation",
+          "provenance": "SYNTHETIC_RECONSTRUCTION_FROM_ARCHITECT_REPORTED"
+        },
+        {
+          "observedAtMs": 150000,
+          "grossPnlUsd": 0.11,
+          "label": "APG first close mark / F6B observation",
+          "provenance": "SYNTHETIC_RECONSTRUCTION_FROM_ARCHITECT_REPORTED"
+        },
+        {
+          "observedAtMs": 180000,
+          "grossPnlUsd": -0.51,
+          "label": "realized close",
+          "provenance": "SYNTHETIC_RECONSTRUCTION_FROM_ARCHITECT_REPORTED_REALIZED"
+        }
+      ],
+      "identifierNote": "Raw production position/trade identifiers are NOT tracked in this repository (PR #1104 review finding 5). The operator-held private evidence maps INCIDENT-1/INCIDENT-2 to the production records."
     }
-  ]
+  ],
+  "provenanceCorrection": {
+    "date": "2026-12-30",
+    "reason": "PR #1104 architect review finding 5 (evidence provenance overstated)",
+    "changes": [
+      "raw production position/trade identifiers removed from this tracked file",
+      "mark-series provenance labels downgraded from ARCHITECT_VERIFIED* to SYNTHETIC_RECONSTRUCTION_FROM_ARCHITECT_REPORTED*",
+      "explicit disclosure that the 30-second spacing and breach/peak ordering are constructed, not the actual production path"
+    ]
+  }
 }

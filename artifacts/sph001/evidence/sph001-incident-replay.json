@@ -1,8 +1,6 @@
 {
- "AUDUSD-691279015": {
+ "AUDUSD-INCIDENT-1": {
   "instrument": "AUDUSD",
-  "positionId": "691279015",
-  "tradeUuid": "7a98bd28-bfd4-47f0-a5f7-d226dc6b21cf",
   "verified": {
    "peakPnlUsd": 0.56,
    "realizedPnlUsd": -0.57,
@@ -27,15 +25,15 @@
    "breachLabel": "first observed breach mark",
    "floorUsd": 0.448,
    "peakGrossUsd": 0.56,
-   "basis": "OBSERVED_MARK_ONLY"
+   "basis": "OBSERVED_MARK_ONLY",
+   "basisNote": "Replay of the SYNTHETIC 30-second-grid reconstruction of the architect-reported marks; NOT the actual production path (see incident-evidence-20261229.json provenance)."
   },
   "architectExpectedBreachUsd": 0.34,
-  "replayMatchesArchitect": true
+  "replayMatchesArchitect": true,
+  "identifierNote": "Raw production identifiers redacted (PR #1104 review finding 5); operator-held private evidence maps INCIDENT-1/INCIDENT-2 to the production records."
  },
- "EURUSD-691363058": {
+ "EURUSD-INCIDENT-2": {
   "instrument": "EURUSD",
-  "positionId": "691363058",
-  "tradeUuid": "668f08ee-6982-4bcb-806f-01759cf58eca",
   "verified": {
    "peakPnlUsd": 0.72,
    "realizedPnlUsd": -0.51,
@@ -60,9 +58,19 @@
    "breachLabel": "first observed breach mark",
    "floorUsd": 0.576,
    "peakGrossUsd": 0.72,
-   "basis": "OBSERVED_MARK_ONLY"
+   "basis": "OBSERVED_MARK_ONLY",
+   "basisNote": "Replay of the SYNTHETIC 30-second-grid reconstruction of the architect-reported marks; NOT the actual production path (see incident-evidence-20261229.json provenance)."
   },
   "architectExpectedBreachUsd": 0.51,
-  "replayMatchesArchitect": true
+  "replayMatchesArchitect": true,
+  "identifierNote": "Raw production identifiers redacted (PR #1104 review finding 5); operator-held private evidence maps INCIDENT-1/INCIDENT-2 to the production records."
+ },
+ "provenanceCorrection": {
+  "date": "2026-12-30",
+  "reason": "PR #1104 architect review finding 5",
+  "changes": [
+   "raw production position/trade identifiers removed",
+   "replay basis relabeled: synthetic reconstruction of reported marks"
+  ]
  }
 }

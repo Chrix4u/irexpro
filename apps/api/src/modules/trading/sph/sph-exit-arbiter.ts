@@ -1,6 +1,12 @@
 /**
  * IREX-SPH-001 assignment 6 — single exit arbitration.
  *
+ * STATUS (PR #1104 review finding 6): FUTURE RESEARCH ONLY. This pure
+ * function is NOT a runtime arbiter, is not referenced by any runtime
+ * service, and confers no cross-policy arbitration capability on the
+ * deployed system. Cross-policy arbitration becomes operational only after
+ * a separate, independently qualified and reviewed integration.
+ *
  * Pure, deterministic arbitration over independent SHADOW exit-policy
  * recommendations for ONE position at ONE decision minute. Purpose: when
  * several protective policies (SPH, the deployed profit-lock ladder, F6B

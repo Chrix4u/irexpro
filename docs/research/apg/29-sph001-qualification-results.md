@@ -81,9 +81,11 @@ evaluation of this configuration is permitted on these windows.**
 
 ## 5. Interpretation — what the incidents did and did not prove
 
-The architect's two-trade replay (reproduced exactly, doc 27 §5) showed
-that a $0.50/80% floor *would have observed* breach marks at +$0.34/+$0.51
-on the two incidents. The corpus study shows why that observation cannot
+The architect's two-trade replay (reproduced exactly over the synthetic
+reconstruction of the reported marks, doc 27 §5 — not the production path)
+showed that a $0.50/80% floor *would have observed* breach marks at
++$0.34/+$0.51 on the two incidents. The corpus study shows why that
+observation cannot
 be generalized: micro-peak harvesting arms early (82–85% of SPH exits
 occur BEFORE the path peak — the early-exit share), pays the exit cost on
 positions that would have run to their take-profits, and the surrendered
@@ -111,12 +113,16 @@ its frozen doc-19 fresh-window test, which this study did not touch.
   `1798600000000-CreateSphShadowEvidence`; 5-second loop wiring + production
   composition regression.
 * Evidence artifacts: `artifacts/sph001/incident-evidence-20261229.json`
-  (architect-verified facts), `sph001-incident-replay.json` (reproduction),
-  per-cohort engine outcomes/summaries and study JSONs
+  (architect-verified facts; synthetic reconstruction provenance per doc 27
+  §5, identifiers redacted), `sph001-incident-replay.json` (replay of that
+  reconstruction), per-cohort engine outcomes/summaries and study JSONs
   (`sph001-{dev,eval1,eval2}-cs{1,2}[...].json`), all sha256'd in the
   delivery manifest.
 * Operator SQL: `secure-forensics-export/sph001-incident-export.sql` +
-  `06-register-shadow-ledger-views.sql` (owner-scoped, hard-refusal guards).
+  `06-register-shadow-ledger-views.sql` (owner/date-scoped, hard-refusal
+  guards; verified end-to-end under the restricted role against a
+  disposable representative PostgreSQL with the 46-check adversarial
+  battery — doc 27 §6).
 * Research scripts: `sph001-replay.py`, `sph001-fetch-m1.py`,
   `sph001-study.sh` (resumable, sandbox-recycle tested four times).
 * Docs: 27 (incident forensics), 28 (policy + pre-registered protocol),
