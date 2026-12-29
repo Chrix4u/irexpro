@@ -38,7 +38,7 @@ describe('SPH exit arbitration — single execution, no contradictions', () => {
   it('two same-instant full closes → ONE winner, the duplicate suppressed (no double close)', () => {
     const out = arbitrateExit([
       candidate({ policy: 'SPH', protectedR: 0.42 }),
-      candidate({ policy: 'A', protectedR: 0.30, reason: 'PROFIT_PROTECTION' }),
+      candidate({ policy: 'A', protectedR: 0.3, reason: 'PROFIT_PROTECTION' }),
     ]);
     expect(out!.policy).toBe('SPH');
     expect(out!.suppressed).toEqual([
@@ -94,13 +94,21 @@ describe('SPH exit arbitration — single execution, no contradictions', () => {
 
   it('rejects malformed candidates (unknown action / non-finite instant) without throwing', () => {
     const out = arbitrateExit([
-      { policy: 'X', action: 'CLOSE_EVERYTHING' as never, signalAtMs: T, protectedR: 1, reason: 'r' },
+      {
+        policy: 'X',
+        action: 'CLOSE_EVERYTHING' as never,
+        signalAtMs: T,
+        protectedR: 1,
+        reason: 'r',
+      },
       { policy: 'Y', action: 'CLOSE_FULL', signalAtMs: Number.NaN, protectedR: 1, reason: 'r' },
       candidate({ policy: 'SPH' }),
     ]);
     expect(out!.policy).toBe('SPH');
-    expect(arbitrateExit([
-      { policy: 'X', action: 'WEIRD' as never, signalAtMs: T, protectedR: 1, reason: 'r' },
-    ])).toBeNull();
+    expect(
+      arbitrateExit([
+        { policy: 'X', action: 'WEIRD' as never, signalAtMs: T, protectedR: 1, reason: 'r' },
+      ]),
+    ).toBeNull();
   });
 });

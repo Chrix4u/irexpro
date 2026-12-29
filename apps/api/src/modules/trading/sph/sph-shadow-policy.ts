@@ -491,9 +491,7 @@ function decorate(
       feasible,
       stopPrice: feasible ? bePrice : null,
       minStopDistancePrice: constraints.minStopDistancePrice,
-      reason: feasible
-        ? 'BE_STOP_WITHIN_BROKER_CONSTRAINTS'
-        : 'PRICE_TOO_CLOSE_TO_BE_LEVEL',
+      reason: feasible ? 'BE_STOP_WITHIN_BROKER_CONSTRAINTS' : 'PRICE_TOO_CLOSE_TO_BE_LEVEL',
     };
     if (feasible) d.state.beRecommended = true;
   }

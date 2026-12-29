@@ -100,9 +100,7 @@ export function arbitrateExit(candidates: readonly ExitCandidate[]): ArbitratedE
       ...ordered
         .filter((c) => c.action === 'CLOSE_PARTIAL')
         .map((c) =>
-          Number.isFinite(c.fraction)
-            ? Math.min(1, Math.max(0, c.fraction as number))
-            : 0,
+          Number.isFinite(c.fraction) ? Math.min(1, Math.max(0, c.fraction as number)) : 0,
         ),
     );
   }

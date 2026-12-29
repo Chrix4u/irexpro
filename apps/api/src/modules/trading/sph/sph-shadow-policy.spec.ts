@@ -312,21 +312,86 @@ describe('SPH causality and fail-closed behavior', () => {
 
 describe('SPH USD mode — the architect two-trade observation replay (2026-12-29)', () => {
   const AUDUSD_MARKS: SphUsdModeMark[] = [
-    { observedAtMs: OPEN + 30_000, grossPnlUsd: 0.2, label: 'rise', provenance: 'ARCHITECT_VERIFIED_ENVELOPE' },
-    { observedAtMs: OPEN + 60_000, grossPnlUsd: 0.56, label: 'peak', provenance: 'ARCHITECT_VERIFIED_PEAK' },
-    { observedAtMs: OPEN + 90_000, grossPnlUsd: 0.34, label: 'first observed breach mark', provenance: 'ARCHITECT_VERIFIED_BREACH' },
-    { observedAtMs: OPEN + 120_000, grossPnlUsd: 0.3, label: 'C15 signal-time observation', provenance: 'ARCHITECT_VERIFIED' },
-    { observedAtMs: OPEN + 150_000, grossPnlUsd: 0.03, label: 'APG first close mark', provenance: 'ARCHITECT_VERIFIED' },
-    { observedAtMs: OPEN + 180_000, grossPnlUsd: 0.01, label: 'F6B signal-time observation', provenance: 'ARCHITECT_VERIFIED' },
-    { observedAtMs: OPEN + 210_000, grossPnlUsd: -0.57, label: 'realized close', provenance: 'ARCHITECT_VERIFIED_REALIZED' },
+    {
+      observedAtMs: OPEN + 30_000,
+      grossPnlUsd: 0.2,
+      label: 'rise',
+      provenance: 'ARCHITECT_VERIFIED_ENVELOPE',
+    },
+    {
+      observedAtMs: OPEN + 60_000,
+      grossPnlUsd: 0.56,
+      label: 'peak',
+      provenance: 'ARCHITECT_VERIFIED_PEAK',
+    },
+    {
+      observedAtMs: OPEN + 90_000,
+      grossPnlUsd: 0.34,
+      label: 'first observed breach mark',
+      provenance: 'ARCHITECT_VERIFIED_BREACH',
+    },
+    {
+      observedAtMs: OPEN + 120_000,
+      grossPnlUsd: 0.3,
+      label: 'C15 signal-time observation',
+      provenance: 'ARCHITECT_VERIFIED',
+    },
+    {
+      observedAtMs: OPEN + 150_000,
+      grossPnlUsd: 0.03,
+      label: 'APG first close mark',
+      provenance: 'ARCHITECT_VERIFIED',
+    },
+    {
+      observedAtMs: OPEN + 180_000,
+      grossPnlUsd: 0.01,
+      label: 'F6B signal-time observation',
+      provenance: 'ARCHITECT_VERIFIED',
+    },
+    {
+      observedAtMs: OPEN + 210_000,
+      grossPnlUsd: -0.57,
+      label: 'realized close',
+      provenance: 'ARCHITECT_VERIFIED_REALIZED',
+    },
   ];
   const EURUSD_MARKS: SphUsdModeMark[] = [
-    { observedAtMs: OPEN + 30_000, grossPnlUsd: 0.3, label: 'rise', provenance: 'ARCHITECT_VERIFIED_ENVELOPE' },
-    { observedAtMs: OPEN + 60_000, grossPnlUsd: 0.72, label: 'peak', provenance: 'ARCHITECT_VERIFIED_PEAK' },
-    { observedAtMs: OPEN + 90_000, grossPnlUsd: 0.51, label: 'first observed breach mark', provenance: 'ARCHITECT_VERIFIED_BREACH' },
-    { observedAtMs: OPEN + 120_000, grossPnlUsd: 0.46, label: 'C15 reference signal-time observation', provenance: 'ARCHITECT_VERIFIED' },
-    { observedAtMs: OPEN + 150_000, grossPnlUsd: 0.11, label: 'APG first close mark / F6B observation', provenance: 'ARCHITECT_VERIFIED' },
-    { observedAtMs: OPEN + 180_000, grossPnlUsd: -0.51, label: 'realized close', provenance: 'ARCHITECT_VERIFIED_REALIZED' },
+    {
+      observedAtMs: OPEN + 30_000,
+      grossPnlUsd: 0.3,
+      label: 'rise',
+      provenance: 'ARCHITECT_VERIFIED_ENVELOPE',
+    },
+    {
+      observedAtMs: OPEN + 60_000,
+      grossPnlUsd: 0.72,
+      label: 'peak',
+      provenance: 'ARCHITECT_VERIFIED_PEAK',
+    },
+    {
+      observedAtMs: OPEN + 90_000,
+      grossPnlUsd: 0.51,
+      label: 'first observed breach mark',
+      provenance: 'ARCHITECT_VERIFIED_BREACH',
+    },
+    {
+      observedAtMs: OPEN + 120_000,
+      grossPnlUsd: 0.46,
+      label: 'C15 reference signal-time observation',
+      provenance: 'ARCHITECT_VERIFIED',
+    },
+    {
+      observedAtMs: OPEN + 150_000,
+      grossPnlUsd: 0.11,
+      label: 'APG first close mark / F6B observation',
+      provenance: 'ARCHITECT_VERIFIED',
+    },
+    {
+      observedAtMs: OPEN + 180_000,
+      grossPnlUsd: -0.51,
+      label: 'realized close',
+      provenance: 'ARCHITECT_VERIFIED_REALIZED',
+    },
   ];
 
   it('reproduces the architect AUDUSD replay: $0.50 gross activation, 80% retention, breach at +$0.34', () => {

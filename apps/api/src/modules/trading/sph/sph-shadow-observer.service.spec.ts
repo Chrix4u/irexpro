@@ -105,13 +105,12 @@ describe('SPH independent forward ledger', () => {
     await restarted.observePosition(input(22));
     const decisions = [...db.rows.values()].filter((r) => r.phase === 'DECISION');
     expect(
-      [...db.rows.values()].some(
-        (r) => r.phase === 'ADMISSION' && r.decision_at.getTime() === 0,
-      ),
+      [...db.rows.values()].some((r) => r.phase === 'ADMISSION' && r.decision_at.getTime() === 0),
     ).toBe(true);
     expect(decisions.length).toBeGreaterThan(0);
     const harvests = decisions.filter(
-      (r) => typeof r.payload.reason === 'string' && String(r.payload.reason).startsWith('HARVEST_'),
+      (r) =>
+        typeof r.payload.reason === 'string' && String(r.payload.reason).startsWith('HARVEST_'),
     );
     expect(harvests.length).toBeGreaterThanOrEqual(1);
     expect(harvests[0]?.payload).toMatchObject({
