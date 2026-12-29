@@ -106,8 +106,9 @@ describe("DailyLossProtectionNotice (directive requirement A)", () => {
     rerender(<DailyLossProtectionNotice accountType="LIVE" brokerConnectionId="account-a"
       livePolicySettings={<div className="risk-settings__row">Mock LIVE policy</div>} />);
     await act(async () => {});
-    expect(group.querySelector(".risk-settings__cards")).toHaveClass("risk-settings__cards--paired");
-    expect(group.querySelectorAll(".risk-settings__row")).toHaveLength(2);
+    const liveGroup = screen.getByRole("region", { name: "Risk settings" });
+    expect(liveGroup.querySelector(".risk-settings__cards")).toHaveClass("risk-settings__cards--paired");
+    expect(liveGroup.querySelectorAll(".risk-settings__row")).toHaveLength(2);
   });
 
   it("shows only the selected mode until the owner opens Edit", async () => {
