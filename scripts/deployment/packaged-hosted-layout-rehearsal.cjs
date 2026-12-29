@@ -984,14 +984,24 @@ async function main() {
             "SELECT to_regclass('trading.sph_shadow_evidence') IS NOT NULL AS present",
           )
         ).rows[0].present === true;
-      const sphTriggerArmed = async () =>
-        JSON.stringify(
-          (
-            await drillClient.query(
-              "SELECT tgname FROM pg_trigger WHERE tgrelid='trading.sph_shadow_evidence'::regclass AND NOT tgisinternal AND tgenabled='O' ORDER BY tgname",
-            )
-          ).rows.map((row) => row.tgname),
-        ) === JSON.stringify(["trg_sph_shadow_append_only"]);
+      const sphTriggerArmed = async () => {
+        // to_regclass (never the bare ::regclass cast): after a successful
+        // rollback the relation is gone and a cast would raise instead of
+        // returning false.
+        const rel = await drillClient.query(
+          "SELECT to_regclass('trading.sph_shadow_evidence') AS rel",
+        );
+        if (rel.rows[0].rel === null) return false;
+        return (
+          JSON.stringify(
+            (
+              await drillClient.query(
+                "SELECT tgname FROM pg_trigger WHERE tgrelid='trading.sph_shadow_evidence'::regclass AND NOT tgisinternal AND tgenabled='O' ORDER BY tgname",
+              )
+            ).rows.map((row) => row.tgname),
+          ) === JSON.stringify(["trg_sph_shadow_append_only"])
+        );
+      };
       assert(await sphPresent(), "SPH drill: table present after ordered apply");
       await instance.down(runner);
       assert(!(await sphPresent()), "SPH drill: rollback removes the table");
