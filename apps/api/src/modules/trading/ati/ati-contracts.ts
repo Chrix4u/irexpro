@@ -338,7 +338,7 @@ export type AtiLiveOperatingMode = 'DISABLED' | 'SHADOW';
 
 export interface AtiComponentModes {
   orchestrator: AtiOperatingMode; // DEMO default SHADOW
-  orchestratorLive: AtiLiveOperatingMode; // LIVE default DISABLED
+  orchestratorLive: AtiLiveOperatingMode; // LIVE default SHADOW (telemetry recovery, 2026-12-29)
   mhpe: AtiOperatingMode; // forecast engine; SHADOW = compute + evidence only
   counterEngine: AtiOperatingMode; // ICPE; even DEMO_ACTIVE only emits
   // signal CANDIDATES into the standard

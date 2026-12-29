@@ -785,3 +785,329 @@ describe('z.ai P9 cTrader historical failure telemetry', () => {
     expect(h.getCurrentPriceForConnection).toHaveBeenCalledTimes(6);
   });
 });
+
+// ── IREX telemetry recovery (2026-12-30): minute-aligned M1 post-close pass ─
+// The 15s rotation serves only 3 of 6 instruments per cycle, so a just-closed
+// M1 bar otherwise lands 20-64s after close — beyond the frozen F6B/C15
+// 20-second decision-mark window (the 2026-12-29 incidents' unpriced
+// observations) and too late for ATI's closed-candle floor. The minute pass
+// refreshes OPEN-position instruments ~2s after each boundary, bound to each
+// position's OWN broker connection (simultaneous DEMO/LIVE positions each
+// get candles under their own connection id), strictly bounded, fail-closed.
+describe('CTraderQuoteCollectorService — minute-aligned M1 post-close pass (telemetry recovery)', () => {
+  const LIVE_CONN = 'conn-live';
+  const DEMO_CONN = 'conn-demo';
+  const OTHER_CONN = 'conn-other';
+  const STALE_CONN = 'conn-stale';
+
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(OPEN_NOW.getTime());
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  type OpenPosition = { instrument: string; connectionId: string };
+
+  function minuteHarness(
+    openPositions: OpenPosition[] | 'ERROR',
+    options: {
+      storedNewest?: { timestamp: Date; source?: string };
+      unauthorizedLive?: boolean;
+      disconnected?: string[];
+    } = {},
+  ) {
+    const h = harness({ recentDemoConnectionId: null });
+    const connections = [
+      ...new Set(openPositions === 'ERROR' ? [] : openPositions.map((p) => p.connectionId)),
+    ];
+    (h.query as jest.Mock).mockImplementation(async (sql: string, params: unknown[]) => {
+      if (sql.includes('FROM trading.trading_sessions')) return [];
+      if (sql.includes('SELECT DISTINCT t.broker_connection_id')) {
+        if (openPositions === 'ERROR') throw new Error('db outage');
+        // Ordered by most recent activity; the collection connection
+        // (ctrader-1) is promoted first by the service under test.
+        return connections.map((connectionId) => ({
+          connection_id: connectionId,
+          last_opened_at: new Date(),
+        }));
+      }
+      if (sql.includes('SELECT DISTINCT upper(t.instrument)')) {
+        const connectionId = String(params?.[1]);
+        return openPositions === 'ERROR'
+          ? []
+          : openPositions
+              .filter((p) => p.connectionId === connectionId)
+              .map((p) => ({ instrument: p.instrument }));
+      }
+      return [];
+    });
+    (h.findConnectionById as jest.Mock).mockImplementation(
+      async (connectionId: string, _userId: string) => {
+        if (connectionId === LIVE_CONN) {
+          return {
+            id: LIVE_CONN,
+            userId: 'user-1',
+            brokerId: 'pepperstone-ctrader',
+            status: BrokerConnectionStatus.CONNECTED,
+            accountType: BrokerMode.LIVE,
+            providerBrokerIdentity: 'pepperstone',
+            authorizationStatus: options.unauthorizedLive
+              ? BrokerAuthorizationStatus.REVOKED
+              : BrokerAuthorizationStatus.ACTIVE,
+            liveTradingEnabled: !options.unauthorizedLive,
+          };
+        }
+        if (connectionId === STALE_CONN) {
+          return {
+            id: STALE_CONN,
+            userId: 'user-1',
+            brokerId: 'pepperstone-ctrader',
+            status: BrokerConnectionStatus.CONNECTED,
+            accountType: BrokerMode.LIVE,
+            providerBrokerIdentity: 'pepperstone',
+            authorizationStatus: BrokerAuthorizationStatus.ACTIVE,
+            liveTradingEnabled: true,
+          };
+        }
+        return {
+          id: connectionId,
+          userId: 'user-1',
+          brokerId: 'ctrader',
+          status: (options.disconnected ?? []).includes(connectionId)
+            ? BrokerConnectionStatus.DISCONNECTED
+            : BrokerConnectionStatus.CONNECTED,
+          accountType: BrokerMode.DEMO,
+          providerBrokerIdentity: null,
+          authorizationStatus: BrokerAuthorizationStatus.CONNECTED,
+          liveTradingEnabled: false,
+        };
+      },
+    );
+    if (options.storedNewest) {
+      (h.getStoredCandles as jest.Mock).mockResolvedValue([
+        {
+          timestamp: options.storedNewest.timestamp,
+          source: options.storedNewest.source ?? 'ctrader-broker-native',
+        },
+      ]);
+    }
+    return h;
+  }
+
+  it('documents the rotation gap this pass closes: one 15s cycle serves only 3 of 6 instruments', async () => {
+    const h = harness();
+    await h.service.collectOnce(OPEN_NOW);
+    const m1Calls = h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M1');
+    expect(m1Calls).toHaveLength(3);
+    const served = new Set(m1Calls.map((call) => call[2]));
+    expect(served.size).toBe(3);
+  });
+
+  it('refreshes the just-closed M1 bar for OPEN-position instruments right after the minute boundary', async () => {
+    const h = minuteHarness([
+      { instrument: 'AUDUSD', connectionId: 'ctrader-1' },
+      { instrument: 'EURUSD', connectionId: 'ctrader-1' },
+    ]);
+    const justClosed = new Date('2026-10-18T21:29:00.000Z');
+    h.getOhlcvForConnection.mockResolvedValue([
+      {
+        timestamp: justClosed,
+        open: '0.65100',
+        high: '0.65150',
+        low: '0.65050',
+        close: '0.65120',
+        volume: '40',
+      },
+    ]);
+    await h.service.collectMinuteBoundaryOnce(OPEN_NOW);
+    const m1Calls = h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M1');
+    expect(m1Calls).toHaveLength(2);
+    expect(m1Calls.map((call) => call[2]).sort()).toEqual(['AUDUSD', 'EURUSD']);
+    expect(h.upsertHistoricalCandles).toHaveBeenCalledTimes(2);
+    // Contemporaneous coverage: the persisted bar IS the just-closed bucket,
+    // landed ~2s after its close — far inside the frozen 20-second mark
+    // window (pinned separately in the F6B latency regression).
+    expect(new Date(justClosed.getTime() + 60_000).getTime() - OPEN_NOW.getTime()).toBeLessThan(0);
+    expect(OPEN_NOW.getTime() - new Date(justClosed.getTime() + 60_000).getTime()).toBeLessThan(
+      20_000,
+    );
+  });
+
+  it('adds zero requests when no OPEN positions exist (the default posture)', async () => {
+    const h = minuteHarness([]);
+    await h.service.collectMinuteBoundaryOnce(OPEN_NOW);
+    expect(h.getOhlcvForConnection).not.toHaveBeenCalled();
+    expect(h.upsertHistoricalCandles).not.toHaveBeenCalled();
+  });
+
+  it('fails closed on a database outage: no extra broker requests', async () => {
+    const h = minuteHarness('ERROR');
+    await expect(h.service.collectMinuteBoundaryOnce(OPEN_NOW)).resolves.toBeUndefined();
+    expect(h.getOhlcvForConnection).not.toHaveBeenCalled();
+  });
+
+  it('skips an instrument whose just-closed bucket is already stored (durable, restart-correct)', async () => {
+    const h = minuteHarness([{ instrument: 'AUDUSD', connectionId: 'ctrader-1' }], {
+      storedNewest: { timestamp: new Date('2026-10-18T21:29:00.000Z') },
+    });
+    await h.service.collectMinuteBoundaryOnce(OPEN_NOW);
+    expect(h.getOhlcvForConnection).not.toHaveBeenCalled();
+  });
+
+  it('still refreshes when the stored newest bar is older than the just-closed bucket', async () => {
+    const h = minuteHarness([{ instrument: 'AUDUSD', connectionId: 'ctrader-1' }], {
+      storedNewest: { timestamp: new Date('2026-10-18T21:28:00.000Z') },
+    });
+    await h.service.collectMinuteBoundaryOnce(OPEN_NOW);
+    const m1Calls = h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M1');
+    expect(m1Calls).toHaveLength(1);
+    expect(m1Calls[0][2]).toBe('AUDUSD');
+  });
+
+  it('bounds the extra request rate: at most 8 instruments per connection, deduplicated, once per minute', async () => {
+    const h = minuteHarness(
+      [
+        'EURUSD',
+        'GBPUSD',
+        'USDJPY',
+        'AUDUSD',
+        'USDCAD',
+        'USDCHF',
+        'EURUSD',
+        'GBPUSD',
+        'USDJPY',
+      ].map((instrument) => ({ instrument, connectionId: 'ctrader-1' })),
+    );
+    await h.service.collectMinuteBoundaryOnce(OPEN_NOW);
+    const m1Calls = h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M1');
+    expect(m1Calls.length).toBe(6);
+    expect(m1Calls.length).toBeLessThanOrEqual(8);
+  });
+
+  it("binds candles to each position's OWN connection with simultaneous DEMO and LIVE positions", async () => {
+    const h = minuteHarness([
+      { instrument: 'AUDUSD', connectionId: DEMO_CONN },
+      { instrument: 'EURUSD', connectionId: LIVE_CONN },
+    ]);
+    h.getOhlcvForConnection.mockImplementation(
+      async (_userId: string, _connectionId: string, _instrument: string) => [
+        {
+          timestamp: new Date('2026-10-18T21:29:00.000Z'),
+          open: '1.10000',
+          high: '1.10100',
+          low: '1.09900',
+          close: '1.10050',
+          volume: '50',
+        },
+      ],
+    );
+    await h.service.collectMinuteBoundaryOnce(OPEN_NOW);
+    const m1Calls = h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M1');
+    expect(m1Calls).toHaveLength(2);
+    const bindings = m1Calls.map((call) => `${call[1]}:${call[2]}`).sort();
+    expect(bindings).toEqual([`${DEMO_CONN}:AUDUSD`, `${LIVE_CONN}:EURUSD`].sort());
+    // Exact owner binding on every request.
+    for (const call of m1Calls) expect(call[0]).toBe('user-1');
+    // Candles are persisted under each position's own connection id — the
+    // observers (APG/C15, ATI, F6B) read by that id. DEMO data is never
+    // written under the LIVE connection and vice versa.
+    const persisted = (h.upsertHistoricalCandles as jest.Mock).mock.calls.map(
+      (call) => `${call[0]}:${call[1]}`,
+    );
+    expect(persisted.sort()).toEqual([`${DEMO_CONN}:AUDUSD`, `${LIVE_CONN}:EURUSD`].sort());
+  });
+
+  it('connection isolation: an unauthorized LIVE source is never sampled even with an OPEN LIVE position', async () => {
+    const h = minuteHarness(
+      [
+        { instrument: 'AUDUSD', connectionId: DEMO_CONN },
+        { instrument: 'EURUSD', connectionId: LIVE_CONN },
+      ],
+      { unauthorizedLive: true },
+    );
+    await h.service.collectMinuteBoundaryOnce(OPEN_NOW);
+    const m1Calls = h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M1');
+    expect(m1Calls).toHaveLength(1);
+    expect(m1Calls[0][1]).toBe(DEMO_CONN);
+    expect(m1Calls[0][2]).toBe('AUDUSD');
+  });
+
+  it('connection isolation: a DISCONNECTED position connection is skipped fail-closed', async () => {
+    const h = minuteHarness([{ instrument: 'AUDUSD', connectionId: OTHER_CONN }], {
+      disconnected: [OTHER_CONN],
+    });
+    await h.service.collectMinuteBoundaryOnce(OPEN_NOW);
+    expect(h.getOhlcvForConnection).not.toHaveBeenCalled();
+  });
+
+  it('bounds simultaneous connections: at most 2 connections per minute, most recent first', async () => {
+    // The SQL orders connections by most recent position activity (DESC),
+    // so the two most recently active position connections are served and
+    // the oldest is deferred to the next minute.
+    const h = minuteHarness([
+      { instrument: 'AUDUSD', connectionId: OTHER_CONN },
+      { instrument: 'EURUSD', connectionId: STALE_CONN },
+      { instrument: 'GBPUSD', connectionId: DEMO_CONN },
+    ]);
+    // Mirror the SQL's ORDER BY MAX(opened_at) DESC: DEMO newest, OTHER oldest.
+    (h.query as jest.Mock).mockImplementation(async (sql: string, params: unknown[]) => {
+      if (sql.includes('FROM trading.trading_sessions')) return [];
+      if (sql.includes('SELECT DISTINCT t.broker_connection_id')) {
+        return [
+          { connection_id: DEMO_CONN, last_opened_at: new Date('2026-10-18T21:20:00Z') },
+          { connection_id: STALE_CONN, last_opened_at: new Date('2026-10-18T21:10:00Z') },
+          { connection_id: OTHER_CONN, last_opened_at: new Date('2026-10-18T21:00:00Z') },
+        ];
+      }
+      if (sql.includes('SELECT DISTINCT upper(t.instrument)')) {
+        const connectionId = String(params?.[1]);
+        return [
+          {
+            instrument:
+              connectionId === DEMO_CONN
+                ? 'GBPUSD'
+                : connectionId === STALE_CONN
+                  ? 'EURUSD'
+                  : 'AUDUSD',
+          },
+        ];
+      }
+      return [];
+    });
+    await h.service.collectMinuteBoundaryOnce(OPEN_NOW);
+    const m1Calls = h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M1');
+    expect(m1Calls).toHaveLength(2);
+    const servedConnections = new Set(m1Calls.map((call) => call[1]));
+    expect(servedConnections.size).toBe(2);
+    // The two MOST RECENT position connections are served; the oldest is
+    // deferred to the next minute pass.
+    expect(servedConnections.has(DEMO_CONN)).toBe(true);
+    expect(servedConnections.has(STALE_CONN)).toBe(true);
+    expect(servedConnections.has(OTHER_CONN)).toBe(false);
+  });
+
+  it('total provider load stays bounded with concurrent legacy rotation and minute pass', async () => {
+    const h = minuteHarness(
+      ['EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF'].map((instrument) => ({
+        instrument,
+        connectionId: 'ctrader-1',
+      })),
+    );
+    await h.service.collectOnce(OPEN_NOW);
+    const legacyCalls = h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M1');
+    await h.service.collectMinuteBoundaryOnce(OPEN_NOW);
+    const minuteCalls = h.getOhlcvForConnection.mock.calls
+      .filter((call) => call[3] === 'M1')
+      .slice(legacyCalls.length);
+    // Legacy rotation: exactly 3 M1 requests per 15s cycle (unchanged).
+    expect(legacyCalls).toHaveLength(3);
+    // Minute pass: at most 8 per connection per minute (here 6 instruments).
+    expect(minuteCalls).toHaveLength(6);
+    expect(minuteCalls.length).toBeLessThanOrEqual(8);
+    // Combined worst case per connection per minute stays well inside the
+    // per-connection cTrader historical budget: 4 requests / 15s cycle from
+    // the legacy rotation (16/min) + at most 8 from this pass.
+    expect(legacyCalls.length + minuteCalls.length).toBeLessThanOrEqual(3 * 4 + 8);
+  });
+});

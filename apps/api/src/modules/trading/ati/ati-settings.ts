@@ -4,8 +4,10 @@
  * Pattern: the APG-004 trail-protection settings (docs/research/apg/09).
  *  - DEMO defaults to SHADOW (evidence only); DEMO_ACTIVE is the only
  *    executing value and only for DEMO accounts.
- *  - LIVE defaults to DISABLED and has NO executing value in its type space —
- *    LIVE execution is structurally unreachable from this subsystem.
+ *  - LIVE defaults to SHADOW (telemetry recovery, 2026-12-29): LIVE
+ *    positions now record decision evidence without any deployment change.
+ *    LIVE still has NO executing value in its type space — LIVE execution
+ *    is structurally unreachable from this subsystem.
  *  - Every numeric parameter clamps to its pre-qualified range; anything
  *    unparseable falls back to the default (never throws, never widens).
  *  - Operational modes are ENV-CONTROLLED (deploy-time, not UI-editable);
@@ -45,7 +47,14 @@ function parseLiveMode(value: unknown): AtiLiveOperatingMode {
     const upper = value.trim().toUpperCase();
     if (upper === 'DISABLED' || upper === 'SHADOW') return upper;
   }
-  return 'DISABLED'; // fail-closed: anything else (incl. executing attempts) ⇒ DISABLED
+  // Telemetry-recovery correction (2026-12-29 LIVE incidents): an UNSET or
+  // unparseable value previously fell back to DISABLED, which silently
+  // produced ZERO ATI decision evidence on LIVE accounts. SHADOW is the
+  // telemetry-only value, so it is the safe default: it records decisions
+  // and refuses execution exactly like an explicit opt-in, and LIVE still
+  // has NO executing value in its type space. Only an explicit DISABLED
+  // opts out of LIVE telemetry.
+  return 'SHADOW';
 }
 
 function clampNumber(value: unknown, def: number, lo: number, hi: number): number {
