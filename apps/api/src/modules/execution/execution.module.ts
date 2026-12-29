@@ -54,6 +54,7 @@ import { DailyRiskPeriodModule } from './daily-risk-period.module';
 // the observers actually injectable (acyclic: neither imports this module).
 import { ApgModule } from '../trading/apg/apg.module';
 import { AtiModule } from '../trading/ati/ati.module';
+import { F6bShadowModule } from '../trading/f6b/f6b-shadow.module';
 import { TradeIntentService } from './services/trade-intent.service';
 // Round 6 live-execution completion (§3/§4): the portfolio allocation
 // engine + the deterministic fail-closed position-sizing engine.
@@ -148,6 +149,7 @@ import { DemoProtectedProfitRunnerOrchestrator } from './reconciliation/demo-pro
     // loop actually invokes both observers.
     ApgModule,
     AtiModule,
+    F6bShadowModule,
   ],
   controllers: [ExecutionController, ExecutionConfirmationController],
   providers: [

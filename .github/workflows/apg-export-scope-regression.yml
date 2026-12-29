@@ -66,6 +66,19 @@ jobs:
           set -Eeuo pipefail
           psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS pgcrypto;'
           pnpm --dir apps/api migration:run
+      - name: Verify standalone F6B shadow ledger and scoped status query
+        run: |
+          set -Eeuo pipefail
+          psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -f scripts/apg/f6b-shadow-ledger-regression.sql
+          # Parse and execute the exact production aggregate on the disposable
+          # migrated schema, with an unused synthetic owner/connection scope.
+          python3 - <<'PY' > "$RUNNER_TEMP/f6b-status-query.sql"
+          from pathlib import Path
+          source = Path('apps/api/src/modules/trading/f6b/f6b-shadow-status.controller.ts').read_text()
+          query = 'WITH cohort AS (' + source.split('`WITH cohort AS (', 1)[1].split('`', 1)[0]
+          print(query.replace('$1', "'00000000-0000-4000-8000-000000000002'").replace('$2', "'00000000-0000-4000-8000-000000000003'") + ';')
+          PY
+          psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/f6b-status-query.sql"
       - name: Rehearse APG migration, backup, restore, and rollback on exact PostgreSQL 18.1
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
