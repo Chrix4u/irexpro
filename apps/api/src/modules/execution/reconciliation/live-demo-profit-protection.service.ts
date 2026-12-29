@@ -58,6 +58,7 @@ import { evaluatePepperstoneHighPeakGivebackShadow } from './pepperstone-high-pe
 import { ApgIntegrationService } from '../../trading/apg/apg-integration.service';
 import { AtiOrchestratorService } from '../../trading/ati/ati-orchestrator.service';
 import { F6bShadowObserverService } from '../../trading/f6b/f6b-shadow-observer.service';
+import { SphShadowObserverService } from '../../trading/sph/sph-shadow-observer.service';
 import {
   evaluatePepperstoneDemoRolloverExposure,
   isForexFinalTenMinutesBeforeRollover,
@@ -557,6 +558,9 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
   /** Independent forward-only F6B observation; no order authority. */
   private readonly f6bShadow?: F6bShadowObserverService;
 
+  /** IREX-SPH-001 independent SHADOW profit-harvest observation; no authority. */
+  private readonly sphShadow?: SphShadowObserverService;
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly brokerService: BrokerService,
@@ -567,10 +571,12 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
     @Optional() apgIntegration?: ApgIntegrationService,
     @Optional() atiOrchestrator?: AtiOrchestratorService,
     @Optional() f6bShadow?: F6bShadowObserverService,
+    @Optional() sphShadow?: SphShadowObserverService,
   ) {
     this.apgIntegration = apgIntegration ?? undefined;
     this.atiOrchestrator = atiOrchestrator ?? undefined;
     this.f6bShadow = f6bShadow ?? undefined;
+    this.sphShadow = sphShadow ?? undefined;
   }
 
   onModuleInit(): void {
@@ -891,6 +897,48 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
                   },
                   observedAt,
                   receivedAt: snapshotReceivedAt,
+                  mark: {
+                    observedAtMs: position.markObservedAt?.getTime() ?? null,
+                    stale: position.markIsStale ?? false,
+                    price: finite(position.currentPrice),
+                    netPnl: currentPnl,
+                  },
+                })
+                .catch(() => undefined);
+            }
+
+            // IREX-SPH-001: independent SHADOW profit-harvest observation.
+            // Uses the same authoritative admission identity as F6B (entry,
+            // original barriers, initial risk, size). Research only, fully
+            // contained, never awaited, and zero execution authority.
+            if (
+              this.sphShadow &&
+              trade.opened_at &&
+              trade.account_currency &&
+              sameLiveFxInstrument(position.instrument, trade.instrument) &&
+              position.direction === trade.direction &&
+              finite(position.lotSize) === finite(trade.lot_size) &&
+              finite(position.openPrice) === finite(trade.fill_price)
+            ) {
+              void this.sphShadow
+                .observePosition({
+                  tradeId: trade.trade_id,
+                  userId: trade.user_id,
+                  brokerConnectionId: trade.broker_connection_id,
+                  accountType: accountMode as 'DEMO' | 'LIVE',
+                  admission: {
+                    openedAtMs: new Date(trade.opened_at).getTime(),
+                    direction: trade.direction,
+                    entry: finite(trade.fill_price) ?? 0,
+                    originalStop: finite(trade.stop_loss) ?? 0,
+                    originalTarget: finite(trade.take_profit) ?? 0,
+                    riskPnl: finite(trade.initial_risk_pnl) ?? 0,
+                    lotSize: finite(trade.lot_size) ?? 0,
+                    instrument: trade.instrument.toUpperCase(),
+                    currency: trade.account_currency,
+                    commission: Math.abs(finite(position.commission) ?? 0),
+                  },
+                  observedAt,
                   mark: {
                     observedAtMs: position.markObservedAt?.getTime() ?? null,
                     stale: position.markIsStale ?? false,
