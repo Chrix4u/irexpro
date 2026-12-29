@@ -1,0 +1,306 @@
+{
+  "engine": "apg-replay-v2",
+  "engineVersion": "2.2.0",
+  "lifecycles": 250,
+  "challengers": {
+    "E1": "E1:DETERMINISTIC_V2",
+    "E2": "E2:DETERMINISTIC",
+    "E2R": "E2R:DETERMINISTIC",
+    "E3": "E3:DETERMINISTIC",
+    "E4": "E4:DETERMINISTIC",
+    "E5": "E5:DETERMINISTIC"
+  },
+  "c15rMap": {
+    "stressedVolR": 0.2111,
+    "k": {
+      "STRESSED": 2.5,
+      "TRENDING": 2.5,
+      "RANGE": 2.5,
+      "INCOMPLETE": 1.5,
+      "DEFAULT": 1.5
+    },
+    "provenance": "IREX-APG-003: per-regime coordinate-ascent on train window 2026-10-01..10-30 ONLY; walker validated against 6 constant-k TS runs (2550/2550 exact); grid [1.0, 1.2, 1.5, 1.8, 2.0, 2.5]; primary=argmax meanR, pre-specified robust variant=1-SE rule; k in frozen map = 1-SE variant"
+  },
+  "fFamily": {
+    "variants": {
+      "F1A": {
+        "kind": "BE_COST",
+        "act": 0.3
+      },
+      "F1B": {
+        "kind": "BE_COST",
+        "act": 0.5
+      },
+      "F1C": {
+        "kind": "BE_COST",
+        "act": 1
+      },
+      "F2A": {
+        "kind": "HYBRID",
+        "kLo": 1,
+        "kHi": 2.25,
+        "mom": 3
+      },
+      "F2B": {
+        "kind": "HYBRID",
+        "kLo": 1.25,
+        "kHi": 2,
+        "mom": 2
+      },
+      "F3A": {
+        "kind": "PEAK_RET",
+        "act": 1,
+        "ret": 0.5
+      },
+      "F3B": {
+        "kind": "PEAK_RET",
+        "act": 1,
+        "ret": 0.6
+      },
+      "F3C": {
+        "kind": "PEAK_RET",
+        "act": 0.5,
+        "ret": 0.5
+      },
+      "F3D": {
+        "kind": "PEAK_RET",
+        "act": 1,
+        "ret": 0.4
+      },
+      "F4A": {
+        "kind": "EARLY_CUT",
+        "win": 30,
+        "thr": 0.5
+      },
+      "F4B": {
+        "kind": "EARLY_CUT",
+        "win": 30,
+        "thr": 0.65
+      },
+      "F4C": {
+        "kind": "EARLY_CUT",
+        "win": 60,
+        "thr": 0.5
+      },
+      "F5A": {
+        "kind": "C15_BE",
+        "act": 0.5
+      },
+      "F5B": {
+        "kind": "C15_BE",
+        "act": 1
+      },
+      "F6A": {
+        "kind": "C15_CONF",
+        "conf": 2
+      },
+      "F6B": {
+        "kind": "C15_CONF",
+        "conf": 3
+      },
+      "F7A": {
+        "kind": "C15_EARLY",
+        "k": 1.5,
+        "win": 30,
+        "thr": 0.65
+      }
+    },
+    "provenance": "IREX-APG-004 pre-registered a priori; selection = train-window pick among these keys with the 1-SE rule; no tuning on validation/dev/OOS/fresh/final windows"
+  },
+  "costScale": 1,
+  "metrics": [
+    {
+      "policy": "A",
+      "label": "A:DEPLOYED_LADDER",
+      "lifecycles": 250,
+      "meanExitR": -0.0612,
+      "medianExitR": 0.1217,
+      "winRate": 0.552,
+      "profitFactor": 0.8601,
+      "netExpectancyR": -0.0612,
+      "maxDrawdownR": 27.5701,
+      "winnerToLoserRate": 0.4,
+      "meanGivebackR": 2.6516,
+      "meanProfitCapture": -0.6925,
+      "grossWinR": 94.09,
+      "grossLossR": 109.4
+    },
+    {
+      "policy": "C15",
+      "label": "C15:ATR_TRAIL_1.5",
+      "lifecycles": 250,
+      "meanExitR": 0.0719,
+      "medianExitR": 0.0383,
+      "winRate": 0.528,
+      "profitFactor": 1.2609,
+      "netExpectancyR": 0.0719,
+      "maxDrawdownR": 5.9871,
+      "winnerToLoserRate": 0.424,
+      "meanGivebackR": 2.5185,
+      "meanProfitCapture": -0.2718,
+      "grossWinR": 86.89,
+      "grossLossR": 68.91
+    },
+    {
+      "policy": "C15R",
+      "label": "C15R:ATR_TRAIL_REGIME_ADAPTIVE",
+      "lifecycles": 250,
+      "meanExitR": 0.0616,
+      "medianExitR": 0.0208,
+      "winRate": 0.516,
+      "profitFactor": 1.2204,
+      "netExpectancyR": 0.0616,
+      "maxDrawdownR": 7.1265,
+      "winnerToLoserRate": 0.436,
+      "meanGivebackR": 2.5287,
+      "meanProfitCapture": -0.2831,
+      "grossWinR": 85.35,
+      "grossLossR": 69.93
+    },
+    {
+      "policy": "F3B",
+      "label": "F3B:PEAK_RET(1.0,0.6)",
+      "lifecycles": 250,
+      "meanExitR": -0.0945,
+      "medianExitR": -0.535,
+      "winRate": 0.484,
+      "profitFactor": 0.832,
+      "netExpectancyR": -0.0945,
+      "maxDrawdownR": 36.7031,
+      "winnerToLoserRate": 0.468,
+      "meanGivebackR": 2.6849,
+      "meanProfitCapture": -0.826,
+      "grossWinR": 117,
+      "grossLossR": 140.64
+    },
+    {
+      "policy": "F6B",
+      "label": "F6B:C15_CONF3",
+      "lifecycles": 250,
+      "meanExitR": 0.1379,
+      "medianExitR": 0.1033,
+      "winRate": 0.56,
+      "profitFactor": 1.4642,
+      "netExpectancyR": 0.1379,
+      "maxDrawdownR": 6.7108,
+      "winnerToLoserRate": 0.392,
+      "meanGivebackR": 2.4525,
+      "meanProfitCapture": -0.311,
+      "grossWinR": 108.71,
+      "grossLossR": 74.25
+    },
+    {
+      "policy": "E1",
+      "label": "E1:DETERMINISTIC_V2",
+      "lifecycles": 250,
+      "meanExitR": -0.1652,
+      "medianExitR": -0.1867,
+      "winRate": 0.244,
+      "profitFactor": 0.4868,
+      "netExpectancyR": -0.1652,
+      "maxDrawdownR": 44.6752,
+      "winnerToLoserRate": 0.708,
+      "meanGivebackR": 2.7556,
+      "meanProfitCapture": -0.4011,
+      "grossWinR": 39.18,
+      "grossLossR": 80.49
+    }
+  ],
+  "comparisons": [
+    {
+      "policy": "C15",
+      "vsBaseline": "A",
+      "rescuedCount": 123,
+      "sacrificedCount": 77,
+      "preservedProfitR": 65.27,
+      "sacrificedProfitR": 31.98,
+      "netBenefitR": 33.29,
+      "prematureTpClosures": 66,
+      "winnerToLoserBaseline": 0.4,
+      "winnerToLoserPolicy": 0.424,
+      "bootstrapCi95": {
+        "netBenefitLowR": 0.0656,
+        "netBenefitHighR": 0.2077
+      }
+    },
+    {
+      "policy": "C15R",
+      "vsBaseline": "A",
+      "rescuedCount": 115,
+      "sacrificedCount": 84,
+      "preservedProfitR": 65.42,
+      "sacrificedProfitR": 34.7,
+      "netBenefitR": 30.72,
+      "prematureTpClosures": 64,
+      "winnerToLoserBaseline": 0.4,
+      "winnerToLoserPolicy": 0.436,
+      "bootstrapCi95": {
+        "netBenefitLowR": 0.0523,
+        "netBenefitHighR": 0.1989
+      }
+    },
+    {
+      "policy": "F3B",
+      "vsBaseline": "A",
+      "rescuedCount": 55,
+      "sacrificedCount": 82,
+      "preservedProfitR": 44.53,
+      "sacrificedProfitR": 52.85,
+      "netBenefitR": -8.33,
+      "prematureTpClosures": 57,
+      "winnerToLoserBaseline": 0.4,
+      "winnerToLoserPolicy": 0.468,
+      "bootstrapCi95": {
+        "netBenefitLowR": -0.1139,
+        "netBenefitHighR": 0.0532
+      }
+    },
+    {
+      "policy": "F6B",
+      "vsBaseline": "A",
+      "rescuedCount": 124,
+      "sacrificedCount": 66,
+      "preservedProfitR": 75.58,
+      "sacrificedProfitR": 25.81,
+      "netBenefitR": 49.77,
+      "prematureTpClosures": 65,
+      "winnerToLoserBaseline": 0.4,
+      "winnerToLoserPolicy": 0.392,
+      "bootstrapCi95": {
+        "netBenefitLowR": 0.1296,
+        "netBenefitHighR": 0.275
+      }
+    },
+    {
+      "policy": "E1",
+      "vsBaseline": "A",
+      "rescuedCount": 114,
+      "sacrificedCount": 122,
+      "preservedProfitR": 67.05,
+      "sacrificedProfitR": 93.04,
+      "netBenefitR": -26,
+      "prematureTpClosures": 67,
+      "winnerToLoserBaseline": 0.4,
+      "winnerToLoserPolicy": 0.708,
+      "bootstrapCi95": {
+        "netBenefitLowR": -0.2066,
+        "netBenefitHighR": 0.0093
+      }
+    }
+  ],
+  "costModel": {
+    "instrumentSpreadPips": {
+      "EURUSD": 0.6,
+      "GBPUSD": 0.9,
+      "USDJPY": 0.7,
+      "AUDUSD": 0.8,
+      "USDCAD": 1,
+      "USDCHF": 1.1
+    },
+    "exitSlippagePips": 0.2,
+    "commissionR": 0.02,
+    "decisionFallbackR": 0.08,
+    "costScaleApplied": 1,
+    "note": "all policy exits fill at next-bar open (or barrier) minus exit-leg cost"
+  }
+}
