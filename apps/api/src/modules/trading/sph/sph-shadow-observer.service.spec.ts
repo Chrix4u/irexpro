@@ -70,7 +70,10 @@ function store() {
         });
       return [];
     }
-    if (sql.includes('provider_quote_candles'))
+    if (sql.includes('provider_quote_candles')) {
+      // A provisional quote row has the native source string as well.
+      // SPH must consume only genuine historical-finalized trendbars.
+      expect(sql).toContain('historical_finalized_at IS NOT NULL');
       return Array.from({ length: 24 }, (_, i) => ({
         bucket_time: new Date(start + i * SPH_MINUTE_MS),
         open: i < 14 ? 100 : i < 18 ? 104 + (i - 14) : 106,
@@ -78,6 +81,7 @@ function store() {
         low: i < 14 ? 99.4 : i < 18 ? 103.8 : 99,
         close: i < 14 ? 100 : i < 18 ? 104.5 + (i - 14) * 1.8 : 100,
       }));
+    }
     throw new Error('unrecognized query');
   });
   return { rows, query, source: { query } as unknown as DataSource };

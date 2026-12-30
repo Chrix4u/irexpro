@@ -164,7 +164,9 @@ export class SphShadowObserverService {
       `SELECT bucket_time, open, high, low, close
         FROM market_data.provider_quote_candles
         WHERE connection_id = $1 AND instrument = $2 AND timeframe = 'M1'
-          AND source = 'ctrader-broker-native' AND bucket_time >= $3 AND bucket_time < $4
+          AND source = 'ctrader-broker-native'
+          AND historical_finalized_at IS NOT NULL
+          AND bucket_time >= $3 AND bucket_time < $4
         ORDER BY bucket_time ASC LIMIT $5`,
       [
         input.brokerConnectionId,
