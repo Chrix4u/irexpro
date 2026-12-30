@@ -17,13 +17,27 @@ import { RUNTIME_MUTATION_GUARD } from './runtime-mutation-guard';
 interface RuntimeDatabase {
   query(sql: string, params: unknown[]): Promise<unknown>;
 }
+interface ManagedScheduledCycle {
+  readonly intervalMs: number;
+  run(): Promise<unknown>;
+}
 interface ManagedRuntimeCycles {
   /** Must be the owner-filtered TradeReconciliationCycle.runManagedCycle. */
   reconcile(): Promise<unknown>;
+  /** Owner-scoped cycles from the actual injected scheduler services. */
+  scan: ManagedScheduledCycle;
+  profit: ManagedScheduledCycle;
+  schedulerRecovery: ManagedScheduledCycle;
   /** Must be the established ExecutionService.closeTrade kill-switch path. */
   close(tradeId: string, userId: string): Promise<unknown>;
 }
-type RuntimeCycle = 'heartbeat' | 'emergency' | 'reconciliation';
+type RuntimeCycle =
+  | 'heartbeat'
+  | 'emergency'
+  | 'reconciliation'
+  | 'scan'
+  | 'profit'
+  | 'schedulerRecovery';
 
 /** Explicit, process-local managed component composition. Merely binding these
  * providers does not register a worker, seed owners, start jobs, or enable
@@ -66,7 +80,15 @@ export class ManagedRuntimeComposition {
     if (
       this.state !== 'NEW' ||
       typeof cycles?.reconcile !== 'function' ||
-      typeof cycles?.close !== 'function'
+      typeof cycles?.close !== 'function' ||
+      typeof cycles?.scan?.run !== 'function' ||
+      typeof cycles?.profit?.run !== 'function' ||
+      typeof cycles?.schedulerRecovery?.run !== 'function' ||
+      cycles.schedulerRecovery.intervalMs !== 30_000 ||
+      !Number.isSafeInteger(cycles.scan.intervalMs) ||
+      cycles.scan.intervalMs < 1 ||
+      cycles.scan.intervalMs > 2147483647 ||
+      cycles.profit.intervalMs !== 5000
     ) {
       throw new Error('Managed runtime startup refused');
     }
@@ -88,6 +110,19 @@ export class ManagedRuntimeComposition {
         () => this.report('emergency'),
       ),
       new ManagedReconciliationLoop(reconcile, 60_000, () => this.report('reconciliation')),
+      new ManagedReconciliationLoop(cycles.scan.run.bind(cycles.scan), cycles.scan.intervalMs, () =>
+        this.report('scan'),
+      ),
+      new ManagedReconciliationLoop(
+        cycles.schedulerRecovery.run.bind(cycles.schedulerRecovery),
+        cycles.schedulerRecovery.intervalMs,
+        () => this.report('schedulerRecovery'),
+      ),
+      new ManagedReconciliationLoop(
+        cycles.profit.run.bind(cycles.profit),
+        cycles.profit.intervalMs,
+        () => this.report('profit'),
+      ),
     ];
     try {
       await this.directory.registerReadReady();

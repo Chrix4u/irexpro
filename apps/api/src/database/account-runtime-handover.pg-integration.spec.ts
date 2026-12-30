@@ -7,6 +7,7 @@ import { ManagedEmergencyTargetService } from '../modules/execution/runtime-hand
 import { Order } from '../modules/execution/orders/order.entity';
 import { OrderKind, OrderTimeInForce } from '../modules/execution/orders/order.enums';
 import { Client } from 'pg';
+import { SharedControlRevisionService } from '../modules/execution-authority/shared-control-revision.service';
 import { PostgresHandoverStore } from '../modules/execution/runtime-handover/postgres-handover-store';
 import { AccountHandoverCoordinator } from '../modules/execution/runtime-handover/account-handover-coordinator';
 import { BrokerAdapterRegistry } from '../modules/broker/adapters/broker-adapter.registry';
@@ -162,6 +163,45 @@ describe('account runtime handover — real PostgreSQL', () => {
   });
   afterAll(async () => {
     if (db?.isInitialized) await db.destroy();
+  });
+
+  it('rolling compatibility reads actual PostgreSQL fingerprints and never advances a shared policy', async () => {
+    await db.query(
+      `CREATE TABLE ${schema}.trading_policy_state(id integer PRIMARY KEY, policy_fingerprint text, current_revision integer)`,
+    );
+    await db.query(
+      `CREATE TABLE ${schema}.provider_live_verification_state(id integer PRIMARY KEY, catalog_fingerprint text, current_revision integer)`,
+    );
+    await db.query(
+      `CREATE TABLE ${schema}.execution_control_revision_state(id integer PRIMARY KEY, current_revision integer)`,
+    );
+    const store = Object.create(
+      SharedControlRevisionService.prototype,
+    ) as SharedControlRevisionService;
+    Object.defineProperty(store, 'policyStateRepo', {
+      value: { query: (sql: string) => db.query(sql.replace(/platform\./g, schema + '.')) },
+    });
+    await expect(store.assertRollingCompatibility(proof, mismatch)).rejects.toThrow();
+    await db.query(`INSERT INTO ${schema}.trading_policy_state VALUES(1,$1,12)`, [proof]);
+    await db.query(`INSERT INTO ${schema}.provider_live_verification_state VALUES(1,$1,15)`, [
+      mismatch,
+    ]);
+    await db.query(`INSERT INTO ${schema}.execution_control_revision_state VALUES(1,7)`);
+    await store.assertRollingCompatibility(proof, mismatch);
+    await expect(store.assertRollingCompatibility(mismatch, proof)).rejects.toThrow();
+    expect(
+      await db.query(
+        `SELECT policy_fingerprint,current_revision FROM ${schema}.trading_policy_state`,
+      ),
+    ).toEqual([{ policy_fingerprint: proof, current_revision: 12 }]);
+    expect(
+      await db.query(
+        `SELECT catalog_fingerprint,current_revision FROM ${schema}.provider_live_verification_state`,
+      ),
+    ).toEqual([{ catalog_fingerprint: mismatch, current_revision: 15 }]);
+    expect(
+      await db.query(`SELECT current_revision FROM ${schema}.execution_control_revision_state`),
+    ).toEqual([{ current_revision: 7 }]);
   });
 
   it('registers distinct immutable process identities and routes only authorized accounts to the current ready owner', async () => {

@@ -117,6 +117,44 @@ describe('LiveDemoProfitProtectionService', () => {
     };
   }
 
+  it('does not auto-start candidate profit protection and retains explicit five-second cadence', async () => {
+    jest.useFakeTimers();
+    const prior = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const h = harness(
+        [candidate()],
+        '7.00',
+        'DEMO',
+        [],
+        '1.11340',
+        [],
+        undefined,
+        [],
+        [],
+        [],
+        'ctrader',
+        [],
+        [],
+        {},
+        {} as OrderRuntimeOperationService,
+      );
+      const run = jest.spyOn(h.service, 'runOnce').mockResolvedValue(undefined);
+      h.service.onModuleInit();
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(run).not.toHaveBeenCalled();
+      const cycle = h.service.getManagedCycle();
+      expect(cycle.intervalMs).toBe(5000);
+      await cycle.run();
+      expect(run).toHaveBeenCalledTimes(1);
+      h.service.onModuleDestroy();
+      expect(() => harness().service.getManagedCycle()).toThrow();
+    } finally {
+      process.env.NODE_ENV = prior;
+      jest.useRealTimers();
+    }
+  });
+
   it('does not read or mutate positions whose protection worker is owned elsewhere', async () => {
     const runtime = {
       canRunAccount: jest.fn().mockResolvedValue(false),

@@ -589,7 +589,7 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
   }
 
   onModuleInit(): void {
-    if (process.env.NODE_ENV === 'test') return;
+    if (process.env.NODE_ENV === 'test' || this.runtimeOrderOperations) return;
     const initial = setTimeout(() => void this.runOnce(), 2_000);
     initial.unref?.();
     this.timer = setInterval(() => void this.runOnce(), LIVE_DEMO_PROFIT_PROTECTION_INTERVAL_MS);
@@ -655,6 +655,14 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
         ' independentReview=once_per_position_minute profitLockCadence=5s ' +
         'brokerSL_TP=UNCHANGED tradingAuthority=NONE',
     );
+  }
+
+  getManagedCycle() {
+    if (!this.runtimeOrderOperations) throw new Error('Managed profit protection unavailable');
+    return Object.freeze({
+      intervalMs: LIVE_DEMO_PROFIT_PROTECTION_INTERVAL_MS,
+      run: () => this.runOnce(),
+    });
   }
 
   onModuleDestroy(): void {

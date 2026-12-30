@@ -830,6 +830,9 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
 
   onModuleInit(): void {
     this.destroyed = false;
+    // Managed processes have explicit, independently drained scheduler cycles.
+    // The warm candidate must never start a second legacy timer at Nest boot.
+    if (this.runtimeOrderOperations) return;
     if (!this.enabled()) {
       this.logger.log(
         'M1 tactical scheduler disabled because the VPS PAPER scanner binding is unavailable',
@@ -847,6 +850,11 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
     );
     this.timer = setInterval(() => void this.runOnce(), this.rolloutPolicy.cadenceMs);
     this.timer.unref?.();
+  }
+
+  getManagedCycle() {
+    if (!this.runtimeOrderOperations) throw new Error('Managed M1 scheduler unavailable');
+    return Object.freeze({ intervalMs: this.rolloutPolicy.cadenceMs, run: () => this.runOnce() });
   }
 
   onModuleDestroy(): void {

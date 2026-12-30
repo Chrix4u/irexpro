@@ -10,6 +10,12 @@ import { RUNTIME_MUTATION_GUARD } from './runtime-mutation-guard';
 import { MANAGED_EMERGENCY_TARGETS } from './managed-emergency-target.service';
 import { AccountRuntimeWorkerDirectory } from './account-runtime-worker-directory';
 
+const safetyCycles = () => ({
+  scan: { intervalMs: 15000, run: jest.fn().mockResolvedValue(undefined) },
+  profit: { intervalMs: 5000, run: jest.fn().mockResolvedValue(undefined) },
+  schedulerRecovery: { intervalMs: 30000, run: jest.fn().mockResolvedValue(undefined) },
+});
+
 const identity = { instanceId: randomUUID(), sourceSha: 'a'.repeat(40) };
 
 describe('managed runtime composition', () => {
@@ -49,8 +55,11 @@ describe('managed runtime composition', () => {
           }),
       );
       const close = jest.fn();
-      await runtime.startReadReady({ reconcile, close });
-      await expect(runtime.startReadReady({ reconcile, close })).rejects.toThrow();
+      const safety = safetyCycles();
+      await runtime.startReadReady({ reconcile, close, ...safety });
+      await expect(
+        runtime.startReadReady({ reconcile, close, ...safetyCycles() }),
+      ).rejects.toThrow();
       expect(query.mock.calls[0][0]).toContain('register_account_runtime_worker');
       expect(reconcile).not.toHaveBeenCalled();
       await jest.advanceTimersByTimeAsync(0);
@@ -61,12 +70,16 @@ describe('managed runtime composition', () => {
       ).toHaveLength(3);
       expect(query.mock.calls.filter((c) => c[0].includes('SELECT e.target_id'))).toHaveLength(11);
       expect(close).not.toHaveBeenCalled();
+      expect(safety.profit.run).toHaveBeenCalledTimes(3);
+      expect(safety.scan.run).toHaveBeenCalledTimes(1);
       const stopped = runtime.retireAndStop();
       finish();
       await stopped;
       const count = query.mock.calls.length;
       await jest.advanceTimersByTimeAsync(60_000);
       expect(query).toHaveBeenCalledTimes(count);
+      expect(safety.profit.run).toHaveBeenCalledTimes(3);
+      expect(safety.scan.run).toHaveBeenCalledTimes(1);
     });
 
     it('cannot shut down/stop protection while retirement refused; retries only explicit retirement', async () => {
@@ -78,6 +91,7 @@ describe('managed runtime composition', () => {
       await runtime.startReadReady({
         reconcile: jest.fn().mockResolvedValue(undefined),
         close: jest.fn(),
+        ...safetyCycles(),
       });
       await expect(runtime.retireAndStop()).rejects.toThrow();
       await jest.advanceTimersByTimeAsync(1000);
@@ -93,8 +107,12 @@ describe('managed runtime composition', () => {
       const runtime = new ManagedRuntimeComposition({ query }, identity);
       const reconcile = jest.fn(),
         close = jest.fn();
-      await expect(runtime.startReadReady({ reconcile, close })).rejects.toThrow();
-      await expect(runtime.startReadReady({ reconcile, close })).rejects.toThrow();
+      await expect(
+        runtime.startReadReady({ reconcile, close, ...safetyCycles() }),
+      ).rejects.toThrow();
+      await expect(
+        runtime.startReadReady({ reconcile, close, ...safetyCycles() }),
+      ).rejects.toThrow();
       await jest.advanceTimersByTimeAsync(60_000);
       expect(query).toHaveBeenCalledTimes(1);
       expect(reconcile).not.toHaveBeenCalled();

@@ -1663,6 +1663,53 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
   });
 
   describe('durable DEMO scheduler recovery', () => {
+    it('managed candidates do not auto-start recovery or heal jobs from public status reads', async () => {
+      const runtime = {
+        withAccountWork: jest.fn(),
+        canRunAccount: jest.fn().mockResolvedValue(false),
+      };
+      Object.defineProperty(service, 'runtimeOrderOperations', { value: runtime });
+      const set = jest.spyOn(global, 'setInterval');
+      try {
+        service.onModuleInit();
+        expect(set).not.toHaveBeenCalled();
+      } finally {
+        set.mockRestore();
+      }
+      aiEngineClient.getSessionStatus.mockResolvedValue({
+        enabled: true,
+        registered: false,
+        active: false,
+      });
+      const status = await service.getAutomationRuntimeStatus('user-1', 'session-1');
+      expect(status.registered).toBe(false);
+      expect(aiEngineClient.notifySessionStarted).not.toHaveBeenCalled();
+      expect(aiEngineClient.notifySessionStopped).not.toHaveBeenCalled();
+    });
+
+    it('managed recovery only enters actual owner work and does not touch another account', async () => {
+      const runtime = {
+        canRunAccount: jest.fn().mockImplementation(async (conn) => conn === 'conn-1'),
+        withAccountWork: jest.fn().mockImplementation(async (_conn, run) => run()),
+      };
+      Object.defineProperty(service, 'runtimeOrderOperations', { value: runtime });
+      queryPolicyDatabase
+        .mockResolvedValueOnce([{ open: true }])
+        .mockResolvedValueOnce([
+          { id: 'session-1', user_id: 'user-1', broker_connection_id: 'conn-1' },
+          { id: 'session-2', user_id: 'user-2', broker_connection_id: 'conn-2' },
+        ])
+        .mockResolvedValueOnce([{ open: true }]);
+      const cycle = service.getManagedSchedulerRecoveryCycle();
+      expect(cycle.intervalMs).toBe(30000);
+      await cycle.run();
+      expect(runtime.canRunAccount).toHaveBeenCalledWith('conn-2');
+      expect(runtime.withAccountWork).toHaveBeenCalledTimes(1);
+      expect(runtime.withAccountWork).toHaveBeenCalledWith('conn-1', expect.any(Function));
+      expect(aiEngineClient.getSessionStatus).toHaveBeenCalledWith('session-1');
+      expect(aiEngineClient.getSessionStatus).not.toHaveBeenCalledWith('session-2');
+    });
+
     it('does not recover any scheduler jobs when maintenance is fenced', async () => {
       queryPolicyDatabase.mockResolvedValueOnce([{ open: false }]);
       const heal = jest.spyOn(service, 'getAutomationRuntimeStatus');

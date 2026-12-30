@@ -183,6 +183,25 @@ function harness(
 const OPEN_NOW = new Date('2026-10-15T12:30:15.000Z');
 
 describe('managed M1 worker scope', () => {
+  it('does not auto-start candidate scanning; exposes only the configured managed cadence', async () => {
+    jest.useFakeTimers();
+    try {
+      const h = harness({ runtime: {} as OrderRuntimeOperationService });
+      const run = jest.spyOn(h.service, 'runOnce').mockResolvedValue(undefined);
+      h.service.onModuleInit();
+      await jest.advanceTimersByTimeAsync(120_000);
+      expect(run).not.toHaveBeenCalled();
+      const cycle = h.service.getManagedCycle();
+      expect(cycle.intervalMs).toBe(h.service.getStatus().cadenceSeconds * 1000);
+      await cycle.run();
+      expect(run).toHaveBeenCalledTimes(1);
+      h.service.onModuleDestroy();
+      expect(() => harness().service.getManagedCycle()).toThrow();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('does not scan a broker account owned by another runtime', async () => {
     const runtime = {
       canRunAccount: jest.fn().mockResolvedValue(false),

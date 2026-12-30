@@ -162,6 +162,39 @@ export class SharedControlRevisionService {
     );
   }
 
+  /** Same-settings rolling cutover can only read existing authority. A warm
+   * predecessor/candidate pair may not seed or advance shared fingerprints,
+   * even if legacy sync would converge. Read all three from one snapshot. */
+  async assertRollingCompatibility(
+    policyFingerprint: string,
+    catalogFingerprint: string,
+  ): Promise<void> {
+    assertSharedFingerprint(policyFingerprint, 'trading policy');
+    assertSharedFingerprint(catalogFingerprint, 'provider LIVE-verification catalog');
+    const rows: unknown = await this.policyStateRepo.query(
+      `SELECT p.policy_fingerprint, v.catalog_fingerprint,
+              p.current_revision AS policy_revision, v.current_revision AS catalog_revision,
+              c.current_revision AS control_revision
+       FROM platform.trading_policy_state p
+       CROSS JOIN platform.provider_live_verification_state v
+       CROSS JOIN platform.execution_control_revision_state c
+       WHERE p.id=1 AND v.id=1 AND c.id=1`,
+    );
+    const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+    if (
+      !row ||
+      row.policy_fingerprint !== policyFingerprint ||
+      row.catalog_fingerprint !== catalogFingerprint ||
+      ![row.policy_revision, row.catalog_revision, row.control_revision].every(
+        (v) => Number.isSafeInteger(v) && v >= 1,
+      )
+    ) {
+      throw new Error(
+        'Managed runtime shared authority incompatible with current deployed settings',
+      );
+    }
+  }
+
   // ─── Syncs (deployment bootstrap vs the embedded fingerprint) ─────────────
 
   /**
