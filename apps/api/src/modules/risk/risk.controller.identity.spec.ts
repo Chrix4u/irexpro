@@ -99,6 +99,7 @@ describe('RiskController (Hotfix — UUID identity regression)', () => {
     const result = await controller.getRiskStatus(USER_ID);
 
     expect(riskService.getViolations).toHaveBeenCalledWith(USER_ID, 20);
+    expect(result.liveModePermission).toBe(AllowedTradingMode.PAPER_ONLY);
     expect((result as { latestViolation?: unknown }).latestViolation).toEqual(newer);
     expect((result as { latestDailyLossViolation?: unknown }).latestDailyLossViolation).toEqual(
       violation,

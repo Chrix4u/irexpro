@@ -20,6 +20,8 @@ export interface RiskStatusView {
   killSwitchActive: boolean;
   brokerConnected: boolean;
   canTrade: boolean;
+  /** Server-saved LIVE permission; missing/unknown from older APIs is unverified. */
+  liveModePermission?: "PAPER_ONLY" | "SEMI_AUTO" | "FULL_AUTO";
   latestViolation?: {
     rejectionCode: string;
     rejectionReason: string;
@@ -524,4 +526,14 @@ export function describeProviderSessionModes(
   );
   if (unmapped) labels.push("Unverified binding");
   return labels.length ? labels.join(" / ") : "No current session";
+}
+
+/** Label the permission ceiling separately from active session and scanner mode. */
+export function describeLiveModePermission(mode: unknown): string {
+  switch (mode) {
+    case "PAPER_ONLY": return "PAPER ONLY · New LIVE orders blocked";
+    case "SEMI_AUTO": return "SEMI AUTO · Confirmation required";
+    case "FULL_AUTO": return "FULL AUTO · Other safeguards apply";
+    default: return "Unverified";
+  }
 }

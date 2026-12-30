@@ -87,6 +87,7 @@ import {
 import {
   loadTraderTerminalStatus,
   describeProviderSessionModes,
+  describeLiveModePermission,
   loadVerifiedTradingSession,
   loadLatestEndedTradingSession,
   type TraderTerminalStatus,
@@ -6342,6 +6343,7 @@ export default function AiTradingPage() {
               <div className="ai-active-model-strip__signals" role="region" aria-label="Live model signal details" tabIndex={0}>
                 <span>DEMO session: {describeProviderSessionModes(terminal, "DEMO")}</span>
                 <span>LIVE session: {describeProviderSessionModes(terminal, "LIVE")}</span>
+                <span>LIVE permission: {describeLiveModePermission(terminal?.risk?.liveModePermission)}</span>
                 <span>Scanner route: {activeModelUi.authorityLabel}</span>
                 <span>{activeModelUi.planBLabel}</span>
                 <span>{activeModelUi.trainedExpertLabel}</span>

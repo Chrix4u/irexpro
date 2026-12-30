@@ -171,6 +171,8 @@ export class RiskController {
       killSwitchActive,
       brokerConnected: hasBroker,
       canTrade: !killSwitchActive && hasBroker,
+      // Permission ceiling, not a claim of an active or executable session.
+      liveModePermission: profile.allowedTradingModes,
       latestViolation: violations[0] ? toRiskViolationSummary(violations[0]) : null,
       latestDailyLossViolation: latestDailyLossViolation
         ? toRiskViolationSummary(latestDailyLossViolation)

@@ -1,4 +1,4 @@
-import { describeProviderSessionModes, type TraderTerminalStatus } from "./trader-terminal-status";
+import { describeLiveModePermission, describeProviderSessionModes, type TraderTerminalStatus } from "./trader-terminal-status";
 
 jest.mock("@/lib/api", () => ({ api: {} }));
 
@@ -29,5 +29,17 @@ describe("provider session modes", () => {
 
   it("distinguishes the absence of a current session", () => {
     expect(describeProviderSessionModes({ ...terminal, sessions: [] }, "LIVE")).toBe("No current session");
+  });
+});
+
+describe("LIVE permission readout", () => {
+  it.each([
+    ["PAPER_ONLY", "PAPER ONLY · New LIVE orders blocked"],
+    ["SEMI_AUTO", "SEMI AUTO · Confirmation required"],
+    ["FULL_AUTO", "FULL AUTO · Other safeguards apply"],
+    [null, "Unverified"],
+    ["unknown", "Unverified"],
+  ])("describes the saved %s permission without claiming active authority", (value, label) => {
+    expect(describeLiveModePermission(value)).toBe(label);
   });
 });
