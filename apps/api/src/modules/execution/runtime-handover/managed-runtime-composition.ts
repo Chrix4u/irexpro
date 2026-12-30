@@ -1,0 +1,142 @@
+import { DynamicModule, Module } from '@nestjs/common';
+import {
+  AccountRuntimeWorkerDirectory,
+  type RuntimeWorkerIdentity,
+} from './account-runtime-worker-directory';
+import {
+  ManagedEmergencyTargetService,
+  MANAGED_EMERGENCY_TARGETS,
+} from './managed-emergency-target.service';
+import { ManagedReconciliationLoop } from './managed-reconciliation-loop';
+import {
+  OrderRuntimeOperationService,
+  ORDER_RUNTIME_OPERATIONS,
+} from './order-runtime-operation.service';
+import { RUNTIME_MUTATION_GUARD } from './runtime-mutation-guard';
+
+interface RuntimeDatabase {
+  query(sql: string, params: unknown[]): Promise<unknown>;
+}
+interface ManagedRuntimeCycles {
+  /** Must be the owner-filtered TradeReconciliationCycle.runManagedCycle. */
+  reconcile(): Promise<unknown>;
+  /** Must be the established ExecutionService.closeTrade kill-switch path. */
+  close(tradeId: string, userId: string): Promise<unknown>;
+}
+type RuntimeCycle = 'heartbeat' | 'emergency' | 'reconciliation';
+
+/** Explicit, process-local managed component composition. Merely binding these
+ * providers does not register a worker, seed owners, start jobs, or enable
+ * managed production. The future certified supervisor must compose the
+ * managed-only app graph, remove legacy queue consumers and bind actual
+ * owner-scoped cycles before calling startReadReady. */
+export class ManagedRuntimeComposition {
+  readonly directory: AccountRuntimeWorkerDirectory;
+  readonly operations: OrderRuntimeOperationService;
+  readonly emergencyTargets: ManagedEmergencyTargetService;
+  private state: 'NEW' | 'REGISTERING' | 'RUNNING' | 'RETIRING' | 'RETIRED' | 'FAILED' = 'NEW';
+  private loops: ManagedReconciliationLoop[] = [];
+
+  constructor(
+    db: RuntimeDatabase,
+    identity: RuntimeWorkerIdentity,
+    private readonly onHold: (cycle: RuntimeCycle | 'operation') => void = () => {},
+  ) {
+    this.directory = new AccountRuntimeWorkerDirectory(db, identity);
+    this.operations = new OrderRuntimeOperationService(this.directory.identity.instanceId, db, () =>
+      this.report('operation'),
+    );
+    this.emergencyTargets = new ManagedEmergencyTargetService(
+      this.directory.identity.instanceId,
+      db,
+      this.operations,
+      () => this.report('emergency'),
+    );
+  }
+
+  private report(cycle: RuntimeCycle | 'operation'): void {
+    try {
+      this.onHold(cycle);
+    } catch {
+      /* Observability cannot alter ownership. */
+    }
+  }
+
+  async startReadReady(cycles: ManagedRuntimeCycles): Promise<void> {
+    if (
+      this.state !== 'NEW' ||
+      typeof cycles?.reconcile !== 'function' ||
+      typeof cycles?.close !== 'function'
+    ) {
+      throw new Error('Managed runtime startup refused');
+    }
+    this.state = 'REGISTERING';
+    // Capture callbacks before advertising readiness; each loop has an
+    // independent cadence. Candidate owns zero accounts until DB authority
+    // is explicitly assigned; these callbacks are not authority.
+    const reconcile = cycles.reconcile.bind(cycles);
+    const close = cycles.close.bind(cycles);
+    this.loops = [
+      new ManagedReconciliationLoop(
+        () => this.directory.heartbeat(),
+        5_000,
+        () => this.report('heartbeat'),
+      ),
+      new ManagedReconciliationLoop(
+        () => this.emergencyTargets.runOwnedCycle(close),
+        1_000,
+        () => this.report('emergency'),
+      ),
+      new ManagedReconciliationLoop(reconcile, 60_000, () => this.report('reconciliation')),
+    ];
+    try {
+      await this.directory.registerReadReady();
+    } catch (error) {
+      // An uncertain registration is not proof of readiness; never retry
+      // with this worker identity or run jobs on an uncertain registration.
+      this.state = 'FAILED';
+      throw error;
+    }
+    this.state = 'RUNNING';
+    for (const loop of this.loops) loop.start();
+  }
+
+  /** Retirement is a DB CAS which prevents assignment and refuses any current
+   * or candidate account. Only then may the process stop its protective
+   * cycles. Failure leaves every safety loop alive, including heartbeat.
+   * This is not an automatic process-signal handler: the supervisor must
+   * not terminate a refused owner, and must drain other ingress first. */
+  async retireAndStop(): Promise<void> {
+    if (this.state !== 'RUNNING') throw new Error('Managed runtime retirement refused');
+    this.state = 'RETIRING';
+    try {
+      await this.directory.retire();
+    } catch (error) {
+      this.state = 'RUNNING';
+      throw error;
+    }
+    await Promise.all(this.loops.map((loop) => loop.stop()));
+    this.state = 'RETIRED';
+  }
+}
+
+@Module({})
+export class ManagedRuntimeBindingsModule {
+  /** A single explicit import in the managed root. Legacy AppModule never
+   * imports this module; no environment variable silently switches modes. */
+  static bind(runtime: ManagedRuntimeComposition): DynamicModule {
+    const providers = [
+      { provide: ManagedRuntimeComposition, useValue: runtime },
+      { provide: AccountRuntimeWorkerDirectory, useValue: runtime.directory },
+      { provide: ORDER_RUNTIME_OPERATIONS, useValue: runtime.operations },
+      { provide: RUNTIME_MUTATION_GUARD, useValue: runtime.operations.guard },
+      { provide: MANAGED_EMERGENCY_TARGETS, useValue: runtime.emergencyTargets },
+    ];
+    return {
+      module: ManagedRuntimeBindingsModule,
+      global: true,
+      providers,
+      exports: providers.map((p) => p.provide),
+    };
+  }
+}

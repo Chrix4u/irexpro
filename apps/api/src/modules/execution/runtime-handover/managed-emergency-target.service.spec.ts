@@ -75,18 +75,16 @@ describe('managed emergency target service', () => {
     expect(ops.finishAccountWork).toHaveBeenCalledTimes(1);
   });
   it('does not call close if native outcome is pending or ownership changed', async () => {
-    const query = jest
-      .fn()
-      .mockResolvedValue([
-        {
-          target_id: target,
-          user_id: user,
-          trade_id: trade,
-          broker_connection_id: account,
-          generation: '2',
-          trade_status: 'PENDING',
-        },
-      ]);
+    const query = jest.fn().mockResolvedValue([
+      {
+        target_id: target,
+        user_id: user,
+        trade_id: trade,
+        broker_connection_id: account,
+        generation: '2',
+        trade_status: 'PENDING',
+      },
+    ]);
     const ops = {
       beginAccountWork: jest.fn().mockRejectedValue(new Error('owner changed')),
       finishAccountWork: jest.fn(),
