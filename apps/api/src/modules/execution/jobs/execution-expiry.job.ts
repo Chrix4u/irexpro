@@ -1,5 +1,5 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import type { Job } from 'bullmq';
 import { TradeIntentService } from '../services/trade-intent.service';
@@ -9,6 +9,10 @@ import { RiskGrantService } from '../../risk/risk-grant.service';
 // counters (lazy ModuleRef seam — see the metrics getter below).
 import { MetricsService } from '../../metrics/metrics.service';
 import { METRIC_NAMES } from '../../metrics/metric-names';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../runtime-handover/order-runtime-operation.service';
 
 export const EXECUTION_EXPIRY_QUEUE = 'execution-expiry';
 export const EXECUTION_EXPIRY_JOB = 'sweep-execution-expiry';
@@ -36,9 +40,8 @@ export const EXECUTION_EXPIRY_INTERVAL_MS = 60_000;
  * never rewritten. Per-item failures never break the sweep.
  */
 @Injectable()
-@Processor(EXECUTION_EXPIRY_QUEUE)
-export class ExecutionExpiryJob extends WorkerHost {
-  private readonly logger = new Logger(ExecutionExpiryJob.name);
+export class ExecutionExpiryCycle {
+  private readonly logger = new Logger(ExecutionExpiryCycle.name);
 
   constructor(
     private readonly tradeIntents: TradeIntentService,
@@ -47,9 +50,10 @@ export class ExecutionExpiryJob extends WorkerHost {
     /** Round 7 (P1 metrics): lazy MetricsService seam (never a constructor
      * injection — see the metrics getter for the DI decision). */
     private readonly moduleRef: ModuleRef,
-  ) {
-    super();
-  }
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly operations?: OrderRuntimeOperationService,
+  ) {}
 
   /**
    * Round 7 (P1 metrics — audit R7-audit-C A6): lazy metrics seam. Resolved
@@ -70,12 +74,23 @@ export class ExecutionExpiryJob extends WorkerHost {
     }
   }
 
-  async process(job: Job): Promise<{
+  async runLegacyCycle(id: string) {
+    if (this.operations) throw new Error('Managed expiry cannot consume the legacy queue');
+    return this.runCycle(id);
+  }
+
+  /** Called only by the dedicated locked managed global control-plane loop. */
+  async runManagedCycle() {
+    if (!this.operations) throw new Error('Managed expiry unavailable');
+    return this.runCycle('managed-control-plane');
+  }
+
+  private async runCycle(id: string): Promise<{
     expiredIntents: number;
     releasedAllocations: number;
     expiredConfirmations: number;
   }> {
-    this.logger.debug(`Running execution-expiry sweep ${job.id}`);
+    this.logger.debug(`Running execution-expiry sweep ${id}`);
 
     // 1. Expire stale CREATED intents (guarded per-id CAS).
     const expiredIntentIds = await this.tradeIntents.expireStaleCreatedIntents();
@@ -116,5 +131,15 @@ export class ExecutionExpiryJob extends WorkerHost {
       releasedAllocations,
       expiredConfirmations,
     };
+  }
+}
+
+@Processor(EXECUTION_EXPIRY_QUEUE)
+export class ExecutionExpiryJob extends WorkerHost {
+  constructor(private readonly cycle: ExecutionExpiryCycle) {
+    super();
+  }
+  async process(job: Job) {
+    return this.cycle.runLegacyCycle(String(job.id));
   }
 }

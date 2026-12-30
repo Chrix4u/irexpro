@@ -7,6 +7,7 @@ import { ManagedEmergencyTargetService } from '../modules/execution/runtime-hand
 import { Order } from '../modules/execution/orders/order.entity';
 import { OrderKind, OrderTimeInForce } from '../modules/execution/orders/order.enums';
 import { Client } from 'pg';
+import { ManagedControlPlaneCycle } from '../modules/execution/runtime-handover/managed-control-plane-cycle';
 import { SharedControlRevisionService } from '../modules/execution-authority/shared-control-revision.service';
 import { PostgresHandoverStore } from '../modules/execution/runtime-handover/postgres-handover-store';
 import { AccountHandoverCoordinator } from '../modules/execution/runtime-handover/account-handover-coordinator';
@@ -594,6 +595,42 @@ describe('account runtime handover — real PostgreSQL', () => {
           client.query(sql.replace(/(?:trading|broker)\./g, schema + '.'), params),
       };
     });
+  it('serializes global control-plane cycles across independent sessions without blocking separately keyed work', async () => {
+    const lock = () =>
+      new ManagedControlPlaneCycle(
+        () =>
+          new Client({
+            host: process.env.DB_HOST ?? 'localhost',
+            port: Number(process.env.DB_PORT ?? 5432),
+            user: process.env.DB_USER,
+            password: process.env.DB_PASSWORD,
+            database: process.env.DB_NAME,
+          }),
+      );
+    let release!: () => void, entered!: () => void;
+    const block = new Promise<void>((r) => {
+      release = r;
+    });
+    const ready = new Promise<void>((r) => {
+      entered = r;
+    });
+    const first = lock().tryRun('broker-link-outbox', async () => {
+      entered();
+      await block;
+    });
+    await ready;
+    const duplicate = jest.fn();
+    try {
+      expect(await lock().tryRun('broker-link-outbox', duplicate)).toBe(false);
+      expect(duplicate).not.toHaveBeenCalled();
+      expect(await lock().tryRun('execution-expiry', async () => undefined)).toBe(true);
+    } finally {
+      release();
+      await first;
+    }
+    expect(await lock().tryRun('broker-link-outbox', async () => undefined)).toBe(true);
+  });
+
   it('uses a dedicated database supervisor lock and releases it when the callback returns', async () => {
     let release!: () => void;
     const block = new Promise<void>((r) => (release = r));

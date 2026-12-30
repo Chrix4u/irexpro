@@ -34,7 +34,11 @@ import { BrokerOAuthTokenLifecycleService } from './services/broker-oauth-token-
 import { BrokerOAuthService } from './services/broker-oauth.service';
 import { BrokerLinkOutboxService } from './services/broker-link-outbox.service';
 import { BrokerProviderRegistryService } from './registry/broker-provider-registry.service';
-import { BrokerHealthCheckJob, BROKER_HEALTH_QUEUE } from './jobs/broker-health-check.job';
+import {
+  BrokerHealthCheckJob,
+  BrokerHealthCheckCycle,
+  BROKER_HEALTH_QUEUE,
+} from './jobs/broker-health-check.job';
 import { BrokerHealthCheckProducer } from './jobs/broker-health-check.producer';
 import { AuditModule } from '../audit/audit.module';
 import { ExecutionAuthorityModule } from '../execution-authority/execution-authority.module';
@@ -153,6 +157,7 @@ import { HostedMt5Controller, HostedMt5WorkerController } from './direct-mt5/hos
     OandaAdapter,
     CTraderAdapter,
     DirectMt5Adapter,
+    BrokerHealthCheckCycle,
     BrokerHealthCheckJob,
     BrokerHealthCheckProducer,
   ],

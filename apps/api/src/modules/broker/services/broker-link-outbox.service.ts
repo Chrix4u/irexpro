@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, IsNull, Repository } from 'typeorm';
 import {
   BrokerLinkOutbox,
   BrokerLinkOutboxAuditPayload,
@@ -43,7 +43,7 @@ export interface BrokerLinkOutboxSweepResult {
  *    (the durable connection already exists; the flow already converged).
  *    Best-effort by contract: a failure logs and never breaks convergence.
  *
- * DELIVERY: `sweep()` claims (attempts+1, CAS on processed_at IS NULL),
+ * DELIVERY: `sweep()` claims (attempts+1, CAS on observed attempts and processed_at IS NULL),
  * delivers via AuditService / DomainEventBus, then marks processed_at.
  * Failures are retried with exponential backoff measured from `updatedAt`
  * (the last-attempt timestamp). Rows exceeding maxAttempts stay
@@ -52,8 +52,7 @@ export interface BrokerLinkOutboxSweepResult {
  * SCHEDULING: the broker health-check job (BullMQ, every 60 s) sweeps each
  * tick; the sweep is also safe to call manually/opportunistically.
  *
- * DELIVERY SEMANTICS: at-least-once. Concurrent sweepers never both mark a
- * row processed (the claim CAS), but a crash between claim and mark can
+ * DELIVERY SEMANTICS: at-least-once. Concurrent sweepers cannot claim the same observed attempt or settle a newer claim, but a crash between claim and mark can
  * re-deliver — audit consumers must tolerate duplicate rows (the audit log
  * is append-only history; a duplicate entry is harmless and visible).
  */
@@ -146,14 +145,21 @@ export class BrokerLinkOutboxService {
           .createQueryBuilder()
           .update(BrokerLinkOutbox)
           .set({ attempts: entry.attempts + 1 })
-          .where('id = :id AND processed_at IS NULL', { id: entry.id })
+          .where('id = :id AND processed_at IS NULL AND attempts = :observedAttempts', {
+            id: entry.id,
+            observedAttempts: entry.attempts,
+          })
           .execute();
         if (claimed.affected !== 1) continue;
 
         try {
           await this.deliver(entry);
-          await this.outboxRepo.update({ id: entry.id } as never, { processedAt: new Date() });
-          result.delivered++;
+          const settled = await this.outboxRepo.update(
+            { id: entry.id, attempts: entry.attempts + 1, processedAt: IsNull() },
+            { processedAt: new Date() },
+          );
+          if (settled.affected === 1) result.delivered++;
+          else result.deferred++; // A stale attempt cannot settle a newer claim.
         } catch (err) {
           result.failed++;
           this.logger.warn(

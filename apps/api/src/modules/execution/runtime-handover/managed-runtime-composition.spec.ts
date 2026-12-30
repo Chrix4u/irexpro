@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 import { NestFactory } from '@nestjs/core';
 import {
   ManagedRuntimeComposition,
@@ -11,6 +12,7 @@ import { MANAGED_EMERGENCY_TARGETS } from './managed-emergency-target.service';
 import { AccountRuntimeWorkerDirectory } from './account-runtime-worker-directory';
 
 const safetyCycles = () => ({
+  health: { intervalMs: 60000, run: jest.fn().mockResolvedValue(undefined) },
   scan: { intervalMs: 15000, run: jest.fn().mockResolvedValue(undefined) },
   profit: { intervalMs: 5000, run: jest.fn().mockResolvedValue(undefined) },
   schedulerRecovery: { intervalMs: 30000, run: jest.fn().mockResolvedValue(undefined) },
@@ -31,6 +33,26 @@ describe('managed runtime composition', () => {
       expect(app.get(MANAGED_EMERGENCY_TARGETS)).toBe(runtime.emergencyTargets);
       expect(app.get(AccountRuntimeWorkerDirectory)).toBe(runtime.directory);
       expect(app.get(ManagedRuntimeComposition)).toBe(runtime);
+      expect(query).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('creates managed singleton bindings from the Nest DataSource without a second database pool', async () => {
+    const query = jest.fn();
+    @Global()
+    @Module({ providers: [{ provide: DataSource, useValue: { query } }], exports: [DataSource] })
+    class FixtureDatabase {}
+    @Module({ imports: [FixtureDatabase, ManagedRuntimeBindingsModule.forIdentity(identity)] })
+    class FixtureManagedRoot {}
+    const app = await NestFactory.createApplicationContext(FixtureManagedRoot, { logger: false });
+    try {
+      const runtime = app.get(ManagedRuntimeComposition);
+      expect(app.get(ORDER_RUNTIME_OPERATIONS)).toBe(runtime.operations);
+      expect(app.get(RUNTIME_MUTATION_GUARD)).toBe(runtime.operations.guard);
+      expect(app.get(MANAGED_EMERGENCY_TARGETS)).toBe(runtime.emergencyTargets);
+      expect(app.get(AccountRuntimeWorkerDirectory)).toBe(runtime.directory);
       expect(query).not.toHaveBeenCalled();
     } finally {
       await app.close();
@@ -72,6 +94,7 @@ describe('managed runtime composition', () => {
       expect(close).not.toHaveBeenCalled();
       expect(safety.profit.run).toHaveBeenCalledTimes(3);
       expect(safety.scan.run).toHaveBeenCalledTimes(1);
+      expect(safety.health.run).toHaveBeenCalledTimes(1);
       const stopped = runtime.retireAndStop();
       finish();
       await stopped;
@@ -80,6 +103,7 @@ describe('managed runtime composition', () => {
       expect(query).toHaveBeenCalledTimes(count);
       expect(safety.profit.run).toHaveBeenCalledTimes(3);
       expect(safety.scan.run).toHaveBeenCalledTimes(1);
+      expect(safety.health.run).toHaveBeenCalledTimes(1);
     });
 
     it('cannot shut down/stop protection while retirement refused; retries only explicit retirement', async () => {

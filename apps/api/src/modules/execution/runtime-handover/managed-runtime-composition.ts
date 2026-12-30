@@ -1,4 +1,5 @@
-import { DynamicModule, Module } from '@nestjs/common';
+import { DynamicModule, Logger, Module } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 import {
   AccountRuntimeWorkerDirectory,
   type RuntimeWorkerIdentity,
@@ -28,6 +29,7 @@ interface ManagedRuntimeCycles {
   scan: ManagedScheduledCycle;
   profit: ManagedScheduledCycle;
   schedulerRecovery: ManagedScheduledCycle;
+  health: ManagedScheduledCycle;
   /** Must be the established ExecutionService.closeTrade kill-switch path. */
   close(tradeId: string, userId: string): Promise<unknown>;
 }
@@ -37,7 +39,8 @@ type RuntimeCycle =
   | 'reconciliation'
   | 'scan'
   | 'profit'
-  | 'schedulerRecovery';
+  | 'schedulerRecovery'
+  | 'health';
 
 /** Explicit, process-local managed component composition. Merely binding these
  * providers does not register a worker, seed owners, start jobs, or enable
@@ -84,6 +87,8 @@ export class ManagedRuntimeComposition {
       typeof cycles?.scan?.run !== 'function' ||
       typeof cycles?.profit?.run !== 'function' ||
       typeof cycles?.schedulerRecovery?.run !== 'function' ||
+      typeof cycles?.health?.run !== 'function' ||
+      cycles.health.intervalMs !== 60_000 ||
       cycles.schedulerRecovery.intervalMs !== 30_000 ||
       !Number.isSafeInteger(cycles.scan.intervalMs) ||
       cycles.scan.intervalMs < 1 ||
@@ -117,6 +122,11 @@ export class ManagedRuntimeComposition {
         cycles.schedulerRecovery.run.bind(cycles.schedulerRecovery),
         cycles.schedulerRecovery.intervalMs,
         () => this.report('schedulerRecovery'),
+      ),
+      new ManagedReconciliationLoop(
+        cycles.health.run.bind(cycles.health),
+        cycles.health.intervalMs,
+        () => this.report('health'),
       ),
       new ManagedReconciliationLoop(
         cycles.profit.run.bind(cycles.profit),
@@ -157,6 +167,51 @@ export class ManagedRuntimeComposition {
 
 @Module({})
 export class ManagedRuntimeBindingsModule {
+  /** Actual managed Nest root resolves the existing TypeORM DataSource, not
+   * an independent connection pool. No starts, side effects or environment
+   * toggle. The certified supervisor still owns explicit boot/drain. */
+  static forIdentity(identity: RuntimeWorkerIdentity): DynamicModule {
+    const immutableIdentity = Object.freeze({ ...identity });
+    const providers = [
+      {
+        provide: ManagedRuntimeComposition,
+        inject: [DataSource],
+        useFactory: (db: DataSource) => {
+          const logger = new Logger('ManagedRuntimeComposition');
+          return new ManagedRuntimeComposition(db, immutableIdentity, (cycle) =>
+            logger.error('Managed runtime cycle held: ' + cycle),
+          );
+        },
+      },
+      {
+        provide: AccountRuntimeWorkerDirectory,
+        inject: [ManagedRuntimeComposition],
+        useFactory: (r: ManagedRuntimeComposition) => r.directory,
+      },
+      {
+        provide: ORDER_RUNTIME_OPERATIONS,
+        inject: [ManagedRuntimeComposition],
+        useFactory: (r: ManagedRuntimeComposition) => r.operations,
+      },
+      {
+        provide: RUNTIME_MUTATION_GUARD,
+        inject: [ManagedRuntimeComposition],
+        useFactory: (r: ManagedRuntimeComposition) => r.operations.guard,
+      },
+      {
+        provide: MANAGED_EMERGENCY_TARGETS,
+        inject: [ManagedRuntimeComposition],
+        useFactory: (r: ManagedRuntimeComposition) => r.emergencyTargets,
+      },
+    ];
+    return {
+      module: ManagedRuntimeBindingsModule,
+      global: true,
+      providers,
+      exports: providers.map((p) => p.provide),
+    };
+  }
+
   /** A single explicit import in the managed root. Legacy AppModule never
    * imports this module; no environment variable silently switches modes. */
   static bind(runtime: ManagedRuntimeComposition): DynamicModule {

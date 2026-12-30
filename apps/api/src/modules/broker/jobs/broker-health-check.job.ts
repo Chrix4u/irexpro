@@ -1,5 +1,9 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../../execution/runtime-handover/order-runtime-operation.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Job } from 'bullmq';
@@ -11,6 +15,7 @@ import { BrokerLinkOutboxService } from '../services/broker-link-outbox.service'
 
 export const BROKER_HEALTH_QUEUE = 'broker-health-check';
 export const BROKER_HEALTH_JOB = 'health-check-all';
+export const BROKER_HEALTH_CHECK_INTERVAL_MS = 60_000;
 const SUSPENDED_RECOVERY_BACKOFF_MS = 5 * 60_000;
 
 /**
@@ -39,27 +44,45 @@ function maskLikeId(value: string | null | undefined): string {
  *
  * See: docs/architecture/09-broker-integration-architecture.md §7
  */
-@Processor(BROKER_HEALTH_QUEUE)
-export class BrokerHealthCheckJob extends WorkerHost {
-  private readonly logger = new Logger(BrokerHealthCheckJob.name);
+@Injectable()
+export class BrokerHealthCheckCycle {
+  private readonly logger = new Logger(BrokerHealthCheckCycle.name);
+  private running = false;
 
   constructor(
     private readonly brokerService: BrokerService,
     @InjectRepository(BrokerConnection)
     private readonly connectionRepo: Repository<BrokerConnection>,
     private readonly linkOutbox: BrokerLinkOutboxService,
-  ) {
-    super();
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly operations?: OrderRuntimeOperationService,
+  ) {}
+
+  async runLegacyCycle(id: string): Promise<{ checked: number; failed: number }> {
+    if (this.operations) throw new Error('Managed health cannot consume the legacy queue');
+    return this.runCycle(id);
   }
 
-  async process(job: Job): Promise<{ checked: number; failed: number }> {
-    this.logger.debug(`Running broker health check job: ${job.id}`);
+  async runManagedCycle(): Promise<{ checked: number; failed: number }> {
+    if (!this.operations || this.running) throw new Error('Managed health cycle unavailable');
+    this.running = true;
+    try {
+      return await this.runCycle('managed-runtime');
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async runCycle(id: string): Promise<{ checked: number; failed: number }> {
+    this.logger.debug(`Running broker health check job: ${id}`);
 
     // #332: outbox sweep first — the audit/event delivery schedule rides the
     // existing 60s broker job cadence (the sweep itself is guarded and never
     // throws).
-    const outboxResult = await this.linkOutbox.sweep();
-    if (outboxResult.delivered > 0 || outboxResult.failed > 0) {
+    // The managed global outbox has its own single control-plane cycle.
+    const outboxResult = this.operations ? null : await this.linkOutbox.sweep();
+    if (outboxResult && (outboxResult.delivered > 0 || outboxResult.failed > 0)) {
       this.logger.log(
         `Broker link outbox sweep: ${outboxResult.delivered} delivered, ` +
           `${outboxResult.failed} failed (will retry after backoff), ` +
@@ -113,7 +136,10 @@ export class BrokerHealthCheckJob extends WorkerHost {
     await Promise.allSettled(
       connections.map(async (conn) => {
         try {
-          const healthy = await this.brokerService.healthCheck(conn.id);
+          const operations = this.operations;
+          if (operations && !(await operations.canRunAccount(conn.id))) return;
+          const run = () => this.brokerService.healthCheck(conn.id);
+          const healthy = operations ? await operations.withAccountWork(conn.id, run) : await run();
           if (healthy) {
             checked++;
           } else {
@@ -141,9 +167,14 @@ export class BrokerHealthCheckJob extends WorkerHost {
           // handshake/environment validation. Failure remains SUSPENDED; a
           // successful LIVE recovery returns only CONNECTED (never ACTIVE), so
           // real-money execution authority is never silently restored.
-          await this.brokerService.connectBroker(conn.id, conn.userId, undefined, {
-            preserveSuspendedOnFailure: true,
-          });
+          const operations = this.operations;
+          if (operations && !(await operations.canRunAccount(conn.id))) return;
+          const run = () =>
+            this.brokerService.connectBroker(conn.id, conn.userId, undefined, {
+              preserveSuspendedOnFailure: true,
+            });
+          if (operations) await operations.withAccountWork(conn.id, run);
+          else await run();
           recovered++;
           this.logger.log(
             `Recovered transiently suspended broker connection ${conn.id} ` +
@@ -164,5 +195,15 @@ export class BrokerHealthCheckJob extends WorkerHost {
         `${recovered} suspended recovered, ${recoveryFailed} recovery deferred`,
     );
     return { checked, failed };
+  }
+}
+
+@Processor(BROKER_HEALTH_QUEUE)
+export class BrokerHealthCheckJob extends WorkerHost {
+  constructor(private readonly cycle: BrokerHealthCheckCycle) {
+    super();
+  }
+  async process(job: Job): Promise<{ checked: number; failed: number }> {
+    return this.cycle.runLegacyCycle(String(job.id));
   }
 }

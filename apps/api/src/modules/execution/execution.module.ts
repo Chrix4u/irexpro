@@ -30,7 +30,11 @@ import {
 } from './jobs/trade-reconciliation.job';
 import { TradeReconciliationProducer } from './jobs/trade-reconciliation.producer';
 // Round 7 (P1): the expiry-hygiene sweeper + the durable emergency flatten.
-import { ExecutionExpiryJob, EXECUTION_EXPIRY_QUEUE } from './jobs/execution-expiry.job';
+import {
+  ExecutionExpiryJob,
+  ExecutionExpiryCycle,
+  EXECUTION_EXPIRY_QUEUE,
+} from './jobs/execution-expiry.job';
 import { ExecutionExpiryProducer } from './jobs/execution-expiry.producer';
 import { EMERGENCY_FLATTEN_QUEUE } from './jobs/emergency-flatten.constants';
 import { EmergencyFlattenJob } from './jobs/emergency-flatten.job';
@@ -217,6 +221,7 @@ import { DemoProtectedProfitRunnerOrchestrator } from './reconciliation/demo-pro
     // expire proactively; their capital reservations are released) + the
     // durable emergency-flatten worker/producer (the kill-switch flatten
     // survives a process crash between the authority write and the close).
+    ExecutionExpiryCycle,
     ExecutionExpiryJob,
     ExecutionExpiryProducer,
     EmergencyFlattenJob,
