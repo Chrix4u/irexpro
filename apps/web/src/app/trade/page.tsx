@@ -6344,7 +6344,8 @@ export default function AiTradingPage() {
                 <span>DEMO session: {describeProviderSessionModes(terminal, "DEMO")}</span>
                 <span>LIVE session: {describeProviderSessionModes(terminal, "LIVE")}</span>
                 <span>LIVE permission: {describeLiveModePermission(terminal?.risk?.liveModePermission)}</span>
-                <span>Scanner route: {activeModelUi.authorityLabel}</span>
+                <span>Last evaluated account: {activeModelUi.evaluatedAccountLabel}</span>
+                <span>Model policy (global): {activeModelUi.authorityLabel}</span>
                 <span>{activeModelUi.planBLabel}</span>
                 <span>{activeModelUi.trainedExpertLabel}</span>
                 <span>{activeModelUi.m1TimingLabel}</span>

@@ -345,6 +345,9 @@ export interface M1TacticalStatusView {
     direction: "BUY" | "SELL";
     route: string;
     barTime: string;
+    /** Optional for older API releases. Never infer from the scanner policy. */
+    evaluatedAccountType?: "LIVE" | "DEMO" | "PAPER" | null;
+    evaluatedAt?: string | null;
     confidence: number;
     netExpectedR: number;
     executionAuthority: "NONE" | "PAPER_ONLY_RESEARCH" | "BROKER_NATIVE";
@@ -500,6 +503,7 @@ export interface ActiveModelUiState {
   label: string;
   engineCode: string;
   authorityLabel: string;
+  evaluatedAccountLabel: string;
   planBLabel: string;
   trainedExpertLabel: string;
   m1TimingLabel: string;
@@ -564,6 +568,14 @@ export function deriveActiveModelUiState(value: unknown): ActiveModelUiState {
   const authorityLabel = status?.authorityMode
     ? status.authorityMode.replaceAll("_", " ")
     : "RESEARCH";
+  const account = decision?.evaluatedAccountType;
+  const evaluationTime = decision?.evaluatedAt;
+  const evaluatedAccountLabel =
+    (account === "LIVE" || account === "DEMO" || account === "PAPER") &&
+    typeof evaluationTime === "string" &&
+    Number.isFinite(Date.parse(evaluationTime))
+      ? `${account} · ${new Date(evaluationTime).toISOString().slice(0, 16).replace("T", " ")} UTC`
+      : "Unverified";
   // Plan-B keeps a legacy strategyRoute even when the current market regime
   // is rejected. Never describe that fallback label as a qualified setup.
   const planBLabel =
@@ -627,6 +639,7 @@ export function deriveActiveModelUiState(value: unknown): ActiveModelUiState {
       : "M1 tactical · ACTIVE",
     engineCode,
     authorityLabel,
+    evaluatedAccountLabel,
     planBLabel,
     trainedExpertLabel,
     m1TimingLabel,

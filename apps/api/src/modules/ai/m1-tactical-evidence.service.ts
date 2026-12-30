@@ -48,6 +48,9 @@ export interface M1TacticalDecisionInput {
 }
 
 export interface M1TacticalLatestDecisionState {
+  /** Actual broker environment of the displayed user-owned decision, not the global rollout policy. */
+  evaluatedAccountType: 'LIVE' | 'DEMO' | 'PAPER' | null;
+  evaluatedAt: string | null;
   instrument: string;
   direction: 'BUY' | 'SELL';
   route: M1TacticalDecisionRoute;
@@ -935,24 +938,31 @@ export class M1TacticalEvidenceService {
         )
         SELECT
           d.instrument, d.direction, d.route, d.bar_time, d.candidate, d.governance, d.blockers,
-          d.execution_authority, d.outcome_state
+          d.execution_authority, d.outcome_state, d.evaluated_at,
+          CASE
+            WHEN b.broker_id = 'paper-broker' THEN 'PAPER'
+            WHEN b.account_type IN ('DEMO', 'LIVE') THEN b.account_type::text
+            ELSE NULL
+          END AS evaluated_account_type
         FROM trading.m1_tactical_decisions d
         INNER JOIN latest_bar lb ON lb.bar_time = d.bar_time
+        LEFT JOIN broker.broker_connections b
+          ON b.id = d.broker_connection_id AND b.user_id = d.user_id AND b.deleted_at IS NULL
         WHERE d.user_id = $1
         ORDER BY
           -- Always show real authorization first. Among same-bar
           -- nonexecuted decisions, prefer entry-eligible DEMO pairs.
           -- Research-only USDJPY/USDCAD/USDCHF must not displace an
           -- actionable same-minute AUDUSD/EURUSD/GBPUSD diagnosis.
-          CASE WHEN execution_authority <> 'NONE' THEN 0 ELSE 1 END ASC,
+          CASE WHEN d.execution_authority <> 'NONE' THEN 0 ELSE 1 END ASC,
           CASE
-            WHEN CARDINALITY($2::text[]) > 0 AND NOT (instrument = ANY($2::text[]))
+            WHEN CARDINALITY($2::text[]) > 0 AND NOT (d.instrument = ANY($2::text[]))
               THEN 1 ELSE 0
           END ASC,
-          CASE WHEN route <> 'ABSTAIN' THEN 0 ELSE 1 END ASC,
-          COALESCE((candidate ->> 'confidence')::numeric, 0) DESC,
-          COALESCE((governance ->> 'netExpectedR')::numeric, -999999) DESC,
-          created_at DESC
+          CASE WHEN d.route <> 'ABSTAIN' THEN 0 ELSE 1 END ASC,
+          COALESCE((d.candidate ->> 'confidence')::numeric, 0) DESC,
+          COALESCE((d.governance ->> 'netExpectedR')::numeric, -999999) DESC,
+          d.created_at DESC
         LIMIT 1
       `,
       [userId, [...demoEntryInstruments]],
@@ -966,6 +976,8 @@ export class M1TacticalEvidenceService {
       blockers: unknown;
       execution_authority: M1TacticalDecisionAuthority;
       outcome_state: string | null;
+      evaluated_account_type?: unknown;
+      evaluated_at?: string | Date | null;
     }>;
     const row = rows[0];
     if (!row) return null;
@@ -999,7 +1011,13 @@ export class M1TacticalEvidenceService {
     const commissionReady = commissionReason === 'CAUSAL_FEE_EVIDENCE_READY';
     const commissionCount = nullableNumber(m1Commission.sampleCount);
     const trainedDirection = nullableString(trainedExpert.direction);
+    const evaluatedAt = row.evaluated_at == null ? null : date(row.evaluated_at);
+    const account = row.evaluated_account_type;
     return {
+      evaluatedAccountType:
+        account === 'LIVE' || account === 'DEMO' || account === 'PAPER' ? account : null,
+      evaluatedAt:
+        evaluatedAt && Number.isFinite(evaluatedAt.getTime()) ? evaluatedAt.toISOString() : null,
       instrument: String(row.instrument).trim().toUpperCase(),
       direction: row.direction,
       route: row.route,
