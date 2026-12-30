@@ -812,7 +812,12 @@ describe('CTraderQuoteCollectorService — minute-aligned M1 post-close pass (te
   function minuteHarness(
     openPositions: OpenPosition[] | 'ERROR',
     options: {
-      storedNewest?: { timestamp: Date; source?: string };
+      storedNewest?: {
+        timestamp: Date;
+        source?: string;
+        /** Present = broker-native FINALIZED row; absent/null = provisional. */
+        historicalFinalizedAt?: Date | null;
+      };
       unauthorizedLive?: boolean;
       disconnected?: string[];
     } = {},
@@ -889,6 +894,10 @@ describe('CTraderQuoteCollectorService — minute-aligned M1 post-close pass (te
         {
           timestamp: options.storedNewest.timestamp,
           source: options.storedNewest.source ?? 'ctrader-broker-native',
+          historicalFinalizedAt:
+            options.storedNewest.historicalFinalizedAt === undefined
+              ? null
+              : options.storedNewest.historicalFinalizedAt,
         },
       ]);
     }
@@ -947,12 +956,74 @@ describe('CTraderQuoteCollectorService — minute-aligned M1 post-close pass (te
     expect(h.getOhlcvForConnection).not.toHaveBeenCalled();
   });
 
-  it('skips an instrument whose just-closed bucket is already stored (durable, restart-correct)', async () => {
+  it('skips an instrument whose just-closed bucket is already FINALIZED (durable, restart-correct)', async () => {
     const h = minuteHarness([{ instrument: 'AUDUSD', connectionId: 'ctrader-1' }], {
-      storedNewest: { timestamp: new Date('2026-10-18T21:29:00.000Z') },
+      storedNewest: {
+        timestamp: new Date('2026-10-18T21:29:00.000Z'),
+        historicalFinalizedAt: new Date('2026-10-18T21:30:01.500Z'),
+      },
     });
     await h.service.collectMinuteBoundaryOnce(OPEN_NOW);
     expect(h.getOhlcvForConnection).not.toHaveBeenCalled();
+    // Restart-correct: a NEW service instance with no in-memory state reaches
+    // the same skip decision from the DURABLE store alone.
+    const restarted = harness({ recentDemoConnectionId: null });
+    (restarted.query as jest.Mock).mockImplementation(
+      (h.query as jest.Mock).getMockImplementation()!,
+    );
+    (restarted.findConnectionById as jest.Mock).mockImplementation(
+      (h.findConnectionById as jest.Mock).getMockImplementation()!,
+    );
+    (restarted.getStoredCandles as jest.Mock).mockResolvedValue([
+      {
+        timestamp: new Date('2026-10-18T21:29:00.000Z'),
+        source: 'ctrader-broker-native',
+        historicalFinalizedAt: new Date('2026-10-18T21:30:01.500Z'),
+      },
+    ]);
+    await restarted.service.collectMinuteBoundaryOnce(OPEN_NOW);
+    expect(restarted.getOhlcvForConnection).not.toHaveBeenCalled();
+  });
+
+  it('P0 finding 2 regression: a PROVISIONAL quote-sampled row for the just-closed bucket does NOT suppress the native refresh', async () => {
+    // The 2026-12-30 defect: upsertM1Sample writes live quote samples under
+    // the SAME 'ctrader-broker-native' source string, so a provisional row
+    // (open=high=low=close=quote midpoint) for the just-closed minute made
+    // the pass believe the bucket was already refreshed. It must refresh.
+    const h = minuteHarness([{ instrument: 'AUDUSD', connectionId: 'ctrader-1' }], {
+      storedNewest: {
+        timestamp: new Date('2026-10-18T21:29:00.000Z'),
+        source: 'ctrader-broker-native',
+        historicalFinalizedAt: null,
+      },
+    });
+    await h.service.collectMinuteBoundaryOnce(OPEN_NOW);
+    const m1Calls = h.getOhlcvForConnection.mock.calls.filter((call) => call[3] === 'M1');
+    expect(m1Calls).toHaveLength(1);
+    expect(m1Calls[0][2]).toBe('AUDUSD');
+    // The refresh persists the native bar through the same finalized channel
+    // the 15s rotation uses, so the next pass (finalized row present) skips.
+    expect(h.upsertHistoricalCandles).toHaveBeenCalledWith(
+      expect.any(String),
+      'AUDUSD',
+      'M1',
+      expect.any(Array),
+      'ctrader-broker-native',
+    );
+  });
+
+  it('P0 finding 5: the position-selection window is bounded at 6 hours and the bound is explicit in the query', async () => {
+    const h = minuteHarness([{ instrument: 'AUDUSD', connectionId: 'ctrader-1' }]);
+    await h.service.collectMinuteBoundaryOnce(OPEN_NOW);
+    const selectionSql = (h.query as jest.Mock).mock.calls
+      .map(([sql]) => String(sql))
+      .find((sql) => sql.includes('SELECT DISTINCT t.broker_connection_id'));
+    expect(selectionSql).toBeDefined();
+    // An ATI/APG-observed position CAN outlive this window: after 6 hours it
+    // is served only by the legacy rotation (resolved connection). This is a
+    // deliberate budget bound, documented in the collector and the ops
+    // runbook — not a promise of refresh for all open positions.
+    expect(selectionSql).toContain("opened_at >= NOW() - INTERVAL '6 hours'");
   });
 
   it('still refreshes when the stored newest bar is older than the just-closed bucket', async () => {

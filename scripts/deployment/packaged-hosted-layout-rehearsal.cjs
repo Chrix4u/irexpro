@@ -783,6 +783,11 @@ async function main() {
       .slice(PREDECESSOR_COUNT)
       .map((name) => name.slice(14, -3) + name.slice(0, 13));
     // Require the exact reviewed suffix, not merely its length.
+    // AddProviderQuoteHistoricalFinalization1798700000000 (telemetry recovery,
+    // PR #1105 P0 finding 2): durable historical-finalization provenance for
+    // market_data.provider_quote_candles. Additive column + conservative
+    // backfill + partial index; rollback drops them cleanly. Rehearsed here
+    // end-to-end: apply/rollback/reapply on disposable PostgreSQL 18.1.
     const reviewedPending = [
       "CreateHistoricalDemoSettlementReceipts1796262000000",
       "ConcurrentAccountSessionAuthority1796270000000",
@@ -797,6 +802,7 @@ async function main() {
       "CreateApgDecisionEvidence1796300000000",
       "CreateAtiStores1796400000000",
       "CreateF6bShadowEvidence1798500000000",
+      "AddProviderQuoteHistoricalFinalization1798700000000",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),

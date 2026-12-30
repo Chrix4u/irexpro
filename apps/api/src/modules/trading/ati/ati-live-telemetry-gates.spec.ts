@@ -196,10 +196,12 @@ describe('IREX telemetry recovery — ATI LIVE SHADOW decision evidence', () => 
       tightenStop: jest.fn().mockResolvedValue({ accepted: true }),
       closePosition: jest.fn().mockResolvedValue({ accepted: true }),
     };
+    // Correct slot order: (dataSource, delegate, evidenceService, settings).
+    // The delegate is genuinely wired so the refusal below is meaningful.
     const service = new AtiOrchestratorService(
       makeDataSource(candleRows(75)),
-      null,
       delegate as never,
+      null,
       atiSettingsFromEnv({}), // production posture: unset
     );
     const input = incidentInput();

@@ -669,6 +669,13 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
             first.broker_connection_id,
             first.user_id,
           );
+          // Receipt time of the asynchronous broker snapshot: captured AFTER
+          // the snapshot resolves. Passed to the F6B SHADOW observer so its
+          // decision clock uses receipt semantics — a mark observed inside
+          // this snapshot is never incorrectly rejected as future-dated just
+          // because the snapshot completed after the loop tick started
+          // (architect review of PR #1105, P0 finding 3).
+          const snapshotReceivedAt = new Date();
           const accountMode = String(snapshot.connection.accountType).toUpperCase();
           if (
             !CTRADER_FAMILY_BROKER_IDS.includes(snapshot.connection.brokerId) ||
@@ -883,6 +890,7 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
                     currency: trade.account_currency,
                   },
                   observedAt,
+                  receivedAt: snapshotReceivedAt,
                   mark: {
                     observedAtMs: position.markObservedAt?.getTime() ?? null,
                     stale: position.markIsStale ?? false,

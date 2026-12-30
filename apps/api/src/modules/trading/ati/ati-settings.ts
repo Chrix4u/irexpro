@@ -221,3 +221,69 @@ export function parseUserStrategyMode(value: unknown): AtiUserStrategyMode {
   }
   return 'INTELLIGENT_AUTOMATIC';
 }
+
+/**
+ * Post-cutover startup/runtime verification projection (architect review of
+ * PR #1105, P0 finding 1). Production carried EXPLICIT
+ * IREXPRO_ATI_LIVE_MODE=DISABLED and IREXPRO_ATI_COUNTER_LIVE_MODE=DISABLED,
+ * so correcting the UNSET default alone could not recover telemetry: the
+ * reviewed configuration transition flips those two explicit settings to
+ * SHADOW (see docs/operations/ati-shadow-cutover-20261230.md). This report
+ * makes the effective modes verifiable at startup and at runtime — log line
+ * plus status endpoint — without conferring any execution authority: LIVE
+ * execution remains structurally unreachable (AtiLiveOperatingMode has no
+ * executing value; liveExecutionPossible is a constant false).
+ */
+export interface AtiEffectiveModeReport {
+  orchestrator: { demo: AtiOperatingMode; live: AtiLiveOperatingMode };
+  counterEngine: { demo: AtiOperatingMode; live: AtiLiveOperatingMode };
+  mhpe: AtiOperatingMode;
+  /** Constant false: no executing value exists in the LIVE type space. */
+  liveExecutionPossible: false;
+  /** True when every LIVE-facing component resolves to SHADOW telemetry. */
+  liveTelemetryRecovered: boolean;
+  /** Explicitly disabled components (operator opt-out preserved). */
+  explicitDisabled: string[];
+  source: {
+    orchestratorDemoEnv: string;
+    orchestratorLiveEnv: string;
+    mhpeEnv: string;
+    counterDemoEnv: string;
+    counterLiveEnv: string;
+  };
+}
+
+/** Effective-mode report derived from already-parsed settings (shared by the
+ *  orchestrator startup log and the status controller). */
+export function atiEffectiveModeReportFromSettings(
+  settings: AtiRuntimeSettings,
+): AtiEffectiveModeReport {
+  const explicitDisabled: string[] = [];
+  if (settings.orchestrator === 'DISABLED') explicitDisabled.push(ATI_ENV.orchestratorDemo);
+  if (settings.orchestratorLive === 'DISABLED') explicitDisabled.push(ATI_ENV.orchestratorLive);
+  if (settings.mhpe === 'DISABLED') explicitDisabled.push(ATI_ENV.mhpe);
+  if (settings.counterEngine === 'DISABLED') explicitDisabled.push(ATI_ENV.counterDemo);
+  if (settings.counterEngineLive === 'DISABLED') explicitDisabled.push(ATI_ENV.counterLive);
+  return {
+    orchestrator: { demo: settings.orchestrator, live: settings.orchestratorLive },
+    counterEngine: { demo: settings.counterEngine, live: settings.counterEngineLive },
+    mhpe: settings.mhpe,
+    liveExecutionPossible: false,
+    liveTelemetryRecovered:
+      settings.orchestratorLive === 'SHADOW' && settings.counterEngineLive === 'SHADOW',
+    explicitDisabled,
+    source: {
+      orchestratorDemoEnv: ATI_ENV.orchestratorDemo,
+      orchestratorLiveEnv: ATI_ENV.orchestratorLive,
+      mhpeEnv: ATI_ENV.mhpe,
+      counterDemoEnv: ATI_ENV.counterDemo,
+      counterLiveEnv: ATI_ENV.counterLive,
+    },
+  };
+}
+
+export function atiEffectiveModeReport(
+  env: NodeJS.ProcessEnv = process.env,
+): AtiEffectiveModeReport {
+  return atiEffectiveModeReportFromSettings(atiSettingsFromEnv(env));
+}

@@ -48,7 +48,16 @@ const M1_REQUESTS_PER_CYCLE = 3;
  * (and terminals recorded unpriced) whenever a contemporaneous broker mark
  * is unavailable. Bounded: <= 2 connections and <= 8 instruments per
  * connection per minute, deduplicated against the durable store, only
- * while positions are open, and never outside the FX weekly session. */
+ * while positions are open, and never outside the FX weekly session.
+ *
+ * SCOPE LIMITATION (architect review finding 5, disclosed deliberately):
+ * the pass selects positions OPENED within the last 6 hours
+ * (MINUTE_ALIGNED_POSITION_WINDOW). An ATI/APG-observed position CAN
+ * outlive that window; after 6 hours it is no longer served by this pass
+ * and its connections fall back to the legacy 15-second rotation coverage
+ * (which serves only the resolved collection connection). The bound exists
+ * to keep the shared per-connection request budget finite; it is not a
+ * promise of minute-aligned refresh for every open position. */
 const MINUTE_ALIGNED_M1_LAG_MS = 2_000;
 const MINUTE_ALIGNED_MAX_INSTRUMENTS = 8;
 const MINUTE_ALIGNED_MAX_CONNECTIONS = 2;
@@ -339,9 +348,14 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
           const instruments = await this.observedPositionInstruments(userId, connectionId);
           for (const instrument of instruments) {
             // The durable store — not an in-memory cursor — decides whether a
-            // prior fetch already covered the just-closed bucket (restart
+            // prior fetch already FINALIZED the just-closed bucket (restart
             // correct, and concurrent with the 15s rotation without double
-            // fetches).
+            // fetches). Provenance is the explicit historical_finalized_at
+            // column set only by upsertHistoricalCandles: a provisional
+            // quote-sampled row written during the minute shares the SAME
+            // 'ctrader-broker-native' source string but is NOT a finalized
+            // broker trendbar, so it must never suppress the native refresh
+            // (architect review of PR #1105, P0 finding 2).
             const stored = await this.store.getStoredCandles(
               connectionId,
               instrument,
@@ -353,7 +367,7 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
             if (
               newest &&
               new Date(newest.timestamp).getTime() >= justClosedBucket.getTime() &&
-              newest.source === 'ctrader-broker-native'
+              newest.historicalFinalizedAt != null
             ) {
               continue;
             }

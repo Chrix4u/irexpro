@@ -51,11 +51,61 @@ export function isCompletedM1(candle: ApgM1Candle, observedAt: Date): boolean {
   );
 }
 
-export function isFreshM1Evidence(candle: ApgM1Candle, observedAt: Date): boolean {
+/**
+ * Freshness of the LATEST closed bar only (architect review of PR #1105,
+ * P0 finding 4 / APG candle-freshness defect). Production evidence:
+ * 3,150 of 6,018 observations were vetoed because BOTH completed bars were
+ * filtered against a 90-second close age and two fresh bars were required —
+ * which necessarily rejects the previous contiguous bar in the latter half
+ * of every minute (its close is 90–120s old at second :30–:59). The freshness
+ * budget now applies to the latest closed bar alone; the predecessor is
+ * validated for continuity and validity instead (see m1EvidenceIsFresh).
+ */
+export function latestClosedM1IsFresh(candle: ApgM1Candle, observedAt: Date): boolean {
   const bucket = candle.bucketTime.getTime();
   const age = observedAt.getTime() - (bucket + M1);
-  const liveQuotes = candle.positiveQuoteSampleCount ?? 0;
-  return age >= 0 && age <= 90_000 && liveQuotes > 0;
+  return age >= 0 && age <= 90_000;
+}
+
+/**
+ * Continuity + validity of the predecessor: the bar immediately before the
+ * latest closed bar must exist, be the exactly contiguous bucket, and pass
+ * the same completed-bar validity check. No age bound — a 91–120s-old
+ * predecessor is the normal state in the second half of a minute.
+ */
+export function m1PredecessorIsValid(
+  latest: ApgM1Candle,
+  predecessor: ApgM1Candle | undefined,
+  observedAt: Date,
+): boolean {
+  if (!predecessor || !isCompletedM1(predecessor, observedAt)) return false;
+  return predecessor.bucketTime.getTime() === latest.bucketTime.getTime() - M1;
+}
+
+/**
+ * Composite M1 evidence gate: latest closed bar fresh + predecessor
+ * contiguous and valid. Accepts the raw candle list (any ordering of
+ * completed/incomplete bars) and selects the completed bars itself, so the
+ * forming minute at the head of a newest-first stream can never fail the
+ * gate. The independent broker-mark freshness gate in buildApgFeatureVector
+ * (≤ 10s) is unchanged and remains the separate execution-safety control.
+ */
+export function m1EvidenceIsFresh(m1Candles: ApgM1Candle[], observedAt: Date): boolean {
+  const completed = m1Candles.filter((c) => isCompletedM1(c, observedAt));
+  const latest = completed[0];
+  if (!latest) return false;
+  if (!latestClosedM1IsFresh(latest, observedAt)) return false;
+  return m1PredecessorIsValid(latest, completed[1], observedAt);
+}
+
+/**
+ * Backward-compatible export preserved for existing call sites: freshness of
+ * a single completed bar's close (the 90s cap). The composite decision gate
+ * is m1EvidenceIsFresh.
+ */
+export function isFreshM1Evidence(candle: ApgM1Candle, observedAt: Date): boolean {
+  if (!isCompletedM1(candle, observedAt)) return false;
+  return latestClosedM1IsFresh(candle, observedAt);
 }
 
 function directionSign(direction: 'BUY' | 'SELL'): number {
@@ -227,9 +277,14 @@ export function buildApgFeatureVector(input: ApgFeatureInput): ApgFeatureVector 
   const riskPriceDistance = RISK_DISTANCE_FALLBACK(facts);
 
   const completed = m1Candles.filter((c) => isCompletedM1(c, observedAt));
+  // P0 finding 4 correction: freshness applies to the LATEST closed bar;
+  // the predecessor is validated for contiguity/validity, not age. This
+  // removes the systematic latter-half-of-minute veto (3,150/6,018 rejected
+  // observations) while still failing closed when the feed is stale, gapped
+  // or provisional-only.
   const fresh = completed.filter((c) => isFreshM1Evidence(c, observedAt));
   const m1Available = completed.length >= 3;
-  const m1Fresh = fresh.length >= 2;
+  const m1Fresh = m1EvidenceIsFresh(completed, observedAt);
 
   const brokerMarkFresh =
     !mark.markIsStale &&
