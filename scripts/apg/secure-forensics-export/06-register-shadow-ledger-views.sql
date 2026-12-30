@@ -1,7 +1,7 @@
 -- IREX-SPH-001 — register scoped, security-barrier views over the two
 -- append-only SHADOW research ledgers (trading.f6b_shadow_evidence, created
 -- by migration 1798500000000 / PR #1102, and trading.sph_shadow_evidence,
--- created by migration 1798600000000 / SPH-001). OPERATOR EXECUTES ONCE
+-- created by migration 1798800000000 / SPH-001). OPERATOR EXECUTES ONCE
 -- (superuser), exactly like 01-create-readonly-role.sql.
 --
 -- REVIEW-REMEDIATED (PR #1104 architect review finding 3). The earlier draft

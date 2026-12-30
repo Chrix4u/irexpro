@@ -802,12 +802,29 @@ async function main() {
       "CreateApgDecisionEvidence1796300000000",
       "CreateAtiStores1796400000000",
       "CreateF6bShadowEvidence1798500000000",
-      "CreateSphShadowEvidence1798600000000",
       "AddProviderQuoteHistoricalFinalization1798700000000",
+      "CreateSphShadowEvidence1798800000000",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),
       "unexpected reviewed migration suffix",
+    );
+    // Production deploys telemetry first; its exact migration ledger must
+    // be an unmodified prefix of the later SPH research release.
+    const { planUpgrade } = require("./migration-ledger-contract.cjs");
+    const inventory = files.map((file) => ({
+      timestamp: file.slice(0, 13),
+      name: file.slice(14, -3) + file.slice(0, 13),
+    }));
+    const afterTelemetry = inventory.slice(0, -1);
+    assert(
+      afterTelemetry.at(-1).name === "AddProviderQuoteHistoricalFinalization1798700000000",
+      "telemetry migration must precede the SPH research migration",
+    );
+    assert(
+      JSON.stringify(planUpgrade(inventory, afterTelemetry).map((entry) => entry.name)) ===
+        JSON.stringify(["CreateSphShadowEvidence1798800000000"]),
+      "separate SPH release must append exactly one migration after telemetry",
     );
     await upgradeClient.end();
 
@@ -967,7 +984,7 @@ async function main() {
       const sphModule = require(path.join(
         args.apiRoot,
         "dist/database/migrations",
-        "1798600000000-CreateSphShadowEvidence.js",
+        "1798800000000-CreateSphShadowEvidence.js",
       ));
       const SphMigration = Object.values(sphModule).find(
         (value) => typeof value === "function",

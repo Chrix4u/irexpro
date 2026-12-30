@@ -1,8 +1,8 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
 /** Separate append-only SPH-001 research ledger; no existing table changes. */
-export class CreateSphShadowEvidence1798600000000 implements MigrationInterface {
-  name = 'CreateSphShadowEvidence1798600000000';
+export class CreateSphShadowEvidence1798800000000 implements MigrationInterface {
+  name = 'CreateSphShadowEvidence1798800000000';
 
   async up(q: QueryRunner): Promise<void> {
     await q.query(`CREATE TABLE trading.sph_shadow_evidence (

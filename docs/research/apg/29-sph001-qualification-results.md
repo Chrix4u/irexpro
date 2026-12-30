@@ -122,7 +122,7 @@ to rest on the frozen forward test, not on these consumed-window numbers.
 * Source + tests: `apps/api/src/modules/trading/sph/**` (policy, observer,
   status controller, module, arbiter) with 94 SPH/F6B/ATI/collector tests
   green (full affected battery: 210), `tsc --noEmit` clean; migration
-  `1798600000000-CreateSphShadowEvidence`; 5-second loop wiring + production
+  `1798800000000-CreateSphShadowEvidence`; 5-second loop wiring + production
   composition regression.
 * Evidence artifacts: `artifacts/sph001/incident-evidence-20261229.json`
   (architect-verified facts; synthetic reconstruction provenance per doc 27

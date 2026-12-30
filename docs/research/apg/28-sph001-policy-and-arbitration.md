@@ -35,7 +35,7 @@ two-trade observation replay and is pinned by its own regression.
 Implementation: `apps/api/src/modules/trading/sph/`
 (`sph-shadow-policy.ts` pure policy, `sph-shadow-observer.service.ts`
 ledger observer, `sph-shadow-status.controller.ts` owner-scoped aggregate,
-`sph-shadow.module.ts`), migration `1798600000000-CreateSphShadowEvidence`,
+`sph-shadow.module.ts`), migration `1798800000000-CreateSphShadowEvidence`,
 wired into the 5-second loop exactly like APG/ATI/F6B (optional injection,
 fully contained, never awaited, `IREXPRO_SPH_SHADOW_MODE` fail-closed to
 SHADOW-observe / DISABLE-everything-else). The frozen replay engine
