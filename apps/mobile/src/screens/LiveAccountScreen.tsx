@@ -9,6 +9,7 @@
  * decimal strings (never floats). Realtime: live/stale indicator + event
  * driven refresh via RealtimeProvider (M10).
  */
+import { darkWorkspace as palette } from "../lib/native-workspace";
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -313,7 +314,7 @@ export default function LiveAccountScreen() {
           <Text
             style={[
               styles.liveBadgeText,
-              { color: connected ? "#047857" : stale ? "#b45309" : "#64748b" },
+              { color: connected ? palette.accent : stale ? palette.warning : palette.muted },
             ]}
           >
             {connected ? "● Live" : stale ? "○ Stale" : "○ Offline"}
@@ -509,12 +510,12 @@ export default function LiveAccountScreen() {
           const presentation = activityPresentation(row.action);
           const toneColor =
             presentation.tone === "success"
-              ? "#047857"
+              ? palette.accent
               : presentation.tone === "warning"
-                ? "#b45309"
+                ? palette.warning
                 : presentation.tone === "danger"
-                  ? "#be123c"
-                  : "#475569";
+                  ? palette.danger
+                  : palette.muted;
           return (
             <View
               key={row.id}
@@ -633,7 +634,7 @@ export default function LiveAccountScreen() {
               ]}
             >
               {closingPositionId === position.id ? (
-                <ActivityIndicator color="#be123c" size="small" />
+                <ActivityIndicator color={palette.danger} size="small" />
               ) : (
                 <Text style={styles.closePositionButtonText}>Close position</Text>
               )}
@@ -891,14 +892,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 8,
   },
-  title: { fontSize: 24, fontWeight: "700", color: "#0f172a" },
+  title: { fontSize: 24, fontWeight: "700", color: palette.text, flex: 1, marginRight: 8 },
   liveBadge: {
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: palette.border,
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 4,
-    backgroundColor: "#ffffff",
+    backgroundColor: palette.surface,
   },
   liveBadgeText: { fontSize: 12, fontWeight: "700" },
   banner: {
@@ -913,21 +914,21 @@ const styles = StyleSheet.create({
   tileGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 8 },
   tile: {
     flexBasis: "48%",
-    backgroundColor: "#ffffff",
+    backgroundColor: palette.surface,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: palette.border,
     padding: 12,
     gap: 2,
   },
-  tileValue: { fontSize: 22, fontWeight: "700", color: "#0f172a" },
-  tileLabel: { fontSize: 11, color: "#64748b" },
-  tileWarn: { color: "#b45309" },
-  tileDanger: { color: "#be123c" },
+  tileValue: { fontSize: 22, fontWeight: "700", color: palette.text },
+  tileLabel: { fontSize: 11, color: palette.muted },
+  tileWarn: { color: palette.warning },
+  tileDanger: { color: palette.danger },
   sectionTitle: {
     fontSize: 16,
     fontWeight: "600",
-    color: "#334155",
+    color: palette.text,
     marginTop: 20,
     marginBottom: 8,
   },
@@ -952,37 +953,37 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
     borderRadius: 9,
     borderWidth: 1,
-    borderColor: "#fecdd3",
-    backgroundColor: "#fff1f2",
+    borderColor: palette.dangerBorder,
+    backgroundColor: palette.dangerSurface,
     paddingHorizontal: 12,
     paddingVertical: 8,
     minWidth: 118,
     alignItems: "center",
   },
-  closePositionButtonText: { color: "#be123c", fontSize: 12, fontWeight: "800" },
+  closePositionButtonText: { color: palette.danger, fontSize: 12, fontWeight: "800" },
   disabledControl: { opacity: 0.45 },
   card: {
-    backgroundColor: "#ffffff",
+    backgroundColor: palette.surface,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: palette.border,
     padding: 14,
     marginBottom: 10,
     gap: 6,
   },
-  cardTitle: { fontSize: 15, fontWeight: "600", color: "#0f172a" },
+  cardTitle: { fontSize: 15, fontWeight: "600", color: palette.text },
   alertCard: {
-    backgroundColor: "#ffffff",
+    backgroundColor: palette.surface,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: palette.border,
     borderLeftWidth: 4,
     padding: 12,
     marginBottom: 8,
     gap: 4,
   },
   alertSeverity: { fontSize: 11, fontWeight: "800", letterSpacing: 0.5 },
-  alertMessage: { fontSize: 14, color: "#0f172a" },
+  alertMessage: { fontSize: 14, color: palette.text },
   rowBetween: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -1002,15 +1003,15 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     overflow: "hidden",
   },
-  directionBuy: { backgroundColor: "#ccfbf1", color: "#134e4a" },
-  directionSell: { backgroundColor: "#ffe4e6", color: "#9f1239" },
-  orderStatus: { fontSize: 10, fontWeight: "700", color: "#475569" },
-  muted: { color: "#64748b", fontSize: 13 },
-  mutedSmall: { color: "#94a3b8", fontSize: 11 },
-  positionPnl: { color: "#0f766e", fontSize: 11, fontWeight: "700" },
+  directionBuy: { backgroundColor: palette.accentSurface, color: palette.accent },
+  directionSell: { backgroundColor: palette.dangerSurface, color: palette.danger },
+  orderStatus: { fontSize: 10, fontWeight: "700", color: palette.muted },
+  muted: { color: palette.muted, fontSize: 13 },
+  mutedSmall: { color: palette.muted, fontSize: 11 },
+  positionPnl: { color: palette.accent, fontSize: 11, fontWeight: "700" },
   realisedPnl: { fontSize: 12, fontWeight: "800" },
-  realisedPositive: { color: "#047857" },
-  realisedNegative: { color: "#be123c" },
+  realisedPositive: { color: palette.accent },
+  realisedNegative: { color: palette.danger },
   tradeEconomicsGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -1020,73 +1021,73 @@ const styles = StyleSheet.create({
   tradeEconomicsCell: {
     flexBasis: "48%",
     borderRadius: 8,
-    backgroundColor: "#f8fafc",
+    backgroundColor: palette.raised,
     paddingHorizontal: 10,
     paddingVertical: 8,
     gap: 2,
   },
-  tradeEconomicsValue: { color: "#0f172a", fontSize: 12, fontWeight: "700" },
+  tradeEconomicsValue: { color: palette.text, fontSize: 12, fontWeight: "700" },
   sessionMode: { color: "#e2e8f0", fontSize: 14, fontWeight: "700" },
   sessionStatus: { fontSize: 12, fontWeight: "700" },
   filterOption: {
     borderWidth: 1,
-    borderColor: "#cbd5e1",
+    borderColor: palette.border,
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 6,
     marginRight: 8,
     marginBottom: 8,
   },
-  filterOptionActive: { borderColor: "#0d9488", backgroundColor: "#ccfbf1" },
-  filterText: { color: "#475569", fontSize: 12, fontWeight: "600" },
-  filterTextActive: { color: "#134e4a" },
+  filterOptionActive: { borderColor: "#0d9488", backgroundColor: palette.accentSurface },
+  filterText: { color: palette.muted, fontSize: 12, fontWeight: "600" },
+  filterTextActive: { color: palette.accent },
   errorCard: {
-    backgroundColor: "#fef2f2",
-    borderColor: "#fecdd3",
+    backgroundColor: palette.dangerSurface,
+    borderColor: palette.dangerBorder,
     borderWidth: 1,
     borderRadius: 12,
     padding: 14,
     marginBottom: 12,
     gap: 8,
   },
-  errorText: { color: "#b91c1c", fontSize: 13 },
-  errorTextSmall: { color: "#b91c1c", fontSize: 11 },
+  errorText: { color: palette.danger, fontSize: 13 },
+  errorTextSmall: { color: palette.danger, fontSize: 11 },
   monitoringNote: {
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#99f6e4",
-    backgroundColor: "#f0fdfa",
+    borderColor: palette.border,
+    backgroundColor: palette.accentSurface,
     padding: 12,
     marginBottom: 10,
     gap: 4,
   },
   monitoringNoteTitle: {
-    color: "#115e59",
+    color: palette.accent,
     fontSize: 12,
     fontWeight: "800",
   },
   monitoringNoteText: {
-    color: "#0f766e",
+    color: palette.accent,
     fontSize: 11,
     lineHeight: 16,
   },
   activityCard: {
-    backgroundColor: "#ffffff",
+    backgroundColor: palette.surface,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: palette.border,
     padding: 12,
     marginBottom: 8,
     gap: 5,
   },
   activityTitle: { fontSize: 13, fontWeight: "800" },
-  activityDetail: { color: "#475569", fontSize: 12, lineHeight: 17 },
+  activityDetail: { color: palette.muted, fontSize: 12, lineHeight: 17 },
   activitySeverity: { fontSize: 10, fontWeight: "800", letterSpacing: 0.4 },
   activityCompactRow: {
-    backgroundColor: "#ffffff",
+    backgroundColor: palette.surface,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    borderColor: palette.border,
     paddingHorizontal: 12,
     paddingVertical: 10,
     marginBottom: 7,
@@ -1096,14 +1097,14 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   activityCompactCopy: { flex: 1 },
-  activityCompactTitle: { color: "#334155", fontSize: 12, fontWeight: "700" },
-  activityCompactSeverity: { color: "#64748b", fontSize: 9, fontWeight: "800" },
+  activityCompactTitle: { color: palette.text, fontSize: 12, fontWeight: "700" },
+  activityCompactSeverity: { color: palette.muted, fontSize: 9, fontWeight: "800" },
   retryButton: {
     alignSelf: "flex-start",
-    backgroundColor: "#fee2e2",
+    backgroundColor: palette.dangerSurface,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 6,
   },
-  retryButtonText: { color: "#b91c1c", fontWeight: "600", fontSize: 13 },
+  retryButtonText: { color: palette.danger, fontWeight: "600", fontSize: 13 },
 });

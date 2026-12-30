@@ -39,8 +39,12 @@ export type AccountSubScreen = 'personal' | 'security' | 'access' | null;
 
 export default function AccountScreen({
   onOpenPayments,
+  initialScreen = null,
+  onBackToAccount,
 }: {
   onOpenPayments?: () => void;
+  initialScreen?: AccountSubScreen;
+  onBackToAccount?: () => void;
 }) {
   const {
     user,
@@ -51,7 +55,7 @@ export default function AccountScreen({
     logout,
   } = useAuth();
 
-  const [subScreen, setSubScreen] = useState<AccountSubScreen>(null);
+  const [subScreen, setSubScreen] = useState<AccountSubScreen>(initialScreen);
   const [busy, setBusy] = useState<AccountBusyAction>(null);
 
   function startAction(action: Exclude<AccountBusyAction, null>): boolean {
@@ -86,7 +90,7 @@ export default function AccountScreen({
   if (subScreen === 'personal') {
     return (
       <PersonalInformationScreen
-        onBack={() => setSubScreen(null)}
+        onBack={onBackToAccount ?? (() => setSubScreen(null))}
         refreshIdentity={refreshIdentity}
       />
     );
@@ -95,7 +99,7 @@ export default function AccountScreen({
   if (subScreen === 'security') {
     return (
       <SecurityScreen
-        onBack={() => setSubScreen(null)}
+        onBack={onBackToAccount ?? (() => setSubScreen(null))}
         refreshIdentity={refreshIdentity}
         clearSession={clearSession}
       />
@@ -103,7 +107,7 @@ export default function AccountScreen({
   }
 
   if (subScreen === 'access') {
-    return <AccountAccessScreen onBack={() => setSubScreen(null)} />;
+    return <AccountAccessScreen onBack={onBackToAccount ?? (() => setSubScreen(null))} />;
   }
 
   if (!user) {
