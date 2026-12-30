@@ -183,16 +183,22 @@ export default function AiProtectionPage() {
               </Alert>
             )}
 
-              <Card title="Effective trading mode" subtitle="Select automated execution permission for your risk profile.">
+              <Card title="LIVE trading permission" subtitle="Controls the maximum permitted real-money execution mode; DEMO sessions remain independent.">
               <p role="status">Current saved mode: <strong>{modeLabel(profile.allowedTradingModes)}</strong></p>
               <p className="muted text-sm">
                 This is the saved profile setting, not proof of LIVE policy approval
                 or an active trading session.
               </p>
+              <p className="muted text-sm">
+                Paper only blocks new LIVE orders, including on previously started sessions.
+                Semi-auto permits only confirmed LIVE orders where supported.
+                Full auto permits automated LIVE orders only after all other broker and risk checks pass.
+                Existing positions can still be managed or closed.
+              </p>
 
               <div className="workspace-form-section mt-4" style={{ display: "grid", gap: "0.75rem", maxWidth: "480px" }}>
                 <label className="input-label" htmlFor="allowed-trading-mode">
-                  Allowed trading mode
+                  Allowed LIVE trading mode
                 </label>
                 <select
                   id="allowed-trading-mode"
@@ -217,7 +223,7 @@ export default function AiProtectionPage() {
                     onChange={(e) => setAckAccepted(e.target.checked)}
                   />
                   <span className="text-sm">
-                    I acknowledge automated trading risks and authorize the selected trading mode for my account.
+                    I acknowledge automated trading risks and authorize the selected LIVE trading permission for my account.
                   </span>
                 </label>
 

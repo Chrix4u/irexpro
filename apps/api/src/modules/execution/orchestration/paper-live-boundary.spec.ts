@@ -6,7 +6,7 @@ import { RiskGrant } from '../entities/risk-grant.entity';
 import { TradingSession, TradingSessionStatus } from '../entities/trading-session.entity';
 import { ExecutionConfirmation } from '../entities/execution-confirmation.entity';
 import { Order } from '../orders/order.entity';
-import { RiskProfile } from '../../risk/entities/risk-profile.entity';
+import { AllowedTradingMode, RiskProfile } from '../../risk/entities/risk-profile.entity';
 import { BrokerService } from '../../broker/broker.service';
 import { ExecutionControlService } from '../../execution-control/execution-control.service';
 import { BrokerProviderRegistryService } from '../../broker/registry/broker-provider-registry.service';
@@ -109,6 +109,7 @@ describe('FinalDispatchBoundary — the §15 Paper→LIVE boundary matrix', () =
   let sessionRepo: { findOne: jest.Mock };
   let confirmationRepo: { findOne: jest.Mock };
   let transaction: jest.Mock;
+  let riskProfileRepo: { findOne: jest.Mock };
   let brokerService: {
     findConnectionsByIds: jest.Mock;
     findConnectionById: jest.Mock;
@@ -129,7 +130,7 @@ describe('FinalDispatchBoundary — the §15 Paper→LIVE boundary matrix', () =
       auditService as unknown as AuditService,
       { consumeGrantAtomic: jest.fn() } as unknown as RiskGrantService,
       {} as Repository<Order>,
-      {} as Repository<RiskProfile>,
+      riskProfileRepo as unknown as Repository<RiskProfile>,
       { transaction } as unknown as DataSource,
       {
         getCurrentGeneration: jest.fn().mockResolvedValue(1),
@@ -157,6 +158,9 @@ describe('FinalDispatchBoundary — the §15 Paper→LIVE boundary matrix', () =
     sessionRepo = { findOne: jest.fn().mockResolvedValue(session()) };
     confirmationRepo = { findOne: jest.fn().mockResolvedValue(null) };
     transaction = jest.fn();
+    riskProfileRepo = {
+      findOne: jest.fn().mockResolvedValue({ allowedTradingModes: AllowedTradingMode.FULL_AUTO }),
+    };
     brokerService = {
       findConnectionById: jest.fn().mockResolvedValue(connection()),
       findConnectionsByIds: jest.fn().mockResolvedValue([connection()]),
@@ -243,6 +247,38 @@ describe('FinalDispatchBoundary — the §15 Paper→LIVE boundary matrix', () =
     expect(authorization.context.providerVerificationFingerprint).toBeTruthy();
   });
 
+  it.each([AllowedTradingMode.PAPER_ONLY, AllowedTradingMode.SEMI_AUTO, null])(
+    'blocks new LIVE FULL_AUTO exposure for current saved permission %s even on an existing session',
+    async (allowedTradingModes) => {
+      riskGrantRepo.findOne.mockResolvedValue(grant({ executionMode: ExecutionMode.FULL_AUTO }));
+      sessionRepo.findOne.mockResolvedValue(session({ executionMode: ExecutionMode.FULL_AUTO }));
+      brokerService.findConnectionsByIds.mockResolvedValue([
+        connection({ brokerId: 'metatrader5', accountType: BrokerMode.LIVE }),
+      ]);
+      providerRegistry.isProductionLiveEligible.mockReturnValue(true);
+      riskProfileRepo.findOne.mockResolvedValue(
+        allowedTradingModes === null ? null : { allowedTradingModes },
+      );
+      await expect(authorize()).rejects.toMatchObject({ code: 'LIVE_MODE_PERMISSION_BLOCKED' });
+      expect(transaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps broker DEMO FULL_AUTO independent of PAPER_ONLY LIVE permission', async () => {
+    riskGrantRepo.findOne.mockResolvedValue(grant({ executionMode: ExecutionMode.FULL_AUTO }));
+    sessionRepo.findOne.mockResolvedValue(session({ executionMode: ExecutionMode.FULL_AUTO }));
+    brokerService.findConnectionsByIds.mockResolvedValue([
+      connection({ brokerId: 'metatrader5', accountType: BrokerMode.DEMO }),
+    ]);
+    riskProfileRepo.findOne.mockResolvedValue({
+      allowedTradingModes: AllowedTradingMode.PAPER_ONLY,
+    });
+    await expect(authorize()).resolves.toMatchObject({
+      context: { executionMode: ExecutionMode.FULL_AUTO },
+    });
+    expect(riskProfileRepo.findOne).not.toHaveBeenCalled();
+  });
+
   it('grant-observed provider identity drift → PROVIDER_IDENTITY_CHANGED (relink fence)', async () => {
     // The grant was approved against identity-A; the connection now shows a
     // DIFFERENT server-derived identity (relinked / different discovered
@@ -279,6 +315,42 @@ describe('FinalDispatchBoundary — the §15 Paper→LIVE boundary matrix', () =
           killSwitchGeneration: null,
         }),
       );
+    });
+
+    it('rechecks the current LIVE mode at commitment under a row lock and never consumes after a downgrade', async () => {
+      riskGrantRepo.findOne.mockResolvedValue(
+        grant({
+          executionMode: ExecutionMode.FULL_AUTO,
+          tradingPolicyRevision: 1,
+          providerVerificationRevision: 1,
+          executionControlRevision: 1,
+          killSwitchGeneration: null,
+        }),
+      );
+      sessionRepo.findOne.mockResolvedValue(session({ executionMode: ExecutionMode.FULL_AUTO }));
+      const live = connection({ brokerId: 'metatrader5', accountType: BrokerMode.LIVE });
+      brokerService.findConnectionsByIds.mockResolvedValue([live]);
+      brokerService.findConnectionById.mockResolvedValue(live);
+      providerRegistry.isProductionLiveEligible.mockReturnValue(true);
+      await expect(authorize()).resolves.toMatchObject({
+        context: { executionMode: ExecutionMode.FULL_AUTO },
+      });
+
+      const profileRead = jest
+        .fn()
+        .mockResolvedValue({ allowedTradingModes: AllowedTradingMode.PAPER_ONLY });
+      const createQueryBuilder = jest.fn();
+      transaction.mockImplementation(async (work) =>
+        work({
+          getRepository: () => ({ findOne: profileRead, createQueryBuilder }),
+        }),
+      );
+      await expect(commit()).rejects.toMatchObject({ code: 'LIVE_MODE_PERMISSION_BLOCKED' });
+      expect(profileRead).toHaveBeenCalledWith({
+        where: { userId: USER },
+        lock: { mode: 'pessimistic_read' },
+      });
+      expect(createQueryBuilder).not.toHaveBeenCalled();
     });
 
     it('blocks a LIVE grant before consumption when newly settled loss plus reserved risk now exceeds the cap', async () => {
@@ -336,7 +408,10 @@ describe('FinalDispatchBoundary — the §15 Paper→LIVE boundary matrix', () =
         work({
           query,
           getRepository: () => ({
-            findOne: jest.fn().mockResolvedValue({ maxDailyLossPercent: '1' }),
+            findOne: jest.fn().mockResolvedValue({
+              maxDailyLossPercent: '1',
+              allowedTradingModes: AllowedTradingMode.FULL_AUTO,
+            }),
             createQueryBuilder,
           }),
         }),
@@ -407,7 +482,9 @@ describe('FinalDispatchBoundary — the §15 Paper→LIVE boundary matrix', () =
           work({
             query: jest.fn().mockResolvedValue([]),
             getRepository: () => ({
-              findOne: jest.fn().mockResolvedValue({}),
+              findOne: jest
+                .fn()
+                .mockResolvedValue({ allowedTradingModes: AllowedTradingMode.FULL_AUTO }),
               createQueryBuilder: () => qb,
             }),
           }),

@@ -725,6 +725,10 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
     });
 
     it('allows owner-selected Pepperstone LIVE only after provider certification and exact account authorization', async () => {
+      riskService.getOrCreateProfile.mockResolvedValue({
+        allowedTradingModes: AllowedTradingMode.FULL_AUTO,
+        riskAcknowledgementAccepted: true,
+      });
       const values: Record<string, unknown> = {
         'vpsForexScanner.enabled': true,
         'vpsForexScanner.apiKey': 'real-key-123456',
@@ -1159,7 +1163,7 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
       expect(session.id).toBe('session-1');
     });
 
-    it('does not require a separate risk-profile preference for SEMI_AUTO', async () => {
+    it('does not require LIVE permission for DEMO SEMI_AUTO', async () => {
       riskService.getOrCreateProfile.mockResolvedValue({
         id: 'profile-1',
         userId: 'user-1',
@@ -1190,7 +1194,35 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
       expect(session.id).toBe('session-1');
     });
 
+    it.each([
+      [AllowedTradingMode.PAPER_ONLY, ExecutionMode.SEMI_AUTO],
+      [AllowedTradingMode.PAPER_ONLY, ExecutionMode.FULL_AUTO],
+      [AllowedTradingMode.SEMI_AUTO, ExecutionMode.FULL_AUTO],
+      [null, ExecutionMode.FULL_AUTO],
+    ])(
+      'refuses LIVE mode %s / %s even when broker is authorized',
+      async (allowedMode, requested) => {
+        brokerService.findConnectionById.mockResolvedValue(
+          buildHealthyConnection({
+            brokerId: 'metatrader5',
+            accountType: BrokerMode.LIVE,
+            liveTradingEnabled: true,
+          }),
+        );
+        riskService.getOrCreateProfile.mockResolvedValue({ allowedTradingModes: allowedMode });
+        await expect(
+          service.startTradingSession('user-1', 'conn-1', requested as ExecutionMode),
+        ).rejects.toThrow(/saved LIVE trading mode/);
+        expect(executionService.startSession).not.toHaveBeenCalled();
+        expect(aiEngineClient.notifySessionStarted).not.toHaveBeenCalled();
+      },
+    );
+
     it('rejects FULL_AUTO for a LIVE connection when live trading is not enabled', async () => {
+      riskService.getOrCreateProfile.mockResolvedValue({
+        allowedTradingModes: AllowedTradingMode.FULL_AUTO,
+        riskAcknowledgementAccepted: true,
+      });
       brokerService.findConnectionById.mockResolvedValue(
         buildHealthyConnection({
           brokerId: 'metatrader5',
@@ -1205,6 +1237,10 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
     });
 
     it('allows FULL_AUTO when the exact LIVE broker connection is live-enabled', async () => {
+      riskService.getOrCreateProfile.mockResolvedValue({
+        allowedTradingModes: AllowedTradingMode.FULL_AUTO,
+        riskAcknowledgementAccepted: true,
+      });
       brokerService.findConnectionById.mockResolvedValue(
         buildHealthyConnection({
           brokerId: 'metatrader5',
@@ -1319,7 +1355,7 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
       expect(executionService.changeExecutionMode).not.toHaveBeenCalled();
     });
 
-    it('does not require a separate risk-profile mode preference for an explicit mode change', async () => {
+    it('does not require LIVE permission for a DEMO mode change', async () => {
       riskService.getOrCreateProfile.mockResolvedValue({
         id: 'profile-1',
         userId: 'user-1',
@@ -1332,6 +1368,21 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
         'session-1',
         ExecutionMode.SEMI_AUTO,
       );
+    });
+
+    it.each([
+      [AllowedTradingMode.PAPER_ONLY, ExecutionMode.SEMI_AUTO],
+      [AllowedTradingMode.PAPER_ONLY, ExecutionMode.FULL_AUTO],
+      [AllowedTradingMode.SEMI_AUTO, ExecutionMode.FULL_AUTO],
+    ])('refuses LIVE mode escalation %s / %s', async (allowedMode, requested) => {
+      riskService.getOrCreateProfile.mockResolvedValue({ allowedTradingModes: allowedMode });
+      brokerService.findConnectionsByIds.mockResolvedValue([
+        buildHealthyConnection({ accountType: BrokerMode.LIVE, liveTradingEnabled: true }),
+      ]);
+      await expect(
+        service.changeExecutionMode('user-1', 'session-1', requested as ExecutionMode),
+      ).rejects.toThrow(/saved LIVE trading mode/);
+      expect(executionService.changeExecutionMode).not.toHaveBeenCalled();
     });
 
     it('allows FULL_AUTO mode changes for DEMO provider connections without LIVE enablement', async () => {

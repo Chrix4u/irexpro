@@ -20,6 +20,8 @@ export interface RiskStatusView {
   killSwitchActive: boolean;
   brokerConnected: boolean;
   canTrade: boolean;
+  /** Server-saved LIVE permission; missing/unknown from older APIs is unverified. */
+  liveModePermission?: "PAPER_ONLY" | "SEMI_AUTO" | "FULL_AUTO";
   latestViolation?: {
     rejectionCode: string;
     rejectionReason: string;
@@ -500,4 +502,38 @@ export async function loadTraderTerminalStatus(): Promise<TraderTerminalStatus> 
     primaryBroker,
     controlWarnings,
   };
+}
+
+/** Exact provider-account session state, independently from scanner routing. */
+export function describeProviderSessionModes(
+  terminal: Pick<TraderTerminalStatus, "sessions" | "brokers" | "sessionStateKnown"> | null,
+  accountType: "DEMO" | "LIVE",
+): string {
+  if (!terminal?.sessionStateKnown) return "Unverified";
+  const openSessions = terminal.sessions.filter((session) => session.status !== "ENDED");
+  const matching = openSessions.filter((session) =>
+    terminal.brokers.some((broker) =>
+      broker.id === session.brokerConnectionId &&
+      broker.accountType === accountType &&
+      broker.brokerId !== "paper-broker",
+    ),
+  );
+  const labels = matching.map((session) =>
+    `${session.executionMode.replaceAll("_", " ")} · ${session.status.replaceAll("_", " ")}`,
+  );
+  const unmapped = openSessions.some((session) =>
+    !terminal.brokers.some((broker) => broker.id === session.brokerConnectionId),
+  );
+  if (unmapped) labels.push("Unverified binding");
+  return labels.length ? labels.join(" / ") : "No current session";
+}
+
+/** Label the permission ceiling separately from active session and scanner mode. */
+export function describeLiveModePermission(mode: unknown): string {
+  switch (mode) {
+    case "PAPER_ONLY": return "PAPER ONLY · New LIVE orders blocked";
+    case "SEMI_AUTO": return "SEMI AUTO · Confirmation required";
+    case "FULL_AUTO": return "FULL AUTO · Other safeguards apply";
+    default: return "Unverified";
+  }
 }

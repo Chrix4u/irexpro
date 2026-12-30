@@ -38,12 +38,13 @@ describe("read-only AI Protection profile", () => {
     ["FULL_AUTO", "Full auto (FULL_AUTO)"],
     ["UNKNOWN", "Unavailable"],
     [null, "Unavailable"],
-  ])("displays the server mode %p without inferring execution permission", async (mode, label) => {
+  ])("displays the server mode %p without inferring an active session", async (mode, label) => {
     get.mockResolvedValueOnce({ ...profile, allowedTradingModes: mode });
     render(<AiProtectionPage />);
-    expect(await screen.findByRole("heading", { name: "Effective trading mode" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "LIVE trading permission" })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(label);
     expect(screen.getByText(/not proof of LIVE policy approval/)).toBeInTheDocument();
+    expect(screen.getByText(/Paper only blocks new LIVE orders/)).toBeInTheDocument();
     expect(get).toHaveBeenCalledTimes(1);
   });
 
@@ -72,7 +73,7 @@ describe("read-only AI Protection profile", () => {
     get.mockResolvedValueOnce({ ...profile, userId: "other" });
     render(<AiProtectionPage />);
     expect(await screen.findByRole("alert")).toHaveTextContent("valid risk profile for this account");
-    expect(screen.queryByRole("heading", { name: "Effective trading mode" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "LIVE trading permission" })).not.toBeInTheDocument();
   });
 
   it("does not query during authentication restoration", async () => {

@@ -163,6 +163,16 @@ export async function prepareBrokerForAutomationStart(
   broker: AutomationStartBroker,
 ): Promise<BrokerAutomationPreparationResult> {
   if (broker.accountType === "LIVE") {
+    // The automatic Start action always requests FULL_AUTO for broker LIVE.
+    // Check the saved permission before enabling broker authority or resetting
+    // loss protection; the API independently verifies it at start/dispatch.
+    const profile = await api.getRiskProfile();
+    if (profile?.allowedTradingModes !== "FULL_AUTO") {
+      return {
+        ready: false,
+        message: "LIVE automatic trading requires Full auto permission in AI Protection. DEMO is unaffected.",
+      };
+    }
     if (broker.authorizationStatus === "ACTIVE" && broker.liveTradingEnabled === true) {
       return { ready: true };
     }

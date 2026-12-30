@@ -1,6 +1,10 @@
 import { readAccountDailyLossPolicy } from '../risk/account-daily-loss-policy';
 import { resolveApprovedLiveExecutionPolicy } from '../risk/account-live-risk-policy';
 import {
+  allowsLiveExecutionMode,
+  LIVE_MODE_PERMISSION_MESSAGE,
+} from '../risk/live-execution-mode-policy';
+import {
   ConflictException,
   ForbiddenException,
   forwardRef,
@@ -69,9 +73,9 @@ export interface StopTradingSessionResult {
  *   3. User has explicitly allocated AI capital for the exact broker account.
  *   4. Live trading (if requested) requires explicit broker enablement.
  *
- * Risk limits and mode policy are server-managed. The user's AI automation
- * toggle is the explicit execution-mode decision; users are not required to
- * configure a separate risk-profile mode preference.
+ * Risk limits are server-managed. The exact broker session is the explicit
+ * execution-mode decision, subject to the saved LIVE permission ceiling.
+ * DEMO execution does not require LIVE permission.
  *
  * Subscription/payment state is intentionally NOT an access or trading gate.
  * Users may access the application and start trading without a paid plan.
@@ -285,6 +289,12 @@ export class TradingService {
     // Risk policy is server-managed. The profile still exists because the
     // execution engine snapshots and enforces its conservative limits.
     const riskProfile = await this.riskService.getOrCreateProfile(userId);
+    if (
+      connection.accountType === BrokerMode.LIVE &&
+      !allowsLiveExecutionMode(riskProfile.allowedTradingModes, executionMode)
+    ) {
+      throw new ForbiddenException(LIVE_MODE_PERMISSION_MESSAGE);
+    }
 
     // ── Gate 4: LIVE FULL_AUTO requires explicit broker enablement ──────────
     // FULL_AUTO describes automatic provider execution; it does not imply a
@@ -466,22 +476,28 @@ export class TradingService {
       throw new NotFoundException(`Trading session ${sessionId} not found`);
     }
 
-    // The AI automation toggle is the explicit mode decision. Risk limits
-    // remain enforced by the server for every new-exposure decision.
-    await this.riskService.getOrCreateProfile(userId);
-
-    // Gate: a LIVE connection entering FULL_AUTO requires explicit live
-    // enablement on the session's EXACT bound connection (never re-discovered).
-    // DEMO provider connections may use FULL_AUTO without enabling LIVE funds.
-    if (newMode === ExecutionMode.FULL_AUTO) {
-      const [connection] = await this.brokerService.findConnectionsByIds([
+    // A move to PAPER_ONLY reduces authority and must remain available.
+    // For automated modes, resolve the exact session binding, not another
+    // account; unknown or mismatched bindings cannot grant new authority.
+    if (newMode !== ExecutionMode.PAPER_ONLY) {
+      const profile = await this.riskService.getOrCreateProfile(userId);
+      const connections = await this.brokerService.findConnectionsByIds([
         session.brokerConnectionId,
       ]);
-      if (connection?.accountType === BrokerMode.LIVE && !connection.liveTradingEnabled) {
-        throw new ForbiddenException(
-          'Live trading is not enabled on the session broker connection. ' +
-            'Enable live trading explicitly before requesting FULL_AUTO mode.',
-        );
+      const connection = connections.find((item) => item.id === session.brokerConnectionId);
+      if (!connection || connection.userId !== userId) {
+        throw new ForbiddenException('The session broker connection could not be verified.');
+      }
+      if (connection.accountType === BrokerMode.LIVE) {
+        if (!allowsLiveExecutionMode(profile.allowedTradingModes, newMode)) {
+          throw new ForbiddenException(LIVE_MODE_PERMISSION_MESSAGE);
+        }
+        if (newMode === ExecutionMode.FULL_AUTO && !connection.liveTradingEnabled) {
+          throw new ForbiddenException(
+            'Live trading is not enabled on the session broker connection. ' +
+              'Enable live trading explicitly before requesting FULL_AUTO mode.',
+          );
+        }
       }
     }
 

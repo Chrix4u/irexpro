@@ -53,6 +53,10 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { Order } from '../orders/order.entity';
 import { OrderStatus } from '../orders/order.enums';
 import { RiskProfile } from '../../risk/entities/risk-profile.entity';
+import {
+  allowsLiveExecutionMode,
+  LIVE_MODE_PERMISSION_MESSAGE,
+} from '../../risk/live-execution-mode-policy';
 import { TradingAuthorityService } from '../../execution-authority/trading-authority.service';
 import { SharedControlRevisionService } from '../../execution-authority/shared-control-revision.service';
 
@@ -93,6 +97,7 @@ export type FinalDispatchBlockedReason =
   | 'CONNECTION_CREDENTIAL_STATUS_NOT_USABLE'
   | 'CONNECTION_CREDENTIAL_GENERATION_CHANGED'
   | 'PAPER_ONLY_REFUSES_NON_PAPER_CONNECTION'
+  | 'LIVE_MODE_PERMISSION_BLOCKED'
   | 'LIVE_VERIFICATION_UNVERIFIED'
   | 'PROVIDER_IDENTITY_CHANGED'
   | 'PROVIDER_VERIFICATION_DOWNGRADED'
@@ -126,6 +131,7 @@ function commitmentSqlState(error: unknown): string | null {
 
 class DailyLossReevaluationRequired extends Error {}
 class LiveLotAuthorizationChanged extends Error {}
+class LiveModePermissionBlocked extends Error {}
 
 class CommitmentCasLost extends Error {
   constructor(readonly target: 'GRANT' | 'CONFIRMATION' | 'ORDER') {
@@ -579,6 +585,23 @@ export class FinalDispatchBoundary {
     let commitmentStage: CommitmentStage = 'TRANSACTION_START';
     try {
       await this.dataSource.transaction(async (em) => {
+        // The current LIVE mode must be checked within the commitment, not
+        // just at session start or grant issuance. A row-level read lock
+        // serializes the permission check and grant consumption against a
+        // concurrent profile edit. Exposure-reducing operations never use
+        // this NEW-exposure commitment.
+        if (connection.accountType === 'LIVE') {
+          const currentProfile = await em.getRepository(RiskProfile).findOne({
+            where: { userId: input.userId },
+            lock: { mode: 'pessimistic_read' },
+          });
+          if (
+            session.executionMode === ExecutionMode.PAPER_ONLY ||
+            !allowsLiveExecutionMode(currentProfile?.allowedTradingModes, session.executionMode)
+          ) {
+            throw new LiveModePermissionBlocked(LIVE_MODE_PERMISSION_MESSAGE);
+          }
+        }
         // Serialize settings edits and this commitment for the same account.
         // Fresh loss is checked as well as settings timing: grant issuance
         // can occur after a settings change that raced the risk evaluation.
@@ -743,6 +766,11 @@ export class FinalDispatchBoundary {
         commitmentStage = 'TRANSACTION_FINISH';
       });
     } catch (err) {
+      if (err instanceof LiveModePermissionBlocked) {
+        throw await this.blocked(boundaryInput, operationClass, 'LIVE_MODE_PERMISSION_BLOCKED', {
+          message: err.message,
+        });
+      }
       if (err instanceof LiveLotAuthorizationChanged) {
         throw await this.blocked(boundaryInput, operationClass, 'LIVE_LOT_AUTHORIZATION_CHANGED', {
           message: err.message,
@@ -1101,6 +1129,14 @@ export class FinalDispatchBoundary {
     // ── 6. LIVE NEW exposure: current identity-scoped verification ─────────
     let verificationFingerprint: string | null = grant.providerVerificationFingerprint ?? null;
     if (exposureIncreasing && connection.accountType === 'LIVE') {
+      const profile = await this.riskProfileRepo.findOne({ where: { userId: input.userId } });
+      if (!allowsLiveExecutionMode(profile?.allowedTradingModes, session.executionMode)) {
+        throw await this.blocked(input, operationClass, 'LIVE_MODE_PERMISSION_BLOCKED', {
+          message: LIVE_MODE_PERMISSION_MESSAGE,
+          executionMode: session.executionMode,
+          allowedTradingModes: profile?.allowedTradingModes ?? null,
+        });
+      }
       const verification = this.evaluateCurrentLiveVerification(connection);
       if (!verification.eligible) {
         throw await this.blocked(input, operationClass, 'LIVE_VERIFICATION_UNVERIFIED', {
