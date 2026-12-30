@@ -93,9 +93,19 @@ export class OrderRuntimeOperationService {
   /** Pins high-level work before any irreversible intent/order reservation.
    * Persisted work counts fence drain; a crash leaves evidence, not a lease
    * timeout which could silently transfer authority. */
-  async beginAccountWork(connectionId: string): Promise<RuntimeWorkClaim> {
+  async beginAccountWork(
+    connectionId: string,
+    expectedGeneration?: number,
+  ): Promise<RuntimeWorkClaim> {
     try {
       const generation = await this.ownedGeneration(this.db, connectionId);
+      if (
+        expectedGeneration !== undefined &&
+        (!Number.isSafeInteger(expectedGeneration) ||
+          expectedGeneration < 1 ||
+          expectedGeneration !== generation)
+      )
+        throw new RuntimeOrderAdmissionError();
       const workId = randomUUID();
       if (
         !confirmed(
@@ -133,6 +143,24 @@ export class OrderRuntimeOperationService {
   }
   async withAccountWork<T>(connectionId: string, run: () => Promise<T>): Promise<T> {
     const claim = await this.beginAccountWork(connectionId);
+    try {
+      return await run();
+    } finally {
+      await this.finishAccountWork(claim);
+    }
+  }
+
+  /** Every externally routed command carries its observed generation.
+   * A delayed delivery is rejected even if this same process later owns
+   * the account again after another handover. */
+  async withRoutedAccountWork<T>(
+    connectionId: string,
+    expectedGeneration: number,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    if (!Number.isSafeInteger(expectedGeneration) || expectedGeneration < 1)
+      throw new RuntimeOrderAdmissionError();
+    const claim = await this.beginAccountWork(connectionId, expectedGeneration);
     try {
       return await run();
     } finally {

@@ -15,6 +15,43 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
 
   async up(q: QueryRunner): Promise<void> {
     await q.query(`
+      CREATE TABLE trading.account_runtime_workers (
+        instance_id uuid PRIMARY KEY,
+        source_sha text NOT NULL CHECK (source_sha ~ '^[0-9a-f]{40}$'),
+        state text NOT NULL DEFAULT 'READ_READY' CHECK (state IN ('READ_READY','RETIRED')),
+        registered_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        heartbeat_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        retired_at timestamptz,
+        UNIQUE (instance_id,source_sha),
+        CHECK ((state='RETIRED')=(retired_at IS NOT NULL))
+      )
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.register_account_runtime_worker(worker uuid, source text)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        -- Operator/process-entrypoint supplies the exact certified source
+        -- and new process UUID; registration never creates an account owner.
+        IF worker IS NULL OR source IS NULL OR source !~ '^[0-9a-f]{40}$' THEN
+          RAISE EXCEPTION 'Runtime worker identity refused' USING ERRCODE='PHO01';
+        END IF;
+        INSERT INTO trading.account_runtime_workers(instance_id,source_sha)
+          VALUES(worker,source) ON CONFLICT(instance_id) DO NOTHING;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime worker identity already registered' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.heartbeat_account_runtime_worker(worker uuid, source text)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        UPDATE trading.account_runtime_workers SET heartbeat_at=clock_timestamp()
+          WHERE instance_id=worker AND source_sha=source AND state='READ_READY';
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime worker heartbeat refused' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
       CREATE TABLE trading.account_runtime_ownership (
         broker_connection_id uuid PRIMARY KEY REFERENCES broker.broker_connections(id),
         owner_instance uuid NOT NULL,
@@ -29,6 +66,8 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         candidate_observed_at timestamptz,
         drain_started_at timestamptz,
         changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        FOREIGN KEY (owner_instance,owner_source_sha) REFERENCES trading.account_runtime_workers(instance_id,source_sha),
+        FOREIGN KEY (candidate_instance,candidate_source_sha) REFERENCES trading.account_runtime_workers(instance_id,source_sha),
         CHECK (candidate_instance IS NULL OR candidate_instance <> owner_instance),
         CHECK ((phase = 'ACTIVE' AND candidate_instance IS NULL AND candidate_source_sha IS NULL
                   AND candidate_proof IS NULL AND candidate_observed_at IS NULL AND drain_started_at IS NULL)
@@ -36,6 +75,87 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
                   AND candidate_proof IS NOT NULL AND candidate_observed_at IS NOT NULL
                   AND ((phase = 'DRAINING') = (drain_started_at IS NOT NULL))))
       )
+    `);
+    await q.query(`
+      CREATE TABLE trading.account_runtime_bootstrap_receipts (
+        broker_connection_id uuid PRIMARY KEY REFERENCES trading.account_runtime_ownership(broker_connection_id),
+        initial_worker uuid NOT NULL REFERENCES trading.account_runtime_workers(instance_id),
+        initial_source_sha text NOT NULL CHECK(initial_source_sha ~ '^[0-9a-f]{40}$'),
+        fence_revision bigint NOT NULL CHECK(fence_revision>=1),
+        native_flat_digest text NOT NULL CHECK(native_flat_digest ~ '^[0-9a-f]{64}$'),
+        native_observed_at timestamptz NOT NULL,
+        bootstrapped_at timestamptz NOT NULL DEFAULT clock_timestamp()
+      )
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.retire_account_runtime_worker(worker uuid, source text)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        -- Lock the worker first, the same order as prepare/transfer/bootstrap.
+        -- A process is not retired while even one assigned account remains.
+        PERFORM 1 FROM trading.account_runtime_workers
+          WHERE instance_id=worker AND source_sha=source AND state='READ_READY' FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime worker retirement refused' USING ERRCODE='PHO01'; END IF;
+        IF EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.owner_instance=worker OR o.candidate_instance=worker) THEN
+          RAISE EXCEPTION 'Runtime worker still assigned' USING ERRCODE='PHO01';
+        END IF;
+        UPDATE trading.account_runtime_workers SET state='RETIRED',retired_at=clock_timestamp()
+          WHERE instance_id=worker AND source_sha=source AND state='READ_READY';
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.route_account_runtime_owner(account_user uuid, account uuid)
+      RETURNS TABLE(owner_instance uuid,owner_source_sha text,generation bigint)
+      LANGUAGE sql STABLE AS $$
+        SELECT o.owner_instance,o.owner_source_sha,o.generation
+        FROM trading.account_runtime_ownership o
+        JOIN broker.broker_connections b ON b.id=o.broker_connection_id AND b.user_id=account_user AND b.deleted_at IS NULL
+        JOIN trading.account_runtime_workers w ON w.instance_id=o.owner_instance AND w.source_sha=o.owner_source_sha
+        WHERE o.broker_connection_id=account AND o.phase IN ('ACTIVE','PREPARED')
+          AND w.state='READ_READY' AND w.heartbeat_at BETWEEN statement_timestamp()-interval '30 seconds' AND statement_timestamp()
+      $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.bootstrap_flat_account_runtime(
+        account uuid, worker uuid, source text, expected_fence_revision bigint, fence_token uuid,
+        native_digest text, observed_at timestamptz, position_count integer
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE native_account text;
+      DECLARE native_mode text;
+      DECLARE canonical_empty text;
+      BEGIN
+        -- Only during the existing protected flat maintenance cutover,
+        -- after the external operator verified predecessor worker+ingress
+        -- drain. The fence itself is not process or broker-flat evidence.
+        PERFORM 1 FROM trading.account_runtime_workers WHERE instance_id=worker AND source_sha=source
+          AND state='READ_READY' AND heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime bootstrap worker refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.maintenance_admission WHERE id=1 AND revision=expected_fence_revision
+          AND operator_token=fence_token AND fence_token IS NOT NULL FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime bootstrap maintenance fence refused' USING ERRCODE='PHO01'; END IF;
+        SELECT b.account_id,b.account_type::text INTO native_account,native_mode
+          FROM broker.broker_connections b WHERE b.id=account AND b.deleted_at IS NULL
+            AND b.broker_id IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader')
+            AND b.account_id ~ '^[1-9][0-9]*$' AND b.account_type::text IN ('LIVE','DEMO') FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime bootstrap unsupported broker identity' USING ERRCODE='PHO01'; END IF;
+        -- Same canonical empty exposure digest produced by NativeExposureProof.
+        -- Native account IDs in this first supported provider are numeric.
+        canonical_empty='{"version":1,"connectionId":'||to_json(account::text)::text||
+          ',"providerAccountId":'||to_json(native_account)::text||',"accountMode":'||to_json(native_mode)::text||',"positions":[],"orders":[]}';
+        IF position_count IS DISTINCT FROM 0 OR native_digest IS DISTINCT FROM encode(sha256(convert_to(canonical_empty,'UTF8')),'hex')
+          OR observed_at IS NULL OR observed_at NOT BETWEEN clock_timestamp()-interval '15 seconds' AND clock_timestamp()
+          OR EXISTS(SELECT 1 FROM trading.trades t WHERE t.broker_connection_id=account AND t.status::text IN ('OPEN','PENDING','RECONCILIATION_PENDING'))
+          OR EXISTS(SELECT 1 FROM trading.orders o WHERE o.broker_connection_id=account AND o.status::text IN ('CREATED','SUBMITTED','DISPATCH_COMMITTED','ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING')) THEN
+          RAISE EXCEPTION 'Runtime bootstrap flat exposure refused' USING ERRCODE='PHO01';
+        END IF;
+        INSERT INTO trading.account_runtime_ownership(broker_connection_id,owner_instance,owner_source_sha)
+          VALUES(account,worker,source) ON CONFLICT(broker_connection_id) DO NOTHING;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime account already bootstrapped' USING ERRCODE='PHO01'; END IF;
+        INSERT INTO trading.account_runtime_bootstrap_receipts(broker_connection_id,initial_worker,initial_source_sha,fence_revision,native_flat_digest,native_observed_at)
+          VALUES(account,worker,source,expected_fence_revision,native_digest,observed_at);
+        RETURN true;
+      END $$
     `);
     await q.query(`
       CREATE TABLE trading.account_runtime_work_claims (
@@ -516,6 +636,9 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       BEGIN
         -- The caller is an authenticated operator/runtime coordinator. The
         -- native readback and canonical digest itself are verified outside SQL.
+        PERFORM 1 FROM trading.account_runtime_workers WHERE instance_id=candidate AND account_runtime_workers.source_sha=prepare_account_runtime_handover.source_sha
+          AND state='READ_READY' AND heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Candidate runtime worker not ready' USING ERRCODE='PHO01'; END IF;
         UPDATE trading.account_runtime_ownership
            SET phase = CASE WHEN phase = 'ACTIVE' THEN 'PREPARED' ELSE phase END,
                candidate_instance = candidate, candidate_source_sha = source_sha,
@@ -553,6 +676,9 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       ) RETURNS bigint LANGUAGE plpgsql AS $$
       DECLARE new_generation bigint;
       BEGIN
+        PERFORM 1 FROM trading.account_runtime_workers w WHERE w.instance_id=candidate
+          AND w.state='READ_READY' AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Candidate runtime worker not ready for transfer' USING ERRCODE='PHO01'; END IF;
         UPDATE trading.account_runtime_ownership
            SET owner_instance = candidate_instance, owner_source_sha = candidate_source_sha,
                generation = generation + 1, phase = 'ACTIVE', candidate_instance = NULL,

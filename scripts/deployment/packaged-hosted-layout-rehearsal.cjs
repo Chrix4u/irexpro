@@ -938,6 +938,13 @@ async function main() {
       SELECT (SELECT count(*)::int FROM trading.account_runtime_ownership) AS ownership_rows,
              (SELECT count(*)::int FROM trading.account_runtime_operation_receipts) AS operation_rows,
              (SELECT count(*)::int FROM trading.account_runtime_work_claims) AS work_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_workers) AS worker_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_bootstrap_receipts) AS bootstrap_rows,
+             to_regprocedure('trading.register_account_runtime_worker(uuid,text)') IS NOT NULL AS worker_register_present,
+             to_regprocedure('trading.heartbeat_account_runtime_worker(uuid,text)') IS NOT NULL AS worker_heartbeat_present,
+             to_regprocedure('trading.retire_account_runtime_worker(uuid,text)') IS NOT NULL AS worker_retire_present,
+             to_regprocedure('trading.route_account_runtime_owner(uuid,uuid)') IS NOT NULL AS worker_route_present,
+             to_regprocedure('trading.bootstrap_flat_account_runtime(uuid,uuid,text,bigint,uuid,text,timestamp with time zone,integer)') IS NOT NULL AS worker_bootstrap_present,
              (SELECT count(*)::int FROM trading.account_runtime_protection_repairs) AS repair_rows,
              to_regprocedure('trading.reserve_protection_runtime_repair(uuid,uuid,bigint,uuid,uuid,numeric,numeric,jsonb)') IS NOT NULL AS repair_reserve_present,
              to_regprocedure('trading.claim_protection_runtime_repair(uuid,uuid,bigint,uuid,text,numeric,numeric,jsonb)') IS NOT NULL AS repair_claim_present,
@@ -956,6 +963,13 @@ async function main() {
       runtimeHandover.rows[0].ownership_rows === 0 &&
         runtimeHandover.rows[0].operation_rows === 0 &&
         runtimeHandover.rows[0].work_rows === 0 &&
+        runtimeHandover.rows[0].worker_rows === 0 &&
+        runtimeHandover.rows[0].bootstrap_rows === 0 &&
+        runtimeHandover.rows[0].worker_register_present === true &&
+        runtimeHandover.rows[0].worker_heartbeat_present === true &&
+        runtimeHandover.rows[0].worker_retire_present === true &&
+        runtimeHandover.rows[0].worker_route_present === true &&
+        runtimeHandover.rows[0].worker_bootstrap_present === true &&
         runtimeHandover.rows[0].repair_rows === 0 &&
         runtimeHandover.rows[0].repair_reserve_present === true &&
         runtimeHandover.rows[0].repair_claim_present === true &&

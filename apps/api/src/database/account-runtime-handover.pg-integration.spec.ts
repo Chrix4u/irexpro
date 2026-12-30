@@ -1,4 +1,6 @@
 import { randomUUID } from 'crypto';
+import { fork, ChildProcess } from 'node:child_process';
+import { resolve } from 'node:path';
 import { DataSource, QueryRunner, Repository } from 'typeorm';
 import { OrderService } from '../modules/execution/orders/order.service';
 import { Order } from '../modules/execution/orders/order.entity';
@@ -34,6 +36,7 @@ describe('account runtime handover — real PostgreSQL', () => {
   const candidate = randomUUID();
   const stranger = randomUUID();
   const oldSha = 'a'.repeat(40);
+  const bootstrapToken = randomUUID();
   const newSha = 'b'.repeat(40);
   const proof = 'c'.repeat(64);
   const mismatch = 'd'.repeat(64);
@@ -128,11 +131,17 @@ describe('account runtime handover — real PostgreSQL', () => {
     await query(
       'ALTER TABLE trading.orders ADD COLUMN signal_id uuid, ADD COLUMN client_order_id text, ADD COLUMN idempotency_key text UNIQUE, ADD COLUMN order_kind text, ADD COLUMN time_in_force text, ADD COLUMN instrument text, ADD COLUMN requested_price numeric, ADD COLUMN stop_price numeric, ADD COLUMN submitted_at timestamptz, ADD COLUMN reject_reason text, ADD COLUMN created_at timestamptz, ADD COLUMN updated_at timestamptz',
     );
+    await query(
+      'CREATE TABLE trading.maintenance_admission (id smallint PRIMARY KEY,revision bigint,operator_token uuid)',
+    );
+    await query('INSERT INTO trading.maintenance_admission VALUES(1,2,$1)', [bootstrapToken]);
     await migration.up({ query } as unknown as QueryRunner);
     a = db.createQueryRunner();
     b = db.createQueryRunner();
     await a.connect();
     await b.connect();
+    await fn(a, 'register_account_runtime_worker', [owner, oldSha]);
+    await fn(b, 'register_account_runtime_worker', [candidate, newSha]);
     await query(
       'INSERT INTO trading.account_runtime_ownership (broker_connection_id,owner_instance,owner_source_sha) VALUES ($1,$2,$3),($4,$2,$3)',
       [account, owner, oldSha, otherAccount],
@@ -151,6 +160,121 @@ describe('account runtime handover — real PostgreSQL', () => {
     if (db?.isInitialized) await db.destroy();
   });
 
+  it('registers distinct immutable process identities and routes only authorized accounts to the current ready owner', async () => {
+    await expect(fn(a, 'register_account_runtime_worker', [owner, newSha])).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    const route = async (user = fixtureUser, id = account) =>
+      query('SELECT * FROM trading.route_account_runtime_owner($1,$2)', [user, id]);
+    expect(await route()).toEqual([
+      { owner_instance: owner, owner_source_sha: oldSha, generation: '1' },
+    ]);
+    expect(await route(otherUser)).toEqual([]);
+    expect(await route(fixtureUser, otherAccount)).toEqual([]);
+    await prepare();
+    expect((await route())[0].owner_instance).toBe(owner);
+    await drain();
+    expect(await route()).toEqual([]);
+    await freshCandidateProof();
+    await transfer();
+    expect(await route()).toEqual([
+      { owner_instance: candidate, owner_source_sha: newSha, generation: '2' },
+    ]);
+    // The predecessor cannot retire while another account still belongs to it.
+    await expect(fn(a, 'retire_account_runtime_worker', [owner, oldSha])).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+  });
+  it('stale or unregistered candidates cannot take ownership and heartbeat does not revoke protection authority', async () => {
+    await expect(prepare(stranger)).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "UPDATE trading.account_runtime_workers SET heartbeat_at=clock_timestamp()-interval '2 minutes' WHERE instance_id=$1",
+      [candidate],
+    );
+    await expect(prepare()).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(b, 'heartbeat_account_runtime_worker', [candidate, newSha]);
+    await prepare();
+    await drain();
+    await freshCandidateProof();
+    await query(
+      "UPDATE trading.account_runtime_workers SET heartbeat_at=clock_timestamp()-interval '2 minutes' WHERE instance_id=$1",
+      [candidate],
+    );
+    await expect(transfer()).rejects.toMatchObject({ code: 'PHO01' });
+    await abort();
+    await query(
+      "UPDATE trading.account_runtime_workers SET heartbeat_at=clock_timestamp()-interval '2 minutes' WHERE instance_id=$1",
+      [owner],
+    );
+    expect(
+      await query('SELECT * FROM trading.route_account_runtime_owner($1,$2)', [
+        fixtureUser,
+        account,
+      ]),
+    ).toEqual([]);
+    const op = randomUUID();
+    await reserve(a, owner, 1, op); // stale heartbeat does not seize ownership
+    await settle(a, owner, 1, op);
+  });
+  it('initial bootstrap requires exact protected fence, registered worker, fresh canonical native flat proof and empty internal exposure', async () => {
+    const id = randomUUID();
+    await query(
+      "INSERT INTO broker.broker_connections (id,user_id,account_id) VALUES($1,$2,'123456')",
+      [id, fixtureUser],
+    );
+    const identity = {
+      connectionId: id,
+      providerAccountId: '123456',
+      accountMode: 'LIVE' as const,
+    };
+    const flat = () => {
+      const now = new Date();
+      return createNativeExposureProof(
+        identity,
+        { ...identity, complete: true, positions: [], orders: [], observedAt: now },
+        now,
+      );
+    };
+    const bootstrap = (token = bootstrapToken, proof = flat(), instance = owner, sha = oldSha) =>
+      fn(a, 'bootstrap_flat_account_runtime', [
+        id,
+        instance,
+        sha,
+        2,
+        token,
+        proof.digest,
+        proof.observedAt,
+        proof.positionCount,
+      ]);
+    await expect(bootstrap(randomUUID())).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(bootstrap(bootstrapToken, flat(), stranger)).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await expect(bootstrap(bootstrapToken, flat(), owner, newSha)).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await expect(
+      bootstrap(bootstrapToken, { ...flat(), digest: 'f'.repeat(64) }),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      bootstrap(bootstrapToken, { ...flat(), observedAt: new Date(Date.now() - 60000) }),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(bootstrap(bootstrapToken, { ...flat(), positionCount: 1 })).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    const trade = randomUUID();
+    await query(
+      "INSERT INTO trading.trades (id,user_id,broker_connection_id,direction,status,lot_size) VALUES($1,$2,$3,'BUY','OPEN',0.05)",
+      [trade, fixtureUser, id],
+    );
+    await expect(bootstrap()).rejects.toMatchObject({ code: 'PHO01' });
+    await query("UPDATE trading.trades SET status='CLOSED' WHERE id=$1", [trade]);
+    await bootstrap();
+    expect(
+      await query('SELECT * FROM trading.route_account_runtime_owner($1,$2)', [fixtureUser, id]),
+    ).toEqual([{ owner_instance: owner, owner_source_sha: oldSha, generation: '1' }]);
+    await expect(bootstrap()).rejects.toMatchObject({ code: 'PHO01' });
+  });
   it('rejects candidate and stale generations before any handover', async () => {
     await expect(reserve(b, candidate, 1, randomUUID())).rejects.toMatchObject({ code: 'PHO01' });
     await expect(reserve(a, owner, 2, randomUUID())).rejects.toMatchObject({ code: 'PHO01' });
@@ -1254,6 +1378,197 @@ describe('account runtime handover — real PostgreSQL', () => {
         throw Error('must not run');
       }),
     ).rejects.toBeInstanceOf(RuntimeOrderAdmissionError);
+  });
+  it('rehearses two independent process owners with shared fake broker, partial account handover, routed protection and lost ACK', async () => {
+    await query(
+      'CREATE TABLE trading.fixture_broker_positions (account uuid PRIMARY KEY,position_id text,instrument text,direction text,lot_size numeric,open_price numeric,stop_value numeric,target_value numeric)',
+    );
+    await query(
+      'CREATE TABLE trading.fixture_provider_mutations (account uuid,worker uuid,pid int,stop_value numeric,target_value numeric)',
+    );
+    const ids = [randomUUID(), randomUUID()];
+    const oldId = randomUUID(),
+      newId = randomUUID();
+    for (let i = 0; i < ids.length; i++)
+      await query(
+        'INSERT INTO broker.broker_connections (id,user_id,account_id) VALUES($1,$2,$3)',
+        [ids[i], fixtureUser, String(10001 + i)],
+      );
+    const children: ChildProcess[] = [];
+    let messageId = 0;
+    const launch = (instanceId: string, sourceSha: string) => {
+      const child = fork(
+        resolve(process.cwd(), 'test/fixtures/runtime-handover-worker.fixture.ts'),
+        [],
+        {
+          execArgv: ['-r', require.resolve('ts-node/register/transpile-only')],
+          env: {
+            ...process.env,
+            IREX_FIXTURE_SCHEMA: schema,
+            IREX_FIXTURE_WORKER: instanceId,
+            IREX_FIXTURE_SHA: sourceSha,
+            TS_NODE_PROJECT: resolve(process.cwd(), 'tsconfig.json'),
+          },
+          serialization: 'advanced',
+          stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        },
+      );
+      children.push(child);
+      const call = (action: string, args: object = {}) =>
+        new Promise<any>((resolve, reject) => {
+          const id = ++messageId;
+          const timer = setTimeout(() => {
+            cleanup();
+            reject(new Error('fixture worker timed out: ' + action));
+          }, 10_000);
+          const cleanup = () => {
+            clearTimeout(timer);
+            child.off('message', onMessage);
+            child.off('exit', onExit);
+          };
+          const onMessage = (response: any) => {
+            if (response?.id !== id) return;
+            cleanup();
+            if (response.ok) resolve(response.value);
+            else reject(new Error(response.error));
+          };
+          const onExit = () => {
+            cleanup();
+            reject(new Error('fixture worker exited'));
+          };
+          child.on('message', onMessage);
+          child.once('exit', onExit);
+          child.send({ id, action, ...args }, (error) => {
+            if (error) {
+              cleanup();
+              reject(error);
+            }
+          });
+        });
+      return { child, call };
+    };
+    const old = launch(oldId, oldSha),
+      next = launch(newId, newSha);
+    const handover = (id: string) =>
+      new AccountHandoverCoordinator(dedicatedStore()).handover({
+        connectionId: id,
+        predecessor: oldId,
+        generation: 1,
+        candidate: newId,
+        candidateSourceSha: newSha,
+        readPredecessor: () => old.call('proof', { account: id }),
+        readCandidate: () => next.call('proof', { account: id }),
+      });
+    try {
+      const pids = await Promise.all([old.call('register'), next.call('register')]);
+      expect(pids[0]).not.toBe(pids[1]);
+      expect(pids[0]).not.toBe(process.pid);
+      for (const id of ids)
+        await old.call('bootstrap', { account: id, token: bootstrapToken, revision: 2 });
+      await query('UPDATE trading.maintenance_admission SET operator_token=NULL WHERE id=1');
+      const trades = [randomUUID(), randomUUID()];
+      for (let i = 0; i < ids.length; i++) {
+        await query(
+          "INSERT INTO trading.trades (id,user_id,broker_connection_id,direction,status,lot_size,external_position_id,fill_price,instrument,stop_loss,take_profit) VALUES($1,$2,$3,'BUY','OPEN',0.05,$4,1.1,'EURUSD',1.09,1.12)",
+          [trades[i], fixtureUser, ids[i], String(20001 + i)],
+        );
+        await query(
+          "INSERT INTO trading.fixture_broker_positions VALUES($1,$2,'EURUSD','BUY',0.05,1.1,1.08,1.12)",
+          [ids[i], String(20001 + i)],
+        );
+      }
+      const args = (i: number, generation: number, extra: object = {}) => ({
+        account: ids[i],
+        tradeId: trades[i],
+        positionId: String(20001 + i),
+        generation,
+        desiredStop: '1.09',
+        desiredTarget: '1.12',
+        ...extra,
+      });
+      expect(await old.call('route', { account: ids[0], userId: fixtureUser })).toMatchObject({
+        instanceId: oldId,
+        generation: 1,
+      });
+      await expect(next.call('repair', args(0, 1))).rejects.toThrow();
+      const held = await old.call('hold', { account: ids[0], generation: 1 });
+      expect(await handover(ids[0])).toMatchObject({
+        status: 'DEFERRED',
+        reason: 'OPERATION_IN_FLIGHT',
+      });
+      expect(await handover(ids[1])).toEqual({ status: 'OWNERSHIP_TRANSFERRED', generation: 2 });
+      expect(await next.call('route', { account: ids[1], userId: fixtureUser })).toMatchObject({
+        instanceId: newId,
+        generation: 2,
+      });
+      await expect(old.call('repair', args(1, 1))).rejects.toThrow();
+      // Fake provider writes once then throws; the independent readback
+      // settles the receipt without pretending the lost response was an ACK.
+      await expect(next.call('repair', args(1, 2, { lostAck: true }))).rejects.toThrow(
+        'FIXTURE_LOST_RESPONSE',
+      );
+      expect(
+        await query(
+          'SELECT status FROM trading.account_runtime_operation_receipts WHERE broker_connection_id=$1',
+          [ids[1]],
+        ),
+      ).toEqual([{ status: 'SETTLED' }]);
+      await old.call('finish', { workId: held });
+      await old.call('repair', args(0, 1));
+      expect(await handover(ids[0])).toEqual({ status: 'OWNERSHIP_TRANSFERRED', generation: 2 });
+      await expect(old.call('repair', args(0, 1))).rejects.toThrow();
+      await expect(next.call('repair', args(0, 1))).rejects.toThrow();
+      const writes = await query(
+        'SELECT account,worker,pid,stop_value::text FROM trading.fixture_provider_mutations ORDER BY account',
+      );
+      expect(writes).toHaveLength(2);
+      expect(writes).toEqual(
+        expect.arrayContaining([
+          { account: ids[0], worker: oldId, pid: pids[0], stop_value: '1.09' },
+          { account: ids[1], worker: newId, pid: pids[1], stop_value: '1.09' },
+        ]),
+      );
+      expect(
+        await query(
+          'SELECT count(*)::int AS count FROM trading.fixture_broker_positions WHERE stop_value=1.09 AND target_value=1.12',
+        ),
+      ).toEqual([{ count: 2 }]);
+      await old.call('retire');
+      expect(
+        await query('SELECT state FROM trading.account_runtime_workers WHERE instance_id=$1', [
+          oldId,
+        ]),
+      ).toEqual([{ state: 'RETIRED' }]);
+    } finally {
+      for (const child of children) {
+        if (child.exitCode === null) {
+          child.kill('SIGTERM');
+          await new Promise<void>((resolve) => child.once('exit', () => resolve()));
+        }
+      }
+    }
+  }, 30000);
+  it('rejects delayed routed work stamped with the wrong generation before the callback', async () => {
+    const old = new OrderRuntimeOperationService(owner, { query });
+    const next = new OrderRuntimeOperationService(candidate, { query });
+    const callback = jest.fn(async () => true);
+    await expect(old.withRoutedAccountWork(account, 2, callback)).rejects.toBeInstanceOf(
+      RuntimeOrderAdmissionError,
+    );
+    expect(callback).not.toHaveBeenCalled();
+    await old.withRoutedAccountWork(account, 1, callback);
+    await prepare();
+    await drain();
+    await freshCandidateProof();
+    await transfer();
+    await expect(next.withRoutedAccountWork(account, 1, callback)).rejects.toBeInstanceOf(
+      RuntimeOrderAdmissionError,
+    );
+    await expect(old.withRoutedAccountWork(account, 1, callback)).rejects.toBeInstanceOf(
+      RuntimeOrderAdmissionError,
+    );
+    await next.withRoutedAccountWork(account, 2, callback);
+    expect(callback).toHaveBeenCalledTimes(2);
   });
   it('fails closed if ownership missing; never implicitly creates one', async () => {
     await expect(reserve(a, owner, 1, randomUUID(), randomUUID())).rejects.toMatchObject({
