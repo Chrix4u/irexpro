@@ -53,7 +53,10 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { Order } from '../orders/order.entity';
 import { OrderStatus } from '../orders/order.enums';
 import { RiskProfile } from '../../risk/entities/risk-profile.entity';
-import { allowsLiveExecutionMode, LIVE_MODE_PERMISSION_MESSAGE } from '../../risk/live-execution-mode-policy';
+import {
+  allowsLiveExecutionMode,
+  LIVE_MODE_PERMISSION_MESSAGE,
+} from '../../risk/live-execution-mode-policy';
 import { TradingAuthorityService } from '../../execution-authority/trading-authority.service';
 import { SharedControlRevisionService } from '../../execution-authority/shared-control-revision.service';
 

@@ -1199,16 +1199,24 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
       [AllowedTradingMode.PAPER_ONLY, ExecutionMode.FULL_AUTO],
       [AllowedTradingMode.SEMI_AUTO, ExecutionMode.FULL_AUTO],
       [null, ExecutionMode.FULL_AUTO],
-    ])('refuses LIVE mode %s / %s even when broker is authorized', async (allowedMode, requested) => {
-      brokerService.findConnectionById.mockResolvedValue(
-        buildHealthyConnection({ brokerId: 'metatrader5', accountType: BrokerMode.LIVE, liveTradingEnabled: true }),
-      );
-      riskService.getOrCreateProfile.mockResolvedValue({ allowedTradingModes: allowedMode });
-      await expect(service.startTradingSession('user-1', 'conn-1', requested as ExecutionMode))
-        .rejects.toThrow(/saved LIVE trading mode/);
-      expect(executionService.startSession).not.toHaveBeenCalled();
-      expect(aiEngineClient.notifySessionStarted).not.toHaveBeenCalled();
-    });
+    ])(
+      'refuses LIVE mode %s / %s even when broker is authorized',
+      async (allowedMode, requested) => {
+        brokerService.findConnectionById.mockResolvedValue(
+          buildHealthyConnection({
+            brokerId: 'metatrader5',
+            accountType: BrokerMode.LIVE,
+            liveTradingEnabled: true,
+          }),
+        );
+        riskService.getOrCreateProfile.mockResolvedValue({ allowedTradingModes: allowedMode });
+        await expect(
+          service.startTradingSession('user-1', 'conn-1', requested as ExecutionMode),
+        ).rejects.toThrow(/saved LIVE trading mode/);
+        expect(executionService.startSession).not.toHaveBeenCalled();
+        expect(aiEngineClient.notifySessionStarted).not.toHaveBeenCalled();
+      },
+    );
 
     it('rejects FULL_AUTO for a LIVE connection when live trading is not enabled', async () => {
       riskService.getOrCreateProfile.mockResolvedValue({
@@ -1371,8 +1379,9 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
       brokerService.findConnectionsByIds.mockResolvedValue([
         buildHealthyConnection({ accountType: BrokerMode.LIVE, liveTradingEnabled: true }),
       ]);
-      await expect(service.changeExecutionMode('user-1', 'session-1', requested as ExecutionMode))
-        .rejects.toThrow(/saved LIVE trading mode/);
+      await expect(
+        service.changeExecutionMode('user-1', 'session-1', requested as ExecutionMode),
+      ).rejects.toThrow(/saved LIVE trading mode/);
       expect(executionService.changeExecutionMode).not.toHaveBeenCalled();
     });
 

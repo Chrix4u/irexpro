@@ -12,7 +12,9 @@ export function allowsLiveExecutionMode(
 ): boolean {
   if (requestedMode === ExecutionMode.PAPER_ONLY) return true;
   if (requestedMode === ExecutionMode.SEMI_AUTO) {
-    return allowedMode === AllowedTradingMode.SEMI_AUTO || allowedMode === AllowedTradingMode.FULL_AUTO;
+    return (
+      allowedMode === AllowedTradingMode.SEMI_AUTO || allowedMode === AllowedTradingMode.FULL_AUTO
+    );
   }
   return requestedMode === ExecutionMode.FULL_AUTO && allowedMode === AllowedTradingMode.FULL_AUTO;
 }
