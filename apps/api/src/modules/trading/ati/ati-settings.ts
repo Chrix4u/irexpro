@@ -4,8 +4,10 @@
  * Pattern: the APG-004 trail-protection settings (docs/research/apg/09).
  *  - DEMO defaults to SHADOW (evidence only); DEMO_ACTIVE is the only
  *    executing value and only for DEMO accounts.
- *  - LIVE defaults to DISABLED and has NO executing value in its type space —
- *    LIVE execution is structurally unreachable from this subsystem.
+ *  - LIVE defaults to SHADOW (telemetry recovery, 2026-12-29): LIVE
+ *    positions now record decision evidence without any deployment change.
+ *    LIVE still has NO executing value in its type space — LIVE execution
+ *    is structurally unreachable from this subsystem.
  *  - Every numeric parameter clamps to its pre-qualified range; anything
  *    unparseable falls back to the default (never throws, never widens).
  *  - Operational modes are ENV-CONTROLLED (deploy-time, not UI-editable);
@@ -45,7 +47,14 @@ function parseLiveMode(value: unknown): AtiLiveOperatingMode {
     const upper = value.trim().toUpperCase();
     if (upper === 'DISABLED' || upper === 'SHADOW') return upper;
   }
-  return 'DISABLED'; // fail-closed: anything else (incl. executing attempts) ⇒ DISABLED
+  // Telemetry-recovery correction (2026-12-29 LIVE incidents): an UNSET or
+  // unparseable value previously fell back to DISABLED, which silently
+  // produced ZERO ATI decision evidence on LIVE accounts. SHADOW is the
+  // telemetry-only value, so it is the safe default: it records decisions
+  // and refuses execution exactly like an explicit opt-in, and LIVE still
+  // has NO executing value in its type space. Only an explicit DISABLED
+  // opts out of LIVE telemetry.
+  return 'SHADOW';
 }
 
 function clampNumber(value: unknown, def: number, lo: number, hi: number): number {
@@ -211,4 +220,70 @@ export function parseUserStrategyMode(value: unknown): AtiUserStrategyMode {
     }
   }
   return 'INTELLIGENT_AUTOMATIC';
+}
+
+/**
+ * Post-cutover startup/runtime verification projection (architect review of
+ * PR #1105, P0 finding 1). Production carried EXPLICIT
+ * IREXPRO_ATI_LIVE_MODE=DISABLED and IREXPRO_ATI_COUNTER_LIVE_MODE=DISABLED,
+ * so correcting the UNSET default alone could not recover telemetry: the
+ * reviewed configuration transition flips those two explicit settings to
+ * SHADOW (see docs/operations/ati-shadow-cutover-20261230.md). This report
+ * makes the effective modes verifiable at startup and at runtime — log line
+ * plus status endpoint — without conferring any execution authority: LIVE
+ * execution remains structurally unreachable (AtiLiveOperatingMode has no
+ * executing value; liveExecutionPossible is a constant false).
+ */
+export interface AtiEffectiveModeReport {
+  orchestrator: { demo: AtiOperatingMode; live: AtiLiveOperatingMode };
+  counterEngine: { demo: AtiOperatingMode; live: AtiLiveOperatingMode };
+  mhpe: AtiOperatingMode;
+  /** Constant false: no executing value exists in the LIVE type space. */
+  liveExecutionPossible: false;
+  /** True when every LIVE-facing component resolves to SHADOW telemetry. */
+  liveTelemetryRecovered: boolean;
+  /** Explicitly disabled components (operator opt-out preserved). */
+  explicitDisabled: string[];
+  source: {
+    orchestratorDemoEnv: string;
+    orchestratorLiveEnv: string;
+    mhpeEnv: string;
+    counterDemoEnv: string;
+    counterLiveEnv: string;
+  };
+}
+
+/** Effective-mode report derived from already-parsed settings (shared by the
+ *  orchestrator startup log and the status controller). */
+export function atiEffectiveModeReportFromSettings(
+  settings: AtiRuntimeSettings,
+): AtiEffectiveModeReport {
+  const explicitDisabled: string[] = [];
+  if (settings.orchestrator === 'DISABLED') explicitDisabled.push(ATI_ENV.orchestratorDemo);
+  if (settings.orchestratorLive === 'DISABLED') explicitDisabled.push(ATI_ENV.orchestratorLive);
+  if (settings.mhpe === 'DISABLED') explicitDisabled.push(ATI_ENV.mhpe);
+  if (settings.counterEngine === 'DISABLED') explicitDisabled.push(ATI_ENV.counterDemo);
+  if (settings.counterEngineLive === 'DISABLED') explicitDisabled.push(ATI_ENV.counterLive);
+  return {
+    orchestrator: { demo: settings.orchestrator, live: settings.orchestratorLive },
+    counterEngine: { demo: settings.counterEngine, live: settings.counterEngineLive },
+    mhpe: settings.mhpe,
+    liveExecutionPossible: false,
+    liveTelemetryRecovered:
+      settings.orchestratorLive === 'SHADOW' && settings.counterEngineLive === 'SHADOW',
+    explicitDisabled,
+    source: {
+      orchestratorDemoEnv: ATI_ENV.orchestratorDemo,
+      orchestratorLiveEnv: ATI_ENV.orchestratorLive,
+      mhpeEnv: ATI_ENV.mhpe,
+      counterDemoEnv: ATI_ENV.counterDemo,
+      counterLiveEnv: ATI_ENV.counterLive,
+    },
+  };
+}
+
+export function atiEffectiveModeReport(
+  env: NodeJS.ProcessEnv = process.env,
+): AtiEffectiveModeReport {
+  return atiEffectiveModeReportFromSettings(atiSettingsFromEnv(env));
 }

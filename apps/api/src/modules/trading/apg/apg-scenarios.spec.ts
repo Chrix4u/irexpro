@@ -319,9 +319,14 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
       noise: 0.00002,
       seed: 77,
     });
-    // Stale candles: last quotes older than 90s.
+    // Stale feed: the newest CLOSED bar is 10 minutes old (collection died).
+    // Under the P0-finding-4 correction freshness is the close age of the
+    // latest closed bar (quote-sample counts no longer gate freshness), so
+    // staleness is modelled by an old latest bar — exactly what the deployed
+    // gate must catch.
     const stale = candles.map((c, i) => ({
       ...c,
+      bucketTime: new Date(c.bucketTime.getTime() - 600_000),
       positiveQuoteSampleCount: 0,
       lastQuoteSampleAt: i === 0 ? new Date(T0.getTime() - 600_000) : c.lastQuoteSampleAt,
     }));
@@ -334,6 +339,7 @@ describe('APG behavioral scenarios A–J (IREX-APG-001)', () => {
       observedAt: T0,
     });
     expect(result.features.availability.m1Fresh).toBe(false);
+    expect(result.features.availability.m1Candles).toBe(true);
     expect(result.decision.selectedAction).toBe('HOLD');
     expect(result.decision.reasonCodes).toContain('VETO_DATA_UNAVAILABLE');
   });

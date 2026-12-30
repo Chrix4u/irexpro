@@ -32,6 +32,36 @@ const M5_CONTEXT_RECOVERY_COUNT = 160;
 const M5_CONTEXT_REQUIRED_BARS = 150;
 const M5_CONTEXT_RECOVERY_COOLDOWN_MS = 15 * 60_000;
 const M1_REQUESTS_PER_CYCLE = 3;
+/** IREX telemetry recovery (2026-12-30): minute-aligned post-close M1
+ * refresh for instruments with OPEN positions.
+ *
+ * The 15-second rotation serves only 3 of 6 instruments per cycle, so a
+ * just-closed M1 bar lands in the store 20-64s after its close — beyond the
+ * frozen F6B/C15 20-second decision-mark window, which is exactly why the
+ * 2026-12-29 incident observations were recorded UNPRICED (null
+ * execution-price proxies) and why ATI had too few closed post-entry bars
+ * to decide. This pass refreshes M1 shortly after each minute boundary for
+ * instruments with OPEN positions, bound to each position's OWN broker
+ * connection (simultaneous DEMO and LIVE positions each receive candles
+ * under their own connection id; DEMO candles are never borrowed for LIVE).
+ * The 20s freshness rule itself stays untouched: marks are still refused
+ * (and terminals recorded unpriced) whenever a contemporaneous broker mark
+ * is unavailable. Bounded: <= 2 connections and <= 8 instruments per
+ * connection per minute, deduplicated against the durable store, only
+ * while positions are open, and never outside the FX weekly session.
+ *
+ * SCOPE LIMITATION (architect review finding 5, disclosed deliberately):
+ * the pass selects positions OPENED within the last 6 hours
+ * (MINUTE_ALIGNED_POSITION_WINDOW). An ATI/APG-observed position CAN
+ * outlive that window; after 6 hours it is no longer served by this pass
+ * and its connections fall back to the legacy 15-second rotation coverage
+ * (which serves only the resolved collection connection). The bound exists
+ * to keep the shared per-connection request budget finite; it is not a
+ * promise of minute-aligned refresh for every open position. */
+const MINUTE_ALIGNED_M1_LAG_MS = 2_000;
+const MINUTE_ALIGNED_MAX_INSTRUMENTS = 8;
+const MINUTE_ALIGNED_MAX_CONNECTIONS = 2;
+const MINUTE_ALIGNED_POSITION_WINDOW = '6 hours';
 // Keep the exact 3 M1 + 1 provider-native context history requests per
 // 15-second cycle. Maintain M5 and M15's existing 6/16 share each, but
 // prioritize H1's newly completed hourly context: three H1 slots and one H4
@@ -77,8 +107,10 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
   private readonly logger = new Logger(CTraderQuoteCollectorService.name);
   private timer: NodeJS.Timeout | null = null;
   private liveQuoteTimer: NodeJS.Timeout | null = null;
+  private minuteTimer: NodeJS.Timeout | null = null;
   private running = false;
   private liveQuoteRunning = false;
+  private minuteRunning = false;
   private stopping = false;
   private m1RotationOffset = 0;
   private historyCycleCount = 0;
@@ -184,14 +216,17 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
     );
     this.schedule(intervalMs, 3_000);
     this.scheduleLiveQuotes(liveQuoteIntervalMs, 250);
+    this.scheduleMinuteAlignedM1();
   }
 
   onModuleDestroy(): void {
     this.stopping = true;
     if (this.timer) clearTimeout(this.timer);
     if (this.liveQuoteTimer) clearTimeout(this.liveQuoteTimer);
+    if (this.minuteTimer) clearTimeout(this.minuteTimer);
     this.timer = null;
     this.liveQuoteTimer = null;
+    this.minuteTimer = null;
   }
 
   async collectOnce(now = new Date()): Promise<void> {
@@ -267,6 +302,167 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
       );
     } finally {
       this.liveQuoteRunning = false;
+    }
+  }
+
+  /** Self-rescheduling minute-aligned M1 pass (see MINUTE_ALIGNED comment). */
+  private scheduleMinuteAlignedM1(): void {
+    if (this.stopping || !this.enabled()) return;
+    const nowMs = Date.now();
+    const nextBoundary = Math.ceil(nowMs / 60_000) * 60_000 + MINUTE_ALIGNED_M1_LAG_MS;
+    const delay = Math.max(250, nextBoundary - nowMs);
+    this.minuteTimer = setTimeout(() => {
+      void this.collectMinuteBoundaryOnce(new Date());
+      this.scheduleMinuteAlignedM1();
+    }, delay);
+    this.minuteTimer.unref?.();
+  }
+
+  /**
+   * One bounded minute-aligned M1 pass. Candles are fetched per OPEN
+   * position's OWN broker connection, so simultaneous DEMO and LIVE
+   * positions each get candles under their own connection id (the observers
+   * — APG/C15, ATI, F6B — read by the position's connection id). The
+   * resolved collection connection is served first; at most
+   * MINUTE_ALIGNED_MAX_CONNECTIONS connections and
+   * MINUTE_ALIGNED_MAX_INSTRUMENTS instruments per connection are refreshed
+   * per minute, sequential per connection to stay within the per-connection
+   * cTrader historical rate budget shared with the 15-second rotation.
+   */
+  async collectMinuteBoundaryOnce(now: Date): Promise<void> {
+    if (this.minuteRunning || !this.enabled() || !isFxWeeklySessionOpen(now)) return;
+    const userId = this.userId();
+    if (!userId) return;
+    this.minuteRunning = true;
+    try {
+      const preferredConnectionId = await this.resolveCollectionConnectionId(userId);
+      const connections = await this.observedPositionConnections(userId, preferredConnectionId);
+      if (connections.length === 0) return;
+      const justClosedBucket = new Date(Math.floor(now.getTime() / 60_000) * 60_000 - 60_000);
+      for (const connectionId of connections) {
+        try {
+          const connection = await this.brokerService.findConnectionById(connectionId, userId);
+          if (!CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId)) continue;
+          if (connection.status !== BrokerConnectionStatus.CONNECTED) continue;
+          if (!this.liveSourceIsAllowed(connection)) continue;
+          const instruments = await this.observedPositionInstruments(userId, connectionId);
+          for (const instrument of instruments) {
+            // The durable store — not an in-memory cursor — decides whether a
+            // prior fetch already FINALIZED the just-closed bucket (restart
+            // correct, and concurrent with the 15s rotation without double
+            // fetches). Provenance is the explicit historical_finalized_at
+            // column set only by upsertHistoricalCandles: a provisional
+            // quote-sampled row written during the minute shares the SAME
+            // 'ctrader-broker-native' source string but is NOT a finalized
+            // broker trendbar, so it must never suppress the native refresh
+            // (architect review of PR #1105, P0 finding 2).
+            const stored = await this.store.getStoredCandles(
+              connectionId,
+              instrument,
+              'M1',
+              1,
+              now,
+            );
+            const newest = stored[stored.length - 1];
+            if (
+              newest &&
+              new Date(newest.timestamp).getTime() >= justClosedBucket.getTime() &&
+              newest.historicalFinalizedAt != null
+            ) {
+              continue;
+            }
+            // Sequential on purpose: pace the extra requests within the
+            // per-connection cTrader OpenAPI historical budget shared with
+            // the legacy 15-second rotation. Failures are contained per
+            // instrument and never abort the remaining connections.
+            await this.refreshM1(userId, connectionId, instrument, now);
+          }
+        } catch (error) {
+          this.warnThrottled(
+            `minute-aligned-m1:${connectionId}`,
+            `cTrader minute-aligned M1 pass deferred connection=${connectionId}: ${(error as Error).message}`,
+          );
+        }
+      }
+    } catch (error) {
+      this.warnThrottled(
+        'minute-aligned-m1',
+        `cTrader minute-aligned M1 pass deferred: ${(error as Error).message}`,
+      );
+    } finally {
+      this.minuteRunning = false;
+    }
+  }
+
+  /**
+   * Connections of the configured user holding OPEN positions in the recent
+   * window, capped at MINUTE_ALIGNED_MAX_CONNECTIONS. The resolved
+   * collection connection comes first; the rest follow by most recent
+   * position activity. Fail closed on any query error: no open-position
+   * signal means no extra provider requests.
+   */
+  private async observedPositionConnections(
+    userId: string,
+    preferredConnectionId: string | null,
+  ): Promise<string[]> {
+    if (!this.dataSource) return preferredConnectionId ? [preferredConnectionId] : [];
+    try {
+      const rows = (await this.dataSource.query(
+        `SELECT DISTINCT t.broker_connection_id AS connection_id,
+                MAX(t.opened_at) AS last_opened_at
+         FROM trading.trades t
+         WHERE t.user_id = $1
+           AND t.status = 'OPEN'
+           AND t.broker_connection_id IS NOT NULL
+           AND t.opened_at >= NOW() - INTERVAL '${MINUTE_ALIGNED_POSITION_WINDOW}'
+         GROUP BY t.broker_connection_id
+         ORDER BY MAX(t.opened_at) DESC`,
+        [userId],
+      )) as Array<{ connection_id: string }>;
+      const ordered = preferredConnectionId
+        ? [
+            ...rows.filter((r) => r.connection_id === preferredConnectionId),
+            ...rows.filter((r) => r.connection_id !== preferredConnectionId),
+          ]
+        : rows;
+      const unique = [...new Set(ordered.map((r) => String(r.connection_id)).filter(Boolean))];
+      return unique.slice(0, MINUTE_ALIGNED_MAX_CONNECTIONS);
+    } catch {
+      // Fail closed: no open-position signal means no extra requests.
+      return [];
+    }
+  }
+
+  /** Instruments with OPEN positions on one broker connection. */
+  private async observedPositionInstruments(
+    userId: string,
+    connectionId: string,
+  ): Promise<string[]> {
+    if (!this.dataSource) return [];
+    const instruments = this.instruments().map((i) => i.toUpperCase());
+    if (instruments.length === 0) return [];
+    try {
+      const rows = (await this.dataSource.query(
+        `SELECT DISTINCT upper(t.instrument) AS instrument
+         FROM trading.trades t
+         WHERE t.user_id = $1
+           AND t.broker_connection_id = $2
+           AND t.status = 'OPEN'
+           AND t.instrument IS NOT NULL
+           AND upper(t.instrument) = ANY($3::text[])
+           AND t.opened_at >= NOW() - INTERVAL '${MINUTE_ALIGNED_POSITION_WINDOW}'
+         LIMIT ${MINUTE_ALIGNED_MAX_INSTRUMENTS}`,
+        [userId, connectionId, instruments],
+      )) as Array<{ instrument: string }>;
+      // Code-level bound (defense in depth): deduplicate and cap regardless
+      // of what the query returned.
+      return [...new Set(rows.map((r) => r.instrument).filter((i): i is string => !!i))].slice(
+        0,
+        MINUTE_ALIGNED_MAX_INSTRUMENTS,
+      );
+    } catch {
+      // Fail closed: no open-position signal means no extra requests.
+      return [];
     }
   }
 

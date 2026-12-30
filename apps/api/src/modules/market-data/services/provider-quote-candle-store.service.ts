@@ -10,6 +10,13 @@ export interface ProviderQuoteCandle extends OHLCV {
   spreadClose: string | null;
   /** Last strictly positive broker-observed spread in this exact M1 minute. */
   lastPositiveSpread?: string | null;
+  /**
+   * Durable broker-native historical-finalization provenance. Set ONLY by
+   * upsertHistoricalCandles (never by live quote sampling). NULL means the
+   * row is provisional (quote-midpoint evidence only) or was written before
+   * this column existed and cannot be proven finalized.
+   */
+  historicalFinalizedAt?: Date | null;
   firstSampleAt: Date;
   lastSampleAt: Date;
 }
@@ -64,10 +71,28 @@ export class ProviderQuoteCandleStoreService {
       )
       ON CONFLICT (connection_id, instrument, timeframe, bucket_time)
       DO UPDATE SET
-        high = GREATEST(market_data.provider_quote_candles.high, EXCLUDED.high),
-        low = LEAST(market_data.provider_quote_candles.low, EXCLUDED.low),
-        close = CASE WHEN EXCLUDED.last_quote_sample_at > COALESCE(market_data.provider_quote_candles.last_quote_sample_at, '-infinity'::timestamptz)
-          THEN EXCLUDED.close ELSE market_data.provider_quote_candles.close END,
+        -- IREX telemetry recovery (2026-12-30): a broker-native FINALIZED bar
+        -- is immutable evidence. A quote sample that arrives after the bucket
+        -- closed (receipt lag) must never overwrite its native OHLC or tick
+        -- volume; it may still contribute bid/ask/spread evidence for that
+        -- minute. Provisional (forming-minute) rows keep the original
+        -- last-quote-wins candle-building semantics.
+        high = CASE
+          WHEN market_data.provider_quote_candles.historical_finalized_at IS NOT NULL
+          THEN market_data.provider_quote_candles.high
+          ELSE GREATEST(market_data.provider_quote_candles.high, EXCLUDED.high)
+        END,
+        low = CASE
+          WHEN market_data.provider_quote_candles.historical_finalized_at IS NOT NULL
+          THEN market_data.provider_quote_candles.low
+          ELSE LEAST(market_data.provider_quote_candles.low, EXCLUDED.low)
+        END,
+        close = CASE
+          WHEN market_data.provider_quote_candles.historical_finalized_at IS NOT NULL
+          THEN market_data.provider_quote_candles.close
+          WHEN EXCLUDED.last_quote_sample_at > COALESCE(market_data.provider_quote_candles.last_quote_sample_at, '-infinity'::timestamptz)
+            THEN EXCLUDED.close ELSE market_data.provider_quote_candles.close
+        END,
         bid_close = CASE WHEN EXCLUDED.last_quote_sample_at > COALESCE(market_data.provider_quote_candles.last_quote_sample_at, '-infinity'::timestamptz)
           THEN EXCLUDED.bid_close ELSE market_data.provider_quote_candles.bid_close END,
         ask_close = CASE WHEN EXCLUDED.last_quote_sample_at > COALESCE(market_data.provider_quote_candles.last_quote_sample_at, '-infinity'::timestamptz)
@@ -93,8 +118,15 @@ export class ProviderQuoteCandleStoreService {
           market_data.provider_quote_candles.last_positive_sample_at,
           EXCLUDED.last_positive_sample_at
         ),
-        sample_count = market_data.provider_quote_candles.sample_count +
-          CASE WHEN EXCLUDED.last_quote_sample_at > COALESCE(market_data.provider_quote_candles.last_quote_sample_at, '-infinity'::timestamptz) THEN 1 ELSE 0 END,
+        sample_count = CASE
+          WHEN market_data.provider_quote_candles.historical_finalized_at IS NOT NULL
+          THEN market_data.provider_quote_candles.sample_count
+          ELSE market_data.provider_quote_candles.sample_count +
+            CASE WHEN EXCLUDED.last_quote_sample_at > COALESCE(market_data.provider_quote_candles.last_quote_sample_at, '-infinity'::timestamptz) THEN 1 ELSE 0 END
+        END,
+        -- positive_quote_sample_count is quote-sample evidence (not bar
+        -- volume): positive-spread quotes keep accumulating on finalized rows
+        -- too, exactly as before.
         positive_quote_sample_count = market_data.provider_quote_candles.positive_quote_sample_count +
           CASE WHEN EXCLUDED.last_quote_sample_at > COALESCE(market_data.provider_quote_candles.last_quote_sample_at, '-infinity'::timestamptz)
             THEN EXCLUDED.positive_quote_sample_count ELSE 0 END,
@@ -175,12 +207,14 @@ export class ProviderQuoteCandleStoreService {
       INSERT INTO market_data.provider_quote_candles (
         connection_id, instrument, timeframe, bucket_time,
         open, high, low, close, bid_close, ask_close, spread_close,
-        sample_count, source, first_sample_at, last_sample_at
+        sample_count, source, first_sample_at, last_sample_at,
+        historical_finalized_at
       )
       SELECT
         $1, $2, $3, x.timestamp, x.open, x.high, x.low, x.close,
         NULL, NULL, NULL, x.sample_count, $5, x.timestamp,
-        x.timestamp + ($4::int * interval '1 minute') - interval '1 second'
+        x.timestamp + ($4::int * interval '1 minute') - interval '1 second',
+        now()
       FROM jsonb_to_recordset($6::jsonb) AS x(
         timestamp timestamptz,
         open numeric,
@@ -200,6 +234,10 @@ export class ProviderQuoteCandleStoreService {
           EXCLUDED.sample_count
         ),
         source = EXCLUDED.source,
+        historical_finalized_at = COALESCE(
+          market_data.provider_quote_candles.historical_finalized_at,
+          EXCLUDED.historical_finalized_at
+        ),
         first_sample_at = LEAST(
           market_data.provider_quote_candles.first_sample_at,
           EXCLUDED.first_sample_at
@@ -387,7 +425,8 @@ export class ProviderQuoteCandleStoreService {
     const rows = await this.dataSource.query(
       `
       SELECT bucket_time, open, high, low, close, sample_count, spread_close,
-             last_positive_spread, source, first_sample_at, last_sample_at
+             last_positive_spread, source, first_sample_at, last_sample_at,
+             historical_finalized_at
       FROM market_data.provider_quote_candles
       WHERE connection_id = $1
         AND instrument = $2
@@ -419,6 +458,8 @@ export class ProviderQuoteCandleStoreService {
       spreadClose: row.spread_close == null ? null : String(row.spread_close),
       lastPositiveSpread:
         row.last_positive_spread == null ? null : String(row.last_positive_spread),
+      historicalFinalizedAt:
+        row.historical_finalized_at == null ? null : new Date(row.historical_finalized_at),
       firstSampleAt: new Date(row.first_sample_at),
       lastSampleAt: new Date(row.last_sample_at),
     }));

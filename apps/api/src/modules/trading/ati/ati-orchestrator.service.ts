@@ -52,7 +52,11 @@ import {
   AtiStrategySelection,
   AtiUserStrategyMode,
 } from './ati-contracts';
-import { atiSettingsFromEnv, effectiveMode } from './ati-settings';
+import {
+  atiSettingsFromEnv,
+  atiEffectiveModeReportFromSettings,
+  effectiveMode,
+} from './ati-settings';
 import { AtiMhpeEngine } from './mhpe/mhpe-engine';
 import { loadAtiMhpeModels } from './mhpe/mhpe-models';
 import { atiExitCostR } from './mhpe/market-features';
@@ -132,6 +136,21 @@ export class AtiOrchestratorService {
     this.settings = settings ?? atiSettingsFromEnv();
     this.delegate = delegate ?? null;
     this.evidenceService = evidenceService ?? null;
+    // Post-cutover startup verification (architect review of PR #1105, P0
+    // finding 1): the effective ATI/ATI-counter modes are logged once at
+    // construction so the SHADOW-only configuration transition is verifiable
+    // from the deployment log. Pure projection — no authority is conferred.
+    const modeReport = atiEffectiveModeReportFromSettings(this.settings);
+    this.logger.log(
+      `ATI effective modes: orchestrator(demo=${modeReport.orchestrator.demo},` +
+        `live=${modeReport.orchestrator.live}) counter(demo=${modeReport.counterEngine.demo},` +
+        `live=${modeReport.counterEngine.live}) mhpe=${modeReport.mhpe}` +
+        ` liveExecutionPossible=${modeReport.liveExecutionPossible}` +
+        ` liveTelemetryRecovered=${modeReport.liveTelemetryRecovered}` +
+        (modeReport.explicitDisabled.length > 0
+          ? ` explicitDisabled=${modeReport.explicitDisabled.join(',')}`
+          : ''),
+    );
     let engine: AtiMhpeEngine | null = null;
     if (this.settings.mhpeArtifactDir) {
       try {
@@ -688,6 +707,11 @@ export class AtiOrchestratorService {
   }
 
   private async loadM1Candles(input: ApgObserveInput): Promise<ApgM1Candle[]> {
+    // Broker-native FINALIZED bars only (historical_finalized_at IS NOT
+    // NULL): provisional quote-sampled rows for a just-closed bucket share
+    // the same source string but are midpoint-only evidence, not broker
+    // trendbars, and must not feed MHPE forecasts or family policies
+    // (architect review of PR #1105, P0 finding 2).
     const rows = (await this.dataSource.query(
       `SELECT bucket_time, open, high, low, close, spread_close, sample_count,
               positive_quote_sample_count, last_quote_sample_at, source
@@ -696,6 +720,7 @@ export class AtiOrchestratorService {
          AND instrument = $2
          AND timeframe = 'M1'
          AND source = 'ctrader-broker-native'
+         AND historical_finalized_at IS NOT NULL
          AND bucket_time + interval '60 seconds' <= $3
        ORDER BY bucket_time DESC
        LIMIT $4`,

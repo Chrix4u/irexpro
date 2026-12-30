@@ -148,14 +148,22 @@ export class ApgIntegrationService {
   }
 
   private async loadM1Candles(input: ApgObserveInput): Promise<ApgM1Candle[]> {
+    // Broker-native FINALIZED bars only (historical_finalized_at IS NOT
+    // NULL): provisional quote-sampled rows for a just-closed bucket share
+    // the same source string but are midpoint-only evidence, not broker
+    // trendbars, and must not feed the guardian's decision features
+    // (architect review of PR #1105, P0 finding 2). The minute-aligned
+    // post-close pass finalizes open-position instruments ~2s after close.
     const rows = (await this.dataSource.query(
       `SELECT bucket_time, open, high, low, close, spread_close, sample_count,
-              positive_quote_sample_count, last_quote_sample_at, source
+              positive_quote_sample_count, last_quote_sample_at, source,
+              historical_finalized_at
        FROM market_data.provider_quote_candles
        WHERE connection_id = $1
          AND instrument = $2
          AND timeframe = 'M1'
          AND source = 'ctrader-broker-native'
+         AND historical_finalized_at IS NOT NULL
        ORDER BY bucket_time DESC
        LIMIT $3`,
       [input.brokerConnectionId, input.instrument.toUpperCase(), M1_LOAD_LIMIT],

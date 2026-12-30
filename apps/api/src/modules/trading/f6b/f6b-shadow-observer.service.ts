@@ -11,6 +11,7 @@ import {
   F6bMark,
   F6bPolicy,
   f6bMarkProxy,
+  f6bMarkRejectionReason,
   f6bShadowMode,
   firstF6bBucket,
   validF6bAdmission,
@@ -23,6 +24,15 @@ export interface F6bObserveInput {
   accountType: 'LIVE' | 'DEMO';
   admission: F6bAdmission;
   observedAt: Date;
+  /**
+   * Receipt time of the asynchronous broker snapshot that produced the mark
+   * (captured by the caller AFTER the snapshot resolves). The decision clock
+   * is max(observedAt, receivedAt): a mark received inside a snapshot that
+   * completed after the loop tick started is NOT future-dated (architect
+   * review of PR #1105, P0 finding 3). Defaults to the observation moment
+   * for callers without an asynchronous snapshot.
+   */
+  receivedAt?: Date;
   mark: F6bMark;
 }
 
@@ -35,6 +45,15 @@ const POLICIES: readonly F6bPolicy[] = ['F6B', 'C15_REF'];
 const MAX_CACHE = 2048;
 const MAX_IN_FLIGHT = 64;
 const ENROLMENT_MAX_AGE_MS = 90_000;
+/**
+ * Bounded same-minute reevaluation (architect review of PR #1105, P0 finding
+ * 3): a WAIT result no longer blocks the rest of the minute, so evidence
+ * that finalizes mid-minute (native M1 finalization, a fresh broker mark)
+ * can still produce a PRICED terminal inside the frozen 20-second window.
+ * The cap bounds the worst case to the 5s protection-loop cadence (12 ticks
+ * per position-minute) even if this observer were driven faster.
+ */
+const MAX_SAME_MINUTE_ATTEMPTS = 12;
 
 /**
  * Strictly SHADOW (no execution delegate or broker dependency). The 5s loop
@@ -47,7 +66,10 @@ const ENROLMENT_MAX_AGE_MS = 90_000;
 export class F6bShadowObserverService {
   private readonly logger = new Logger(F6bShadowObserverService.name);
   private readonly inFlight = new Set<string>();
-  private readonly completed = new Map<string, { bucket: number; done: boolean }>();
+  private readonly completed = new Map<
+    string,
+    { bucket: number; done: boolean; attempts: number }
+  >();
 
   constructor(private readonly dataSource: DataSource) {}
 
@@ -57,11 +79,18 @@ export class F6bShadowObserverService {
 
   async observePosition(input: F6bObserveInput): Promise<void> {
     if (this.mode !== 'SHADOW') return;
-    const now = input.observedAt.getTime();
+    const observedAtMs = input.observedAt.getTime();
+    // Decision clock = receipt semantics: never earlier than the loop tick,
+    // and at least the snapshot receipt moment when the caller provides it.
+    // Callers without an asynchronous snapshot keep the observedAt clock.
+    const now = input.receivedAt
+      ? Math.max(observedAtMs, input.receivedAt.getTime())
+      : observedAtMs;
     if (
+      !Number.isFinite(observedAtMs) ||
       !Number.isFinite(now) ||
       !validF6bAdmission(input.admission) ||
-      now < input.admission.openedAtMs
+      observedAtMs < input.admission.openedAtMs
     )
       return;
     const key = `${input.userId}:${input.brokerConnectionId}:${input.tradeId}`;
@@ -69,7 +98,8 @@ export class F6bShadowObserverService {
     const previous = this.completed.get(key);
     if (
       previous?.done ||
-      (previous && previous.bucket >= bucket) ||
+      (previous && previous.bucket > bucket) ||
+      (previous && previous.bucket === bucket && previous.attempts >= MAX_SAME_MINUTE_ATTEMPTS) ||
       this.inFlight.has(key) ||
       this.inFlight.size >= MAX_IN_FLIGHT
     )
@@ -77,13 +107,17 @@ export class F6bShadowObserverService {
     this.inFlight.add(key);
     try {
       const result = await this.observe(input, now);
-      if (result !== 'RETRY') {
-        if (this.completed.size >= MAX_CACHE && !this.completed.has(key)) {
-          const oldest = this.completed.keys().next().value;
-          if (oldest !== undefined) this.completed.delete(oldest);
-        }
-        this.completed.set(key, { bucket, done: result === 'DONE' });
+      // RETRY also consumes the per-minute attempt budget; otherwise the cap
+      // can be bypassed when evidence is missing or the broker mark is stale.
+      if (this.completed.size >= MAX_CACHE && !this.completed.has(key)) {
+        const oldest = this.completed.keys().next().value;
+        if (oldest !== undefined) this.completed.delete(oldest);
       }
+      this.completed.set(key, {
+        bucket,
+        done: result === 'DONE',
+        attempts: (previous && previous.bucket === bucket ? previous.attempts : 0) + 1,
+      });
     } catch (error) {
       // Contain errors; no execution side effect and no successful cache entry on failure.
       this.logger.warn(`F6B SHADOW observation deferred: ${(error as Error).message}`);
@@ -130,11 +164,20 @@ export class F6bShadowObserverService {
       Math.floor(now / F6B_MINUTE_MS) * F6B_MINUTE_MS,
     );
     if (end <= first) return 'WAIT';
+    // Broker-native FINALIZED bars only (historical_finalized_at IS NOT
+    // NULL): a provisional quote-sampled row for a just-closed bucket shares
+    // the same source string but is midpoint-only evidence (zero range), not
+    // a broker trendbar, and must never enter the frozen decision path
+    // (architect review of PR #1105, P0 finding 2). The minute-aligned
+    // post-close pass finalizes the just-closed bar ~2s after close, well
+    // inside the 20-second decision-mark window.
     const data = (await this.dataSource.query(
       `SELECT bucket_time, open, high, low, close
         FROM market_data.provider_quote_candles
         WHERE connection_id = $1 AND instrument = $2 AND timeframe = 'M1'
-          AND source = 'ctrader-broker-native' AND bucket_time >= $3 AND bucket_time < $4
+          AND source = 'ctrader-broker-native'
+          AND historical_finalized_at IS NOT NULL
+          AND bucket_time >= $3 AND bucket_time < $4
         ORDER BY bucket_time ASC LIMIT $5`,
       [
         input.brokerConnectionId,
@@ -180,11 +223,23 @@ export class F6bShadowObserverService {
           remaining++;
           continue;
         }
+        // Priced-vs-unpriced diagnostics (architect review P0 finding 3):
+        // every trail terminal records WHY its mark was accepted or rejected,
+        // plus the decision clock actually used. This is recorded once, with
+        // the terminal itself — immutable research outcomes are never edited.
+        const markRejectReason = mark
+          ? null
+          : result.reason.startsWith('ATR_TRAIL_CONF_')
+            ? f6bMarkRejectionReason(frozen, result, input.mark, now)
+            : 'SIGNAL_NOT_TRAIL_CONF';
         await this.append(input, policy, {
           version: F6B_VERSION,
           reason: result.reason,
           signal: result,
           mark,
+          ...(markRejectReason ? { markRejectReason } : {}),
+          decidedAtMs: now,
+          pricingBasis: mark ? 'BROKER_NET_UNREALISED_MARK_PROXY' : 'UNPRICED',
         });
       } else {
         await this.append(input, policy, { version: F6B_VERSION, reason: result.kind, mark: null });

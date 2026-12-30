@@ -17,7 +17,7 @@ import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import type { AuthenticatedPrincipal } from '../../../common/interfaces/authenticated-principal.interface';
 import { AtiOrchestratorService } from './ati-orchestrator.service';
 import { AtiRuntimePreferencesEntity } from './ati-runtime-preferences.entity';
-import { parseUserStrategyMode } from './ati-settings';
+import { parseUserStrategyMode, atiEffectiveModeReportFromSettings } from './ati-settings';
 import { ATI_HORIZONS } from './ati-contracts';
 
 export class UpdateAtiPreferencesDto {
@@ -48,8 +48,25 @@ export class AtiStatusController {
   ): Promise<{
     operatingMode: { demo: string; live: string };
     mhpe: { mode: string; tier: string; registryVersion: string | null; horizons: number[] };
-    counterEngine: { demoMode: string; liveMode: string; liveExecutionPossible: false };
+    counterEngine: {
+      demoMode: string;
+      liveMode: string;
+      liveExecutionPossible: false;
+    };
     liveReachable: false;
+    /** Post-cutover runtime verification (PR #1105 review, P0 finding 1). */
+    telemetryRecovery: {
+      liveTelemetryRecovered: boolean;
+      liveExecutionPossible: false;
+      explicitDisabled: string[];
+      envVarNames: {
+        orchestratorDemo: string;
+        orchestratorLive: string;
+        mhpe: string;
+        counterDemo: string;
+        counterLive: string;
+      };
+    };
     families: unknown;
     userPreference: { demo: string; live: string };
     researchMode: 'RESEARCH' | 'SHADOW' | 'DEMO';
@@ -58,6 +75,7 @@ export class AtiStatusController {
     stats: { decisions: number; idempotentSkips: number; containedErrors: number };
   }> {
     const cfg = this.orchestrator.configuration;
+    const modeReport = atiEffectiveModeReportFromSettings(cfg);
     let prefs: AtiRuntimePreferencesEntity | null = null;
     try {
       prefs = await this.preferences.findOne({ where: { userId: principal.userId } });
@@ -93,6 +111,18 @@ export class AtiStatusController {
         liveExecutionPossible: false, // structural: no executing LIVE value exists
       },
       liveReachable: false, // structural: this subsystem can never activate LIVE
+      telemetryRecovery: {
+        liveTelemetryRecovered: modeReport.liveTelemetryRecovered,
+        liveExecutionPossible: false,
+        explicitDisabled: modeReport.explicitDisabled,
+        envVarNames: {
+          orchestratorDemo: modeReport.source.orchestratorDemoEnv,
+          orchestratorLive: modeReport.source.orchestratorLiveEnv,
+          mhpe: modeReport.source.mhpeEnv,
+          counterDemo: modeReport.source.counterDemoEnv,
+          counterLive: modeReport.source.counterLiveEnv,
+        },
+      },
       families: cfg.families,
       userPreference: {
         demo: parseUserStrategyMode(prefs?.demoStrategyMode),
