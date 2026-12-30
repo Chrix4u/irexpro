@@ -31,14 +31,20 @@ export class AddProviderQuoteHistoricalFinalization1798700000000 implements Migr
       `ALTER TABLE market_data.provider_quote_candles
        ADD COLUMN IF NOT EXISTS historical_finalized_at timestamptz`,
     );
-    // Conservative backfill: pure historical rows carry quote-sample
-    // provenance columns as NULL (upsertM1Sample always sets
-    // last_quote_sample_at). Those rows are unambiguously native-finalized.
+    // Legacy quote samples predate last_quote_sample_at and may have it
+    // NULL despite populated quote/spread fields. Require a native source
+    // and every available quote-evidence field to be empty. Mixed or
+    // ambiguous history stays unfinalized until a real native refresh.
     await q.query(
       `UPDATE market_data.provider_quote_candles
        SET historical_finalized_at = last_sample_at
        WHERE historical_finalized_at IS NULL
-         AND last_quote_sample_at IS NULL`,
+         AND source = 'ctrader-broker-native'
+         AND last_quote_sample_at IS NULL
+         AND bid_close IS NULL AND ask_close IS NULL AND spread_close IS NULL
+         AND positive_quote_sample_count = 0
+         AND last_positive_bid IS NULL AND last_positive_ask IS NULL
+         AND last_positive_spread IS NULL AND last_positive_sample_at IS NULL`,
     );
     // Partial index: the hot paths (minute-boundary dedup, observation
     // readers) filter on finalized rows only.
