@@ -1,5 +1,8 @@
 import { randomUUID } from 'crypto';
 import { DataSource, QueryRunner } from 'typeorm';
+import { Client } from 'pg';
+import { PostgresHandoverStore } from '../modules/execution/runtime-handover/postgres-handover-store';
+import { AccountHandoverCoordinator } from '../modules/execution/runtime-handover/account-handover-coordinator';
 import { BrokerAdapterRegistry } from '../modules/broker/adapters/broker-adapter.registry';
 import type {
   IBrokerAdapter,
@@ -373,6 +376,74 @@ describe('account runtime handover — real PostgreSQL', () => {
     expect(mutations).toBe(2);
     expect((await observe(newAdapter)).positionCount).toBe(1);
     expect(fakePosition.stopLoss).toBe('1.10');
+  });
+  const dedicatedStore = () =>
+    new PostgresHandoverStore(() => {
+      const client = new Client({
+        host: process.env.DB_HOST ?? 'localhost',
+        port: Number(process.env.DB_PORT ?? 5432),
+        user: process.env.DB_USER,
+        password: process.env.DB_PASSWORD,
+        database: process.env.DB_NAME,
+      });
+      return {
+        connect: () => client.connect(),
+        end: () => client.end(),
+        query: (sql: string, params?: unknown[]) =>
+          client.query(sql.replace(/(?:trading|broker)\./g, schema + '.'), params),
+      };
+    });
+  it('uses a dedicated database supervisor lock and releases it when the callback returns', async () => {
+    let release!: () => void;
+    const block = new Promise<void>((r) => (release = r));
+    let entered!: () => void;
+    const ready = new Promise<void>((r) => (entered = r));
+    const first = dedicatedStore().withExclusiveHandover(account, async () => {
+      entered();
+      await block;
+      return 'first';
+    });
+    await ready;
+    expect(await dedicatedStore().withExclusiveHandover(account, async () => 'wrong')).toBeNull();
+    expect(await dedicatedStore().withExclusiveHandover(otherAccount, async () => 'other')).toBe(
+      'other',
+    );
+    release();
+    expect(await first).toBe('first');
+    expect(await dedicatedStore().withExclusiveHandover(account, async () => 'second')).toBe(
+      'second',
+    );
+  });
+  it('runs the coordinator against persisted ownership with independently read synthetic open exposure', async () => {
+    const read = async () => {
+      await new Promise((r) => setTimeout(r, 10));
+      return { digest: proof, positionCount: 1, observedAt: new Date() };
+    };
+    const result = await new AccountHandoverCoordinator(dedicatedStore()).handover({
+      connectionId: account,
+      predecessor: owner,
+      generation: 1,
+      candidate,
+      candidateSourceSha: newSha,
+      readPredecessor: read,
+      readCandidate: read,
+    });
+    expect(result).toEqual({ status: 'OWNERSHIP_TRANSFERRED', generation: 2 });
+    const active = await dedicatedStore().withExclusiveHandover(account, (store) =>
+      store.read(account),
+    );
+    expect(active).toMatchObject({ ownerInstance: candidate, generation: 2, phase: 'ACTIVE' });
+  });
+  it('refuses noncanonical lock identity and prevents an escaped session scope', async () => {
+    await expect(
+      dedicatedStore().withExclusiveHandover(
+        'ABCDEF12-AB12-AB12-AB12-ABCDEF123456',
+        async () => true,
+      ),
+    ).rejects.toThrow('RUNTIME_HANDOVER_STORE_REFUSED');
+    const scoped = await dedicatedStore().withExclusiveHandover(account, async (store) => store);
+    expect(scoped).not.toBeNull();
+    await expect(scoped!.read(account)).rejects.toThrow('RUNTIME_HANDOVER_STORE_REFUSED');
   });
   it('fails closed if ownership missing; never implicitly creates one', async () => {
     await expect(reserve(a, owner, 1, randomUUID(), randomUUID())).rejects.toMatchObject({

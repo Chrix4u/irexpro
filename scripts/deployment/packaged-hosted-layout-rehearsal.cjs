@@ -803,6 +803,9 @@ async function main() {
       "CreateAtiStores1796400000000",
       "CreateF6bShadowEvidence1798500000000",
       "AddProviderQuoteHistoricalFinalization1798700000000",
+      // Additive, deliberately unseeded handover foundation. No existing
+      // account is authorized for overlapping workers by this migration.
+      "CreateAccountRuntimeHandover1798800000000",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),
@@ -930,6 +933,19 @@ async function main() {
       JSON.stringify(f6bTrigger.rows.map((row) => row.tgname)) ===
         JSON.stringify(["trg_f6b_shadow_append_only"]),
       "F6B SHADOW append-only trigger must be enabled",
+    );
+    const runtimeHandover = await migratedSnapshot.query(`
+      SELECT (SELECT count(*)::int FROM trading.account_runtime_ownership) AS ownership_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_operation_receipts) AS operation_rows,
+             to_regprocedure('trading.claim_account_runtime_operation_dispatch(uuid,uuid,bigint,uuid)') IS NOT NULL AS dispatch_claim_present,
+             to_regprocedure('trading.transfer_account_runtime_handover(uuid,uuid,bigint,uuid,text,timestamp with time zone)') IS NOT NULL AS transfer_present
+    `);
+    assert(
+      runtimeHandover.rows[0].ownership_rows === 0 &&
+        runtimeHandover.rows[0].operation_rows === 0 &&
+        runtimeHandover.rows[0].dispatch_claim_present === true &&
+        runtimeHandover.rows[0].transfer_present === true,
+      "runtime handover additive migration must remain unseeded with exact guarded functions",
     );
     await migratedSnapshot.end();
     assert(
