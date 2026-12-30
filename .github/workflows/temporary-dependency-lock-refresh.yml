@@ -1,0 +1,44 @@
+name: Temporary dependency lock refresh
+on:
+  push:
+    branches: [ci/irexpro-lock-refresh-20261230]
+permissions:
+  contents: read
+jobs:
+  regenerate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+        with:
+          version: '10.34.5'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Regenerate lockfile without lifecycle scripts
+        run: pnpm install --lockfile-only --ignore-scripts
+      - name: Capture exact lock diff and confirm frozen lock
+        run: |
+          git diff --stat
+          git diff -- pnpm-lock.yaml
+          pnpm install --lockfile-only --frozen-lockfile --ignore-scripts
+      - name: Audit the production lock
+        run: |
+          mkdir -p security-artifacts
+          pnpm audit --prod --json > security-artifacts/pnpm-audit-full.json || true
+          test -s security-artifacts/pnpm-audit-full.json
+          node scripts/security/filter-vps-production-audit.mjs security-artifacts/pnpm-audit-full.json security-artifacts/vps-pnpm-audit.json
+      - name: Upload generated lock only
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: verified-lock-candidate
+          path: |
+            package.json
+            pnpm-lock.yaml
+          if-no-files-found: error
