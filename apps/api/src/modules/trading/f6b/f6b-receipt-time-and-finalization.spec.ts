@@ -240,6 +240,22 @@ describe('F6B observation/receipt-time semantics (P0 finding 3)', () => {
     }
   });
 
+  it('never extends the frozen 20-second mark window through clock tolerance', () => {
+    const signal = {
+      kind: 'SIGNAL' as const,
+      reason: 'ATR_TRAIL_CONF_3' as const,
+      signalAtMs: C15_SIGNAL_AT,
+      stop: 105,
+      close: 100,
+      breachBars: 3,
+    };
+    const now = C15_SIGNAL_AT + F6B_MARK_MAX_DELAY_MS;
+    const mark = { observedAtMs: now + 1, stale: false, price: 98, netPnl: -3 };
+    expect(f6bMarkRejectionReason(admission, signal, mark, now)).toBe('MARK_WINDOW_CLOSED');
+    expect(f6bMarkProxy(admission, signal, mark, now)).toBeNull();
+    expect(f6bMarkProxy(admission, signal, { ...mark, observedAtMs: now }, now)).not.toBeNull();
+  });
+
   it('records barrier terminals as UNPRICED with an explicit reason (frozen barrier-first semantics)', async () => {
     const db = store();
     const observer = new F6bShadowObserverService(db.source);
@@ -261,6 +277,21 @@ describe('F6B observation/receipt-time semantics (P0 finding 3)', () => {
     expect(f6b?.markRejectReason).toBe('SIGNAL_NOT_TRAIL_CONF');
     expect(f6b?.pricingBasis).toBe('UNPRICED');
     expect(f6b?.signal).toMatchObject({ stop: 111 });
+  });
+
+  it('counts RETRY outcomes toward the same-minute attempt cap and resets next minute', async () => {
+    const db = store({ bars: 0 });
+    const observer = new F6bShadowObserverService(db.source);
+    await observer.observePosition(input(start, start));
+    const tick = C15_SIGNAL_AT + 5_000;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await observer.observePosition(input(tick, tick));
+    }
+    const count = () =>
+      db.query.mock.calls.filter(([sql]) => sql.includes('provider_quote_candles')).length;
+    expect(count()).toBe(12);
+    await observer.observePosition(input(tick + F6B_MINUTE_MS, tick + F6B_MINUTE_MS));
+    expect(count()).toBe(13);
   });
 
   it('late native finalization: a mid-minute finalized bar still prices the terminal within the frozen 20s window', async () => {

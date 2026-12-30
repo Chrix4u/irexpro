@@ -88,6 +88,7 @@ export class F6bShadowObserverService {
       : observedAtMs;
     if (
       !Number.isFinite(observedAtMs) ||
+      !Number.isFinite(now) ||
       !validF6bAdmission(input.admission) ||
       observedAtMs < input.admission.openedAtMs
     )
@@ -106,17 +107,17 @@ export class F6bShadowObserverService {
     this.inFlight.add(key);
     try {
       const result = await this.observe(input, now);
-      if (result !== 'RETRY') {
-        if (this.completed.size >= MAX_CACHE && !this.completed.has(key)) {
-          const oldest = this.completed.keys().next().value;
-          if (oldest !== undefined) this.completed.delete(oldest);
-        }
-        this.completed.set(key, {
-          bucket,
-          done: result === 'DONE',
-          attempts: (previous && previous.bucket === bucket ? previous.attempts : 0) + 1,
-        });
+      // RETRY also consumes the per-minute attempt budget; otherwise the cap
+      // can be bypassed when evidence is missing or the broker mark is stale.
+      if (this.completed.size >= MAX_CACHE && !this.completed.has(key)) {
+        const oldest = this.completed.keys().next().value;
+        if (oldest !== undefined) this.completed.delete(oldest);
       }
+      this.completed.set(key, {
+        bucket,
+        done: result === 'DONE',
+        attempts: (previous && previous.bucket === bucket ? previous.attempts : 0) + 1,
+      });
     } catch (error) {
       // Contain errors; no execution side effect and no successful cache entry on failure.
       this.logger.warn(`F6B SHADOW observation deferred: ${(error as Error).message}`);

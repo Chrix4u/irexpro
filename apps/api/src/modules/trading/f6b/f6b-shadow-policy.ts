@@ -194,7 +194,12 @@ export function f6bMarkRejectionReason(
   if (!Number.isFinite(mark.observedAtMs)) return 'MARK_OBSERVATION_INVALID';
   if (mark.observedAtMs < s.signalAtMs) return 'MARK_OBSERVED_BEFORE_SIGNAL';
   if (mark.observedAtMs > now + F6B_PROVIDER_CLOCK_TOLERANCE_MS) return 'MARK_FUTURE_DATED';
-  if (now - s.signalAtMs > F6B_MARK_MAX_DELAY_MS) return 'MARK_WINDOW_CLOSED';
+  // Clock skew tolerance must never admit a mark beyond the frozen window.
+  if (
+    now - s.signalAtMs > F6B_MARK_MAX_DELAY_MS ||
+    mark.observedAtMs - s.signalAtMs > F6B_MARK_MAX_DELAY_MS
+  )
+    return 'MARK_WINDOW_CLOSED';
   if (now < s.signalAtMs) return 'DECISION_BEFORE_SIGNAL';
   if (!validF6bAdmission(a)) return 'ADMISSION_INVALID';
   const netR = mark.netPnl! / a.riskPnl;
