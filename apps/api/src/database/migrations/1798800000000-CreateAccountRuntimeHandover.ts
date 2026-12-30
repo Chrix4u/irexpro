@@ -629,6 +629,130 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       END $$
     `);
     await q.query(`
+      CREATE TABLE trading.account_runtime_emergency_targets (
+        target_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id uuid NOT NULL,
+        risk_revision bigint NOT NULL CHECK (risk_revision>=1),
+        broker_connection_id uuid NOT NULL REFERENCES broker.broker_connections(id),
+        trade_id uuid NOT NULL REFERENCES trading.trades(id),
+        status text NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','CLAIMED','SETTLED')),
+        claimed_by uuid REFERENCES trading.account_runtime_workers(instance_id),
+        claimed_generation bigint,
+        claimed_work_id uuid,
+        attempts bigint NOT NULL DEFAULT 0 CHECK(attempts>=0),
+        available_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        settled_at timestamptz,
+        UNIQUE(user_id,risk_revision,trade_id),
+        CHECK((status='CLAIMED')=(claimed_by IS NOT NULL AND claimed_generation IS NOT NULL AND claimed_work_id IS NOT NULL)),
+        CHECK((status='SETTLED')=(settled_at IS NOT NULL)),
+        FOREIGN KEY(broker_connection_id,claimed_work_id) REFERENCES trading.account_runtime_work_claims(broker_connection_id,work_id)
+      )
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.capture_runtime_emergency_targets(account_user uuid, expected_risk_revision bigint)
+      RETURNS integer LANGUAGE plpgsql AS $$
+      DECLARE captured integer;
+      BEGIN
+        -- Invoke within the existing authenticated kill-switch fact and
+        -- authority-invalidation transaction. Neither arbitrary commands nor
+        -- a later deactivation can capture unrelated/new trades.
+        PERFORM 1 FROM trading.risk_profiles p WHERE p.user_id=account_user AND p.revision=expected_risk_revision
+          AND p.kill_switch_active IS TRUE FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Emergency target activation authority refused' USING ERRCODE='PHO01'; END IF;
+        -- Serialize capture with per-account drain/transfer. A new target
+        -- either blocks an uncommitted handover or follows its committed owner.
+        PERFORM 1 FROM trading.account_runtime_ownership o
+          WHERE EXISTS(SELECT 1 FROM trading.trades t WHERE t.user_id=account_user AND t.broker_connection_id=o.broker_connection_id
+            AND t.status::text IN ('OPEN','PENDING','RECONCILIATION_PENDING'))
+          ORDER BY o.broker_connection_id FOR UPDATE;
+        INSERT INTO trading.account_runtime_emergency_targets(user_id,risk_revision,broker_connection_id,trade_id)
+          SELECT t.user_id,expected_risk_revision,t.broker_connection_id,t.id
+          FROM trading.trades t JOIN broker.broker_connections b ON b.id=t.broker_connection_id AND b.user_id=t.user_id
+          WHERE t.user_id=account_user AND t.status::text IN ('OPEN','PENDING','RECONCILIATION_PENDING')
+          ON CONFLICT(user_id,risk_revision,trade_id) DO NOTHING;
+        GET DIAGNOSTICS captured=ROW_COUNT;
+        RETURN captured;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.claim_runtime_emergency_target(
+        account uuid, worker uuid, expected_generation bigint, target uuid, work uuid
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_ownership WHERE broker_connection_id=account AND owner_instance=worker
+          AND generation=expected_generation AND phase IN ('ACTIVE','PREPARED') FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Emergency target owner refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.work_id=work
+          AND w.owner_instance=worker AND w.generation=expected_generation AND w.status='OPEN' FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Emergency target work scope refused' USING ERRCODE='PHO01'; END IF;
+        -- PENDING or reconciliation-pending trades are not close candidates.
+        -- A dispatched/unknown existing close is not authority to resend.
+        UPDATE trading.account_runtime_emergency_targets e SET status='CLAIMED',claimed_by=worker,
+          claimed_generation=expected_generation,claimed_work_id=work,attempts=attempts+1
+          FROM trading.trades t WHERE e.target_id=target AND e.broker_connection_id=account AND e.status='PENDING'
+            AND e.available_at<=clock_timestamp() AND t.id=e.trade_id AND t.user_id=e.user_id AND t.broker_connection_id=account
+            AND t.status::text='OPEN'
+            AND NOT EXISTS(SELECT 1 FROM trading.orders o WHERE o.trade_id=t.id AND o.direction::text<>t.direction::text AND o.status::text IN
+              ('CREATED','SUBMITTED','DISPATCH_COMMITTED','ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING'))
+            AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_operation_receipts r JOIN trading.orders o ON o.id=r.bound_order_id
+              WHERE o.trade_id=t.id AND r.resource_kind='ORDER_CLOSE' AND r.status<>'SETTLED');
+        IF NOT FOUND THEN RAISE EXCEPTION 'Emergency target not claimable' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.finish_runtime_emergency_target(
+        account uuid, worker uuid, expected_generation bigint, target uuid, work uuid
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE terminal boolean;
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_ownership WHERE broker_connection_id=account AND owner_instance=worker
+          AND generation=expected_generation FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Emergency target finish owner refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.work_id=work
+          AND w.owner_instance=worker AND w.generation=expected_generation AND w.status='OPEN' FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Emergency target finish work scope refused' USING ERRCODE='PHO01'; END IF;
+        SELECT (t.status::text IN ('CLOSED','CANCELLED','REJECTED')
+          AND NOT EXISTS(SELECT 1 FROM trading.orders o WHERE o.trade_id=t.id AND o.status::text IN
+            ('CREATED','SUBMITTED','DISPATCH_COMMITTED','ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING'))
+          AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_operation_receipts r JOIN trading.orders o ON o.id=r.bound_order_id
+            WHERE o.trade_id=t.id AND r.status<>'SETTLED'))
+        INTO terminal FROM trading.account_runtime_emergency_targets e JOIN trading.trades t ON t.id=e.trade_id
+          WHERE e.target_id=target AND e.broker_connection_id=account AND t.user_id=e.user_id AND t.broker_connection_id=account
+            AND e.status='CLAIMED' AND e.claimed_by=worker AND e.claimed_generation=expected_generation AND e.claimed_work_id=work
+          FOR SHARE OF t;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Emergency target finish receipt refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_emergency_targets SET status=CASE WHEN terminal THEN 'SETTLED' ELSE 'PENDING' END,
+          settled_at=CASE WHEN terminal THEN clock_timestamp() ELSE NULL END,
+          available_at=clock_timestamp()+interval '3 seconds',claimed_by=NULL,claimed_generation=NULL,claimed_work_id=NULL
+          WHERE target_id=target AND broker_connection_id=account AND status='CLAIMED' AND claimed_by=worker
+            AND claimed_generation=expected_generation AND claimed_work_id=work;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Emergency target finish refused' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.settle_terminal_runtime_emergency_target(
+        account uuid, worker uuid, expected_generation bigint, target uuid
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_ownership WHERE broker_connection_id=account AND owner_instance=worker
+          AND generation=expected_generation AND phase IN ('ACTIVE','PREPARED') FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Emergency target native settlement owner refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_emergency_targets e SET status='SETTLED',settled_at=clock_timestamp()
+          FROM trading.trades t WHERE e.target_id=target AND e.broker_connection_id=account AND e.status='PENDING'
+            AND t.id=e.trade_id AND t.user_id=e.user_id AND t.broker_connection_id=account
+            AND t.status::text IN ('CLOSED','CANCELLED','REJECTED')
+            AND NOT EXISTS(SELECT 1 FROM trading.orders o WHERE o.trade_id=t.id AND o.status::text IN
+              ('CREATED','SUBMITTED','DISPATCH_COMMITTED','ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING'))
+            AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_operation_receipts r JOIN trading.orders o ON o.id=r.bound_order_id
+              WHERE o.trade_id=t.id AND r.status<>'SETTLED');
+        IF NOT FOUND THEN RAISE EXCEPTION 'Emergency target terminal ledger not proven' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
       CREATE FUNCTION trading.prepare_account_runtime_handover(
         account uuid, predecessor uuid, expected_generation bigint, candidate uuid,
         source_sha text, exposure_proof text, observed_at timestamptz
@@ -664,6 +788,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
          WHERE broker_connection_id = account AND owner_instance = predecessor
             AND generation = expected_generation AND phase = 'PREPARED' AND candidate_instance = candidate
             AND active_work_count = 0 AND NOT EXISTS (SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.status='OPEN')
+            AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_emergency_targets e WHERE e.broker_connection_id=account AND e.status<>'SETTLED')
             AND candidate_observed_at BETWEEN clock_timestamp() - interval '15 seconds' AND clock_timestamp();
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime drain refused' USING ERRCODE = 'PHO01'; END IF;
         RETURN true;
@@ -687,6 +812,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
          WHERE broker_connection_id = account AND owner_instance = predecessor
             AND generation = expected_generation AND phase = 'DRAINING' AND candidate_instance = candidate
             AND active_work_count=0 AND NOT EXISTS (SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.status='OPEN')
+            AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_emergency_targets e WHERE e.broker_connection_id=account AND e.status<>'SETTLED')
             AND operation_id IS NULL AND NOT EXISTS (SELECT 1 FROM trading.account_runtime_operation_receipts r
                 WHERE r.broker_connection_id = account AND r.status <> 'SETTLED')
             AND predecessor_proof = candidate_proof

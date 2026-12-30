@@ -1,5 +1,9 @@
 import { InjectQueue } from '@nestjs/bullmq';
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  MANAGED_EMERGENCY_TARGETS,
+  ManagedEmergencyTargetService,
+} from '../runtime-handover/managed-emergency-target.service';
 import { Queue } from 'bullmq';
 import { EMERGENCY_FLATTEN_JOB, EMERGENCY_FLATTEN_QUEUE } from './emergency-flatten.constants';
 
@@ -24,9 +28,14 @@ export class EmergencyFlattenProducer {
   constructor(
     @InjectQueue(EMERGENCY_FLATTEN_QUEUE)
     private flattenQueue: Queue,
+    @Optional()
+    @Inject(MANAGED_EMERGENCY_TARGETS)
+    private readonly managedEmergencyTargets?: ManagedEmergencyTargetService,
   ) {}
 
   async enqueueDurableFlatten(userId: string, reason: string): Promise<void> {
+    if (this.managedEmergencyTargets)
+      throw new Error('Managed emergency targets cannot enqueue the legacy fleet-wide queue');
     await this.flattenQueue.add(
       EMERGENCY_FLATTEN_JOB,
       { userId, reason: reason.slice(0, 100) },

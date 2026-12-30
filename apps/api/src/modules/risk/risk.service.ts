@@ -12,10 +12,16 @@ import {
   Inject,
   Injectable,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { ExactDecimal } from '../../common/utils/exact-decimal';
+import { TradeCloseReason } from '../execution/entities/trade.entity';
+import {
+  MANAGED_EMERGENCY_TARGETS,
+  ManagedEmergencyTargetService,
+} from '../execution/runtime-handover/managed-emergency-target.service';
 import { RiskProfile } from './entities/risk-profile.entity';
 import {
   PEPPERSTONE_LIVE_PILOT_DAILY_LOSS_PERCENT,
@@ -183,6 +189,9 @@ export class RiskService {
     /** Reserved lazy-resolution seam for cycle-prone execution-side
      * collaborators (resolved at CALL time, never in the constructor). */
     private readonly moduleRef: ModuleRef,
+    @Optional()
+    @Inject(MANAGED_EMERGENCY_TARGETS)
+    private readonly managedEmergencyTargets?: ManagedEmergencyTargetService,
   ) {}
 
   /**
@@ -2602,6 +2611,8 @@ export class RiskService {
       if (!row.id) row.id = saved.id;
 
       await this.bumpProfileRevisionAndAuthority(em, userId, 'KILL_SWITCH_TOGGLED');
+      if (active && this.managedEmergencyTargets)
+        await this.managedEmergencyTargets.captureWithinTransaction(em, userId);
 
       return row;
     });
@@ -2638,14 +2649,21 @@ export class RiskService {
       // Round 7 (P1 metrics): activation-only flatten counter (deactivation
       // never re-opens positions — nothing to count there).
       this.metrics?.increment(METRIC_NAMES.KILL_SWITCH_FLATTENS);
-      await this.executionService
-        .requestDurableEmergencyFlatten(userId, 'KILL_SWITCH_ACTIVATE')
-        .catch((err) =>
-          this.logger.error(
-            `Kill-switch emergency flatten failed for user ${userId} (authority stands; ` +
-              `the durable job retries; reconciliation will converge): ${(err as Error).message}`,
-          ),
-        );
+      const flatten = this.managedEmergencyTargets
+        ? this.managedEmergencyTargets.runOwnedCycle((tradeId, targetUserId) =>
+            this.executionService.closeTrade(
+              tradeId,
+              targetUserId,
+              TradeCloseReason.KILL_SWITCH_FORCE_CLOSE,
+            ),
+          )
+        : this.executionService.requestDurableEmergencyFlatten(userId, 'KILL_SWITCH_ACTIVATE');
+      await flatten.catch((err) =>
+        this.logger.error(
+          `Kill-switch emergency flatten failed for user ${userId} (authority stands; ` +
+            `the durable job retries; reconciliation will converge): ${(err as Error).message}`,
+        ),
+      );
     }
 
     return profile;

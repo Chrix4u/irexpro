@@ -3,6 +3,7 @@ import { fork, ChildProcess } from 'node:child_process';
 import { resolve } from 'node:path';
 import { DataSource, QueryRunner, Repository } from 'typeorm';
 import { OrderService } from '../modules/execution/orders/order.service';
+import { ManagedEmergencyTargetService } from '../modules/execution/runtime-handover/managed-emergency-target.service';
 import { Order } from '../modules/execution/orders/order.entity';
 import { OrderKind, OrderTimeInForce } from '../modules/execution/orders/order.enums';
 import { Client } from 'pg';
@@ -135,6 +136,9 @@ describe('account runtime handover — real PostgreSQL', () => {
       'CREATE TABLE trading.maintenance_admission (id smallint PRIMARY KEY,revision bigint,operator_token uuid)',
     );
     await query('INSERT INTO trading.maintenance_admission VALUES(1,2,$1)', [bootstrapToken]);
+    await query(
+      'CREATE TABLE trading.risk_profiles (user_id uuid PRIMARY KEY,revision bigint NOT NULL,kill_switch_active boolean NOT NULL)',
+    );
     await migration.up({ query } as unknown as QueryRunner);
     a = db.createQueryRunner();
     b = db.createQueryRunner();
@@ -1378,6 +1382,190 @@ describe('account runtime handover — real PostgreSQL', () => {
         throw Error('must not run');
       }),
     ).rejects.toBeInstanceOf(RuntimeOrderAdmissionError);
+  });
+  it('captures only the kill-switch activation targets, retains them across owner routing, and prioritizes emergency work over maintenance', async () => {
+    const tradeA = randomUUID(),
+      tradeB = randomUUID(),
+      foreign = randomUUID();
+    await query('INSERT INTO trading.risk_profiles VALUES($1,4,true)', [fixtureUser]);
+    await query(
+      "INSERT INTO trading.trades (id,user_id,broker_connection_id,direction,status,lot_size) VALUES($1,$2,$3,'BUY','OPEN',0.05),($4,$2,$3,'BUY','PENDING',0.05),($5,$6,$7,'BUY','OPEN',0.05)",
+      [tradeA, fixtureUser, account, tradeB, foreign, otherUser, otherAccount],
+    );
+    await expect(
+      fn(a, 'capture_runtime_emergency_targets', [fixtureUser, 3]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    expect(await fn(a, 'capture_runtime_emergency_targets', [fixtureUser, 4])).toEqual([
+      { result: 2 },
+    ]);
+    expect(await fn(a, 'capture_runtime_emergency_targets', [fixtureUser, 4])).toEqual([
+      { result: 0 },
+    ]);
+    const targets: Array<{ target_id: string; trade_id: string; status: string }> = await query(
+      'SELECT target_id,trade_id,status FROM trading.account_runtime_emergency_targets ORDER BY trade_id',
+    );
+    expect(targets.map((row) => row.trade_id).sort()).toEqual([tradeA, tradeB].sort());
+    const targetA = targets.find((r) => r.trade_id === tradeA)!.target_id;
+    const work = randomUUID();
+    await expect(
+      fn(b, 'claim_runtime_emergency_target', [account, candidate, 1, targetA, work]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await prepare();
+    await expect(drain()).rejects.toMatchObject({ code: 'PHO01' });
+    await abort();
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, work]);
+    await fn(a, 'claim_runtime_emergency_target', [account, owner, 1, targetA, work]);
+    await expect(
+      fn(a, 'claim_runtime_emergency_target', [account, owner, 1, targetA, work]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'finish_runtime_emergency_target', [account, owner, 1, targetA, work]);
+    expect(
+      (
+        await query(
+          'SELECT status FROM trading.account_runtime_emergency_targets WHERE target_id=$1',
+          [targetA],
+        )
+      )[0].status,
+    ).toBe('PENDING');
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
+    await query("UPDATE trading.trades SET status='CLOSED' WHERE id=$1", [tradeA]);
+    await fn(a, 'settle_terminal_runtime_emergency_target', [account, owner, 1, targetA]);
+    await query(
+      'UPDATE trading.risk_profiles SET revision=5,kill_switch_active=false WHERE user_id=$1',
+      [fixtureUser],
+    );
+    const late = randomUUID();
+    await query(
+      "INSERT INTO trading.trades (id,user_id,broker_connection_id,direction,status,lot_size) VALUES($1,$2,$3,'BUY','OPEN',0.05)",
+      [late, fixtureUser, account],
+    );
+    await expect(
+      fn(a, 'capture_runtime_emergency_targets', [fixtureUser, 5]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    expect(
+      await query(
+        'SELECT count(*)::int AS count FROM trading.account_runtime_emergency_targets WHERE trade_id=$1',
+        [late],
+      ),
+    ).toEqual([{ count: 0 }]);
+    await query("UPDATE trading.trades SET status='CLOSED' WHERE id=$1", [tradeB]);
+    await fn(a, 'settle_terminal_runtime_emergency_target', [
+      account,
+      owner,
+      1,
+      targets.find((r) => r.trade_id === tradeB)!.target_id,
+    ]);
+    await prepare();
+    await drain();
+    await freshCandidateProof();
+    await transfer();
+  });
+  it('prioritizes an exact emergency close despite an unresolved opening order, but never repeats an unresolved closing order', async () => {
+    await query('INSERT INTO trading.risk_profiles VALUES($1,4,true)', [fixtureUser]);
+    const f = await orderFixture('CLOSE');
+    await query("UPDATE trading.orders SET direction='BUY',status='ACKNOWLEDGED' WHERE id=$1", [
+      f.order,
+    ]);
+    await fn(a, 'capture_runtime_emergency_targets', [fixtureUser, 4]);
+    const target = (
+      await query(
+        'SELECT target_id FROM trading.account_runtime_emergency_targets WHERE trade_id=$1',
+        [f.trade],
+      )
+    )[0].target_id;
+    const w = randomUUID();
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, w]);
+    await fn(a, 'claim_runtime_emergency_target', [account, owner, 1, target, w]);
+    await fn(a, 'finish_runtime_emergency_target', [account, owner, 1, target, w]);
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, w]);
+    await query(
+      'UPDATE trading.account_runtime_emergency_targets SET available_at=clock_timestamp() WHERE target_id=$1',
+      [target],
+    );
+    await query("UPDATE trading.orders SET direction='SELL' WHERE id=$1", [f.order]);
+    const w2 = randomUUID();
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, w2]);
+    await expect(
+      fn(a, 'claim_runtime_emergency_target', [account, owner, 1, target, w2]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, w2]);
+  });
+  it('processes captured emergency targets on each actual owner without a shared-queue consumer dropping the other account', async () => {
+    await query('UPDATE broker.broker_connections SET user_id=$1 WHERE id=$2', [
+      fixtureUser,
+      otherAccount,
+    ]);
+    await fn(b, 'prepare_account_runtime_handover', [
+      otherAccount,
+      owner,
+      1,
+      candidate,
+      newSha,
+      proof,
+      new Date(),
+    ]);
+    await fn(a, 'drain_account_runtime_handover', [otherAccount, owner, 1, candidate]);
+    await new Promise((r) => setTimeout(r, 10));
+    await fn(b, 'prepare_account_runtime_handover', [
+      otherAccount,
+      owner,
+      1,
+      candidate,
+      newSha,
+      proof,
+      new Date(),
+    ]);
+    await fn(a, 'transfer_account_runtime_handover', [
+      otherAccount,
+      owner,
+      1,
+      candidate,
+      proof,
+      new Date(),
+    ]);
+    const oldOps = new OrderRuntimeOperationService(owner, { query }),
+      nextOps = new OrderRuntimeOperationService(candidate, { query });
+    const oldEmergency = new ManagedEmergencyTargetService(owner, { query }, oldOps),
+      nextEmergency = new ManagedEmergencyTargetService(candidate, { query }, nextOps);
+    const tradeA = randomUUID(),
+      tradeB = randomUUID();
+    await query('INSERT INTO trading.risk_profiles VALUES($1,5,true)', [fixtureUser]);
+    await query(
+      "INSERT INTO trading.trades (id,user_id,broker_connection_id,direction,status,lot_size) VALUES($1,$2,$3,'BUY','OPEN',0.05),($4,$2,$5,'BUY','OPEN',0.05)",
+      [tradeA, fixtureUser, account, tradeB, otherAccount],
+    );
+    await a.startTransaction();
+    const tx = {
+      query: (sql: string, params: unknown[]) =>
+        a.query(sql.replace(/(?:trading|broker)\./g, schema + '.'), params),
+    };
+    expect(await oldEmergency.captureWithinTransaction(tx, fixtureUser)).toBe(2);
+    await a.commitTransaction();
+    const closeA = jest.fn(async (id: string, userId: string) =>
+      query("UPDATE trading.trades SET status='CLOSED' WHERE id=$1 AND user_id=$2", [id, userId]),
+    );
+    const closeB = jest.fn(async (id: string, userId: string) =>
+      query("UPDATE trading.trades SET status='CLOSED' WHERE id=$1 AND user_id=$2", [id, userId]),
+    );
+    await oldEmergency.runOwnedCycle(closeA);
+    expect(closeA.mock.calls).toEqual([[tradeA, fixtureUser]]);
+    expect(
+      (
+        await query(
+          'SELECT status FROM trading.account_runtime_emergency_targets WHERE trade_id=$1',
+          [tradeB],
+        )
+      )[0].status,
+    ).toBe('PENDING');
+    await nextEmergency.runOwnedCycle(closeB);
+    expect(closeB.mock.calls).toEqual([[tradeB, fixtureUser]]);
+    expect(
+      await query(
+        "SELECT count(*)::int AS n FROM trading.account_runtime_emergency_targets WHERE status='SETTLED'",
+      ),
+    ).toEqual([{ n: 2 }]);
+    await oldEmergency.runOwnedCycle(closeA);
+    expect(closeA).toHaveBeenCalledTimes(1);
   });
   it('rehearses two independent process owners with shared fake broker, partial account handover, routed protection and lost ACK', async () => {
     await query(

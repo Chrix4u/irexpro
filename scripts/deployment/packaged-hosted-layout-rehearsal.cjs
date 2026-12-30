@@ -940,6 +940,11 @@ async function main() {
              (SELECT count(*)::int FROM trading.account_runtime_work_claims) AS work_rows,
              (SELECT count(*)::int FROM trading.account_runtime_workers) AS worker_rows,
              (SELECT count(*)::int FROM trading.account_runtime_bootstrap_receipts) AS bootstrap_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_emergency_targets) AS emergency_target_rows,
+             to_regprocedure('trading.capture_runtime_emergency_targets(uuid,bigint)') IS NOT NULL AS emergency_capture_present,
+             to_regprocedure('trading.claim_runtime_emergency_target(uuid,uuid,bigint,uuid,uuid)') IS NOT NULL AS emergency_claim_present,
+             to_regprocedure('trading.finish_runtime_emergency_target(uuid,uuid,bigint,uuid,uuid)') IS NOT NULL AS emergency_finish_present,
+             to_regprocedure('trading.settle_terminal_runtime_emergency_target(uuid,uuid,bigint,uuid)') IS NOT NULL AS emergency_settle_present,
              to_regprocedure('trading.register_account_runtime_worker(uuid,text)') IS NOT NULL AS worker_register_present,
              to_regprocedure('trading.heartbeat_account_runtime_worker(uuid,text)') IS NOT NULL AS worker_heartbeat_present,
              to_regprocedure('trading.retire_account_runtime_worker(uuid,text)') IS NOT NULL AS worker_retire_present,
@@ -965,6 +970,11 @@ async function main() {
         runtimeHandover.rows[0].work_rows === 0 &&
         runtimeHandover.rows[0].worker_rows === 0 &&
         runtimeHandover.rows[0].bootstrap_rows === 0 &&
+        runtimeHandover.rows[0].emergency_target_rows === 0 &&
+        runtimeHandover.rows[0].emergency_capture_present === true &&
+        runtimeHandover.rows[0].emergency_claim_present === true &&
+        runtimeHandover.rows[0].emergency_finish_present === true &&
+        runtimeHandover.rows[0].emergency_settle_present === true &&
         runtimeHandover.rows[0].worker_register_present === true &&
         runtimeHandover.rows[0].worker_heartbeat_present === true &&
         runtimeHandover.rows[0].worker_retire_present === true &&
