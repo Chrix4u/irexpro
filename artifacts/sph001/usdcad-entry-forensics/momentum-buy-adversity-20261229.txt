@@ -1,0 +1,7 @@
+USDCAD 2026-12-29 (00:00-21:59 UTC, public Dukascopy BID ticks -> M1)
+momentum-BUY minutes (3 consecutive up M1 bars) and their excursions
+all figures in pips; entry at the minute close
+momentum minutes: 158
+never +2 pips in 60m: 24 (15%)
+reached -7 pips in 60m: 54 (34%)
+reached -4 pips in 5m (ATI early-cut shape): 19 (12%)

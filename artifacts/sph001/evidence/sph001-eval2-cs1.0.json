@@ -1,0 +1,354 @@
+{
+ "label": "eval2",
+ "costScale": 1.0,
+ "nLifecycles": 250,
+ "configs": [
+  {
+   "config": {
+    "actR": 0.25,
+    "ret0": 0.9,
+    "volMult": 0.0,
+    "volCapR": 0.15,
+    "momentumAware": false,
+    "reversalAdj": 0.15,
+    "continuationAdj": 0.15,
+    "costMultiple": 1.6,
+    "beEnabled": true
+   },
+   "metrics": {
+    "n": 250,
+    "meanR": -0.0996,
+    "winRate": 0.688,
+    "profitFactor": 0.6853,
+    "maxDrawdownR": 27.8471,
+    "meanExitMinute": 14.2,
+    "exitedShare": 1.0,
+    "peakCaptureMean": -0.2176,
+    "surrenderedTrades": 56,
+    "earlyExitShare": 0.848,
+    "missedContinuationMeanR": 2.69
+   },
+   "deltaVsA": {
+    "policy": "SPH(0.25,0.9)",
+    "baseline": "A",
+    "n": 250,
+    "meanDeltaR": -0.0384,
+    "tradeLevelCI95": [
+     -0.123,
+     0.0475
+    ],
+    "dayClusteredCI95": [
+     -0.1283,
+     0.0434
+    ]
+   }
+  }
+ ],
+ "baselines": {
+  "A": {
+   "n": 250,
+   "meanR": -0.0612,
+   "winRate": 0.552,
+   "profitFactor": 0.8601,
+   "maxDrawdownR": 20.7576,
+   "meanExitMinute": 26.62,
+   "exitedShare": 0.98,
+   "peakCaptureMean": -0.3784,
+   "surrenderedTrades": 90,
+   "earlyExitShare": 0.72,
+   "missedContinuationMeanR": 2.6516
+  },
+  "C15": {
+   "n": 250,
+   "meanR": 0.0719,
+   "winRate": 0.528,
+   "profitFactor": 1.2609,
+   "maxDrawdownR": 8.433,
+   "meanExitMinute": 15.37,
+   "exitedShare": 1.0,
+   "peakCaptureMean": -0.1291,
+   "surrenderedTrades": 96,
+   "earlyExitShare": 0.756,
+   "missedContinuationMeanR": 2.5185
+  },
+  "C15R": {
+   "n": 250,
+   "meanR": 0.0616,
+   "winRate": 0.516,
+   "profitFactor": 1.2204,
+   "maxDrawdownR": 8.5713,
+   "meanExitMinute": 16.92,
+   "exitedShare": 1.0,
+   "peakCaptureMean": -0.1409,
+   "surrenderedTrades": 98,
+   "earlyExitShare": 0.752,
+   "missedContinuationMeanR": 2.5287
+  },
+  "F3B": {
+   "n": 250,
+   "meanR": -0.0945,
+   "winRate": 0.484,
+   "profitFactor": 0.832,
+   "maxDrawdownR": 32.4742,
+   "meanExitMinute": 41.28,
+   "exitedShare": 0.948,
+   "peakCaptureMean": -0.5182,
+   "surrenderedTrades": 107,
+   "earlyExitShare": 0.608,
+   "missedContinuationMeanR": 2.6849
+  },
+  "F6B": {
+   "n": 250,
+   "meanR": 0.1379,
+   "winRate": 0.56,
+   "profitFactor": 1.4642,
+   "maxDrawdownR": 6.7852,
+   "meanExitMinute": 19.95,
+   "exitedShare": 1.0,
+   "peakCaptureMean": -0.104,
+   "surrenderedTrades": 87,
+   "earlyExitShare": 0.724,
+   "missedContinuationMeanR": 2.4525
+  },
+  "E1": {
+   "n": 250,
+   "meanR": -0.1652,
+   "winRate": 0.244,
+   "profitFactor": 0.4868,
+   "maxDrawdownR": 41.6648,
+   "meanExitMinute": 9.98,
+   "exitedShare": 1.0,
+   "peakCaptureMean": -0.2681,
+   "surrenderedTrades": 165,
+   "earlyExitShare": 0.832,
+   "missedContinuationMeanR": 2.7556
+  }
+ },
+ "mphProxy": {
+  "n": 250,
+  "meanR": -0.1545,
+  "winRate": 0.656,
+  "profitFactor": 0.4882,
+  "maxDrawdownR": 39.3899,
+  "meanExitMinute": 10.19,
+  "exitedShare": 1.0,
+  "peakCaptureMean": -0.1658,
+  "surrenderedTrades": 64,
+  "earlyExitShare": 0.9,
+  "missedContinuationMeanR": 2.7449
+ },
+ "combinations": {
+  "SPH+A": {
+   "metrics": {
+    "n": 250,
+    "meanR": -0.0996,
+    "winRate": 0.688,
+    "profitFactor": 0.6853,
+    "maxDrawdownR": 27.8471,
+    "meanExitMinute": 14.2,
+    "exitedShare": 1.0,
+    "peakCaptureMean": -0.2176,
+    "surrenderedTrades": 56,
+    "earlyExitShare": 0.848,
+    "missedContinuationMeanR": 2.69
+   },
+   "deltaVsA": {
+    "policy": "SPH+A",
+    "baseline": "A",
+    "n": 250,
+    "meanDeltaR": -0.0384,
+    "tradeLevelCI95": [
+     -0.123,
+     0.0475
+    ],
+    "dayClusteredCI95": [
+     -0.1283,
+     0.0434
+    ]
+   }
+  },
+  "SPH+C15": {
+   "metrics": {
+    "n": 250,
+    "meanR": -0.0501,
+    "winRate": 0.584,
+    "profitFactor": 0.7828,
+    "maxDrawdownR": 14.227,
+    "meanExitMinute": 8.27,
+    "exitedShare": 1.0,
+    "peakCaptureMean": -0.1251,
+    "surrenderedTrades": 82,
+    "earlyExitShare": 0.852,
+    "missedContinuationMeanR": 2.6405
+   },
+   "deltaVsA": {
+    "policy": "SPH+C15",
+    "baseline": "A",
+    "n": 250,
+    "meanDeltaR": 0.0111,
+    "tradeLevelCI95": [
+     -0.0798,
+     0.1103
+    ],
+    "dayClusteredCI95": [
+     -0.0832,
+     0.1043
+    ]
+   }
+  },
+  "SPH+F6B": {
+   "metrics": {
+    "n": 250,
+    "meanR": -0.0485,
+    "winRate": 0.62,
+    "profitFactor": 0.7995,
+    "maxDrawdownR": 14.311,
+    "meanExitMinute": 9.23,
+    "exitedShare": 1.0,
+    "peakCaptureMean": -0.1181,
+    "surrenderedTrades": 72,
+    "earlyExitShare": 0.852,
+    "missedContinuationMeanR": 2.6389
+   },
+   "deltaVsA": {
+    "policy": "SPH+F6B",
+    "baseline": "A",
+    "n": 250,
+    "meanDeltaR": 0.0127,
+    "tradeLevelCI95": [
+     -0.0783,
+     0.1108
+    ],
+    "dayClusteredCI95": [
+     -0.0858,
+     0.1034
+    ]
+   }
+  },
+  "SPH+A+F6B": {
+   "metrics": {
+    "n": 250,
+    "meanR": -0.0485,
+    "winRate": 0.62,
+    "profitFactor": 0.7995,
+    "maxDrawdownR": 14.311,
+    "meanExitMinute": 9.23,
+    "exitedShare": 1.0,
+    "peakCaptureMean": -0.1181,
+    "surrenderedTrades": 72,
+    "earlyExitShare": 0.852,
+    "missedContinuationMeanR": 2.6389
+   },
+   "deltaVsA": {
+    "policy": "SPH+A+F6B",
+    "baseline": "A",
+    "n": 250,
+    "meanDeltaR": 0.0127,
+    "tradeLevelCI95": [
+     -0.0783,
+     0.1108
+    ],
+    "dayClusteredCI95": [
+     -0.0858,
+     0.1034
+    ]
+   }
+  },
+  "SPH+MPH": {
+   "metrics": {
+    "n": 250,
+    "meanR": -0.1499,
+    "winRate": 0.648,
+    "profitFactor": 0.4851,
+    "maxDrawdownR": 38.2339,
+    "meanExitMinute": 9.9,
+    "exitedShare": 1.0,
+    "peakCaptureMean": -0.1611,
+    "surrenderedTrades": 66,
+    "earlyExitShare": 0.9,
+    "missedContinuationMeanR": 2.7403
+   },
+   "deltaVsA": {
+    "policy": "SPH+MPH",
+    "baseline": "A",
+    "n": 250,
+    "meanDeltaR": -0.0887,
+    "tradeLevelCI95": [
+     -0.1871,
+     0.0126
+    ],
+    "dayClusteredCI95": [
+     -0.1704,
+     -0.0102
+    ]
+   }
+  },
+  "SPH+A+F6B+MPH": {
+   "metrics": {
+    "n": 250,
+    "meanR": -0.1091,
+    "winRate": 0.596,
+    "profitFactor": 0.5491,
+    "maxDrawdownR": 27.6202,
+    "meanExitMinute": 6.2,
+    "exitedShare": 1.0,
+    "peakCaptureMean": -0.1027,
+    "surrenderedTrades": 78,
+    "earlyExitShare": 0.9,
+    "missedContinuationMeanR": 2.6995
+   },
+   "deltaVsA": {
+    "policy": "SPH+A+F6B+MPH",
+    "baseline": "A",
+    "n": 250,
+    "meanDeltaR": -0.0479,
+    "tradeLevelCI95": [
+     -0.1519,
+     0.0603
+    ],
+    "dayClusteredCI95": [
+     -0.1447,
+     0.0461
+    ]
+   }
+  }
+ },
+ "selectedConfig": {
+  "actR": 0.25,
+  "ret0": 0.9,
+  "volMult": 0.0,
+  "volCapR": 0.15,
+  "momentumAware": false,
+  "reversalAdj": 0.15,
+  "continuationAdj": 0.15,
+  "costMultiple": 1.6,
+  "beEnabled": true
+ },
+ "sphMetrics": {
+  "n": 250,
+  "meanR": -0.0996,
+  "winRate": 0.688,
+  "profitFactor": 0.6853,
+  "maxDrawdownR": 27.8471,
+  "meanExitMinute": 14.2,
+  "exitedShare": 1.0,
+  "peakCaptureMean": -0.2176,
+  "surrenderedTrades": 56,
+  "earlyExitShare": 0.848,
+  "missedContinuationMeanR": 2.69
+ },
+ "sphDeltaVsA": {
+  "policy": "SPH",
+  "baseline": "A",
+  "n": 250,
+  "meanDeltaR": -0.0384,
+  "tradeLevelCI95": [
+   -0.123,
+   0.0475
+  ],
+  "dayClusteredCI95": [
+   -0.1283,
+   0.0434
+  ]
+ }
+}

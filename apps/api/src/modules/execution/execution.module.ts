@@ -55,6 +55,7 @@ import { DailyRiskPeriodModule } from './daily-risk-period.module';
 import { ApgModule } from '../trading/apg/apg.module';
 import { AtiModule } from '../trading/ati/ati.module';
 import { F6bShadowModule } from '../trading/f6b/f6b-shadow.module';
+import { SphShadowModule } from '../trading/sph/sph-shadow.module';
 import { TradeIntentService } from './services/trade-intent.service';
 // Round 6 live-execution completion (§3/§4): the portfolio allocation
 // engine + the deterministic fail-closed position-sizing engine.
@@ -150,6 +151,7 @@ import { DemoProtectedProfitRunnerOrchestrator } from './reconciliation/demo-pro
     ApgModule,
     AtiModule,
     F6bShadowModule,
+    SphShadowModule,
   ],
   controllers: [ExecutionController, ExecutionConfirmationController],
   providers: [

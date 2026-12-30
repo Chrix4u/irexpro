@@ -1,0 +1,76 @@
+{
+ "AUDUSD-INCIDENT-1": {
+  "instrument": "AUDUSD",
+  "verified": {
+   "peakPnlUsd": 0.56,
+   "realizedPnlUsd": -0.57,
+   "commissionUsd": -0.06,
+   "apgFirstCloseMarkUsd": 0.03,
+   "f6bSignalTimeObservationUsd": 0.01,
+   "c15ReferenceSignalTimeObservationUsd": 0.3,
+   "apgShadowClosureRecommendation": true,
+   "atiDecisionEvidence": false,
+   "f6bExecutionPriceProxy": null,
+   "c15ExecutionPriceProxy": null,
+   "observationDelaySecondsRange": [
+    20,
+    64
+   ]
+  },
+  "replay": {
+   "activated": true,
+   "activationObservedAtMs": 60000,
+   "breachObservedAtMs": 90000,
+   "breachGrossPnlUsd": 0.34,
+   "breachLabel": "first observed breach mark",
+   "floorUsd": 0.448,
+   "peakGrossUsd": 0.56,
+   "basis": "OBSERVED_MARK_ONLY",
+   "basisNote": "Replay of the SYNTHETIC 30-second-grid reconstruction of the architect-reported marks; NOT the actual production path (see incident-evidence-20261229.json provenance)."
+  },
+  "architectExpectedBreachUsd": 0.34,
+  "replayMatchesArchitect": true,
+  "identifierNote": "Raw production identifiers redacted (PR #1104 review finding 5); operator-held private evidence maps INCIDENT-1/INCIDENT-2 to the production records."
+ },
+ "EURUSD-INCIDENT-2": {
+  "instrument": "EURUSD",
+  "verified": {
+   "peakPnlUsd": 0.72,
+   "realizedPnlUsd": -0.51,
+   "commissionUsd": -0.06,
+   "apgFirstCloseMarkUsd": 0.11,
+   "f6bSignalTimeObservationUsd": 0.11,
+   "c15ReferenceSignalTimeObservationUsd": 0.46,
+   "apgShadowClosureRecommendation": true,
+   "atiDecisionEvidence": false,
+   "f6bExecutionPriceProxy": null,
+   "c15ExecutionPriceProxy": null,
+   "observationDelaySecondsRange": [
+    20,
+    64
+   ]
+  },
+  "replay": {
+   "activated": true,
+   "activationObservedAtMs": 60000,
+   "breachObservedAtMs": 90000,
+   "breachGrossPnlUsd": 0.51,
+   "breachLabel": "first observed breach mark",
+   "floorUsd": 0.576,
+   "peakGrossUsd": 0.72,
+   "basis": "OBSERVED_MARK_ONLY",
+   "basisNote": "Replay of the SYNTHETIC 30-second-grid reconstruction of the architect-reported marks; NOT the actual production path (see incident-evidence-20261229.json provenance)."
+  },
+  "architectExpectedBreachUsd": 0.51,
+  "replayMatchesArchitect": true,
+  "identifierNote": "Raw production identifiers redacted (PR #1104 review finding 5); operator-held private evidence maps INCIDENT-1/INCIDENT-2 to the production records."
+ },
+ "provenanceCorrection": {
+  "date": "2026-12-30",
+  "reason": "PR #1104 architect review finding 5",
+  "changes": [
+   "raw production position/trade identifiers removed",
+   "replay basis relabeled: synthetic reconstruction of reported marks"
+  ]
+ }
+}
