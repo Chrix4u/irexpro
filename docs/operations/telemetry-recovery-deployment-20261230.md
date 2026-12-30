@@ -38,6 +38,9 @@ the F6B fresh-window protocol (2026-12-28+ remains reserved).
    Rehearse on a restore of the real schema; acquire a fresh restore-verified backup
    and preserve the active and rollback releases. The migration backfill and index
    can hold table locks; do not assume sub-second duration on production data.
+   Legacy rows with missing quote timestamps but any bid/ask/spread/positive
+   tick evidence are ambiguous and must stay unfinalized; do not backfill
+   them merely because the timestamp is NULL.
 2. Use the established production maintenance orchestrator and subsequent-release
    procedure; retain drain, fence, backup, migration, activation, audit and health
    verification gates. Do not perform an ad-hoc migration or bypass approval.

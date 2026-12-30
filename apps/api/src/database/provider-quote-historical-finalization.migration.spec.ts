@@ -38,7 +38,7 @@ describe('provider quote candle historical-finalization migration', () => {
     ).toBeDefined();
 
     // Conservative backfill: ONLY rows with no quote-sample provenance at all
-    // (upsertM1Sample always sets last_quote_sample_at) are marked finalized.
+    // (including legacy rows predating last_quote_sample_at) are marked finalized.
     // Ambiguous rows stay unfinalized — a false negative costs one bounded
     // refresh; a false positive would permanently suppress a native refresh.
     const backfill = sql.find(
@@ -48,7 +48,22 @@ describe('provider quote candle historical-finalization migration', () => {
     );
     expect(backfill).toBeDefined();
     expect(backfill).toContain('WHERE historical_finalized_at IS NULL');
+    expect(backfill).toContain("AND source = 'ctrader-broker-native'");
     expect(backfill).toContain('AND last_quote_sample_at IS NULL');
+    // A null timestamp alone is not proof: older quote-derived candles can
+    // carry bid/ask/spread or positive tick evidence without that timestamp.
+    for (const column of [
+      'bid_close',
+      'ask_close',
+      'spread_close',
+      'last_positive_bid',
+      'last_positive_ask',
+      'last_positive_spread',
+      'last_positive_sample_at',
+    ]) {
+      expect(backfill).toContain(column + ' IS NULL');
+    }
+    expect(backfill).toContain('positive_quote_sample_count = 0');
 
     expect(
       sql.find(
