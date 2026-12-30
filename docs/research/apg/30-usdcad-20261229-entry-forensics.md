@@ -17,16 +17,34 @@ Known (architect-reported production facts):
   value = 1,000 × 0.0001 / USDCAD ≈ 1.43). The peaks therefore correspond to
   ≈ **0 / 0.7 / 1.7 pips** and the per-trade loss to ≈ **7 pips**.
 
+**Architect-confirmed attribution (restricted production inspection,
+2026-12-30 — supersedes the "not determinable" limitation of the original
+report):**
+
+* all three admissions were **M1 TREND CONTINUATION** through the
+  **primary Plan-B route** (`authorityPath = PRIMARY_PLAN_B`, Plan-B
+  strategyRoute `TREND_CONTINUATION`);
+* **the trained expert indicated SELL on all three occasions**;
+* **two of the three positions overlapped in time**.
+
+Still not public (kept out of Git deliberately): trade identifiers, entry
+timestamps, stop/target geometry, lot sizes, expert vote details (vote
+counts, confidence, all-broker-native flag), the account's approved LIVE
+risk-policy record, and session records. The operator evidence pull (§6)
+remains the authorized path to those details; §3a–§5a below establish what
+the code and public data already prove without them.
+
 **Unavailable (explicit limitation, not invented):** the production trade
 identifiers, entry timestamps, stop/target geometry, lot sizes, admission
 records (`trading.trade_intents.metadata` — route, model version, signal
 provenance; `trading.capital_allocations` sizing lineage), session records,
-and whether the three positions overlapped in time. The VPS export channel
-was lost with the assignment sandbox (doc 27 §8), so this investigation uses
-(a) the architect-reported facts above and (b) **public Dukascopy USDCAD
-market data** for the session. Every statement below about "the entries" is
-therefore a **class-level characterization** of the admission environment,
-not a claim about any specific trade's provenance.
+and the expert vote details behind the three SELL indications. The VPS
+export channel was lost with the assignment sandbox (doc 27 §8), so this
+investigation uses (a) the architect-reported facts above and (b) **public
+Dukascopy USDCAD market data** for the session. Every statement below about
+"the entries" is therefore a **class-level characterization** of the
+admission environment, except where the architect's restricted inspection
+or the code trace (§3a) directly establishes a fact.
 
 Section 6 gives the operator the exact authorized SQL to close the
 provenance questions from the restricted export views.
@@ -63,6 +81,57 @@ timing maximally unfavorable at the minute scale. These are **admission
 failures, not profit-surrender events** (there was no profit to surrender —
 doc 29 already shows SPH-style harvesting cannot help this class).
 
+## 2a. Three-day window extension (28–30 Dec, public BID data)
+
+The broader forensic window (28 Dec full day 1,440 bars; 29 Dec 1,320
+bars; 30 Dec partial 720 bars through ~12:00 UTC — same source and method
+as §2; script `scripts/apg/usdcad-3day-context.py`, artifact
+`artifacts/sph001/usdcad-entry-forensics/market-context-3day-20261228-30.txt`):
+
+| Metric | 2026-12-28 | 2026-12-29 | 2026-12-30 (partial) |
+| --- | --- | --- | --- |
+| Day net move | **+2.8 pips (flat)** | +57.5 pips | +23.7 pips |
+| Up-M15 window share | 48% | 55% | 47% |
+| Minutes never offering +2 pips / 15m | **44%** | 37% | 45% |
+| Minutes reaching −7 pips / 60m | **38%** | 27% | 16% |
+| Momentum-BUY minutes (3 up closes) | 157 | 156 | 79 |
+| …median 60m adverse | **−5.8 pips** | −4.8 pips | −3.4 pips |
+| …share hitting −7 pips | **41%** | 34% | 19% |
+| Micro-rally-top closes (10-bar max) | 241 | 274 | 145 |
+| …median 60m adverse | **−5.9 pips** | −4.5 pips | −4.1 pips |
+| …share hitting −7 pips | **39%** | 28% | 17% |
+| Hostile stretches (≥5 consecutive never-+2-in-60m minutes) | **18** | 11 | 9 |
+
+Two findings extend §2's conclusion across the full window:
+
+1. **28 December — the day BEFORE the incident — was the most hostile of
+   the three**, despite (or because of) being directionless (net +2.8
+   pips): 44% of minutes never offered a BUY +2 pips within 15 minutes,
+   38% reached −7 pips within the hour, and momentum-BUY minutes had a
+   median 60-minute adverse excursion of −5.8 pips with 41% reaching the
+   observed per-trade loss scale. The 29 Dec incidents happened on day two
+   of a two-day choppy-grind regime, not an isolated bad hour.
+2. **The hostility is specifically anti-momentum-continuation**: on the
+   two incident-window days, momentum-BUY minutes and rally-top closes
+   fared WORSE than the unconditional minute (28 Dec: −5.8/−5.9 median
+   adverse vs −5.5 unconditional; 29 Dec: −4.8/−4.5 vs −4.0). The
+   `M1_TREND_CONTINUATION` admission family buys exactly these patterns —
+   locally "aligned" continuations were systematically buying micro-tops
+   throughout the window. By 30 Dec (partial, trend resuming) the same
+   patterns turned benign again (19%/17% hit −7, momentum minutes in line
+   with the unconditional median), confirming the regime-dependence rather
+   than a persistent defect.
+
+**Implication for attribution:** the deterioration question ("regression
+vs market conditions") resolves as *market-regime exposure enabled by
+capacity*, not model regression (§3a): the qualified admission logic met a
+two-day mean-reverting microstructure it was never calibrated against,
+admitted three times into it (twice simultaneously), and the only
+mechanisms that could have said no — the trained expert's SELL indication
+and a same-side re-entry guard — are respectively a no-op lot cap (§3a.1)
+and absent (§3a.3) on the primary path.
+
+
 ## 3. What alignment the entry gates already require (and what that implies)
 
 The M1 tactical admission path (`m1-tactical-scheduler.service.ts`,
@@ -94,11 +163,94 @@ this day:
   levers — their calibration for this micro-window class is an open
   research question, not a deployed gap I can assert.
 
-**Which model/strategy/signal generated each entry:** not determinable from
-available evidence. Structurally the candidates are the multimodel ensemble
-routes above (recorded per trade in `trade_intents.metadata`:
-`multimodel_plan_b_route`, `signalModelVersion`, `m1_tactical_route` and
-alignment features; see §6). I did not guess.
+**Which model/strategy/signal generated each entry:** the architect's
+restricted inspection answers this at the route level — all three were
+`M1_TREND_CONTINUATION` admissions through `PRIMARY_PLAN_B` under the
+active Plan-B policy `planb-v4-...-cal2-m5tim1` (the multimodel ensemble
+route family; per-trade `trade_intents.metadata` detail — model version
+string, alignment features, expert votes — remains operator evidence,
+§6). The per-trade deep detail below is therefore no longer open
+conjecture but confirmation target.
+
+## 3a. Code-level root causes (verifiable from the repository, no production data needed)
+
+Three independent code facts jointly explain how an expert-opposed BUY
+reaches LIVE execution. Each is cited to the deployed source at the
+incident date (main @ `7680471b`).
+
+### 3a.1 A strongly-opposing trained expert is a LOT CAP, never a blocker
+
+`evaluateMultimodelAuthority()` (`apps/api/src/modules/ai/multimodel-authority.ts`)
+builds `finalBlockers` from exactly five sources —
+`MULTIMODEL_PLAN_B_NOT_ADMITTED`, `MULTIMODEL_GOVERNANCE_BLOCKED` (+ its
+sub-blockers), and the three timing-consistency checks
+(`MULTIMODEL_REVERSAL_NOT_M1_CONFIRMED`,
+`MULTIMODEL_EARLY_TRANSITION_NOT_M1_CONFIRMED`,
+`MULTIMODEL_CONTINUATION_TIMING_NOT_READY`). **The trained expert's
+opposition is not among them.** `trainedExpertStronglyOpposes()` (line ~170:
+opposite direction + all-broker-native + ≥3 unanimous opposite votes +
+confidence ≥ 0.7) only produces `expertConflictVolumeCap: 0.2` — an
+**absolute 0.2-lot ceiling** (lots, not a 20% multiplier), combined via
+`Math.min` in `multimodelExecutionVolumeCap()`. The admission stays
+`executable` with `authorityPath = 'PRIMARY_PLAN_B'`.
+
+**Why the cap was inert on these trades:** the sized lot is
+`min(risk-budget lots, leverage lots, LIVE ceiling, 0.2)`, and a micro
+account whose risk-derived size is already 0.01 lots is unaffected — the
+cap only bites when the account could size above 0.2 lots. Losses of
+≈$0.49 per trade at ≈7 pips are consistent with 0.01-lot positions; at
+that size, expert unanimity against the entry changes nothing. A further
+defect: the scheduler's direction-conflict gate tests for the blocker
+string `MULTIMODEL_TRAINED_EXPERT_DIRECTION_CONFLICT`
+(`m1-tactical-scheduler.service.ts` ~line 2173) — **a string no code path
+ever produces** (grep confirms consumers only). It is a dead check that
+cannot block a conflicting expert.
+
+### 3a.2 The strict LIVE gate has no expert-agreement requirement for TREND_CONTINUATION
+
+`isStrictLiveM1PrimarySignal()`
+(`apps/api/src/modules/strategy/server-m1-signal-origin.ts:38-103`) is the
+promoted-LIVE boundary. For `TREND_CONTINUATION` it matches the route tuple
+alone (lines 57-64); the trained-expert unanimity/freshness checks (lines
+66-102) apply **only to the CONFIRMED_REVERSAL timing bridge**. So once the
+scheduler's `PRIMARY_PLAN_B` authority passes, an expert-opposed
+TREND_CONTINUATION BUY satisfies the LIVE gate exactly as a
+expert-supported one would.
+
+### 3a.3 Nothing blocks a same-instrument same-direction re-entry on the primary path
+
+* The risk engine is explicit: `CONCURRENT_POSITION_COUNT:UNBOUNDED`
+  (`apps/api/src/modules/risk/risk.service.ts` ~line 893-901) — "distinct,
+  confirmed opportunities may open additional positions even on the same
+  instrument".
+* The scheduler's only position guard blocks the **opposite** direction
+  (`activeOppositePositions`, ~line 2550-2564); the same-side intent guard
+  (`hasActiveM1Intent`) is consulted only on the fallback/alternate paths,
+  not on `PRIMARY_PLAN_B`; the 3-minute same-side re-entry cooldown is
+  scoped to Pepperstone **DEMO** only.
+* The real LIVE control is **account-level**: the allocation envelope's
+  `maxConcurrentPositions` (default 1 since 2026-12-16; owner-authorizable
+  up to 5 since `a774e208`, 2026-12-23, PR #1085). It counts positions per
+  account, not per instrument-direction. Two overlapping USDCAD BUYs
+  therefore require (and imply) an approved multi-position LIVE policy
+  (capacity ≥ 2) on that account — the code permits it, and nothing
+  correlates or deduplicates the two exposures.
+
+**Regression-vs-model question answered from git history:** the active
+Plan-B policy version `planb-v4-...-cal2-m5tim1` has been unchanged since
+`ce1992b8` (2026-10-30), and **zero commits touched
+`apps/api/src/modules/ai/` between 2026-12-11 and the incident** (last:
+`347dca30` 2026-12-11 "isolate LIVE admission evidence from DEMO
+environment state"). The changes in the 2026-12-18..29 window were all
+LIVE *account-policy* side: owner daily-loss workflow (2026-12-21),
+DEMO/LIVE loss-mode unification + LIVE recovery binding (2026-12-23),
+**multi-position capacity up to 5 (`a774e208`, 2026-12-23)** and dynamic
+LIVE lot ceilings (`496aa55d`, 2026-12-24). The deterioration is therefore
+NOT a model/admission-code regression: the same admission logic that was
+qualified has been running since October; what changed near the incident
+is (a) the account's *capacity* to hold several positions at once and (b)
+the market's minute-scale hostility (§2a). Both are consistent with the
+architect-confirmed two overlapping, expert-opposed, same-route losses.
 
 ## 4. Could existing early adverse-thesis detectors have caught them?
 
@@ -108,20 +260,23 @@ alignment features; see §6). I did not guess.
 | **APG guardian / thesis invalidation** | The relevant family; its detector calibration at the micro-lot/micro-peak scale is APG's own open tuning question (doc 27 §2 — no armed exit signal fired near the peaks on the Dec-29 incidents either). No deployed claim can be made. |
 | **F6B / C15 trails, SPH harvesters** | **No** — every trailing/harvesting policy needs favorable excursion first. Peaks ≤ 1.7 pips are structurally below any harvest activation. This is the clean separation between *exit intelligence* (doc 27–29) and *entry intelligence* (this report). |
 | **Daily-loss protection** | Cumulative-loss brake — would engage only after losses accumulate; it caps damage, does not identify adverse admissions. |
-| **Concurrent-position policy** (reviewed Dec 16) | Governs simultaneous positions; whether the three trades overlapped in time is unknown (limitation). If sequential same-direction re-entries into the same hostile window, the gap is a **per-instrument same-direction re-entry cooldown**, which no current policy implements. |
+| **Concurrent-position policy** (reviewed Dec 16) | Account-level capacity only (default 1, owner-authorizable to 5 since 2026-12-23). **The architect confirmed two of the three trades overlapped** — the capacity control permitted it, and no per-instrument same-direction correlation control exists. The gap is a **per-instrument same-direction re-entry cooldown / correlation cap**, which no current policy implements (§3a.3). |
 
 ## 5. Correlated / repeated exposure
 
-Three same-direction, same-instrument admissions on one choppy day, each
-losing ≈7 pips, is consistent with **repeated counter-microstructure
-exposure**: the same local-rally-top pattern triggering the same route two
-or three times. On public data, momentum-BUY minutes cluster (the
+**Architect-confirmed:** two of the three trades overlapped in time. All
+three were same-direction, same-instrument admissions through the same
+route on one day — this is now established **repeated counter-
+microstructure exposure**, not a hypothesis: the same local-rally-top
+pattern triggering the same route two or three times (§3a.3 shows the code
+generously permits it; the account-level capacity envelope was the only
+ceiling). On public data, momentum-BUY minutes cluster (the
 never-+2-pips clusters at 05:05–05:09 and 19:25–19:29 UTC are the extreme
 examples; the 08:00–09:30 two-hour slide −10.7/−5.6 pips is the largest
-hostile stretch). Without entry timestamps the overlap/spacing of the three
-trades cannot be established — reported as a limitation. The research
-question it motivates: a same-direction re-entry guard per instrument
-(cooldown or max-adverse-carryover), evaluated in SHADOW replay first.
+hostile stretch). Exact entry timestamps and spacing remain operator
+evidence (§6). The research question it motivates: a same-direction
+re-entry guard per instrument (cooldown or max-adverse-carryover),
+evaluated in SHADOW replay first (§7).
 
 ## 6. Operator evidence pull (authorized path, closes §1's limitations)
 

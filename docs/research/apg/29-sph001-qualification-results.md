@@ -74,10 +74,14 @@ remains inside noise, and the MPH proxy subtracts value on this corpus.
 | G4 incident class (reported) | surrendered < A on DEV and EVAL1 | **PASS** (58 vs 99; 77 vs 96; also 56 vs 90 on EVAL2) |
 | G5 anti-overfit | no DEV→EVAL1 mean-Δ sign flip | **FAIL** (+0.017 → −0.076) |
 
-Three of five gates fail, including both primary ones. **Decision:
-SPH-001 is NOT qualified. No registry promotion; the runtime observer stays
-SHADOW (default), accumulates forward evidence only, and no further
-evaluation of this configuration is permitted on these windows.**
+**Four of the five gates fail — G1, G2, G3 and G5; only G4 (the reported
+incident-class gate) passes — including both primary ones.** (An earlier
+draft of this verdict said "three of five"; the table above was always
+correct and governs. Corrected per the independent architect review of
+PR #1104.) **Decision: SPH-001 is NOT qualified. No registry promotion; the
+runtime observer stays SHADOW (default), accumulates forward evidence only,
+and no further evaluation of this configuration is permitted on these
+windows.**
 
 ## 5. Interpretation — what the incidents did and did not prove
 
@@ -100,10 +104,18 @@ that a profitable micro-peak protector needs entry-side filtering or
 per-regime activation this protocol did not include, and any such idea is
 a NEW challenger requiring a NEW pre-registration on later data.
 
-F6B remains the only challenger with a positive, cost-robust edge on these
-consumed windows (EVAL2: +0.138R mean, PF 1.46, and +0.137 mean Δ vs A
-with day-CI excluding 0) — unchanged by this research, and still awaiting
-its frozen doc-19 fresh-window test, which this study did not touch.
+F6B remains the only challenger whose ENGINE-PINNED metrics look positive
+on these consumed windows (EVAL2: +0.138R mean, PF 1.46, and +0.137 mean Δ
+vs A with day-CI excluding 0) — unchanged by this research, and still
+awaiting its frozen doc-19 fresh-window test, which this study did not
+touch. **That edge is NOT cost-robust in the fill-model sense:** doc 25's
+realistic-fill sensitivity study showed the trail-exit fill assumption
+alone costs F6B ≈ −0.21 to −0.22R/trade (F1/F2 vs F0, both windows, CIs
+excluding 0), turning its absolute edge negative under next-open fills
+(−0.187/−0.023R) and compressing the F6B−C15 advantage ≈6× (EVAL) or
+inverting it (DEV). The barrier-fill engine metrics above are therefore an
+upper bound, not a deployable expectancy; F6B's qualification continues
+to rest on the frozen forward test, not on these consumed-window numbers.
 
 ## 6. Deliverables map (assignment 11)
 

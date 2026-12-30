@@ -1,0 +1,41 @@
+--- 2026-12-28: 1440 bars, open 1.43464 high 1.43744 low 1.43352 last 1.43492 | net +2.8 pips
+    up-M15 windows: 46/95 = 48%
+--- 2026-12-29: 1320 bars, open 1.43492 high 1.44124 low 1.43406 last 1.44067 | net +57.5 pips
+    up-M15 windows: 48/87 = 55%
+--- 2026-12-30: 720 bars, open 1.44116 high 1.44413 low 1.44064 last 1.44353 | net +23.7 pips
+    up-M15 windows: 22/47 = 47%
+
+=== Minute-scale BUY hostility per day ===
+--- 2026-12-28
+  [2026-12-28] BUY-at-minute-close, n=1425 (15m) / 1380 (60m)
+    15m: median fav +2.4 pips (p95 +10.7), median adv -2.3 (p5 -9.3)
+    60m: median fav +5.3, median adv -5.5 (p5 -16.8)
+    never +2.0 pips within 15m: 629 (44%) | within 60m: 325 (24%)
+    reached -7.0 pips within 60m: 526 (38%)
+--- 2026-12-29
+  [2026-12-29] BUY-at-minute-close, n=1305 (15m) / 1260 (60m)
+    15m: median fav +2.9 pips (p95 +10.4), median adv -2.2 (p5 -8.9)
+    60m: median fav +7.7, median adv -4.0 (p5 -16.1)
+    never +2.0 pips within 15m: 487 (37%) | within 60m: 142 (11%)
+    reached -7.0 pips within 60m: 345 (27%)
+--- 2026-12-30
+  [2026-12-30] BUY-at-minute-close, n=705 (15m) / 660 (60m)
+    15m: median fav +2.4 pips (p95 +7.3), median adv -2.1 (p5 -6.6)
+    60m: median fav +5.2, median adv -3.7 (p5 -8.8)
+    never +2.0 pips within 15m: 317 (45%) | within 60m: 122 (18%)
+    reached -7.0 pips within 60m: 106 (16%)
+
+=== Momentum-BUY minutes (3 consecutive up M1 closes) ===
+  2026-12-28: 157 momentum minutes | median 60m adverse -5.8 pips | p25 -9.6 | hit -7 pips: 65 (41%)
+  2026-12-29: 156 momentum minutes | median 60m adverse -4.8 pips | p25 -8.3 | hit -7 pips: 53 (34%)
+  2026-12-30: 79 momentum minutes | median 60m adverse -3.4 pips | p25 -5.9 | hit -7 pips: 15 (19%)
+
+=== Micro-rally-top signature (close = max of trailing 10-bar closes) ===
+  2026-12-28: 241 rally-top closes | median 60m adverse -5.9 pips | p25 -9.2 | share reaching -7: 39%
+  2026-12-29: 274 rally-top closes | median 60m adverse -4.5 pips | p25 -7.5 | share reaching -7: 28%
+  2026-12-30: 145 rally-top closes | median 60m adverse -4.1 pips | p25 -6.1 | share reaching -7: 17%
+
+=== Hostile stretches (>=5 consecutive never-+2-in-60m minutes) ===
+  2026-12-28: 18 stretches >=5m — 00:00(10m), 03:59(7m), 04:12(28m), 04:41(13m), 05:55(6m), 08:50(7m), 10:06(8m), 12:14(6m), 12:40(16m), 17:36(18m), 18:00(9m), 18:12(27m)
+  2026-12-29: 11 stretches >=5m — 03:31(21m), 03:53(12m), 05:05(18m), 06:23(8m), 06:34(8m), 08:05(7m), 08:31(5m), 08:39(8m), 10:45(5m), 19:25(5m), 21:23(37m)
+  2026-12-30: 9 stretches >=5m — 00:14(13m), 03:08(22m), 03:33(6m), 03:42(10m), 03:57(22m), 04:25(5m), 06:12(6m), 10:06(7m), 11:38(22m)

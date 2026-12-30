@@ -93,10 +93,24 @@ Harvest (CLOSE_FULL recommendation, SHADOW only) requires ALL of:
   SPH-001: look-ahead-only registration, append-only ledger, restart-safe,
   mode-gated, never awaited by the protection loop). It records; it never
   executes.
-* **Never-earlier-than-C15:** in replay composition, an SPH-002 exit that
-  would fire before the qualified C15 trail on the same lifecycle is
-  recorded as `PRE_C15` and suppressed in the cooperation matrix — the
-  deployed qualified baseline's protection timing is respected.
+* **Never-earlier-than-C15 — replay composition (absolute by
+  construction):** in replay composition, an SPH-002 exit that would fire
+  before the qualified C15 trail on the same lifecycle is recorded as
+  `PRE_C15` and suppressed — the deployed qualified baseline's protection
+  timing is respected exactly. In replay, SPH-002 therefore never precedes
+  C15 on any jointly-exited lifecycle; the rate is 0% by construction and
+  is reported as such (a nonzero replay rate would be a replay bug).
+* **Never-earlier-than-C15 — forward SHADOW evidence (bounded clock
+  asynchrony):** the forward EVAL2 cohort records SPH-002 and C15 evidence
+  INDEPENDENTLY (SPH-002 decides on protection-loop broker marks; C15
+  confirms on M1 closes), so same-minute ordering can be asynchronous. G7′
+  (§5.3) therefore permits at most 5% of jointly-exited lifecycles where
+  SPH-002's recommendation timestamp strictly precedes C15's terminal
+  confirmation — the allowance absorbs mark-vs-close clock asynchrony, not
+  genuine timing aggressiveness. "Before" means recommendation timestamp <
+  C15 terminal timestamp on the same lifecycle; "jointly-exited" means both
+  policies exited that lifecycle (independently recorded) rather than one
+  timing out at horizon.
 * APG guardian recommendations, ATI family decisions (now observable on
   LIVE after PR #1105) and F6B terminals are recorded in the same evidence
   stream so the **combination matrix** (A / A+SPH-002 / A+C15 / A+F6B /
@@ -123,7 +137,7 @@ Harvest (CLOSE_FULL recommendation, SHADOW only) requires ALL of:
 | Window | Status | Use |
 | --- | --- | --- |
 | 2026-10-05 .. 2026-11-27 | consumed (SPH-001 DEV+EVAL1; earlier studies) | **DEV only** — calibration, model training, grid selection |
-| 2026-11-30 .. 2026-12-23 | consumed (SPH-001 EVAL2) | **EVAL1** — first offline holdout; never touched by any SPH-002 decision; weakness vs virgin data explicitly disclosed |
+| 2026-11-30 .. 2026-12-23 | consumed (SPH-001 EVAL2) | **EVAL1 — reported dry-run cohort**: every metric computed and reported, but no selection, no gate and no abort ever reads it (§5.3); its consumption by SPH-001 is the disclosed reason |
 | 2026-12-24 | consumed (APG-004 final set) | excluded |
 | 2026-12-25 .. 2026-12-27 | untouched but ≈1 tradeable day (holiday Friday + weekend) | excluded as unusable; disclosed |
 | 2026-12-28 + | **F6B fresh window (doc 19) — untouched, reserved** | **excluded from SPH-002 replay**; SPH-002's forward SHADOW observer may run during this period only because it is passive (no collection-regime change; the PR #1105 minute-aligned pass is already disclosed as its own cohort) |
@@ -158,6 +172,16 @@ most aggressive harvester; SPH-002 pre-commits to the conservative corner.
 
 ### 5.3 Gates (one-shot on EVAL2; EVAL1 is a reported dry-run, not a gate)
 
+**EVAL1's role, unambiguous:** EVAL1 (the consumed 2026-11-30..12-23
+window) is a REPORTED DRY-RUN cohort. Every EVAL1 metric is computed and
+reported for transparency, but **no gate — primary or secondary — is
+evaluated on EVAL1**, and no abort or halt of any kind fires from an EVAL1
+result. EVAL1 was SPH-001's EVAL2 holdout; its information about SPH-002
+is weakened by consumption and gating on it would be pseudo-validation.
+Pseudo-validation is exactly what G5′ exists to prevent: G5′'s sign-flip
+check is therefore evaluated on the true holdout transition **DEV →
+EVAL2**, the same cohort every other gate uses.
+
 | Gate | Rule | Failure disposition |
 | --- | --- | --- |
 | **G1′ expectancy** | EVAL2 mean Δ vs A > 0 AND day-clustered 95% CI excludes 0 | primary — fail ⇒ NOT QUALIFIED |
@@ -165,9 +189,9 @@ most aggressive harvester; SPH-002 pre-commits to the conservative corner.
 | **G3′ risk-adjusted** | PF ≥ A's; MDD ≤ A's + 0.25R | primary |
 | **G-WP winner preservation** | on trades with path peak ≥ 2R: mean realized R degradation vs A ≤ 0.05R AND realized-≥2R count ratio ≥ 0.95 (EVAL2, 1× and 2×) | **primary — the anti-SPH-001 gate** |
 | **G4′ incident class** | surrendered trades (peak ≥ 0.3R, close < 0) reduced ≥ 30% vs A on EVAL2 | secondary (report + minimum bar) |
-| **G5′ anti-overfit** | no DEV→EVAL1 mean-Δ sign flip | primary |
+| **G5′ anti-overfit** | no DEV→EVAL2 mean-Δ sign flip (the gate cohort; EVAL1's DEV→EVAL1 delta is reported as a dry-run diagnostic only and never gates) | primary |
 | **G6′ intraminute ablation** | replay-proxy-only variant (intraminute features zeroed) must NOT recover the full Δ — the forward-exact feature layer must contribute ≥ 25% of the positive Δ, else SPH-002 degenerates to an M1 retune | secondary |
-| **G7′ cooperation safety** | in every combination, SPH-002 never fires before C15's qualified trail on more than 5% of jointly-exited lifecycles (never-earlier rule §2.4) | primary |
+| **G7′ cooperation safety** | forward EVAL2 cohort only: on at most 5% of jointly-exited lifecycles may SPH-002's recommendation timestamp strictly precede C15's terminal confirmation (replay composition is 0% by construction, §2.4) | primary |
 
 No re-test, no parameter change, no window extension on the same data. Any
 primary-gate failure ⇒ **NOT QUALIFIED**, reported in full like doc 29.
