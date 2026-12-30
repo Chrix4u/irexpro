@@ -76,6 +76,12 @@
  */
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ExactDecimal } from '../../../../common/utils/exact-decimal';
+import {
+  createNativeExposureProof,
+  type NativeExposureIdentity,
+  type NativeExposurePosition,
+  type NativeExposureProof,
+} from '../../../execution/runtime-handover/native-exposure-proof';
 import { randomUUID } from 'node:crypto';
 import {
   AdapterMetadata,
@@ -235,6 +241,7 @@ const TRENDBAR_PERIOD_MS: Readonly<Record<number, number>> = {
  * broker id (alias-aware) explicitly.
  */
 const CTRADER_ROOT_BROKER_IDENTITY = Symbol('CTRADER_ROOT_BROKER_IDENTITY');
+const CTRADER_CONNECTION_BINDING = Symbol('CTRADER_CONNECTION_BINDING');
 
 @Injectable()
 export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
@@ -311,6 +318,7 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     @Optional()
     @Inject(CTRADER_ROOT_BROKER_IDENTITY)
     readonly requestedBrokerId: string = 'ctrader',
+    @Optional() @Inject(CTRADER_CONNECTION_BINDING) private readonly handoverConnectionId?: string,
   ) {
     this.sessionOwnerKey = `ctrader-adapter-${randomUUID()}`;
   }
@@ -511,6 +519,77 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     } catch (err) {
       throw this.mapError(err);
     }
+  }
+
+  /** One complete, account-bound raw reconcile read, with no quote, ledger or
+   * broker mutation. Unlike getOpenPositions/listOrders, never filter away a
+   * created shell, unrecognized pending order or missing native field. */
+  async readNativeHandoverProof(expected: NativeExposureIdentity): Promise<NativeExposureProof> {
+    const session = this.requireCurrentSession();
+    const invalid = () =>
+      new BrokerAdapterError(BrokerErrorCode.BROKER_SERVER_ERROR, 'EXPOSURE_PROOF_INVALID');
+    if (
+      !this.handoverConnectionId ||
+      expected.connectionId !== this.handoverConnectionId ||
+      expected.providerAccountId !== session.accountId ||
+      expected.accountMode !== session.env
+    )
+      throw invalid();
+    const startedAt = Date.now();
+    const { positions, orders } = await this.fetchReconcile(session);
+    const observedAt = new Date();
+    if (observedAt.getTime() - startedAt > 15_000 || this.requireCurrentSession() !== session)
+      throw invalid();
+    if (orders.length)
+      throw new BrokerAdapterError(
+        BrokerErrorCode.BROKER_SERVER_ERROR,
+        'PENDING_ORDER_HANDOVER_UNCERTIFIED',
+      );
+    const mapped: NativeExposurePosition[] = positions.map((p) => {
+      const t = p.tradeData;
+      if (
+        !t ||
+        p.positionStatus !== CtraderPositionStatus.POSITION_STATUS_OPEN ||
+        !Number.isSafeInteger(t.symbolId) ||
+        t.symbolId <= 0 ||
+        !Number.isSafeInteger(t.volume) ||
+        t.volume <= 0 ||
+        !Number.isSafeInteger(t.openTimestamp) ||
+        t.openTimestamp! <= 0 ||
+        (t.tradeSide !== CtraderTradeSide.BUY && t.tradeSide !== CtraderTradeSide.SELL) ||
+        typeof p.price !== 'number' ||
+        typeof p.stopLoss !== 'number' ||
+        (p.takeProfit !== undefined && typeof p.takeProfit !== 'number') ||
+        (p.trailingStopLoss !== undefined && typeof p.trailingStopLoss !== 'boolean') ||
+        (p.guaranteedStopLoss !== undefined && typeof p.guaranteedStopLoss !== 'boolean')
+      )
+        throw invalid();
+      return {
+        externalOrderId: String(p.positionId),
+        instrument: 'ctrader-symbol:' + t.symbolId,
+        direction: t.tradeSide === CtraderTradeSide.BUY ? 'BUY' : 'SELL',
+        nativeVolume: String(t.volume),
+        openPrice: wirePriceToDecimalString(p.price),
+        stopLoss: wirePriceToDecimalString(p.stopLoss),
+        takeProfit: wirePriceToDecimalString(p.takeProfit),
+        openedAt: new Date(t.openTimestamp!),
+        nativeTrailingStop: p.trailingStopLoss ?? false,
+        nativeGuaranteedStop: p.guaranteedStopLoss ?? false,
+      };
+    });
+    return createNativeExposureProof(
+      expected,
+      {
+        connectionId: this.handoverConnectionId,
+        providerAccountId: session.accountId,
+        accountMode: session.env,
+        observedAt,
+        positions: mapped,
+        orders: [],
+        complete: true,
+      },
+      new Date(),
+    );
   }
 
   async getOpenPositions(): Promise<BrokerPosition[]> {

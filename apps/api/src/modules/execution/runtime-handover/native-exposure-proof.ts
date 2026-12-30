@@ -10,9 +10,24 @@ export interface NativeExposureIdentity {
   providerAccountId: string;
   accountMode: 'LIVE' | 'DEMO';
 }
+export type NativeExposurePosition = Pick<
+  BrokerPosition,
+  | 'externalOrderId'
+  | 'instrument'
+  | 'direction'
+  | 'openPrice'
+  | 'stopLoss'
+  | 'takeProfit'
+  | 'openedAt'
+> & {
+  lotSize?: string;
+  nativeVolume?: string;
+  nativeTrailingStop?: boolean;
+  nativeGuaranteedStop?: boolean;
+};
 export interface NativeExposureSnapshot extends NativeExposureIdentity {
   observedAt: Date;
-  positions: BrokerPosition[];
+  positions: NativeExposurePosition[];
   orders: BrokerOrderState[];
   /** A trusted collector must verify completeness from independent native reads. */
   complete: boolean;
@@ -91,13 +106,23 @@ export function createNativeExposureProof(
       const nativeId = token(p.externalOrderId);
       requireEvidence(!identities.has(nativeId));
       identities.add(nativeId);
+      requireEvidence(p.nativeVolume === undefined || p.lotSize === undefined);
+      requireEvidence(
+        p.nativeTrailingStop === undefined || typeof p.nativeTrailingStop === 'boolean',
+      );
+      requireEvidence(
+        p.nativeGuaranteedStop === undefined || typeof p.nativeGuaranteedStop === 'boolean',
+      );
       const openedAt = date(p.openedAt);
       requireEvidence(openedAt <= observed);
       return {
         nativeId,
         instrument: token(p.instrument),
         direction: p.direction,
-        quantity: decimal(p.lotSize, true),
+        quantity: decimal(p.nativeVolume ?? p.lotSize, true),
+        quantityUnit: p.nativeVolume === undefined ? 'LOTS' : 'PROVIDER_NATIVE_VOLUME',
+        trailingStop: p.nativeTrailingStop ?? false,
+        guaranteedStop: p.nativeGuaranteedStop ?? false,
         openPrice: decimal(p.openPrice, true),
         stopLoss: decimal(p.stopLoss, true),
         takeProfit: decimal(p.takeProfit, false),

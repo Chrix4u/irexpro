@@ -1555,6 +1555,66 @@ describe('CTraderAdapter', () => {
     });
   });
 
+  describe('native read-only open-position handover proof', () => {
+    const connectionId = '9a2d306e-1e7c-45ef-859a-ff7ee3180300';
+    const expected = { connectionId, providerAccountId: ACCOUNT_ID, accountMode: 'DEMO' as const };
+    beforeEach(() => {
+      adapter = new CTraderAdapter(client, 'ctrader', connectionId);
+    });
+    it('reads a real-shaped native protected position without sending a provider mutation', async () => {
+      scriptReconcile([SAMPLE_POSITION], []);
+      await connectDemo();
+      const first = await adapter.readNativeHandoverProof(expected);
+      expect(first).toMatchObject({
+        positionCount: 1,
+        digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      });
+      expect(
+        server.requests.filter(
+          (r) =>
+            r.payloadType === CTRADER_PAYLOAD_TYPE.NEW_ORDER_REQ ||
+            r.payloadType === CTRADER_PAYLOAD_TYPE.AMEND_POSITION_SLTP_REQ ||
+            r.payloadType === CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ,
+        ),
+      ).toHaveLength(0);
+      scriptReconcile([{ ...SAMPLE_POSITION, trailingStopLoss: true }], []);
+      expect((await adapter.readNativeHandoverProof(expected)).digest).not.toBe(first.digest);
+    });
+    it('rejects raw working orders, even those omitted by normalized listOrders', async () => {
+      scriptReconcile([SAMPLE_POSITION], [{ orderId: 999, orderType: 999, orderStatus: 999 }]);
+      await connectDemo();
+      await expect(adapter.readNativeHandoverProof(expected)).rejects.toThrow(
+        'PENDING_ORDER_HANDOVER_UNCERTIFIED',
+      );
+    });
+    it('rejects raw incomplete position fields, unprotected positions, and unknown position shells', async () => {
+      await connectDemo();
+      for (const row of [
+        { ...SAMPLE_POSITION, stopLoss: undefined },
+        {
+          ...SAMPLE_POSITION,
+          tradeData: { ...SAMPLE_POSITION.tradeData, openTimestamp: undefined },
+        },
+        { ...SAMPLE_POSITION, tradeData: { ...SAMPLE_POSITION.tradeData, volume: 0 } },
+        { ...SAMPLE_POSITION, tradeData: { ...SAMPLE_POSITION.tradeData, tradeSide: 99 } },
+        { ...SAMPLE_POSITION, positionStatus: 2 },
+      ]) {
+        scriptReconcile([row], []);
+        await expect(adapter.readNativeHandoverProof(expected)).rejects.toThrow();
+      }
+    });
+    it('rejects cross-connection, native account and environment mismatches', async () => {
+      scriptReconcile([SAMPLE_POSITION], []);
+      await connectDemo();
+      for (const input of [
+        { ...expected, connectionId: 'wrong' },
+        { ...expected, providerAccountId: SECOND_ACCOUNT_ID },
+        { ...expected, accountMode: 'LIVE' as const },
+      ])
+        await expect(adapter.readNativeHandoverProof(input)).rejects.toThrow();
+    });
+  });
+
   describe('getOrderById (2181 — including completed orders)', () => {
     it('maps a ProtoOAOrderDetailsRes into BrokerOrderState', async () => {
       server.on(CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_REQ, (payload, envelope) =>

@@ -1,5 +1,16 @@
-import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { IBrokerAdapter } from '../interfaces/broker-adapter.interface';
+import {
+  RUNTIME_MUTATION_GUARD,
+  type RuntimeMutationAuthorizer,
+} from '../../execution/runtime-handover/runtime-mutation-guard';
 
 export interface BrokerSummary {
   brokerId: string;
@@ -55,6 +66,11 @@ interface BrokerAdapterSession {
  */
 @Injectable()
 export class BrokerAdapterRegistry {
+  constructor(
+    @Optional()
+    @Inject(RUNTIME_MUTATION_GUARD)
+    private readonly mutationGuard?: RuntimeMutationAuthorizer,
+  ) {}
   private readonly logger = new Logger(BrokerAdapterRegistry.name);
   private readonly registrations = new Map<string, BrokerAdapterRegistration>();
   private readonly aliases = new Map<string, string>();
@@ -121,7 +137,7 @@ export class BrokerAdapterRegistry {
 
   /** Metadata/root lookup only. Production account operations must use a session. */
   getAdapter(brokerId: string): IBrokerAdapter {
-    return this.getRegistration(brokerId).adapter;
+    return this.guardMutations(this.getRegistration(brokerId).adapter, null);
   }
 
   /**
@@ -129,7 +145,7 @@ export class BrokerAdapterRegistry {
    * such as credential testing. Never cached.
    */
   createEphemeralAdapter(brokerId: string): IBrokerAdapter {
-    return this.instantiate(brokerId);
+    return this.guardMutations(this.instantiate(brokerId), null);
   }
 
   /**
@@ -154,7 +170,7 @@ export class BrokerAdapterRegistry {
       return existing.adapter;
     }
 
-    const adapter = this.instantiate(brokerId, connectionId);
+    const adapter = this.guardMutations(this.instantiate(brokerId, connectionId), connectionId);
     this.connectionSessions.set(connectionId, { brokerId, adapter });
     return adapter;
   }
@@ -185,6 +201,36 @@ export class BrokerAdapterRegistry {
   /** Visible for deterministic security tests/observability; never contains secrets. */
   getActiveConnectionSessionCount(): number {
     return this.connectionSessions.size;
+  }
+
+  /** Managed-mode writes require an explicit persisted operation claim.
+   * Legacy single-process deployments remain unchanged until the full managed
+   * runtime composition is certified and registers the guard. The provider
+   * adapter itself retains its normal `this` and connection isolation. */
+  private guardMutations(adapter: IBrokerAdapter, connectionId: string | null): IBrokerAdapter {
+    const guard = this.mutationGuard;
+    if (!guard) return adapter;
+    const writes = new Set([
+      'placeOrder',
+      'modifyOrder',
+      'closeOrder',
+      'closeAllOrders',
+      'cancelOrder',
+      'cleanupDemoValidationExposure',
+    ]);
+    return new Proxy(adapter, {
+      get(target, property) {
+        const value: unknown = Reflect.get(target, property, target);
+        if (typeof value !== 'function') return value;
+        if (typeof property === 'string' && writes.has(property)) {
+          return async (...args: unknown[]) => {
+            await guard.authorize(connectionId);
+            return Reflect.apply(value, target, args);
+          };
+        }
+        return value.bind(target);
+      },
+    });
   }
 
   private instantiate(brokerId: string, connectionId?: string): IBrokerAdapter {

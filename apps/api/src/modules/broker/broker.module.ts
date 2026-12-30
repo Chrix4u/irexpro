@@ -243,6 +243,7 @@ export class BrokerModule implements OnModuleInit {
           // Persisted connection adapters retain the shared transport pool.
           connectionId ? this.cTraderClient : new CTraderClientService(this.configService),
           requestedBrokerId,
+          connectionId,
         ),
     );
     this.registry.registerBrokerAlias('pepperstone-ctrader', this.cTraderAdapter);

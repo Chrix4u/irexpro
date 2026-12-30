@@ -59,6 +59,44 @@ describe('BrokerAdapterRegistry', () => {
     registry = new BrokerAdapterRegistry();
   });
 
+  it('requires the installed mutation guard for all connection-scoped writes, but not native reads', async () => {
+    const raw = makeAdapter('ctrader', 'cTrader session');
+    const authorize = jest.fn().mockRejectedValue(new Error('not owner'));
+    const guarded = new BrokerAdapterRegistry({ authorize });
+    guarded.register(makeAdapter('ctrader', 'cTrader'), () => raw);
+    const adapter = guarded.getAdapterForConnection('fixture-connection', 'ctrader');
+    await adapter.getOpenPositions();
+    expect(raw.getOpenPositions).toHaveBeenCalledTimes(1);
+    const calls = [
+      () => adapter.placeOrder({} as never),
+      () => adapter.modifyOrder('p', {}),
+      () => adapter.closeOrder('p'),
+      () => adapter.closeAllOrders(),
+    ];
+    for (const call of calls) await expect(call()).rejects.toThrow('not owner');
+    expect(authorize.mock.calls).toEqual(Array(4).fill(['fixture-connection']));
+    for (const method of [raw.placeOrder, raw.modifyOrder, raw.closeOrder, raw.closeAllOrders])
+      expect(method).not.toHaveBeenCalled();
+    authorize.mockResolvedValue(undefined);
+    await adapter.closeOrder('p');
+    expect(raw.closeOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('denies unscoped mutation on root and ephemeral adapters when a guard is installed', async () => {
+    const root = makeAdapter('ctrader', 'cTrader');
+    const raw = makeAdapter('ctrader', 'ephemeral');
+    const authorize = jest.fn().mockRejectedValue(new Error('unscoped'));
+    const guarded = new BrokerAdapterRegistry({ authorize });
+    guarded.register(root, () => raw);
+    await expect(guarded.getAdapter('ctrader').closeAllOrders()).rejects.toThrow('unscoped');
+    await expect(guarded.createEphemeralAdapter('ctrader').closeOrder('p')).rejects.toThrow(
+      'unscoped',
+    );
+    expect(authorize.mock.calls).toEqual([[null], [null]]);
+    expect(root.closeAllOrders).not.toHaveBeenCalled();
+    expect(raw.closeOrder).not.toHaveBeenCalled();
+  });
+
   it('registers and retrieves an adapter by brokerId', () => {
     const adapter = makeAdapter('metatrader5', 'MetaTrader 5');
     registry.register(adapter);

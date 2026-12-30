@@ -1,5 +1,12 @@
 import { randomUUID } from 'crypto';
 import { DataSource, QueryRunner } from 'typeorm';
+import { BrokerAdapterRegistry } from '../modules/broker/adapters/broker-adapter.registry';
+import type {
+  IBrokerAdapter,
+  BrokerPosition,
+} from '../modules/broker/interfaces/broker-adapter.interface';
+import { RuntimeMutationGuard } from '../modules/execution/runtime-handover/runtime-mutation-guard';
+import { createNativeExposureProof } from '../modules/execution/runtime-handover/native-exposure-proof';
 import { CreateAccountRuntimeHandover1798800000000 } from './migrations/1798800000000-CreateAccountRuntimeHandover';
 
 // A synthetic broker connection only. Actual native evidence must be supplied
@@ -250,6 +257,122 @@ describe('account runtime handover — real PostgreSQL', () => {
     ]);
     expect(attempts.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
     expect(attempts.filter((x) => x.status === 'rejected')).toHaveLength(1);
+  });
+  it('allows only one committed provider-call claim per reserved operation', async () => {
+    const op = randomUUID();
+    await reserve(a, owner, 1, op);
+    await expect(
+      fn(b, 'claim_account_runtime_operation_dispatch', [account, candidate, 1, op]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    const calls = await Promise.allSettled([
+      fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, op]),
+      fn(b, 'claim_account_runtime_operation_dispatch', [account, owner, 1, op]),
+    ]);
+    expect(calls.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(calls.filter((r) => r.status === 'rejected')).toHaveLength(1);
+    await expect(
+      fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, op]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await settle(a, owner, 1, op);
+    await expect(
+      fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, op]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+  });
+  it('transfers actual synthetic open-position ownership between independently guarded adapter contexts', async () => {
+    const fakePosition: BrokerPosition = {
+      externalOrderId: 'synthetic-position',
+      instrument: 'EURUSD',
+      direction: 'BUY',
+      lotSize: '0.05',
+      openPrice: '1.10',
+      currentPrice: '1.11',
+      stopLoss: '1.09',
+      takeProfit: '1.12',
+      unrealisedPnl: '5',
+      openedAt: new Date(Date.now() - 60_000),
+      commission: '0',
+      swap: '0',
+    };
+    let mutations = 0;
+    const fakeAdapter = () =>
+      ({
+        brokerId: 'fixture',
+        brokerName: 'Synthetic broker',
+        supportsDemo: true,
+        getOpenPositions: async () => [{ ...fakePosition }],
+        listOrders: async () => [],
+        modifyOrder: async (_id: string, modification: { newStopLoss?: string }) => {
+          mutations++;
+          fakePosition.stopLoss = modification.newStopLoss!;
+          return { success: true, status: 'FILLED' };
+        },
+      }) as unknown as IBrokerAdapter;
+    const oldGuard = new RuntimeMutationGuard(owner, { query });
+    const candidateGuard = new RuntimeMutationGuard(candidate, { query });
+    const oldRegistry = new BrokerAdapterRegistry(oldGuard);
+    oldRegistry.register(fakeAdapter(), fakeAdapter);
+    const newRegistry = new BrokerAdapterRegistry(candidateGuard);
+    newRegistry.register(fakeAdapter(), fakeAdapter);
+    const oldAdapter = oldRegistry.getAdapterForConnection(account, 'fixture');
+    const newAdapter = newRegistry.getAdapterForConnection(account, 'fixture');
+    const nativeIdentity = {
+      connectionId: account,
+      providerAccountId: 'synthetic-native-account',
+      accountMode: 'LIVE' as const,
+    };
+    const observe = async (adapter: IBrokerAdapter) => {
+      const positions = await adapter.getOpenPositions();
+      const orders = await adapter.listOrders();
+      const observedAt = new Date();
+      return createNativeExposureProof(
+        nativeIdentity,
+        { ...nativeIdentity, positions, orders, complete: true, observedAt },
+        observedAt,
+      );
+    };
+    const before = await observe(newAdapter);
+    expect(before.positionCount).toBe(1);
+    await prepare(candidate, before.digest, before.observedAt);
+    const op = randomUUID();
+    await reserve(a, owner, 1, op);
+    const oldPermit = { connectionId: account, generation: 1, operationId: op };
+    await expect(
+      candidateGuard.withPermit(oldPermit, () =>
+        newAdapter.modifyOrder('synthetic-position', { newStopLoss: '1.095' }),
+      ),
+    ).rejects.toThrow('Runtime mutation authority unavailable');
+    await oldGuard.withPermit(oldPermit, () =>
+      oldAdapter.modifyOrder('synthetic-position', { newStopLoss: '1.095' }),
+    );
+    await expect(
+      oldGuard.withPermit(oldPermit, () =>
+        oldAdapter.modifyOrder('synthetic-position', { newStopLoss: '1.096' }),
+      ),
+    ).rejects.toThrow('Runtime mutation authority unavailable');
+    await settle(a, owner, 1, op);
+    await drain();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const newRead = await observe(newAdapter);
+    const oldRead = await observe(oldAdapter);
+    expect(newRead.digest).toBe(oldRead.digest);
+    expect(newRead.digest).not.toBe(before.digest);
+    await prepare(candidate, newRead.digest, newRead.observedAt);
+    await transfer(oldRead.digest, oldRead.observedAt);
+    await expect(
+      oldGuard.withPermit(oldPermit, () =>
+        oldAdapter.modifyOrder('synthetic-position', { newStopLoss: '1.096' }),
+      ),
+    ).rejects.toThrow('Runtime mutation authority unavailable');
+    const newOperation = randomUUID();
+    await reserve(b, candidate, 2, newOperation);
+    await candidateGuard.withPermit(
+      { connectionId: account, generation: 2, operationId: newOperation },
+      () => newAdapter.modifyOrder('synthetic-position', { newStopLoss: '1.10' }),
+    );
+    await settle(b, candidate, 2, newOperation);
+    expect(mutations).toBe(2);
+    expect((await observe(newAdapter)).positionCount).toBe(1);
+    expect(fakePosition.stopLoss).toBe('1.10');
   });
   it('fails closed if ownership missing; never implicitly creates one', async () => {
     await expect(reserve(a, owner, 1, randomUUID(), randomUUID())).rejects.toMatchObject({

@@ -42,11 +42,14 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         operation_id uuid NOT NULL,
         owner_instance uuid NOT NULL,
         generation bigint NOT NULL CHECK (generation >= 1),
-        status text NOT NULL DEFAULT 'RESERVED' CHECK (status IN ('RESERVED','SETTLED')),
+        status text NOT NULL DEFAULT 'RESERVED' CHECK (status IN ('RESERVED','DISPATCHING','SETTLED')),
         reserved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        dispatch_claimed_at timestamptz,
         settled_at timestamptz,
         PRIMARY KEY (broker_connection_id, operation_id),
-        CHECK ((status = 'SETTLED') = (settled_at IS NOT NULL))
+        CHECK ((status = 'SETTLED') = (settled_at IS NOT NULL)),
+        CHECK (status <> 'RESERVED' OR dispatch_claimed_at IS NULL),
+        CHECK (status <> 'DISPATCHING' OR dispatch_claimed_at IS NOT NULL)
       )
     `);
     await q.query(`
@@ -69,6 +72,25 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       END $$
     `);
     await q.query(`
+      CREATE FUNCTION trading.claim_account_runtime_operation_dispatch(
+        account uuid, worker uuid, expected_generation bigint, operation uuid
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        -- Take the same ownership row lock used by reserve, settle and transfer.
+        -- No provider call may follow a mere read-only ownership check.
+        PERFORM 1 FROM trading.account_runtime_ownership
+          WHERE broker_connection_id = account AND owner_instance = worker
+            AND generation = expected_generation AND operation_id = operation FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime dispatch ownership refused' USING ERRCODE = 'PHO01'; END IF;
+        UPDATE trading.account_runtime_operation_receipts
+           SET status = 'DISPATCHING', dispatch_claimed_at = clock_timestamp()
+         WHERE broker_connection_id = account AND operation_id = operation
+            AND owner_instance = worker AND generation = expected_generation AND status = 'RESERVED';
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime dispatch already claimed or unavailable' USING ERRCODE = 'PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
       CREATE FUNCTION trading.settle_account_runtime_operation(
         account uuid, worker uuid, expected_generation bigint, operation uuid, settlement_proven boolean
       ) RETURNS boolean LANGUAGE plpgsql AS $$
@@ -83,7 +105,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         UPDATE trading.account_runtime_operation_receipts
            SET status = 'SETTLED', settled_at = clock_timestamp()
          WHERE broker_connection_id = account AND operation_id = operation
-            AND owner_instance = worker AND generation = expected_generation AND status = 'RESERVED';
+            AND owner_instance = worker AND generation = expected_generation AND status IN ('RESERVED','DISPATCHING');
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime operation receipt settlement refused' USING ERRCODE = 'PHO01'; END IF;
         RETURN true;
       END $$
