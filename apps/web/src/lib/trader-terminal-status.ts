@@ -501,3 +501,27 @@ export async function loadTraderTerminalStatus(): Promise<TraderTerminalStatus> 
     controlWarnings,
   };
 }
+
+/** Exact provider-account session state, independently from scanner routing. */
+export function describeProviderSessionModes(
+  terminal: Pick<TraderTerminalStatus, "sessions" | "brokers" | "sessionStateKnown"> | null,
+  accountType: "DEMO" | "LIVE",
+): string {
+  if (!terminal?.sessionStateKnown) return "Unverified";
+  const openSessions = terminal.sessions.filter((session) => session.status !== "ENDED");
+  const matching = openSessions.filter((session) =>
+    terminal.brokers.some((broker) =>
+      broker.id === session.brokerConnectionId &&
+      broker.accountType === accountType &&
+      broker.brokerId !== "paper-broker",
+    ),
+  );
+  const labels = matching.map((session) =>
+    `${session.executionMode.replaceAll("_", " ")} · ${session.status.replaceAll("_", " ")}`,
+  );
+  const unmapped = openSessions.some((session) =>
+    !terminal.brokers.some((broker) => broker.id === session.brokerConnectionId),
+  );
+  if (unmapped) labels.push("Unverified binding");
+  return labels.length ? labels.join(" / ") : "No current session";
+}

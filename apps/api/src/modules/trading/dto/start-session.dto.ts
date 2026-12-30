@@ -8,8 +8,8 @@ import { ExecutionMode } from '../../execution/interfaces/execution-authority';
  *
  * `executionMode` is the durable session execution mode (PAPER_ONLY /
  * SEMI_AUTO / FULL_AUTO) persisted on the TradingSession and bound to all
- * future NEW-exposure decisions. The TradingService validates it against the
- * user's `riskProfile.allowedTradingModes`.
+ * future NEW-exposure decisions. For LIVE accounts, the TradingService enforces the user's saved
+ * `riskProfile.allowedTradingModes` ceiling; DEMO authority is independent.
  *
  * `requestedMode` is the legacy alias of the same values — kept for backward
  * compatibility with existing clients; `executionMode` wins when both are
@@ -35,7 +35,7 @@ export class StartSessionDto {
   @ApiPropertyOptional({
     description:
       'Durable execution mode for the session. Must be permitted by ' +
-      'riskProfile.allowedTradingModes. Defaults to PAPER_ONLY (safest). FULL_AUTO does NOT ' +
+      'riskProfile.allowedTradingModes for LIVE accounts. Defaults to PAPER_ONLY (safest). FULL_AUTO does NOT ' +
       'automatically enable live broker execution — live trading requires a separate explicit ' +
       'enablement on the broker connection.',
     enum: ExecutionMode,

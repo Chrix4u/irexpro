@@ -33,6 +33,7 @@ import {
 jest.mock('@/lib/api', () => ({
   api: {
     request: jest.fn(),
+    getRiskProfile: jest.fn(),
     changeTradingSessionMode: jest.fn(),
     startTradingSession: jest.fn(),
     listPendingExecutionConfirmations: jest.fn(),
@@ -72,6 +73,7 @@ const CONFIRMATION = {
 describe('prepareBrokerForAutomationStart', () => {
   beforeEach(() => {
     requestMock.mockReset();
+    (api.getRiskProfile as jest.Mock).mockReset().mockResolvedValue({ allowedTradingModes: 'FULL_AUTO' });
   });
 
   const externalDemo = {
@@ -140,6 +142,17 @@ describe('prepareBrokerForAutomationStart', () => {
     );
   });
 
+  it.each(['PAPER_ONLY', 'SEMI_AUTO', null])(
+    'does not enable or prepare automatic LIVE trading for permission %s',
+    async (allowedTradingModes) => {
+      (api.getRiskProfile as jest.Mock).mockResolvedValue({ allowedTradingModes });
+      await expect(prepareBrokerForAutomationStart({
+        ...externalDemo, accountType: 'LIVE', liveTradingEnabled: false,
+      })).resolves.toMatchObject({ ready: false });
+      expect(requestMock).not.toHaveBeenCalled();
+    },
+  );
+
   it('requests LIVE enablement only after the owner confirms Start, using the audited server endpoint', async () => {
     requestMock.mockResolvedValueOnce(undefined);
     await expect(prepareBrokerForAutomationStart({
@@ -172,6 +185,7 @@ describe('prepareBrokerForAutomationStart', () => {
       await expect(prepareBrokerForAutomationStart(broker)).resolves.toEqual({ ready: true });
     }
     expect(requestMock).not.toHaveBeenCalled();
+    expect(api.getRiskProfile).toHaveBeenCalledTimes(1);
   });
 });
 

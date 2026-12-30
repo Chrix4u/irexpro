@@ -8,9 +8,9 @@ import {
 } from 'typeorm';
 
 /**
- * Sprint 29: allowed trading modes — the most permissive mode the user has
- * enabled. PAPER_ONLY is the safe default (no real orders). The user must
- * explicitly upgrade to SEMI_AUTO or FULL_AUTO after acknowledging risk.
+ * Maximum permitted LIVE execution mode. PAPER_ONLY is the safe default
+ * (no new real-money exposure); real-provider DEMO automation is independent.
+ * The user must explicitly upgrade to SEMI_AUTO or FULL_AUTO after acknowledging risk.
  */
 export enum AllowedTradingMode {
   PAPER_ONLY = 'PAPER_ONLY',
