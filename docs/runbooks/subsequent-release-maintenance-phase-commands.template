@@ -158,6 +158,7 @@ ctx = {
     "health": {"probeFile": m + "/health-probes.json"},
     "apiRoot": e["CERTIFIED"] + "/api",
 }
+ctx["preserveSessions"] = (not ctx["migration"]["expectedPending"] and e["PREDECESSOR_KIND"] == "packaged-release")
 if e["PREDECESSOR_KIND"] == "legacy-checkout":
     ctx["runtime"]["predecessorRoot"] = e["PREDECESSOR_ROOT"]
 if e.get("EXISTING_FENCE_TOKEN_FILE"):
@@ -166,17 +167,28 @@ with open(sys.argv[1], "x") as out:
     json.dump(ctx, out, indent=2)
 os.chmod(sys.argv[1], 0o600)
 PY
+PRESERVE_SESSIONS=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["preserveSessions"]).lower())' "$MAINT/context.json")
+PRESERVE_ARGS=()
+if [ "$PRESERVE_SESSIONS" = true ]; then PRESERVE_ARGS+=(--preserve-sessions); fi
 ORCH() { node "$CERTIFIED/api/maintenance/production-maintenance-orchestrator.cjs" \
-  --context "$MAINT/context.json" --subsequent-release "$@"; }
+  --context "$MAINT/context.json" --subsequent-release "${PRESERVE_ARGS[@]}" "$@"; }
 ORCH --phase preverify
 ORCH --phase backup
 
 4. MEASURED DRAIN AND FENCED DATABASE PHASES
 --------------------------------------------
-# Follow the independently reviewed quiescence procedure. All iRexPro
-# workers and ingress must be stopped/quiescent; sessions ended and no
-# in-flight orders, open/pending trades, unexpired grants or confirmations.
-# Do not cancel or close orders to force a PASS. Stop on any blocker.
+# For certified no-schema-change packaged releases, fence NEW exposure first.
+# Existing protection and reconciliation workers MUST stay online while exposure drains.
+# HOLD: leave the predecessor running, retry exposure-drain only when flat.
+if [ "$PRESERVE_SESSIONS" = true ]; then
+  ORCH --phase fence-acquire
+  ORCH --phase exposure-drain
+fi
+# Confirm broker-native flatness via independently reviewed read-only evidence
+# before stopping protection workers. Never close orders to force a PASS.
+# Only then follow the reviewed quiescence procedure: stop workers/ingress,
+# with zero exposure, outstanding grants and confirmations. Strict schema-change
+# or legacy cutovers still require all sessions ended. Do not change session modes.
 # Supply actual local URLs from the currently reviewed service configuration.
 : "${API_LIVE_URL:?actual API liveness URL}"
 : "${API_READY_URL:?actual API readiness URL}"
@@ -189,7 +201,9 @@ node "$CERTIFIED/api/maintenance/measure-service-probes.cjs" \
   --out "$MAINT/ingress-state.json" --probe "api=$API_LIVE_URL" \
   --probe "web=$WEB_URL" --probe "admin=$ADMIN_URL" --probe "ai=$AI_URL"
 ORCH --phase drain
-ORCH --phase fence-acquire
+if [ "$PRESERVE_SESSIONS" != true ]; then
+  ORCH --phase fence-acquire
+fi
 ORCH --phase rollback-verify
 ORCH --phase migrate-apply
 # NEW read-only proof: current fence ownership, reviewed historical counts,
@@ -243,9 +257,9 @@ node "$CERTIFIED/api/maintenance/measure-service-probes.cjs" \
   --probe "apiReady=$API_READY_URL" --probe "web=$WEB_URL" \
   --probe "admin=$ADMIN_URL" --probe "ai=$AI_URL"
 node "$CERTIFIED/api/maintenance/maintenance-verify.cjs" --domain readiness \
-  --probe-file "$MAINT/post-release-health.json"
+  --probe-file "$MAINT/post-release-health.json" "${PRESERVE_ARGS[@]}"
 # Retain sanitized audit evidence. If any phase fails, keep the fence held
 # where applicable and use the reviewed rollback procedure, not a new or
 # fabricated receipt. The orchestrator never automatically restores or
-# releases an aborted window. DEMO and LIVE sessions are independent,
-# manual owner actions; this package never starts one.
+# releases an aborted window. Previously ACTIVE sessions retain their durable
+# identity and authorization; no session is started, promoted or revived by this package.

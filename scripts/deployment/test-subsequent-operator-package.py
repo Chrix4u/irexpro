@@ -79,10 +79,12 @@ class SubsequentPackageTests(unittest.TestCase):
             rendered = (t / "evidence/authorized-operator-commands.txt").read_text()
             self.assertNotRegex(rendered, r"@[A-Z_]+@")
             phases = re.findall(r"^ORCH --phase ([a-z-]+)$", rendered, flags=re.M)
-            self.assertEqual(phases, ["preverify", "backup", "drain", "fence-acquire",
+            self.assertEqual(phases, ["preverify", "backup", "drain",
                 "rollback-verify", "migrate-apply", "baseline-verify", "accounting-verify",
                 "deliver-runtime", "health-verify", "fence-release"])
-            self.assertIn('--subsequent-release "$@"', rendered)
+            self.assertIn('--subsequent-release "${PRESERVE_ARGS[@]}" "$@"', rendered)
+            self.assertRegex(rendered, r'(?s)if \[ "\$PRESERVE_SESSIONS" = true \]; then\n  ORCH --phase fence-acquire\n  ORCH --phase exposure-drain\nfi')
+            self.assertIn('if [ "$PRESERVE_SESSIONS" != true ]; then\n  ORCH --phase fence-acquire\nfi', rendered)
             self.assertNotIn("plan-native-demo-order-repair.cjs", rendered)
             self.assertNotIn("plan-historical-settlement-repair.cjs", rendered)
             self.assertIn("independent", rendered)
@@ -101,6 +103,7 @@ class SubsequentPackageTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             ctx = json.loads(context.read_text())
             self.assertTrue(ctx["subsequentRelease"])
+            self.assertFalse(ctx["preserveSessions"])
             self.assertEqual(ctx["approvedSha"], "a"*40)
             self.assertEqual(ctx["adjudication"], {"expectedCandidates": 2,
                 "expectedExceptions": 1, "expectedSettlements": 1})

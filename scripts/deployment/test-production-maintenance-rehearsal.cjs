@@ -1072,3 +1072,21 @@ test("subsequent release refuses stale, substituted and tampered backup evidence
     fs.rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test("session-preserving window fences before worker drain and preserves authority", () => {
+  const phases = (...names) => names.map(phase => ({receipt:{phase,status:"PASS"}}));
+  const prefix = phases("preverify","backup");
+  assert.equal(orchestrator.nextPhase(prefix,true,true),"fence-acquire");
+  assert.equal(orchestrator.canRunPhase(prefix,"drain",true,true).ok,false);
+  const fenced = phases("preverify","backup","fence-acquire");
+  assert.equal(orchestrator.nextPhase(fenced,true,true),"exposure-drain");
+  assert.equal(orchestrator.canRunPhase(fenced,"drain",true,true).ok,false);
+  assert.equal(orchestrator.nextPhase([...fenced,...phases("exposure-drain")],true,true),"drain");
+  assert.equal(orchestrator.nextPhase(prefix,true,false),"drain");
+  const authority = (hashes,unreadyBindings=0) => ({count:hashes.length,invalidBindings:0,unreadyBindings,authorityHashes:hashes});
+  const a = "a".repeat(64), b = "b".repeat(64), c = "c".repeat(64);
+  assert.deepEqual(orchestrator.preservedSessionBlockers(authority([a,b]),authority([a])),[]);
+  assert.ok(orchestrator.preservedSessionBlockers(authority([a,b]),authority([a,c])).includes("PRESERVED_SESSION_AUTHORITY_CHANGED"));
+  assert.ok(orchestrator.preservedSessionBlockers(authority([a]),authority([a],1)).includes("PRESERVED_ACTIVE_BROKER_NOT_READY"));
+  assert.ok(orchestrator.preservedSessionBlockers(null,authority([a])).length);
+});

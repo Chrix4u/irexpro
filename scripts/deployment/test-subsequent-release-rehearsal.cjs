@@ -61,7 +61,7 @@ async function connect(database) {
 function phase(ctxFile, name, label, blocker) {
   const result = cp.spawnSync(process.execPath, [
     path.join(__dirname, "production-maintenance-orchestrator.cjs"),
-    "--context", ctxFile, "--subsequent-release", "--phase", name,
+    "--context", ctxFile, "--subsequent-release", "--preserve-sessions", "--phase", name,
   ], {encoding: "utf8", timeout: 120000});
   assert.ifError(result.error);
   const verdict = JSON.parse(result.stdout);
@@ -77,8 +77,12 @@ async function main() {
   fs.mkdirSync(backupDir, {mode: 0o700});
   const dump = path.join(backupDir, "database.dump");
   const source = await connect(fixtureDb);
-  let before, completedAt;
+  let before, completedAt, originalSessions;
+  const sessionSql = "SELECT id, user_id, broker_connection_id, status, execution_mode, authority_generation FROM trading.trading_sessions ORDER BY id";
   try {
+    await source.query("INSERT INTO trading.trading_sessions (user_id,broker_connection_id,status,execution_mode) SELECT user_id,id,'ACTIVE','FULL_AUTO' FROM broker.broker_connections WHERE deleted_at IS NULL");
+    await source.query("INSERT INTO trading.trading_sessions (user_id,broker_connection_id,status,execution_mode) SELECT user_id,id,'PAUSED','SEMI_AUTO' FROM broker.broker_connections WHERE account_type='DEMO' LIMIT 1");
+    originalSessions = (await source.query(sessionSql)).rows;
     await source.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const snapshotId = (await source.query("SELECT pg_export_snapshot() AS s")).rows[0].s;
     before = await snapshot(source);
@@ -110,13 +114,23 @@ async function main() {
   });
   const ctx = structuredClone(initial);
   ctx.subsequentRelease = true;
+  ctx.preserveSessions = true;
   ctx.auditDir = path.join(work, "audit-subsequent");
   ctx.backup.manifestDir = manifests;
   delete ctx.adjudication.planDir;
   const ctxFile = path.join(work, "context-subsequent.json");
   write(ctxFile, ctx);
-  for (const name of ["preverify", "backup", "drain", "fence-acquire"])
+  for (const name of ["preverify", "backup", "fence-acquire"])
     phase(ctxFile, name, name);
+  const exposure = await connect(fixtureDb);
+  try {
+    const tradeId = (await exposure.query("SELECT id FROM trading.trades WHERE status='CLOSED' LIMIT 1")).rows[0].id;
+    await exposure.query("UPDATE trading.trades SET status='OPEN' WHERE id=$1",[tradeId]);
+    phase(ctxFile, "exposure-drain", "negative-open-exposure", "EXPOSURE_DRAIN_NONZERO:open_or_pending_trades");
+    await exposure.query("UPDATE trading.trades SET status='CLOSED' WHERE id=$1",[tradeId]);
+  } finally { await exposure.end(); }
+  phase(ctxFile,"exposure-drain","exposure-drain");
+  phase(ctxFile,"drain","drain");
   phase(ctxFile, "migrate-apply", "negative-no-rollback", "ROLLBACK_VERIFICATION_REQUIRED");
   for (const name of ["rollback-verify", "migrate-apply"])
     phase(ctxFile, name, name);
@@ -132,7 +146,7 @@ async function main() {
   wrong.adjudication.expectedCandidates++;
   const wrongFile = path.join(work, "context-subsequent-wrong-count.json");
   write(wrongFile, wrong);
-  for (const name of ["preverify", "backup", "drain", "fence-acquire", "rollback-verify", "migrate-apply"])
+  for (const name of ["preverify", "backup", "fence-acquire", "exposure-drain", "drain", "rollback-verify", "migrate-apply"])
     phase(wrongFile, name, "wrong-count-" + name);
   phase(wrongFile, "baseline-verify", "negative-wrong-count", "SUBSEQUENT_BASELINE_MISMATCH:disposedOrders");
 
@@ -171,23 +185,29 @@ async function main() {
   try {
     assert.equal((await check.query("SELECT operator_token IS NOT NULL AS held FROM trading.maintenance_admission WHERE id=1")).rows[0].held, true);
     assert.deepEqual(await snapshot(check), before);
+    assert.deepEqual((await check.query(sessionSql)).rows,originalSessions);
+    const id = originalSessions.find(s=>s.status==="ACTIVE").id;
+    await check.query("UPDATE trading.trading_sessions SET authority_generation=authority_generation+1 WHERE id=$1",[id]);
+    phase(ctxFile,"fence-release","negative-changed-authority","PRESERVED_SESSION_AUTHORITY_CHANGED");
+    await check.query("UPDATE trading.trading_sessions SET authority_generation=authority_generation-1 WHERE id=$1",[id]);
   } finally { await check.end(); }
   phase(ctxFile, "fence-release", "fence-release");
   const after = await connect(fixtureDb);
   try {
     assert.deepEqual(await snapshot(after), before);
+    assert.deepEqual((await after.query(sessionSql)).rows,originalSessions);
     assert.equal((await after.query("SELECT operator_token IS NULL AS released FROM trading.maintenance_admission WHERE id=1")).rows[0].released, true);
   } finally { await after.end(); }
   const audit = orch.loadReceipts(ctx.auditDir).receipts;
   assert.deepEqual(orch.verifyAuditChain(audit), []);
-  assert.deepEqual(orch.subsequentAuditOrderBlockers(audit), []);
+  assert.deepEqual(orch.subsequentAuditOrderBlockers(audit,true), []);
   assert.ok(!audit.some(({receipt}) => receipt.phase.startsWith("adjudicate-")));
   const report = cp.execFileSync(process.execPath, [
     path.join(__dirname, "production-maintenance-orchestrator.cjs"),
-    "--context", ctxFile, "--subsequent-release", "--audit-report",
+    "--context", ctxFile, "--subsequent-release", "--preserve-sessions", "--audit-report",
   ], {encoding: "utf8"});
   write(path.join(work, "subsequent-audit-report.json"), JSON.parse(report));
-  console.log("Subsequent-release disposable PostgreSQL rehearsal PASS; historical accounting unchanged.");
+  console.log("Subsequent-release disposable PostgreSQL rehearsal PASS; historical accounting and session authority unchanged.");
 }
 
 main().catch(error => { console.error("Subsequent rehearsal failed:", error.message); process.exitCode = 1; });

@@ -12,6 +12,8 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleInit,
+  OnModuleDestroy,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -91,7 +93,7 @@ export interface StopTradingSessionResult {
  * See: docs/architecture/09-broker-integration-architecture.md
  */
 @Injectable()
-export class TradingService {
+export class TradingService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(TradingService.name);
 
   /** Max staleness for broker health check before requiring a fresh check. */
@@ -128,6 +130,67 @@ export class TradingService {
     @InjectRepository(AiRuntimePreference)
     private readonly aiRuntimePreferenceRepo: Repository<AiRuntimePreference>,
   ) {}
+
+  private schedulerRecoveryTimer?: ReturnType<typeof setInterval>;
+  private schedulerRecoveryRunning = false;
+  private schedulerRecoveryCursor: string | null = null;
+
+  onModuleInit(): void {
+    if (!this.aiEngineClient.isSchedulerIntegrationEnabled()) return;
+    // No scheduler registration is coupled to a page visit. Recover already
+    // ACTIVE DEMO jobs after restarts; LIVE remains native-engine-only.
+    this.schedulerRecoveryTimer = setInterval(() => {
+      void this.recoverActiveDemoSchedulerJobs();
+    }, 30_000);
+    this.schedulerRecoveryTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.schedulerRecoveryTimer) clearInterval(this.schedulerRecoveryTimer);
+  }
+
+  private async recoverActiveDemoSchedulerJobs(): Promise<void> {
+    if (this.schedulerRecoveryRunning || !this.aiEngineClient.isSchedulerIntegrationEnabled())
+      return;
+    this.schedulerRecoveryRunning = true;
+    try {
+      // The durable fence is the admission authority. A missing/unreadable
+      // row fails closed; no job is registered while maintenance is held.
+      const manager = this.aiRuntimePreferenceRepo.manager;
+      const admission = await manager.query(
+        'SELECT operator_token IS NULL AS open FROM trading.maintenance_admission WHERE id=1',
+      );
+      if (admission.length !== 1 || admission[0].open !== true) return;
+      const rows: { id: string; user_id: string }[] = await manager.query(
+        `SELECT s.id, s.user_id
+          FROM trading.trading_sessions s
+          JOIN broker.broker_connections c ON c.id=s.broker_connection_id AND c.user_id=s.user_id
+          WHERE s.status='ACTIVE' AND c.account_type='DEMO'
+            AND c.deleted_at IS NULL AND c.status='CONNECTED'
+            AND (c.broker_id='paper-broker' OR
+              (c.credential_status='VERIFIED' AND c.authorization_status='ACTIVE'))
+            AND ($1::uuid IS NULL OR s.id > $1::uuid)
+          ORDER BY s.id LIMIT 25`,
+        [this.schedulerRecoveryCursor],
+      );
+      this.schedulerRecoveryCursor = rows.length === 25 ? rows[rows.length-1].id : null;
+      // Reuse the existing identity-bound recovery path, at bounded concurrency.
+      // This neither creates nor resumes a persisted session, nor admits LIVE.
+      for (let i = 0; i < rows.length; i += 5) {
+        const allowed = await manager.query(
+          'SELECT operator_token IS NULL AS open FROM trading.maintenance_admission WHERE id=1',
+        );
+        if (allowed.length !== 1 || allowed[0].open !== true) return;
+        await Promise.allSettled(rows.slice(i, i + 5)
+          .filter(row => !this.isVpsForexScannerUser(row.user_id))
+          .map(row => this.getAutomationRuntimeStatus(row.user_id, row.id)));
+      }
+    } catch {
+      this.logger.warn('Active DEMO scheduler recovery deferred; authority evidence unavailable');
+    } finally {
+      this.schedulerRecoveryRunning = false;
+    }
+  }
 
   async getAdvancedAiControls(userId: string, stepUpToken: string) {
     await this.authService.verifyAdvancedControlsStepUpToken(userId, stepUpToken);
