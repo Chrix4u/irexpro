@@ -43,7 +43,15 @@ const SUBSEQUENT_PHASE_ORDER = PHASE_ORDER.flatMap((phase) =>
   phase === "adjudicate-preview" ? ["baseline-verify"] :
   phase === "adjudicate-apply" ? [] : [phase],
 );
-const phaseOrder = (subsequent = false) =>
+// No-schema-change releases can hold the existing database admission fence
+// while the predecessor continues managing exits. Only after exposure is
+// flat may supervision stop; durable sessions are never ended or recreated.
+const PRESERVING_PHASE_ORDER = SUBSEQUENT_PHASE_ORDER.flatMap((phase) =>
+  phase === "drain" ? ["fence-acquire", "exposure-drain", "drain"] :
+  phase === "fence-acquire" ? [] : [phase],
+);
+const phaseOrder = (subsequent = false, preserveSessions = false) =>
+  preserveSessions ? PRESERVING_PHASE_ORDER :
   subsequent ? SUBSEQUENT_PHASE_ORDER : PHASE_ORDER;
 const AUX_PHASES = ["rollback-verify"];
 const PREDECESSOR_KINDS = ["packaged-release", "legacy-checkout"];
@@ -129,7 +137,7 @@ function verifyAuditChain(receipts) {
     if (sha256 !== digest(payload)) problems.push("RECEIPT_DIGEST:" + fileName);
     if (!["PASS", "HOLD"].includes(receipt.status))
       problems.push("RECEIPT_STATUS:" + fileName);
-    if (!SUBSEQUENT_PHASE_ORDER.concat(PHASE_ORDER, AUX_PHASES).includes(receipt.phase))
+    if (!PRESERVING_PHASE_ORDER.concat(SUBSEQUENT_PHASE_ORDER, PHASE_ORDER, AUX_PHASES).includes(receipt.phase))
       problems.push("RECEIPT_PHASE:" + fileName);
     if (
       !receipt.operatorLabel ||
@@ -181,14 +189,14 @@ function passMap(receipts) {
 }
 
 /** The first phase in order that has not yet recorded a PASS receipt. */
-function nextPhase(receipts, subsequent = false) {
+function nextPhase(receipts, subsequent = false, preserveSessions = false) {
   const passed = passMap(receipts);
-  return phaseOrder(subsequent).find((phase) => !passed.has(phase)) ?? null;
+  return phaseOrder(subsequent, preserveSessions).find((phase) => !passed.has(phase)) ?? null;
 }
 
 /** Pure decision whether `phase` may run given the receipt history. */
-function canRunPhase(receipts, phase, subsequent = false) {
-  const order = phaseOrder(subsequent);
+function canRunPhase(receipts, phase, subsequent = false, preserveSessions = false) {
+  const order = phaseOrder(subsequent, preserveSessions);
   if (!order.includes(phase) && !AUX_PHASES.includes(phase))
     return { ok: false, reason: "UNKNOWN_PHASE" };
   if (receipts.some(({ receipt }) =>
@@ -213,7 +221,7 @@ function canRunPhase(receipts, phase, subsequent = false) {
       return { ok: false, reason: "FENCE_ALREADY_RELEASED" };
     return { ok: true };
   }
-  const expected = nextPhase(receipts, subsequent);
+  const expected = nextPhase(receipts, subsequent, preserveSessions);
   if (expected !== phase)
     return {
       ok: false,
@@ -316,6 +324,13 @@ function validateContext(ctx) {
     problems.push("RUNTIME_ACTIVATION_FILE_INVALID");
   if (!ctx.health || typeof ctx.health.probeFile !== "string")
     problems.push("HEALTH_PROBE_FILE_INVALID");
+  if (ctx.preserveSessions !== undefined && typeof ctx.preserveSessions !== "boolean")
+    problems.push("PRESERVE_SESSIONS_MODE_INVALID");
+  if (ctx.preserveSessions === true &&
+      (ctx.subsequentRelease !== true ||
+       !Array.isArray(ctx.migration?.expectedPending) ||
+       ctx.migration.expectedPending.length !== 0))
+    problems.push("PRESERVE_SESSIONS_REQUIRES_SUBSEQUENT_NO_SCHEMA_CHANGE");
   const migration = ctx.migration ?? null;
   if (
     !migration ||
@@ -433,7 +448,60 @@ function readPrivateJson(file, what) {
   }
 }
 
-async function maintenanceDrainEvidence(apiRoot) {
+// Private audit records carry hashes, never user/account/session identifiers.
+// Only ACTIVE sessions may regain entry eligibility when the fence opens.
+// A session ended or paused by its owner during the window is not revived.
+async function readActiveSessionAuthority(client) {
+  const rows = (await client.query(`
+    SELECT s.id::text AS id, s.user_id::text AS owner,
+      s.broker_connection_id::text AS connection,
+      s.execution_mode::text AS mode, s.authority_generation::text AS generation,
+      COALESCE(c.id IS NOT NULL AND c.user_id=s.user_id AND c.deleted_at IS NULL
+        AND c.account_type IN ('DEMO','LIVE'), false) AS bound,
+      COALESCE(c.status='CONNECTED' AND
+        (c.broker_id='paper-broker' OR
+         (c.credential_status='VERIFIED' AND c.authorization_status='ACTIVE')), false) AS ready
+    FROM trading.trading_sessions s
+    LEFT JOIN broker.broker_connections c ON c.id=s.broker_connection_id
+    WHERE s.status='ACTIVE'
+    ORDER BY s.id
+  `)).rows;
+  return {
+    count: rows.length,
+    invalidBindings: rows.filter(r => !r.bound || !r.id || !r.owner || !r.connection ||
+      !["PAPER_ONLY","SEMI_AUTO","FULL_AUTO"].includes(r.mode) ||
+      !/^[1-9][0-9]*$/.test(r.generation ?? "")).length,
+    unreadyBindings: rows.filter(r => !r.ready).length,
+    authorityHashes: rows.map(({ id, owner, connection, mode, generation }) =>
+      digest({id, owner, connection, mode, generation})).sort(),
+  };
+}
+
+function preservedSessionBlockers(baseline, current) {
+  if (!baseline || !Array.isArray(baseline.authorityHashes) ||
+      !Number.isSafeInteger(baseline.count) ||
+      baseline.count !== baseline.authorityHashes.length ||
+      baseline.invalidBindings !== 0 ||
+      baseline.authorityHashes.some(h => !isHex64(h)) ||
+      new Set(baseline.authorityHashes).size !== baseline.count)
+    return ["PRESERVED_SESSION_BASELINE_UNPROVEN"];
+  if (!current || !Array.isArray(current.authorityHashes) ||
+      !Number.isSafeInteger(current.count) ||
+      current.count !== current.authorityHashes.length ||
+      current.invalidBindings !== 0 ||
+      current.authorityHashes.some(h => !isHex64(h)) ||
+      new Set(current.authorityHashes).size !== current.count)
+    return ["PRESERVED_SESSION_CURRENT_STATE_UNPROVEN"];
+  const original = new Set(baseline.authorityHashes);
+  const blockers = [];
+  if (current.authorityHashes.some(h => !original.has(h)))
+    blockers.push("PRESERVED_SESSION_AUTHORITY_CHANGED");
+  if (current.unreadyBindings !== 0)
+    blockers.push("PRESERVED_ACTIVE_BROKER_NOT_READY");
+  return blockers;
+}
+
+async function maintenanceDrainEvidence(apiRoot, preserveSessions = false) {
   return withClient(apiRoot, async (client) => {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     try {
@@ -450,7 +518,8 @@ async function maintenanceDrainEvidence(apiRoot) {
       const fence = await client.query(
         'SELECT revision::text, operator_token IS NOT NULL AS held, operator_label AS "operatorLabel" FROM trading.maintenance_admission WHERE id=1',
       );
-      return { counts: result.rows[0], fence: fence.rows[0] ?? null };
+      const sessionAuthority = preserveSessions ? await readActiveSessionAuthority(client) : null;
+      return { counts: result.rows[0], fence: fence.rows[0] ?? null, sessionAuthority };
     } finally {
       await client.query("ROLLBACK").catch(() => {});
     }
@@ -614,6 +683,29 @@ function loadExistingFence(ctx) {
   return { revision: String(record.revision), token: record.token };
 }
 
+// A separate, read-only gate precedes stopping the old protection workers.
+// Local database flatness alone is not native broker proof; the protected
+// operator instructions also require current broker-native read-only review.
+async function runExposureDrain(ctx, roots) {
+  const tokenRecord = readFenceToken(ctx.auditDir);
+  const db = await maintenanceDrainEvidence(roots.apiRoot, true);
+  const owned = await withClient(roots.apiRoot, (client) =>
+    verifyExistingFence(ctx, client, tokenRecord));
+  const blockers = [];
+  if (!owned || db.fence?.held !== true || String(db.fence.revision) !== String(tokenRecord.revision))
+    blockers.push("EXPOSURE_DRAIN_FENCE_UNPROVEN");
+  for (const key of ["open_or_pending_trades", "inflight_orders"])
+    if (db.counts?.[key] !== 0) blockers.push("EXPOSURE_DRAIN_NONZERO:" + key);
+  if (db.counts?.reconciliation_pending_orders !== ctx.adjudication.expectedExceptions)
+    blockers.push("EXPOSURE_DRAIN_RECONCILIATION_RESIDUE_CHANGED");
+  if (db.sessionAuthority?.invalidBindings !== 0)
+    blockers.push("EXPOSURE_DRAIN_SESSION_BINDING_UNPROVEN");
+  return blockers.length ? {status:"HOLD", blockers, protectionWorkersMustRemainRunning:true} :
+    {status:"PASS", fenceRevision:String(tokenRecord.revision),
+      nonEndedSessions:db.counts.non_ended_sessions,
+      nativeBrokerReview:"REQUIRED_BEFORE_STOPPING_PROTECTION_WORKERS"};
+}
+
 function runDrain(ctx, roots) {
   const verify = require("./maintenance-verify.cjs");
   const processes = readPrivateJson(
@@ -627,7 +719,7 @@ function runDrain(ctx, roots) {
   const ingressVerdict = verify.verifyIngressDrain(ingress, {
     expectedServices: ctx.drain.expectedServices,
   });
-  const evidence = maintenanceDrainEvidence(roots.apiRoot);
+  const evidence = maintenanceDrainEvidence(roots.apiRoot, ctx.preserveSessions === true);
   return evidence.then(async (db) => {
     const blockers = [
       ...(worker.blockers ?? []),
@@ -640,9 +732,26 @@ function runDrain(ctx, roots) {
       "inflight_orders",
       "unexpired_grants",
       "unexpired_confirmations",
-    ])
+    ]) {
+      if (ctx.preserveSessions && field === "non_ended_sessions") {
+        if (!Number.isSafeInteger(counts[field]) || counts[field] < 0)
+          blockers.push("DB_DRAIN_COUNT_INVALID:" + field);
+        continue;
+      }
       if (counts[field] !== 0) blockers.push("DB_DRAIN_NONZERO:" + field);
-    if (db.fence?.held === true && ctx.existingFenceTokenFile) {
+    }
+    if (ctx.preserveSessions) {
+      const tokenRecord = readFenceToken(ctx.auditDir);
+      const owned = await withClient(roots.apiRoot, (client) =>
+        verifyExistingFence(ctx, client, tokenRecord));
+      const exposure = latestPassReceipt(loadReceipts(ctx.auditDir).receipts, "exposure-drain");
+      if (!owned || db.fence?.held !== true ||
+          String(db.fence.revision) !== String(tokenRecord.revision) ||
+          exposure?.evidence?.fenceRevision !== String(tokenRecord.revision))
+        blockers.push("PRESERVED_DRAIN_FENCE_UNPROVEN");
+      const fence = latestPassReceipt(loadReceipts(ctx.auditDir).receipts, "fence-acquire");
+      blockers.push(...preservedSessionBlockers(fence?.evidence?.sessionAuthority, db.sessionAuthority));
+    } else if (db.fence?.held === true && ctx.existingFenceTokenFile) {
       const record = loadExistingFence(ctx);
       const owned = await withClient(roots.apiRoot, (client) =>
         verifyExistingFence(ctx, client, record),
@@ -661,11 +770,24 @@ function runDrain(ctx, roots) {
           status: "PASS",
           processes: worker.processes,
           reconciliationPendingOrders: counts.reconciliation_pending_orders,
+          ...(ctx.preserveSessions ? {
+            sessionPolicy:"PRESERVE_DURABLE_AUTHORITY",
+            nonEndedSessions:counts.non_ended_sessions,
+            sessionAuthority:db.sessionAuthority,
+          } : {}),
         };
   });
 }
 
 async function runFenceAcquire(ctx, roots) {
+  if (ctx.preserveSessions) {
+    const predecessorBlockers = verifyPredecessorRuntime(ctx);
+    if (predecessorBlockers.length) return {status:"HOLD",blockers:predecessorBlockers};
+    const ledger = await readMigrationLedger(roots.apiRoot);
+    const { assertLedger } = require("./migration-ledger-contract.cjs");
+    try { assertLedger(loadCompiledMigrationInventory(roots.distRoot), ledger); }
+    catch { return {status:"HOLD",blockers:["PRESERVE_SESSIONS_REQUIRES_EXACT_NO_PENDING_MIGRATION_LEDGER"]}; }
+  }
   const existing = ctx.existingFenceTokenFile ? loadExistingFence(ctx) : null;
   const token = existing?.token ?? crypto.randomUUID();
   const result = await withClient(roots.apiRoot, async (client) => {
@@ -682,8 +804,9 @@ async function runFenceAcquire(ctx, roots) {
           !(await verifyExistingFence(ctx, client, existing))
         )
           throw new Error("EXISTING_FENCE_OWNERSHIP_UNPROVEN");
+        const sessionAuthority = ctx.preserveSessions ? await readActiveSessionAuthority(client) : null;
         await client.query("COMMIT");
-        return { revision: existing.revision, adopted: true };
+        return { revision: existing.revision, adopted: true, sessionAuthority };
       }
       if (current.rows[0].held)
         throw new Error("MAINTENANCE_FENCE_ALREADY_HELD");
@@ -691,8 +814,11 @@ async function runFenceAcquire(ctx, roots) {
         "SELECT trading.acquire_maintenance_admission($1,$2,$3) AS revision",
         [current.rows[0].revision, token, ctx.operatorLabel],
       );
+      const sessionAuthority = ctx.preserveSessions ? await readActiveSessionAuthority(client) : null;
+      if (sessionAuthority && sessionAuthority.invalidBindings !== 0)
+        throw new Error("PRESERVED_SESSION_BASELINE_UNPROVEN");
       await client.query("COMMIT");
-      return { revision: String(acquired.rows[0].revision) };
+      return { revision: String(acquired.rows[0].revision), sessionAuthority };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
       throw error;
@@ -717,6 +843,7 @@ async function runFenceAcquire(ctx, roots) {
     revision: result.revision,
     operatorLabel: ctx.operatorLabel,
     adopted: result.adopted === true,
+    ...(ctx.preserveSessions ? {sessionAuthority:result.sessionAuthority} : {}),
     tokenDigest: crypto
       .createHash("sha256")
       .update(result.revision + ":" + token)
@@ -1218,10 +1345,10 @@ function verifySubsequentBackupDump(latest) {
   }
 }
 
-function subsequentAuditOrderBlockers(receipts) {
+function subsequentAuditOrderBlockers(receipts, preserveSessions = false) {
   const prefix = [];
   for (const entry of receipts) {
-    const gate = canRunPhase(prefix, entry.receipt.phase, true);
+    const gate = canRunPhase(prefix, entry.receipt.phase, true, preserveSessions);
     if (!gate.ok) return ["SUBSEQUENT_AUDIT_PHASE_ORDER:" + entry.receipt.phase];
     prefix.push(entry);
   }
@@ -1454,17 +1581,25 @@ async function runHealthVerify(ctx, roots) {
         "SELECT operator_token IS NOT NULL AS held FROM trading.maintenance_admission WHERE id=1",
       );
       const accounts = await client.query(verify.readinessEvidenceSql());
-      return { fence: fence.rows[0] ?? null, accounts: accounts.rows };
+      const sessionAuthority = ctx.preserveSessions ? await readActiveSessionAuthority(client) : null;
+      return { fence: fence.rows[0] ?? null, accounts: accounts.rows, sessionAuthority };
     } finally {
       await client.query("ROLLBACK").catch(() => {});
     }
   });
   // The fence is intentionally still held during health verification; the
   // readiness proof here is the per-account DEMO/LIVE evidence.
-  return verify.verifyDeploymentReadiness(
+  const readiness = verify.verifyDeploymentReadiness(
     { probes, fence: evidence.fence, accounts: evidence.accounts },
-    { requireFenceReleased: false },
+    { requireFenceReleased: false, preserveSessions: ctx.preserveSessions === true },
   );
+  if (!ctx.preserveSessions) return readiness;
+  const drain = latestPassReceipt(loadReceipts(ctx.auditDir).receipts, "drain");
+  const blockers = [...(readiness.blockers ?? []),
+    ...preservedSessionBlockers(drain?.evidence?.sessionAuthority, evidence.sessionAuthority)];
+  if (evidence.fence?.held !== true) blockers.push("PRESERVED_HEALTH_FENCE_NOT_HELD");
+  return blockers.length ? { status:"HOLD", blockers:[...new Set(blockers)] } :
+    {...readiness, preservedActiveSessions:evidence.sessionAuthority.count};
 }
 
 function latestPassReceipt(receipts, phase) {
@@ -1672,14 +1807,27 @@ async function runFenceRelease(ctx, roots) {
           fence: { held: true },
           accounts: (await client.query(verify.readinessEvidenceSql())).rows,
         },
-        { requireFenceReleased: false },
+        { requireFenceReleased: false, preserveSessions: ctx.preserveSessions === true },
       );
       const blockers = [
         ...(accounting.blockers ?? []),
         ...(readiness.blockers ?? []),
       ];
-      for (const [key, value] of Object.entries(counts))
+      for (const [key, value] of Object.entries(counts)) {
+        if (ctx.preserveSessions && key === "non_ended_sessions") {
+          if (!Number.isSafeInteger(value) || value < 0)
+            blockers.push("PRE_RELEASE_DRAIN_COUNT_INVALID:" + key);
+          continue;
+        }
         if (value !== 0) blockers.push("PRE_RELEASE_DRAIN:" + key);
+      }
+      let preservedActiveSessions = 0;
+      if (ctx.preserveSessions) {
+        const drain = latestPassReceipt(loadReceipts(ctx.auditDir).receipts, "drain");
+        const current = await readActiveSessionAuthority(client);
+        blockers.push(...preservedSessionBlockers(drain?.evidence?.sessionAuthority, current));
+        preservedActiveSessions = current.count;
+      }
       if (evidence.unresolvedOrders !== ctx.adjudication.expectedExceptions)
         blockers.push("PRE_RELEASE_EXCEPTION_RESIDUE_CHANGED");
       if (
@@ -1724,10 +1872,13 @@ async function runFenceRelease(ctx, roots) {
         accounts: readiness.accounts,
         dispositionedOrders: evidence.disposedOrders ?? 0,
         preservedExceptions: evidence.unresolvedOrders,
+        ...(ctx.preserveSessions ? {preservedActiveSessions, sessionPolicy:"UNCHANGED_DURABLE_AUTHORITY"} : {}),
         note:
-          ctx.mode === "production"
-            ? "Trading admission re-enabled; DEMO/LIVE sessions start manually by the owner only."
-            : "Disposable rehearsal only; no trading session starts.",
+          ctx.preserveSessions
+            ? "Admission re-enabled for unchanged, previously ACTIVE sessions only; no session created, resumed or promoted by maintenance."
+            : ctx.mode === "production"
+              ? "Trading admission re-enabled; DEMO/LIVE sessions start manually by the owner only."
+              : "Disposable rehearsal only; no trading session starts.",
       };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
@@ -1935,6 +2086,8 @@ function usage() {
     "       production-maintenance-orchestrator.cjs --context FILE --verify-audit",
     "       production-maintenance-orchestrator.cjs --context FILE --audit-report",
     "       add --subsequent-release only with a context explicitly enabling subsequentRelease",
+    "       add --preserve-sessions only with preserveSessions=true and no pending migrations",
+    "session-preserving phases: " + PRESERVING_PHASE_ORDER.join(", "),
     "initial phases: " + PHASE_ORDER.join(", ") + ", " + AUX_PHASES.join(", "),
     "subsequent phases: " + SUBSEQUENT_PHASE_ORDER.join(", ") + ", " + AUX_PHASES.join(", "),
     "exit:   0 PASS, 12 HOLD, 64 usage",
@@ -1956,13 +2109,18 @@ async function main() {
     process.exitCode = HOLD_EXIT;
     return;
   }
+  if (argv.includes("--preserve-sessions") !== (ctx.preserveSessions === true)) {
+    process.stdout.write(JSON.stringify({status:"HOLD",blockers:["PRESERVE_SESSIONS_FLAG_CONTEXT_MISMATCH"]}) + "\n");
+    process.exitCode = HOLD_EXIT;
+    return;
+  }
   ctx.__startedAt = Date.now();
   ctx.__contextDigest = digest({ ...ctx, __startedAt: undefined });
   if (argv.includes("--verify-audit")) {
     const { receipts } = loadReceipts(ctx.auditDir);
     const problems = verifyAuditChain(receipts);
     if (ctx.subsequentRelease) {
-      problems.push(...subsequentAuditOrderBlockers(receipts));
+      problems.push(...subsequentAuditOrderBlockers(receipts, ctx.preserveSessions === true));
       if (receipts.some((r) => r.receipt.contextDigest !== ctx.__contextDigest))
         problems.push("AUDIT_CONTEXT_CHANGED");
     }
@@ -1984,7 +2142,7 @@ async function main() {
     const { receipts } = loadReceipts(ctx.auditDir);
     const problems = verifyAuditChain(receipts);
     if (ctx.subsequentRelease) {
-      problems.push(...subsequentAuditOrderBlockers(receipts));
+      problems.push(...subsequentAuditOrderBlockers(receipts, ctx.preserveSessions === true));
       if (receipts.some((r) => r.receipt.contextDigest !== ctx.__contextDigest))
         problems.push("AUDIT_CONTEXT_CHANGED");
     }
@@ -1995,7 +2153,7 @@ async function main() {
           operatorLabel: ctx.operatorLabel,
           approvedSha: ctx.approvedSha,
           mode: ctx.mode,
-          windowKind: ctx.subsequentRelease ? "subsequent" : "initial",
+          windowKind: ctx.preserveSessions ? "session-preserving" : ctx.subsequentRelease ? "subsequent" : "initial",
           phases: receipts.map((r) => ({
             index: r.receipt.index,
             phase: r.receipt.phase,
@@ -2032,7 +2190,7 @@ async function main() {
   if (receipts.some((r) => r.receipt.contextDigest !== ctx.__contextDigest))
     chainProblems.push("AUDIT_CONTEXT_CHANGED");
   if (ctx.subsequentRelease)
-    chainProblems.push(...subsequentAuditOrderBlockers(receipts));
+    chainProblems.push(...subsequentAuditOrderBlockers(receipts, ctx.preserveSessions === true));
   if (chainProblems.length) {
     process.stdout.write(
       JSON.stringify({
@@ -2044,7 +2202,7 @@ async function main() {
     process.exitCode = HOLD_EXIT;
     return;
   }
-  const gate = canRunPhase(receipts, phase, ctx.subsequentRelease === true);
+  const gate = canRunPhase(receipts, phase, ctx.subsequentRelease === true, ctx.preserveSessions === true);
   if (!gate.ok) {
     const verdict = { phase, status: "HOLD", blockers: [gate.reason] };
     if (gate.expected) verdict.expectedPhase = gate.expected;
@@ -2082,6 +2240,7 @@ async function main() {
     preverify: () => Promise.resolve(runPreverify(ctx, roots)),
     backup: () => Promise.resolve(runBackup(ctx)),
     drain: () => runDrain(ctx, roots),
+    "exposure-drain": () => runExposureDrain(ctx, roots),
     "fence-acquire": () => runFenceAcquire(ctx, roots),
     "migrate-apply": () => runMigrateApply(ctx, roots),
     "adjudicate-preview": () => runAdjudicatePreview(ctx, roots, phase),
@@ -2141,6 +2300,8 @@ async function main() {
 module.exports = {
   PHASE_ORDER,
   SUBSEQUENT_PHASE_ORDER,
+  PRESERVING_PHASE_ORDER,
+  preservedSessionBlockers,
   subsequentBaselineBlockers,
   subsequentProofBlockers,
   subsequentBackupBlockers,

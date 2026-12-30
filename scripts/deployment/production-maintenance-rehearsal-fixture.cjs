@@ -204,7 +204,7 @@ async function seedDatabase(client, reseed) {
     commission numeric(18,8),swap numeric(18,8),external_position_id text,
     external_order_id text,opened_at timestamptz,closed_at timestamptz,updated_at timestamptz)`);
   await client.query(
-    "CREATE TABLE trading.trading_sessions (status text, broker_connection_id uuid)",
+    "CREATE TABLE trading.trading_sessions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL, status text, broker_connection_id uuid, execution_mode text NOT NULL DEFAULT 'PAPER_ONLY', authority_generation integer NOT NULL DEFAULT 1)",
   );
   await client.query(
     "CREATE TABLE trading.risk_grants (status text, expires_at timestamptz)",
@@ -262,8 +262,8 @@ async function seedCohort(client, state) {
     ACCOUNT_FIELDS.map((k) => live[k]),
   );
   await client.query(
-    "INSERT INTO trading.trading_sessions (status, broker_connection_id) VALUES ('ENDED', $1)",
-    [connection],
+    "INSERT INTO trading.trading_sessions (status, broker_connection_id, user_id) VALUES ('ENDED', $1, $2)",
+    [connection, owner],
   );
 
   const now = Date.now();

@@ -1662,6 +1662,33 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
     });
   });
 
+  describe('durable DEMO scheduler recovery', () => {
+    it('does not recover any scheduler jobs when maintenance is fenced', async () => {
+      queryPolicyDatabase.mockResolvedValueOnce([{ open: false }]);
+      const heal = jest.spyOn(service, 'getAutomationRuntimeStatus');
+      await service['recoverActiveDemoSchedulerJobs']();
+      expect(heal).not.toHaveBeenCalled();
+      expect(queryPolicyDatabase).toHaveBeenCalledTimes(1);
+    });
+
+    it('recovers only the existing selected DEMO session via the identity-bound path', async () => {
+      queryPolicyDatabase
+        .mockResolvedValueOnce([{ open: true }])
+        .mockResolvedValueOnce([{ id: 'session-1', user_id: 'user-1' }])
+        .mockResolvedValueOnce([{ open: true }]);
+      const heal = jest
+        .spyOn(service, 'getAutomationRuntimeStatus')
+        .mockImplementation(async () => {
+          throw new Error('synthetic scheduler unavailable');
+        });
+      await service['recoverActiveDemoSchedulerJobs']();
+      expect(queryPolicyDatabase.mock.calls[1][0]).toContain("c.account_type='DEMO'");
+      expect(queryPolicyDatabase.mock.calls[1][0]).toContain("s.status='ACTIVE'");
+      expect(heal).toHaveBeenCalledWith('user-1', 'session-1');
+      expect(executionService.startSession).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getAutomationRuntimeStatus()', () => {
     it('returns the registered paper scheduler runtime', async () => {
       const status = await service.getAutomationRuntimeStatus('user-1', 'session-1');

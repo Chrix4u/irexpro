@@ -470,6 +470,7 @@ const HEALTH_SERVICES = ["apiLive", "apiReady", "web", "admin", "ai"];
 /** Pure classification of health probes + per-account-type readiness. */
 function verifyDeploymentReadiness(evidence, options) {
   const requireFenceReleased = options?.requireFenceReleased ?? true;
+  const preserveSessions = options?.preserveSessions === true;
   const blockers = [];
   if (!evidence || typeof evidence !== "object")
     return { status: "HOLD", blockers: ["READINESS_EVIDENCE_MISSING"] };
@@ -485,7 +486,7 @@ function verifyDeploymentReadiness(evidence, options) {
       blockers.push("MAINTENANCE_FENCE_STILL_HELD");
   }
   const accounts = evidence.accounts;
-  if (!Array.isArray(accounts) || accounts.length === 0)
+  if (!Array.isArray(accounts) || (!preserveSessions && accounts.length === 0))
     blockers.push("ACCOUNT_READINESS_EVIDENCE_MISSING");
   else {
     const seen = new Set();
@@ -502,16 +503,19 @@ function verifyDeploymentReadiness(evidence, options) {
       )
         blockers.push("ACCOUNT_CONNECTIONS_INVALID:" + type);
       else {
-        if (account.connected !== account.connections)
+        if (!preserveSessions && account.connected !== account.connections)
           blockers.push("ACCOUNT_NOT_CONNECTED:" + type);
-        if (account.credentialsVerified !== account.connections)
+        if (!preserveSessions && account.credentialsVerified !== account.connections)
           blockers.push("ACCOUNT_CREDENTIALS_NOT_VERIFIED:" + type);
       }
-      if (account.nonEndedSessions !== 0)
+      if (preserveSessions && account.activeUnreadySessions !== 0)
+        blockers.push("ACTIVE_ACCOUNT_NOT_READY:" + type);
+      if (!Number.isSafeInteger(account.nonEndedSessions) || account.nonEndedSessions < 0 ||
+          (!preserveSessions && account.nonEndedSessions !== 0))
         blockers.push("ACCOUNT_SESSION_ACTIVE_DURING_READINESS:" + type);
     }
     for (const type of ["DEMO", "LIVE"])
-      if (!seen.has(type)) blockers.push("ACCOUNT_TYPE_ABSENT:" + type);
+      if (!preserveSessions && !seen.has(type)) blockers.push("ACCOUNT_TYPE_ABSENT:" + type);
   }
   return blockers.length
     ? { status: "HOLD", blockers: [...new Set(blockers)] }
@@ -535,7 +539,14 @@ function readinessEvidenceSql() {
            SELECT 1 FROM broker.broker_connections c2
            WHERE c2.id = s.broker_connection_id
              AND c2.account_type = c.account_type
-             AND c2.deleted_at IS NULL)) AS "nonEndedSessions"
+             AND c2.deleted_at IS NULL)) AS "nonEndedSessions",
+      (SELECT count(*)::int FROM trading.trading_sessions s
+        JOIN broker.broker_connections c2 ON s.broker_connection_id=c2.id
+        WHERE s.status='ACTIVE' AND c2.account_type=c.account_type
+          AND NOT COALESCE(c2.deleted_at IS NULL AND s.user_id=c2.user_id AND
+            c2.status='CONNECTED' AND (c2.broker_id='paper-broker' OR
+            (c2.credential_status='VERIFIED' AND c2.authorization_status='ACTIVE')),false))
+        AS "activeUnreadySessions"
     FROM broker.broker_connections c
     WHERE c.account_type IN ('DEMO','LIVE') AND c.deleted_at IS NULL
     GROUP BY c.account_type ORDER BY c.account_type
@@ -607,7 +618,7 @@ function parseArgs(argv) {
       i++;
       continue;
     }
-    if (next === undefined) {
+    if (next === undefined || next.startsWith("--")) {
       args[key.slice(2)] = true;
       continue;
     }
@@ -626,7 +637,7 @@ function usage() {
     "  drain:      --process-state FILE --ingress-state FILE [--process-name-prefix P]",
     "  fence:      --expected-revision N [--expected-owner-label L]",
     "  accounting: (database evidence only)",
-    "  readiness:  --probe-file FILE [--allow-fence-held]",
+    "  readiness:  --probe-file FILE [--allow-fence-held] [--preserve-sessions]",
     "  --self-test runs the pure-logic unit tests",
   ].join("\n");
 }
@@ -739,7 +750,7 @@ async function runDomain(args) {
   });
   return verifyDeploymentReadiness(
     { probes, fence: accounts.fence, accounts: accounts.accounts },
-    { requireFenceReleased: !args["allow-fence-held"] },
+    { requireFenceReleased: !args["allow-fence-held"], preserveSessions: args["preserve-sessions"] === true },
   );
 }
 
@@ -1067,6 +1078,9 @@ function selfTest() {
     "PASS",
   );
 
+  const preservedAccounts = okAccounts.map(a => ({...a, nonEndedSessions: 2, activeUnreadySessions: 0}));
+  assert.equal(verifyDeploymentReadiness({probes: okProbes, fence:{held:false}, accounts:preservedAccounts}, {preserveSessions:true}).status, "PASS");
+  assert.equal(verifyDeploymentReadiness({probes: okProbes, fence:{held:false}, accounts:preservedAccounts.map(a=>({...a, activeUnreadySessions:1}))}, {preserveSessions:true}).status, "HOLD");
   process.stdout.write("maintenance-verify self-test OK\n");
 }
 

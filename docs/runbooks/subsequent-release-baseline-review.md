@@ -73,3 +73,29 @@ The proposed protected `Production Maintenance (Protected)` workflow now offers 
    database and all four service paths and health before the orchestrator
    releases its verified fence. Do not start a trading session, change
    safeguards, or alter broker positions as part of recovery.
+
+
+### Routine updates without ending user sessions
+
+For a subsequent release with an exact, fully applied migration ledger, the
+operator package defaults to the session-preserving admission policy. It verifies
+the predecessor runtime and fences new exposure and session activation **before**
+workers are stopped. Existing protection and reconciliation workers remain online
+while open or uncertain exposure drains naturally. A HOLD is not permission to
+force-close a position, terminate an owner session, stop protection, or fabricate
+a broker readback. Verify broker-native flatness using independent read-only evidence
+before executing the reviewed stop/switch procedure.
+
+Durable ACTIVE session identity, connection, mode and authority generation are
+recorded as private hashes at fence acquisition and rechecked at drain, health
+and locked release. Session removal by an owner is permitted; a new or altered
+ACTIVE session is not. Previously paused or ended sessions are never activated by
+maintenance. Idle disconnected accounts do not prevent readiness solely because
+they have no connected broker; active broker bindings still require proof.
+No-schema-change legacy predecessors are eligible only after exact predecessor
+runtime and migration-ledger proof. Initial historical reconciliation and any
+schema-changing release retain the stricter maintenance policy. A prolonged
+exposure HOLD retains the predecessor protection runtime; the reviewed abort/
+rollback procedure remains required to reopen admission if a window is abandoned.
+This is session continuity with a bounded flat-exposure cutover, not a certified
+zero-downtime handoff of open positions.
