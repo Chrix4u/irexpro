@@ -1,4 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../runtime-handover/order-runtime-operation.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, LessThan, MoreThan, Not, Repository } from 'typeorm';
 import { BrokerConnection } from '../../broker/entities/broker-connection.entity';
@@ -266,6 +270,9 @@ export class StateReconciliationService {
     @InjectRepository(RiskGrant)
     private readonly riskGrantRepo: Repository<RiskGrant>,
     private readonly allocationService: AllocationService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOperations?: OrderRuntimeOperationService,
   ) {}
 
   private async recoverTimedOutProviderPositions(
@@ -377,6 +384,19 @@ export class StateReconciliationService {
   }
 
   async runForConnection(connection: BrokerConnection): Promise<ReconciliationRunOutcome> {
+    // Direct callers and the periodic owner cycle share the same durable
+    // ownership fence; no reconciliation records or provider reads on a
+    // standby/non-owner process.
+    if (this.runtimeOperations)
+      return this.runtimeOperations.withAccountWork(connection.id, () =>
+        this.runOwnedConnection(connection),
+      );
+    return this.runOwnedConnection(connection);
+  }
+
+  private async runOwnedConnection(
+    connection: BrokerConnection,
+  ): Promise<ReconciliationRunOutcome> {
     const run = await this.persistence.createRun({
       userId: connection.userId,
       brokerConnectionId: connection.id,
@@ -930,7 +950,47 @@ export class StateReconciliationService {
               modifications.newTakeProfit = trade.takeProfit;
             }
             if (modifications.newStopLoss || modifications.newTakeProfit) {
-              await adapter.modifyOrder(position.externalOrderId, modifications);
+              if (this.runtimeOperations) {
+                // The earlier state recovery may have promoted PENDING to
+                // OPEN. Re-read current trade authority before a native
+                // repair; an old receipt or legacy order reference is not
+                // permission to change an unrelated position.
+                const current = await this.tradeRepo.findOne({
+                  where: {
+                    id: trade.id,
+                    userId: connection.userId,
+                    brokerConnectionId: connection.id,
+                    status: TradeStatus.OPEN,
+                  },
+                });
+                if (
+                  !current ||
+                  current.status !== TradeStatus.OPEN ||
+                  current.externalPositionId !== position.externalOrderId ||
+                  !current.stopLoss ||
+                  !current.takeProfit ||
+                  !connection.accountId ||
+                  (connection.accountType !== 'LIVE' && connection.accountType !== 'DEMO')
+                )
+                  throw new Error('Managed state repair native position authority unavailable');
+                await this.runtimeOperations.restoreProtection(
+                  {
+                    identity: {
+                      connectionId: connection.id,
+                      providerAccountId: connection.accountId,
+                      accountMode: connection.accountType,
+                    },
+                    tradeId: current.id,
+                    positionId: current.externalPositionId,
+                    desiredStop: current.stopLoss,
+                    desiredTarget: current.takeProfit,
+                    onlyMissing: true,
+                  },
+                  adapter,
+                );
+              } else {
+                await adapter.modifyOrder(position.externalOrderId, modifications);
+              }
             }
           }
         } catch (err) {

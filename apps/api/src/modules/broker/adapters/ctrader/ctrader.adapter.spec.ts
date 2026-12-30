@@ -1682,6 +1682,55 @@ describe('CTraderAdapter', () => {
         takeProfit: 1.1,
       });
     });
+    it('managed entry refuses a different provider account or environment before sending', async () => {
+      await connectDemo();
+      const order = {
+        idempotencyKey: 'fixture',
+        instrument: 'EUR/USD',
+        direction: 'BUY' as const,
+        lotSize: '0.1',
+        stopLoss: '1.08',
+        takeProfit: '1.1',
+        connectionReference: ACCOUNT_ID,
+      };
+      await expect(
+        adapter.placeOrder(order, { ...expected, providerAccountId: SECOND_ACCOUNT_ID }),
+      ).rejects.toThrow();
+      await expect(
+        adapter.placeOrder(order, { ...expected, accountMode: 'LIVE' }),
+      ).rejects.toThrow();
+      expect(findRequest(server, CTRADER_PAYLOAD_TYPE.NEW_ORDER_REQ)).toBeUndefined();
+    });
+    it('managed close rejects partial sized or wrong native account/side/symbol and submits exact full volume only', async () => {
+      await connectDemo();
+      scriptReconcile([SAMPLE_POSITION], []);
+      const close = {
+        ...expected,
+        positionId: '7654321',
+        instrument: 'EUR/USD',
+        direction: 'BUY' as const,
+        lotSize: '0.1',
+      };
+      await expect(
+        adapter.closeOrder('7654321', '0.01', { ...close, lotSize: '0.01' }),
+      ).rejects.toThrow();
+      await expect(
+        adapter.closeOrder('7654321', '0.1', { ...close, providerAccountId: SECOND_ACCOUNT_ID }),
+      ).rejects.toThrow();
+      await expect(
+        adapter.closeOrder('7654321', '0.1', { ...close, direction: 'SELL' }),
+      ).rejects.toThrow();
+      await expect(
+        adapter.closeOrder('7654321', '0.1', { ...close, instrument: 'GBPUSD' }),
+      ).rejects.toThrow();
+      expect(findRequest(server, CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ)).toBeUndefined();
+      await adapter.closeOrder('7654321', '0.1', close);
+      expect(findRequest(server, CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ)?.payload).toMatchObject({
+        positionId: 7654321,
+        volume: 1000000,
+        ctidTraderAccountId: Number(ACCOUNT_ID),
+      });
+    });
     it('rejects raw working orders, even those omitted by normalized listOrders', async () => {
       scriptReconcile([SAMPLE_POSITION], [{ orderId: 999, orderType: 999, orderStatus: 999 }]);
       await connectDemo();

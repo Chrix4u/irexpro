@@ -7,6 +7,15 @@ const account = randomUUID(),
   other = randomUUID(),
   operation = randomUUID();
 const permit = { connectionId: account, generation: 1, operationId: operation };
+const closeIdentity = {
+  connectionId: account,
+  providerAccountId: 'fixture',
+  accountMode: 'LIVE',
+  positionId: 'position',
+  instrument: 'EURUSD',
+  direction: 'BUY',
+  lotSize: '0.05',
+};
 const denied = { dispatchCertainty: ProviderDispatchCertainty.DEFINITELY_NOT_SENT };
 
 describe('runtime mutation guard', () => {
@@ -25,14 +34,14 @@ describe('runtime mutation guard', () => {
     const { guard, query } = make();
     const dispatch = jest.fn();
     await expect(
-      guard.authorize(account, 'closeOrder', ['position', '0.05']),
+      guard.authorize(account, 'closeOrder', ['position', '0.05', closeIdentity]),
     ).rejects.toMatchObject(denied);
-    await expect(guard.authorize(null, 'closeOrder', ['position', '0.05'])).rejects.toMatchObject(
-      denied,
-    );
+    await expect(
+      guard.authorize(null, 'closeOrder', ['position', '0.05', closeIdentity]),
+    ).rejects.toMatchObject(denied);
     await guard.withPermit(permit, async () => {
       await expect(
-        guard.authorize(other, 'closeOrder', ['position', '0.05']),
+        guard.authorize(other, 'closeOrder', ['position', '0.05', closeIdentity]),
       ).rejects.toMatchObject(denied);
     });
     expect(query).not.toHaveBeenCalled();
@@ -42,26 +51,20 @@ describe('runtime mutation guard', () => {
     const { guard, query, disable } = make();
     await guard.withPermit(permit, async () => {
       await expect(
-        guard.authorize(account, 'closeOrder', ['position', '0.05']),
+        guard.authorize(account, 'closeOrder', ['position', '0.05', closeIdentity]),
       ).resolves.toBeUndefined();
       expect(query.mock.calls[0]).toEqual([
         expect.stringContaining('claim_bound_order_runtime_dispatch'),
-        [
-          account,
-          worker,
-          1,
-          operation,
-          'closeOrder',
-          JSON.stringify({ positionId: 'position', lotSize: '0.05' }),
-        ],
+        [account, worker, 1, operation, 'closeOrder', expect.any(String)],
       ]);
+      expect(JSON.parse(query.mock.calls[0][1][5] as string)).toEqual(closeIdentity);
       disable();
       await expect(
-        guard.authorize(account, 'closeOrder', ['position', '0.05']),
+        guard.authorize(account, 'closeOrder', ['position', '0.05', closeIdentity]),
       ).rejects.toMatchObject(denied);
     });
     await expect(
-      guard.authorize(account, 'closeOrder', ['position', '0.05']),
+      guard.authorize(account, 'closeOrder', ['position', '0.05', closeIdentity]),
     ).rejects.toMatchObject(denied);
   });
   it('refuses unbound mutation methods and implicit close volume before DB admission', async () => {
@@ -135,10 +138,10 @@ describe('runtime mutation guard', () => {
     });
     await guard.withPermit(permit, async () => {
       await expect(
-        guard.authorize(account, 'closeOrder', ['position', '0.05']),
+        guard.authorize(account, 'closeOrder', ['position', '0.05', closeIdentity]),
       ).rejects.toMatchObject(denied);
       await expect(
-        guard.authorize(account, 'closeOrder', ['position', '0.05']),
+        guard.authorize(account, 'closeOrder', ['position', '0.05', closeIdentity]),
       ).rejects.not.toThrow('sensitive db details');
     });
   });
@@ -159,7 +162,7 @@ describe('runtime mutation guard', () => {
       later = (async () => {
         await wait;
         await expect(
-          guard.authorize(account, 'closeOrder', ['position', '0.05']),
+          guard.authorize(account, 'closeOrder', ['position', '0.05', closeIdentity]),
         ).rejects.toMatchObject(denied);
       })();
     });

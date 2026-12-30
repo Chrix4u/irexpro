@@ -1,6 +1,8 @@
 import { ForbiddenException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { BrokerConnection } from '../../broker/entities/broker-connection.entity';
+import { CTRADER_FAMILY_BROKER_IDS } from '../../broker/registry/broker-catalog';
+import type { NativeExposureIdentity } from '../runtime-handover/native-exposure-proof';
 import { BrokerService } from '../../broker/broker.service';
 import { BrokerAdapterRegistry } from '../../broker/adapters/broker-adapter.registry';
 import { CredentialEncryptionService } from '../../broker/services/credential-encryption.service';
@@ -389,7 +391,11 @@ export class ExecutionOrchestrator {
             : intent.providerAction === 'CLOSE_POSITION'
               ? 'CLOSE'
               : null;
-        if (!action || connection.id !== intent.brokerConnectionId)
+        if (
+          !action ||
+          connection.id !== intent.brokerConnectionId ||
+          !this.managedNativeIdentity(connection)
+        )
           throw new RuntimeOrderAdmissionError();
         submission = await this.orderService.submitOrder(
           submissionInput,
@@ -895,6 +901,20 @@ export class ExecutionOrchestrator {
    * with retry + timeout. Credentials are decrypted in-memory, used for the
    * connect handshake, and zeroed immediately afterwards.
    */
+  private managedNativeIdentity(connection: BrokerConnection): NativeExposureIdentity | null {
+    if (
+      !CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId) ||
+      !connection.accountId ||
+      (connection.accountType !== 'LIVE' && connection.accountType !== 'DEMO')
+    )
+      return null;
+    return {
+      connectionId: connection.id,
+      providerAccountId: connection.accountId,
+      accountMode: connection.accountType,
+    };
+  }
+
   private async dispatchToProvider(
     intent: ExecutionIntent,
     connection: BrokerConnection,
@@ -908,6 +928,24 @@ export class ExecutionOrchestrator {
             tag: connection.credentialTag!,
             keyId: connection.encryptionKeyId!,
           });
+
+    const nativeIdentity = this.runtimeOrderOperations
+      ? this.managedNativeIdentity(connection)
+      : null;
+    if (
+      this.runtimeOrderOperations &&
+      (!nativeIdentity || credentials.accountId !== nativeIdentity.providerAccountId)
+    ) {
+      for (const key of Object.keys(credentials))
+        (credentials as unknown as Record<string, unknown>)[key] = null;
+      throw new BrokerAdapterError(
+        BrokerErrorCode.ENVIRONMENT_MISMATCH,
+        'Managed native dispatch credential identity mismatch',
+        undefined,
+        false,
+        ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+      );
+    }
 
     // #291 / correction round 3: dispatch uses the connection-scoped adapter
     // context — the same mutable context connectBroker/healthCheck operate on,
@@ -954,6 +992,14 @@ export class ExecutionOrchestrator {
         if (!intent.providerReferenceId) {
           throw new Error('CLOSE_POSITION intent requires providerReferenceId');
         }
+        if (nativeIdentity)
+          return adapter.closeOrder(intent.providerReferenceId, intent.requestedQuantity, {
+            ...nativeIdentity,
+            positionId: intent.providerReferenceId,
+            instrument: intent.instrument,
+            direction: intent.direction === 'BUY' ? 'SELL' : 'BUY',
+            lotSize: intent.requestedQuantity,
+          });
         return adapter.closeOrder(intent.providerReferenceId, intent.requestedQuantity);
       }
       // Round 7.1 (P0-4 — fail-closed action router): the only entry action
@@ -988,7 +1034,9 @@ export class ExecutionOrchestrator {
         clientOrderId: intent.clientOrderId,
         strategyTimeframe: intent.strategyTimeframe,
       };
-      return adapter.placeOrder(request);
+      return nativeIdentity
+        ? adapter.placeOrder(request, nativeIdentity)
+        : adapter.placeOrder(request);
     };
 
     return this.withRetry(execute);

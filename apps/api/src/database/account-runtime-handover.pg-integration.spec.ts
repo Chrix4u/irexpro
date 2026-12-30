@@ -506,6 +506,7 @@ describe('account runtime handover — real PostgreSQL', () => {
     instrument: 'EURUSD',
     direction: 'BUY',
     lotSize: '0.05',
+    connectionReference: 'native-account',
     stopLoss: '1.09',
     takeProfit: '1.12',
     orderKind: 'MARKET',
@@ -518,12 +519,20 @@ describe('account runtime handover — real PostgreSQL', () => {
       1,
       order,
       kind === 'ENTRY' ? 'placeOrder' : 'closeOrder',
-      JSON.stringify(
-        request ??
-          (kind === 'ENTRY'
-            ? entryRequest(order)
-            : { positionId: 'native-position', lotSize: '0.05' }),
-      ),
+      JSON.stringify({
+        connectionId: account,
+        providerAccountId: 'native-account',
+        accountMode: 'LIVE',
+        ...(kind === 'ENTRY'
+          ? entryRequest(order)
+          : {
+              positionId: 'native-position',
+              lotSize: '0.05',
+              instrument: 'EURUSD',
+              direction: 'BUY',
+            }),
+        ...request,
+      }),
     ]);
   const nativeRepairObservation = (changes: Record<string, unknown> = {}) => ({
     connectionId: account,
@@ -723,6 +732,16 @@ describe('account runtime handover — real PostgreSQL', () => {
         "SELECT status FROM trading.account_runtime_operation_receipts WHERE resource_kind='PROTECTION_REPAIR'",
       ),
     ).toEqual([{ status: 'SETTLED' }]);
+    // State-sweep authority is narrower than full protective repair:
+    // it may not alter a currently present, differing native leg.
+    observedStop = '1.08';
+    await expect(
+      service.restoreProtection({ ...request, onlyMissing: true }, adapter),
+    ).rejects.toThrow();
+    expect(sendCount).toBe(1);
+    observedStop = '1.09';
+    await service.restoreProtection({ ...request, onlyMissing: true }, adapter);
+    expect(sendCount).toBe(1);
     observedStop = '0';
     applyRepair = false;
     await expect(service.restoreProtection(request, adapter)).rejects.toThrow();
@@ -745,6 +764,9 @@ describe('account runtime handover — real PostgreSQL', () => {
     ).rejects.toMatchObject({ code: 'PHO01' });
     await expect(claimOrder(entry.order, 'CLOSE')).rejects.toMatchObject({ code: 'PHO01' });
     for (const mismatch of [
+      { providerAccountId: 'foreign' },
+      { accountMode: 'DEMO' },
+      { connectionId: otherAccount },
       { lotSize: '0.06' },
       { direction: 'SELL' },
       { instrument: 'USDJPY' },
@@ -964,7 +986,10 @@ describe('account runtime handover — real PostgreSQL', () => {
     const value = await service.withOrderOperation(
       { connectionId: account, orderId: f.order, action: 'ENTRY' },
       async () => {
-        await service.guard.authorize(account, 'placeOrder', [entryRequest(f.order)]);
+        await service.guard.authorize(account, 'placeOrder', [
+          entryRequest(f.order),
+          { connectionId: account, providerAccountId: 'native-account', accountMode: 'LIVE' },
+        ]);
         called++;
         await query("UPDATE trading.orders SET status='ACKNOWLEDGED' WHERE id=$1", [f.order]);
         return 'provider-ack';
@@ -986,7 +1011,19 @@ describe('account runtime handover — real PostgreSQL', () => {
     await service.withOrderOperation(
       { connectionId: account, orderId: c.order, action: 'CLOSE' },
       async () => {
-        await service.guard.authorize(account, 'closeOrder', ['native-position-2', '0.05']);
+        await service.guard.authorize(account, 'closeOrder', [
+          'native-position-2',
+          '0.05',
+          {
+            connectionId: account,
+            providerAccountId: 'native-account',
+            accountMode: 'LIVE',
+            positionId: 'native-position-2',
+            instrument: 'EURUSD',
+            direction: 'BUY',
+            lotSize: '0.05',
+          },
+        ]);
         await proveFill(c.order, 'native-position-2');
         await query("UPDATE trading.trades SET status='CLOSED',exit_price=1.11 WHERE id=$1", [
           c.trade,

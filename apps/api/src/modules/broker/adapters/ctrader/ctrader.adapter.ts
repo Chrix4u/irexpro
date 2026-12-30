@@ -79,6 +79,7 @@ import { ExactDecimal } from '../../../../common/utils/exact-decimal';
 import {
   createNativeExposureProof,
   type NativeExposureIdentity,
+  type NativeFullCloseIdentity,
   type NativeExposurePosition,
   type NativeExposureProof,
   type NativeProtectionPosition,
@@ -1165,10 +1166,27 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     };
   }
 
-  async placeOrder(order: BrokerOrderRequest): Promise<BrokerOrderResult> {
+  async placeOrder(
+    order: BrokerOrderRequest,
+    nativeIdentity?: NativeExposureIdentity,
+  ): Promise<BrokerOrderResult> {
     const session = this.resolveSession(order.connectionReference);
     if (!session) throw this.notConnected();
     try {
+      if (
+        nativeIdentity &&
+        (nativeIdentity.connectionId !== this.handoverConnectionId ||
+          nativeIdentity.providerAccountId !== session.accountId ||
+          nativeIdentity.accountMode !== session.env ||
+          order.connectionReference !== nativeIdentity.providerAccountId)
+      )
+        throw new BrokerAdapterError(
+          BrokerErrorCode.ENVIRONMENT_MISMATCH,
+          'Managed native entry account identity mismatch',
+          undefined,
+          false,
+          ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+        );
       // Order-direction invariant: a malformed runtime direction must NEVER
       // fall through the BUY/SELL protobuf ternary and become a SELL order.
       // This is a local, pre-send rejection (no provider request made).
@@ -1394,6 +1412,18 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         this.applyProtectionPrices(payload, order.stopLoss, order.takeProfit, symbol.digits ?? 5);
       }
 
+      if (
+        nativeIdentity &&
+        (this.requireCurrentSession() !== session ||
+          this.resolveSession(order.connectionReference) !== session)
+      )
+        throw new BrokerAdapterError(
+          BrokerErrorCode.ENVIRONMENT_MISMATCH,
+          'Managed native entry session changed',
+          undefined,
+          false,
+          ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+        );
       if (relativeRequestEvidence)
         relativeRequestEvidence.requestObservedAt = new Date().toISOString();
       const response = await this.client.request(
@@ -1708,9 +1738,29 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
     }
   }
 
-  async closeOrder(externalOrderId: string, lotSize?: string): Promise<BrokerOrderResult> {
+  async closeOrder(
+    externalOrderId: string,
+    lotSize?: string,
+    nativeIdentity?: NativeFullCloseIdentity,
+  ): Promise<BrokerOrderResult> {
     const session = this.requireCurrentSession();
     try {
+      if (
+        nativeIdentity &&
+        (nativeIdentity.connectionId !== this.handoverConnectionId ||
+          nativeIdentity.providerAccountId !== session.accountId ||
+          nativeIdentity.accountMode !== session.env ||
+          nativeIdentity.positionId !== externalOrderId ||
+          !lotSize ||
+          !ExactDecimal.tryParse(lotSize)?.eq(ExactDecimal.parse(nativeIdentity.lotSize)))
+      )
+        throw new BrokerAdapterError(
+          BrokerErrorCode.ENVIRONMENT_MISMATCH,
+          'Managed native close account identity mismatch',
+          undefined,
+          false,
+          ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+        );
       const positions = await this.fetchReconcilePositions(session);
       const position = positions.find((p) => String(p.positionId) === externalOrderId);
       if (!position) {
@@ -1737,6 +1787,34 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         }
       } else {
         volumeCents = position.tradeData.volume;
+      }
+      if (nativeIdentity) {
+        await this.fetchSymbolsList(session);
+        const observedDirection =
+          position.tradeData.tradeSide === CtraderTradeSide.BUY
+            ? 'BUY'
+            : position.tradeData.tradeSide === CtraderTradeSide.SELL
+              ? 'SELL'
+              : null;
+        const observedInstrument = session.symbols.idToName.get(position.tradeData.symbolId);
+        if (
+          !observedInstrument ||
+          normalizeInstrumentName(observedInstrument) !==
+            normalizeInstrumentName(nativeIdentity.instrument) ||
+          observedDirection !== nativeIdentity.direction ||
+          volumeCents !== position.tradeData.volume ||
+          !ExactDecimal.parse(volumeCentsToLotString(volumeCents, symbol.lotSize)).eq(
+            ExactDecimal.parse(nativeIdentity.lotSize),
+          ) ||
+          this.requireCurrentSession() !== session
+        )
+          throw new BrokerAdapterError(
+            BrokerErrorCode.INVALID_REQUEST,
+            'Managed native full-close position changed',
+            undefined,
+            false,
+            ProviderDispatchCertainty.DEFINITELY_NOT_SENT,
+          );
       }
       return await this.closePositionVolume(session, position, volumeCents, symbol.lotSize);
     } catch (err) {

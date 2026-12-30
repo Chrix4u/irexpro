@@ -10,6 +10,14 @@ export interface NativeExposureIdentity {
   providerAccountId: string;
   accountMode: 'LIVE' | 'DEMO';
 }
+/** An owner-authorized full close must target the same native account,
+ * position, side, instrument and entire quantity. Partial close is separate. */
+export interface NativeFullCloseIdentity extends NativeExposureIdentity {
+  positionId: string;
+  instrument: string;
+  direction: 'BUY' | 'SELL';
+  lotSize: string;
+}
 /** Fresh exact native position readback for protection repair (not a
  * handover proof: an observed missing stop is deliberately representable). */
 export interface NativeProtectionPosition extends NativeExposureIdentity {

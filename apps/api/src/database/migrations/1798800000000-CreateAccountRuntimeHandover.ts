@@ -176,6 +176,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           JOIN broker.broker_connections b ON b.id=o.broker_connection_id AND b.user_id=o.user_id AND b.deleted_at IS NULL
           WHERE o.id = order_ref AND o.broker_connection_id = account
             AND t.broker_connection_id = account AND t.user_id = o.user_id
+            AND b.broker_id IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader') AND b.account_id IS NOT NULL AND b.account_type::text IN ('LIVE','DEMO')
             AND o.status::text IN ('CREATED','SUBMITTED') AND o.requested_quantity = t.lot_size
             AND ((order_action = 'ENTRY' AND t.status::text = 'PENDING' AND o.direction::text = t.direction::text
                     AND (t.order_id IS NULL OR t.order_id = o.id))
@@ -214,6 +215,8 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
             AND o.broker_connection_id=account AND t.broker_connection_id=account AND t.user_id=o.user_id
             AND o.status::text IN ('SUBMITTED','DISPATCH_COMMITTED') AND o.requested_quantity=t.lot_size
             AND jsonb_typeof(terms)='object' AND (terms->>'lotSize')::numeric=o.requested_quantity
+            AND b.broker_id IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader') AND terms->>'connectionId'=account::text
+            AND terms->>'providerAccountId'=b.account_id AND terms->>'accountMode'=b.account_type::text
             AND (
               (r.resource_kind='ORDER_ENTRY' AND action='placeOrder' AND t.status::text='PENDING'
                 AND o.direction::text=t.direction::text AND (t.order_id IS NULL OR t.order_id=o.id)
@@ -226,7 +229,8 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
                 AND (terms->>'stopPrice')::numeric IS NOT DISTINCT FROM o.stop_price)
               OR
               (r.resource_kind='ORDER_CLOSE' AND action='closeOrder' AND t.status::text='OPEN'
-                AND terms->>'positionId'=t.external_position_id
+                AND terms->>'positionId'=t.external_position_id AND terms->>'instrument'=t.instrument AND o.instrument=t.instrument
+                AND terms->>'direction'=t.direction::text
                 AND ((o.direction::text='BUY' AND t.direction::text='SELL') OR (o.direction::text='SELL' AND t.direction::text='BUY')))
             ) FOR SHARE OF o,t,b;
         IF NOT FOUND THEN RAISE EXCEPTION 'Bound provider request refused' USING ERRCODE='PHO01'; END IF;

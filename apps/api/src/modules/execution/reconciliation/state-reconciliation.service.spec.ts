@@ -2090,6 +2090,64 @@ describe('StateReconciliationService', () => {
       });
     });
 
+    it('managed state repair holds account scope and routes exact missing protection through the native receipt, not legacy modify', async () => {
+      const runtime = {
+        withAccountWork: jest.fn(async (_account, run) => run()),
+        restoreProtection: jest.fn().mockResolvedValue({ success: true }),
+      };
+      Object.assign(service, { runtimeOperations: runtime });
+      const open = {
+        ...openTrade(),
+        externalPositionId: 'position-7001',
+        stopLoss: '1.08000',
+        takeProfit: '1.09500',
+      } as Trade;
+      tradeRepo.find.mockResolvedValue([open]);
+      tradeRepo.findOne.mockResolvedValue(open);
+      adapter.brokerId = 'ctrader';
+      adapter.getPositionById.mockResolvedValue({
+        externalOrderId: 'position-7001',
+        instrument: 'EURUSD',
+        direction: 'BUY',
+        lotSize: '1.0000',
+        openPrice: '1.08651',
+        currentPrice: '1.08700',
+        stopLoss: '0',
+        takeProfit: '1.09500',
+        unrealisedPnl: '4.50',
+        openedAt: new Date('2026-10-28T00:25:17.324Z'),
+        commission: '-0.90',
+        swap: '0.00',
+      });
+      await service.runForConnection({ ...connection(), brokerId: 'ctrader' } as BrokerConnection);
+      expect(runtime.withAccountWork).toHaveBeenCalledWith('conn-1', expect.any(Function));
+      expect(runtime.restoreProtection).toHaveBeenCalledWith(
+        {
+          identity: {
+            connectionId: 'conn-1',
+            providerAccountId: 'paper-account-001',
+            accountMode: 'DEMO',
+          },
+          tradeId: 'trade-1',
+          positionId: 'position-7001',
+          desiredStop: '1.08000',
+          desiredTarget: '1.09500',
+          onlyMissing: true,
+        },
+        adapter,
+      );
+      expect(adapter.modifyOrder).not.toHaveBeenCalled();
+    });
+
+    it('managed state reconciliation cannot mutate database or broker before account work admission', async () => {
+      const runtime = { withAccountWork: jest.fn().mockRejectedValue(new Error('not owner')) };
+      Object.assign(service, { runtimeOperations: runtime });
+      await expect(service.runForConnection(connection())).rejects.toThrow('not owner');
+      expect(persistence.createRun).not.toHaveBeenCalled();
+      expect(adapter.connect).not.toHaveBeenCalled();
+      expect(adapter.modifyOrder).not.toHaveBeenCalled();
+    });
+
     it('resolves orders by stable identifier via getOrderById (Directive §26)', async () => {
       orderRepo.find.mockResolvedValue([pendingOrder()]);
       adapter.getOrderById.mockResolvedValue({

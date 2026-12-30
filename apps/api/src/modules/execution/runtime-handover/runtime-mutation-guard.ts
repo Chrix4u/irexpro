@@ -73,9 +73,9 @@ export class RuntimeMutationGuard implements RuntimeMutationAuthorizer {
     const scope = this.scopes.getStore();
     if (!scope?.active || !connectionId || connectionId !== scope.permit.connectionId)
       throw denied();
-    // Project only persisted-order terms; never send credentials or the
-    // provider account reference to the authority ledger. Unsupported
-    // mutation types have no certified runtime receipt and remain denied.
+    // Send only persisted-order terms and the already-recorded native account
+    // identity needed for exact DB comparison; never decrypted credentials.
+    // Unsupported mutation types have no certified receipt and remain denied.
     const common = [
       connectionId,
       this.workerInstance,
@@ -85,10 +85,31 @@ export class RuntimeMutationGuard implements RuntimeMutationAuthorizer {
     let query =
       'SELECT trading.claim_bound_order_runtime_dispatch($1,$2,$3,$4,$5,$6::jsonb) AS result';
     let parameters: unknown[];
+    const nativeAccount = (identity: unknown): Record<string, unknown> => {
+      if (!identity || typeof identity !== 'object') throw denied();
+      const native = identity as Record<string, unknown>;
+      if (
+        native.connectionId !== connectionId ||
+        typeof native.providerAccountId !== 'string' ||
+        !native.providerAccountId ||
+        (native.accountMode !== 'LIVE' && native.accountMode !== 'DEMO')
+      )
+        throw denied();
+      return {
+        connectionId: native.connectionId,
+        providerAccountId: native.providerAccountId,
+        accountMode: native.accountMode,
+      };
+    };
     let terms: Record<string, unknown> | undefined;
-    if (method === 'placeOrder' && args.length === 1 && args[0] && typeof args[0] === 'object') {
+    if (method === 'placeOrder' && args.length === 2 && args[0] && typeof args[0] === 'object') {
       const request = args[0] as Record<string, unknown>;
-      if (request.relativeStopLoss !== undefined) throw denied();
+      const native = nativeAccount(args[1]);
+      if (
+        request.relativeStopLoss !== undefined ||
+        request.connectionReference !== native.providerAccountId
+      )
+        throw denied();
       const fields = [
         'idempotencyKey',
         'clientOrderId',
@@ -107,16 +128,32 @@ export class RuntimeMutationGuard implements RuntimeMutationAuthorizer {
         )
       )
         throw denied();
-      terms = Object.fromEntries(fields.map((key) => [key, request[key]]));
+      terms = { ...native, ...Object.fromEntries(fields.map((key) => [key, request[key]])) };
       terms.limitPrice = request.limitPrice ?? null;
       terms.stopPrice = request.stopPrice ?? null;
     } else if (
       method === 'closeOrder' &&
-      args.length === 2 &&
+      args.length === 3 &&
       typeof args[0] === 'string' &&
       typeof args[1] === 'string'
     ) {
-      terms = { positionId: args[0], lotSize: args[1] };
+      const native = nativeAccount(args[2]);
+      const close = args[2] as Record<string, unknown>;
+      if (
+        close.positionId !== args[0] ||
+        close.lotSize !== args[1] ||
+        typeof close.instrument !== 'string' ||
+        !close.instrument ||
+        (close.direction !== 'BUY' && close.direction !== 'SELL')
+      )
+        throw denied();
+      terms = {
+        ...native,
+        positionId: args[0],
+        lotSize: args[1],
+        instrument: close.instrument,
+        direction: close.direction,
+      };
     } else if (
       method === 'modifyOrder' &&
       args.length === 3 &&

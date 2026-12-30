@@ -525,6 +525,11 @@ describe('ExecutionOrchestrator', () => {
 
   describe('managed runtime order reservation', () => {
     const permit = { connectionId: connection.id, operationId: baseOrder.id, generation: 7 };
+    const managedConnection = {
+      ...connection,
+      brokerId: 'ctrader',
+      accountId: 'acc-1',
+    } as BrokerConnection;
     function managed() {
       const runtime = {
         reserveWithinTransaction: jest.fn().mockResolvedValue(permit),
@@ -546,7 +551,8 @@ describe('ExecutionOrchestrator', () => {
         return run();
       });
       expect(
-        (await orchestrator.dispatchOrder(intent, connection, { grantId: 'grant-1' })).outcome,
+        (await orchestrator.dispatchOrder(intent, managedConnection, { grantId: 'grant-1' }))
+          .outcome,
       ).toBe('FILLED');
       expect(runtime.reserveWithinTransaction).toHaveBeenCalledWith(manager, {
         connectionId: connection.id,
@@ -555,6 +561,10 @@ describe('ExecutionOrchestrator', () => {
       });
       expect(runtime.runReservedOperation).toHaveBeenCalledWith(permit, expect.any(Function));
       expect(adapter.placeOrder).toHaveBeenCalledTimes(1);
+      expect(adapter.placeOrder).toHaveBeenCalledWith(
+        expect.objectContaining({ connectionReference: 'acc-1' }),
+        { connectionId: connection.id, providerAccountId: 'acc-1', accountMode: 'DEMO' },
+      );
     });
     it('refuses stale managed ownership before consuming a grant or contacting the provider', async () => {
       const runtime = managed();
@@ -564,7 +574,7 @@ describe('ExecutionOrchestrator', () => {
         return { status: 'RESERVED_NEW', order: baseOrder };
       });
       await expect(
-        orchestrator.dispatchOrder(intent, connection, { grantId: 'grant-1' }),
+        orchestrator.dispatchOrder(intent, managedConnection, { grantId: 'grant-1' }),
       ).rejects.toMatchObject({ code: 'MAINTENANCE_ADMISSION_CLOSED' });
       expect(boundaryMock.commitProviderDispatch).not.toHaveBeenCalled();
       expect(adapter.placeOrder).not.toHaveBeenCalled();
@@ -576,7 +586,9 @@ describe('ExecutionOrchestrator', () => {
         status: 'DUPLICATE_EXISTING',
         order: baseOrder,
       });
-      expect((await orchestrator.dispatchOrder(intent, connection)).outcome).toBe('DUPLICATE');
+      expect((await orchestrator.dispatchOrder(intent, managedConnection)).outcome).toBe(
+        'DUPLICATE',
+      );
       expect(runtime.reserveWithinTransaction).not.toHaveBeenCalled();
       expect(runtime.runReservedOperation).not.toHaveBeenCalled();
       expect(adapter.placeOrder).not.toHaveBeenCalled();
@@ -590,14 +602,31 @@ describe('ExecutionOrchestrator', () => {
       });
       await orchestrator.dispatchOrder(
         { ...intent, providerAction: 'CLOSE_POSITION', providerReferenceId: 'pos-1' },
-        connection,
+        managedConnection,
       );
       expect(runtime.reserveWithinTransaction).toHaveBeenCalledWith(manager, {
         connectionId: connection.id,
         orderId: baseOrder.id,
         action: 'CLOSE',
       });
-      expect(adapter.closeOrder).toHaveBeenCalledTimes(1);
+      expect(adapter.closeOrder).toHaveBeenCalledWith('pos-1', intent.requestedQuantity, {
+        connectionId: connection.id,
+        providerAccountId: 'acc-1',
+        accountMode: 'DEMO',
+        positionId: 'pos-1',
+        instrument: intent.instrument,
+        direction: 'SELL',
+        lotSize: intent.requestedQuantity,
+      });
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
+    });
+    it('does not reserve managed dispatch for a legacy unsupported broker', async () => {
+      const runtime = managed();
+      await expect(
+        orchestrator.dispatchOrder(intent, connection, { grantId: 'grant-1' }),
+      ).rejects.toMatchObject({ code: 'MAINTENANCE_ADMISSION_CLOSED' });
+      expect(runtime.reserveWithinTransaction).not.toHaveBeenCalled();
+      expect(boundaryMock.commitProviderDispatch).not.toHaveBeenCalled();
       expect(adapter.placeOrder).not.toHaveBeenCalled();
     });
   });

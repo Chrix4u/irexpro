@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ExactDecimal } from '../../../common/utils/exact-decimal';
 import type {
   IBrokerAdapter,
   BrokerOrderResult,
@@ -18,6 +19,8 @@ export interface RestoreProtectionRequest {
   positionId: string;
   desiredStop: string;
   desiredTarget: string;
+  /** State sweep restores missing protection only; do not change a present leg. */
+  onlyMissing?: boolean;
 }
 export interface RuntimeWorkClaim {
   readonly connectionId: string;
@@ -224,6 +227,28 @@ export class OrderRuntimeOperationService {
       const generation = await this.ownedGeneration(this.db, identity.connectionId);
       const before = await read(identity, positionId);
       if (!before) throw new RuntimeOrderAdmissionError();
+      if (request.onlyMissing) {
+        const stop = ExactDecimal.tryParse(before.stopLoss),
+          target = ExactDecimal.tryParse(before.takeProfit);
+        const desiredSl = ExactDecimal.tryParse(desiredStop),
+          desiredTp = ExactDecimal.tryParse(desiredTarget);
+        if (
+          !stop ||
+          !target ||
+          !desiredSl?.isPositive() ||
+          !desiredTp?.isPositive() ||
+          (stop.isPositive() && !stop.eq(desiredSl)) ||
+          (target.isPositive() && !target.eq(desiredTp))
+        )
+          throw new RuntimeOrderAdmissionError();
+        if (stop.eq(desiredSl) && target.eq(desiredTp))
+          return {
+            success: true,
+            status: 'FILLED',
+            externalOrderId: positionId,
+            brokerMessage: 'Current native protection already matches',
+          };
+      }
       const operationId = randomUUID();
       try {
         if (
