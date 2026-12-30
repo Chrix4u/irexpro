@@ -339,6 +339,8 @@ describe('M1TacticalEvidenceService', () => {
         direction: 'SELL',
         route: 'M1_TREND_CONTINUATION',
         bar_time: '2026-10-27T20:29:00.000Z',
+        evaluated_account_type: 'LIVE',
+        evaluated_at: '2026-10-27T20:30:01.000Z',
         candidate: { confidence: 0.738 },
         governance: {
           netExpectedR: 0.2794,
@@ -409,6 +411,8 @@ describe('M1TacticalEvidenceService', () => {
       direction: 'SELL',
       route: 'M1_TREND_CONTINUATION',
       barTime: '2026-10-27T20:29:00.000Z',
+      evaluatedAccountType: 'LIVE',
+      evaluatedAt: '2026-10-27T20:30:01.000Z',
       confidence: 0.738,
       netExpectedR: 0.2794,
       executionAuthority: 'NONE',
@@ -448,11 +452,14 @@ describe('M1TacticalEvidenceService', () => {
     const [sql, params] = query.mock.calls[0]!;
     expect(String(sql)).toContain('WHERE user_id = $1');
     expect(String(sql)).toContain('WITH latest_bar AS');
+    expect(String(sql)).toContain('b.id = d.broker_connection_id');
+    expect(String(sql)).toContain('b.user_id = d.user_id');
+    expect(String(sql)).toContain('b.deleted_at IS NULL');
     expect(String(sql)).toContain('INNER JOIN latest_bar lb ON lb.bar_time = d.bar_time');
     expect(String(sql).replace(/\s+/g, ' ')).toContain('ORDER BY bar_time DESC');
-    expect(String(sql)).toContain("execution_authority <> 'NONE'");
+    expect(String(sql)).toContain("d.execution_authority <> 'NONE'");
     expect(String(sql)).toContain('CARDINALITY($2::text[])');
-    expect(String(sql)).toContain('instrument = ANY($2::text[])');
+    expect(String(sql)).toContain('d.instrument = ANY($2::text[])');
     expect(params).toEqual([input().userId, ['AUDUSD', 'EURUSD', 'GBPUSD']]);
   });
 

@@ -1107,11 +1107,35 @@ describe("active multi-model execution presentation", () => {
       label: "Multi-model ensemble · ACTIVE",
       engineCode: "irexpro-multimodel-ensemble-v1",
       authorityLabel: "DEMO FULL AUTO",
+      evaluatedAccountLabel: "Unverified",
       planBLabel: "Trend continuation · 70%",
       trainedExpertLabel: "Shadow challenger · 3/3 SELL votes · 81%",
       m1TimingLabel: "M1 timing · Trend continuation",
       executable: true,
     });
+  });
+
+  it("shows a LIVE scanner decision separately from the global DEMO policy", () => {
+    const liveDecision = {
+      ...status,
+      latestDecision: { ...status.latestDecision, evaluatedAccountType: "LIVE", evaluatedAt: "2026-10-27T20:31:01.000Z" },
+    };
+    expect(deriveActiveModelUiState(liveDecision)).toMatchObject({
+      authorityLabel: "DEMO FULL AUTO",
+      evaluatedAccountLabel: "LIVE · 2026-10-27 20:31 UTC",
+    });
+  });
+
+  it.each(["DEMO", "PAPER"])("displays a verified %s decision without interpreting it as LIVE authority", (account) => {
+    const value = { ...status, latestDecision: { ...status.latestDecision, evaluatedAccountType: account, evaluatedAt: "2026-10-27T20:31:01.000Z" } };
+    expect(deriveActiveModelUiState(value).evaluatedAccountLabel).toBe(`${account} · 2026-10-27 20:31 UTC`);
+  });
+
+  it("never infers the decision account from a DEMO policy or malformed evidence", () => {
+    for (const evaluatedAccountType of [undefined, null, "RESEARCH", "live"]) {
+      const value = { ...status, latestDecision: { ...status.latestDecision, evaluatedAccountType, evaluatedAt: "2026-10-27T20:31:01.000Z" } };
+      expect(deriveActiveModelUiState(value).evaluatedAccountLabel).toBe("Unverified");
+    }
   });
 
   it("explains the shadow broker-history gap without suggesting trade authority", () => {
