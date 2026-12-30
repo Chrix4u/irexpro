@@ -24,10 +24,16 @@ describe('runtime mutation guard', () => {
   it('denies unscoped, absent and cross-account authority without invoking broker', async () => {
     const { guard, query } = make();
     const dispatch = jest.fn();
-    await expect(guard.authorize(account)).rejects.toMatchObject(denied);
-    await expect(guard.authorize(null)).rejects.toMatchObject(denied);
+    await expect(
+      guard.authorize(account, 'closeOrder', ['position', '0.05']),
+    ).rejects.toMatchObject(denied);
+    await expect(guard.authorize(null, 'closeOrder', ['position', '0.05'])).rejects.toMatchObject(
+      denied,
+    );
     await guard.withPermit(permit, async () => {
-      await expect(guard.authorize(other)).rejects.toMatchObject(denied);
+      await expect(
+        guard.authorize(other, 'closeOrder', ['position', '0.05']),
+      ).rejects.toMatchObject(denied);
     });
     expect(query).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
@@ -35,15 +41,42 @@ describe('runtime mutation guard', () => {
   it('checks persisted owner, generation, account, and operation before every mutation', async () => {
     const { guard, query, disable } = make();
     await guard.withPermit(permit, async () => {
-      await expect(guard.authorize(account)).resolves.toBeUndefined();
+      await expect(
+        guard.authorize(account, 'closeOrder', ['position', '0.05']),
+      ).resolves.toBeUndefined();
       expect(query.mock.calls[0]).toEqual([
-        expect.stringContaining('claim_account_runtime_operation_dispatch'),
-        [account, worker, 1, operation],
+        expect.stringContaining('claim_bound_order_runtime_dispatch'),
+        [
+          account,
+          worker,
+          1,
+          operation,
+          'closeOrder',
+          JSON.stringify({ positionId: 'position', lotSize: '0.05' }),
+        ],
       ]);
       disable();
-      await expect(guard.authorize(account)).rejects.toMatchObject(denied);
+      await expect(
+        guard.authorize(account, 'closeOrder', ['position', '0.05']),
+      ).rejects.toMatchObject(denied);
     });
-    await expect(guard.authorize(account)).rejects.toMatchObject(denied);
+    await expect(
+      guard.authorize(account, 'closeOrder', ['position', '0.05']),
+    ).rejects.toMatchObject(denied);
+  });
+  it('refuses unbound mutation methods and implicit close volume before DB admission', async () => {
+    const { guard, query } = make();
+    await guard.withPermit(permit, async () => {
+      await expect(guard.authorize(account, 'modifyOrder', ['position', {}])).rejects.toMatchObject(
+        denied,
+      );
+      await expect(guard.authorize(account, 'closeAllOrders', [])).rejects.toMatchObject(denied);
+      await expect(guard.authorize(account, 'closeOrder', ['position'])).rejects.toMatchObject(
+        denied,
+      );
+      await expect(guard.authorize(account, 'placeOrder', [{}])).rejects.toMatchObject(denied);
+    });
+    expect(query).not.toHaveBeenCalled();
   });
   it('denies unavailable database and does not leak the error', async () => {
     const guard = new RuntimeMutationGuard(worker, {
@@ -52,8 +85,12 @@ describe('runtime mutation guard', () => {
       },
     });
     await guard.withPermit(permit, async () => {
-      await expect(guard.authorize(account)).rejects.toMatchObject(denied);
-      await expect(guard.authorize(account)).rejects.not.toThrow('sensitive db details');
+      await expect(
+        guard.authorize(account, 'closeOrder', ['position', '0.05']),
+      ).rejects.toMatchObject(denied);
+      await expect(
+        guard.authorize(account, 'closeOrder', ['position', '0.05']),
+      ).rejects.not.toThrow('sensitive db details');
     });
   });
   it('does not permit nested account impersonation or reuse of another ambient scope', async () => {
@@ -72,7 +109,9 @@ describe('runtime mutation guard', () => {
     await guard.withPermit(permit, async () => {
       later = (async () => {
         await wait;
-        await expect(guard.authorize(account)).rejects.toMatchObject(denied);
+        await expect(
+          guard.authorize(account, 'closeOrder', ['position', '0.05']),
+        ).rejects.toMatchObject(denied);
       })();
     });
     release();

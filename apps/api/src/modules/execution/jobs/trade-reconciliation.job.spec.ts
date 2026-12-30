@@ -42,10 +42,11 @@ jest.mock('@nestjs/bullmq', () => {
 });
 
 import { Test } from '@nestjs/testing';
-import { ORDER_RUNTIME_OPERATIONS } from '../runtime-handover/order-runtime-operation.service';
+import { OrderRuntimeOperationService } from '../runtime-handover/order-runtime-operation.service';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { TradeReconciliationJob } from './trade-reconciliation.job';
+import { TradeReconciliationJob, TradeReconciliationCycle } from './trade-reconciliation.job';
+import { TradeReconciliationProducer } from './trade-reconciliation.producer';
 import {
   ReconciliationRunOutcome,
   StateReconciliationService,
@@ -93,7 +94,13 @@ const makeProtectiveOutcome = (
 
 describe('TradeReconciliationJob', () => {
   let job: TradeReconciliationJob;
-  let runtimeOrders: { settleDeferredForAccount: jest.Mock };
+  let runtimeOrders: {
+    settleDeferredForAccount: jest.Mock;
+    canRunAccount: jest.Mock;
+    withAccountWork: jest.Mock;
+  };
+  let managedJob: TradeReconciliationCycle;
+  let legacyCycle: TradeReconciliationCycle;
   let stateReconciliation: {
     findReconcilableConnections: jest.Mock;
     runForConnection: jest.Mock;
@@ -105,7 +112,11 @@ describe('TradeReconciliationJob', () => {
   let configService: { get: jest.Mock };
 
   beforeEach(async () => {
-    runtimeOrders = { settleDeferredForAccount: jest.fn().mockResolvedValue(0) };
+    runtimeOrders = {
+      settleDeferredForAccount: jest.fn().mockResolvedValue(0),
+      canRunAccount: jest.fn().mockResolvedValue(true),
+      withAccountWork: jest.fn(async (_id, run) => run()),
+    };
     stateReconciliation = {
       findReconcilableConnections: jest.fn().mockResolvedValue([]),
       runForConnection: jest.fn(),
@@ -127,7 +138,7 @@ describe('TradeReconciliationJob', () => {
     const module = await Test.createTestingModule({
       providers: [
         TradeReconciliationJob,
-        { provide: ORDER_RUNTIME_OPERATIONS, useValue: runtimeOrders },
+        TradeReconciliationCycle,
         { provide: StateReconciliationService, useValue: stateReconciliation },
         {
           provide: ProtectiveOrderReconciliationService,
@@ -140,6 +151,15 @@ describe('TradeReconciliationJob', () => {
     }).compile();
     module.useLogger(false);
     job = module.get(TradeReconciliationJob);
+    legacyCycle = module.get(TradeReconciliationCycle);
+    managedJob = new TradeReconciliationCycle(
+      stateReconciliation as unknown as StateReconciliationService,
+      protectiveOrderReconciliation as unknown as ProtectiveOrderReconciliationService,
+      executionService as unknown as ExecutionService,
+      livePaperMarketData as unknown as LivePaperMarketDataService,
+      configService as unknown as ConfigService,
+      runtimeOrders as unknown as OrderRuntimeOperationService,
+    );
     Logger.overrideLogger(false);
   });
 
@@ -151,9 +171,91 @@ describe('TradeReconciliationJob', () => {
     stateReconciliation.runForConnection
       .mockResolvedValueOnce(makeOutcome('conn-1'))
       .mockResolvedValueOnce(makeOutcome('conn-2', { status: ReconciliationRunStatus.FAILED }));
-    await job.process(fakeJob);
+    await managedJob.runManagedCycle();
     expect(runtimeOrders.settleDeferredForAccount.mock.calls).toEqual([['conn-1']]);
   });
+  it('managed workers refuse consuming the shared legacy queue before discovery', async () => {
+    await expect(new TradeReconciliationJob(managedJob).process(fakeJob)).rejects.toThrow(
+      'Managed reconciliation cannot consume the legacy queue',
+    );
+    expect(stateReconciliation.findReconcilableConnections).not.toHaveBeenCalled();
+  });
+
+  it('each managed cycle holds ownership for all safety work and skips foreign accounts', async () => {
+    stateReconciliation.findReconcilableConnections.mockResolvedValue([
+      makeConnection('own'),
+      makeConnection('foreign'),
+      makeConnection('changed'),
+    ]);
+    runtimeOrders.canRunAccount.mockImplementation(async (id) => id !== 'foreign');
+    runtimeOrders.withAccountWork.mockImplementation(async (id, run) => {
+      if (id === 'changed') throw new Error('lost admission before work');
+      return run();
+    });
+    stateReconciliation.runForConnection.mockResolvedValue(makeOutcome('own'));
+    const result = await managedJob.runManagedCycle();
+    expect(runtimeOrders.withAccountWork.mock.calls.map(([id]) => id)).toEqual(['own', 'changed']);
+    expect(stateReconciliation.runForConnection.mock.calls.map(([c]) => c.id)).toEqual(['own']);
+    expect(
+      protectiveOrderReconciliation.reconcileProtectiveOrders.mock.calls.map(([c]) => c.id),
+    ).toEqual(['own']);
+    expect(executionService.closeStopRequestedAiPositions.mock.calls).toEqual([
+      ['user-own', 'own'],
+    ]);
+    expect(result.connectionsReconciled).toBe(1);
+    expect(result.failedConnections).toBe(1);
+  });
+
+  it('managed runtime does not overlap periodic cycles or lose the next cycle after completion', async () => {
+    let finish!: (value: BrokerConnection[]) => void;
+    stateReconciliation.findReconcilableConnections.mockImplementationOnce(
+      () =>
+        new Promise<BrokerConnection[]>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const pending = managedJob.runManagedCycle();
+    await expect(managedJob.runManagedCycle()).rejects.toThrow(
+      'Managed reconciliation already running',
+    );
+    expect(stateReconciliation.findReconcilableConnections).toHaveBeenCalledTimes(1);
+    finish([]);
+    await pending;
+    await managedJob.runManagedCycle();
+    expect(stateReconciliation.findReconcilableConnections).toHaveBeenCalledTimes(2);
+    await expect(legacyCycle.runManagedCycle()).rejects.toThrow(
+      'Managed reconciliation not configured',
+    );
+  });
+
+  it('refuses to schedule or remove shared Redis jobs in managed mode', async () => {
+    const queue = {
+      getRepeatableJobs: jest.fn(),
+      removeRepeatableByKey: jest.fn(),
+      add: jest.fn(),
+    };
+    const producer = new TradeReconciliationProducer(
+      queue as never,
+      runtimeOrders as unknown as OrderRuntimeOperationService,
+    );
+    await expect(producer.onModuleInit()).rejects.toThrow(
+      'Managed reconciliation cannot schedule the legacy queue',
+    );
+    expect(queue.getRepeatableJobs).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it('leaves the legacy repeatable and immediate recovery producer behavior intact', async () => {
+    const queue = {
+      getRepeatableJobs: jest.fn().mockResolvedValue([{ key: 'old' }]),
+      removeRepeatableByKey: jest.fn().mockResolvedValue(undefined),
+      add: jest.fn().mockResolvedValue(undefined),
+    };
+    await new TradeReconciliationProducer(queue as never).onModuleInit();
+    expect(queue.removeRepeatableByKey).toHaveBeenCalledWith('old');
+    expect(queue.add).toHaveBeenCalledTimes(2);
+  });
+
   it('returns zero aggregates when no connections need reconciliation', async () => {
     const result = await job.process(fakeJob);
     expect(result).toEqual({
@@ -445,7 +547,9 @@ describe('TradeReconciliationJob', () => {
     stateReconciliation.runForConnection.mockResolvedValue(
       makeOutcome('conn-1', { discrepanciesOpen: 11 }),
     );
-    const logSpy = jest.spyOn((job as any).logger, 'log').mockImplementation(() => undefined);
+    const logSpy = jest
+      .spyOn((legacyCycle as any).logger, 'log')
+      .mockImplementation(() => undefined);
 
     await job.process(fakeJob);
 

@@ -117,7 +117,7 @@ describe('account runtime handover — real PostgreSQL', () => {
       otherUser,
     ]);
     await query(
-      'CREATE TABLE trading.trades (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,lot_size numeric NOT NULL,order_id uuid,external_position_id text,dispatch_certainty text,fill_price numeric,exit_price numeric)',
+      'CREATE TABLE trading.trades (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,lot_size numeric NOT NULL,order_id uuid,external_position_id text,dispatch_certainty text,fill_price numeric,exit_price numeric, instrument text, stop_loss numeric, take_profit numeric)',
     );
     await query(
       'CREATE TABLE trading.orders (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,trade_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,requested_quantity numeric NOT NULL,filled_quantity numeric NOT NULL DEFAULT 0,avg_fill_price numeric,provider_order_id text,provider_position_id text,provider_deal_id text,finalized_at timestamptz)',
@@ -372,9 +372,12 @@ describe('account runtime handover — real PostgreSQL', () => {
         newAdapter.modifyOrder('synthetic-position', { newStopLoss: '1.095' }),
       ),
     ).rejects.toThrow('Runtime mutation authority unavailable');
-    await oldGuard.withPermit(oldPermit, () =>
-      oldAdapter.modifyOrder('synthetic-position', { newStopLoss: '1.095' }),
-    );
+    await expect(
+      oldGuard.withPermit(oldPermit, () =>
+        oldAdapter.modifyOrder('synthetic-position', { newStopLoss: '1.095' }),
+      ),
+    ).rejects.toThrow('Runtime mutation authority unavailable');
+    fakePosition.stopLoss = '1.095'; // synthetic external broker-side modification
     await expect(
       oldGuard.withPermit(oldPermit, () =>
         oldAdapter.modifyOrder('synthetic-position', { newStopLoss: '1.096' }),
@@ -396,14 +399,16 @@ describe('account runtime handover — real PostgreSQL', () => {
     ).rejects.toThrow('Runtime mutation authority unavailable');
     const newOperation = randomUUID();
     await reserve(b, candidate, 2, newOperation);
-    await candidateGuard.withPermit(
-      { connectionId: account, generation: 2, operationId: newOperation },
-      () => newAdapter.modifyOrder('synthetic-position', { newStopLoss: '1.10' }),
-    );
+    await expect(
+      candidateGuard.withPermit(
+        { connectionId: account, generation: 2, operationId: newOperation },
+        () => newAdapter.modifyOrder('synthetic-position', { newStopLoss: '1.10' }),
+      ),
+    ).rejects.toThrow('Runtime mutation authority unavailable');
     await settle(b, candidate, 2, newOperation);
-    expect(mutations).toBe(2);
+    expect(mutations).toBe(0);
     expect((await observe(newAdapter)).positionCount).toBe(1);
-    expect(fakePosition.stopLoss).toBe('1.10');
+    expect(fakePosition.stopLoss).toBe('1.095');
   });
   const dedicatedStore = () =>
     new PostgresHandoverStore(() => {
@@ -478,7 +483,7 @@ describe('account runtime handover — real PostgreSQL', () => {
       trade = randomUUID(),
       order = randomUUID();
     await query(
-      "INSERT INTO trading.trades (id,user_id,broker_connection_id,direction,status,lot_size,order_id,external_position_id,fill_price) VALUES($1,$2,$3,'BUY',$4,0.05,$5,$6,$7)",
+      "INSERT INTO trading.trades (id,user_id,broker_connection_id,direction,status,lot_size,order_id,external_position_id,fill_price,instrument,stop_loss,take_profit) VALUES($1,$2,$3,'BUY',$4,0.05,$5,$6,$7,'EURUSD',1.09,1.12)",
       [
         trade,
         user,
@@ -490,11 +495,75 @@ describe('account runtime handover — real PostgreSQL', () => {
       ],
     );
     await query(
-      "INSERT INTO trading.orders (id,user_id,broker_connection_id,trade_id,direction,status,requested_quantity) VALUES($1,$2,$3,$4,$5,'SUBMITTED',0.05)",
+      "INSERT INTO trading.orders (id,user_id,broker_connection_id,trade_id,direction,status,requested_quantity,client_order_id,idempotency_key,instrument,order_kind,time_in_force) VALUES($1,$2,$3,$4,$5,'SUBMITTED',0.05,$1::uuid::text,$1::uuid::text,'EURUSD','MARKET','GTC')",
       [order, user, account, trade, kind === 'ENTRY' ? 'BUY' : 'SELL'],
     );
     return { user, trade, order };
   };
+  const entryRequest = (order: string) => ({
+    clientOrderId: order,
+    idempotencyKey: order,
+    instrument: 'EURUSD',
+    direction: 'BUY',
+    lotSize: '0.05',
+    stopLoss: '1.09',
+    takeProfit: '1.12',
+    orderKind: 'MARKET',
+    timeInForce: 'GTC',
+  });
+  const claimOrder = (order: string, kind: 'ENTRY' | 'CLOSE' = 'ENTRY', request?: object) =>
+    fn(a, 'claim_bound_order_runtime_dispatch', [
+      account,
+      owner,
+      1,
+      order,
+      kind === 'ENTRY' ? 'placeOrder' : 'closeOrder',
+      JSON.stringify(
+        request ??
+          (kind === 'ENTRY'
+            ? entryRequest(order)
+            : { positionId: 'native-position', lotSize: '0.05' }),
+      ),
+    ]);
+  it('binds every provider entry and full-close dispatch to exact persisted action and request', async () => {
+    const entry = await orderFixture();
+    await orderReserve(entry.order);
+    await expect(
+      fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, entry.order]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(claimOrder(entry.order, 'CLOSE')).rejects.toMatchObject({ code: 'PHO01' });
+    for (const mismatch of [
+      { lotSize: '0.06' },
+      { direction: 'SELL' },
+      { instrument: 'USDJPY' },
+      { clientOrderId: 'different' },
+      { idempotencyKey: 'different' },
+      { stopLoss: '1.08' },
+      { takeProfit: '1.13' },
+      { orderKind: 'LIMIT' },
+      { limitPrice: '1.1' },
+      { timeInForce: 'IOC' },
+    ])
+      await expect(
+        claimOrder(entry.order, 'ENTRY', { ...entryRequest(entry.order), ...mismatch }),
+      ).rejects.toMatchObject({ code: 'PHO01' });
+    await claimOrder(entry.order);
+    await expect(claimOrder(entry.order)).rejects.toMatchObject({ code: 'PHO01' });
+    await query("UPDATE trading.orders SET status='RECONCILIATION_PENDING' WHERE id=$1", [
+      entry.order,
+    ]);
+    await fn(a, 'defer_order_runtime_settlement', [account, owner, 1, entry.order]);
+    const close = await orderFixture('CLOSE');
+    await orderReserve(close.order, 'CLOSE');
+    await expect(claimOrder(close.order, 'ENTRY')).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      claimOrder(close.order, 'CLOSE', { positionId: 'another', lotSize: '0.05' }),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      claimOrder(close.order, 'CLOSE', { positionId: 'native-position', lotSize: '0.01' }),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await claimOrder(close.order, 'CLOSE');
+  });
   const orderReserve = (order: string, kind: 'ENTRY' | 'CLOSE' = 'ENTRY', id = account) =>
     fn(a, 'reserve_order_runtime_operation', [id, owner, 1, order, kind]);
   const orderSettle = (order: string) =>
@@ -527,7 +596,7 @@ describe('account runtime handover — real PostgreSQL', () => {
   it('never releases an order-bound permit from a boolean or a provider ACK alone', async () => {
     const f = await orderFixture();
     await orderReserve(f.order);
-    await fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, f.order]);
+    await claimOrder(f.order);
     await query("UPDATE trading.orders SET status='ACKNOWLEDGED' WHERE id=$1", [f.order]);
     await expect(settle(a, owner, 1, f.order, true)).rejects.toMatchObject({ code: 'PHO01' });
     await expect(orderSettle(f.order)).rejects.toMatchObject({ code: 'PHO01' });
@@ -540,7 +609,7 @@ describe('account runtime handover — real PostgreSQL', () => {
   it('requires native fill ledger and actual booked entry position before settlement', async () => {
     const f = await orderFixture();
     await orderReserve(f.order);
-    await fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, f.order]);
+    await claimOrder(f.order);
     await proveFill(f.order);
     await expect(orderSettle(f.order)).rejects.toMatchObject({ code: 'PHO01' });
     await query(
@@ -562,7 +631,7 @@ describe('account runtime handover — real PostgreSQL', () => {
   it('requires matching closed-position bookkeeping, not an order fill alone, for a full close', async () => {
     const f = await orderFixture('CLOSE');
     await orderReserve(f.order, 'CLOSE');
-    await fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, f.order]);
+    await claimOrder(f.order, 'CLOSE');
     await proveFill(f.order);
     await expect(orderSettle(f.order)).rejects.toMatchObject({ code: 'PHO01' });
     await query("UPDATE trading.trades SET status='CLOSED',exit_price=1.11 WHERE id=$1", [f.trade]);
@@ -579,7 +648,7 @@ describe('account runtime handover — real PostgreSQL', () => {
     await orderSettle(f.order);
     const g = await orderFixture();
     await orderReserve(g.order);
-    await fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, g.order]);
+    await claimOrder(g.order);
     await query(
       "UPDATE trading.orders SET status='REJECTED',finalized_at=clock_timestamp() WHERE id=$1",
       [g.order],
@@ -590,7 +659,7 @@ describe('account runtime handover — real PostgreSQL', () => {
   it('retains uncertain receipt as a handover blocker without starving another existing protection operation', async () => {
     const entry = await orderFixture();
     await orderReserve(entry.order);
-    await fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, entry.order]);
+    await claimOrder(entry.order);
     await query("UPDATE trading.orders SET status='RECONCILIATION_PENDING' WHERE id=$1", [
       entry.order,
     ]);
@@ -627,7 +696,7 @@ describe('account runtime handover — real PostgreSQL', () => {
   it('refuses transfer while a detached operation is unreconciled, even with a matching native position proof', async () => {
     const f = await orderFixture();
     await orderReserve(f.order);
-    await fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, f.order]);
+    await claimOrder(f.order);
     await query("UPDATE trading.orders SET status='ACKNOWLEDGED' WHERE id=$1", [f.order]);
     await fn(a, 'defer_order_runtime_settlement', [account, owner, 1, f.order]);
     await expect(orderReserve(f.order)).rejects.toMatchObject({ code: 'PHO01' });
@@ -645,7 +714,7 @@ describe('account runtime handover — real PostgreSQL', () => {
     await expect(
       fn(a, 'defer_order_runtime_settlement', [account, owner, 1, f.order]),
     ).rejects.toMatchObject({ code: 'PHO01' });
-    await fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, f.order]);
+    await claimOrder(f.order);
     await expect(
       fn(a, 'defer_order_runtime_settlement', [account, owner, 1, f.order]),
     ).rejects.toMatchObject({ code: 'PHO01' });
@@ -683,7 +752,7 @@ describe('account runtime handover — real PostgreSQL', () => {
     const value = await service.withOrderOperation(
       { connectionId: account, orderId: f.order, action: 'ENTRY' },
       async () => {
-        await service.guard.authorize(account);
+        await service.guard.authorize(account, 'placeOrder', [entryRequest(f.order)]);
         called++;
         await query("UPDATE trading.orders SET status='ACKNOWLEDGED' WHERE id=$1", [f.order]);
         return 'provider-ack';
@@ -705,7 +774,7 @@ describe('account runtime handover — real PostgreSQL', () => {
     await service.withOrderOperation(
       { connectionId: account, orderId: c.order, action: 'CLOSE' },
       async () => {
-        await service.guard.authorize(account);
+        await service.guard.authorize(account, 'closeOrder', ['native-position-2', '0.05']);
         await proveFill(c.order, 'native-position-2');
         await query("UPDATE trading.trades SET status='CLOSED',exit_price=1.11 WHERE id=$1", [
           c.trade,

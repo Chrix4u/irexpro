@@ -1,5 +1,9 @@
 import { InjectQueue } from '@nestjs/bullmq';
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../runtime-handover/order-runtime-operation.service';
 import { Queue } from 'bullmq';
 import {
   RECONCILIATION_INTERVAL_MS,
@@ -20,9 +24,16 @@ export class TradeReconciliationProducer implements OnModuleInit {
   constructor(
     @InjectQueue(TRADE_RECONCILIATION_QUEUE)
     private reconciliationQueue: Queue,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {}
 
   async onModuleInit(): Promise<void> {
+    // A managed composition must never register this legacy producer. Fail
+    // startup before Redis mutation if a configuration accidentally does so.
+    if (this.runtimeOrderOperations)
+      throw new Error('Managed reconciliation cannot schedule the legacy queue');
     try {
       // Remove any stale repeatable jobs from previous deployments
       const existing = await this.reconciliationQueue.getRepeatableJobs();

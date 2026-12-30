@@ -74,12 +74,38 @@ describe('BrokerAdapterRegistry', () => {
       () => adapter.closeAllOrders(),
     ];
     for (const call of calls) await expect(call()).rejects.toThrow('not owner');
-    expect(authorize.mock.calls).toEqual(Array(4).fill(['fixture-connection']));
+    expect(authorize.mock.calls).toEqual([
+      ['fixture-connection', 'placeOrder', [{}]],
+      ['fixture-connection', 'modifyOrder', ['p', {}]],
+      ['fixture-connection', 'closeOrder', ['p']],
+      ['fixture-connection', 'closeAllOrders', []],
+    ]);
     for (const method of [raw.placeOrder, raw.modifyOrder, raw.closeOrder, raw.closeAllOrders])
       expect(method).not.toHaveBeenCalled();
     authorize.mockResolvedValue(undefined);
     await adapter.closeOrder('p');
     expect(raw.closeOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not pass changed order terms to the broker after the asynchronous guard check', async () => {
+    const raw = makeAdapter('ctrader', 'cTrader session');
+    let release!: () => void;
+    const authorize = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const guarded = new BrokerAdapterRegistry({ authorize });
+    guarded.register(makeAdapter('ctrader', 'cTrader'), () => raw);
+    const adapter = guarded.getAdapterForConnection('fixture-connection', 'ctrader');
+    const request = { lotSize: '0.05' } as never as { lotSize: string };
+    const result = adapter.placeOrder(request as never);
+    request.lotSize = '5.00';
+    release();
+    await result;
+    expect(authorize.mock.calls).toHaveLength(1);
+    expect(raw.placeOrder).toHaveBeenCalledWith({ lotSize: '0.05' });
   });
 
   it('denies unscoped mutation on root and ephemeral adapters when a guard is installed', async () => {
@@ -92,7 +118,10 @@ describe('BrokerAdapterRegistry', () => {
     await expect(guarded.createEphemeralAdapter('ctrader').closeOrder('p')).rejects.toThrow(
       'unscoped',
     );
-    expect(authorize.mock.calls).toEqual([[null], [null]]);
+    expect(authorize.mock.calls).toEqual([
+      [null, 'closeAllOrders', []],
+      [null, 'closeOrder', ['p']],
+    ]);
     expect(root.closeAllOrders).not.toHaveBeenCalled();
     expect(raw.closeOrder).not.toHaveBeenCalled();
   });

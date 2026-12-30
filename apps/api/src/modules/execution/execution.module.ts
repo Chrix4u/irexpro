@@ -25,6 +25,7 @@ import { OrderService } from './orders/order.service';
 import { RiskProfile } from '../risk/entities/risk-profile.entity';
 import {
   TradeReconciliationJob,
+  TradeReconciliationCycle,
   TRADE_RECONCILIATION_QUEUE,
 } from './jobs/trade-reconciliation.job';
 import { TradeReconciliationProducer } from './jobs/trade-reconciliation.producer';
@@ -209,6 +210,7 @@ import { DemoProtectedProfitRunnerOrchestrator } from './reconciliation/demo-pro
     // Internal, triple-flag-disabled broker-verified DEMO protection setup.
     // Does not subscribe to the profit loop or grant an executable HOLD.
     DemoProtectedProfitRunnerOrchestrator,
+    TradeReconciliationCycle,
     TradeReconciliationJob,
     TradeReconciliationProducer,
     // Round 7 (P1): the expiry-hygiene sweeper (stale intents/confirmations

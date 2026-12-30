@@ -944,6 +944,7 @@ async function main() {
              to_regprocedure('trading.defer_order_runtime_settlement(uuid,uuid,bigint,uuid)') IS NOT NULL AS defer_order_present,
              to_regprocedure('trading.settle_order_runtime_operation(uuid,uuid,bigint,uuid)') IS NOT NULL AS settle_order_present,
              to_regprocedure('trading.claim_account_runtime_operation_dispatch(uuid,uuid,bigint,uuid)') IS NOT NULL AS dispatch_claim_present,
+             to_regprocedure('trading.claim_bound_order_runtime_dispatch(uuid,uuid,bigint,uuid,text,jsonb)') IS NOT NULL AS bound_claim_present,
              to_regprocedure('trading.transfer_account_runtime_handover(uuid,uuid,bigint,uuid,text,timestamp with time zone)') IS NOT NULL AS transfer_present
     `);
     assert(
@@ -956,6 +957,7 @@ async function main() {
         runtimeHandover.rows[0].defer_order_present === true &&
         runtimeHandover.rows[0].settle_order_present === true &&
         runtimeHandover.rows[0].dispatch_claim_present === true &&
+        runtimeHandover.rows[0].bound_claim_present === true &&
         runtimeHandover.rows[0].transfer_present === true,
       "runtime handover additive migration must remain unseeded with exact guarded functions",
     );

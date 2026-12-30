@@ -135,7 +135,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         UPDATE trading.account_runtime_operation_receipts
            SET status = 'DISPATCHING', dispatch_claimed_at = clock_timestamp()
          WHERE broker_connection_id = account AND operation_id = operation
-            AND owner_instance = worker AND generation = expected_generation AND status = 'RESERVED';
+            AND owner_instance = worker AND generation = expected_generation AND resource_kind='UNBOUND' AND status = 'RESERVED';
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime dispatch already claimed or unavailable' USING ERRCODE = 'PHO01'; END IF;
         RETURN true;
       END $$
@@ -190,6 +190,50 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           WHERE broker_connection_id = account AND operation_id = order_ref
             AND owner_instance = worker AND generation = expected_generation AND resource_kind = 'UNBOUND';
         IF NOT FOUND THEN RAISE EXCEPTION 'Order receipt binding refused' USING ERRCODE = 'PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.claim_bound_order_runtime_dispatch(
+        account uuid, worker uuid, expected_generation bigint, order_ref uuid, action text, terms jsonb
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        -- Bind the exact provider API and request to the persisted order
+        -- before its one-shot claim, not merely to the account/generation.
+        PERFORM 1 FROM trading.account_runtime_ownership
+          WHERE broker_connection_id=account AND owner_instance=worker
+            AND generation=expected_generation AND operation_id=order_ref
+            AND phase IN ('ACTIVE','PREPARED') FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Bound dispatch ownership refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_operation_receipts r
+          JOIN trading.orders o ON o.id=r.bound_order_id
+          JOIN trading.trades t ON t.id=o.trade_id
+          JOIN broker.broker_connections b ON b.id=account AND b.user_id=o.user_id AND b.deleted_at IS NULL
+          WHERE r.broker_connection_id=account AND r.operation_id=order_ref AND r.owner_instance=worker
+            AND r.generation=expected_generation AND r.status='RESERVED'
+            AND o.broker_connection_id=account AND t.broker_connection_id=account AND t.user_id=o.user_id
+            AND o.status::text IN ('SUBMITTED','DISPATCH_COMMITTED') AND o.requested_quantity=t.lot_size
+            AND jsonb_typeof(terms)='object' AND (terms->>'lotSize')::numeric=o.requested_quantity
+            AND (
+              (r.resource_kind='ORDER_ENTRY' AND action='placeOrder' AND t.status::text='PENDING'
+                AND o.direction::text=t.direction::text AND (t.order_id IS NULL OR t.order_id=o.id)
+                AND terms->>'idempotencyKey'=o.idempotency_key AND terms->>'clientOrderId'=o.client_order_id
+                AND terms->>'instrument'=o.instrument AND o.instrument=t.instrument
+                AND terms->>'direction'=o.direction::text
+                AND terms->>'orderKind'=o.order_kind::text AND terms->>'timeInForce'=o.time_in_force::text
+                AND (terms->>'stopLoss')::numeric=t.stop_loss AND (terms->>'takeProfit')::numeric=t.take_profit
+                AND (terms->>'limitPrice')::numeric IS NOT DISTINCT FROM o.requested_price
+                AND (terms->>'stopPrice')::numeric IS NOT DISTINCT FROM o.stop_price)
+              OR
+              (r.resource_kind='ORDER_CLOSE' AND action='closeOrder' AND t.status::text='OPEN'
+                AND terms->>'positionId'=t.external_position_id
+                AND ((o.direction::text='BUY' AND t.direction::text='SELL') OR (o.direction::text='SELL' AND t.direction::text='BUY')))
+            ) FOR SHARE OF o,t,b;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Bound provider request refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_operation_receipts SET status='DISPATCHING',dispatch_claimed_at=clock_timestamp()
+          WHERE broker_connection_id=account AND operation_id=order_ref AND owner_instance=worker
+            AND generation=expected_generation AND status='RESERVED';
+        IF NOT FOUND THEN RAISE EXCEPTION 'Bound dispatch already claimed' USING ERRCODE='PHO01'; END IF;
         RETURN true;
       END $$
     `);

@@ -224,8 +224,14 @@ export class BrokerAdapterRegistry {
         if (typeof value !== 'function') return value;
         if (typeof property === 'string' && writes.has(property)) {
           return async (...args: unknown[]) => {
-            await guard.authorize(connectionId);
-            return Reflect.apply(value, target, args);
+            // Broker request/modify arguments are flat primitive records.
+            // Capture the same terms before awaiting the durable claim so a
+            // caller cannot mutate the checked request before the provider send.
+            const captured = args.map((arg) =>
+              arg && typeof arg === 'object' ? Object.freeze({ ...arg }) : arg,
+            );
+            await guard.authorize(connectionId, property, captured);
+            return Reflect.apply(value, target, captured);
           };
         }
         return value.bind(target);

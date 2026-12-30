@@ -4,7 +4,7 @@ import { ProviderDispatchCertainty } from '../../broker/interfaces/provider-disp
 
 export const RUNTIME_MUTATION_GUARD = Symbol('RUNTIME_MUTATION_GUARD');
 export interface RuntimeMutationAuthorizer {
-  authorize(connectionId: string | null): Promise<void>;
+  authorize(connectionId: string | null, method: string, args: readonly unknown[]): Promise<void>;
 }
 export interface RuntimeOperationPermit {
   connectionId: string;
@@ -65,14 +65,63 @@ export class RuntimeMutationGuard implements RuntimeMutationAuthorizer {
     });
   }
 
-  async authorize(connectionId: string | null): Promise<void> {
+  async authorize(
+    connectionId: string | null,
+    method: string,
+    args: readonly unknown[],
+  ): Promise<void> {
     const scope = this.scopes.getStore();
     if (!scope?.active || !connectionId || connectionId !== scope.permit.connectionId)
       throw denied();
+    // Project only persisted-order terms; never send credentials or the
+    // provider account reference to the authority ledger. Unsupported
+    // mutation types have no certified runtime receipt and remain denied.
+    let terms: Record<string, unknown>;
+    if (method === 'placeOrder' && args.length === 1 && args[0] && typeof args[0] === 'object') {
+      const request = args[0] as Record<string, unknown>;
+      if (request.relativeStopLoss !== undefined) throw denied();
+      const fields = [
+        'idempotencyKey',
+        'clientOrderId',
+        'instrument',
+        'direction',
+        'lotSize',
+        'stopLoss',
+        'takeProfit',
+        'orderKind',
+        'timeInForce',
+      ] as const;
+      if (fields.some((key) => typeof request[key] !== 'string' || !request[key])) throw denied();
+      if (
+        ['limitPrice', 'stopPrice'].some(
+          (key) => request[key] !== undefined && typeof request[key] !== 'string',
+        )
+      )
+        throw denied();
+      terms = Object.fromEntries(fields.map((key) => [key, request[key]]));
+      terms.limitPrice = request.limitPrice ?? null;
+      terms.stopPrice = request.stopPrice ?? null;
+    } else if (
+      method === 'closeOrder' &&
+      args.length === 2 &&
+      typeof args[0] === 'string' &&
+      typeof args[1] === 'string'
+    ) {
+      terms = { positionId: args[0], lotSize: args[1] };
+    } else {
+      throw denied();
+    }
     try {
       const result = await this.database.query(
-        'SELECT trading.claim_account_runtime_operation_dispatch($1,$2,$3,$4) AS result',
-        [connectionId, this.workerInstance, scope.permit.generation, scope.permit.operationId],
+        'SELECT trading.claim_bound_order_runtime_dispatch($1,$2,$3,$4,$5,$6::jsonb) AS result',
+        [
+          connectionId,
+          this.workerInstance,
+          scope.permit.generation,
+          scope.permit.operationId,
+          method,
+          JSON.stringify(terms),
+        ],
       );
       if (
         !scope.active ||

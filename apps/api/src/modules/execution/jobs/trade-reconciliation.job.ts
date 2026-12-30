@@ -52,9 +52,8 @@ export const RECONCILIATION_INTERVAL_MS = 60_000; // 60 seconds
  * See: docs/reconciliation/state-reconciliation.md
  */
 @Injectable()
-@Processor(TRADE_RECONCILIATION_QUEUE)
-export class TradeReconciliationJob extends WorkerHost {
-  private readonly logger = new Logger(TradeReconciliationJob.name);
+export class TradeReconciliationCycle {
+  private readonly logger = new Logger(TradeReconciliationCycle.name);
 
   constructor(
     private readonly stateReconciliation: StateReconciliationService,
@@ -68,9 +67,7 @@ export class TradeReconciliationJob extends WorkerHost {
     @Optional()
     @Inject(ORDER_RUNTIME_OPERATIONS)
     private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
-  ) {
-    super();
-  }
+  ) {}
 
   private isLivePaperConnection(connectionId: string): boolean {
     if (this.livePaperMarketData.isLiveConnection(connectionId)) return true;
@@ -96,7 +93,33 @@ export class TradeReconciliationJob extends WorkerHost {
     return brokerParityEnabled && brokerParityConnectionId === connectionId;
   }
 
-  async process(job: Job): Promise<{
+  private managedCycleRunning = false;
+
+  async runLegacyCycle(cycleId: string) {
+    if (this.runtimeOrderOperations) {
+      // The old queue delivers each repeatable job to only ONE consumer.
+      // Never consume a fleet-wide sweep from a managed worker: another
+      // owner would otherwise lose protection/reconciliation coverage.
+      throw new Error('Managed reconciliation cannot consume the legacy queue');
+    }
+    return this.runCycle(cycleId);
+  }
+
+  /** Managed composition must invoke this on EVERY worker periodically, not
+   * from the shared BullMQ consumer. Before activation that composition must
+   * disable the legacy producer/consumer and prove each owner's coverage. */
+  async runManagedCycle() {
+    if (!this.runtimeOrderOperations) throw new Error('Managed reconciliation not configured');
+    if (this.managedCycleRunning) throw new Error('Managed reconciliation already running');
+    this.managedCycleRunning = true;
+    try {
+      return await this.runCycle('managed-runtime');
+    } finally {
+      this.managedCycleRunning = false;
+    }
+  }
+
+  private async runCycle(cycleId: string): Promise<{
     connectionsReconciled: number;
     discrepanciesDetected: number;
     discrepanciesNew: number;
@@ -107,7 +130,7 @@ export class TradeReconciliationJob extends WorkerHost {
     protectiveOrdersRepaired: number;
     protectiveRepairsFailed: number;
   }> {
-    this.logger.debug(`Running reconciliation worker cycle ${job.id}`);
+    this.logger.debug(`Running reconciliation worker cycle ${cycleId}`);
 
     const connections: BrokerConnection[] =
       await this.stateReconciliation.findReconcilableConnections();
@@ -144,82 +167,104 @@ export class TradeReconciliationJob extends WorkerHost {
 
     // Sequential per connection (stateful adapter model — see class docs).
     for (const connection of connections) {
-      const quotaCooldownUntil = this.stateReconciliation.getProviderQuotaCooldownUntil(
-        connection.id,
-      );
-      const livePaperMarketClosed =
-        connection.brokerId === 'paper-broker' &&
-        this.isLivePaperConnection(connection.id) &&
-        !isFxWeeklySessionOpen(new Date());
-      const brokerSuspended = connection.status === BrokerConnectionStatus.SUSPENDED;
-      if (brokerSuspended) {
-        suspendedDeferredConnections++;
-        this.logger.debug(
-          `Deferring full reconciliation sweep for suspended connection ${connection.id}; ` +
-            'broker health recovery owns reconnection while safety follow-ups remain active',
+      if (
+        this.runtimeOrderOperations &&
+        !(await this.runtimeOrderOperations.canRunAccount(connection.id))
+      )
+        continue;
+      const runConnection = async () => {
+        const quotaCooldownUntil = this.stateReconciliation.getProviderQuotaCooldownUntil(
+          connection.id,
         );
-      } else if (quotaCooldownUntil) {
-        providerQuotaDeferredConnections++;
-        this.logger.warn(
-          `Deferring full reconciliation sweep for connection ${connection.id} ` +
-            `until ${quotaCooldownUntil.toISOString()} because provider access is cooling down`,
-        );
-      } else if (livePaperMarketClosed) {
-        marketSessionDeferredConnections++;
-        this.logger.debug(
-          `Deferring full reconciliation sweep for live PAPER connection ${connection.id} ` +
-            'while the FX weekly session is closed; safety follow-ups remain active',
-        );
-      } else {
-        connectionsReconciled++;
+        const livePaperMarketClosed =
+          connection.brokerId === 'paper-broker' &&
+          this.isLivePaperConnection(connection.id) &&
+          !isFxWeeklySessionOpen(new Date());
+        const brokerSuspended = connection.status === BrokerConnectionStatus.SUSPENDED;
+        if (brokerSuspended) {
+          suspendedDeferredConnections++;
+          this.logger.debug(
+            `Deferring full reconciliation sweep for suspended connection ${connection.id}; ` +
+              'broker health recovery owns reconnection while safety follow-ups remain active',
+          );
+        } else if (quotaCooldownUntil) {
+          providerQuotaDeferredConnections++;
+          this.logger.warn(
+            `Deferring full reconciliation sweep for connection ${connection.id} ` +
+              `until ${quotaCooldownUntil.toISOString()} because provider access is cooling down`,
+          );
+        } else if (livePaperMarketClosed) {
+          marketSessionDeferredConnections++;
+          this.logger.debug(
+            `Deferring full reconciliation sweep for live PAPER connection ${connection.id} ` +
+              'while the FX weekly session is closed; safety follow-ups remain active',
+          );
+        } else {
+          connectionsReconciled++;
+          try {
+            const outcome: ReconciliationRunOutcome =
+              await this.stateReconciliation.runForConnection(connection);
+            discrepanciesDetected += outcome.discrepanciesDetected;
+            discrepanciesNew += outcome.discrepanciesNew;
+            discrepanciesAutoResolved += outcome.discrepanciesAutoResolved;
+            discrepanciesOpen += outcome.discrepanciesOpen;
+            if (outcome.status === 'FAILED') failedConnections++;
+            else if (
+              this.runtimeOrderOperations &&
+              ['COMPLETED', 'COMPLETED_WITH_WARNINGS'].includes(outcome.status)
+            )
+              await this.runtimeOrderOperations.settleDeferredForAccount(connection.id);
+          } catch (err) {
+            // runForConnection handles its own failures; this guards the loop.
+            failedConnections++;
+            this.logger.error(
+              `Reconciliation run threw for connection ${connection.id}: ${(err as Error).message}`,
+            );
+          }
+        }
+
+        // A provider dispatch can cross the final commitment immediately before
+        // the user presses Stop. The state sweep above first converges that
+        // provider truth; this follow-up then closes any newly OPEN position
+        // belonging to a session durably marked closeAiPositionsOnStop.
         try {
-          const outcome: ReconciliationRunOutcome =
-            await this.stateReconciliation.runForConnection(connection);
-          discrepanciesDetected += outcome.discrepanciesDetected;
-          discrepanciesNew += outcome.discrepanciesNew;
-          discrepanciesAutoResolved += outcome.discrepanciesAutoResolved;
-          discrepanciesOpen += outcome.discrepanciesOpen;
-          if (outcome.status === 'FAILED') failedConnections++;
-          else if (
-            this.runtimeOrderOperations &&
-            ['COMPLETED', 'COMPLETED_WITH_WARNINGS'].includes(outcome.status)
-          )
-            await this.runtimeOrderOperations.settleDeferredForAccount(connection.id);
+          await this.executionService.closeStopRequestedAiPositions(
+            connection.userId,
+            connection.id,
+          );
         } catch (err) {
-          // runForConnection handles its own failures; this guards the loop.
-          failedConnections++;
           this.logger.error(
-            `Reconciliation run threw for connection ${connection.id}: ${(err as Error).message}`,
+            `AI-stop reconciliation flatten threw for connection ${connection.id}: ` +
+              `${(err as Error).message}`,
           );
         }
-      }
 
-      // A provider dispatch can cross the final commitment immediately before
-      // the user presses Stop. The state sweep above first converges that
-      // provider truth; this follow-up then closes any newly OPEN position
-      // belonging to a session durably marked closeAiPositionsOnStop.
+        // Round 6 §8: the protective-order loop AFTER the state sweep (same
+        // connection, sequential adapter model). A protective-loop failure
+        // never breaks the cycle — every failure is typed + audited inside.
+        try {
+          const protective: ProtectiveReconciliationOutcome =
+            await this.protectiveOrderReconciliation.reconcileProtectiveOrders(connection);
+          protectiveOrdersChecked += protective.checked;
+          protectiveOrdersRepaired += protective.repairedCount;
+          protectiveRepairsFailed += protective.repairFailedCount;
+        } catch (err) {
+          this.logger.error(
+            `Protective-order reconciliation threw for connection ${connection.id}: ` +
+              `${(err as Error).message}`,
+          );
+        }
+      };
       try {
-        await this.executionService.closeStopRequestedAiPositions(connection.userId, connection.id);
-      } catch (err) {
-        this.logger.error(
-          `AI-stop reconciliation flatten threw for connection ${connection.id}: ` +
-            `${(err as Error).message}`,
-        );
-      }
-
-      // Round 6 §8: the protective-order loop AFTER the state sweep (same
-      // connection, sequential adapter model). A protective-loop failure
-      // never breaks the cycle — every failure is typed + audited inside.
-      try {
-        const protective: ProtectiveReconciliationOutcome =
-          await this.protectiveOrderReconciliation.reconcileProtectiveOrders(connection);
-        protectiveOrdersChecked += protective.checked;
-        protectiveOrdersRepaired += protective.repairedCount;
-        protectiveRepairsFailed += protective.repairFailedCount;
-      } catch (err) {
-        this.logger.error(
-          `Protective-order reconciliation threw for connection ${connection.id}: ` +
-            `${(err as Error).message}`,
+        if (this.runtimeOrderOperations) {
+          await this.runtimeOrderOperations.withAccountWork(connection.id, runConnection);
+        } else {
+          await runConnection();
+        }
+      } catch {
+        failedConnections++;
+        this.logger.warn(
+          'Reconciliation account work admission unavailable; next owning cycle will re-evaluate',
         );
       }
     }
@@ -247,5 +292,20 @@ export class TradeReconciliationJob extends WorkerHost {
       protectiveOrdersRepaired,
       protectiveRepairsFailed,
     };
+  }
+}
+
+// Only the legacy composition registers this processor. Managed runtimes
+// register TradeReconciliationCycle and their local loop, never a consumer
+// capable of removing work belonging to another worker from the shared queue.
+@Injectable()
+@Processor(TRADE_RECONCILIATION_QUEUE)
+export class TradeReconciliationJob extends WorkerHost {
+  constructor(private readonly cycle: TradeReconciliationCycle) {
+    super();
+  }
+
+  async process(job: Job) {
+    return this.cycle.runLegacyCycle(String(job.id));
   }
 }
