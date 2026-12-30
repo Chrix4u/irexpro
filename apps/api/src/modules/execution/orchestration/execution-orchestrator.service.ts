@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { BrokerConnection } from '../../broker/entities/broker-connection.entity';
 import { BrokerService } from '../../broker/broker.service';
@@ -20,7 +20,12 @@ import { DomainEventBus } from '../../events/event-bus.service';
 import { DomainEventType } from '../../events/enums/domain-event-type.enum';
 import { OrderEventPayload } from '../../events/interfaces/domain-event.interface';
 import { Order } from '../orders/order.entity';
-import { OrderService } from '../orders/order.service';
+import {
+  OrderService,
+  type OrderSubmissionResult,
+  type SubmitOrderInput,
+} from '../orders/order.service';
+import type { RuntimeOperationPermit } from '../runtime-handover/runtime-mutation-guard';
 import { OrderStatus } from '../orders/order.enums';
 import { ExecutionIntent, ProviderDispatchOutcome } from './execution-intent.interface';
 import { MarketSafetyGateService } from './market-safety-gate.service';
@@ -40,6 +45,11 @@ import { mapProviderOrderResponse } from './provider-response.mapper';
 import { compareDecimal } from '../reconciliation/reconciliation-comparator';
 import { classifyIntentOperation, isExposureIncreasingOperation } from './provider-operation-class';
 import { ProviderOperationClass } from '../interfaces/execution-authority';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+  RuntimeOrderAdmissionError,
+} from '../runtime-handover/order-runtime-operation.service';
 
 const EXECUTION_TIMEOUT_MS = 10_000;
 const MAX_RETRY_ATTEMPTS = 3;
@@ -115,6 +125,9 @@ export class ExecutionOrchestrator {
     /** Round 7 (P1 metrics): lazy MetricsService seam (never a constructor
      * injection — see the metrics getter for the DI decision). */
     private readonly moduleRef: ModuleRef,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {}
 
   /**
@@ -351,7 +364,7 @@ export class ExecutionOrchestrator {
     this.metrics?.increment(METRIC_NAMES.DISPATCH_ATTEMPTS, { operationClass });
 
     // ── Idempotent reservation ────────────────────────────────────────────
-    const submission = await this.orderService.submitOrder({
+    const submissionInput: SubmitOrderInput = {
       userId: intent.userId,
       brokerConnectionId: intent.brokerConnectionId,
       clientOrderId: intent.clientOrderId,
@@ -364,7 +377,43 @@ export class ExecutionOrchestrator {
       stopPrice: intent.stopPrice ?? null,
       signalId: intent.signalId ?? null,
       tradeId: intent.tradeId ?? null,
-    });
+    };
+    const runtime = this.runtimeOrderOperations;
+    const managed: { permit?: RuntimeOperationPermit } = {};
+    let submission: OrderSubmissionResult;
+    try {
+      if (runtime) {
+        const action =
+          intent.providerAction === 'PLACE'
+            ? 'ENTRY'
+            : intent.providerAction === 'CLOSE_POSITION'
+              ? 'CLOSE'
+              : null;
+        if (!action || connection.id !== intent.brokerConnectionId)
+          throw new RuntimeOrderAdmissionError();
+        submission = await this.orderService.submitOrder(
+          submissionInput,
+          async (manager, created) => {
+            managed.permit = await runtime.reserveWithinTransaction(manager, {
+              connectionId: intent.brokerConnectionId,
+              orderId: created.id,
+              action,
+            });
+          },
+        );
+      } else {
+        submission = await this.orderService.submitOrder(submissionInput);
+      }
+    } catch (err) {
+      // Managed admission is part of the order insert transaction; a stale
+      // worker rolls back the order and does not consume the risk grant.
+      if (err instanceof RuntimeOrderAdmissionError)
+        throw new FinalDispatchBlockedException(
+          'MAINTENANCE_ADMISSION_CLOSED',
+          'Account runtime order admission unavailable',
+        );
+      throw err;
+    }
 
     if (submission.status === 'DUPLICATE_EXISTING') {
       // Exactly-once dispatch guarantee: NEVER re-dispatch a duplicate.
@@ -389,7 +438,31 @@ export class ExecutionOrchestrator {
       return { outcome: 'DUPLICATE', order: submission.order, orderId: submission.order.id };
     }
 
-    let order = submission.order;
+    const dispatch = () =>
+      this.dispatchReservedOrder(intent, connection, submission.order, operationClass, commitment);
+    if (runtime) {
+      if (!managed.permit)
+        throw new FinalDispatchBlockedException(
+          'MAINTENANCE_ADMISSION_CLOSED',
+          'Managed order reservation unavailable',
+        );
+      return runtime.runReservedOperation(managed.permit, dispatch);
+    }
+    return dispatch();
+  }
+
+  private async dispatchReservedOrder(
+    intent: ExecutionIntent,
+    connection: BrokerConnection,
+    initialOrder: Order,
+    operationClass: ProviderOperationClass,
+    commitment?: {
+      grantId: string;
+      confirmationId?: string | null;
+      origin?: 'PIPELINE' | 'USER_CONFIRMATION';
+    },
+  ): Promise<ProviderDispatchOutcome> {
+    let order = initialOrder;
 
     // ── SUBMITTED: we are about to contact the provider ───────────────────
     order = await this.orderService.markSubmitted(order.id);

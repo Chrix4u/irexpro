@@ -1,3 +1,4 @@
+import type { OrderRuntimeOperationService } from '../runtime-handover/order-runtime-operation.service';
 import { DataSource } from 'typeorm';
 import {
   LiveDemoProfitProtectionService,
@@ -55,6 +56,7 @@ describe('LiveDemoProfitProtectionService', () => {
     existingRescueAuditRows: Array<Record<string, unknown>> = [],
     fxFamilyFeeRows: Array<Record<string, unknown>> = [],
     positionOverrides: Record<string, unknown> = {},
+    runtime?: OrderRuntimeOperationService,
   ) {
     const query = jest.fn().mockImplementation(async (sql: string) => {
       if (sql.includes('fx_family_fees')) return fxFamilyFeeRows;
@@ -103,6 +105,11 @@ describe('LiveDemoProfitProtectionService', () => {
         brokerService,
         executionService,
         auditService,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        runtime,
       ),
       query,
       brokerService: brokerService as any,
@@ -110,6 +117,66 @@ describe('LiveDemoProfitProtectionService', () => {
     };
   }
 
+  it('does not read or mutate positions whose protection worker is owned elsewhere', async () => {
+    const runtime = {
+      canRunAccount: jest.fn().mockResolvedValue(false),
+      beginAccountWork: jest.fn(),
+      finishAccountWork: jest.fn(),
+    };
+    const h = harness(
+      [candidate()],
+      '7.00',
+      'DEMO',
+      [],
+      '1.11340',
+      [],
+      undefined,
+      [],
+      [],
+      [],
+      'ctrader',
+      [],
+      [],
+      {},
+      runtime as unknown as OrderRuntimeOperationService,
+    );
+    await h.service.runOnce();
+    expect(runtime.canRunAccount).toHaveBeenCalledWith('conn-1');
+    expect(h.brokerService.getOpenPositionsForConnection).not.toHaveBeenCalled();
+    expect(h.executionService.closeTrade).not.toHaveBeenCalled();
+  });
+  it('pins protection ownership until the broker read and all group operations finish, even on failure', async () => {
+    const claim = { connectionId: 'conn-1', generation: 1, workId: 'fixture-work' };
+    const runtime = {
+      canRunAccount: jest.fn().mockResolvedValue(true),
+      beginAccountWork: jest.fn().mockResolvedValue(claim),
+      finishAccountWork: jest.fn().mockResolvedValue(undefined),
+    };
+    const h = harness(
+      [candidate()],
+      '7.00',
+      'DEMO',
+      [],
+      '1.11340',
+      [],
+      undefined,
+      [],
+      [],
+      [],
+      'ctrader',
+      [],
+      [],
+      {},
+      runtime as unknown as OrderRuntimeOperationService,
+    );
+    h.brokerService.getOpenPositionsForConnection.mockImplementationOnce(async () => {
+      expect(runtime.beginAccountWork).toHaveBeenCalledWith('conn-1');
+      expect(runtime.finishAccountWork).not.toHaveBeenCalled();
+      throw Error('native read failed');
+    });
+    await h.service.runOnce();
+    expect(runtime.finishAccountWork).toHaveBeenCalledWith(claim);
+  });
   it('rescues only a verified owner DEMO Confirmed Reversal loss after a 0.34R peak', async () => {
     const previousOwner = process.env.VPS_FOREX_SCANNER_USER_ID;
     const previousFlag = process.env.IREXPRO_PEPPERSTONE_DEMO_POST_PEAK_ADVERSE_RESCUE;

@@ -1,3 +1,4 @@
+import type { OrderRuntimeOperationService } from '../execution/runtime-handover/order-runtime-operation.service';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ConfigService } from '@nestjs/config';
@@ -85,7 +86,13 @@ function snapshot(instrument: string, decisionTime: Date): M1TacticalMarketSnaps
   };
 }
 
-function harness(options: { marketDataErrorFor?: string; warm?: boolean } = {}) {
+function harness(
+  options: {
+    marketDataErrorFor?: string;
+    warm?: boolean;
+    runtime?: OrderRuntimeOperationService;
+  } = {},
+) {
   const configValues: Record<string, unknown> = {
     'vpsForexScanner.enabled': true,
     'vpsForexScanner.userId': 'user-1',
@@ -141,7 +148,21 @@ function harness(options: { marketDataErrorFor?: string; warm?: boolean } = {}) 
   } as unknown as M1TacticalEvidenceService;
   const receiveSignal = jest.fn();
   const signal = { receiveSignal } as unknown as AiSignalService;
-  const service = new M1TacticalSchedulerService(config, marketData, macro, evidence, signal);
+  const service = new M1TacticalSchedulerService(
+    config,
+    marketData,
+    macro,
+    evidence,
+    signal,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    options.runtime,
+  );
   return {
     service,
     loadSnapshot,
@@ -161,6 +182,29 @@ function harness(options: { marketDataErrorFor?: string; warm?: boolean } = {}) 
 
 const OPEN_NOW = new Date('2026-10-15T12:30:15.000Z');
 
+describe('managed M1 worker scope', () => {
+  it('does not scan a broker account owned by another runtime', async () => {
+    const runtime = {
+      canRunAccount: jest.fn().mockResolvedValue(false),
+      withAccountWork: jest.fn(),
+    };
+    const h = harness({ runtime: runtime as unknown as OrderRuntimeOperationService });
+    await h.service.runOnce(OPEN_NOW);
+    expect(runtime.canRunAccount).toHaveBeenCalledWith('conn-1');
+    expect(h.loadSnapshot).not.toHaveBeenCalled();
+    expect(runtime.withAccountWork).not.toHaveBeenCalled();
+  });
+  it('pins each account decision before the first provider read; a raced admission causes no scan', async () => {
+    const runtime = {
+      canRunAccount: jest.fn().mockResolvedValue(true),
+      withAccountWork: jest.fn().mockRejectedValue(new Error('ownership changed')),
+    };
+    const h = harness({ runtime: runtime as unknown as OrderRuntimeOperationService });
+    await h.service.runOnce(OPEN_NOW);
+    expect(runtime.withAccountWork).toHaveBeenCalledWith('conn-1', expect.any(Function));
+    expect(h.loadSnapshot).not.toHaveBeenCalled();
+  });
+});
 describe('M1 active-rollout shadow outcome eligibility', () => {
   it('keeps a reliability-demoted but otherwise clean sleeve learning in shadow', () => {
     expect(

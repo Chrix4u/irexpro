@@ -22,6 +22,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         generation bigint NOT NULL DEFAULT 1 CHECK (generation >= 1),
         phase text NOT NULL DEFAULT 'ACTIVE' CHECK (phase IN ('ACTIVE','PREPARED','DRAINING')),
         operation_id uuid,
+        active_work_count bigint NOT NULL DEFAULT 0 CHECK (active_work_count >= 0),
         candidate_instance uuid,
         candidate_source_sha text CHECK (candidate_source_sha ~ '^[0-9a-f]{40}$'),
         candidate_proof text CHECK (candidate_proof ~ '^[0-9a-f]{64}$'),
@@ -37,16 +38,65 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       )
     `);
     await q.query(`
+      CREATE TABLE trading.account_runtime_work_claims (
+        broker_connection_id uuid NOT NULL REFERENCES trading.account_runtime_ownership(broker_connection_id),
+        work_id uuid NOT NULL,
+        owner_instance uuid NOT NULL,
+        generation bigint NOT NULL CHECK (generation >= 1),
+        status text NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','FINISHED')),
+        started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        finished_at timestamptz,
+        PRIMARY KEY (broker_connection_id, work_id),
+        CHECK ((status='FINISHED')=(finished_at IS NOT NULL))
+      )
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.begin_account_runtime_work(
+        account uuid, worker uuid, expected_generation bigint, work uuid
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        -- Update the same ownership row used by drain, not just a read lock:
+        -- PostgreSQL rechecks this counter after a concurrent row update.
+        UPDATE trading.account_runtime_ownership SET active_work_count=active_work_count+1,changed_at=clock_timestamp()
+          WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation
+            AND phase IN ('ACTIVE','PREPARED') AND work IS NOT NULL;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime work admission refused' USING ERRCODE='PHO01'; END IF;
+        INSERT INTO trading.account_runtime_work_claims (broker_connection_id,work_id,owner_instance,generation)
+          VALUES(account,work,worker,expected_generation) ON CONFLICT(broker_connection_id,work_id) DO NOTHING;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime work identity already used' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.finish_account_runtime_work(
+        account uuid, worker uuid, expected_generation bigint, work uuid
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        -- Finishing orchestration is NOT provider settlement. Order/other
+        -- receipts remain untouched; a crashed scope never expires open.
+        UPDATE trading.account_runtime_ownership SET active_work_count=active_work_count-1,changed_at=clock_timestamp()
+          WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation AND active_work_count>0;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime work completion refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_work_claims SET status='FINISHED',finished_at=clock_timestamp()
+          WHERE broker_connection_id=account AND work_id=work AND owner_instance=worker AND generation=expected_generation AND status='OPEN';
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime work receipt unavailable' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
       CREATE TABLE trading.account_runtime_operation_receipts (
         broker_connection_id uuid NOT NULL REFERENCES trading.account_runtime_ownership(broker_connection_id),
         operation_id uuid NOT NULL,
         owner_instance uuid NOT NULL,
         generation bigint NOT NULL CHECK (generation >= 1),
-        status text NOT NULL DEFAULT 'RESERVED' CHECK (status IN ('RESERVED','DISPATCHING','SETTLED')),
+        resource_kind text NOT NULL DEFAULT 'UNBOUND' CHECK (resource_kind IN ('UNBOUND','ORDER_ENTRY','ORDER_CLOSE')),
+        bound_order_id uuid REFERENCES trading.orders(id),
+        status text NOT NULL DEFAULT 'RESERVED' CHECK (status IN ('RESERVED','DISPATCHING','UNRESOLVED','SETTLED')),
         reserved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
         dispatch_claimed_at timestamptz,
         settled_at timestamptz,
         PRIMARY KEY (broker_connection_id, operation_id),
+        CHECK ((resource_kind = 'UNBOUND' AND bound_order_id IS NULL) OR (resource_kind IN ('ORDER_ENTRY','ORDER_CLOSE') AND bound_order_id IS NOT NULL AND bound_order_id = operation_id)),
         CHECK ((status = 'SETTLED') = (settled_at IS NOT NULL)),
         CHECK (status <> 'RESERVED' OR dispatch_claimed_at IS NULL),
         CHECK (status <> 'DISPATCHING' OR dispatch_claimed_at IS NOT NULL)
@@ -105,8 +155,142 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         UPDATE trading.account_runtime_operation_receipts
            SET status = 'SETTLED', settled_at = clock_timestamp()
          WHERE broker_connection_id = account AND operation_id = operation
-            AND owner_instance = worker AND generation = expected_generation AND status IN ('RESERVED','DISPATCHING');
+            AND owner_instance = worker AND generation = expected_generation AND resource_kind = 'UNBOUND' AND status IN ('RESERVED','DISPATCHING');
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime operation receipt settlement refused' USING ERRCODE = 'PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.reserve_order_runtime_operation(
+        account uuid, worker uuid, expected_generation bigint, order_ref uuid, order_action text
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        -- Same lock order as reserve/settle/claim/transfer. Scope the immutable
+        -- receipt to the actual existing order and its exact user-owned trade.
+        PERFORM 1 FROM trading.account_runtime_ownership
+          WHERE broker_connection_id = account AND owner_instance = worker
+            AND generation = expected_generation AND phase IN ('ACTIVE','PREPARED')
+            AND operation_id IS NULL FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Order runtime ownership refused' USING ERRCODE = 'PHO01'; END IF;
+        PERFORM 1 FROM trading.orders o JOIN trading.trades t ON t.id = o.trade_id
+          JOIN broker.broker_connections b ON b.id=o.broker_connection_id AND b.user_id=o.user_id AND b.deleted_at IS NULL
+          WHERE o.id = order_ref AND o.broker_connection_id = account
+            AND t.broker_connection_id = account AND t.user_id = o.user_id
+            AND o.status::text IN ('CREATED','SUBMITTED') AND o.requested_quantity = t.lot_size
+            AND ((order_action = 'ENTRY' AND t.status::text = 'PENDING' AND o.direction::text = t.direction::text
+                    AND (t.order_id IS NULL OR t.order_id = o.id))
+              OR (order_action = 'CLOSE' AND t.status::text = 'OPEN'
+                    AND t.external_position_id IS NOT NULL AND btrim(t.external_position_id) <> ''
+                    AND ((o.direction::text = 'BUY' AND t.direction::text = 'SELL') OR (o.direction::text = 'SELL' AND t.direction::text = 'BUY'))))
+          FOR SHARE OF o,t,b;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Order runtime binding refused' USING ERRCODE = 'PHO01'; END IF;
+        PERFORM trading.reserve_account_runtime_operation(account,worker,expected_generation,order_ref);
+        UPDATE trading.account_runtime_operation_receipts
+          SET resource_kind = 'ORDER_' || order_action, bound_order_id = order_ref
+          WHERE broker_connection_id = account AND operation_id = order_ref
+            AND owner_instance = worker AND generation = expected_generation AND resource_kind = 'UNBOUND';
+        IF NOT FOUND THEN RAISE EXCEPTION 'Order receipt binding refused' USING ERRCODE = 'PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.defer_order_runtime_settlement(
+        account uuid, worker uuid, expected_generation bigint, order_ref uuid
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        -- A durable ambiguous/terminal dispatch outcome is not settlement.
+        -- Release only the local dispatch slot after the caller's operation
+        -- has finished; preserve the unresolved receipt as a handover barrier.
+        -- Existing risk/reconciliation controls continue to govern other
+        -- provider operations; this function never authorizes a new trade.
+        PERFORM 1 FROM trading.account_runtime_ownership
+          WHERE broker_connection_id=account AND owner_instance=worker
+            AND generation=expected_generation AND operation_id=order_ref FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Order runtime defer ownership refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.orders o JOIN trading.trades t ON t.id=o.trade_id
+          JOIN broker.broker_connections b ON b.id=o.broker_connection_id AND b.user_id=o.user_id AND b.deleted_at IS NULL
+          WHERE o.id=order_ref AND o.broker_connection_id=account AND t.broker_connection_id=account
+            AND t.user_id=o.user_id
+            AND o.status::text IN ('ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING','FILLED','REJECTED','CANCELLED','EXPIRED')
+          FOR SHARE OF o,t,b;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Order runtime durable outcome unavailable' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_operation_receipts SET status='UNRESOLVED'
+          WHERE broker_connection_id=account AND operation_id=order_ref AND bound_order_id=order_ref
+            AND owner_instance=worker AND generation=expected_generation
+            AND resource_kind IN ('ORDER_ENTRY','ORDER_CLOSE') AND (
+              (status='DISPATCHING' AND dispatch_claimed_at IS NOT NULL)
+              OR (status='RESERVED' AND dispatch_claimed_at IS NULL AND EXISTS (
+                SELECT 1 FROM trading.orders o WHERE o.id=order_ref AND o.broker_connection_id=account
+                  AND o.status::text IN ('REJECTED','CANCELLED','EXPIRED') AND o.finalized_at IS NOT NULL
+                  AND o.filled_quantity=0 AND o.avg_fill_price IS NULL AND o.provider_order_id IS NULL
+                  AND o.provider_position_id IS NULL AND o.provider_deal_id IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM trading.order_fill_evidence f WHERE f.order_id=o.id))));
+        IF NOT FOUND THEN RAISE EXCEPTION 'Order runtime defer receipt refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_ownership SET operation_id=NULL, changed_at=clock_timestamp()
+          WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation AND operation_id=order_ref;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Order runtime defer transition refused' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.settle_order_runtime_operation(
+        account uuid, worker uuid, expected_generation bigint, order_ref uuid
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE receipt trading.account_runtime_operation_receipts%ROWTYPE;
+      DECLARE current_operation uuid;
+      BEGIN
+        SELECT operation_id INTO current_operation FROM trading.account_runtime_ownership
+          WHERE broker_connection_id = account AND owner_instance = worker
+            AND generation = expected_generation FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Order runtime settlement ownership refused' USING ERRCODE = 'PHO01'; END IF;
+        SELECT * INTO receipt FROM trading.account_runtime_operation_receipts
+          WHERE broker_connection_id = account AND operation_id = order_ref
+            AND owner_instance = worker AND generation = expected_generation
+            AND bound_order_id = order_ref AND resource_kind IN ('ORDER_ENTRY','ORDER_CLOSE')
+            AND status IN ('RESERVED','DISPATCHING','UNRESOLVED') FOR UPDATE;
+        IF NOT FOUND OR (receipt.status <> 'UNRESOLVED' AND current_operation IS DISTINCT FROM order_ref) THEN RAISE EXCEPTION 'Order runtime receipt unavailable' USING ERRCODE = 'PHO01'; END IF;
+        -- Do not release on ACK, order status alone, a legacy aggregate, or
+        -- a caller-provided true flag. A real deal-grade filled ledger AND
+        -- matching position lifecycle must be durable; otherwise hold.
+        PERFORM 1 FROM trading.orders o JOIN trading.trades t ON t.id = o.trade_id
+          JOIN broker.broker_connections b ON b.id=o.broker_connection_id AND b.user_id=o.user_id AND b.deleted_at IS NULL
+          WHERE o.id = order_ref AND o.broker_connection_id = account AND t.broker_connection_id = account
+            AND t.user_id = o.user_id AND o.finalized_at IS NOT NULL AND t.lot_size = o.requested_quantity
+            AND ((receipt.dispatch_claimed_at IS NOT NULL AND o.status::text = 'FILLED'
+                AND o.filled_quantity = o.requested_quantity AND o.filled_quantity > 0 AND o.avg_fill_price > 0
+                AND o.provider_deal_id IS NOT NULL AND btrim(o.provider_deal_id) <> ''
+                AND o.provider_order_id IS NOT NULL AND btrim(o.provider_order_id) <> ''
+                AND o.provider_position_id IS NOT NULL AND btrim(o.provider_position_id) <> ''
+                AND t.external_position_id = o.provider_position_id
+                AND ((receipt.resource_kind = 'ORDER_ENTRY' AND t.order_id = o.id AND t.status::text IN ('OPEN','CLOSED')
+                      AND t.direction::text = o.direction::text AND t.fill_price = o.avg_fill_price)
+                  OR (receipt.resource_kind = 'ORDER_CLOSE' AND t.status::text = 'CLOSED' AND t.exit_price = o.avg_fill_price
+                      AND ((o.direction::text = 'BUY' AND t.direction::text = 'SELL') OR (o.direction::text = 'SELL' AND t.direction::text = 'BUY'))))
+                AND EXISTS (SELECT 1 FROM trading.order_fill_evidence f WHERE f.order_id=o.id
+                    AND f.broker_connection_id=account AND f.provider_deal_id=o.provider_deal_id)
+                AND (SELECT COALESCE(sum(f.quantity),0) FROM trading.order_fill_evidence f WHERE f.order_id=o.id) = o.filled_quantity
+                AND NOT EXISTS (SELECT 1 FROM trading.order_fill_evidence f WHERE f.order_id=o.id AND (
+                    f.broker_connection_id IS DISTINCT FROM account OR f.provider_order_id IS DISTINCT FROM o.provider_order_id
+                    OR f.provider_position_id IS DISTINCT FROM o.provider_position_id OR f.provider_deal_id IS NULL
+                    OR btrim(f.provider_deal_id) = '' OR f.evidence_class IS DISTINCT FROM 'PROVIDER_DEAL'
+                    OR f.quantity <= 0 OR f.price <= 0))
+                AND (SELECT count(DISTINCT f.provider_deal_id) FROM trading.order_fill_evidence f WHERE f.order_id=o.id)
+                    = (SELECT count(*) FROM trading.order_fill_evidence f WHERE f.order_id=o.id))
+              OR (o.status::text IN ('REJECTED','CANCELLED','EXPIRED') AND o.filled_quantity = 0 AND o.avg_fill_price IS NULL
+                AND o.provider_order_id IS NULL AND o.provider_position_id IS NULL AND o.provider_deal_id IS NULL
+                AND NOT EXISTS (SELECT 1 FROM trading.order_fill_evidence f WHERE f.order_id=o.id)
+                AND ((receipt.resource_kind = 'ORDER_ENTRY' AND t.status::text IN ('REJECTED','CANCELLED')
+                    AND (t.order_id IS NULL OR t.order_id = o.id) AND t.direction::text = o.direction::text
+                    AND (receipt.dispatch_claimed_at IS NULL OR (t.order_id = o.id AND t.dispatch_certainty='DEFINITELY_NOT_SENT')))
+                  OR (receipt.resource_kind = 'ORDER_CLOSE' AND receipt.dispatch_claimed_at IS NULL AND t.status::text IN ('OPEN','CLOSED')
+                    AND ((o.direction::text = 'BUY' AND t.direction::text = 'SELL') OR (o.direction::text = 'SELL' AND t.direction::text = 'BUY'))))))
+          FOR SHARE OF o,t,b;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Durable order settlement proof unavailable' USING ERRCODE = 'PHO01'; END IF;
+        UPDATE trading.account_runtime_operation_receipts SET status = 'SETTLED',settled_at=clock_timestamp()
+          WHERE broker_connection_id=account AND operation_id=order_ref;
+        UPDATE trading.account_runtime_ownership SET operation_id=NULL,changed_at=clock_timestamp()
+          WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation AND operation_id=order_ref;
+        IF NOT FOUND AND receipt.status <> 'UNRESOLVED' THEN RAISE EXCEPTION 'Order runtime settlement transition refused' USING ERRCODE = 'PHO01'; END IF;
         RETURN true;
       END $$
     `);
@@ -142,6 +326,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
            SET phase = 'DRAINING', drain_started_at = clock_timestamp(), changed_at = clock_timestamp()
          WHERE broker_connection_id = account AND owner_instance = predecessor
             AND generation = expected_generation AND phase = 'PREPARED' AND candidate_instance = candidate
+            AND active_work_count = 0 AND NOT EXISTS (SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.status='OPEN')
             AND candidate_observed_at BETWEEN clock_timestamp() - interval '15 seconds' AND clock_timestamp();
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime drain refused' USING ERRCODE = 'PHO01'; END IF;
         RETURN true;
@@ -161,7 +346,10 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
                drain_started_at = NULL, changed_at = clock_timestamp()
          WHERE broker_connection_id = account AND owner_instance = predecessor
             AND generation = expected_generation AND phase = 'DRAINING' AND candidate_instance = candidate
-            AND operation_id IS NULL AND predecessor_proof = candidate_proof
+            AND active_work_count=0 AND NOT EXISTS (SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.status='OPEN')
+            AND operation_id IS NULL AND NOT EXISTS (SELECT 1 FROM trading.account_runtime_operation_receipts r
+                WHERE r.broker_connection_id = account AND r.status <> 'SETTLED')
+            AND predecessor_proof = candidate_proof
             AND predecessor_observed_at >= drain_started_at AND candidate_observed_at >= drain_started_at
             AND predecessor_observed_at BETWEEN clock_timestamp() - interval '15 seconds' AND clock_timestamp()
             AND candidate_observed_at BETWEEN clock_timestamp() - interval '15 seconds' AND clock_timestamp()

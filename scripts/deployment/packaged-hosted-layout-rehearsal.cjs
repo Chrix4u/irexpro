@@ -937,12 +937,24 @@ async function main() {
     const runtimeHandover = await migratedSnapshot.query(`
       SELECT (SELECT count(*)::int FROM trading.account_runtime_ownership) AS ownership_rows,
              (SELECT count(*)::int FROM trading.account_runtime_operation_receipts) AS operation_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_work_claims) AS work_rows,
+             to_regprocedure('trading.begin_account_runtime_work(uuid,uuid,bigint,uuid)') IS NOT NULL AS begin_work_present,
+             to_regprocedure('trading.finish_account_runtime_work(uuid,uuid,bigint,uuid)') IS NOT NULL AS finish_work_present,
+             to_regprocedure('trading.reserve_order_runtime_operation(uuid,uuid,bigint,uuid,text)') IS NOT NULL AS reserve_order_present,
+             to_regprocedure('trading.defer_order_runtime_settlement(uuid,uuid,bigint,uuid)') IS NOT NULL AS defer_order_present,
+             to_regprocedure('trading.settle_order_runtime_operation(uuid,uuid,bigint,uuid)') IS NOT NULL AS settle_order_present,
              to_regprocedure('trading.claim_account_runtime_operation_dispatch(uuid,uuid,bigint,uuid)') IS NOT NULL AS dispatch_claim_present,
              to_regprocedure('trading.transfer_account_runtime_handover(uuid,uuid,bigint,uuid,text,timestamp with time zone)') IS NOT NULL AS transfer_present
     `);
     assert(
       runtimeHandover.rows[0].ownership_rows === 0 &&
         runtimeHandover.rows[0].operation_rows === 0 &&
+        runtimeHandover.rows[0].work_rows === 0 &&
+        runtimeHandover.rows[0].begin_work_present === true &&
+        runtimeHandover.rows[0].finish_work_present === true &&
+        runtimeHandover.rows[0].reserve_order_present === true &&
+        runtimeHandover.rows[0].defer_order_present === true &&
+        runtimeHandover.rows[0].settle_order_present === true &&
         runtimeHandover.rows[0].dispatch_claim_present === true &&
         runtimeHandover.rows[0].transfer_present === true,
       "runtime handover additive migration must remain unseeded with exact guarded functions",

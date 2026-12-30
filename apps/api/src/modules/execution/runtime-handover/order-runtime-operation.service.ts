@@ -1,0 +1,261 @@
+import { randomUUID } from 'node:crypto';
+import { RuntimeMutationGuard, type RuntimeOperationPermit } from './runtime-mutation-guard';
+
+export const ORDER_RUNTIME_OPERATIONS = Symbol('ORDER_RUNTIME_OPERATIONS');
+export interface OrderRuntimeRequest {
+  connectionId: string;
+  orderId: string;
+  action: 'ENTRY' | 'CLOSE';
+}
+export interface RuntimeWorkClaim {
+  readonly connectionId: string;
+  readonly generation: number;
+  readonly workId: string;
+}
+interface RuntimeDatabase {
+  query(sql: string, params: unknown[]): Promise<unknown>;
+}
+export class RuntimeOrderAdmissionError extends Error {
+  constructor() {
+    super('Account runtime order admission unavailable');
+    this.name = 'RuntimeOrderAdmissionError';
+  }
+}
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function rows(result: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(result)) throw new Error('Runtime ledger result unavailable');
+  return result;
+}
+function confirmed(result: unknown): boolean {
+  const rs = rows(result);
+  return rs.length === 1 && rs[0].result === true;
+}
+
+/** Shared managed-mode provider permit and existing order-lifecycle bridge.
+ * It is not registered by the legacy process. A production managed runtime
+ * must inject this service AND its exact guard instance into the registry.
+ * Neither outcome mapping nor provider acknowledgement is settlement. The DB
+ * accepts settlement only based on durable existing order/fill/trade evidence.
+ */
+export class OrderRuntimeOperationService {
+  readonly guard: RuntimeMutationGuard;
+  constructor(
+    private readonly worker: string,
+    private readonly db: RuntimeDatabase,
+    private readonly onHold: () => void = () => {},
+  ) {
+    if (!UUID.test(worker)) throw new RuntimeOrderAdmissionError();
+    this.guard = new RuntimeMutationGuard(worker, db);
+  }
+  private notifyHold(): void {
+    try {
+      this.onHold();
+    } catch {
+      /* Observer cannot change execution outcome. */
+    }
+  }
+  private async ownedGeneration(database: RuntimeDatabase, connectionId: string): Promise<number> {
+    if (!UUID.test(connectionId)) throw new RuntimeOrderAdmissionError();
+    const state = rows(
+      await database.query(
+        "SELECT generation::text FROM trading.account_runtime_ownership WHERE broker_connection_id=$1 AND owner_instance=$2 AND phase IN ('ACTIVE','PREPARED')",
+        [connectionId, this.worker],
+      ),
+    );
+    const generation = Number(state[0]?.generation);
+    if (state.length !== 1 || !Number.isSafeInteger(generation) || generation < 1)
+      throw new RuntimeOrderAdmissionError();
+    return generation;
+  }
+  async canRunAccount(connectionId: string): Promise<boolean> {
+    try {
+      await this.ownedGeneration(this.db, connectionId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  /** Pins high-level work before any irreversible intent/order reservation.
+   * Persisted work counts fence drain; a crash leaves evidence, not a lease
+   * timeout which could silently transfer authority. */
+  async beginAccountWork(connectionId: string): Promise<RuntimeWorkClaim> {
+    try {
+      const generation = await this.ownedGeneration(this.db, connectionId);
+      const workId = randomUUID();
+      if (
+        !confirmed(
+          await this.db.query('SELECT trading.begin_account_runtime_work($1,$2,$3,$4) AS result', [
+            connectionId,
+            this.worker,
+            generation,
+            workId,
+          ]),
+        )
+      )
+        throw new RuntimeOrderAdmissionError();
+      return Object.freeze({ connectionId, generation, workId });
+    } catch {
+      this.notifyHold();
+      throw new RuntimeOrderAdmissionError();
+    }
+  }
+  async finishAccountWork(claim: RuntimeWorkClaim): Promise<void> {
+    try {
+      if (
+        !confirmed(
+          await this.db.query('SELECT trading.finish_account_runtime_work($1,$2,$3,$4) AS result', [
+            claim.connectionId,
+            this.worker,
+            claim.generation,
+            claim.workId,
+          ]),
+        )
+      )
+        this.notifyHold();
+    } catch {
+      this.notifyHold();
+    }
+  }
+  async withAccountWork<T>(connectionId: string, run: () => Promise<T>): Promise<T> {
+    const claim = await this.beginAccountWork(connectionId);
+    try {
+      return await run();
+    } finally {
+      await this.finishAccountWork(claim);
+    }
+  }
+
+  async reserveWithinTransaction(
+    database: RuntimeDatabase,
+    request: OrderRuntimeRequest,
+  ): Promise<RuntimeOperationPermit> {
+    let generation: number;
+    try {
+      if (
+        !UUID.test(request.connectionId) ||
+        !UUID.test(request.orderId) ||
+        !['ENTRY', 'CLOSE'].includes(request.action)
+      )
+        throw new RuntimeOrderAdmissionError();
+      const state = rows(
+        await database.query(
+          "SELECT generation::text FROM trading.account_runtime_ownership WHERE broker_connection_id=$1 AND owner_instance=$2 AND phase IN ('ACTIVE','PREPARED')",
+          [request.connectionId, this.worker],
+        ),
+      );
+      generation = Number(state[0]?.generation);
+      if (state.length !== 1 || !Number.isSafeInteger(generation) || generation < 1)
+        throw new RuntimeOrderAdmissionError();
+      if (
+        !confirmed(
+          await database.query(
+            'SELECT trading.reserve_order_runtime_operation($1,$2,$3,$4,$5) AS result',
+            [request.connectionId, this.worker, generation, request.orderId, request.action],
+          ),
+        )
+      )
+        throw new RuntimeOrderAdmissionError();
+    } catch {
+      this.notifyHold();
+      throw new RuntimeOrderAdmissionError();
+    }
+    return Object.freeze({
+      connectionId: request.connectionId,
+      generation,
+      operationId: request.orderId,
+    });
+  }
+
+  async withOrderOperation<T>(request: OrderRuntimeRequest, run: () => Promise<T>): Promise<T> {
+    const permit = await this.reserveWithinTransaction(this.db, request);
+    return this.runReservedOperation(permit, run);
+  }
+
+  /** Only after the order-insert plus reservation transaction committed. */
+  async runReservedOperation<T>(permit: RuntimeOperationPermit, run: () => Promise<T>): Promise<T> {
+    const { connectionId, generation, operationId: orderId } = permit;
+    try {
+      return await this.guard.withPermit(permit, run);
+    } finally {
+      // The ambient permit is invalidated before leaving the operation slot.
+      // Try durable settlement first. Otherwise only a recorded terminal or
+      // ambiguous order outcome can detach the slot; the receipt still
+      // fences handover. Do not mask a broker/ledger error or retry the call.
+      if (!(await this.trySettle(connectionId, orderId, generation))) {
+        try {
+          if (
+            !confirmed(
+              await this.db.query(
+                'SELECT trading.defer_order_runtime_settlement($1,$2,$3,$4) AS result',
+                [connectionId, this.worker, generation, orderId],
+              ),
+            )
+          )
+            this.notifyHold();
+        } catch {
+          this.notifyHold();
+        }
+      }
+    }
+  }
+  private async trySettle(
+    connectionId: string,
+    orderId: string,
+    generation: number,
+  ): Promise<boolean> {
+    try {
+      return confirmed(
+        await this.db.query(
+          'SELECT trading.settle_order_runtime_operation($1,$2,$3,$4) AS result',
+          [connectionId, this.worker, generation, orderId],
+        ),
+      );
+    } catch {
+      return false;
+    }
+  }
+  /** Revisit one completed calling scope's exact receipt after trade/ledger booking. */
+  async settleAfterBooking(connectionId: string, orderId: string): Promise<boolean> {
+    try {
+      if (!UUID.test(connectionId) || !UUID.test(orderId)) return false;
+      const found = rows(
+        await this.db.query(
+          "SELECT r.generation::text FROM trading.account_runtime_operation_receipts r JOIN trading.account_runtime_ownership o ON o.broker_connection_id=r.broker_connection_id AND o.owner_instance=r.owner_instance AND o.generation=r.generation WHERE r.broker_connection_id=$1 AND r.bound_order_id=$2 AND r.owner_instance=$3 AND r.status='UNRESOLVED'",
+          [connectionId, orderId, this.worker],
+        ),
+      );
+      if (found.length !== 1) return false;
+      const generation = Number(found[0].generation);
+      if (!Number.isSafeInteger(generation) || generation < 1) return false;
+      return await this.trySettle(connectionId, orderId, generation);
+    } catch {
+      this.notifyHold();
+      return false;
+    }
+  }
+  /** Called after a real native reconciliation cycle. Do not touch active
+   * dispatch scopes; only detached receipts can be considered. */
+  async settleDeferredForAccount(connectionId: string): Promise<number> {
+    try {
+      if (!UUID.test(connectionId)) return 0;
+      const found = rows(
+        await this.db.query(
+          "SELECT r.bound_order_id FROM trading.account_runtime_operation_receipts r JOIN trading.account_runtime_ownership o ON o.broker_connection_id=r.broker_connection_id AND o.owner_instance=r.owner_instance AND o.generation=r.generation WHERE r.broker_connection_id=$1 AND r.owner_instance=$2 AND r.status='UNRESOLVED' AND r.bound_order_id IS NOT NULL ORDER BY r.reserved_at LIMIT 50",
+          [connectionId, this.worker],
+        ),
+      );
+      let settled = 0;
+      for (const row of found) {
+        if (
+          typeof row.bound_order_id === 'string' &&
+          (await this.settleAfterBooking(connectionId, row.bound_order_id))
+        )
+          settled++;
+      }
+      return settled;
+    } catch {
+      this.notifyHold();
+      return 0;
+    }
+  }
+}

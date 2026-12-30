@@ -1,5 +1,9 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../runtime-handover/order-runtime-operation.service';
 import { ConfigService } from '@nestjs/config';
 import { Job } from 'bullmq';
 import { BrokerConnection } from '../../broker/entities/broker-connection.entity';
@@ -61,6 +65,9 @@ export class TradeReconciliationJob extends WorkerHost {
     private readonly executionService: ExecutionService,
     private readonly livePaperMarketData: LivePaperMarketDataService,
     private readonly configService: ConfigService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {
     super();
   }
@@ -173,6 +180,11 @@ export class TradeReconciliationJob extends WorkerHost {
           discrepanciesAutoResolved += outcome.discrepanciesAutoResolved;
           discrepanciesOpen += outcome.discrepanciesOpen;
           if (outcome.status === 'FAILED') failedConnections++;
+          else if (
+            this.runtimeOrderOperations &&
+            ['COMPLETED', 'COMPLETED_WITH_WARNINGS'].includes(outcome.status)
+          )
+            await this.runtimeOrderOperations.settleDeferredForAccount(connection.id);
         } catch (err) {
           // runForConnection handles its own failures; this guards the loop.
           failedConnections++;

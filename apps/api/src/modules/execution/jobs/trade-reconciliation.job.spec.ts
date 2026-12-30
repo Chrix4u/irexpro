@@ -42,6 +42,7 @@ jest.mock('@nestjs/bullmq', () => {
 });
 
 import { Test } from '@nestjs/testing';
+import { ORDER_RUNTIME_OPERATIONS } from '../runtime-handover/order-runtime-operation.service';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { TradeReconciliationJob } from './trade-reconciliation.job';
@@ -92,6 +93,7 @@ const makeProtectiveOutcome = (
 
 describe('TradeReconciliationJob', () => {
   let job: TradeReconciliationJob;
+  let runtimeOrders: { settleDeferredForAccount: jest.Mock };
   let stateReconciliation: {
     findReconcilableConnections: jest.Mock;
     runForConnection: jest.Mock;
@@ -103,6 +105,7 @@ describe('TradeReconciliationJob', () => {
   let configService: { get: jest.Mock };
 
   beforeEach(async () => {
+    runtimeOrders = { settleDeferredForAccount: jest.fn().mockResolvedValue(0) };
     stateReconciliation = {
       findReconcilableConnections: jest.fn().mockResolvedValue([]),
       runForConnection: jest.fn(),
@@ -124,6 +127,7 @@ describe('TradeReconciliationJob', () => {
     const module = await Test.createTestingModule({
       providers: [
         TradeReconciliationJob,
+        { provide: ORDER_RUNTIME_OPERATIONS, useValue: runtimeOrders },
         { provide: StateReconciliationService, useValue: stateReconciliation },
         {
           provide: ProtectiveOrderReconciliationService,
@@ -139,6 +143,17 @@ describe('TradeReconciliationJob', () => {
     Logger.overrideLogger(false);
   });
 
+  it('rechecks detached managed receipts only after successful native reconciliation', async () => {
+    stateReconciliation.findReconcilableConnections.mockResolvedValue([
+      makeConnection('conn-1'),
+      makeConnection('conn-2'),
+    ]);
+    stateReconciliation.runForConnection
+      .mockResolvedValueOnce(makeOutcome('conn-1'))
+      .mockResolvedValueOnce(makeOutcome('conn-2', { status: ReconciliationRunStatus.FAILED }));
+    await job.process(fakeJob);
+    expect(runtimeOrders.settleDeferredForAccount.mock.calls).toEqual([['conn-1']]);
+  });
   it('returns zero aggregates when no connections need reconciliation', async () => {
     const result = await job.process(fakeJob);
     expect(result).toEqual({

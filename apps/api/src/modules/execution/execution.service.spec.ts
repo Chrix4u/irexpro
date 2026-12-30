@@ -1,3 +1,7 @@
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  RuntimeOrderAdmissionError,
+} from './runtime-handover/order-runtime-operation.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConflictException, ForbiddenException, Logger } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -114,6 +118,7 @@ const filledOutcome: ProviderDispatchOutcome = {
 describe('ExecutionService', () => {
   let module: TestingModule;
   let service: ExecutionService;
+  let runtimeOrders: { settleAfterBooking: jest.Mock; withAccountWork: jest.Mock };
   let orchestrator: {
     assertDispatchable: jest.Mock;
     dispatchOrder: jest.Mock;
@@ -155,6 +160,10 @@ describe('ExecutionService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    runtimeOrders = {
+      settleAfterBooking: jest.fn().mockResolvedValue(false),
+      withAccountWork: jest.fn(async (_connection, run) => run()),
+    };
 
     orchestrator = {
       assertDispatchable: jest.fn().mockResolvedValue(undefined),
@@ -348,6 +357,7 @@ describe('ExecutionService', () => {
     module = await Test.createTestingModule({
       providers: [
         ExecutionService,
+        { provide: ORDER_RUNTIME_OPERATIONS, useValue: runtimeOrders },
         // Round 7 (P1): the durable-flatten producer seam.
         { provide: EmergencyFlattenProducer, useValue: { enqueueDurableFlatten: jest.fn() } },
         { provide: getRepositoryToken(Trade), useValue: tradeRepo },
@@ -1084,6 +1094,69 @@ describe('ExecutionService', () => {
   });
 
   // ─── closeTrade ───────────────────────────────────────────────────────────
+
+  it('refuses stale managed entry work before trade intent or slot reservation', async () => {
+    runtimeOrders.withAccountWork.mockRejectedValueOnce(new RuntimeOrderAdmissionError());
+    await expect(service.executeTrade('user-1', approvedDecision)).rejects.toBeInstanceOf(
+      RuntimeOrderAdmissionError,
+    );
+    expect(tradeIntentService.resolveIntentForExecutionBySignal).not.toHaveBeenCalled();
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+    expect(orchestrator.dispatchOrder).not.toHaveBeenCalled();
+  });
+  it('holds managed entry work until after trade and receipt bookkeeping', async () => {
+    runtimeOrders.withAccountWork.mockImplementationOnce(async (account, run) => {
+      expect(account).toBe('conn-1');
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+      const result = await run();
+      expect(tradeRepo.update).toHaveBeenCalledWith(
+        'trade-1',
+        expect.objectContaining({ status: TradeStatus.OPEN }),
+      );
+      expect(runtimeOrders.settleAfterBooking).toHaveBeenCalled();
+      return result;
+    });
+    await service.executeTrade('user-1', approvedDecision);
+    expect(runtimeOrders.withAccountWork).toHaveBeenCalledTimes(1);
+  });
+  it('refuses stale managed close work before any provider action', async () => {
+    tradeRepo.findOne.mockResolvedValue({ ...baseTradeFixture });
+    runtimeOrders.withAccountWork.mockRejectedValueOnce(new RuntimeOrderAdmissionError());
+    await expect(
+      service.closeTrade('trade-1', 'user-1', TradeCloseReason.MANUAL_CLOSE),
+    ).rejects.toBeInstanceOf(RuntimeOrderAdmissionError);
+    expect(orchestrator.dispatchOrder).not.toHaveBeenCalled();
+  });
+  it('rechecks managed entry settlement only after the trade lifecycle write', async () => {
+    runtimeOrders.settleAfterBooking.mockImplementation(async () => {
+      expect(tradeRepo.update).toHaveBeenCalledWith(
+        'trade-1',
+        expect.objectContaining({ status: TradeStatus.OPEN }),
+      );
+      return true;
+    });
+    expect((await service.executeTrade('user-1', approvedDecision)).status).toBe(TradeStatus.OPEN);
+    expect(runtimeOrders.settleAfterBooking).toHaveBeenCalledWith('conn-1', mockOrder.id);
+  });
+  it('rechecks managed full-close settlement only after the trade lifecycle write', async () => {
+    tradeRepo.findOne.mockResolvedValue({
+      ...baseTradeFixture,
+      status: TradeStatus.OPEN,
+      externalOrderId: 'ext-1',
+      brokerConnectionId: 'conn-1',
+    });
+    runtimeOrders.settleAfterBooking.mockImplementation(async () => {
+      expect(tradeRepo.update).toHaveBeenCalledWith(
+        'trade-1',
+        expect.objectContaining({ status: TradeStatus.CLOSED }),
+      );
+      return true;
+    });
+    expect(
+      (await service.closeTrade('trade-1', 'user-1', TradeCloseReason.MANUAL_CLOSE)).status,
+    ).toBe(TradeStatus.CLOSED);
+    expect(runtimeOrders.settleAfterBooking).toHaveBeenCalledWith('conn-1', mockOrder.id);
+  });
 
   describe('closeTrade()', () => {
     // Factory: each test gets a FRESH object — closeTrade mutates the

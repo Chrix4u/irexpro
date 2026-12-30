@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import * as crypto from 'crypto';
 import { Order } from './order.entity';
 import {
@@ -148,7 +148,10 @@ export class OrderService {
 
   // ─── Idempotent submission ────────────────────────────────────────────────
 
-  async submitOrder(input: SubmitOrderInput): Promise<OrderSubmissionResult> {
+  async submitOrder(
+    input: SubmitOrderInput,
+    reserveManagedOrder?: (manager: EntityManager, order: Order) => Promise<void>,
+  ): Promise<OrderSubmissionResult> {
     this.validateSubmission(input);
 
     const idempotencyKey = this.generateIdempotencyKey(input.userId, input.clientOrderId);
@@ -205,8 +208,13 @@ export class OrderService {
             input.stopPrice ?? null,
           ],
         );
+        // Managed runtime's internal hook must reserve the exact newly
+        // inserted order in this same transaction. On refusal, both the order
+        // and permit roll back; a stale worker cannot poison idempotency.
+        const created = this.hydrateOrderRow(inserted[0]);
+        if (reserveManagedOrder) await reserveManagedOrder(manager, created);
         await manager.query('RELEASE SAVEPOINT order_insert');
-        return { status: 'RESERVED_NEW' as const, order: this.hydrateOrderRow(inserted[0]) };
+        return { status: 'RESERVED_NEW' as const, order: created };
       } catch (err) {
         if (this.isUniqueConstraintViolation(err)) {
           await manager.query('ROLLBACK TO SAVEPOINT order_insert');

@@ -1,5 +1,8 @@
 import { randomUUID } from 'crypto';
-import { DataSource, QueryRunner } from 'typeorm';
+import { DataSource, QueryRunner, Repository } from 'typeorm';
+import { OrderService } from '../modules/execution/orders/order.service';
+import { Order } from '../modules/execution/orders/order.entity';
+import { OrderKind, OrderTimeInForce } from '../modules/execution/orders/order.enums';
 import { Client } from 'pg';
 import { PostgresHandoverStore } from '../modules/execution/runtime-handover/postgres-handover-store';
 import { AccountHandoverCoordinator } from '../modules/execution/runtime-handover/account-handover-coordinator';
@@ -9,6 +12,10 @@ import type {
   BrokerPosition,
 } from '../modules/broker/interfaces/broker-adapter.interface';
 import { RuntimeMutationGuard } from '../modules/execution/runtime-handover/runtime-mutation-guard';
+import {
+  OrderRuntimeOperationService,
+  RuntimeOrderAdmissionError,
+} from '../modules/execution/runtime-handover/order-runtime-operation.service';
 import { createNativeExposureProof } from '../modules/execution/runtime-handover/native-exposure-proof';
 import { CreateAccountRuntimeHandover1798800000000 } from './migrations/1798800000000-CreateAccountRuntimeHandover';
 
@@ -22,6 +29,8 @@ describe('account runtime handover — real PostgreSQL', () => {
   let account: string;
   let otherAccount: string;
   const owner = randomUUID();
+  const fixtureUser = randomUUID();
+  const otherUser = randomUUID();
   const candidate = randomUUID();
   const stranger = randomUUID();
   const oldSha = 'a'.repeat(40);
@@ -98,8 +107,27 @@ describe('account runtime handover — real PostgreSQL', () => {
     await db.query(`CREATE SCHEMA ${schema}`);
     account = randomUUID();
     otherAccount = randomUUID();
-    await query('CREATE TABLE broker.broker_connections (id uuid PRIMARY KEY)');
-    await query('INSERT INTO broker.broker_connections VALUES ($1),($2)', [account, otherAccount]);
+    await query(
+      'CREATE TABLE broker.broker_connections (id uuid PRIMARY KEY,user_id uuid NOT NULL,deleted_at timestamptz)',
+    );
+    await query('INSERT INTO broker.broker_connections (id,user_id) VALUES ($1,$2),($3,$4)', [
+      account,
+      fixtureUser,
+      otherAccount,
+      otherUser,
+    ]);
+    await query(
+      'CREATE TABLE trading.trades (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,lot_size numeric NOT NULL,order_id uuid,external_position_id text,dispatch_certainty text,fill_price numeric,exit_price numeric)',
+    );
+    await query(
+      'CREATE TABLE trading.orders (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,trade_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,requested_quantity numeric NOT NULL,filled_quantity numeric NOT NULL DEFAULT 0,avg_fill_price numeric,provider_order_id text,provider_position_id text,provider_deal_id text,finalized_at timestamptz)',
+    );
+    await query(
+      'CREATE TABLE trading.order_fill_evidence (order_id uuid NOT NULL,broker_connection_id uuid NOT NULL,quantity numeric NOT NULL,price numeric NOT NULL,provider_order_id text,provider_position_id text,provider_deal_id text,evidence_class text NOT NULL)',
+    );
+    await query(
+      'ALTER TABLE trading.orders ADD COLUMN signal_id uuid, ADD COLUMN client_order_id text, ADD COLUMN idempotency_key text UNIQUE, ADD COLUMN order_kind text, ADD COLUMN time_in_force text, ADD COLUMN instrument text, ADD COLUMN requested_price numeric, ADD COLUMN stop_price numeric, ADD COLUMN submitted_at timestamptz, ADD COLUMN reject_reason text, ADD COLUMN created_at timestamptz, ADD COLUMN updated_at timestamptz',
+    );
     await migration.up({ query } as unknown as QueryRunner);
     a = db.createQueryRunner();
     b = db.createQueryRunner();
@@ -444,6 +472,470 @@ describe('account runtime handover — real PostgreSQL', () => {
     const scoped = await dedicatedStore().withExclusiveHandover(account, async (store) => store);
     expect(scoped).not.toBeNull();
     await expect(scoped!.read(account)).rejects.toThrow('RUNTIME_HANDOVER_STORE_REFUSED');
+  });
+  const orderFixture = async (kind: 'ENTRY' | 'CLOSE' = 'ENTRY') => {
+    const user = fixtureUser,
+      trade = randomUUID(),
+      order = randomUUID();
+    await query(
+      "INSERT INTO trading.trades (id,user_id,broker_connection_id,direction,status,lot_size,order_id,external_position_id,fill_price) VALUES($1,$2,$3,'BUY',$4,0.05,$5,$6,$7)",
+      [
+        trade,
+        user,
+        account,
+        kind === 'ENTRY' ? 'PENDING' : 'OPEN',
+        kind === 'ENTRY' ? order : randomUUID(),
+        kind === 'ENTRY' ? null : 'native-position',
+        kind === 'ENTRY' ? null : '1.1',
+      ],
+    );
+    await query(
+      "INSERT INTO trading.orders (id,user_id,broker_connection_id,trade_id,direction,status,requested_quantity) VALUES($1,$2,$3,$4,$5,'SUBMITTED',0.05)",
+      [order, user, account, trade, kind === 'ENTRY' ? 'BUY' : 'SELL'],
+    );
+    return { user, trade, order };
+  };
+  const orderReserve = (order: string, kind: 'ENTRY' | 'CLOSE' = 'ENTRY', id = account) =>
+    fn(a, 'reserve_order_runtime_operation', [id, owner, 1, order, kind]);
+  const orderSettle = (order: string) =>
+    fn(a, 'settle_order_runtime_operation', [account, owner, 1, order]);
+  const proveFill = async (order: string, position = 'native-position') => {
+    await query(
+      "UPDATE trading.orders SET status='FILLED',filled_quantity=0.05,avg_fill_price=1.11,provider_order_id=$3,provider_position_id=$2,provider_deal_id=$4,finalized_at=clock_timestamp() WHERE id=$1",
+      [order, position, `native-order-${order}`, `native-deal-${order}`],
+    );
+    await query(
+      "INSERT INTO trading.order_fill_evidence VALUES($1,$2,0.05,1.11,$4,$3,$5,'PROVIDER_DEAL')",
+      [order, account, position, `native-order-${order}`, `native-deal-${order}`],
+    );
+  };
+  it('binds an order reservation to its actual account, direction, and trade', async () => {
+    const f = await orderFixture();
+    await expect(orderReserve(f.order, 'ENTRY', otherAccount)).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await expect(orderReserve(f.order, 'CLOSE')).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(orderReserve(randomUUID())).rejects.toMatchObject({ code: 'PHO01' });
+    await orderReserve(f.order);
+    expect(
+      await query(
+        'SELECT resource_kind,bound_order_id FROM trading.account_runtime_operation_receipts WHERE broker_connection_id=$1 AND operation_id=$2',
+        [account, f.order],
+      ),
+    ).toEqual([{ resource_kind: 'ORDER_ENTRY', bound_order_id: f.order }]);
+  });
+  it('never releases an order-bound permit from a boolean or a provider ACK alone', async () => {
+    const f = await orderFixture();
+    await orderReserve(f.order);
+    await fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, f.order]);
+    await query("UPDATE trading.orders SET status='ACKNOWLEDGED' WHERE id=$1", [f.order]);
+    await expect(settle(a, owner, 1, f.order, true)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(orderSettle(f.order)).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "UPDATE trading.orders SET status='FILLED',filled_quantity=0.05,avg_fill_price=1.11,finalized_at=clock_timestamp() WHERE id=$1",
+      [f.order],
+    );
+    await expect(orderSettle(f.order)).rejects.toMatchObject({ code: 'PHO01' });
+  });
+  it('requires native fill ledger and actual booked entry position before settlement', async () => {
+    const f = await orderFixture();
+    await orderReserve(f.order);
+    await fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, f.order]);
+    await proveFill(f.order);
+    await expect(orderSettle(f.order)).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "UPDATE trading.trades SET status='OPEN',external_position_id='wrong-position',fill_price=1.11 WHERE id=$1",
+      [f.trade],
+    );
+    await expect(orderSettle(f.order)).rejects.toMatchObject({ code: 'PHO01' });
+    await query("UPDATE trading.trades SET external_position_id='native-position' WHERE id=$1", [
+      f.trade,
+    ]);
+    await orderSettle(f.order);
+    expect(
+      await query(
+        'SELECT operation_id FROM trading.account_runtime_ownership WHERE broker_connection_id=$1',
+        [account],
+      ),
+    ).toEqual([{ operation_id: null }]);
+  });
+  it('requires matching closed-position bookkeeping, not an order fill alone, for a full close', async () => {
+    const f = await orderFixture('CLOSE');
+    await orderReserve(f.order, 'CLOSE');
+    await fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, f.order]);
+    await proveFill(f.order);
+    await expect(orderSettle(f.order)).rejects.toMatchObject({ code: 'PHO01' });
+    await query("UPDATE trading.trades SET status='CLOSED',exit_price=1.11 WHERE id=$1", [f.trade]);
+    await orderSettle(f.order);
+  });
+  it('allows a terminal no-send rejection before any claim but refuses a claimed ambiguous rejection', async () => {
+    const f = await orderFixture();
+    await orderReserve(f.order);
+    await query(
+      "UPDATE trading.orders SET status='REJECTED',finalized_at=clock_timestamp() WHERE id=$1",
+      [f.order],
+    );
+    await query("UPDATE trading.trades SET status='REJECTED' WHERE id=$1", [f.trade]);
+    await orderSettle(f.order);
+    const g = await orderFixture();
+    await orderReserve(g.order);
+    await fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, g.order]);
+    await query(
+      "UPDATE trading.orders SET status='REJECTED',finalized_at=clock_timestamp() WHERE id=$1",
+      [g.order],
+    );
+    await query("UPDATE trading.trades SET status='REJECTED' WHERE id=$1", [g.trade]);
+    await expect(orderSettle(g.order)).rejects.toMatchObject({ code: 'PHO01' });
+  });
+  it('retains uncertain receipt as a handover blocker without starving another existing protection operation', async () => {
+    const entry = await orderFixture();
+    await orderReserve(entry.order);
+    await fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, entry.order]);
+    await query("UPDATE trading.orders SET status='RECONCILIATION_PENDING' WHERE id=$1", [
+      entry.order,
+    ]);
+    await fn(a, 'defer_order_runtime_settlement', [account, owner, 1, entry.order]);
+    expect(
+      await query(
+        'SELECT operation_id FROM trading.account_runtime_ownership WHERE broker_connection_id=$1',
+        [account],
+      ),
+    ).toEqual([{ operation_id: null }]);
+    expect(
+      await query(
+        'SELECT status FROM trading.account_runtime_operation_receipts WHERE operation_id=$1',
+        [entry.order],
+      ),
+    ).toEqual([{ status: 'UNRESOLVED' }]);
+    const closing = await orderFixture('CLOSE');
+    await orderReserve(closing.order, 'CLOSE');
+    // Existing application risk and provider authorization are still enforced
+    // higher up; the handover layer itself must not starve this protection.
+    await proveFill(entry.order);
+    await query(
+      "UPDATE trading.trades SET status='OPEN',external_position_id='native-position',fill_price=1.11 WHERE id=$1",
+      [entry.trade],
+    );
+    await orderSettle(entry.order);
+    expect(
+      await query(
+        'SELECT operation_id FROM trading.account_runtime_ownership WHERE broker_connection_id=$1',
+        [account],
+      ),
+    ).toEqual([{ operation_id: closing.order }]);
+  });
+  it('refuses transfer while a detached operation is unreconciled, even with a matching native position proof', async () => {
+    const f = await orderFixture();
+    await orderReserve(f.order);
+    await fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, f.order]);
+    await query("UPDATE trading.orders SET status='ACKNOWLEDGED' WHERE id=$1", [f.order]);
+    await fn(a, 'defer_order_runtime_settlement', [account, owner, 1, f.order]);
+    await expect(orderReserve(f.order)).rejects.toMatchObject({ code: 'PHO01' });
+    await prepare();
+    await drain();
+    await freshCandidateProof();
+    await expect(transfer()).rejects.toMatchObject({ code: 'PHO01' });
+    await abort();
+    const r = await dedicatedStore().withExclusiveHandover(account, (store) => store.read(account));
+    expect(r?.operationInFlight).toBe(true);
+  });
+  it('refuses detaching a still-submitted or unclaimed order without a durable outcome', async () => {
+    const f = await orderFixture();
+    await orderReserve(f.order);
+    await expect(
+      fn(a, 'defer_order_runtime_settlement', [account, owner, 1, f.order]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, f.order]);
+    await expect(
+      fn(a, 'defer_order_runtime_settlement', [account, owner, 1, f.order]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+  });
+  it('rejects an impossible bound receipt without an order reference', async () => {
+    await expect(
+      query(
+        "INSERT INTO trading.account_runtime_operation_receipts (broker_connection_id,operation_id,owner_instance,generation,resource_kind) VALUES($1,$2,$3,1,'ORDER_ENTRY')",
+        [account, randomUUID(), owner],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
+  it('defers an unclaimed terminal refusal until the calling trade records its rejection', async () => {
+    const f = await orderFixture();
+    await orderReserve(f.order);
+    await query(
+      "UPDATE trading.orders SET status='REJECTED',finalized_at=clock_timestamp() WHERE id=$1",
+      [f.order],
+    );
+    await fn(a, 'defer_order_runtime_settlement', [account, owner, 1, f.order]);
+    expect(
+      await query(
+        'SELECT operation_id FROM trading.account_runtime_ownership WHERE broker_connection_id=$1',
+        [account],
+      ),
+    ).toEqual([{ operation_id: null }]);
+    await expect(orderSettle(f.order)).rejects.toMatchObject({ code: 'PHO01' });
+    await query("UPDATE trading.trades SET status='REJECTED' WHERE id=$1", [f.trade]);
+    await orderSettle(f.order);
+  });
+  it('scopes the real order callback and defers ACK without blocking subsequent protection; only later ledger settles', async () => {
+    const service = new OrderRuntimeOperationService(owner, { query });
+    const f = await orderFixture();
+    let called = 0;
+    const value = await service.withOrderOperation(
+      { connectionId: account, orderId: f.order, action: 'ENTRY' },
+      async () => {
+        await service.guard.authorize(account);
+        called++;
+        await query("UPDATE trading.orders SET status='ACKNOWLEDGED' WHERE id=$1", [f.order]);
+        return 'provider-ack';
+      },
+    );
+    expect(value).toBe('provider-ack');
+    expect(called).toBe(1);
+    expect(await service.settleAfterBooking(account, f.order)).toBe(false);
+    expect(
+      await query(
+        'SELECT operation_id FROM trading.account_runtime_ownership WHERE broker_connection_id=$1',
+        [account],
+      ),
+    ).toEqual([{ operation_id: null }]);
+    const c = await orderFixture('CLOSE');
+    await query("UPDATE trading.trades SET external_position_id='native-position-2' WHERE id=$1", [
+      c.trade,
+    ]);
+    await service.withOrderOperation(
+      { connectionId: account, orderId: c.order, action: 'CLOSE' },
+      async () => {
+        await service.guard.authorize(account);
+        await proveFill(c.order, 'native-position-2');
+        await query("UPDATE trading.trades SET status='CLOSED',exit_price=1.11 WHERE id=$1", [
+          c.trade,
+        ]);
+      },
+    );
+    await proveFill(f.order);
+    await query(
+      "UPDATE trading.trades SET status='OPEN',external_position_id='native-position',fill_price=1.11 WHERE id=$1",
+      [f.trade],
+    );
+    expect(await service.settleAfterBooking(account, f.order)).toBe(true);
+  });
+  it('never runs an order callback for a stale worker, wrong account or duplicate receipt', async () => {
+    const f = await orderFixture();
+    const stale = new OrderRuntimeOperationService(candidate, { query });
+    const own = new OrderRuntimeOperationService(owner, { query });
+    const callback = jest.fn(async () => {});
+    await expect(
+      stale.withOrderOperation(
+        { connectionId: account, orderId: f.order, action: 'ENTRY' },
+        callback,
+      ),
+    ).rejects.toBeInstanceOf(RuntimeOrderAdmissionError);
+    await expect(
+      own.withOrderOperation(
+        { connectionId: otherAccount, orderId: f.order, action: 'ENTRY' },
+        callback,
+      ),
+    ).rejects.toBeInstanceOf(RuntimeOrderAdmissionError);
+    await own.withOrderOperation(
+      { connectionId: account, orderId: f.order, action: 'ENTRY' },
+      async () => {
+        await query(
+          "UPDATE trading.orders SET status='REJECTED',finalized_at=clock_timestamp() WHERE id=$1",
+          [f.order],
+        );
+      },
+    );
+    await expect(
+      own.withOrderOperation(
+        { connectionId: account, orderId: f.order, action: 'ENTRY' },
+        callback,
+      ),
+    ).rejects.toBeInstanceOf(RuntimeOrderAdmissionError);
+    expect(callback).not.toHaveBeenCalled();
+  });
+  it('rolls back the new order atomically if managed reservation is refused; duplicate never gets a new permit', async () => {
+    const user = fixtureUser,
+      trade = randomUUID();
+    await query(
+      "INSERT INTO trading.trades (id,user_id,broker_connection_id,direction,status,lot_size) VALUES($1,$2,$3,'BUY','PENDING',0.05)",
+      [trade, user, account],
+    );
+    const realTx = {
+      transaction: async (
+        cb: (m: {
+          query: (sql: string, params?: unknown[]) => Promise<unknown>;
+        }) => Promise<unknown>,
+      ) => {
+        const r = db.createQueryRunner();
+        await r.connect();
+        await r.startTransaction();
+        try {
+          const out = await cb({
+            query: (sql, params) =>
+              r.query(sql.replace(/(?:trading|broker)\./g, schema + '.'), params),
+          });
+          await r.commitTransaction();
+          return out;
+        } catch (e) {
+          await r.rollbackTransaction();
+          throw e;
+        } finally {
+          await r.release();
+        }
+      },
+    } as unknown as DataSource;
+    const orders = new OrderService({} as Repository<Order>, realTx);
+    const stale = new OrderRuntimeOperationService(candidate, { query });
+    const own = new OrderRuntimeOperationService(owner, { query });
+    const input = {
+      userId: user,
+      brokerConnectionId: account,
+      tradeId: trade,
+      clientOrderId: 'managed-fixture',
+      orderKind: OrderKind.MARKET,
+      timeInForce: OrderTimeInForce.GTC,
+      instrument: 'EURUSD',
+      direction: 'BUY' as const,
+      requestedQuantity: '0.05',
+    };
+    await expect(
+      orders.submitOrder(input, async (manager, order) => {
+        await stale.reserveWithinTransaction(manager, {
+          connectionId: account,
+          orderId: order.id,
+          action: 'ENTRY',
+        });
+      }),
+    ).rejects.toBeInstanceOf(RuntimeOrderAdmissionError);
+    expect(
+      await query('SELECT count(*)::int AS n FROM trading.orders WHERE trade_id=$1', [trade]),
+    ).toEqual([{ n: 0 }]);
+    let permit;
+    const submitted = await orders.submitOrder(input, async (manager, order) => {
+      permit = await own.reserveWithinTransaction(manager, {
+        connectionId: account,
+        orderId: order.id,
+        action: 'ENTRY',
+      });
+    });
+    expect(submitted.status).toBe('RESERVED_NEW');
+    expect(permit).toMatchObject({
+      connectionId: account,
+      operationId: submitted.order.id,
+      generation: 1,
+    });
+    const duplicateCallback = jest.fn(async () => {});
+    expect((await orders.submitOrder(input, duplicateCallback)).status).toBe('DUPLICATE_EXISTING');
+    expect(duplicateCallback).not.toHaveBeenCalled();
+  });
+  it('rejects matching order and trade rows under a foreign connection owner or deleted connection', async () => {
+    const f = await orderFixture();
+    await query('UPDATE trading.orders SET user_id=$2 WHERE id=$1', [f.order, otherUser]);
+    await query('UPDATE trading.trades SET user_id=$2 WHERE id=$1', [f.trade, otherUser]);
+    await expect(orderReserve(f.order)).rejects.toMatchObject({ code: 'PHO01' });
+    await query('UPDATE trading.orders SET user_id=$2 WHERE id=$1', [f.order, fixtureUser]);
+    await query('UPDATE trading.trades SET user_id=$2 WHERE id=$1', [f.trade, fixtureUser]);
+    await query('UPDATE broker.broker_connections SET deleted_at=clock_timestamp() WHERE id=$1', [
+      account,
+    ]);
+    await expect(orderReserve(f.order)).rejects.toMatchObject({ code: 'PHO01' });
+  });
+  it('prevents handover drain during high-level work even before an order or provider claim exists', async () => {
+    const work = randomUUID();
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, work]);
+    await prepare();
+    await expect(drain()).rejects.toMatchObject({ code: 'PHO01' });
+    const state = await dedicatedStore().withExclusiveHandover(account, (store) =>
+      store.read(account),
+    );
+    expect(state?.operationInFlight).toBe(true);
+    expect(state?.phase).toBe('PREPARED');
+    await expect(
+      fn(b, 'finish_account_runtime_work', [account, candidate, 1, work]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
+    await drain();
+    await freshCandidateProof();
+    await transfer();
+    await expect(
+      fn(a, 'begin_account_runtime_work', [account, owner, 1, randomUUID()]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+  });
+  it('does not acquire new high-level work after drain and keeps a crashed claim durable', async () => {
+    const work = randomUUID();
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, work]);
+    await a.release();
+    a = db.createQueryRunner();
+    await a.connect();
+    await prepare();
+    await expect(drain()).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
+    await drain();
+    await expect(
+      fn(a, 'begin_account_runtime_work', [account, owner, 1, randomUUID()]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await abort();
+    await expect(
+      fn(a, 'begin_account_runtime_work', [account, owner, 1, work]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+  });
+  it('keeps independent accounts transferable while another account executes high-level work', async () => {
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, randomUUID()]);
+    const read = async () => {
+      await new Promise((r) => setTimeout(r, 8));
+      return { digest: proof, positionCount: 1, observedAt: new Date() };
+    };
+    const result = await new AccountHandoverCoordinator(dedicatedStore()).handover({
+      connectionId: otherAccount,
+      predecessor: owner,
+      generation: 1,
+      candidate,
+      candidateSourceSha: newSha,
+      readPredecessor: read,
+      readCandidate: read,
+    });
+    expect(result.status).toBe('OWNERSHIP_TRANSFERRED');
+  });
+  it('serializes a racing work admission and drain on the same ownership row', async () => {
+    await prepare();
+    const work = randomUUID();
+    await a.startTransaction();
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, work]);
+    await b.startTransaction();
+    await b.query("SET LOCAL lock_timeout='150ms'");
+    await expect(
+      fn(b, 'drain_account_runtime_handover', [account, owner, 1, candidate]),
+    ).rejects.toMatchObject({ code: '55P03' });
+    await b.rollbackTransaction();
+    await a.commitTransaction();
+    await expect(
+      fn(b, 'drain_account_runtime_handover', [account, owner, 1, candidate]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
+    await drain();
+  });
+  it('keeps a high-level work scope through the application callback and releases it on completion', async () => {
+    const own = new OrderRuntimeOperationService(owner, { query }),
+      other = new OrderRuntimeOperationService(candidate, { query });
+    expect(await own.canRunAccount(account)).toBe(true);
+    expect(await other.canRunAccount(account)).toBe(false);
+    let called = false;
+    await own.withAccountWork(account, async () => {
+      called = true;
+      await prepare();
+      await expect(drain()).rejects.toMatchObject({ code: 'PHO01' });
+      await abort();
+    });
+    expect(called).toBe(true);
+    expect(
+      (await dedicatedStore().withExclusiveHandover(account, (x) => x.read(account)))
+        ?.operationInFlight,
+    ).toBe(false);
+    await expect(
+      other.withAccountWork(account, async () => {
+        throw Error('must not run');
+      }),
+    ).rejects.toBeInstanceOf(RuntimeOrderAdmissionError);
   });
   it('fails closed if ownership missing; never implicitly creates one', async () => {
     await expect(reserve(a, owner, 1, randomUUID(), randomUUID())).rejects.toMatchObject({

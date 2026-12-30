@@ -1,4 +1,16 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+  type RuntimeWorkClaim,
+} from '../runtime-handover/order-runtime-operation.service';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { AuditAction } from '../../../common/enums/audit-action.enum';
 import { AuditService } from '../../audit/audit.service';
 import { DataSource } from 'typeorm';
@@ -567,6 +579,9 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
     @Optional() apgIntegration?: ApgIntegrationService,
     @Optional() atiOrchestrator?: AtiOrchestratorService,
     @Optional() f6bShadow?: F6bShadowObserverService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {
     this.apgIntegration = apgIntegration ?? undefined;
     this.atiOrchestrator = atiOrchestrator ?? undefined;
@@ -664,7 +679,15 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
       for (const trades of groups.values()) {
         const first = trades[0];
         if (!first) continue;
+        let runtimeClaim: RuntimeWorkClaim | undefined;
         try {
+          if (this.runtimeOrderOperations) {
+            if (!(await this.runtimeOrderOperations.canRunAccount(first.broker_connection_id)))
+              continue;
+            runtimeClaim = await this.runtimeOrderOperations.beginAccountWork(
+              first.broker_connection_id,
+            );
+          }
           const snapshot = await this.brokerService.getOpenPositionsForConnection(
             first.broker_connection_id,
             first.user_id,
@@ -1872,6 +1895,8 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
           this.logger.warn(
             `cTrader DEMO profit-protection cycle deferred connection=${first.broker_connection_id}: ${(error as Error).message}`,
           );
+        } finally {
+          if (runtimeClaim) await this.runtimeOrderOperations?.finishAccountWork(runtimeClaim);
         }
       }
     } finally {
