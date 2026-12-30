@@ -10,6 +10,22 @@ export interface NativeExposureIdentity {
   providerAccountId: string;
   accountMode: 'LIVE' | 'DEMO';
 }
+/** Fresh exact native position readback for protection repair (not a
+ * handover proof: an observed missing stop is deliberately representable). */
+export interface NativeProtectionPosition extends NativeExposureIdentity {
+  positionId: string;
+  nativeSymbolId: string;
+  nativeVolume: string;
+  instrument: string;
+  direction: 'BUY' | 'SELL';
+  lotSize: string;
+  openPrice: string;
+  stopLoss: string;
+  takeProfit: string;
+  trailingStop: boolean;
+  guaranteedStop: boolean;
+  observedAt: Date;
+}
 export type NativeExposurePosition = Pick<
   BrokerPosition,
   | 'externalOrderId'

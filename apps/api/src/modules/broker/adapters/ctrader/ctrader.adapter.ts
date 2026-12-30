@@ -81,6 +81,7 @@ import {
   type NativeExposureIdentity,
   type NativeExposurePosition,
   type NativeExposureProof,
+  type NativeProtectionPosition,
 } from '../../../execution/runtime-handover/native-exposure-proof';
 import { randomUUID } from 'node:crypto';
 import {
@@ -590,6 +591,84 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
       },
       new Date(),
     );
+  }
+
+  /** Raw current native observation for a single exact position. No quote,
+   * normalized dashboard fallback, cached position or provider write. */
+  async readNativeProtectionPosition(
+    expected: NativeExposureIdentity,
+    positionId: string,
+  ): Promise<NativeProtectionPosition | null> {
+    const session = this.requireCurrentSession();
+    const invalid = () =>
+      new BrokerAdapterError(
+        BrokerErrorCode.BROKER_SERVER_ERROR,
+        'NATIVE_PROTECTION_PROOF_INVALID',
+      );
+    if (
+      !this.handoverConnectionId ||
+      expected.connectionId !== this.handoverConnectionId ||
+      expected.providerAccountId !== session.accountId ||
+      expected.accountMode !== session.env ||
+      !/^[1-9][0-9]*$/.test(positionId)
+    )
+      throw invalid();
+    const startedAt = Date.now();
+    const { positions } = await this.fetchReconcile(session);
+    const observedAt = new Date();
+    if (observedAt.getTime() - startedAt > 15_000 || this.requireCurrentSession() !== session)
+      throw invalid();
+    const p = positions.find((row) => String(row.positionId) === positionId);
+    if (!p) return null;
+    const t = p.tradeData;
+    if (
+      !t ||
+      p.positionStatus !== CtraderPositionStatus.POSITION_STATUS_OPEN ||
+      !Number.isSafeInteger(t.symbolId) ||
+      t.symbolId <= 0 ||
+      !Number.isSafeInteger(t.volume) ||
+      t.volume <= 0 ||
+      (t.tradeSide !== CtraderTradeSide.BUY && t.tradeSide !== CtraderTradeSide.SELL) ||
+      typeof p.price !== 'number' ||
+      !Number.isFinite(p.price) ||
+      p.price <= 0 ||
+      (p.stopLoss !== undefined &&
+        (typeof p.stopLoss !== 'number' || !Number.isFinite(p.stopLoss) || p.stopLoss < 0)) ||
+      (p.takeProfit !== undefined &&
+        (typeof p.takeProfit !== 'number' || !Number.isFinite(p.takeProfit) || p.takeProfit < 0)) ||
+      (p.trailingStopLoss !== undefined && typeof p.trailingStopLoss !== 'boolean') ||
+      (p.guaranteedStopLoss !== undefined && typeof p.guaranteedStopLoss !== 'boolean')
+    )
+      throw invalid();
+    await this.fetchSymbolsList(session);
+    const symbol = await this.resolveSymbolDetails(session, t.symbolId);
+    const instrument = session.symbols.idToName.get(t.symbolId);
+    if (
+      !instrument ||
+      !symbol ||
+      symbol.symbolId !== t.symbolId ||
+      typeof symbol.lotSize !== 'number' ||
+      !Number.isSafeInteger(symbol.lotSize) ||
+      symbol.lotSize <= 0 ||
+      Date.now() - startedAt > 15_000 ||
+      this.requireCurrentSession() !== session
+    )
+      throw invalid();
+    return {
+      ...expected,
+      positionId,
+      nativeSymbolId: String(t.symbolId),
+      nativeVolume: String(t.volume),
+      instrument,
+      direction: t.tradeSide === CtraderTradeSide.BUY ? 'BUY' : 'SELL',
+      lotSize: volumeCentsToLotString(t.volume, symbol.lotSize),
+      openPrice: wirePriceToDecimalString(p.price),
+      stopLoss: p.stopLoss === undefined ? '0' : wirePriceToDecimalString(p.stopLoss),
+      takeProfit: p.takeProfit === undefined ? '0' : wirePriceToDecimalString(p.takeProfit),
+      trailingStop: p.trailingStopLoss ?? false,
+      guaranteedStop: p.guaranteedStopLoss ?? false,
+      observedAt,
+    };
   }
 
   async getOpenPositions(): Promise<BrokerPosition[]> {
@@ -1414,9 +1493,30 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
   async modifyOrder(
     externalOrderId: string,
     modifications: BrokerOrderModification,
+    nativeBefore?: NativeProtectionPosition,
   ): Promise<BrokerOrderResult> {
     const session = this.requireCurrentSession();
     try {
+      if (
+        nativeBefore &&
+        (nativeBefore.connectionId !== this.handoverConnectionId ||
+          nativeBefore.providerAccountId !== session.accountId ||
+          nativeBefore.accountMode !== session.env ||
+          nativeBefore.positionId !== externalOrderId ||
+          !(nativeBefore.observedAt instanceof Date) ||
+          !Number.isFinite(nativeBefore.observedAt.getTime()) ||
+          nativeBefore.observedAt.getTime() > Date.now() ||
+          Date.now() - nativeBefore.observedAt.getTime() > 15_000 ||
+          nativeBefore.trailingStop ||
+          nativeBefore.guaranteedStop ||
+          !modifications.newStopLoss ||
+          !modifications.newTakeProfit ||
+          modifications.newTrailingStop !== undefined)
+      )
+        throw new BrokerAdapterError(
+          BrokerErrorCode.INVALID_REQUEST,
+          'Native protection repair scope mismatch',
+        );
       const ctid = parseCtraderId(session.accountId, 'ctidTraderAccountId');
       const { positions, orders } = await this.fetchReconcile(session);
 
@@ -1433,6 +1533,80 @@ export class CTraderAdapter implements IBrokerAdapter, AdapterMetadata {
         (asPosition ?? asOrder!).tradeData.symbolId,
       );
       const protectionDigits = protectionSymbol?.digits ?? 5;
+
+      if (nativeBefore) {
+        // Validate compare-before-send against the *same* raw position read
+        // used for this mutation. A disappearance, position replacement,
+        // manual tighter stop, symbol/volume change, or switched account
+        // must never be interpreted as permission to amend a working order.
+        const t = asPosition?.tradeData;
+        const eq = (a: string, b: string) =>
+          ExactDecimal.tryParse(a)?.eq(ExactDecimal.parse(b)) === true;
+        const stop =
+          asPosition?.stopLoss === undefined ? '0' : wirePriceToDecimalString(asPosition.stopLoss);
+        const target =
+          asPosition?.takeProfit === undefined
+            ? '0'
+            : wirePriceToDecimalString(asPosition.takeProfit);
+        const desiredStop = ExactDecimal.tryParse(modifications.newStopLoss!);
+        const desiredTarget = ExactDecimal.tryParse(modifications.newTakeProfit!);
+        const currentStop = ExactDecimal.tryParse(stop);
+        if (
+          !asPosition ||
+          asPosition.positionStatus !== CtraderPositionStatus.POSITION_STATUS_OPEN ||
+          !t ||
+          String(t.symbolId) !== nativeBefore.nativeSymbolId ||
+          String(t.volume) !== nativeBefore.nativeVolume ||
+          this.symbolName(session, t.symbolId) !== nativeBefore.instrument ||
+          (t.tradeSide === CtraderTradeSide.BUY
+            ? 'BUY'
+            : t.tradeSide === CtraderTradeSide.SELL
+              ? 'SELL'
+              : null) !== nativeBefore.direction ||
+          !eq(wirePriceToDecimalString(asPosition.price), nativeBefore.openPrice) ||
+          !eq(stop, nativeBefore.stopLoss) ||
+          !eq(target, nativeBefore.takeProfit) ||
+          (asPosition.trailingStopLoss ?? false) ||
+          (asPosition.guaranteedStopLoss ?? false) ||
+          !protectionSymbol ||
+          !Number.isInteger(protectionSymbol.digits) ||
+          !desiredStop?.isPositive() ||
+          !desiredTarget?.isPositive() ||
+          !desiredStop.eq(
+            ExactDecimal.parse(
+              wirePriceToDecimalString(
+                this.protectionPriceForSymbol(
+                  modifications.newStopLoss!,
+                  'stopLoss',
+                  protectionDigits,
+                ),
+              ),
+            ),
+          ) ||
+          !desiredTarget.eq(
+            ExactDecimal.parse(
+              wirePriceToDecimalString(
+                this.protectionPriceForSymbol(
+                  modifications.newTakeProfit!,
+                  'takeProfit',
+                  protectionDigits,
+                ),
+              ),
+            ),
+          ) ||
+          !currentStop ||
+          (currentStop.isPositive() &&
+            (nativeBefore.direction === 'BUY'
+              ? desiredStop.lt(currentStop)
+              : desiredStop.gt(currentStop))) ||
+          Date.now() - nativeBefore.observedAt.getTime() > 15_000 ||
+          this.requireCurrentSession() !== session
+        )
+          throw new BrokerAdapterError(
+            BrokerErrorCode.INVALID_REQUEST,
+            'Native protection repair position changed',
+          );
+      }
 
       let response: CtraderMessageEnvelope;
       if (asPosition) {

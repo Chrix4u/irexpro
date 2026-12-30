@@ -1,4 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../runtime-handover/order-runtime-operation.service';
+import type { NativeExposureIdentity } from '../runtime-handover/native-exposure-proof';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ExactDecimal } from '../../../common/utils/exact-decimal';
@@ -107,11 +112,56 @@ export class ProtectiveOrderReconciliationService {
     private readonly adapterRegistry: BrokerAdapterRegistry,
     private readonly encryptionService: CredentialEncryptionService,
     private readonly auditService: AuditService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOperations?: OrderRuntimeOperationService,
   ) {}
 
   /** Verify + repair the protective orders of every OPEN trade on ONE connection. */
   async reconcileProtectiveOrders(
     connection: BrokerConnection,
+  ): Promise<ProtectiveReconciliationOutcome> {
+    if (!this.runtimeOperations) return this.reconcileUnderWork(connection);
+    const identity = this.managedIdentity(connection);
+    if (identity) {
+      try {
+        return await this.runtimeOperations.withAccountWork(connection.id, () =>
+          this.reconcileUnderWork(connection, identity),
+        );
+      } catch {
+        // Never fall through to a legacy provider write after managed admission.
+      }
+    }
+    const reason = 'Managed protection repair account ownership unavailable';
+    await this.auditSkip(connection, reason, 0);
+    return {
+      checked: 0,
+      protectedCount: 0,
+      repairedCount: 0,
+      repairFailedCount: 0,
+      skippedCount: 0,
+      status: 'FAILED',
+      reason,
+    };
+  }
+
+  private managedIdentity(connection: BrokerConnection): NativeExposureIdentity | null {
+    if (
+      !['ctrader', 'pepperstone-ctrader', 'icmarkets-ctrader'].includes(connection.brokerId) ||
+      !connection.accountId ||
+      (connection.accountType !== 'LIVE' && connection.accountType !== 'DEMO')
+    )
+      return null;
+    return {
+      connectionId: connection.id,
+      providerAccountId: connection.accountId,
+      accountMode: connection.accountType,
+    };
+  }
+
+  private async reconcileUnderWork(
+    connection: BrokerConnection,
+    identity?: NativeExposureIdentity,
   ): Promise<ProtectiveReconciliationOutcome> {
     const openTrades = await this.tradeRepo.find({
       where: { brokerConnectionId: connection.id, status: TradeStatus.OPEN },
@@ -153,6 +203,8 @@ export class ProtectiveOrderReconciliationService {
     let positions: BrokerPosition[];
     try {
       await adapter.connect(credentials);
+      if (this.runtimeOperations && identity)
+        await this.runtimeOperations.settleDeferredProtectionForAccount(identity, adapter);
       positions = await adapter.getOpenPositions();
     } catch (err) {
       const reason = `provider unreachable: ${(err as Error).message}`;
@@ -379,10 +431,28 @@ export class ProtectiveOrderReconciliationService {
           : `provider TP deviated (${position.takeProfit} vs authority ${trade.takeProfit})`;
 
     try {
-      const result = await adapter.modifyOrder(externalOrderId, {
-        newStopLoss: trade.stopLoss as string,
-        newTakeProfit: trade.takeProfit as string,
-      });
+      const identity = this.runtimeOperations ? this.managedIdentity(connection) : null;
+      let result;
+      if (this.runtimeOperations) {
+        // A legacy order reference is not a native position identity.
+        if (!identity || !trade.externalPositionId || trade.externalPositionId !== externalOrderId)
+          throw new Error('Managed protection repair native position identity unavailable');
+        result = await this.runtimeOperations.restoreProtection(
+          {
+            identity,
+            tradeId: trade.id,
+            positionId: trade.externalPositionId,
+            desiredStop: trade.stopLoss as string,
+            desiredTarget: trade.takeProfit as string,
+          },
+          adapter,
+        );
+      } else {
+        result = await adapter.modifyOrder(externalOrderId, {
+          newStopLoss: trade.stopLoss as string,
+          newTakeProfit: trade.takeProfit as string,
+        });
+      }
       if (result.success) {
         this.logger.warn(
           `Protective orders REPAIRED for trade ${trade.id} (${trade.instrument}): ${detail}`,

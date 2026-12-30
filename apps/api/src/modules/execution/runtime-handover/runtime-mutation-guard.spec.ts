@@ -78,6 +78,55 @@ describe('runtime mutation guard', () => {
     });
     expect(query).not.toHaveBeenCalled();
   });
+  it('admits only the exact explicit protective restoration method and uses its own durable claim', async () => {
+    const { guard, query } = make();
+    const native = {
+      connectionId: account,
+      providerAccountId: 'fixture',
+      accountMode: 'LIVE',
+      positionId: 'position',
+      nativeSymbolId: '101',
+      nativeVolume: '500000',
+      instrument: 'EURUSD',
+      direction: 'BUY',
+      lotSize: '0.05',
+      openPrice: '1.1',
+      stopLoss: '0',
+      takeProfit: '1.12',
+      trailingStop: false,
+      guaranteedStop: false,
+      observedAt: new Date(),
+    };
+    await guard.withPermit(permit, async () => {
+      await expect(
+        guard.authorize(account, 'modifyOrder', [
+          'position',
+          { newStopLoss: '1.09', newTakeProfit: '1.12', trailingStopLoss: true },
+          native,
+        ]),
+      ).rejects.toMatchObject(denied);
+      await expect(
+        guard.authorize(account, 'modifyOrder', ['position', { newStopLoss: '1.09' }, native]),
+      ).rejects.toMatchObject(denied);
+      await expect(
+        guard.authorize(account, 'modifyOrder', [
+          'position',
+          { newStopLoss: '1.09', newTakeProfit: '1.12' },
+        ]),
+      ).rejects.toMatchObject(denied);
+      await guard.authorize(account, 'modifyOrder', [
+        'position',
+        { newStopLoss: '1.09', newTakeProfit: '1.12' },
+        native,
+      ]);
+    });
+    expect(query.mock.calls).toEqual([
+      [
+        expect.stringContaining('claim_protection_runtime_repair'),
+        [account, worker, 1, operation, 'position', '1.09', '1.12', JSON.stringify(native)],
+      ],
+    ]);
+  });
   it('denies unavailable database and does not leak the error', async () => {
     const guard = new RuntimeMutationGuard(worker, {
       query: async () => {

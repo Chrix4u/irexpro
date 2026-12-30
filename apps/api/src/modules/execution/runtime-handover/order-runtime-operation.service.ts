@@ -1,4 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import type {
+  IBrokerAdapter,
+  BrokerOrderResult,
+} from '../../broker/interfaces/broker-adapter.interface';
+import type { NativeExposureIdentity, NativeProtectionPosition } from './native-exposure-proof';
 import { RuntimeMutationGuard, type RuntimeOperationPermit } from './runtime-mutation-guard';
 
 export const ORDER_RUNTIME_OPERATIONS = Symbol('ORDER_RUNTIME_OPERATIONS');
@@ -6,6 +11,13 @@ export interface OrderRuntimeRequest {
   connectionId: string;
   orderId: string;
   action: 'ENTRY' | 'CLOSE';
+}
+export interface RestoreProtectionRequest {
+  identity: NativeExposureIdentity;
+  tradeId: string;
+  positionId: string;
+  desiredStop: string;
+  desiredTarget: string;
 }
 export interface RuntimeWorkClaim {
   readonly connectionId: string;
@@ -198,6 +210,158 @@ export class OrderRuntimeOperationService {
       }
     }
   }
+  /** Managed repair is limited to the existing trade authority and an
+   * exact cTrader-native read-before/compare-before-send/read-after chain.
+   * No generic permit, no pending-order amendment, no retry on an ACK alone. */
+  async restoreProtection(
+    request: RestoreProtectionRequest,
+    adapter: IBrokerAdapter,
+  ): Promise<BrokerOrderResult> {
+    const { identity, tradeId, positionId, desiredStop, desiredTarget } = request;
+    const read = adapter.readNativeProtectionPosition?.bind(adapter);
+    if (!read || !UUID.test(tradeId) || !positionId) throw new RuntimeOrderAdmissionError();
+    return this.withAccountWork(identity.connectionId, async () => {
+      const generation = await this.ownedGeneration(this.db, identity.connectionId);
+      const before = await read(identity, positionId);
+      if (!before) throw new RuntimeOrderAdmissionError();
+      const operationId = randomUUID();
+      try {
+        if (
+          !confirmed(
+            await this.db.query(
+              'SELECT trading.reserve_protection_runtime_repair($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS result',
+              [
+                identity.connectionId,
+                this.worker,
+                generation,
+                operationId,
+                tradeId,
+                desiredStop,
+                desiredTarget,
+                JSON.stringify(before),
+              ],
+            ),
+          )
+        )
+          throw new RuntimeOrderAdmissionError();
+      } catch {
+        this.notifyHold();
+        throw new RuntimeOrderAdmissionError();
+      }
+      let settled = false;
+      let result: BrokerOrderResult;
+      try {
+        result = await this.guard.withPermit(
+          { connectionId: identity.connectionId, generation, operationId },
+          () =>
+            adapter.modifyOrder(
+              positionId,
+              { newStopLoss: desiredStop, newTakeProfit: desiredTarget },
+              before,
+            ),
+        );
+      } finally {
+        // The claimed scope has finished, including when the broker threw.
+        // A new independently observed position is required after dispatch.
+        // Missing/mismatched evidence stays durable and blocks handover while
+        // the unrelated protection path remains operable.
+        try {
+          const after = await read(identity, positionId);
+          if (after)
+            settled = await this.trySettleProtection(
+              identity.connectionId,
+              operationId,
+              generation,
+              after,
+            );
+        } catch {
+          // A later read-only reconciliation can prove the outcome.
+        }
+        if (!settled) {
+          try {
+            await this.db.query(
+              'SELECT trading.defer_protection_runtime_repair($1,$2,$3,$4) AS result',
+              [identity.connectionId, this.worker, generation, operationId],
+            );
+          } catch {
+            // Lost DB ACK leaves the original dispatch slot as a barrier.
+          }
+          this.notifyHold();
+        }
+      }
+      if (!settled) throw new RuntimeOrderAdmissionError();
+      return result;
+    });
+  }
+
+  private async trySettleProtection(
+    connectionId: string,
+    operationId: string,
+    generation: number,
+    observation: NativeProtectionPosition,
+  ): Promise<boolean> {
+    try {
+      return confirmed(
+        await this.db.query(
+          'SELECT trading.settle_protection_runtime_repair($1,$2,$3,$4,$5::jsonb) AS result',
+          [connectionId, this.worker, generation, operationId, JSON.stringify(observation)],
+        ),
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /** Resolve only detached repairs from fresh raw broker evidence. Never
+   * repeat an uncertain write or treat an absent position as verification. */
+  async settleDeferredProtectionForAccount(
+    identity: NativeExposureIdentity,
+    adapter: IBrokerAdapter,
+  ): Promise<number> {
+    const read = adapter.readNativeProtectionPosition?.bind(adapter);
+    if (!read) return 0;
+    try {
+      return await this.withAccountWork(identity.connectionId, async () => {
+        const found = rows(
+          await this.db.query(
+            "SELECT p.operation_id,p.position_id,r.generation::text FROM trading.account_runtime_protection_repairs p JOIN trading.account_runtime_operation_receipts r USING(broker_connection_id,operation_id) JOIN trading.account_runtime_ownership o ON o.broker_connection_id=r.broker_connection_id AND o.owner_instance=r.owner_instance AND o.generation=r.generation WHERE p.broker_connection_id=$1 AND r.owner_instance=$2 AND r.status='UNRESOLVED' AND p.provider_account_id=$3 AND p.account_mode=$4 ORDER BY r.reserved_at LIMIT 50",
+            [identity.connectionId, this.worker, identity.providerAccountId, identity.accountMode],
+          ),
+        );
+        let settled = 0;
+        for (const row of found) {
+          const generation = Number(row.generation);
+          if (
+            typeof row.operation_id !== 'string' ||
+            typeof row.position_id !== 'string' ||
+            !Number.isSafeInteger(generation) ||
+            generation < 1
+          )
+            continue;
+          try {
+            const observation = await read(identity, row.position_id);
+            if (
+              observation &&
+              (await this.trySettleProtection(
+                identity.connectionId,
+                row.operation_id,
+                generation,
+                observation,
+              ))
+            )
+              settled++;
+          } catch {
+            this.notifyHold();
+          }
+        }
+        return settled;
+      });
+    } catch {
+      this.notifyHold();
+      return 0;
+    }
+  }
+
   private async trySettle(
     connectionId: string,
     orderId: string,

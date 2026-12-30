@@ -76,7 +76,16 @@ export class RuntimeMutationGuard implements RuntimeMutationAuthorizer {
     // Project only persisted-order terms; never send credentials or the
     // provider account reference to the authority ledger. Unsupported
     // mutation types have no certified runtime receipt and remain denied.
-    let terms: Record<string, unknown>;
+    const common = [
+      connectionId,
+      this.workerInstance,
+      scope.permit.generation,
+      scope.permit.operationId,
+    ];
+    let query =
+      'SELECT trading.claim_bound_order_runtime_dispatch($1,$2,$3,$4,$5,$6::jsonb) AS result';
+    let parameters: unknown[];
+    let terms: Record<string, unknown> | undefined;
     if (method === 'placeOrder' && args.length === 1 && args[0] && typeof args[0] === 'object') {
       const request = args[0] as Record<string, unknown>;
       if (request.relativeStopLoss !== undefined) throw denied();
@@ -108,21 +117,69 @@ export class RuntimeMutationGuard implements RuntimeMutationAuthorizer {
       typeof args[1] === 'string'
     ) {
       terms = { positionId: args[0], lotSize: args[1] };
+    } else if (
+      method === 'modifyOrder' &&
+      args.length === 3 &&
+      typeof args[0] === 'string' &&
+      args[1] &&
+      typeof args[1] === 'object'
+    ) {
+      const changes = args[1] as Record<string, unknown>;
+      if (
+        Object.keys(changes).length !== 2 ||
+        typeof changes.newStopLoss !== 'string' ||
+        typeof changes.newTakeProfit !== 'string'
+      )
+        throw denied();
+      const before = args[2];
+      if (!before || typeof before !== 'object') throw denied();
+      const native = before as Record<string, unknown>;
+      const fields = [
+        'connectionId',
+        'providerAccountId',
+        'accountMode',
+        'positionId',
+        'nativeSymbolId',
+        'nativeVolume',
+        'instrument',
+        'direction',
+        'lotSize',
+        'openPrice',
+        'stopLoss',
+        'takeProfit',
+      ] as const;
+      if (
+        fields.some((key) => typeof native[key] !== 'string' || !native[key]) ||
+        native.connectionId !== connectionId ||
+        native.positionId !== args[0] ||
+        native.trailingStop !== false ||
+        native.guaranteedStop !== false ||
+        !(native.observedAt instanceof Date) ||
+        !Number.isFinite(native.observedAt.getTime())
+      )
+        throw denied();
+      const observed = Object.fromEntries(fields.map((key) => [key, native[key]]));
+      const evidence = {
+        ...observed,
+        trailingStop: false,
+        guaranteedStop: false,
+        observedAt: native.observedAt.toISOString(),
+      };
+      query =
+        'SELECT trading.claim_protection_runtime_repair($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS result';
+      parameters = [
+        ...common,
+        args[0],
+        changes.newStopLoss,
+        changes.newTakeProfit,
+        JSON.stringify(evidence),
+      ];
     } else {
       throw denied();
     }
+    if (terms) parameters = [...common, method, JSON.stringify(terms)];
     try {
-      const result = await this.database.query(
-        'SELECT trading.claim_bound_order_runtime_dispatch($1,$2,$3,$4,$5,$6::jsonb) AS result',
-        [
-          connectionId,
-          this.workerInstance,
-          scope.permit.generation,
-          scope.permit.operationId,
-          method,
-          JSON.stringify(terms),
-        ],
-      );
+      const result = await this.database.query(query, parameters!);
       if (
         !scope.active ||
         !Array.isArray(result) ||

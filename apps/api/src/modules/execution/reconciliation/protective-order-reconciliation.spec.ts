@@ -9,6 +9,7 @@ import { BrokerConnection } from '../../broker/entities/broker-connection.entity
 import { BrokerPosition } from '../../broker/interfaces/broker-adapter.interface';
 import { BrokerCredentialStatus } from '../../broker/authorization/broker-credential-status';
 import { Repository } from 'typeorm';
+import { OrderRuntimeOperationService } from '../runtime-handover/order-runtime-operation.service';
 
 /** Minimal Trade-repository stub: a plain in-memory `rows` array. */
 class TradeRepositoryStub {
@@ -125,6 +126,71 @@ describe('ProtectiveOrderReconciliationService — the §8 protective-order loop
       encryptionService as never,
       auditService as unknown as AuditService,
     );
+  });
+
+  it('managed correction uses the typed native repair path, not the legacy adapter mutation', async () => {
+    const runtime = {
+      withAccountWork: jest.fn(async (_account, run) => run()),
+      settleDeferredProtectionForAccount: jest.fn().mockResolvedValue(0),
+      restoreProtection: jest.fn().mockResolvedValue({ success: true }),
+    };
+    const managed = new ProtectiveOrderReconciliationService(
+      tradeRepo as unknown as Repository<Trade>,
+      adapterRegistry as never,
+      encryptionService as never,
+      auditService as unknown as AuditService,
+      runtime as unknown as OrderRuntimeOperationService,
+    );
+    tradeRepo.rows = [openTrade('trade-1', { externalPositionId: 'position-7001' })];
+    adapter.getOpenPositions.mockResolvedValue([position('position-7001', { stopLoss: '0' })]);
+    const result = await managed.reconcileProtectiveOrders(connection({ brokerId: 'ctrader' }));
+    expect(result).toMatchObject({ status: 'OK', repairedCount: 1 });
+    expect(runtime.withAccountWork).toHaveBeenCalledWith(CONN, expect.any(Function));
+    expect(runtime.settleDeferredProtectionForAccount).toHaveBeenCalledWith(
+      { connectionId: CONN, providerAccountId: 'acc-1', accountMode: 'DEMO' },
+      adapter,
+    );
+    expect(runtime.restoreProtection).toHaveBeenCalledWith(
+      {
+        identity: { connectionId: CONN, providerAccountId: 'acc-1', accountMode: 'DEMO' },
+        tradeId: 'trade-1',
+        positionId: 'position-7001',
+        desiredStop: '1.07500',
+        desiredTarget: '1.09500',
+      },
+      adapter,
+    );
+    expect(adapter.modifyOrder).not.toHaveBeenCalled();
+  });
+
+  it('managed correction refuses legacy-only identity and never falls through after admission failure', async () => {
+    const runtime = {
+      withAccountWork: jest.fn(async (_account, run) => run()),
+      settleDeferredProtectionForAccount: jest.fn().mockResolvedValue(0),
+      restoreProtection: jest.fn().mockRejectedValue(new Error('fixture hold')),
+    };
+    const managed = new ProtectiveOrderReconciliationService(
+      tradeRepo as unknown as Repository<Trade>,
+      adapterRegistry as never,
+      encryptionService as never,
+      auditService as unknown as AuditService,
+      runtime as unknown as OrderRuntimeOperationService,
+    );
+    tradeRepo.rows = [openTrade('trade-1')];
+    adapter.getOpenPositions.mockResolvedValue([position('ext-trade-1', { stopLoss: '0' })]);
+    expect(
+      (await managed.reconcileProtectiveOrders(connection({ brokerId: 'ctrader' })))
+        .repairFailedCount,
+    ).toBe(1);
+    expect(runtime.restoreProtection).not.toHaveBeenCalled();
+    tradeRepo.rows = [openTrade('trade-1', { externalPositionId: 'position-7001' })];
+    adapter.getOpenPositions.mockResolvedValue([position('position-7001', { stopLoss: '0' })]);
+    expect(
+      (await managed.reconcileProtectiveOrders(connection({ brokerId: 'ctrader' })))
+        .repairFailedCount,
+    ).toBe(1);
+    expect(runtime.restoreProtection).toHaveBeenCalledTimes(1);
+    expect(adapter.modifyOrder).not.toHaveBeenCalled();
   });
 
   it('OK with zero checks when the connection has no OPEN trades (no adapter touch)', async () => {

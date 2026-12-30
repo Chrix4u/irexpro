@@ -89,14 +89,14 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         operation_id uuid NOT NULL,
         owner_instance uuid NOT NULL,
         generation bigint NOT NULL CHECK (generation >= 1),
-        resource_kind text NOT NULL DEFAULT 'UNBOUND' CHECK (resource_kind IN ('UNBOUND','ORDER_ENTRY','ORDER_CLOSE')),
+        resource_kind text NOT NULL DEFAULT 'UNBOUND' CHECK (resource_kind IN ('UNBOUND','ORDER_ENTRY','ORDER_CLOSE','PROTECTION_REPAIR')),
         bound_order_id uuid REFERENCES trading.orders(id),
         status text NOT NULL DEFAULT 'RESERVED' CHECK (status IN ('RESERVED','DISPATCHING','UNRESOLVED','SETTLED')),
         reserved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
         dispatch_claimed_at timestamptz,
         settled_at timestamptz,
         PRIMARY KEY (broker_connection_id, operation_id),
-        CHECK ((resource_kind = 'UNBOUND' AND bound_order_id IS NULL) OR (resource_kind IN ('ORDER_ENTRY','ORDER_CLOSE') AND bound_order_id IS NOT NULL AND bound_order_id = operation_id)),
+        CHECK ((resource_kind IN ('UNBOUND','PROTECTION_REPAIR') AND bound_order_id IS NULL) OR (resource_kind IN ('ORDER_ENTRY','ORDER_CLOSE') AND bound_order_id IS NOT NULL AND bound_order_id = operation_id)),
         CHECK ((status = 'SETTLED') = (settled_at IS NOT NULL)),
         CHECK (status <> 'RESERVED' OR dispatch_claimed_at IS NULL),
         CHECK (status <> 'DISPATCHING' OR dispatch_claimed_at IS NOT NULL)
@@ -234,6 +234,172 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           WHERE broker_connection_id=account AND operation_id=order_ref AND owner_instance=worker
             AND generation=expected_generation AND status='RESERVED';
         IF NOT FOUND THEN RAISE EXCEPTION 'Bound dispatch already claimed' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE TABLE trading.account_runtime_protection_repairs (
+        broker_connection_id uuid NOT NULL,
+        operation_id uuid NOT NULL,
+        trade_id uuid NOT NULL REFERENCES trading.trades(id),
+        provider_account_id text NOT NULL,
+        account_mode text NOT NULL CHECK (account_mode IN ('LIVE','DEMO')),
+        position_id text NOT NULL CHECK (length(position_id)>0),
+        instrument text NOT NULL,
+        native_symbol_id bigint NOT NULL CHECK (native_symbol_id>0),
+        native_volume bigint NOT NULL CHECK (native_volume>0),
+        direction text NOT NULL CHECK (direction IN ('BUY','SELL')),
+        lot_size numeric NOT NULL CHECK (lot_size>0),
+        open_price numeric NOT NULL CHECK (open_price>0),
+        previous_stop numeric NOT NULL CHECK (previous_stop>=0),
+        previous_target numeric NOT NULL CHECK (previous_target>=0),
+        desired_stop numeric NOT NULL CHECK (desired_stop>0),
+        desired_target numeric NOT NULL CHECK (desired_target>0),
+        native_before_at timestamptz NOT NULL,
+        native_verified_at timestamptz,
+        PRIMARY KEY (broker_connection_id,operation_id),
+        FOREIGN KEY (broker_connection_id,operation_id) REFERENCES trading.account_runtime_operation_receipts(broker_connection_id,operation_id),
+        CHECK (native_verified_at IS NULL OR native_verified_at>native_before_at)
+      )
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.reserve_protection_runtime_repair(
+        account uuid, worker uuid, expected_generation bigint, operation uuid, trade_ref uuid,
+        desired_stop numeric, desired_target numeric, observation jsonb
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_ownership
+          WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation
+            AND phase IN ('ACTIVE','PREPARED') AND operation_id IS NULL FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair ownership refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.trades t JOIN broker.broker_connections b ON b.id=account AND b.user_id=t.user_id AND b.deleted_at IS NULL
+          WHERE t.id=trade_ref AND t.broker_connection_id=account AND t.status::text='OPEN'
+            AND b.broker_id IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader')
+            AND observation->>'connectionId'=account::text
+            AND observation->>'providerAccountId'=b.account_id AND observation->>'accountMode'=b.account_type::text
+            AND observation->>'positionId'=t.external_position_id AND regexp_replace(upper(observation->>'instrument'),'[^A-Z0-9]','','g')=regexp_replace(upper(t.instrument),'[^A-Z0-9]','','g')
+            AND (observation->>'nativeSymbolId')::bigint>0 AND (observation->>'nativeVolume')::bigint>0
+            AND observation->>'direction'=t.direction::text AND (observation->>'lotSize')::numeric=t.lot_size
+            AND (observation->>'openPrice')::numeric=t.fill_price
+            AND observation->'trailingStop'='false'::jsonb AND observation->'guaranteedStop'='false'::jsonb
+            AND (observation->>'observedAt')::timestamptz BETWEEN clock_timestamp()-interval '15 seconds' AND clock_timestamp()
+            AND (observation->>'stopLoss')::numeric>=0 AND (observation->>'takeProfit')::numeric>=0
+            AND desired_stop=t.stop_loss AND desired_target=t.take_profit AND desired_stop>0 AND desired_target>0
+            AND ((observation->>'stopLoss')::numeric=0
+                 OR (t.direction::text='BUY' AND desired_stop>=(observation->>'stopLoss')::numeric)
+                 OR (t.direction::text='SELL' AND desired_stop<=(observation->>'stopLoss')::numeric))
+            AND NOT EXISTS (
+              SELECT 1 FROM trading.account_runtime_protection_repairs p
+              JOIN trading.account_runtime_operation_receipts r USING(broker_connection_id,operation_id)
+              WHERE p.broker_connection_id=account AND p.position_id=t.external_position_id AND r.status<>'SETTLED'
+            ) FOR SHARE OF t,b;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair native authority refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM trading.reserve_account_runtime_operation(account,worker,expected_generation,operation);
+        UPDATE trading.account_runtime_operation_receipts SET resource_kind='PROTECTION_REPAIR'
+          WHERE broker_connection_id=account AND operation_id=operation AND owner_instance=worker AND generation=expected_generation AND resource_kind='UNBOUND';
+        IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair receipt binding refused' USING ERRCODE='PHO01'; END IF;
+        INSERT INTO trading.account_runtime_protection_repairs
+          (broker_connection_id,operation_id,trade_id,provider_account_id,account_mode,position_id,instrument,native_symbol_id,native_volume,direction,lot_size,open_price,previous_stop,previous_target,desired_stop,desired_target,native_before_at)
+        VALUES(account,operation,trade_ref,observation->>'providerAccountId',observation->>'accountMode',observation->>'positionId',
+          observation->>'instrument',(observation->>'nativeSymbolId')::bigint,(observation->>'nativeVolume')::bigint,observation->>'direction',(observation->>'lotSize')::numeric,(observation->>'openPrice')::numeric,
+          (observation->>'stopLoss')::numeric,(observation->>'takeProfit')::numeric,desired_stop,desired_target,(observation->>'observedAt')::timestamptz);
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.claim_protection_runtime_repair(
+        account uuid, worker uuid, expected_generation bigint, operation uuid, position_ref text, stop_value numeric, target_value numeric, observation jsonb
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_ownership
+          WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation
+            AND operation_id=operation AND phase IN ('ACTIVE','PREPARED') FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair dispatch ownership refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_protection_repairs p
+          JOIN trading.account_runtime_operation_receipts r USING(broker_connection_id,operation_id)
+          JOIN trading.trades t ON t.id=p.trade_id AND t.broker_connection_id=account
+          JOIN broker.broker_connections b ON b.id=account AND b.user_id=t.user_id AND b.deleted_at IS NULL
+          WHERE p.broker_connection_id=account AND p.operation_id=operation
+            AND r.owner_instance=worker AND r.generation=expected_generation AND r.resource_kind='PROTECTION_REPAIR' AND r.status='RESERVED'
+            AND p.position_id=position_ref AND p.desired_stop=stop_value AND p.desired_target=target_value
+            AND p.native_before_at BETWEEN clock_timestamp()-interval '15 seconds' AND clock_timestamp()
+            AND observation->>'connectionId'=account::text AND observation->>'providerAccountId'=p.provider_account_id
+            AND observation->>'accountMode'=p.account_mode AND observation->>'positionId'=p.position_id
+            AND observation->>'instrument'=p.instrument AND observation->>'direction'=p.direction
+            AND (observation->>'nativeSymbolId')::bigint=p.native_symbol_id AND (observation->>'nativeVolume')::bigint=p.native_volume
+            AND (observation->>'lotSize')::numeric=p.lot_size AND (observation->>'openPrice')::numeric=p.open_price
+            AND (observation->>'stopLoss')::numeric=p.previous_stop AND (observation->>'takeProfit')::numeric=p.previous_target
+            AND observation->'trailingStop'='false'::jsonb AND observation->'guaranteedStop'='false'::jsonb
+            AND (observation->>'observedAt')::timestamptz=p.native_before_at
+            AND b.account_id=p.provider_account_id AND b.account_type::text=p.account_mode
+            AND t.status::text='OPEN' AND t.external_position_id=p.position_id AND regexp_replace(upper(t.instrument),'[^A-Z0-9]','','g')=regexp_replace(upper(p.instrument),'[^A-Z0-9]','','g')
+            AND t.direction::text=p.direction AND t.lot_size=p.lot_size AND t.fill_price=p.open_price
+            AND t.stop_loss=p.desired_stop AND t.take_profit=p.desired_target FOR SHARE OF t,b;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair dispatch binding refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_operation_receipts SET status='DISPATCHING',dispatch_claimed_at=clock_timestamp()
+          WHERE broker_connection_id=account AND operation_id=operation AND owner_instance=worker AND generation=expected_generation AND status='RESERVED';
+        IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair already claimed' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.defer_protection_runtime_repair(
+        account uuid, worker uuid, expected_generation bigint, operation uuid
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_ownership
+          WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation AND operation_id=operation FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair defer ownership refused' USING ERRCODE='PHO01'; END IF;
+        -- An unclaimed call cannot have crossed the guarded provider boundary.
+        -- A claimed call is ambiguous until native readback, never a retry
+        -- authorization. Release only the dispatch slot; the receipt remains.
+        UPDATE trading.account_runtime_operation_receipts SET
+          status=CASE WHEN status='RESERVED' THEN 'SETTLED' ELSE 'UNRESOLVED' END,
+          settled_at=CASE WHEN status='RESERVED' THEN clock_timestamp() ELSE NULL END
+          WHERE broker_connection_id=account AND operation_id=operation AND owner_instance=worker AND generation=expected_generation
+            AND resource_kind='PROTECTION_REPAIR' AND status IN ('RESERVED','DISPATCHING');
+        IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair defer receipt refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_ownership SET operation_id=NULL,changed_at=clock_timestamp()
+          WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation AND operation_id=operation;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair defer transition refused' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.settle_protection_runtime_repair(
+        account uuid, worker uuid, expected_generation bigint, operation uuid, observation jsonb
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE current_operation uuid;
+      BEGIN
+        SELECT operation_id INTO current_operation FROM trading.account_runtime_ownership
+          WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair settlement ownership refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_protection_repairs p
+          JOIN trading.account_runtime_operation_receipts r USING(broker_connection_id,operation_id)
+          JOIN broker.broker_connections b ON b.id=account AND b.deleted_at IS NULL
+          WHERE p.broker_connection_id=account AND p.operation_id=operation
+            AND r.owner_instance=worker AND r.generation=expected_generation AND r.resource_kind='PROTECTION_REPAIR'
+            AND ((r.status='DISPATCHING' AND current_operation=operation) OR r.status='UNRESOLVED')
+            AND r.dispatch_claimed_at IS NOT NULL
+            AND (observation->>'observedAt')::timestamptz>r.dispatch_claimed_at
+            AND (observation->>'observedAt')::timestamptz BETWEEN clock_timestamp()-interval '15 seconds' AND clock_timestamp()
+            AND b.account_id=p.provider_account_id AND b.account_type::text=p.account_mode
+            AND observation->>'connectionId'=account::text AND observation->>'providerAccountId'=p.provider_account_id
+            AND observation->>'accountMode'=p.account_mode AND observation->>'positionId'=p.position_id
+            AND observation->>'instrument'=p.instrument AND observation->>'direction'=p.direction
+            AND (observation->>'nativeSymbolId')::bigint=p.native_symbol_id AND (observation->>'nativeVolume')::bigint=p.native_volume
+            AND (observation->>'lotSize')::numeric=p.lot_size AND (observation->>'openPrice')::numeric=p.open_price
+            AND observation->'trailingStop'='false'::jsonb AND observation->'guaranteedStop'='false'::jsonb
+            AND (observation->>'stopLoss')::numeric=p.desired_stop AND (observation->>'takeProfit')::numeric=p.desired_target
+            FOR SHARE OF b;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair native readback refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_protection_repairs SET native_verified_at=(observation->>'observedAt')::timestamptz
+          WHERE broker_connection_id=account AND operation_id=operation;
+        UPDATE trading.account_runtime_operation_receipts SET status='SETTLED',settled_at=clock_timestamp()
+          WHERE broker_connection_id=account AND operation_id=operation AND owner_instance=worker AND generation=expected_generation AND status IN ('DISPATCHING','UNRESOLVED');
+        IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair settlement receipt refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_ownership SET operation_id=NULL,changed_at=clock_timestamp()
+          WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation AND operation_id=operation;
         RETURN true;
       END $$
     `);

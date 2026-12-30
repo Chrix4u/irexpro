@@ -108,7 +108,7 @@ describe('account runtime handover — real PostgreSQL', () => {
     account = randomUUID();
     otherAccount = randomUUID();
     await query(
-      'CREATE TABLE broker.broker_connections (id uuid PRIMARY KEY,user_id uuid NOT NULL,deleted_at timestamptz)',
+      "CREATE TABLE broker.broker_connections (id uuid PRIMARY KEY,user_id uuid NOT NULL,deleted_at timestamptz,account_id text NOT NULL DEFAULT 'native-account',account_type text NOT NULL DEFAULT 'LIVE',broker_id text NOT NULL DEFAULT 'pepperstone-ctrader')",
     );
     await query('INSERT INTO broker.broker_connections (id,user_id) VALUES ($1,$2),($3,$4)', [
       account,
@@ -525,6 +525,218 @@ describe('account runtime handover — real PostgreSQL', () => {
             : { positionId: 'native-position', lotSize: '0.05' }),
       ),
     ]);
+  const nativeRepairObservation = (changes: Record<string, unknown> = {}) => ({
+    connectionId: account,
+    providerAccountId: 'native-account',
+    accountMode: 'LIVE',
+    positionId: 'native-position',
+    nativeSymbolId: '101',
+    nativeVolume: '500000',
+    instrument: 'EURUSD',
+    direction: 'BUY',
+    lotSize: '0.05',
+    openPrice: '1.1',
+    stopLoss: '0',
+    takeProfit: '1.12',
+    trailingStop: false,
+    guaranteedStop: false,
+    observedAt: new Date().toISOString(),
+    ...changes,
+  });
+  const repairObservations = new Map<string, ReturnType<typeof nativeRepairObservation>>();
+  const reserveRepair = async (
+    trade: string,
+    op: string,
+    observation = nativeRepairObservation(),
+    desiredStop = '1.09',
+    desiredTarget = '1.12',
+  ) => {
+    const result = await fn(a, 'reserve_protection_runtime_repair', [
+      account,
+      owner,
+      1,
+      op,
+      trade,
+      desiredStop,
+      desiredTarget,
+      JSON.stringify(observation),
+    ]);
+    repairObservations.set(op, observation);
+    return result;
+  };
+  const claimRepair = (
+    op: string,
+    position = 'native-position',
+    stop = '1.09',
+    target = '1.12',
+    observation = repairObservations.get(op),
+  ) =>
+    fn(a, 'claim_protection_runtime_repair', [
+      account,
+      owner,
+      1,
+      op,
+      position,
+      stop,
+      target,
+      JSON.stringify(observation),
+    ]);
+  const finishRepair = (op: string, observation = nativeRepairObservation({ stopLoss: '1.09' })) =>
+    fn(a, 'settle_protection_runtime_repair', [account, owner, 1, op, JSON.stringify(observation)]);
+  const laterRepairObservation = async (changes: Record<string, unknown> = {}) => {
+    await new Promise((r) => setTimeout(r, 10));
+    return nativeRepairObservation({ stopLoss: '1.09', ...changes });
+  };
+  it('binds a protection repair to fresh native account/position and authoritative trade terms without loosening a stronger stop', async () => {
+    const f = await orderFixture('CLOSE');
+    const op = randomUUID();
+    for (const mismatch of [
+      { connectionId: otherAccount },
+      { providerAccountId: 'foreign' },
+      { accountMode: 'DEMO' },
+      { positionId: 'wrong' },
+      { instrument: 'USDJPY' },
+      { direction: 'SELL' },
+      { lotSize: '0.1' },
+      { openPrice: '1.2' },
+      { stopLoss: '1.095' },
+      { trailingStop: true },
+      { guaranteedStop: true },
+      { observedAt: new Date(Date.now() - 60_000).toISOString() },
+    ])
+      await expect(
+        reserveRepair(f.trade, op, nativeRepairObservation(mismatch)),
+      ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      reserveRepair(f.trade, op, nativeRepairObservation(), '1.08'),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await reserveRepair(f.trade, op);
+    await expect(claimRepair(op, 'wrong')).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(claimRepair(op, 'native-position', '1.08')).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await expect(
+      fn(a, 'claim_account_runtime_operation_dispatch', [account, owner, 1, op]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(claimOrder(op)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      claimRepair(op, 'native-position', '1.09', '1.12', {
+        ...repairObservations.get(op)!,
+        stopLoss: '1.08',
+      }),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await claimRepair(op);
+    await expect(claimRepair(op)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(settle(a, owner, 1, op, true)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(finishRepair(op, nativeRepairObservation())).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await expect(
+      finishRepair(op, await laterRepairObservation({ takeProfit: '1.13' })),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      finishRepair(op, await laterRepairObservation({ providerAccountId: 'foreign' })),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await finishRepair(op, await laterRepairObservation());
+    expect(
+      await query(
+        'SELECT status FROM trading.account_runtime_operation_receipts WHERE operation_id=$1',
+        [op],
+      ),
+    ).toEqual([{ status: 'SETTLED' }]);
+  });
+  it('holds handover on an ambiguous repair, permits unrelated protection, and never retries the same position without proof', async () => {
+    const f = await orderFixture('CLOSE');
+    const op = randomUUID();
+    await reserveRepair(f.trade, op);
+    await claimRepair(op);
+    await fn(a, 'defer_protection_runtime_repair', [account, owner, 1, op]);
+    expect(
+      await query(
+        'SELECT status FROM trading.account_runtime_operation_receipts WHERE operation_id=$1',
+        [op],
+      ),
+    ).toEqual([{ status: 'UNRESOLVED' }]);
+    await expect(reserveRepair(f.trade, randomUUID())).rejects.toMatchObject({ code: 'PHO01' });
+    const second = await orderFixture('CLOSE');
+    await query("UPDATE trading.trades SET external_position_id='native-other' WHERE id=$1", [
+      second.trade,
+    ]);
+    const op2 = randomUUID();
+    await reserveRepair(second.trade, op2, nativeRepairObservation({ positionId: 'native-other' }));
+    // A never-claimed scope is provably no-send, so it may be released.
+    await fn(a, 'defer_protection_runtime_repair', [account, owner, 1, op2]);
+    await prepare();
+    await drain();
+    await freshCandidateProof();
+    await expect(transfer()).rejects.toMatchObject({ code: 'PHO01' });
+    await abort();
+    await finishRepair(op, await laterRepairObservation());
+    await prepare();
+    await drain();
+    await freshCandidateProof();
+    await transfer();
+  });
+  it('scopes protection restoration through the actual adapter guard and independent readback, including an ambiguous result', async () => {
+    const f = await orderFixture('CLOSE');
+    const service = new OrderRuntimeOperationService(owner, { query });
+    const identity = {
+      connectionId: account,
+      providerAccountId: 'native-account',
+      accountMode: 'LIVE' as const,
+    };
+    let observedStop = '0';
+    let sendCount = 0;
+    let applyRepair = true;
+    const createAdapter = () =>
+      ({
+        brokerId: 'fixture',
+        brokerName: 'Synthetic',
+        supportsDemo: true,
+        readNativeProtectionPosition: async () => {
+          await new Promise((r) => setTimeout(r, 10));
+          return {
+            ...nativeRepairObservation({ stopLoss: observedStop }),
+            observedAt: new Date(),
+          } as never;
+        },
+        modifyOrder: async (_id: string, changes: { newStopLoss: string }) => {
+          sendCount++;
+          if (applyRepair) observedStop = changes.newStopLoss;
+          return { success: true, status: 'FILLED', externalOrderId: 'native-position' };
+        },
+      }) as unknown as IBrokerAdapter;
+    const registry = new BrokerAdapterRegistry(service.guard);
+    registry.register(createAdapter(), createAdapter);
+    const adapter = registry.getAdapterForConnection(account, 'fixture');
+    const request = {
+      identity,
+      tradeId: f.trade,
+      positionId: 'native-position',
+      desiredStop: '1.09',
+      desiredTarget: '1.12',
+    };
+    await service.restoreProtection(request, adapter);
+    expect(sendCount).toBe(1);
+    expect(
+      await query(
+        "SELECT status FROM trading.account_runtime_operation_receipts WHERE resource_kind='PROTECTION_REPAIR'",
+      ),
+    ).toEqual([{ status: 'SETTLED' }]);
+    observedStop = '0';
+    applyRepair = false;
+    await expect(service.restoreProtection(request, adapter)).rejects.toThrow();
+    expect(sendCount).toBe(2);
+    await expect(service.restoreProtection(request, adapter)).rejects.toThrow();
+    expect(sendCount).toBe(2);
+    observedStop = '1.09';
+    expect(await service.settleDeferredProtectionForAccount(identity, adapter)).toBe(1);
+    expect(
+      await query(
+        "SELECT count(*)::int AS count FROM trading.account_runtime_operation_receipts WHERE status='UNRESOLVED'",
+      ),
+    ).toEqual([{ count: 0 }]);
+  });
   it('binds every provider entry and full-close dispatch to exact persisted action and request', async () => {
     const entry = await orderFixture();
     await orderReserve(entry.order);

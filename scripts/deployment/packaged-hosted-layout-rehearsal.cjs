@@ -938,6 +938,11 @@ async function main() {
       SELECT (SELECT count(*)::int FROM trading.account_runtime_ownership) AS ownership_rows,
              (SELECT count(*)::int FROM trading.account_runtime_operation_receipts) AS operation_rows,
              (SELECT count(*)::int FROM trading.account_runtime_work_claims) AS work_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_protection_repairs) AS repair_rows,
+             to_regprocedure('trading.reserve_protection_runtime_repair(uuid,uuid,bigint,uuid,uuid,numeric,numeric,jsonb)') IS NOT NULL AS repair_reserve_present,
+             to_regprocedure('trading.claim_protection_runtime_repair(uuid,uuid,bigint,uuid,text,numeric,numeric,jsonb)') IS NOT NULL AS repair_claim_present,
+             to_regprocedure('trading.defer_protection_runtime_repair(uuid,uuid,bigint,uuid)') IS NOT NULL AS repair_defer_present,
+             to_regprocedure('trading.settle_protection_runtime_repair(uuid,uuid,bigint,uuid,jsonb)') IS NOT NULL AS repair_settle_present,
              to_regprocedure('trading.begin_account_runtime_work(uuid,uuid,bigint,uuid)') IS NOT NULL AS begin_work_present,
              to_regprocedure('trading.finish_account_runtime_work(uuid,uuid,bigint,uuid)') IS NOT NULL AS finish_work_present,
              to_regprocedure('trading.reserve_order_runtime_operation(uuid,uuid,bigint,uuid,text)') IS NOT NULL AS reserve_order_present,
@@ -951,6 +956,11 @@ async function main() {
       runtimeHandover.rows[0].ownership_rows === 0 &&
         runtimeHandover.rows[0].operation_rows === 0 &&
         runtimeHandover.rows[0].work_rows === 0 &&
+        runtimeHandover.rows[0].repair_rows === 0 &&
+        runtimeHandover.rows[0].repair_reserve_present === true &&
+        runtimeHandover.rows[0].repair_claim_present === true &&
+        runtimeHandover.rows[0].repair_defer_present === true &&
+        runtimeHandover.rows[0].repair_settle_present === true &&
         runtimeHandover.rows[0].begin_work_present === true &&
         runtimeHandover.rows[0].finish_work_present === true &&
         runtimeHandover.rows[0].reserve_order_present === true &&

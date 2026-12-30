@@ -227,9 +227,13 @@ export class BrokerAdapterRegistry {
             // Broker request/modify arguments are flat primitive records.
             // Capture the same terms before awaiting the durable claim so a
             // caller cannot mutate the checked request before the provider send.
-            const captured = args.map((arg) =>
-              arg && typeof arg === 'object' ? Object.freeze({ ...arg }) : arg,
-            );
+            const captured = args.map((arg) => {
+              if (!arg || typeof arg !== 'object') return arg;
+              const copy = { ...arg } as Record<string, unknown>;
+              if (copy.observedAt instanceof Date)
+                copy.observedAt = new Date(copy.observedAt.getTime());
+              return Object.freeze(copy);
+            });
             await guard.authorize(connectionId, property, captured);
             return Reflect.apply(value, target, captured);
           };

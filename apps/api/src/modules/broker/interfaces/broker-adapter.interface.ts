@@ -14,6 +14,10 @@
  * See: docs/architecture/09-broker-integration-architecture.md
  */
 import type { OrderCapabilityDeclaration } from './order-capability';
+import type {
+  NativeExposureIdentity,
+  NativeProtectionPosition,
+} from '../../execution/runtime-handover/native-exposure-proof';
 
 export interface IBrokerAdapter {
   readonly brokerId: string;
@@ -96,10 +100,18 @@ export interface IBrokerAdapter {
    */
   placeOrder(order: BrokerOrderRequest): Promise<BrokerOrderResult>;
 
+  /** Optional independently authenticated, raw provider protection observation.
+   * Missing capability is not permission to amend in managed mode. */
+  readNativeProtectionPosition?(
+    identity: NativeExposureIdentity,
+    positionId: string,
+  ): Promise<NativeProtectionPosition | null>;
+
   /** Modify SL/TP/trailing stop of an existing open order. */
   modifyOrder(
     externalOrderId: string,
     modifications: BrokerOrderModification,
+    nativeBefore?: NativeProtectionPosition,
   ): Promise<BrokerOrderResult>;
 
   /** Close an open position (fully or partially by lot size). */
