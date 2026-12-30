@@ -1,13 +1,6 @@
 # Telemetry recovery — SHADOW-only deployment, rollback and 72-hour monitoring runbook
 
-**Date:** 2026-12-30 · **Scope:** PR #1105 head + the SPH-001/002 research
-branch rebased on it (exact integrated head recorded in the release
-manifest) · **Authority impact: NONE.** No subsystem in this deployment can
-execute a LIVE trade: ATI/ATI-counter LIVE modes have no executing value
-(`liveExecutionPossible` is structurally `false`), APG remains a
-recommendation-only guardian, F6B/C15/SPH observers are SHADOW append-only
-ledgers with no execution delegate, and no risk control, sizing path,
-admission path or order-dispatch boundary is modified.
+**Date:** 2026-12-30 · **Scope:** PR #1105 telemetry-only release (exact head recorded in the release manifest). SPH-001/002 belongs to a separate research release and must not be activated by this runbook. **Authority impact: no new execution authority.** ATI/ATI-counter LIVE modes have no executing value; APG and F6B/C15 must remain in their existing SHADOW posture. The shared candle store is also used by the wider system, so verify normal market-data, execution and reconciliation health rather than assuming behavior is identical.
 
 ## 1. What ships (and what does not)
 
@@ -18,7 +11,7 @@ admission path or order-dispatch boundary is modified.
 | APG | freshness = latest closed bar; predecessor continuity/validity; broker-mark gate unchanged | none (recommendation evidence only) |
 | F6B/C15 SHADOW observer | receipt-time decision clock; bounded same-minute reevaluation; priced/unpriced diagnostics | none (append-only ledger) |
 | Migration `1798700000000` | additive column + conservative backfill + partial index on `market_data.provider_quote_candles` | none |
-| SPH-001/002 | research docs, replay scripts, SHADOW observer wiring (SPH-001 verdict NOT QUALIFIED unchanged) | none (research) |
+| SPH-001/002 | excluded from this telemetry-only release; separate research PR #1104 | none granted |
 
 **Not shipped / explicitly unchanged:** LIVE admission logic, sizing,
 allocation envelope, risk engine, order dispatch, daily-loss protection,
@@ -39,14 +32,23 @@ the F6B fresh-window protocol (2026-12-28+ remains reserved).
 
 ## 3. Deploy order
 
-1. Database migration `1798700000000` (additive; sub-second on the
-   `provider_quote_candles` partial path; rehearsed apply/rollback/reapply
-   on disposable PostgreSQL by the packaged hosted-layout rehearsal — the
-   reviewed-migration inventory includes the new suffix).
-2. API process rollout (normal channel) with the §2 environment changes
-   applied in the same restart.
-3. Post-restart: §4 verification gates, then begin the 72-hour monitoring
-   window (§5).
+1. Require green exact-head CI and the signed hosted candidate; verify current
+   release, SHADOW configuration (including APG trail DEMO/LIVE and ATI DEMO/counter),
+   open positions, active sessions, disk headroom, database size, and migration inventory.
+   Rehearse on a restore of the real schema; acquire a fresh restore-verified backup
+   and preserve the active and rollback releases. The migration backfill and index
+   can hold table locks; do not assume sub-second duration on production data.
+2. Use the established production maintenance orchestrator and subsequent-release
+   procedure; retain drain, fence, backup, migration, activation, audit and health
+   verification gates. Do not perform an ad-hoc migration or bypass approval.
+   Apply additive migration `1798700000000` before starting the new API.
+3. Activate the exact verified candidate; apply only the two §2 SHADOW settings
+   through the approved runtime configuration channel. Verify API/web/admin/AI
+   identity, database state, quote freshness, active broker reconciliation and
+   no unintended execution-authority change.
+4. Post-restart: §4 gates. Evidence gates requiring market activity may remain
+   pending until naturally eligible positions exist; never open a trade to obtain
+   evidence. Start the 72-hour window at verified cutover and record that limitation.
 
 ## 4. Post-deploy verification gates (all must pass before monitoring starts)
 
@@ -55,10 +57,12 @@ the F6B fresh-window protocol (2026-12-28+ remains reserved).
 | V1 | Startup mode line | `ATI effective modes: ... liveTelemetryRecovered=true` and no `explicitDisabled=` suffix (cutover doc §4.2) |
 | V2 | Status endpoint | `/trading/ati/status` → `telemetryRecovery.liveTelemetryRecovered=true`, `liveExecutionPossible=false`, `liveReachable=false` |
 | V3 | Migration state | `migration:show` lists `1798700000000` as applied; `historical_finalized_at` column + partial index exist |
-| V4 | First finalized bar | within 5 minutes of a minute boundary with an open position: a `provider_quote_candles` row for the just-closed bucket with `historical_finalized_at IS NOT NULL` and OHLC differing from the provisional quote-midpoint row (P0-finding-2 regression now live) |
-| V5 | No execution drift | order/risk logs unchanged; no new LIVE orders attributable to this deploy (the type-space proof plus the dispatch logs) |
+| V4 | First finalized bar | within 5 minutes of a minute boundary with an open position: a native `provider_quote_candles` row for the eligible just-closed bucket with `historical_finalized_at IS NOT NULL`; verify against a broker trendbar where available (equal OHLC is allowed) |
+| V5 | No execution drift | normal broker/order/risk reconciliation and data freshness; no unexpected new order or authority change attributable to the deploy |
 
 ## 5. 72-hour monitoring plan
+
+Set `:cutover_utc` to the verified UTC cutover timestamp as a bound SQL parameter (or safely quoted psql variable); use a read-only authorized connection and account/owner-scoped data for reports. Do not export identifiers or secrets.
 
 Cadence: hourly automated checks for the first 12 hours, then 4-hourly
 through 72h. Every check is a read-only SQL/HTTP probe against the evidence
@@ -75,7 +79,8 @@ SELECT account_type, date_trunc('hour', recorded_at) AS hr,
        count(*) FILTER (WHERE selected_action <> 'HOLD') AS non_hold,
        count(*) FILTER (WHERE reason_codes ? 'VETO_DATA_UNAVAILABLE') AS data_vetoes
 FROM trading.apg_decision_evidence
-WHERE recorded_at >= now() - interval '72 hours'
+WHERE recorded_at >= :cutover_utc
+  AND feature_schema_version <> 'apg-trail-v1'
 GROUP BY 1, 2 ORDER BY 1, 2;
 ```
 
@@ -87,11 +92,7 @@ GROUP BY 1, 2 ORDER BY 1, 2;
   position → check the minute-aligned pass and broker request budget; if
   the ratio is high with healthy bars, the freshness correction may be
   failing closed — investigate before the next hour.
-* **Regression tripwire:** `selected_action` distribution and
-  `reason_codes` mix on DEMO must be statistically unchanged from the 7
-  days pre-deploy (chi-square on hourly counts; any p < 0.01 with a
-  materially different mix → hold and investigate: LIVE execution behavior
-  must not change, and DEMO is our unchanged-behavior control).
+* **Regression tripwire:** compare DEMO decision distributions and reason codes with the pre-cutover baseline; corrected freshness may change recommendations in SHADOW. Investigate unexpected execution or data-path changes, not expected recommendation changes.
 
 ### 5.2 ATI forecasts (the previously-silent channel)
 
@@ -103,7 +104,7 @@ SELECT account_type, date_trunc('hour', recorded_at) AS hr,
        count(*) FILTER (WHERE execution_status LIKE 'REFUSED%') AS refused,
        count(*) FILTER (WHERE forecast_summary IS NOT NULL) AS with_forecast
 FROM trading.ati_decision_evidence
-WHERE recorded_at >= now() - interval '72 hours'
+WHERE recorded_at >= :cutover_utc
 GROUP BY 1, 2 ORDER BY 1, 2;
 ```
 
@@ -121,17 +122,18 @@ GROUP BY 1, 2 ORDER BY 1, 2;
 ```sql
 -- per day: priced vs unpriced terminals with reject reasons
 SELECT date_trunc('day', observed_at) AS day, phase,
-       count(*) FILTER (WHERE payload ? 'mark') AS with_mark,
+       count(*) AS trail_terminals,
        count(*) FILTER (WHERE payload->>'pricingBasis' = 'BROKER_NET_UNREALISED_MARK_PROXY') AS priced,
-       count(*) FILTER (WHERE payload ? 'markRejectReason') AS rejected_marks,
-       jsonb_object_agg(payload->>'markRejectReason', 1)
-         FILTER (WHERE payload ? 'markRejectReason') AS reject_reasons
+       count(*) FILTER (WHERE payload->>'pricingBasis' = 'UNPRICED') AS unpriced,
+       COALESCE(payload->>'markRejectReason', 'NONE') AS reject_reason
 FROM trading.f6b_shadow_evidence
-WHERE observed_at >= now() - interval '72 hours'
-GROUP BY 1, 2 ORDER BY 1, 2;
+WHERE recorded_at >= :cutover_utc
+  AND phase IN ('F6B', 'C15_REF')
+  AND payload->>'reason' LIKE 'ATR_TRAIL_CONF_%'
+GROUP BY 1, 2, 6 ORDER BY 1, 2, 6;
 ```
 
-* **Healthy:** `priced / with_mark` materially above the pre-fix 0%
+* **Healthy:** `priced / trail_terminals` materially above the pre-fix 0%
   (2026-12-29: every trail terminal was UNPRICED at 20–64 s observation
   delay); `MARK_FUTURE_DATED` ≈ 0 (the receipt-clock correction's target);
   the dominant reject reasons, if any, are `MARK_WINDOW_CLOSED` (bar
@@ -144,10 +146,10 @@ GROUP BY 1, 2 ORDER BY 1, 2;
 
 ### 5.4 Counterfactual exit performance + winner preservation (research)
 
-SPH/F6B/C15 shadow ledgers and the ATI counter-evaluation payloads give,
+F6B/C15 shadow ledgers and the ATI counter-evaluation payloads give,
 per closed position, the counterfactual "what each policy would have
 done". Daily rollup (same tables, `phase = 'F6B'`/`'C15_REF'` and
-`trading.sph_shadow_evidence`):
+ATI evidence (SPH evidence is excluded until its separate research release)):
 
 * counterfactual net R per policy vs the realized baseline on the SAME
   positions (paired, positions present in both);
@@ -172,14 +174,13 @@ metrics are an upper bound; only frozen forward protocols qualify).
 
 ```sql
 -- hourly: provisional rows that should have been finalized but were not
-SELECT date_trunc('hour', bucket_time) AS hr, count(*) AS provisional_closed,
+SELECT date_trunc('hour', bucket_time) AS hr, count(*) FILTER (WHERE historical_finalized_at IS NULL) AS provisional_closed,
        count(*) FILTER (WHERE historical_finalized_at IS NOT NULL) AS finalized
 FROM market_data.provider_quote_candles
 WHERE timeframe = 'M1' AND source = 'ctrader-broker-native'
   AND bucket_time + interval '60 seconds' < now() - interval '120 seconds'
-  AND bucket_time > now() - interval '72 hours'
-GROUP BY 1 HAVING count(*) FILTER (WHERE historical_finalized_at IS NOT NULL) = 0
-   OR count(*) > 0
+  AND bucket_time >= :cutover_utc
+GROUP BY 1
 ORDER BY 1;
 ```
 
@@ -194,11 +195,7 @@ ORDER BY 1;
 
 ### 5.7 Shared broker request budget (guard against collection regressions)
 
-The minute-aligned pass shares the per-connection request budget with the
-15 s rotation (≤ 2 connections × ≤ 8 instruments/minute, 3 M1
-requests/cycle). Monitor the collector's own request counters hourly; the
-budget must not be exceeded (the pre-deploy value is the baseline; any
-increase is a defect, not headroom to use).
+The minute-aligned pass adds at most 2 connections × 8 instrument refresh attempts per minute, in addition to the existing rotation (3 M1 requests/cycle). Verify the broker adapter's shared rate limiter, historical request saturation/errors, quote and reconciliation latency, and database workload. An increased request count within the bound is expected; rate-limit violations or degrading execution/quote health are not.
 
 ## 6. Exit report (at +72 h)
 
@@ -217,15 +214,9 @@ never affects trading behavior.
    settings back to explicit `DISABLED`; restart; verify the startup line
    shows `live=DISABLED`, `liveTelemetryRecovered=false`,
    `explicitDisabled=IREXPRO_ATI_LIVE_MODE,IREXPRO_ATI_COUNTER_LIVE_MODE`.
-2. If the data-path change must also be reverted: `migration:revert` for
-   `1798700000000` (drops the partial index and the additive column; the
-   conservative backfill wrote nothing else). Already-recorded evidence
-   rows are append-only history and are never deleted or rewritten.
-3. Code rollback (last resort): redeploy the previous release image; the
-   migration is additive and safe to leave applied.
-4. Post-rollback verification: ATI status shows the pre-cutover posture;
+2. If the data-path change must also be reverted, roll back application code through the verified predecessor release under the maintenance workflow, preserving the additive column and index. Never drop the column while any candidate process still references it. A schema rollback is a separate, explicitly reviewed destructive action requiring a fresh backup and proof that the target migration is the latest applied migration; do not delete or rewrite append-only evidence.
+3. Post-rollback verification: ATI status shows the pre-cutover posture;
    APG/F6B return to their pre-deploy evidence rates (capture the same
    5.1–5.3 queries for the change record).
 
-**Trading behavior is identical before, during and after every rollback
-step — that is the invariant this entire deployment is built to preserve.**
+**No execution authority is added or changed.** Shared market-data and operational behavior must be verified after cutover and rollback.
