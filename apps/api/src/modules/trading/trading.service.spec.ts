@@ -1676,9 +1676,11 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
         .mockResolvedValueOnce([{ open: true }])
         .mockResolvedValueOnce([{ id: 'session-1', user_id: 'user-1' }])
         .mockResolvedValueOnce([{ open: true }]);
-      const heal = jest.spyOn(service, 'getAutomationRuntimeStatus').mockImplementation(async () => {
-        throw new Error('synthetic scheduler unavailable');
-      });
+      const heal = jest
+        .spyOn(service, 'getAutomationRuntimeStatus')
+        .mockImplementation(async () => {
+          throw new Error('synthetic scheduler unavailable');
+        });
       await service['recoverActiveDemoSchedulerJobs']();
       expect(queryPolicyDatabase.mock.calls[1][0]).toContain("c.account_type='DEMO'");
       expect(queryPolicyDatabase.mock.calls[1][0]).toContain("s.status='ACTIVE'");

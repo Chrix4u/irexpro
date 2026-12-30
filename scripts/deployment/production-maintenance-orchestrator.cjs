@@ -329,9 +329,8 @@ function validateContext(ctx) {
   if (ctx.preserveSessions === true &&
       (ctx.subsequentRelease !== true ||
        !Array.isArray(ctx.migration?.expectedPending) ||
-       ctx.migration.expectedPending.length !== 0 ||
-       predecessorKind !== "packaged-release"))
-    problems.push("PRESERVE_SESSIONS_REQUIRES_SUBSEQUENT_NO_SCHEMA_CHANGE_PACKAGED_RELEASE");
+       ctx.migration.expectedPending.length !== 0))
+    problems.push("PRESERVE_SESSIONS_REQUIRES_SUBSEQUENT_NO_SCHEMA_CHANGE");
   const migration = ctx.migration ?? null;
   if (
     !migration ||
@@ -781,6 +780,14 @@ function runDrain(ctx, roots) {
 }
 
 async function runFenceAcquire(ctx, roots) {
+  if (ctx.preserveSessions) {
+    const predecessorBlockers = verifyPredecessorRuntime(ctx);
+    if (predecessorBlockers.length) return {status:"HOLD",blockers:predecessorBlockers};
+    const ledger = await readMigrationLedger(roots.apiRoot);
+    const { assertLedger } = require("./migration-ledger-contract.cjs");
+    try { assertLedger(loadCompiledMigrationInventory(roots.distRoot), ledger); }
+    catch { return {status:"HOLD",blockers:["PRESERVE_SESSIONS_REQUIRES_EXACT_NO_PENDING_MIGRATION_LEDGER"]}; }
+  }
   const existing = ctx.existingFenceTokenFile ? loadExistingFence(ctx) : null;
   const token = existing?.token ?? crypto.randomUUID();
   const result = await withClient(roots.apiRoot, async (client) => {

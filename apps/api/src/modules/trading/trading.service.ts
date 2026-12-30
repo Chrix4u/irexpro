@@ -173,7 +173,7 @@ export class TradingService implements OnModuleInit, OnModuleDestroy {
           ORDER BY s.id LIMIT 25`,
         [this.schedulerRecoveryCursor],
       );
-      this.schedulerRecoveryCursor = rows.length === 25 ? rows[rows.length-1].id : null;
+      this.schedulerRecoveryCursor = rows.length === 25 ? rows[rows.length - 1].id : null;
       // Reuse the existing identity-bound recovery path, at bounded concurrency.
       // This neither creates nor resumes a persisted session, nor admits LIVE.
       for (let i = 0; i < rows.length; i += 5) {
@@ -181,9 +181,12 @@ export class TradingService implements OnModuleInit, OnModuleDestroy {
           'SELECT operator_token IS NULL AS open FROM trading.maintenance_admission WHERE id=1',
         );
         if (allowed.length !== 1 || allowed[0].open !== true) return;
-        await Promise.allSettled(rows.slice(i, i + 5)
-          .filter(row => !this.isVpsForexScannerUser(row.user_id))
-          .map(row => this.getAutomationRuntimeStatus(row.user_id, row.id)));
+        await Promise.allSettled(
+          rows
+            .slice(i, i + 5)
+            .filter((row) => !this.isVpsForexScannerUser(row.user_id))
+            .map((row) => this.getAutomationRuntimeStatus(row.user_id, row.id)),
+        );
       }
     } catch {
       this.logger.warn('Active DEMO scheduler recovery deferred; authority evidence unavailable');

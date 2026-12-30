@@ -518,7 +518,7 @@ jobs:
           set -Eeuo pipefail
           set +e
           PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 \
-            -c "INSERT INTO trading.trading_sessions (status, broker_connection_id) VALUES ('ACTIVE', (SELECT broker_connection_id FROM trading.trading_sessions LIMIT 1))" \
+            -c "INSERT INTO trading.trading_sessions (status, broker_connection_id, user_id) SELECT 'ACTIVE', broker_connection_id, user_id FROM trading.trading_sessions LIMIT 1" \
             > "$WORKPROD/negative-prod-activation-held.out" 2>&1
           status=$?
           set -e
@@ -661,8 +661,8 @@ jobs:
           psql() { PGPASSWORD="$DB_PASSWORD" command psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1"; }
           DEMO_CONN="$(python3 -c "import json;print(json.load(open('$WORKPROD/fixture-state.json'))['connection'])")"
           LIVE_CONN="$(psql "SELECT id::text FROM broker.broker_connections WHERE account_type='LIVE'")"
-          psql "INSERT INTO trading.trading_sessions (status, broker_connection_id) VALUES ('ACTIVE', '$DEMO_CONN')" > /dev/null
-          psql "INSERT INTO trading.trading_sessions (status, broker_connection_id) VALUES ('ACTIVE', '$LIVE_CONN')" > /dev/null
+          psql "INSERT INTO trading.trading_sessions (status, broker_connection_id, user_id) SELECT 'ACTIVE', id, user_id FROM broker.broker_connections WHERE id='$DEMO_CONN'" > /dev/null
+          psql "INSERT INTO trading.trading_sessions (status, broker_connection_id, user_id) SELECT 'ACTIVE', id, user_id FROM broker.broker_connections WHERE id='$LIVE_CONN'" > /dev/null
           test "$(psql "SELECT count(*) FROM trading.trading_sessions WHERE status='ACTIVE'")" = 2
           psql "UPDATE trading.trading_sessions SET status='ENDED' WHERE status='ACTIVE'" > /dev/null
 

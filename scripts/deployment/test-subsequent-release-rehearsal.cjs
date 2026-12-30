@@ -124,6 +124,7 @@ async function main() {
     phase(ctxFile, name, name);
   const exposure = await connect(fixtureDb);
   try {
+    await assert.rejects(exposure.query("INSERT INTO trading.trading_sessions (user_id,broker_connection_id,status) SELECT user_id,id,'ACTIVE' FROM broker.broker_connections LIMIT 1"), {code:'PMA01'});
     const tradeId = (await exposure.query("SELECT id FROM trading.trades WHERE status='CLOSED' LIMIT 1")).rows[0].id;
     await exposure.query("UPDATE trading.trades SET status='OPEN' WHERE id=$1",[tradeId]);
     phase(ctxFile, "exposure-drain", "negative-open-exposure", "EXPOSURE_DRAIN_NONZERO:open_or_pending_trades");
