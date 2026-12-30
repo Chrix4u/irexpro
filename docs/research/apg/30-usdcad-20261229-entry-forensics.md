@@ -331,6 +331,15 @@ assessment from arithmetic inference into fact), and the overlap pattern
    have said at admission + 5 min, recorded for rejected *and* admitted
    entries). These feed the SPH-002 design doc (doc 31) as the
    entry-side complement to exit-side harvesting.
+   **Update (2026-12-30, doc 32 §3):** the market-data-proxy versions of
+   (a) and (b) have now been replayed on the consumed-window corpus with
+   the pinned engine — the honest negative result is that NO
+   market-data-only admission filter shows a stable, winner-preserving,
+   out-of-sample edge (the tightest hostility gate reaches significance
+   on EVAL2 only, with a DEV→EVAL1 sign flip and winner removal there).
+   Real qualification of the admission-side fixes requires the
+   production admission records (§6) plus the pre-registered forward
+   cohorts that the recovered telemetry now makes collectable.
 
 **Standing constraints:** no production trading setting changed; F6B
 forward monitoring untouched; the F6B fresh-window protocol intact (the

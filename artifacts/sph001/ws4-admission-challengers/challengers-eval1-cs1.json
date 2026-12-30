@@ -1,0 +1,248 @@
+{
+ "cohort": "EVAL1",
+ "baseline": {
+  "n": 170
+ },
+ "cells": [
+  {
+   "cell": "CH-HOST(eff<0.15)",
+   "cohort": "EVAL1",
+   "kept": 164,
+   "total": 170,
+   "keptMeanR": -0.12881646341463415,
+   "keptCI": [
+    -0.2689371951219512,
+    0.01054207317073169
+   ],
+   "removedMeanR": 0.23041666666666671,
+   "removedCI": [
+    -0.3565333333333333,
+    0.7534833333333334
+   ],
+   "avoidedTotalR": 1.3825000000000003,
+   "keptPF": 0.7201115001781937,
+   "winnersRemoved": 1,
+   "bigWinnersRemoved": 0
+  },
+  {
+   "cell": "CH-HOST(eff<0.15,ext>=1)",
+   "cohort": "EVAL1",
+   "kept": 165,
+   "total": 170,
+   "keptMeanR": -0.1269751515151515,
+   "keptCI": [
+    -0.26453878787878793,
+    0.015187272727272721
+   ],
+   "removedMeanR": 0.24150000000000005,
+   "removedCI": [
+    -0.4305,
+    0.8500200000000001
+   ],
+   "avoidedTotalR": 1.2075000000000002,
+   "keptPF": 0.7224300043587879,
+   "winnersRemoved": 1,
+   "bigWinnersRemoved": 0
+  },
+  {
+   "cell": "CH-HOST(eff<0.20)",
+   "cohort": "EVAL1",
+   "kept": 157,
+   "total": 170,
+   "keptMeanR": -0.13537707006369426,
+   "keptCI": [
+    -0.27680636942675163,
+    0.01067834394904458
+   ],
+   "removedMeanR": 0.11621538461538462,
+   "removedCI": [
+    -0.3091076923076923,
+    0.5167153846153847
+   ],
+   "avoidedTotalR": 1.5108000000000001,
+   "keptPF": 0.7097332805266106,
+   "winnersRemoved": 2,
+   "bigWinnersRemoved": 0
+  },
+  {
+   "cell": "CH-HOST(eff<0.20,ext>=1)",
+   "cohort": "EVAL1",
+   "kept": 158,
+   "total": 170,
+   "keptMeanR": -0.1334126582278481,
+   "keptCI": [
+    -0.2762601265822785,
+    0.016268987341772134
+   ],
+   "removedMeanR": 0.11131666666666667,
+   "removedCI": [
+    -0.3484833333333333,
+    0.545
+   ],
+   "avoidedTotalR": 1.3358,
+   "keptPF": 0.7121232399655846,
+   "winnersRemoved": 2,
+   "bigWinnersRemoved": 0
+  },
+  {
+   "cell": "CH-HOST(eff<0.25)",
+   "cohort": "EVAL1",
+   "kept": 152,
+   "total": 170,
+   "keptMeanR": -0.1566342105263158,
+   "keptCI": [
+    -0.2998447368421053,
+    -0.012580263157894747
+   ],
+   "removedMeanR": 0.2258333333333333,
+   "removedCI": [
+    -0.2386166666666667,
+    0.7097722222222222
+   ],
+   "avoidedTotalR": 4.0649999999999995,
+   "keptPF": 0.6647672150998656,
+   "winnersRemoved": 4,
+   "bigWinnersRemoved": 1
+  },
+  {
+   "cell": "CH-HOST(eff<0.25,ext>=1)",
+   "cohort": "EVAL1",
+   "kept": 153,
+   "total": 170,
+   "keptMeanR": -0.15446666666666667,
+   "keptCI": [
+    -0.293818954248366,
+    -0.01286732026143791
+   ],
+   "removedMeanR": 0.2288235294117647,
+   "removedCI": [
+    -0.2598058823529412,
+    0.7351058823529412
+   ],
+   "avoidedTotalR": 3.89,
+   "keptPF": 0.6672312923733288,
+   "winnersRemoved": 4,
+   "bigWinnersRemoved": 1
+  },
+  {
+   "cell": "CH-HOST(eff<0.30)",
+   "cohort": "EVAL1",
+   "kept": 145,
+   "total": 170,
+   "keptMeanR": -0.13874827586206898,
+   "keptCI": [
+    -0.28501310344827585,
+    0.008925517241379294
+   ],
+   "removedMeanR": 0.015004000000000002,
+   "removedCI": [
+    -0.3729,
+    0.416776
+   ],
+   "avoidedTotalR": 0.37510000000000004,
+   "keptPF": 0.6973323544544505,
+   "winnersRemoved": 4,
+   "bigWinnersRemoved": 1
+  },
+  {
+   "cell": "CH-HOST(eff<0.30,ext>=1)",
+   "cohort": "EVAL1",
+   "kept": 146,
+   "total": 170,
+   "keptMeanR": -0.13659931506849315,
+   "keptCI": [
+    -0.2795143835616438,
+    0.010330821917808207
+   ],
+   "removedMeanR": 0.008337500000000001,
+   "removedCI": [
+    -0.3903083333333333,
+    0.43454166666666666
+   ],
+   "avoidedTotalR": 0.20010000000000003,
+   "keptPF": 0.6999650973513101,
+   "winnersRemoved": 4,
+   "bigWinnersRemoved": 1
+  },
+  {
+   "cell": "CH-INCIDENT(eff<0.20,TC-only)",
+   "cohort": "EVAL1",
+   "kept": 159,
+   "total": 170,
+   "keptMeanR": -0.13933459119496858,
+   "keptCI": [
+    -0.280588679245283,
+    0.0071943396226414906
+   ],
+   "removedMeanR": 0.21916363636363637,
+   "removedCI": [
+    -0.2370636363636364,
+    0.6353090909090909
+   ],
+   "avoidedTotalR": 2.4108,
+   "keptPF": 0.7018196990497725,
+   "winnersRemoved": 2,
+   "bigWinnersRemoved": 0
+  },
+  {
+   "cell": "CH-INCIDENT(eff<0.25,TC-only)",
+   "cohort": "EVAL1",
+   "kept": 154,
+   "total": 170,
+   "keptMeanR": -0.16044415584415586,
+   "keptCI": [
+    -0.30319155844155843,
+    -0.019164935064935072
+   ],
+   "removedMeanR": 0.3103125,
+   "removedCI": [
+    -0.18812500000000001,
+    0.82745
+   ],
+   "avoidedTotalR": 4.965,
+   "keptPF": 0.6572823546545901,
+   "winnersRemoved": 4,
+   "bigWinnersRemoved": 1
+  },
+  {
+   "cell": "CH-TOP10(any-eff)",
+   "cohort": "EVAL1",
+   "kept": 134,
+   "total": 170,
+   "keptMeanR": -0.15306641791044776,
+   "keptCI": [
+    -0.3013962686567164,
+    0.0009059701492537212
+   ],
+   "removedMeanR": 0.021319444444444436,
+   "removedCI": [
+    -0.29618055555555556,
+    0.3456055555555555
+   ],
+   "avoidedTotalR": 0.7674999999999997,
+   "keptPF": 0.6735175625836665,
+   "winnersRemoved": 5,
+   "bigWinnersRemoved": 2
+  },
+  {
+   "cell": "CH-REENTRY(cool=240m)",
+   "cohort": "EVAL1",
+   "kept": 153,
+   "total": 170,
+   "keptMeanR": -0.10769084967320262,
+   "keptCI": [
+    -0.2581777777777778,
+    0.04321176470588234
+   ],
+   "removedMeanR": -0.19215882352941177,
+   "removedCI": [
+    -0.5868176470588234,
+    0.20361764705882354
+   ],
+   "avoidedTotalR": -3.2667,
+   "keptPF": 0.7588590931110333,
+   "winnersRemoved": 1,
+   "bigWinnersRemoved": 0
+  }
+ ]
+}
