@@ -202,6 +202,11 @@ export class BrokerParityV7Service implements OnModuleInit, OnModuleDestroy {
         throw new Error('Broker-Parity target must be a dedicated PAPER broker connection');
       }
 
+      if (this.runtimeOrderOperations)
+        this.paperMarket.prepareManagedGeneration(
+          paperConnectionId,
+          this.runtimeOrderOperations.requireCurrentAccountWork(paperConnectionId).generation,
+        );
       const series = new Map<string, LivePaperCandleInput[]>();
       for (const instrument of PAIRS) {
         const raw = await this.brokerService.getOhlcvForConnection(

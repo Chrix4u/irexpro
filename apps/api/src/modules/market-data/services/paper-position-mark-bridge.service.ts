@@ -39,6 +39,7 @@ export class PaperPositionMarkBridgeService implements OnModuleInit, OnModuleDes
   private timer: NodeJS.Timeout | null = null;
   private protectionTimer: NodeJS.Timeout | null = null;
   private busy = false;
+  private managedMarkGeneration?: number;
   private protectionBusy = false;
   private lastSourceTimestampByInstrument = new Map<string, number>();
   private readonly announcedInstruments = new Set<string>();
@@ -151,6 +152,16 @@ export class PaperPositionMarkBridgeService implements OnModuleInit, OnModuleDes
     sourceConnectionId: string,
     now: Date,
   ): Promise<void> {
+    if (this.runtimeOrderOperations) {
+      const generation =
+        this.runtimeOrderOperations.requireCurrentAccountWork(paperConnectionId).generation;
+      this.livePaperMarket.prepareManagedGeneration(paperConnectionId, generation);
+      if (generation !== this.managedMarkGeneration) {
+        this.lastSourceTimestampByInstrument.clear();
+        this.announcedInstruments.clear();
+        this.managedMarkGeneration = generation;
+      }
+    }
     const state = await this.paperState.load(paperConnectionId);
     const positions = Array.isArray(state?.positions) ? state.positions : [];
     const openInstruments = new Set(

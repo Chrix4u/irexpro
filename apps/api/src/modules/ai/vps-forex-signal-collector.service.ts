@@ -1194,6 +1194,7 @@ export class VpsForexSignalCollectorService implements OnModuleInit, OnModuleDes
       claim = await operations.beginAccountWork(connectionId);
       const generation = claim.generation;
       await operations.runClaimedAccountWork(claim, async () => {
+        this.livePaperMarket.prepareManagedGeneration(connectionId, generation);
         if (generation !== this.managedInitializedGeneration) {
           if (await this.initializeScanner(true)) this.managedInitializedGeneration = generation;
           return;

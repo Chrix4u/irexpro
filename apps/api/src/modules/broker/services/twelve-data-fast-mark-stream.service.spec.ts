@@ -660,3 +660,98 @@ describe('TwelveDataFastMarkStreamService', () => {
     service.onModuleDestroy();
   });
 });
+
+describe('managed Twelve Data stream', () => {
+  it('drains actual REST bootstrap before releasing account ownership and discards late data', async () => {
+    const oldWs = globalThis.WebSocket;
+    jest.useFakeTimers().setSystemTime(new Date('2026-10-19T12:00:00Z'));
+    (globalThis as unknown as { WebSocket?: unknown }).WebSocket = FakeWebSocket;
+    FakeWebSocket.last = null;
+    const market = new LivePaperMarketDataService();
+    market.registerLiveConnection('paper-1');
+    const marks = jest.spyOn(market, 'updateStreamingMidQuote');
+    const candles = jest.spyOn(market, 'updateClosedM1Candles');
+    const claim = { connectionId: 'paper-1', generation: 3, workId: 'work' };
+    const runtime = {
+      beginAccountWork: jest.fn().mockResolvedValue(claim),
+      requirePaperStreamBinding: jest.fn().mockResolvedValue(undefined),
+      finishAccountWork: jest.fn().mockResolvedValue(undefined),
+    };
+    const config = {
+      get: (key: string, fallback: unknown) =>
+        (
+          ({
+            'vpsForexScanner.enabled': true,
+            'vpsForexScanner.fastMarkStreamEnabled': true,
+            'vpsForexScanner.fastMarkProvider': 'TWELVE_DATA',
+            'vpsForexScanner.apiKey': 'fake-key',
+            'vpsForexScanner.userId': 'owner',
+            'vpsForexScanner.brokerConnectionId': 'paper-1',
+          }) as Record<string, unknown>
+        )[key] ?? fallback,
+    } as unknown as ConfigService;
+    let finishFetch!: (r: Response) => void;
+    const fetching = new Promise<Response>((resolve) => {
+      finishFetch = resolve;
+    });
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockReturnValue(fetching);
+    const service = new TwelveDataFastMarkStreamService(
+      config,
+      market,
+      { load: jest.fn().mockResolvedValue(null) } as never,
+      runtime as never,
+    );
+    try {
+      await service.onModuleInit();
+      expect(FakeWebSocket.last).toBeNull();
+      await service.startManaged('paper-1', 3);
+      const socket = FakeWebSocket.last!;
+      socket.emit('open');
+      socket.emit('message', { data: JSON.stringify({ symbol: 'EUR/USD', price: 1.1 }) });
+      expect(marks).not.toHaveBeenCalled();
+      socket.emit('message', {
+        data: JSON.stringify({ symbol: 'EUR/USD', price: 1.1, timestamp: Date.now() / 1000 }),
+      });
+      expect(marks).toHaveBeenCalledTimes(1);
+      socket.emit('message', {
+        data: JSON.stringify({
+          event: 'subscribe-status',
+          success: [{ symbol: 'EUR/USD' }, { symbol: 'GBP/USD' }],
+        }),
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const stopped = service.stopManaged();
+      await Promise.resolve();
+      expect(runtime.finishAccountWork).not.toHaveBeenCalled();
+      finishFetch({
+        ok: true,
+        json: async () => ({
+          status: 'ok',
+          values: Array.from({ length: 70 }, (_, i) => ({
+            datetime: new Date(Date.UTC(2026, 9, 19, 10, 50 + i))
+              .toISOString()
+              .slice(0, 19)
+              .replace('T', ' '),
+            open: '1.1',
+            high: '1.2',
+            low: '1.0',
+            close: '1.1',
+          })),
+        }),
+      } as Response);
+      await stopped;
+      expect(candles).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(runtime.finishAccountWork).toHaveBeenCalledWith(claim);
+      socket.emit('message', {
+        data: JSON.stringify({ symbol: 'EUR/USD', price: 1.1, timestamp: Date.now() / 1000 }),
+      });
+      expect(marks).toHaveBeenCalledTimes(1);
+    } finally {
+      await service.stopManaged();
+      globalThis.WebSocket = oldWs;
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    }
+  });
+});

@@ -6,6 +6,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { LivePaperMarketDataService } from '../services/live-paper-market-data.service';
 import { IBrokerAdapter } from '../interfaces/broker-adapter.interface';
 import {
   ORDER_RUNTIME_OPERATIONS,
@@ -79,6 +80,7 @@ export class BrokerAdapterRegistry {
     @Optional()
     @Inject(ORDER_RUNTIME_OPERATIONS)
     private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
+    @Optional() private readonly paperMarket?: LivePaperMarketDataService,
   ) {}
   private readonly logger = new Logger(BrokerAdapterRegistry.name);
   private readonly registrations = new Map<string, BrokerAdapterRegistration>();
@@ -185,6 +187,7 @@ export class BrokerAdapterRegistry {
         throw new RuntimeOrderAdmissionError();
       paperGeneration =
         this.runtimeOrderOperations.requireCurrentAccountWork(connectionId).generation;
+      this.paperMarket?.prepareManagedGeneration(connectionId, paperGeneration);
     }
     const existing = this.connectionSessions.get(connectionId);
     if (existing) {

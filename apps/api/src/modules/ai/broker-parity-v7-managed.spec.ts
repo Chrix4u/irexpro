@@ -17,6 +17,7 @@ describe('managed broker parity collector', () => {
     };
     const runtime = {
       canRunAccount: jest.fn().mockResolvedValue(false),
+      requireCurrentAccountWork: jest.fn().mockReturnValue({ generation: 1 }),
       withAccountWork: jest.fn().mockImplementation(async (_id, run) => run()),
     };
     const service = new BrokerParityV7Service(
@@ -24,7 +25,7 @@ describe('managed broker parity collector', () => {
       broker as never,
       {} as never,
       {} as never,
-      {} as never,
+      { prepareManagedGeneration: jest.fn() } as never,
       runtime as never,
     );
     const timer = jest.spyOn(global, 'setInterval');

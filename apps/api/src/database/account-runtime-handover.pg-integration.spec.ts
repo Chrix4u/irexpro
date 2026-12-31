@@ -10,6 +10,7 @@ import { Client } from 'pg';
 import { createDedicatedRuntimePgSession } from '../modules/execution/runtime-handover/managed-control-plane-host';
 import { ManagedControlPlaneCycle } from '../modules/execution/runtime-handover/managed-control-plane-cycle';
 import { PaperDurableExposureProofService } from '../modules/execution/runtime-handover/paper-durable-exposure-proof.service';
+import { ManagedPaperStreamLifetime } from '../modules/broker/services/managed-paper-stream-lifetime';
 import { PaperBrokerStateService } from '../modules/broker/services/paper-broker-state.service';
 import { SharedControlRevisionService } from '../modules/execution-authority/shared-control-revision.service';
 import { PostgresHandoverStore } from '../modules/execution/runtime-handover/postgres-handover-store';
@@ -409,7 +410,49 @@ describe('account runtime handover — real PostgreSQL', () => {
       "INSERT INTO trading.trades (id,user_id,broker_connection_id,direction,status,lot_size,external_order_id,instrument,fill_price,stop_loss,take_profit) VALUES($1,$2,$3,'BUY','OPEN',0.01,'paper-order-000001','EURUSD',1.1,1.09,1.2)",
       [randomUUID(), fixtureUser, id],
     );
+    const stream = new ManagedPaperStreamLifetime(own);
+    const candidateStream = new ManagedPaperStreamLifetime(
+      new OrderRuntimeOperationService(candidate, { query }),
+    );
+    const launch = jest.fn();
+    let socketClosed!: () => void;
+    const socket = {
+      readyState: 1,
+      close: jest.fn(() => {
+        socket.readyState = 2;
+      }),
+      addEventListener: jest.fn((_type, listener) => {
+        socketClosed = listener;
+      }),
+    };
+    await expect(candidateStream.start(id, fixtureUser, 1, launch, jest.fn())).rejects.toThrow(
+      RuntimeOrderAdmissionError,
+    );
+    await expect(stream.start(id, otherUser, 1, launch, jest.fn())).rejects.toThrow(
+      RuntimeOrderAdmissionError,
+    );
+    expect(launch).not.toHaveBeenCalled();
+    await stream.start(
+      id,
+      fixtureUser,
+      1,
+      async () => {
+        launch();
+        stream.trackSocket(socket as never);
+      },
+      () => socket.close(),
+    );
     await readiness();
+    await expect(
+      fn(a, 'drain_account_runtime_handover', [id, owner, 1, candidate]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    const stopping = stream.stop();
+    await expect(
+      fn(a, 'drain_account_runtime_handover', [id, owner, 1, candidate]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    socket.readyState = 3;
+    socketClosed();
+    await stopping;
     await fn(a, 'drain_account_runtime_handover', [id, owner, 1, candidate]);
     await new Promise((r) => setTimeout(r, 10));
     const prior = await reader.read(id, fixtureUser);
@@ -463,6 +506,12 @@ describe('account runtime handover — real PostgreSQL', () => {
     expect(
       await query('SELECT * FROM trading.route_account_runtime_owner($1,$2)', [fixtureUser, id]),
     ).toEqual([{ owner_instance: candidate, owner_source_sha: newSha, generation: '2' }]);
+    await expect(stream.start(id, fixtureUser, 1, launch, jest.fn())).rejects.toThrow(
+      RuntimeOrderAdmissionError,
+    );
+    await candidateStream.start(id, fixtureUser, 2, launch, jest.fn());
+    expect(launch).toHaveBeenCalledTimes(2);
+    await candidateStream.stop();
   });
 
   it('rejects candidate and stale generations before any handover', async () => {

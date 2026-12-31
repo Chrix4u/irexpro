@@ -171,6 +171,7 @@ import { HostedMt5Controller, HostedMt5WorkerController } from './direct-mt5/hos
     PaperBrokerStateService,
     LivePaperMarketDataService,
     TwelveDataFastMarkStreamService,
+    DerivPublicFxStreamService,
     PortfolioReadService,
     BrokerAdapterRegistry,
     BrokerProviderRegistryService,

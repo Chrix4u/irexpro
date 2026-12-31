@@ -17,6 +17,8 @@ import {
 import { ExecutionService } from '../execution.service';
 import { ManagedManualCloseService } from './managed-manual-close.service';
 import { ManagedOwnerCommandService } from './managed-owner-command.service';
+import { TwelveDataFastMarkStreamService } from '../../broker/services/twelve-data-fast-mark-stream.service';
+import { DerivPublicFxStreamService } from '../../broker/services/deriv-public-fx-stream.service';
 import { TradeCloseReason } from '../entities/trade.entity';
 
 /** Explicit lifecycle for the actual injected service instances. No auto
@@ -41,6 +43,8 @@ export class ManagedRuntimeHost {
     private readonly ownerCommands: ManagedOwnerCommandService,
     private readonly ctraderQuotes: CTraderQuoteCollectorService,
     private readonly metaApiQuotes: MetaApiQuoteCollectorService,
+    private readonly twelveDataStream: TwelveDataFastMarkStreamService,
+    private readonly derivStream: DerivPublicFxStreamService,
   ) {}
 
   async startReadReady(): Promise<void> {
@@ -69,6 +73,17 @@ export class ManagedRuntimeHost {
       close: (tradeId, userId) =>
         this.execution.closeTrade(tradeId, userId, TradeCloseReason.KILL_SWITCH_FORCE_CLOSE),
     });
+  }
+
+  /** The supervisor calls only for the configured PAPER account, after
+   * ownership is assigned and before starting any handover drain. */
+  async startPaperStreams(connectionId: string, generation: number): Promise<void> {
+    await this.twelveDataStream.startManaged(connectionId, generation);
+    await this.derivStream.startManaged(connectionId, generation);
+  }
+
+  async stopPaperStreams(): Promise<void> {
+    await Promise.all([this.twelveDataStream.stopManaged(), this.derivStream.stopManaged()]);
   }
 
   async retireAndStop(): Promise<void> {

@@ -137,6 +137,24 @@ export class OrderRuntimeOperationService {
       throw new RuntimeOrderAdmissionError();
     }
   }
+  /** The configured public PAPER stream may only pin the existing exact
+   * PAPER account, never a native LIVE/DEMO account or another user. */
+  async requirePaperStreamBinding(claim: RuntimeWorkClaim, userId: string): Promise<void> {
+    if (!this.activeClaims.has(claim) || !UUID.test(userId)) throw new RuntimeOrderAdmissionError();
+    const result = rows(
+      await this.db.query(
+        `SELECT o.generation FROM trading.account_runtime_ownership o
+       JOIN broker.broker_connections b ON b.id=o.broker_connection_id
+       WHERE o.broker_connection_id=$1 AND o.owner_instance=$2 AND o.generation=$3
+         AND o.provider_kind='PAPER' AND o.phase IN ('ACTIVE','PREPARED')
+         AND b.user_id=$4 AND b.deleted_at IS NULL AND b.broker_id='paper-broker'
+         AND b.account_type='DEMO' AND b.account_id='paper-account-001'`,
+        [claim.connectionId, this.worker, claim.generation, userId],
+      ),
+    );
+    if (result.length !== 1) throw new RuntimeOrderAdmissionError();
+  }
+
   async finishAccountWork(claim: RuntimeWorkClaim): Promise<void> {
     // Invalidate the in-memory scope before SQL, even on uncertain completion.
     if (!this.activeClaims.delete(claim)) {

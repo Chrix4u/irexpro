@@ -44,6 +44,7 @@ describe('PaperPositionMarkBridgeService', () => {
     return {
       instruments: ['EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF'],
       updateProviderQuote,
+      prepareManagedGeneration: jest.fn(),
     } as unknown as LivePaperMarketDataService;
   }
 
@@ -54,6 +55,7 @@ describe('PaperPositionMarkBridgeService', () => {
     const adapters = brokerAdapters(getPositions);
     const runtime = {
       canRunAccount: jest.fn().mockResolvedValue(false),
+      requireCurrentAccountWork: jest.fn().mockReturnValue({ generation: 1 }),
       withAccountWork: jest.fn().mockRejectedValue(new Error('not owner')),
     };
     const service = new PaperPositionMarkBridgeService(
@@ -86,6 +88,37 @@ describe('PaperPositionMarkBridgeService', () => {
       timers.mockRestore();
       service.onModuleDestroy();
     }
+  });
+
+  it('reapplies only fresh durable provider marks when the account returns at a new generation', async () => {
+    const now = new Date('2026-10-05T10:55:30.000Z');
+    const paperState = { load: jest.fn().mockResolvedValue({ positions: [] }) };
+    const market = livePaper();
+    const store = {
+      getLatestPositiveSpreadQuote: jest
+        .fn()
+        .mockImplementation(async (_id, instrument) => executionQuote(instrument)),
+    };
+    const runtime = {
+      canRunAccount: jest.fn().mockResolvedValue(true),
+      withAccountWork: jest.fn(async (_id, run) => run()),
+      requireCurrentAccountWork: jest.fn().mockReturnValue({ generation: 1 }),
+    };
+    const service = new PaperPositionMarkBridgeService(
+      config(),
+      paperState as never,
+      store as never,
+      market,
+      brokerAdapters(),
+      runtime as never,
+    );
+    await service.collectOnce(now);
+    await service.collectOnce(now);
+    expect(market.updateProviderQuote).toHaveBeenCalledTimes(6);
+    runtime.requireCurrentAccountWork.mockReturnValue({ generation: 3 });
+    await service.collectOnce(now);
+    expect(market.updateProviderQuote).toHaveBeenCalledTimes(12);
+    expect(market.prepareManagedGeneration).toHaveBeenLastCalledWith('paper-1', 3);
   });
 
   it('primes executable provider quotes for all six PAPER instruments even with no open positions', async () => {

@@ -61,6 +61,8 @@ describe('managed runtime host exact service composition', () => {
       quotes: { intervalMs: 1000, run: jest.fn() },
       minute: { intervalMs: 1000, run: jest.fn() },
     };
+    const twelve = { startManaged: jest.fn(), stopManaged: jest.fn() };
+    const deriv = { startManaged: jest.fn(), stopManaged: jest.fn() };
     const host = new ManagedRuntimeHost(
       runtime as never,
       reconcile as never,
@@ -77,6 +79,8 @@ describe('managed runtime host exact service composition', () => {
       manual as never,
       { getManagedCycles: () => quotes } as never,
       { getManagedCycle: () => ({ intervalMs: 30000, run: jest.fn() }) } as never,
+      twelve as never,
+      deriv as never,
     );
     expect(runtime.startReadReady).not.toHaveBeenCalled();
     await host.startReadReady();
@@ -99,6 +103,14 @@ describe('managed runtime host exact service composition', () => {
       'owner',
       TradeCloseReason.KILL_SWITCH_FORCE_CLOSE,
     );
+    expect(twelve.startManaged).not.toHaveBeenCalled();
+    expect(deriv.startManaged).not.toHaveBeenCalled();
+    await host.startPaperStreams('paper', 3);
+    expect(twelve.startManaged).toHaveBeenCalledWith('paper', 3);
+    expect(deriv.startManaged).toHaveBeenCalledWith('paper', 3);
+    await host.stopPaperStreams();
+    expect(twelve.stopManaged).toHaveBeenCalledTimes(1);
+    expect(deriv.stopManaged).toHaveBeenCalledTimes(1);
     await host.retireAndStop();
     expect(runtime.retireAndStop).toHaveBeenCalledTimes(1);
   });

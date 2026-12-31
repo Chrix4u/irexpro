@@ -72,6 +72,7 @@ const FAST_MARK_PROVIDERS = Object.freeze(['DERIV', 'TWELVE_DATA'] as const);
 export class LivePaperMarketDataService {
   private readonly liveConnections = new Set<string>();
   private readonly states = new Map<string, LivePaperMarketState>();
+  private readonly managedGenerations = new Map<string, number>();
 
   readonly instruments = Object.freeze(Object.keys(SPECS));
 
@@ -94,6 +95,20 @@ export class LivePaperMarketDataService {
       this.states.set(key, state);
     }
     return state;
+  }
+
+  /** Called only after exact managed ownership admission. A process which
+   * gets the account back cannot reuse its earlier-generation observations.
+   * Do not unregister the live connection: that could enable synthetic data. */
+  prepareManagedGeneration(connectionId: string, generation: number): void {
+    if (!connectionId || !Number.isSafeInteger(generation) || generation < 1)
+      throw new Error('Invalid managed PAPER market generation');
+    const previous = this.managedGenerations.get(connectionId);
+    if (previous !== undefined && generation < previous)
+      throw new Error('Stale managed PAPER market generation');
+    if (previous === generation) return;
+    this.states.delete(connectionId);
+    this.managedGenerations.set(connectionId, generation);
   }
 
   registerLiveConnection(connectionId: string): void {
