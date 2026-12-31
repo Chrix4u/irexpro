@@ -4,7 +4,7 @@
  * No real broker accounts, network provider calls or trading actions. */
 import 'reflect-metadata';
 import { strict as assert } from 'node:assert';
-import { fork, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
@@ -49,9 +49,11 @@ import { AccountRuntimeWorkerDirectory } from '../../src/modules/execution/runti
 import { AccountHandoverCoordinator } from '../../src/modules/execution/runtime-handover/account-handover-coordinator';
 import { PostgresHandoverStore } from '../../src/modules/execution/runtime-handover/postgres-handover-store';
 import { ManagedRollingAccountHandover } from '../../src/modules/execution/runtime-handover/managed-rolling-account-handover';
-import { ManagedRolloutBatch } from '../../src/modules/execution/runtime-handover/managed-rollout-batch';
-import { FileManagedRolloutJournal } from '../../src/modules/execution/runtime-handover/managed-rollout-journal';
-import { PostgresManagedRolloutLock } from '../../src/modules/execution/runtime-handover/managed-rollout-lock';
+import { runManagedRolloutOperator } from '../../src/modules/execution/runtime-handover/managed-rollout-operator';
+import {
+  migrationLedgerDigest,
+  type ManagedRolloutApproval,
+} from '../../src/modules/execution/runtime-handover/managed-rollout-approval';
 import { CredentialEncryptionService } from '../../src/modules/broker/services/credential-encryption.service';
 import { DeterministicPaperClock } from '../../src/modules/broker/adapters/paper-broker.adapter';
 
@@ -252,9 +254,18 @@ async function run() {
     symlinkSync(realpathSync('node_modules'), join(root, 'api', 'node_modules'), 'dir');
     writeFileSync(join(root, 'SOURCE_SHA'), sha + '\n');
     writeFileSync(join(root, 'STATUS'), 'CANDIDATE_ONLY_NOT_DEPLOYABLE\n');
-    const entry = join(root, 'api', 'dist', 'managed-worker.js');
+    // Two synthetic release identities; both use the exact candidate's
+    // compiled implementation so this certifies the operator contract, not
+    // cross-version compatibility with any unmodified historical runtime.
+    const oldRoot = join(root, 'predecessor');
+    const oldSha = sha === 'a'.repeat(40) ? 'b'.repeat(40) : 'a'.repeat(40);
+    mkdirSync(join(oldRoot, 'api'), { recursive: true });
+    cpSync(resolve('dist'), join(oldRoot, 'api', 'dist'), { recursive: true });
+    symlinkSync(realpathSync('node_modules'), join(oldRoot, 'api', 'node_modules'), 'dir');
+    writeFileSync(join(oldRoot, 'SOURCE_SHA'), oldSha + '\n');
+    writeFileSync(join(oldRoot, 'STATUS'), 'CANDIDATE_ONLY_NOT_DEPLOYABLE\n');
     const identities = [
-      { instanceId: randomUUID(), sourceSha: sha! },
+      { instanceId: randomUUID(), sourceSha: oldSha },
       { instanceId: randomUUID(), sourceSha: sha! },
     ];
     const accounts = [0, 1].map(() => ({
@@ -270,52 +281,44 @@ async function run() {
       VPS_FOREX_SCANNER_BROKER_CONNECTION_ID: accounts[1].id,
       VPS_FOREX_SCANNER_USER_ID: accounts[1].user,
     };
-    const oldArgs = ['--managed-worker', identities[0].sourceSha, identities[0].instanceId];
-    verifyManagedWorkerLaunch(oldArgs, entry, true);
-    const oldChild = fork(entry, oldArgs, {
-      cwd: join(root, 'api'),
-      env: childEnv,
-      execArgv,
-      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    });
-    children.push(oldChild);
-    // A short canonical private directory is required by Linux Unix sockets.
     const controlDir = join(root, 'control');
     mkdirSync(controlDir, { mode: 0o700 });
     chmodSync(controlDir, 0o700);
-    const nextChild = spawn(
-      process.execPath,
-      [
-        ...execArgv,
-        entry,
-        '--managed-worker-socket',
-        identities[1].sourceSha,
-        identities[1].instanceId,
-        controlDir,
-      ],
-      {
-        cwd: join(root, 'api'),
-        env: childEnv,
-        stdio: ['ignore', 'inherit', 'inherit'],
-      },
-    );
-    children.push(nextChild);
-    const oldClient = new ManagedWorkerClient(identities[0], oldChild, 60000);
-    const deadline = Date.now() + 60000;
-    const socketPath = join(controlDir, identities[1].instanceId + '.sock');
-    for (;;) {
-      assert.ok(nextChild.exitCode === null && nextChild.signalCode === null);
-      assert.ok(Date.now() < deadline, 'Managed Unix socket readiness timed out');
-      try {
-        const stat = lstatSync(socketPath);
-        if (stat.isSocket() && (stat.mode & 0o777) === 0o600) break;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      }
-      await delay(50);
+    for (const [index, release] of [oldRoot, root].entries()) {
+      const id = identities[index],
+        entry = join(release, 'api', 'dist', 'managed-worker.js');
+      verifyManagedWorkerLaunch(['--managed-worker', id.sourceSha, id.instanceId], entry, true);
+      children.push(
+        spawn(
+          process.execPath,
+          [...execArgv, entry, '--managed-worker-socket', id.sourceSha, id.instanceId, controlDir],
+          {
+            cwd: join(release, 'api'),
+            env: childEnv,
+            stdio: ['ignore', 'inherit', 'inherit'],
+          },
+        ),
+      );
     }
+    const nextChild = children[1];
+    const deadline = Date.now() + 60000;
+    for (const [index, id] of identities.entries()) {
+      const socketPath = join(controlDir, id.instanceId + '.sock');
+      for (;;) {
+        assert.ok(children[index].exitCode === null && children[index].signalCode === null);
+        assert.ok(Date.now() < deadline, 'Managed Unix socket readiness timed out');
+        try {
+          const stat = lstatSync(socketPath);
+          if (stat.isSocket() && (stat.mode & 0o777) === 0o600) break;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        }
+        await delay(50);
+      }
+    }
+    const oldControl = connectManagedWorkerSocket(controlDir, identities[0]);
     let nextControl = connectManagedWorkerSocket(controlDir, identities[1]);
-    const clients = [oldClient, nextControl.client];
+    const clients = [oldControl.client, nextControl.client];
     await Promise.all(clients.map((client) => client.waitReadReady()));
     assert.notEqual(children[0].pid, children[1].pid);
     assert.notEqual(children[0].pid, process.pid);
@@ -325,7 +328,14 @@ async function run() {
       )
     ).rows;
     assert.equal(rows.length, 2);
-    assert.ok(rows.every((row) => row.source_sha === sha && row.state === 'READ_READY'));
+    assert.ok(
+      rows.every(
+        (row) =>
+          identities.some(
+            (i) => i.instanceId === row.instance_id && i.sourceSha === row.source_sha,
+          ) && row.state === 'READ_READY',
+      ),
+    );
     assert.deepEqual(
       rows.map((row) => row.instance_id),
       identities.map((i) => i.instanceId).sort(),
@@ -587,40 +597,11 @@ async function run() {
     );
     const journalDir = join(root, 'journal');
     mkdirSync(journalDir, { mode: 0o700 });
-    const rolloutLock = new PostgresManagedRolloutLock(
-      () =>
-        new Client({
-          host: '127.0.0.1',
-          port: Number(fixtureEnv.DB_PORT),
-          database: fixtureEnv.DB_NAME,
-          user: 'postgres',
-          password: 'ci_disposable_password',
-        }),
-    );
     const rolloutId = randomUUID();
-    const rollout = new ManagedRolloutBatch(
-      rolloutLock,
-      new FileManagedRolloutJournal(journalDir),
-      async () => rolloutLock.assertHeld(),
-      async (_plan, account) =>
-        account.paperStream
-          ? supervisor.transferPaperStream(
-              account.connectionId,
-              account.userId,
-              account.generation,
-              clients[0],
-              clients[1],
-            )
-          : supervisor.transfer(
-              account.connectionId,
-              account.userId,
-              account.generation,
-              clients[0],
-              clients[1],
-            ),
-    );
-    assert.deepEqual(
-      await rollout.run({
+    const approvalNow = Date.now();
+    const approval: ManagedRolloutApproval = {
+      status: 'PROTECTED_MANAGED_ROLLOUT_APPROVED',
+      plan: {
         rolloutId,
         predecessor: identities[0],
         candidate: identities[1],
@@ -630,9 +611,49 @@ async function run() {
           generation: 1,
           paperStream: index === 1,
         })),
-      }),
-      { status: 'PARTIAL', verified: 1, deferred: 1 },
-    );
+      },
+      predecessorRelease: oldRoot,
+      candidateRelease: root,
+      databaseName: fixtureEnv.DB_NAME!,
+      hostedRunId: '1',
+      approvalRunId: '2',
+      approvedAt: new Date(approvalNow - 100).toISOString(),
+      expiresAt: new Date(approvalNow + 600000).toISOString(),
+      backupVerifiedAt: new Date(approvalNow - 1000).toISOString(),
+      backupSha256: 'c'.repeat(64),
+      settingsSha256: 'd'.repeat(64),
+      maintenanceRevision: 3,
+      migrationLedgerSha256: migrationLedgerDigest(
+        (
+          await db.query(
+            'SELECT timestamp::text AS timestamp,name FROM migrations ORDER BY timestamp,name',
+          )
+        ).rows,
+      ),
+      paperStreamConnectionId: accounts[1].id,
+    };
+    const operatorArgs = {
+      approval,
+      controlDirectory: controlDir,
+      journalDirectory: journalDir,
+      config: {
+        host: '127.0.0.1',
+        port: Number(fixtureEnv.DB_PORT),
+        database: fixtureEnv.DB_NAME,
+        user: 'postgres',
+        password: 'ci_disposable_password',
+      },
+    };
+    assert.deepEqual(await runManagedRolloutOperator({ ...operatorArgs, execute: false }), {
+      status: 'CHECKED_NOT_EXECUTED',
+      accounts: 2,
+    });
+    assert.deepEqual(await runManagedRolloutOperator({ ...operatorArgs, execute: true }), {
+      status: 'PARTIAL',
+      verified: 1,
+      deferred: 1,
+    });
+    console.log('MANAGED_FULL_NEST_OPERATOR_PREFLIGHT_AND_BATCH_OK');
     const moved = JSON.parse(
       readFileSync(join(journalDir, rolloutId + '-' + accounts[1].id + '.outcome.json'), 'utf8'),
     ).result;
