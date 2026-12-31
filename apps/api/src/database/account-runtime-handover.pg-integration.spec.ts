@@ -128,7 +128,7 @@ describe('account runtime handover — real PostgreSQL', () => {
     account = randomUUID();
     otherAccount = randomUUID();
     await query(
-      "CREATE TABLE broker.broker_connections (id uuid PRIMARY KEY,user_id uuid NOT NULL,deleted_at timestamptz,account_id text NOT NULL DEFAULT 'native-account',account_type text NOT NULL DEFAULT 'LIVE',broker_id text NOT NULL DEFAULT 'pepperstone-ctrader',credential_generation integer NOT NULL DEFAULT 0)",
+      "CREATE TABLE broker.broker_connections (id uuid PRIMARY KEY,user_id uuid NOT NULL,deleted_at timestamptz,account_id text NOT NULL DEFAULT 'native-account',account_type text NOT NULL DEFAULT 'LIVE',broker_id text NOT NULL DEFAULT 'pepperstone-ctrader',credential_generation integer NOT NULL DEFAULT 0,status text NOT NULL DEFAULT 'CONNECTED',credential_status text NOT NULL DEFAULT 'VERIFIED')",
     );
     await query('INSERT INTO broker.broker_connections (id,user_id) VALUES ($1,$2),($3,$4)', [
       account,
@@ -1013,6 +1013,167 @@ describe('account runtime handover — real PostgreSQL', () => {
       { value: 'new' },
       { value: 'old' },
     ]);
+  });
+
+  it('stages only genuinely new supported accounts after managed activation and admits native flat or uninitialized PAPER exactly once', async () => {
+    await query(
+      'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,broker_connection_id uuid)',
+    );
+    await query(
+      'CREATE TABLE broker.paper_broker_states(connection_id uuid PRIMARY KEY,state_version integer,state jsonb)',
+    );
+    const legacy = randomUUID(),
+      duringFence = randomUUID(),
+      native = randomUUID(),
+      paper = randomUUID(),
+      unsupported = randomUUID(),
+      paperWithState = randomUUID();
+    const insert = (
+      id: string,
+      brokerId: string,
+      accountId: string,
+      mode: string,
+      status: string,
+    ) =>
+      query(
+        'INSERT INTO broker.broker_connections(id,user_id,broker_id,account_id,account_type,status) VALUES($1,$2,$3,$4,$5,$6)',
+        [id, fixtureUser, brokerId, accountId, mode, status],
+      );
+    await insert(legacy, 'pepperstone-ctrader', '100', 'LIVE', 'CONNECTED');
+    await fn(a, 'enable_managed_control_plane', [owner, oldSha, 2, bootstrapToken]);
+    await insert(duringFence, 'ctrader', '101', 'DEMO', 'CONNECTED');
+    expect(
+      await query('SELECT * FROM trading.claim_managed_new_accounts($1,$2,$3)', [owner, oldSha, 1]),
+    ).toEqual([]);
+    await query('UPDATE trading.maintenance_admission SET operator_token=NULL WHERE id=1');
+    await insert(native, 'pepperstone-ctrader', '102', 'LIVE', 'CONNECTED');
+    await insert(paper, 'paper-broker', 'paper-account-001', 'DEMO', 'DISCONNECTED');
+    await insert(paperWithState, 'paper-broker', 'paper-account-001', 'DEMO', 'DISCONNECTED');
+    await insert(unsupported, 'metatrader5', '103', 'DEMO', 'CONNECTED');
+    const markers = await query(
+      'SELECT broker_connection_id FROM trading.account_runtime_new_accounts',
+    );
+    expect(
+      new Set(markers.map((r: { broker_connection_id: string }) => r.broker_connection_id)),
+    ).toEqual(new Set([native, paper, paperWithState]));
+    await expect(fn(b, 'claim_managed_new_accounts', [candidate, newSha, 1])).rejects.toMatchObject(
+      { code: 'PHO01' },
+    );
+    const claimed = await query('SELECT * FROM trading.claim_managed_new_accounts($1,$2,$3)', [
+      owner,
+      oldSha,
+      1,
+    ]);
+    expect(new Set(claimed.map((r: { connection_id: string }) => r.connection_id))).toEqual(
+      new Set([native, paper, paperWithState]),
+    );
+    expect(
+      await query('SELECT * FROM trading.claim_managed_new_accounts($1,$2,$3)', [owner, oldSha, 1]),
+    ).toEqual([]);
+    const nativeIdentity = {
+      connectionId: native,
+      providerAccountId: '102',
+      accountMode: 'LIVE' as const,
+    };
+    const flat = () => {
+      const observedAt = new Date();
+      return createNativeExposureProof(
+        nativeIdentity,
+        { ...nativeIdentity, observedAt, complete: true, positions: [], orders: [] },
+        observedAt,
+      );
+    };
+    const admitNative = (
+      id = native,
+      user = fixtureUser,
+      positionCount = 0,
+      generation = 0,
+      worker = owner,
+      source = oldSha,
+      global = 1,
+      digest?: string,
+    ) => {
+      const p = flat();
+      return fn(a, 'admit_managed_new_account', [
+        id,
+        user,
+        worker,
+        source,
+        global,
+        generation,
+        digest ?? p.digest,
+        p.observedAt,
+        positionCount,
+      ]);
+    };
+    for (const id of [legacy, duringFence, unsupported])
+      await expect(admitNative(id)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(admitNative(native, otherUser)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(admitNative(native, fixtureUser, 1)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(admitNative(native, fixtureUser, 0, 1)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      admitNative(native, fixtureUser, 0, 0, owner, oldSha, 1, 'f'.repeat(64)),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await query('INSERT INTO trading.trading_sessions VALUES($1,$2)', [randomUUID(), native]);
+    await expect(admitNative()).rejects.toMatchObject({ code: 'PHO01' });
+    await query('DELETE FROM trading.trading_sessions WHERE broker_connection_id=$1', [native]);
+    await expect(admitNative()).resolves.toEqual([{ result: true }]);
+    await expect(admitNative()).rejects.toMatchObject({ code: 'PHO01' });
+    const admitPaper = (id: string) =>
+      fn(a, 'admit_managed_new_account', [id, fixtureUser, owner, oldSha, 1, 0, null, null, 0]);
+    await query("INSERT INTO broker.paper_broker_states VALUES($1,1,'{}'::jsonb)", [
+      paperWithState,
+    ]);
+    await expect(admitPaper(paperWithState)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(admitPaper(paper)).resolves.toEqual([{ result: true }]);
+    expect(
+      await query(
+        'SELECT provider_kind,owner_instance FROM trading.account_runtime_ownership WHERE broker_connection_id=$1',
+        [paper],
+      ),
+    ).toEqual([{ provider_kind: 'PAPER', owner_instance: owner }]);
+    expect(
+      await query(
+        'SELECT proof_kind,credential_generation FROM trading.account_runtime_new_accounts WHERE broker_connection_id=$1',
+        [native],
+      ),
+    ).toEqual([{ proof_kind: 'NATIVE_FLAT', credential_generation: 0 }]);
+    expect(
+      await query('SELECT * FROM broker.paper_broker_states WHERE connection_id=$1', [paper]),
+    ).toEqual([]);
+  });
+  it('refuses delayed new-account admission after global ownership moves', async () => {
+    await query(
+      'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,broker_connection_id uuid)',
+    );
+    await query(
+      'CREATE TABLE broker.paper_broker_states(connection_id uuid PRIMARY KEY,state_version integer,state jsonb)',
+    );
+    await fn(a, 'enable_managed_control_plane', [owner, oldSha, 2, bootstrapToken]);
+    await query('UPDATE trading.maintenance_admission SET operator_token=NULL WHERE id=1');
+    const paper = randomUUID();
+    await query(
+      "INSERT INTO broker.broker_connections(id,user_id,broker_id,account_id,account_type,status) VALUES($1,$2,'paper-broker','paper-account-001','DEMO','DISCONNECTED')",
+      [paper, fixtureUser],
+    );
+    await query('SELECT * FROM trading.claim_managed_new_accounts($1,$2,$3)', [owner, oldSha, 1]);
+    await fn(b, 'transfer_managed_control_plane', [owner, 1, candidate, newSha]);
+    await expect(
+      fn(a, 'admit_managed_new_account', [paper, fixtureUser, owner, oldSha, 1, 0, null, null, 0]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      fn(b, 'admit_managed_new_account', [
+        paper,
+        fixtureUser,
+        candidate,
+        newSha,
+        2,
+        0,
+        null,
+        null,
+        0,
+      ]),
+    ).resolves.toEqual([{ result: true }]);
   });
 
   it('constructs a real dedicated PostgreSQL session from the exact application DataSource and prevents retiring the global owner', async () => {

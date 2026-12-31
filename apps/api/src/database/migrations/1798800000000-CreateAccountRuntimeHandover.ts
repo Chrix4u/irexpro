@@ -131,6 +131,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         -- maintenance cycle. No healthy job can straddle owner transfer.
         IF NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:broker-link-outbox:v1',0))
           OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:execution-expiry:v1',0))
+          OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:new-account-admission:v1',0))
           OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:ensemble-post-entry-protection-shadow:v1',0))
           OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:m1-delayed-entry-parity:v1',0))
           OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:m1-probation-causal-cost-stress:v1',0))
@@ -302,6 +303,125 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime account already bootstrapped' USING ERRCODE='PHO01'; END IF;
         INSERT INTO trading.account_runtime_bootstrap_receipts(broker_connection_id,initial_worker,initial_source_sha,fence_revision,native_flat_digest,native_observed_at,credential_generation)
           VALUES(account,worker,source,expected_fence_revision,native_digest,observed_at,proof_credential_generation);
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE TABLE trading.account_runtime_new_accounts (
+        broker_connection_id uuid PRIMARY KEY REFERENCES broker.broker_connections(id),
+        user_id uuid NOT NULL,
+        broker_id text NOT NULL,
+        account_id text NOT NULL,
+        account_mode text NOT NULL CHECK(account_mode IN ('LIVE','DEMO')),
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        next_attempt_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        admitted_at timestamptz,
+        admitted_worker uuid REFERENCES trading.account_runtime_workers(instance_id),
+        admitted_source_sha text,
+        global_generation bigint,
+        credential_generation integer,
+        proof_kind text CHECK(proof_kind IN ('NATIVE_FLAT','PAPER_UNINITIALIZED')),
+        native_digest text CHECK(native_digest ~ '^[a-f0-9]{64}$'),
+        native_observed_at timestamptz,
+        CHECK ((admitted_at IS NULL AND admitted_worker IS NULL AND admitted_source_sha IS NULL AND global_generation IS NULL AND credential_generation IS NULL AND proof_kind IS NULL AND native_digest IS NULL AND native_observed_at IS NULL)
+          OR (admitted_at IS NOT NULL AND admitted_worker IS NOT NULL AND admitted_source_sha IS NOT NULL AND global_generation>=1 AND credential_generation>=0 AND
+              ((proof_kind='NATIVE_FLAT' AND native_digest IS NOT NULL AND native_observed_at IS NOT NULL)
+               OR (proof_kind='PAPER_UNINITIALIZED' AND native_digest IS NULL AND native_observed_at IS NULL))))
+      )
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.stage_managed_new_account() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        -- This trigger is inert until protected managed activation is complete.
+        -- No existing row is backfilled or eligible for implicit adoption.
+        IF NEW.deleted_at IS NULL AND NEW.account_id IS NOT NULL
+          AND ((NEW.broker_id='paper-broker' AND NEW.account_id='paper-account-001' AND NEW.account_type::text='DEMO')
+            OR (NEW.broker_id IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader') AND NEW.account_id ~ '^[1-9][0-9]*$' AND NEW.account_type::text IN ('LIVE','DEMO')))
+          AND EXISTS(SELECT 1 FROM trading.account_runtime_control_plane WHERE id=1)
+          AND EXISTS(SELECT 1 FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NULL) THEN
+          INSERT INTO trading.account_runtime_new_accounts(broker_connection_id,user_id,broker_id,account_id,account_mode)
+            VALUES(NEW.id,NEW.user_id,NEW.broker_id,NEW.account_id,NEW.account_type::text);
+        END IF;
+        RETURN NEW;
+      END $$
+    `);
+    await q.query(`
+      CREATE TRIGGER stage_managed_new_account AFTER INSERT ON broker.broker_connections
+        FOR EACH ROW EXECUTE FUNCTION trading.stage_managed_new_account()
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.claim_managed_new_accounts(worker uuid, source text, global_gen bigint)
+      RETURNS TABLE(connection_id uuid,account_user_id uuid,kind text,credential_gen integer) LANGUAGE plpgsql AS $$
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_control_plane c JOIN trading.account_runtime_workers w ON w.instance_id=c.owner_instance AND w.source_sha=c.owner_source_sha
+          WHERE c.id=1 AND c.owner_instance=worker AND c.owner_source_sha=source AND c.generation=global_gen AND w.state='READ_READY'
+            AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE OF c;
+        IF NOT FOUND THEN RAISE EXCEPTION 'New account owner refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NULL FOR SHARE;
+        IF NOT FOUND THEN RETURN; END IF;
+        RETURN QUERY WITH due AS (
+          SELECT n.broker_connection_id FROM trading.account_runtime_new_accounts n JOIN broker.broker_connections b ON b.id=n.broker_connection_id
+          WHERE n.admitted_at IS NULL AND n.next_attempt_at<=clock_timestamp() AND b.deleted_at IS NULL
+            AND b.user_id=n.user_id AND b.broker_id=n.broker_id AND b.account_id=n.account_id AND b.account_type::text=n.account_mode
+            AND ((n.broker_id='paper-broker' AND b.status::text='DISCONNECTED')
+                 OR (n.broker_id<>'paper-broker' AND b.status::text='CONNECTED' AND b.credential_status::text IN ('CREATED','VERIFIED','ROTATED')))
+            AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=n.broker_connection_id)
+          ORDER BY n.next_attempt_at,n.created_at,n.broker_connection_id LIMIT 4 FOR UPDATE OF n SKIP LOCKED
+        ), claimed AS (
+          UPDATE trading.account_runtime_new_accounts n SET next_attempt_at=clock_timestamp()+interval '60 seconds'
+            FROM due WHERE n.broker_connection_id=due.broker_connection_id
+            RETURNING n.broker_connection_id,n.user_id,n.broker_id
+        )
+        SELECT c.broker_connection_id,c.user_id,CASE WHEN c.broker_id='paper-broker' THEN 'PAPER' ELSE 'CTRADER' END,b.credential_generation
+          FROM claimed c JOIN broker.broker_connections b ON b.id=c.broker_connection_id;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.admit_managed_new_account(account uuid, account_user uuid, worker uuid, source text, global_gen bigint,
+        proof_credential_generation integer, proof_digest text, proof_observed_at timestamptz, proof_position_count integer)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE marker trading.account_runtime_new_accounts%ROWTYPE;
+      DECLARE b broker.broker_connections%ROWTYPE;
+      DECLARE canonical_empty text;
+      DECLARE kind text;
+      BEGIN
+        -- Only the fresh designated global owner can assign a never-enrolled account.
+        PERFORM 1 FROM trading.account_runtime_control_plane c JOIN trading.account_runtime_workers w ON w.instance_id=c.owner_instance AND w.source_sha=c.owner_source_sha
+          WHERE c.id=1 AND c.owner_instance=worker AND c.owner_source_sha=source AND c.generation=global_gen AND w.state='READ_READY'
+            AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE OF c,w;
+        IF NOT FOUND THEN RAISE EXCEPTION 'New account owner refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NULL FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'New account during protected maintenance refused' USING ERRCODE='PHO01'; END IF;
+        SELECT n.* INTO marker FROM trading.account_runtime_new_accounts n WHERE n.broker_connection_id=account AND n.user_id=account_user AND n.admitted_at IS NULL FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'New account marker missing or consumed' USING ERRCODE='PHO01'; END IF;
+        SELECT c.* INTO b FROM broker.broker_connections c WHERE c.id=account AND c.deleted_at IS NULL AND c.user_id=account_user
+          AND c.broker_id=marker.broker_id AND c.account_id=marker.account_id AND c.account_type::text=marker.account_mode
+          AND c.credential_generation=proof_credential_generation AND proof_credential_generation>=0 FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'New account identity or credentials changed' USING ERRCODE='PHO01'; END IF;
+        IF EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account)
+          OR EXISTS(SELECT 1 FROM trading.trading_sessions s WHERE s.broker_connection_id=account)
+          OR EXISTS(SELECT 1 FROM trading.trades t WHERE t.broker_connection_id=account)
+          OR EXISTS(SELECT 1 FROM trading.orders o WHERE o.broker_connection_id=account) THEN
+          RAISE EXCEPTION 'New account already has runtime or trading ledger' USING ERRCODE='PHO01';
+        END IF;
+        IF b.broker_id='paper-broker' AND b.account_type::text='DEMO' AND b.account_id='paper-account-001' THEN
+          IF b.status::text<>'DISCONNECTED' OR proof_digest IS NOT NULL OR proof_observed_at IS NOT NULL OR proof_position_count IS DISTINCT FROM 0
+            OR EXISTS(SELECT 1 FROM broker.paper_broker_states s WHERE s.connection_id=account) THEN
+            RAISE EXCEPTION 'New PAPER initialization evidence refused' USING ERRCODE='PHO01'; END IF;
+          kind='PAPER_UNINITIALIZED';
+        ELSIF b.broker_id IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader') AND b.account_id ~ '^[1-9][0-9]*$' AND b.account_type::text IN ('LIVE','DEMO') THEN
+          canonical_empty='{"version":1,"connectionId":'||to_json(account::text)::text||',"providerAccountId":'||to_json(b.account_id)::text||',"accountMode":'||to_json(b.account_type::text)::text||',"positions":[],"orders":[]}';
+          IF b.status::text<>'CONNECTED' OR b.credential_status::text NOT IN ('CREATED','VERIFIED','ROTATED')
+            OR proof_position_count IS DISTINCT FROM 0 OR proof_digest IS DISTINCT FROM encode(sha256(convert_to(canonical_empty,'UTF8')),'hex')
+            OR proof_observed_at IS NULL OR proof_observed_at NOT BETWEEN clock_timestamp()-interval '15 seconds' AND clock_timestamp() THEN
+            RAISE EXCEPTION 'New native flat proof refused' USING ERRCODE='PHO01'; END IF;
+          kind='NATIVE_FLAT';
+        ELSE RAISE EXCEPTION 'New account provider unsupported' USING ERRCODE='PHO01'; END IF;
+        INSERT INTO trading.account_runtime_ownership(broker_connection_id,owner_instance,owner_source_sha,provider_kind)
+          VALUES(account,worker,source,CASE WHEN kind='PAPER_UNINITIALIZED' THEN 'PAPER' ELSE 'CTRADER' END);
+        UPDATE trading.account_runtime_new_accounts SET admitted_at=clock_timestamp(),admitted_worker=worker,admitted_source_sha=source,
+          global_generation=global_gen,credential_generation=proof_credential_generation,proof_kind=kind,native_digest=proof_digest,native_observed_at=proof_observed_at
+          WHERE broker_connection_id=account;
         RETURN true;
       END $$
     `);

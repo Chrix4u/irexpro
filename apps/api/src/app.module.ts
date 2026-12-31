@@ -44,6 +44,7 @@ import { MetricsModule } from './modules/metrics/metrics.module';
 import { AdminSystemModule } from './modules/admin-system/admin-system.module';
 import { ManagedRuntimeBindingsModule } from './modules/execution/runtime-handover/managed-runtime-composition';
 import { ManagedRuntimeHost } from './modules/execution/runtime-handover/managed-runtime-host';
+import { ManagedNewAccountAdmissionService } from './modules/execution/runtime-handover/managed-new-account-admission.service';
 import { ManagedControlPlaneHost } from './modules/execution/runtime-handover/managed-control-plane-host';
 import type { RuntimeWorkerIdentity } from './modules/execution/runtime-handover/account-runtime-worker-directory';
 
@@ -133,7 +134,9 @@ function rootMetadata(identity?: RuntimeWorkerIdentity): ModuleMetadata {
       MetricsModule,
     ],
     providers: [
-      ...(identity ? [ManagedRuntimeHost, ManagedControlPlaneHost] : []),
+      ...(identity
+        ? [ManagedRuntimeHost, ManagedControlPlaneHost, ManagedNewAccountAdmissionService]
+        : []),
       { provide: APP_FILTER, useClass: AllExceptionsFilter },
       { provide: APP_INTERCEPTOR, useClass: LoggingInterceptor },
       { provide: APP_GUARD, useClass: JwtAuthGuard },

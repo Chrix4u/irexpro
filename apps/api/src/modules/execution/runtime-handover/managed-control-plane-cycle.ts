@@ -4,10 +4,15 @@ interface DedicatedPgSession {
   end(): Promise<unknown>;
   query(sql: string, params?: unknown[]): Promise<{ rows: Record<string, unknown>[] }>;
 }
-export type ControlPlaneJob = 'broker-link-outbox' | 'execution-expiry' | ResearchJob;
+export type ControlPlaneJob =
+  | 'broker-link-outbox'
+  | 'execution-expiry'
+  | 'new-account-admission'
+  | ResearchJob;
 const JOB_KEYS: Record<ControlPlaneJob, string> = Object.freeze({
   'broker-link-outbox': 'irexpro:managed-control-plane:broker-link-outbox:v1',
   'execution-expiry': 'irexpro:managed-control-plane:execution-expiry:v1',
+  'new-account-admission': 'irexpro:managed-control-plane:new-account-admission:v1',
   ...(Object.fromEntries(
     Object.keys(RESEARCH_CADENCES).map((job) => [
       job,

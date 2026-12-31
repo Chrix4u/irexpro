@@ -19,6 +19,7 @@ export class ManagedControlPlaneComposition {
     sweepExecutionExpiry: () => Promise<unknown>,
     report: (job: ControlPlaneJob) => void = () => {},
     research?: Readonly<Record<ResearchJob, () => Promise<unknown>>>,
+    newAccountAdmission?: () => Promise<unknown>,
   ) {
     this.loops = [
       new ManagedReconciliationLoop(
@@ -31,6 +32,16 @@ export class ManagedControlPlaneComposition {
         60_000,
         () => report('execution-expiry'),
       ),
+      ...(newAccountAdmission
+        ? [
+            new ManagedReconciliationLoop(
+              () => gate.tryRun('new-account-admission', newAccountAdmission),
+              2000,
+              () => report('new-account-admission'),
+              1000,
+            ),
+          ]
+        : []),
       ...(research ? (Object.keys(RESEARCH_CADENCES) as ResearchJob[]) : []).map(
         (job) =>
           new ManagedReconciliationLoop(

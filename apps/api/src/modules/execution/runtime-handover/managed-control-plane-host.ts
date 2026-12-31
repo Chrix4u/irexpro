@@ -6,6 +6,7 @@ import {
   type RuntimeWorkerIdentity,
 } from './account-runtime-worker-directory';
 import { ManagedControlPlaneCycle } from './managed-control-plane-cycle';
+import { ManagedNewAccountAdmissionService } from './managed-new-account-admission.service';
 import { ManagedControlPlaneComposition } from './managed-control-plane-composition';
 import { BrokerLinkOutboxService } from '../../broker/services/broker-link-outbox.service';
 import { ManagedResearchFence, type ResearchJob } from './managed-research-fence';
@@ -91,6 +92,7 @@ export class ManagedControlPlaneHost {
     private readonly profitExitAlternatives: ProfitExitAlternativesService,
     private readonly profitProtectionCounterfactual: ProfitProtectionCounterfactualService,
     private readonly tradeEntryPathForensics: TradeEntryPathForensicsService,
+    private readonly enrollment: ManagedNewAccountAdmissionService,
   ) {}
   /** Explicit supervisor call, only after proving legacy producer/consumer drain
    * and held exact maintenance fence. This does not run the jobs yet.
@@ -193,6 +195,7 @@ export class ManagedControlPlaneHost {
             this.tradeEntryPathForensics.runOnce(),
           ),
       },
+      () => this.enrollment.run(generation),
     );
     this.generation = generation;
     this.composition.startAfterLegacyDrain();
