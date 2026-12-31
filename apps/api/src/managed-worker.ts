@@ -88,7 +88,8 @@ async function bootstrap(identity: Readonly<RuntimeWorkerIdentity>, socketDirect
     },
     ingress,
   );
-  if (!socketDirectory) {
+  if (socketDirectory) process.channel?.unref();
+  else {
     process.on('message', (message: unknown) => {
       void control
         .handle(message)
@@ -113,7 +114,7 @@ async function bootstrap(identity: Readonly<RuntimeWorkerIdentity>, socketDirect
     } else send({ event: 'READ_READY', ...identity });
   } catch {
     logger.error('Managed worker registration held');
-    send({ event: 'REGISTRATION_HELD', ...identity });
+    if (!socketDirectory) send({ event: 'REGISTRATION_HELD', ...identity });
   }
 }
 if (require.main === module) {
@@ -123,7 +124,11 @@ if (require.main === module) {
       argv[0] === '--managed-worker-socket' && argv.length === 4
         ? validateManagedControlDirectory(argv[3])
         : undefined;
-    if (socketDirectory && process.connected) throw Error('Mixed managed control channels refused');
+    // A process manager such as PM2 may supply an inherited Node IPC
+    // transport even for the explicitly selected Unix-socket launch. Never
+    // grant it runtime control: only the socket handler is installed.
+    // It must not keep a legitimately retired worker alive.
+    if (socketDirectory) process.channel?.unref();
     const identity = verifyManagedWorkerLaunch(
       socketDirectory ? ['--managed-worker', argv[1], argv[2]] : argv,
       __filename,

@@ -297,7 +297,12 @@ async function run() {
           {
             cwd: join(release, 'api'),
             env: childEnv,
-            stdio: ['ignore', 'inherit', 'inherit'],
+            // Candidate emulates PM2's inherited IPC. Explicit socket mode
+            // must accept the supervisor transport but never accept commands there.
+            stdio:
+              index === 1
+                ? ['ignore', 'inherit', 'inherit', 'ipc']
+                : ['ignore', 'inherit', 'inherit'],
           },
         ),
       );
@@ -728,6 +733,27 @@ async function run() {
     const nextIngress = await clients[1].openIngress(0);
     assert.equal(nextIngress.host, '127.0.0.1');
     assert.notEqual(nextIngress.port, oldIngress.port);
+    let unexpectedIpcReply = false;
+    nextChild.on('message', () => {
+      unexpectedIpcReply = true;
+    });
+    assert.equal(nextChild.connected, true);
+    await new Promise<void>((resolve, reject) =>
+      nextChild.send(
+        {
+          ...identities[1],
+          requestId: randomUUID(),
+          action: 'DRAIN_INGRESS',
+        },
+        (error) => (error ? reject(error) : resolve()),
+      ),
+    );
+    await delay(100);
+    nextChild.disconnect();
+    assert.equal(unexpectedIpcReply, false);
+    await assertUserViews(nextIngress.port, accounts[1]);
+    console.log('MANAGED_FULL_NEST_PM2_IPC_IGNORED_SOCKET_AUTHORITY_RETAINED_OK');
+
     // Account zero remains on the predecessor while the next HTTP ingress
     // is already available. A genuine internal AI candles request must be
     // served by the exact owner (not a new synthetic state on the candidate).

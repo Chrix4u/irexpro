@@ -143,3 +143,13 @@ For first installation on the same approved API port, the proxy renderer's
 routes and appends only the explicit Socket.IO location. It refuses duplicate
 socket routing or a modified configuration digest. Subsequent releases use a
 separate new port with all three exact API/realtime routes updated together.
+
+On the existing PM2 VPS, the managed API must use fork mode, one instance,
+the exact staged `dist/managed-worker.js` script and explicit Unix-socket
+arguments with `autorestart: false`. PM2 may supply an inherited Node IPC
+channel; socket mode never installs a runtime-command handler on that channel
+and never grants it control authority. Its loss cannot stop protection. Do not
+use PM2 stop/restart/delete on an assigned worker (PM2 may force-kill after
+its timeout); use verified managed ownership transfer, ingress drain and
+persisted retirement instead. Do not persist an automatic restart of an old
+managed UUID or the decommissioned legacy API in the PM2 startup dump.
