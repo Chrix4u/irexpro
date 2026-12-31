@@ -1,5 +1,6 @@
 "use client";
 
+import { TradingHelp } from "./TradingHelp";
 import Link from "next/link";
 import type {
   AiAutomationRuntimeStatusView,
@@ -131,7 +132,7 @@ export function SimpleTraderOverview(props: SimpleTraderOverviewProps) {
       <header className="simple-trader__header">
         <div>
           <p className="simple-trader__eyebrow"><span aria-hidden="true" className="simple-trader__brand-mark">✧</span> iRexPro · AI account overview</p>
-          <h2 id="simple-trader-title">{broker?.displayName || broker?.brokerName || "No account selected"}</h2>
+          <div className="trade-help-line"><h2 id="simple-trader-title">{broker?.displayName || broker?.brokerName || "No account selected"}</h2><TradingHelp topic="simpleOverview" /></div>
         </div>
         <span className="simple-trader__account" data-environment={paper ? "PAPER" : broker?.accountType ?? "NONE"}>
           {paper ? "PAPER" : broker?.accountType ?? "No broker"}

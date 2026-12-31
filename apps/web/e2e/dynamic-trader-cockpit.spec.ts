@@ -601,7 +601,7 @@ test("opens LIVE policy as a scrollable native modal without changing Trade page
   await expect(daily).toBeFocused();
   await expect(group.getByRole("status", { name: "Saved protection mode" })).toHaveText("Automatic Protection");
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByLabel("Preferred lot size")).toHaveCount(0);
+  await expect(page.getByLabel("Preferred lot size", { exact: true })).toHaveCount(0);
   // The first execution/positions refresh can change KPI and performance
   // card height independently of the modal. Measure only after the mocked
   // closed-trade data and all four financial cards have settled.
@@ -612,10 +612,12 @@ test("opens LIVE policy as a scrollable native modal without changing Trade page
   await trigger.click();
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
-  await expect(dialog.getByLabel("Preferred lot size")).toBeHidden();
+  await expect(dialog.getByLabel("Preferred lot size", { exact: true })).toBeHidden();
+  await expect(dialog.getByRole("button", { name: "Explain Preferred lot size", exact: true })).toBeHidden();
   await dialog.getByText("Advanced settings", { exact: true }).click();
-  await expect(dialog.getByLabel("Preferred lot size")).toBeVisible();
-  await expect(dialog.getByLabel("Preferred lot size")).toHaveValue("0.04");
+  await expect(dialog.getByLabel("Preferred lot size", { exact: true })).toBeVisible();
+  await expect(dialog.getByLabel("Preferred lot size", { exact: true })).toHaveValue("0.04");
+  await expect(dialog.getByRole("button", { name: "Explain Preferred lot size", exact: true })).toBeVisible();
   expect(await dialog.evaluate(element => element.matches(":modal"))).toBe(true);
   expect(await trade.evaluate(element => element.scrollHeight)).toBe(height);
   const close = dialog.getByRole("button", { name: "Close" });
@@ -1510,5 +1512,33 @@ test.describe("AI Trader novice workflow", () => {
     assertNoConsoleErrors(page);
     assertNoFailedRequests(page);
     assertNoExternalRequests(page);
+  });
+});
+
+test.describe("AI Trading contextual help", () => {
+  test("opens section explanations without changing trading state", async ({page}) => {
+    let writes = 0;
+    await gotoAiTrader(page,{onStart:()=>{writes+=1;},onStop:()=>{writes+=1;}});
+    await expect(page.getByRole("link",{name:"Open user guide",exact:true})).toHaveAttribute("href","/help");
+    const help = page.getByRole("button",{name:"Explain AI capital allocation",exact:true});
+    await expect(help).toHaveAttribute("aria-expanded","false");
+    await help.click();
+    await expect(help).toHaveAttribute("aria-expanded","true");
+    await expect(page.getByText("This is the amount you choose to make available to the AI, not a deposit or a fixed amount for each order.",{exact:false})).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(help).toHaveAttribute("aria-expanded","false");
+    await expect(help).toBeFocused();
+    await help.press("Enter");
+    await expect(help).toHaveAttribute("aria-expanded","true");
+    await assertNoHorizontalOverflow(page);
+    expect(writes).toBe(0);
+  });
+
+  test("keeps preparation and user guide available on a closed market weekend",async ({page})=>{
+    await gotoAiTrader(page,{marketClosed:true});
+    await expect(page.getByRole("heading",{name:"Get ready while the market is closed"})).toBeVisible();
+    await expect(page.getByRole("link",{name:"Open user guide",exact:true})).toHaveAttribute("href","/help");
+    await expect(page.getByRole("region",{name:"AI trading controls"})).toHaveCount(0);
+    await assertNoHorizontalOverflow(page);
   });
 });
