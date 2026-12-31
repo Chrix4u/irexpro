@@ -27,6 +27,7 @@ interface Socket {
   once(event: 'connect', handler: () => void): void;
   once(event: 'connect_error', handler: (error: Error) => void): void;
   once(event: 'disconnect', handler: (reason: string) => void): void;
+  on(event: 'system.notification', handler: (payload: Record<string, unknown>) => void): void;
   timeout(ms: number): {
     emitWithAck(event: string, payload: unknown): Promise<Record<string, unknown>>;
   };
@@ -469,7 +470,7 @@ async function run() {
     // transfers may be scheduled separately but requests to one child must
     // not overlap. The prior fixture incorrectly issued two simultaneous
     // proof requests to the same worker.
-    const snapshots = [];
+    const snapshots: Awaited<ReturnType<ManagedWorkerClient['readExposure']>>[] = [];
     for (const account of accounts)
       snapshots.push(await clients[0].readOwnedExposure(account.id, account.user, 1));
     console.log('MANAGED_FULL_NEST_PAPER_OWNED_PROOFS_OK');
@@ -548,6 +549,63 @@ async function run() {
     const nextSocket = await connectRealtime(nextIngress.port, accounts[1]);
     sockets.push(nextSocket);
     console.log('MANAGED_FULL_NEST_AUTHENTICATED_HTTP_AND_REALTIME_ON_BOTH_WORKERS_OK');
+    // The actual source worker publishes a mapped DomainEventBus event.
+    // Both local and remote sockets must receive it exactly once, and only
+    // the intended current user. A revoked socket on the other worker is
+    // disconnected before delivery, not trusted because it joined earlier.
+    const unrelated = await connectRealtime(oldIngress.port, accounts[0]);
+    const unrelatedSource = await connectRealtime(nextIngress.port, accounts[0]);
+    sockets.push(unrelated, unrelatedSource);
+    const code = randomUUID();
+    const received: string[] = [];
+    const waitNotice = (socket: Socket, route: string) =>
+      new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(Error('Managed cross-worker notification missing: ' + route)),
+          5000,
+        );
+        socket.on('system.notification', (payload) => {
+          if (payload.code !== code) return;
+          received.push(route);
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    let leaked = false;
+    unrelated.on('system.notification', (payload) => {
+      if (payload.code === code) leaked = true;
+    });
+    const notices = Promise.all([waitNotice(oldSocket, 'old'), waitNotice(nextSocket, 'next')]);
+    assert.equal(
+      (await nextSocket.timeout(5000).emitWithAck('fixture:notification', { code })).status,
+      'published',
+    );
+    await notices;
+    await delay(200);
+    assert.deepEqual(received.sort(), ['next', 'old']);
+    assert.equal(leaked, false);
+
+    // Fixture stimulus is explicitly test-only; no real user command is
+    // authorized by this message. Revocation is a disposable identity update.
+    const revokedCode = randomUUID();
+    unrelated.on('system.notification', (payload) => {
+      if (payload.code === revokedCode) leaked = true;
+    });
+    const revokedDisconnect = waitDisconnected(unrelated);
+    await db.query('UPDATE identity.users SET session_version=session_version+1 WHERE id=$1', [
+      accounts[0].user,
+    ]);
+    assert.equal(
+      (
+        await unrelatedSource
+          .timeout(5000)
+          .emitWithAck('fixture:notification', { code: revokedCode })
+      ).status,
+      'published',
+    );
+    assert.equal(await revokedDisconnect, 'io server disconnect');
+    assert.equal(leaked, false);
+    console.log('MANAGED_FULL_NEST_CROSS_WORKER_NOTIFICATION_REVOKED_AND_TENANT_SCOPE_OK');
 
     await assert.rejects(
       clients[0].readOwnedExposure(accounts[1].id, accounts[1].user, 1),

@@ -109,3 +109,24 @@ class SharedFixtureTransport {
 CTraderClientService.prototype.createTransport=function(){return new SharedFixtureTransport();};
 // Even an unexpected credential-refresh path must never reach the internet.
 CTraderClientService.prototype.exchangeToken=async()=>{throw Error('Fixture refuses any OAuth token mutation');};
+
+// Disposable test-only event stimulus. Use the real DomainEventBus and
+// projection/subscriber, rather than publishing a hand-built Redis envelope.
+const { RealtimeService } = stagedRequire(resolve('dist/modules/realtime/realtime.service.js'));
+const { DomainEventType } = stagedRequire(resolve('dist/modules/events/enums/domain-event-type.enum.js'));
+const originalSetServer = RealtimeService.prototype.setServer;
+RealtimeService.prototype.setServer = function (namespace) {
+  originalSetServer.call(this, namespace);
+  const service = this;
+  namespace.on('connection', socket => {
+    socket.on('fixture:notification', (body, ack) => {
+      if (typeof ack !== 'function' || typeof socket.data.userId !== 'string' ||
+          !socket.rooms.has('user:'+socket.data.userId) ||
+          typeof body?.code !== 'string' || !/^[a-f0-9-]{36}$/.test(body.code)) return;
+      service.eventBus.publish(DomainEventType.SYSTEM_NOTIFICATION, socket.data.userId, {
+        title:'Synthetic notification',message:'Cross-process test only',severity:'INFO',code:body.code,
+      });
+      ack({status:'published'});
+    });
+  });
+};

@@ -356,3 +356,50 @@ describe('RealtimeService', () => {
     });
   });
 });
+
+describe('managed cross-worker delivery', () => {
+  it('validates remote deliveries locally and does not re-publish them', async () => {
+    const bus = new DomainEventBus();
+    const current = {
+      data: { userId: 'u', authenticatedSessionVersion: 2 },
+      emit: jest.fn(),
+      disconnect: jest.fn(),
+    };
+    const stale = {
+      data: { userId: 'u', authenticatedSessionVersion: 1 },
+      emit: jest.fn(),
+      disconnect: jest.fn(),
+    };
+    const wrong = {
+      data: { userId: 'v', authenticatedSessionVersion: 2 },
+      emit: jest.fn(),
+      disconnect: jest.fn(),
+    };
+    const repo = {
+      findOne: jest
+        .fn()
+        .mockResolvedValue({ id: 'u', status: UserStatus.ACTIVE, sessionVersion: 2 }),
+    };
+    const fanout = { start: jest.fn(), publish: jest.fn(), stop: jest.fn() };
+    const service = new RealtimeService(bus, repo as never, fanout as never);
+    const fetchSockets = jest.fn().mockResolvedValue([current, stale, wrong]);
+    service.setServer({ in: jest.fn().mockReturnValue({ fetchSockets }) } as never);
+    await service.onModuleInit();
+    const receive = fanout.start.mock.calls[0][0];
+    const delivery = {
+      userId: 'u',
+      sessionId: 's',
+      event: RealtimeEvent.TRADE_OPENED,
+      payload: { tradeId: 't' },
+    };
+    await receive(delivery);
+    expect(current.emit).toHaveBeenCalledWith(delivery.event, delivery.payload);
+    expect(stale.emit).not.toHaveBeenCalled();
+    expect(wrong.emit).not.toHaveBeenCalled();
+    expect(stale.disconnect).toHaveBeenCalledWith(true);
+    expect(wrong.disconnect).toHaveBeenCalledWith(true);
+    expect(fanout.publish).not.toHaveBeenCalled();
+    service.onModuleDestroy();
+    expect(fanout.stop).toHaveBeenCalledTimes(1);
+  });
+});

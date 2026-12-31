@@ -4,6 +4,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { RealtimeGateway } from './realtime.gateway';
 import { RealtimeService } from './realtime.service';
+import { ManagedRealtimeFanout } from './managed-realtime-fanout';
 import { WsJwtGuard } from './guards/ws-jwt.guard';
 import { WsMessageRateGuard } from './guards/ws-message-rate.guard';
 import { User } from '../users/entities/user.entity';
@@ -32,7 +33,13 @@ import { TradingSession } from '../execution/entities/trading-session.entity';
       }),
     }),
   ],
-  providers: [RealtimeGateway, RealtimeService, WsMessageRateGuard, WsJwtGuard],
+  providers: [
+    RealtimeGateway,
+    RealtimeService,
+    ManagedRealtimeFanout,
+    WsMessageRateGuard,
+    WsJwtGuard,
+  ],
   exports: [RealtimeService],
 })
 export class RealtimeModule {}

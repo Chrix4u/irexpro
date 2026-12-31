@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, OnModuleDestroy, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Server } from 'socket.io';
 import { Repository } from 'typeorm';
@@ -19,6 +19,7 @@ import {
 } from '../events/interfaces/domain-event.interface';
 import { User, UserStatus } from '../users/entities/user.entity';
 import { RealtimeEvent } from './events/realtime-event.enum';
+import { ManagedRealtimeFanout } from './managed-realtime-fanout';
 
 /**
  * RealtimeService — Manages WebSocket room membership and event emission.
@@ -43,6 +44,7 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     private readonly eventBus: DomainEventBus,
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
+    @Optional() private readonly fanout?: ManagedRealtimeFanout,
   ) {}
 
   /** Called by RealtimeGateway once the WebSocket server is ready. */
@@ -50,12 +52,21 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     this.server = server;
   }
 
-  onModuleInit(): void {
+  onModuleInit(): void | Promise<void> {
     this.subscribeToEvents();
     this.logger.log('RealtimeService subscribed to DomainEventBus');
+    return this.fanout?.start(({ userId, sessionId, event, payload }) =>
+      this.emitToValidatedRoom(
+        sessionId ? `trading-session:${sessionId}` : `user:${userId}`,
+        event,
+        payload,
+        userId,
+      ),
+    );
   }
 
   onModuleDestroy(): void {
+    this.fanout?.stop();
     this.unsubscribers.forEach((unsub) => unsub());
     this.unsubscribers.length = 0;
   }
@@ -67,15 +78,21 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     event: RealtimeEvent,
     payload: Record<string, unknown>,
   ): Promise<void> {
-    await this.emitToValidatedRoom(`user:${userId}`, event, payload, userId);
+    await Promise.all([
+      this.emitToValidatedRoom(`user:${userId}`, event, payload, userId),
+      this.fanout?.publish({ userId, sessionId: null, event, payload }),
+    ]);
   }
 
   async emitToTradingSession(
     sessionId: string,
     event: RealtimeEvent,
     payload: Record<string, unknown>,
+    expectedUserId?: string,
   ): Promise<void> {
-    await this.emitToValidatedRoom(`trading-session:${sessionId}`, event, payload);
+    await this.emitToValidatedRoom(`trading-session:${sessionId}`, event, payload, expectedUserId);
+    if (expectedUserId)
+      await this.fanout?.publish({ userId: expectedUserId, sessionId, event, payload });
   }
 
   emitToAdmins(event: RealtimeEvent, payload: Record<string, unknown>): void {
@@ -220,14 +237,19 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
             status: payload.status,
           });
           if (payload.sessionId) {
-            void this.emitToTradingSession(payload.sessionId, RealtimeEvent.TRADE_OPENED, {
-              tradeId: payload.tradeId,
-              instrument: payload.instrument,
-              direction: payload.direction,
-              volume: payload.volume,
-              entryPrice: payload.entryPrice,
-              status: payload.status,
-            });
+            void this.emitToTradingSession(
+              payload.sessionId,
+              RealtimeEvent.TRADE_OPENED,
+              {
+                tradeId: payload.tradeId,
+                instrument: payload.instrument,
+                direction: payload.direction,
+                volume: payload.volume,
+                entryPrice: payload.entryPrice,
+                status: payload.status,
+              },
+              userId,
+            );
           }
         },
       ),
