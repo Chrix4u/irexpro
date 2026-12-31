@@ -10,13 +10,21 @@ import type { ExecutionConfirmationResult } from '../execution-confirmation.serv
 
 type OwnerSubject =
   | { readonly action: 'START_SESSION'; readonly subjectId: string; readonly mode: ExecutionMode }
-  | { readonly action: 'CONFIRM_EXECUTION'; readonly subjectId: string; readonly mode: null };
+  | { readonly action: 'CONFIRM_EXECUTION'; readonly subjectId: string; readonly mode: null }
+  | { readonly action: 'CONNECT_BROKER'; readonly subjectId: string; readonly mode: null };
 export type TrustedOwnerCommand = OwnerSubject & {
   readonly userId: string;
   readonly connectionId: string;
   readonly destination: RuntimeAccountRoute;
 };
-export type OwnerCommandResult = TradingSessionResponseDto | ExecutionConfirmationResult;
+export interface BrokerConnectedReceipt {
+  readonly brokerConnectionId: string;
+  readonly status: 'CONNECTED';
+}
+export type OwnerCommandResult =
+  | TradingSessionResponseDto
+  | ExecutionConfirmationResult
+  | BrokerConnectedReceipt;
 interface RuntimeDatabase {
   query(sql: string, params: unknown[]): Promise<unknown>;
 }
@@ -54,6 +62,7 @@ function validRejection(c: TrustedOwnerCommand, result: unknown): result is Owne
       r.missingSteps.length <= 3 &&
       r.missingSteps.every((x) => ['PROFILE', 'ELIGIBILITY', 'BROKER_CONNECTION'].includes(x))
     );
+  if (c.action === 'CONNECT_BROKER') return false;
   return (
     Object.keys(r).length === 1 &&
     ['RECONFIRMATION_REQUIRED', 'CONFIRMATION_UNAVAILABLE', 'CURRENT_RISK_REJECTED'].includes(
@@ -75,12 +84,19 @@ export function validOwnerCommand(c: TrustedOwnerCommand): boolean {
     ((c.action === 'START_SESSION' &&
       c.subjectId === c.connectionId &&
       Object.values(ExecutionMode).includes(c.mode)) ||
-      (c.action === 'CONFIRM_EXECUTION' && c.mode === null))
+      (c.action === 'CONFIRM_EXECUTION' && c.mode === null) ||
+      (c.action === 'CONNECT_BROKER' && c.subjectId === c.connectionId && c.mode === null))
   );
 }
 function matchesResult(c: TrustedOwnerCommand, result: unknown): result is OwnerCommandResult {
   if (!result || typeof result !== 'object') return false;
   const r = result as Record<string, unknown>;
+  if (c.action === 'CONNECT_BROKER')
+    return (
+      Object.keys(r).length === 2 &&
+      r.brokerConnectionId === c.connectionId &&
+      r.status === 'CONNECTED'
+    );
   return c.action === 'START_SESSION'
     ? typeof r.id === 'string' &&
         UUID.test(r.id) &&
@@ -91,7 +107,7 @@ function matchesResult(c: TrustedOwnerCommand, result: unknown): result is Owner
         typeof r.tradeId === 'string' &&
         UUID.test(r.tradeId);
 }
-/** Private DB transport for only the typed user-requested start and confirmation
+/** Private DB transport for only typed user-requested start, confirmation and connect
  * actions. No user-supplied execution parameters beyond mode and exact
  * existing IDs. The DB claim pins work; receiver still applies all risk gates.
  */

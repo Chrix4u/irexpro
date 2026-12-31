@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { DataSource } from 'typeorm';
+import { BrokerService } from '../../broker/broker.service';
 import { TradingService } from '../../trading/trading.service';
 import {
   toTradingSessionResponse,
@@ -32,6 +33,7 @@ import {
   validOwnerCommand,
   type TrustedOwnerCommand,
   type OwnerCommandResult,
+  type BrokerConnectedReceipt,
 } from './managed-owner-command-transport';
 
 @Injectable()
@@ -83,6 +85,22 @@ export class ManagedOwnerCommandService {
       destination: route,
     }) as Promise<TradingSessionResponseDto>;
   }
+  async connect(userId: string, account: string): Promise<BrokerConnectedReceipt> {
+    const route = await this.directory?.route(userId, account);
+    if (!route)
+      throw new ServiceUnavailableException(
+        'Broker account runtime assignment is not ready. Refresh before retrying.',
+      );
+    return this.route({
+      action: 'CONNECT_BROKER',
+      subjectId: account,
+      connectionId: account,
+      userId,
+      mode: null,
+      destination: route,
+    }) as Promise<BrokerConnectedReceipt>;
+  }
+
   async confirm(userId: string, id: string): Promise<ExecutionConfirmationResult> {
     const account = await this.confirmationAccount(userId, id);
     const route = await this.directory?.route(userId, account);
@@ -122,8 +140,7 @@ export class ManagedOwnerCommandService {
       if (error instanceof RuntimeOwnerCommandUnknown)
         throw new ServiceUnavailableException({
           code: 'RUNTIME_OWNER_COMMAND_OUTCOME_UNKNOWN',
-          message:
-            'Request result not confirmed. Refresh the account and confirmation status before retrying.',
+          message: 'Request result not confirmed. Refresh the account status before retrying.',
         });
       throw error;
     }
@@ -150,6 +167,18 @@ export class ManagedOwnerCommandService {
       c.destination.generation,
       async () => {
         try {
+          if (c.action === 'CONNECT_BROKER') {
+            const result = await this.module
+              .get(BrokerService, { strict: false })
+              .connectBroker(c.connectionId, c.userId);
+            if (
+              result.id !== c.connectionId ||
+              result.userId !== c.userId ||
+              result.status !== 'CONNECTED'
+            )
+              throw new RuntimeOwnerCommandUnknown();
+            return { brokerConnectionId: c.connectionId, status: 'CONNECTED' };
+          }
           if (c.action === 'START_SESSION')
             return toTradingSessionResponse(
               await this.module

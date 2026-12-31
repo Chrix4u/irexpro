@@ -284,6 +284,13 @@ async function command(m: any): Promise<unknown> {
       const transport = new ManagedOwnerCommandTransport(db, identity, 20, 5000);
       return transport.runOwnedCycle((c) =>
         ops.withRoutedAccountWork(c.connectionId, c.destination.generation, async () => {
+          if (c.action === 'CONNECT_BROKER') {
+            await db.query(
+              "UPDATE broker.broker_connections SET status='CONNECTED' WHERE id=$1 AND user_id=$2",
+              [c.connectionId, c.userId],
+            );
+            return { brokerConnectionId: c.connectionId, status: 'CONNECTED' };
+          }
           if (c.action === 'START_SESSION') {
             await db.query('INSERT INTO trading.trading_sessions VALUES($1,$2,$3,$4)', [
               m.sessionId,

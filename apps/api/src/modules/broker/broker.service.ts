@@ -3,6 +3,8 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Inject,
+  Optional,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
@@ -12,6 +14,10 @@ import { BrokerConnection } from './entities/broker-connection.entity';
 import { BrokerAccount } from './entities/broker-account.entity';
 import { BrokerAdapterRegistry } from './adapters/broker-adapter.registry';
 import { CTraderAdapter } from './adapters/ctrader/ctrader.adapter';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../execution/runtime-handover/order-runtime-operation.service';
 import type { BrokerBoundExposureProof } from '../execution/runtime-handover/native-exposure-proof';
 import { PaperDurableExposureProofService } from '../execution/runtime-handover/paper-durable-exposure-proof.service';
 import { CredentialEncryptionService } from './services/credential-encryption.service';
@@ -159,6 +165,9 @@ export class BrokerService {
     // observation is accepted as a monotonic snapshot and the legacy
     // broker.broker_accounts row becomes a projection of it.
     private readonly snapshotService: BrokerAccountSnapshotService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {}
 
   // ─── Read operations ──────────────────────────────────────────────────────
@@ -549,6 +558,17 @@ export class BrokerService {
    * Decrypted credentials exist in memory only for the duration of this method.
    */
   async connectBroker(
+    connectionId: string,
+    userId: string,
+    ipAddress?: string,
+    options: { preserveSuspendedOnFailure?: boolean } = {},
+  ): Promise<BrokerConnection> {
+    if (this.runtimeOrderOperations)
+      this.runtimeOrderOperations.requireCurrentAccountWork(connectionId);
+    return this.connectBrokerUnderAuthority(connectionId, userId, ipAddress, options);
+  }
+
+  private async connectBrokerUnderAuthority(
     connectionId: string,
     userId: string,
     ipAddress?: string,

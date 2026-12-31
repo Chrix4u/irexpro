@@ -624,11 +624,12 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         generation bigint NOT NULL CHECK(generation>=1),
         user_id uuid NOT NULL,
         broker_connection_id uuid NOT NULL REFERENCES trading.account_runtime_ownership(broker_connection_id),
-        action text NOT NULL CHECK(action IN ('START_SESSION','CONFIRM_EXECUTION')),
+        action text NOT NULL CHECK(action IN ('START_SESSION','CONFIRM_EXECUTION','CONNECT_BROKER')),
         subject_id uuid NOT NULL,
         execution_mode text,
         CHECK((action='START_SESSION' AND subject_id=broker_connection_id AND execution_mode IS NOT NULL AND execution_mode IN ('PAPER_ONLY','SEMI_AUTO','FULL_AUTO'))
-          OR (action='CONFIRM_EXECUTION' AND execution_mode IS NULL)),
+          OR (action='CONFIRM_EXECUTION' AND execution_mode IS NULL)
+          OR (action='CONNECT_BROKER' AND subject_id=broker_connection_id AND execution_mode IS NULL)),
         status text NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','CLAIMED','COMPLETED','UNKNOWN','REJECTED')),
         created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
         expires_at timestamptz NOT NULL DEFAULT clock_timestamp()+interval '15 seconds',
@@ -667,6 +668,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           WHERE o.broker_connection_id=account AND o.owner_instance=recipient AND o.owner_source_sha=recipient_sha
             AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED')
             AND ((command_action='START_SESSION' AND subject=account AND mode IN ('PAPER_ONLY','SEMI_AUTO','FULL_AUTO'))
+              OR (command_action='CONNECT_BROKER' AND subject=account AND mode IS NULL)
               OR (command_action='CONFIRM_EXECUTION' AND mode IS NULL AND EXISTS(SELECT 1 FROM trading.execution_confirmations f
                 WHERE f.id=subject AND f.user_id=account_user AND f.broker_connection_id=account AND f.status::text='PENDING' AND f.expires_at>clock_timestamp()))) FOR SHARE OF o,b;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command route refused' USING ERRCODE='PHO01'; END IF;
@@ -698,6 +700,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           WHERE o.broker_connection_id=c.broker_connection_id AND o.owner_instance=worker AND o.owner_source_sha=source
             AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED')
             AND ((c.action='START_SESSION' AND c.subject_id=c.broker_connection_id AND c.execution_mode IN ('PAPER_ONLY','SEMI_AUTO','FULL_AUTO'))
+              OR (c.action='CONNECT_BROKER' AND c.subject_id=c.broker_connection_id AND c.execution_mode IS NULL)
               OR (c.action='CONFIRM_EXECUTION' AND c.execution_mode IS NULL AND EXISTS(SELECT 1 FROM trading.execution_confirmations f
                 WHERE f.id=c.subject_id AND f.user_id=c.user_id AND f.broker_connection_id=c.broker_connection_id AND f.status::text='PENDING' AND f.expires_at>clock_timestamp()))) FOR UPDATE OF o;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command ownership changed' USING ERRCODE='PHO01'; END IF;
@@ -725,6 +728,9 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
               AND response->>'executionMode'=c.execution_mode AND EXISTS(SELECT 1 FROM trading.trading_sessions s
                 WHERE s.id::text=response->>'id' AND s.user_id=c.user_id AND s.broker_connection_id=c.broker_connection_id
                   AND s.execution_mode::text=c.execution_mode))
+              OR (c.action='CONNECT_BROKER' AND response->>'brokerConnectionId'=c.broker_connection_id::text AND response->>'status'='CONNECTED'
+                AND response - 'brokerConnectionId' - 'status'='{}'::jsonb
+                AND EXISTS(SELECT 1 FROM broker.broker_connections b WHERE b.id=c.broker_connection_id AND b.user_id=c.user_id AND b.deleted_at IS NULL AND b.status::text='CONNECTED'))
               OR (c.action='CONFIRM_EXECUTION' AND response->>'confirmationId'=c.subject_id::text AND response->>'status'='CONSUMED'
                 AND EXISTS(SELECT 1 FROM trading.execution_confirmations f WHERE f.id=c.subject_id AND f.user_id=c.user_id
                   AND f.broker_connection_id=c.broker_connection_id AND f.status::text='CONSUMED'

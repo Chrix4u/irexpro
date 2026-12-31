@@ -3060,6 +3060,67 @@ describe('account runtime handover — real PostgreSQL', () => {
     ]);
     await fn(a, 'finish_runtime_manual_close', [id, owner, oldSha, 1, 'UNKNOWN', null]);
   });
+  it('routes CONNECT_BROKER only for the exact user/connection and confirms a tiny durable receipt after owner work', async () => {
+    // Referenced by the generic typed command SQL; no confirmation/session is involved.
+    await query(
+      'CREATE TABLE trading.execution_confirmations(id uuid PRIMARY KEY,user_id uuid,broker_connection_id uuid,status text,expires_at timestamptz,session_id uuid,risk_grant_id uuid)',
+    );
+    await query(
+      'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,user_id uuid,broker_connection_id uuid,execution_mode text)',
+    );
+    await query("UPDATE broker.broker_connections SET status='DISCONNECTED' WHERE id=$1", [
+      account,
+    ]);
+    const id = randomUUID();
+    const enqueue = (user = fixtureUser, subject = account, mode: string | null = null) =>
+      fn(b, 'enqueue_runtime_owner_command', [
+        id,
+        candidate,
+        newSha,
+        owner,
+        oldSha,
+        1,
+        user,
+        account,
+        'CONNECT_BROKER',
+        subject,
+        mode,
+      ]);
+    await expect(enqueue(otherUser)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(enqueue(fixtureUser, otherAccount)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(enqueue(fixtureUser, account, 'FULL_AUTO')).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await expect(enqueue()).resolves.toEqual([{ result: true }]);
+    await prepare();
+    await expect(drain()).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'claim_runtime_owner_command', [id, owner, oldSha, 1]);
+    const receipt = { brokerConnectionId: account, status: 'CONNECTED' };
+    const finish = (result: object) =>
+      fn(a, 'finish_runtime_owner_command', [
+        id,
+        owner,
+        oldSha,
+        1,
+        'COMPLETED',
+        JSON.stringify(result),
+      ]);
+    await expect(finish(receipt)).rejects.toMatchObject({ code: 'PHO01' });
+    await query("UPDATE broker.broker_connections SET status='CONNECTED' WHERE id=$1", [account]);
+    await expect(finish({ ...receipt, encryptedCredentials: 'synthetic' })).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await expect(
+      finish({ brokerConnectionId: otherAccount, status: 'CONNECTED' }),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(finish(receipt)).resolves.toEqual([{ result: true }]);
+    expect(
+      await query('SELECT result FROM trading.account_runtime_owner_commands WHERE request_id=$1', [
+        id,
+      ]),
+    ).toEqual([{ result: receipt }]);
+    await drain();
+  });
   it('pins owner-routed start/confirmation commands to exact account and unconsumed confirmation, never replays', async () => {
     await query(
       'CREATE TABLE trading.execution_confirmations(id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,status text NOT NULL,expires_at timestamptz NOT NULL,session_id uuid,risk_grant_id uuid)',
@@ -3419,6 +3480,19 @@ describe('account runtime handover — real PostgreSQL', () => {
         }
         throw Error('fixture owner command not enqueued');
       };
+      await query("UPDATE broker.broker_connections SET status='DISCONNECTED' WHERE id=$1", [
+        ids[0],
+      ]);
+      const connectRequest = old.call('owner-command-forward', {
+        userId: fixtureUser,
+        account: ids[0],
+        commandAction: 'CONNECT_BROKER',
+        subjectId: ids[0],
+        mode: null,
+      });
+      await waitOwnerCommand(ids[0]);
+      expect(await next.call('owner-command-poll')).toBe(1);
+      expect(await connectRequest).toEqual({ brokerConnectionId: ids[0], status: 'CONNECTED' });
       const startRequest = old.call('owner-command-forward', {
         userId: fixtureUser,
         account: ids[0],

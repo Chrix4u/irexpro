@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { ManagedOwnerCommandService } from './managed-owner-command.service';
 import { ExecutionMode } from '../interfaces/execution-authority';
 import { ExecutionConfirmationController } from '../execution-confirmation.controller';
+import { BrokerService } from '../../broker/broker.service';
+import { BrokerController } from '../../broker/broker.controller';
 import { TradingService } from '../../trading/trading.service';
 import { ExecutionConfirmationService } from '../execution-confirmation.service';
 describe('managed typed owner commands', () => {
@@ -57,6 +59,57 @@ describe('managed typed owner commands', () => {
     directory.route.mockResolvedValueOnce(route).mockResolvedValueOnce({ ...route, generation: 3 });
     await expect(service.start(user, account, ExecutionMode.SEMI_AUTO)).rejects.toThrow();
     expect(start).toHaveBeenCalledTimes(1);
+  });
+  it('connects an owned broker only within its exact runtime work and returns no credentials', async () => {
+    const directory = { identity, route: jest.fn().mockResolvedValue(route) };
+    const ops = { withRoutedAccountWork: jest.fn(async (_id, _gen, run) => run()) };
+    const connectBroker = jest.fn().mockResolvedValue({
+      id: account,
+      userId: user,
+      status: 'CONNECTED',
+      encryptedCredentials: 'fixture-secret',
+    });
+    const service = new ManagedOwnerCommandService(
+      { query: jest.fn() } as never,
+      {
+        get: jest.fn((token) => (token === BrokerService ? { connectBroker } : undefined)),
+      } as never,
+      directory as never,
+      ops as never,
+    );
+    expect(await service.connect(user, account)).toEqual({
+      brokerConnectionId: account,
+      status: 'CONNECTED',
+    });
+    expect(ops.withRoutedAccountWork).toHaveBeenCalledWith(account, 2, expect.any(Function));
+    expect(connectBroker).toHaveBeenCalledWith(account, user);
+  });
+  it('controller reloads owner-scoped connection only after managed connect; never falls back on uncertain response', async () => {
+    const broker = {
+      connectBroker: jest.fn(),
+      findConnectionById: jest.fn().mockResolvedValue({ id: account, status: 'CONNECTED' }),
+    };
+    const managed = {
+      enabled: true,
+      connect: jest
+        .fn()
+        .mockResolvedValueOnce({ brokerConnectionId: account, status: 'CONNECTED' })
+        .mockRejectedValueOnce(Error('unknown')),
+    };
+    const controller = new BrokerController(
+      broker as never,
+      {} as never,
+      { identity } as never,
+      { get: jest.fn().mockReturnValue(managed) } as never,
+    );
+    expect(await controller.connectBroker(account, user)).toMatchObject({
+      id: account,
+      status: 'CONNECTED',
+    });
+    expect(managed.connect).toHaveBeenCalledWith(user, account);
+    expect(broker.findConnectionById).toHaveBeenCalledWith(account, user);
+    await expect(controller.connectBroker(account, user)).rejects.toThrow('unknown');
+    expect(broker.connectBroker).not.toHaveBeenCalled();
   });
   it('does not fall back to local execution after ambiguous confirmation', async () => {
     const legacy = { confirm: jest.fn() };
