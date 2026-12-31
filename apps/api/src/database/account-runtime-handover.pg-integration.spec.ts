@@ -882,6 +882,183 @@ describe('account runtime handover — real PostgreSQL', () => {
         ...request,
       }),
     ]);
+  it('binds PAPER market entry claims to exact orders and pristine simulator state, never native receipts', async () => {
+    const f = await orderFixture();
+    const work = randomUUID();
+    await query(
+      "UPDATE broker.broker_connections SET broker_id='paper-broker',account_type='DEMO',account_id='paper-account-001' WHERE id=$1",
+      [account],
+    );
+    await query(
+      "UPDATE trading.account_runtime_ownership SET provider_kind='PAPER' WHERE broker_connection_id=$1",
+      [account],
+    );
+    await query(
+      'CREATE TABLE broker.paper_broker_states (connection_id uuid PRIMARY KEY,state_version integer NOT NULL,state jsonb NOT NULL,created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL)',
+    );
+    const state = {
+      version: 1,
+      orderCounter: 0,
+      marketTickCounter: 0,
+      balance: '10000.00',
+      working: [],
+      positions: [],
+      closedTrades: [],
+      orderStates: [],
+      resultsByDedupeKey: [],
+    };
+    await query('INSERT INTO broker.paper_broker_states VALUES($1,1,$2::jsonb,now(),now())', [
+      account,
+      JSON.stringify(state),
+    ]);
+    const terms = {
+      ...entryRequest(f.order),
+      connectionId: account,
+      providerAccountId: 'paper-account-001',
+      accountMode: 'DEMO',
+    };
+    const reservePaper = () =>
+      fn(a, 'reserve_paper_order_runtime_operation', [account, owner, 1, f.order, 'ENTRY']);
+    const claim = (changes: object = {}, worker = owner, generation = 1, scope = work) =>
+      fn(b, 'claim_paper_order_runtime_dispatch', [
+        account,
+        worker,
+        generation,
+        f.order,
+        scope,
+        'placeOrder',
+        JSON.stringify({ ...terms, ...changes }),
+      ]);
+    await expect(
+      fn(a, 'reserve_order_runtime_operation', [account, owner, 1, f.order, 'ENTRY']),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(reservePaper()).resolves.toEqual([{ result: true }]);
+    await expect(claim()).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, work]);
+    await expect(claim({ lotSize: '0.06' })).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(claim({ clientOrderId: 'another' })).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(claim({ accountMode: 'LIVE' })).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(claim({}, candidate)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(claim({}, owner, 2)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(claim({}, owner, 1, randomUUID())).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "UPDATE broker.paper_broker_states SET state=jsonb_set(state,'{resultsByDedupeKey}',$2::jsonb) WHERE connection_id=$1",
+      [account, JSON.stringify([[f.order, { status: 'FILLED' }]])],
+    );
+    await expect(claim()).rejects.toMatchObject({ code: 'PHO01' });
+    await query('UPDATE broker.paper_broker_states SET state=$2::jsonb WHERE connection_id=$1', [
+      account,
+      JSON.stringify(state),
+    ]);
+    await expect(claim()).resolves.toEqual([{ result: true }]);
+    await expect(claim()).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      fn(a, 'settle_order_runtime_operation', [account, owner, 1, f.order]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    expect(
+      await query(
+        'SELECT r.resource_kind,r.status,p.before_digest,p.work_id FROM trading.account_runtime_operation_receipts r JOIN trading.account_runtime_paper_dispatches p USING(broker_connection_id,operation_id) WHERE r.operation_id=$1',
+        [f.order],
+      ),
+    ).toEqual([
+      {
+        resource_kind: 'PAPER_ENTRY',
+        status: 'DISPATCHING',
+        before_digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+        work_id: work,
+      },
+    ]);
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
+  });
+  it('binds a separate PAPER full-close claim to the persisted simulator position and rejects changed exposure', async () => {
+    const f = await orderFixture('CLOSE');
+    const work = randomUUID();
+    await query(
+      "UPDATE broker.broker_connections SET broker_id='paper-broker',account_type='DEMO',account_id='paper-account-001' WHERE id=$1",
+      [account],
+    );
+    // A connection type edit cannot substitute PAPER for the immutable native owner.
+    await expect(
+      fn(a, 'reserve_paper_order_runtime_operation', [account, owner, 1, f.order, 'CLOSE']),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "UPDATE trading.account_runtime_ownership SET provider_kind='PAPER' WHERE broker_connection_id=$1",
+      [account],
+    );
+    await query(
+      "UPDATE trading.trades SET external_order_id='paper-order-000001',external_position_id=NULL WHERE id=$1",
+      [f.trade],
+    );
+    await query(
+      'CREATE TABLE broker.paper_broker_states (connection_id uuid PRIMARY KEY,state_version integer NOT NULL,state jsonb NOT NULL,created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL)',
+    );
+    const position = {
+      positionId: 'paper-order-000001',
+      instrument: 'EURUSD',
+      direction: 'BUY',
+      lotSize: '0.05',
+      entryPrice: '1.1',
+    };
+    const state = {
+      version: 1,
+      orderCounter: 1,
+      marketTickCounter: 0,
+      balance: '10000.00',
+      working: [],
+      positions: [position],
+      closedTrades: [],
+      orderStates: [],
+      resultsByDedupeKey: [],
+    };
+    await query('INSERT INTO broker.paper_broker_states VALUES($1,1,$2::jsonb,now(),now())', [
+      account,
+      JSON.stringify(state),
+    ]);
+    await fn(a, 'reserve_paper_order_runtime_operation', [account, owner, 1, f.order, 'CLOSE']);
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, work]);
+    const terms = {
+      connectionId: account,
+      providerAccountId: 'paper-account-001',
+      accountMode: 'DEMO',
+      positionId: position.positionId,
+      instrument: 'EURUSD',
+      direction: 'BUY',
+      lotSize: '0.05',
+    };
+    const claim = (changes: object = {}) =>
+      fn(b, 'claim_paper_order_runtime_dispatch', [
+        account,
+        owner,
+        1,
+        f.order,
+        work,
+        'closeOrder',
+        JSON.stringify({ ...terms, ...changes }),
+      ]);
+    await expect(claim({ positionId: 'other' })).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(claim({ lotSize: '0.01' })).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "UPDATE broker.paper_broker_states SET state=jsonb_set(state,'{positions,0,lotSize}',to_jsonb('0.02'::text)) WHERE connection_id=$1",
+      [account],
+    );
+    await expect(claim()).rejects.toMatchObject({ code: 'PHO01' });
+    await query('UPDATE broker.paper_broker_states SET state=$2::jsonb WHERE connection_id=$1', [
+      account,
+      JSON.stringify(state),
+    ]);
+    await expect(claim()).resolves.toEqual([{ result: true }]);
+    await expect(claim()).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      fn(a, 'settle_order_runtime_operation', [account, owner, 1, f.order]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    expect(
+      await query(
+        'SELECT resource_kind,status FROM trading.account_runtime_operation_receipts WHERE operation_id=$1',
+        [f.order],
+      ),
+    ).toEqual([{ resource_kind: 'PAPER_CLOSE', status: 'DISPATCHING' }]);
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
+  });
   const nativeRepairObservation = (changes: Record<string, unknown> = {}) => ({
     connectionId: account,
     providerAccountId: 'native-account',

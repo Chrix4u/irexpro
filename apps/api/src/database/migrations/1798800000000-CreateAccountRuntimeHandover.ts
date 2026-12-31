@@ -293,14 +293,14 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         operation_id uuid NOT NULL,
         owner_instance uuid NOT NULL,
         generation bigint NOT NULL CHECK (generation >= 1),
-        resource_kind text NOT NULL DEFAULT 'UNBOUND' CHECK (resource_kind IN ('UNBOUND','ORDER_ENTRY','ORDER_CLOSE','PROTECTION_REPAIR')),
+        resource_kind text NOT NULL DEFAULT 'UNBOUND' CHECK (resource_kind IN ('UNBOUND','ORDER_ENTRY','ORDER_CLOSE','PAPER_ENTRY','PAPER_CLOSE','PROTECTION_REPAIR')),
         bound_order_id uuid REFERENCES trading.orders(id),
         status text NOT NULL DEFAULT 'RESERVED' CHECK (status IN ('RESERVED','DISPATCHING','UNRESOLVED','SETTLED')),
         reserved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
         dispatch_claimed_at timestamptz,
         settled_at timestamptz,
         PRIMARY KEY (broker_connection_id, operation_id),
-        CHECK ((resource_kind IN ('UNBOUND','PROTECTION_REPAIR') AND bound_order_id IS NULL) OR (resource_kind IN ('ORDER_ENTRY','ORDER_CLOSE') AND bound_order_id IS NOT NULL AND bound_order_id = operation_id)),
+        CHECK ((resource_kind IN ('UNBOUND','PROTECTION_REPAIR') AND bound_order_id IS NULL) OR (resource_kind IN ('ORDER_ENTRY','ORDER_CLOSE','PAPER_ENTRY','PAPER_CLOSE') AND bound_order_id IS NOT NULL AND bound_order_id = operation_id)),
         CHECK ((status = 'SETTLED') = (settled_at IS NOT NULL)),
         CHECK (status <> 'RESERVED' OR dispatch_claimed_at IS NULL),
         CHECK (status <> 'DISPATCHING' OR dispatch_claimed_at IS NOT NULL)
@@ -374,7 +374,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         PERFORM 1 FROM trading.account_runtime_ownership
           WHERE broker_connection_id = account AND owner_instance = worker
             AND generation = expected_generation AND phase IN ('ACTIVE','PREPARED')
-            AND operation_id IS NULL FOR UPDATE;
+            AND provider_kind='CTRADER' AND operation_id IS NULL FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Order runtime ownership refused' USING ERRCODE = 'PHO01'; END IF;
         PERFORM 1 FROM trading.orders o JOIN trading.trades t ON t.id = o.trade_id
           JOIN broker.broker_connections b ON b.id=o.broker_connection_id AND b.user_id=o.user_id AND b.deleted_at IS NULL
@@ -408,7 +408,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         PERFORM 1 FROM trading.account_runtime_ownership
           WHERE broker_connection_id=account AND owner_instance=worker
             AND generation=expected_generation AND operation_id=order_ref
-            AND phase IN ('ACTIVE','PREPARED') FOR UPDATE;
+            AND phase IN ('ACTIVE','PREPARED') AND provider_kind='CTRADER' FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Bound dispatch ownership refused' USING ERRCODE='PHO01'; END IF;
         PERFORM 1 FROM trading.account_runtime_operation_receipts r
           JOIN trading.orders o ON o.id=r.bound_order_id
@@ -446,6 +446,122 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       END $$
     `);
     await q.query(`
+      CREATE TABLE trading.account_runtime_paper_dispatches (
+        broker_connection_id uuid NOT NULL,
+        operation_id uuid NOT NULL,
+        work_id uuid NOT NULL,
+        request_terms jsonb NOT NULL CHECK(jsonb_typeof(request_terms)='object'),
+        before_digest text NOT NULL CHECK(before_digest ~ '^[0-9a-f]{64}$'),
+        claimed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        PRIMARY KEY(broker_connection_id,operation_id),
+        FOREIGN KEY(broker_connection_id,operation_id) REFERENCES trading.account_runtime_operation_receipts(broker_connection_id,operation_id),
+        FOREIGN KEY(broker_connection_id,work_id) REFERENCES trading.account_runtime_work_claims(broker_connection_id,work_id)
+      )
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.reserve_paper_order_runtime_operation(
+        account uuid, worker uuid, expected_generation bigint, order_ref uuid, order_action text
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        -- Separate simulator receipt classes: no invented external broker deal
+        -- IDs and no accidental settlement through the native order path.
+        PERFORM 1 FROM trading.account_runtime_ownership
+          WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation
+            AND provider_kind='PAPER' AND phase IN ('ACTIVE','PREPARED') AND operation_id IS NULL FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'PAPER order ownership refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.orders o JOIN trading.trades t ON t.id=o.trade_id
+          JOIN broker.broker_connections b ON b.id=account AND b.user_id=o.user_id AND b.deleted_at IS NULL
+          WHERE o.id=order_ref AND o.broker_connection_id=account AND t.broker_connection_id=account AND t.user_id=o.user_id
+            AND b.broker_id='paper-broker' AND b.account_type::text='DEMO' AND b.account_id='paper-account-001'
+            AND o.status::text IN ('CREATED','SUBMITTED') AND o.requested_quantity=t.lot_size AND o.requested_quantity>0
+            AND o.order_kind::text='MARKET' AND o.instrument=t.instrument
+            AND ((order_action='ENTRY' AND t.status::text='PENDING' AND o.direction::text=t.direction::text
+                    AND (t.order_id IS NULL OR t.order_id=o.id))
+              OR (order_action='CLOSE' AND t.status::text='OPEN'
+                    AND btrim(coalesce(t.external_position_id,t.external_order_id,''))<>''
+                    AND ((o.direction::text='BUY' AND t.direction::text='SELL') OR (o.direction::text='SELL' AND t.direction::text='BUY'))))
+          FOR SHARE OF o,t,b;
+        IF NOT FOUND THEN RAISE EXCEPTION 'PAPER order binding refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM trading.reserve_account_runtime_operation(account,worker,expected_generation,order_ref);
+        UPDATE trading.account_runtime_operation_receipts SET resource_kind='PAPER_'||order_action,bound_order_id=order_ref
+          WHERE broker_connection_id=account AND operation_id=order_ref AND resource_kind='UNBOUND';
+        IF NOT FOUND THEN RAISE EXCEPTION 'PAPER receipt binding refused' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.claim_paper_order_runtime_dispatch(
+        account uuid, worker uuid, expected_generation bigint, order_ref uuid, work uuid, action text, terms jsonb
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE snapshot jsonb;
+      DECLARE kind text;
+      BEGIN
+        -- This is the inactive market/full-close contract. A later atomic
+        -- simulator save must bind the exact before digest AND this receipt.
+        PERFORM 1 FROM trading.account_runtime_ownership
+          WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation
+            AND provider_kind='PAPER' AND operation_id=order_ref AND phase IN ('ACTIVE','PREPARED')
+            AND active_work_count>0 FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'PAPER dispatch ownership refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account
+          AND w.work_id=work AND w.owner_instance=worker AND w.generation=expected_generation AND w.status='OPEN' FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'PAPER dispatch work scope refused' USING ERRCODE='PHO01'; END IF;
+        SELECT s.state INTO snapshot FROM broker.paper_broker_states s JOIN broker.broker_connections b ON b.id=s.connection_id
+          WHERE s.connection_id=account AND s.state_version=1 AND b.deleted_at IS NULL AND b.broker_id='paper-broker'
+            AND b.account_type::text='DEMO' AND b.account_id='paper-account-001' FOR SHARE OF s,b;
+        IF NOT FOUND OR snapshot->'version' IS DISTINCT FROM '1'::jsonb
+          OR jsonb_typeof(snapshot->'working') IS DISTINCT FROM 'array'
+          OR jsonb_typeof(snapshot->'positions') IS DISTINCT FROM 'array'
+          OR jsonb_typeof(snapshot->'closedTrades') IS DISTINCT FROM 'array'
+          OR jsonb_typeof(snapshot->'orderStates') IS DISTINCT FROM 'array'
+          OR jsonb_typeof(snapshot->'resultsByDedupeKey') IS DISTINCT FROM 'array'
+          OR jsonb_array_length(snapshot->'working')<>0 THEN
+          RAISE EXCEPTION 'PAPER dispatch snapshot refused' USING ERRCODE='PHO01';
+        END IF;
+        SELECT r.resource_kind INTO kind FROM trading.account_runtime_operation_receipts r
+          JOIN trading.orders o ON o.id=r.bound_order_id
+          JOIN trading.trades t ON t.id=o.trade_id
+          JOIN broker.broker_connections b ON b.id=account AND b.user_id=o.user_id AND b.deleted_at IS NULL
+          WHERE r.broker_connection_id=account AND r.operation_id=order_ref AND r.owner_instance=worker AND r.generation=expected_generation
+            AND r.status='RESERVED' AND o.broker_connection_id=account AND t.broker_connection_id=account AND t.user_id=o.user_id
+            AND o.status::text IN ('SUBMITTED','DISPATCH_COMMITTED') AND o.order_kind::text='MARKET'
+            AND o.requested_quantity=t.lot_size AND o.requested_quantity>0 AND o.instrument=t.instrument
+            AND jsonb_typeof(terms)='object' AND terms->>'connectionId'=account::text
+            AND terms->>'providerAccountId'=b.account_id AND terms->>'accountMode'='DEMO'
+            AND terms->>'instrument'=o.instrument AND (terms->>'lotSize')::numeric=o.requested_quantity
+            AND ((r.resource_kind='PAPER_ENTRY' AND action='placeOrder' AND t.status::text='PENDING'
+                AND o.direction::text=t.direction::text AND (t.order_id IS NULL OR t.order_id=o.id)
+                AND terms->>'clientOrderId'=o.client_order_id AND terms->>'idempotencyKey'=o.idempotency_key
+                AND btrim(o.client_order_id)<>'' AND btrim(o.idempotency_key)<>'' AND terms->>'direction'=o.direction::text
+                AND terms->>'orderKind'='MARKET' AND terms->>'timeInForce'=o.time_in_force::text
+                AND (terms->>'stopLoss')::numeric=t.stop_loss AND (terms->>'takeProfit')::numeric=t.take_profit
+                AND t.stop_loss>0 AND t.take_profit>0
+                AND terms->>'limitPrice' IS NULL AND terms->>'stopPrice' IS NULL
+                AND o.requested_price IS NULL AND o.stop_price IS NULL
+                AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(snapshot->'resultsByDedupeKey') d(v)
+                  WHERE d.v->>0 IN (o.client_order_id,o.idempotency_key)))
+              OR (r.resource_kind='PAPER_CLOSE' AND action='closeOrder' AND t.status::text='OPEN'
+                AND terms->>'positionId'=coalesce(t.external_position_id,t.external_order_id)
+                AND terms->>'direction'=t.direction::text
+                AND ((o.direction::text='BUY' AND t.direction::text='SELL') OR (o.direction::text='SELL' AND t.direction::text='BUY'))
+                AND (SELECT count(*) FROM jsonb_array_elements(snapshot->'positions') p(v)
+                  WHERE p.v->>'positionId'=terms->>'positionId')=1
+                AND EXISTS(SELECT 1 FROM jsonb_array_elements(snapshot->'positions') p(v)
+                  WHERE p.v->>'positionId'=terms->>'positionId' AND p.v->>'instrument'=t.instrument
+                    AND p.v->>'direction'=t.direction::text AND (p.v->>'lotSize')::numeric=t.lot_size
+                    AND (p.v->>'entryPrice')::numeric=t.fill_price)))
+          FOR SHARE OF o,t,b;
+        IF NOT FOUND THEN RAISE EXCEPTION 'PAPER exact request refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_operation_receipts SET status='DISPATCHING',dispatch_claimed_at=clock_timestamp()
+          WHERE broker_connection_id=account AND operation_id=order_ref AND owner_instance=worker
+            AND generation=expected_generation AND resource_kind=kind AND status='RESERVED';
+        IF NOT FOUND THEN RAISE EXCEPTION 'PAPER dispatch already claimed' USING ERRCODE='PHO01'; END IF;
+        INSERT INTO trading.account_runtime_paper_dispatches (broker_connection_id,operation_id,work_id,request_terms,before_digest)
+          VALUES(account,order_ref,work,terms,encode(sha256(convert_to(snapshot::text,'UTF8')),'hex'));
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
       CREATE TABLE trading.account_runtime_protection_repairs (
         broker_connection_id uuid NOT NULL,
         operation_id uuid NOT NULL,
@@ -478,7 +594,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       BEGIN
         PERFORM 1 FROM trading.account_runtime_ownership
           WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation
-            AND phase IN ('ACTIVE','PREPARED') AND operation_id IS NULL FOR UPDATE;
+            AND phase IN ('ACTIVE','PREPARED') AND provider_kind='CTRADER' AND operation_id IS NULL FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair ownership refused' USING ERRCODE='PHO01'; END IF;
         PERFORM 1 FROM trading.trades t JOIN broker.broker_connections b ON b.id=account AND b.user_id=t.user_id AND b.deleted_at IS NULL
           WHERE t.id=trade_ref AND t.broker_connection_id=account AND t.status::text='OPEN'
@@ -521,7 +637,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       BEGIN
         PERFORM 1 FROM trading.account_runtime_ownership
           WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation
-            AND operation_id=operation AND phase IN ('ACTIVE','PREPARED') FOR UPDATE;
+            AND operation_id=operation AND phase IN ('ACTIVE','PREPARED') AND provider_kind='CTRADER' FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair dispatch ownership refused' USING ERRCODE='PHO01'; END IF;
         PERFORM 1 FROM trading.account_runtime_protection_repairs p
           JOIN trading.account_runtime_operation_receipts r USING(broker_connection_id,operation_id)

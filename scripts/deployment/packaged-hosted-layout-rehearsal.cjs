@@ -951,6 +951,9 @@ async function main() {
              to_regprocedure('trading.route_account_runtime_owner(uuid,uuid)') IS NOT NULL AS worker_route_present,
              to_regprocedure('trading.bootstrap_flat_account_runtime(uuid,uuid,text,bigint,uuid,text,timestamp with time zone,integer)') IS NOT NULL AS worker_bootstrap_present,
              to_regprocedure('trading.lock_paper_runtime_proof(uuid)') IS NOT NULL AS paper_proof_present,
+             (SELECT count(*)::int FROM trading.account_runtime_paper_dispatches) AS paper_dispatch_rows,
+             to_regprocedure('trading.reserve_paper_order_runtime_operation(uuid,uuid,bigint,uuid,text)') IS NOT NULL AS paper_reserve_present,
+             to_regprocedure('trading.claim_paper_order_runtime_dispatch(uuid,uuid,bigint,uuid,uuid,text,jsonb)') IS NOT NULL AS paper_claim_present,
              EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='trading' AND table_name='account_runtime_ownership' AND column_name='provider_kind' AND is_nullable='NO') AS provider_kind_present,
              (SELECT count(*)::int FROM trading.account_runtime_protection_repairs) AS repair_rows,
              to_regprocedure('trading.reserve_protection_runtime_repair(uuid,uuid,bigint,uuid,uuid,numeric,numeric,jsonb)') IS NOT NULL AS repair_reserve_present,
@@ -983,6 +986,9 @@ async function main() {
         runtimeHandover.rows[0].worker_route_present === true &&
         runtimeHandover.rows[0].worker_bootstrap_present === true &&
         runtimeHandover.rows[0].paper_proof_present === true &&
+        runtimeHandover.rows[0].paper_dispatch_rows === 0 &&
+        runtimeHandover.rows[0].paper_reserve_present === true &&
+        runtimeHandover.rows[0].paper_claim_present === true &&
         runtimeHandover.rows[0].provider_kind_present === true &&
         runtimeHandover.rows[0].repair_rows === 0 &&
         runtimeHandover.rows[0].repair_reserve_present === true &&
