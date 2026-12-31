@@ -52,11 +52,19 @@ describe('account runtime handover — real PostgreSQL', () => {
   const migration = new CreateAccountRuntimeHandover1798800000000();
   const query = (sql: string, params?: unknown[]) =>
     db.query(sql.replace(/(?:trading|broker)\./g, schema + '.'), params);
-  const fn = (runner: QueryRunner, name: string, params: unknown[]) =>
-    runner.query(
+  const fn = (runner: QueryRunner, name: string, params: unknown[]) => {
+    // Existing synthetic evidence fixtures deliberately use credential generation zero.
+    const counts: Record<string, number> = {
+      bootstrap_flat_account_runtime: 8,
+      prepare_account_runtime_handover: 7,
+      transfer_account_runtime_handover: 6,
+    };
+    if (counts[name] === params.length) params = [...params, 0];
+    return runner.query(
       `SELECT ${schema}.${name}(${params.map((_, i) => '$' + (i + 1)).join(',')}) AS result`,
       params,
     );
+  };
   const reserve = (
     runner: QueryRunner,
     worker: string,
@@ -120,7 +128,7 @@ describe('account runtime handover — real PostgreSQL', () => {
     account = randomUUID();
     otherAccount = randomUUID();
     await query(
-      "CREATE TABLE broker.broker_connections (id uuid PRIMARY KEY,user_id uuid NOT NULL,deleted_at timestamptz,account_id text NOT NULL DEFAULT 'native-account',account_type text NOT NULL DEFAULT 'LIVE',broker_id text NOT NULL DEFAULT 'pepperstone-ctrader')",
+      "CREATE TABLE broker.broker_connections (id uuid PRIMARY KEY,user_id uuid NOT NULL,deleted_at timestamptz,account_id text NOT NULL DEFAULT 'native-account',account_type text NOT NULL DEFAULT 'LIVE',broker_id text NOT NULL DEFAULT 'pepperstone-ctrader',credential_generation integer NOT NULL DEFAULT 0)",
     );
     await query('INSERT INTO broker.broker_connections (id,user_id) VALUES ($1,$2),($3,$4)', [
       account,
@@ -286,7 +294,13 @@ describe('account runtime handover — real PostgreSQL', () => {
         now,
       );
     };
-    const bootstrap = (token = bootstrapToken, proof = flat(), instance = owner, sha = oldSha) =>
+    const bootstrap = (
+      token = bootstrapToken,
+      proof = flat(),
+      instance = owner,
+      sha = oldSha,
+      credentialGeneration = 0,
+    ) =>
       fn(a, 'bootstrap_flat_account_runtime', [
         id,
         instance,
@@ -296,7 +310,11 @@ describe('account runtime handover — real PostgreSQL', () => {
         proof.digest,
         proof.observedAt,
         proof.positionCount,
+        credentialGeneration,
       ]);
+    await expect(bootstrap(bootstrapToken, flat(), owner, oldSha, 1)).rejects.toMatchObject({
+      code: 'PHO01',
+    });
     await expect(bootstrap(randomUUID())).rejects.toMatchObject({ code: 'PHO01' });
     await expect(bootstrap(bootstrapToken, flat(), stranger)).rejects.toMatchObject({
       code: 'PHO01',
@@ -513,6 +531,77 @@ describe('account runtime handover — real PostgreSQL', () => {
     await candidateStream.start(id, fixtureUser, 2, launch, jest.fn());
     expect(launch).toHaveBeenCalledTimes(2);
     await candidateStream.stop();
+  });
+
+  it('binds preparation, drain and transfer to the exact persisted credential generation, including zero', async () => {
+    const prepareAt = (generation: number) =>
+      fn(b, 'prepare_account_runtime_handover', [
+        account,
+        owner,
+        1,
+        candidate,
+        newSha,
+        proof,
+        new Date(),
+        generation,
+      ]);
+    const moveAt = (generation: number) =>
+      fn(a, 'transfer_account_runtime_handover', [
+        account,
+        owner,
+        1,
+        candidate,
+        proof,
+        new Date(),
+        generation,
+      ]);
+    await expect(prepareAt(1)).rejects.toMatchObject({ code: 'PHO01' });
+    await prepareAt(0);
+    await query('UPDATE broker.broker_connections SET credential_generation=1 WHERE id=$1', [
+      account,
+    ]);
+    await expect(drain()).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(prepareAt(1)).rejects.toMatchObject({ code: 'PHO01' });
+    await abort();
+    await prepareAt(1);
+    await drain();
+    await new Promise((r) => setTimeout(r, 10));
+    await prepareAt(1);
+    await expect(moveAt(0)).rejects.toMatchObject({ code: 'PHO01' });
+    await query('UPDATE broker.broker_connections SET credential_generation=2 WHERE id=$1', [
+      account,
+    ]);
+    await expect(moveAt(1)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(prepareAt(2)).rejects.toMatchObject({ code: 'PHO01' });
+    await abort();
+    await prepareAt(2);
+    await drain();
+    await new Promise((r) => setTimeout(r, 10));
+    await prepareAt(2);
+    await expect(moveAt(2)).resolves.toEqual([{ result: '2' }]);
+  });
+  it('locks the current credential row at transfer, then rejects a concurrently rotated generation', async () => {
+    await prepare();
+    await drain();
+    await freshCandidateProof();
+    await b.startTransaction();
+    await b.query(`UPDATE ${schema}.broker_connections SET credential_generation=1 WHERE id=$1`, [
+      account,
+    ]);
+    const pending = transfer();
+    try {
+      await new Promise((r) => setTimeout(r, 20));
+      await b.commitTransaction();
+      await expect(pending).rejects.toMatchObject({ code: 'PHO01' });
+      expect(
+        await query(
+          'SELECT owner_instance,generation FROM trading.account_runtime_ownership WHERE broker_connection_id=$1',
+          [account],
+        ),
+      ).toEqual([{ owner_instance: owner, generation: '1' }]);
+    } finally {
+      if (b.isTransactionActive) await b.rollbackTransaction();
+    }
   });
 
   it('rejects candidate and stale generations before any handover', async () => {
@@ -974,7 +1063,7 @@ describe('account runtime handover — real PostgreSQL', () => {
   it('runs the coordinator against persisted ownership with independently read synthetic open exposure', async () => {
     const read = async () => {
       await new Promise((r) => setTimeout(r, 10));
-      return { digest: proof, positionCount: 1, observedAt: new Date() };
+      return { digest: proof, positionCount: 1, observedAt: new Date(), credentialGeneration: 0 };
     };
     const result = await new AccountHandoverCoordinator(dedicatedStore()).handover({
       connectionId: account,
@@ -2267,7 +2356,7 @@ describe('account runtime handover — real PostgreSQL', () => {
     await fn(a, 'begin_account_runtime_work', [account, owner, 1, randomUUID()]);
     const read = async () => {
       await new Promise((r) => setTimeout(r, 8));
-      return { digest: proof, positionCount: 1, observedAt: new Date() };
+      return { digest: proof, positionCount: 1, observedAt: new Date(), credentialGeneration: 0 };
     };
     const result = await new AccountHandoverCoordinator(dedicatedStore()).handover({
       connectionId: otherAccount,

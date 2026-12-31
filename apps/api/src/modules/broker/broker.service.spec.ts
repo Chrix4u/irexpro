@@ -2300,7 +2300,10 @@ describe('BrokerService', () => {
       const proof = { digest: 'a'.repeat(64), positionCount: 2, observedAt: new Date() };
       connectionRepo.findOne.mockResolvedValue(connection);
       registry.readCTraderHandoverProof.mockResolvedValue(proof);
-      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).resolves.toEqual(proof);
+      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).resolves.toEqual({
+        ...proof,
+        credentialGeneration: 0,
+      });
       expect(registry.readCTraderHandoverProof).toHaveBeenCalledWith(
         'pepperstone-ctrader',
         { connectionId: 'conn-1', providerAccountId: '123456', accountMode: 'LIVE' },

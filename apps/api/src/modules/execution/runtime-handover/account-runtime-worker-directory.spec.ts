@@ -58,7 +58,7 @@ describe('account runtime worker directory', () => {
       .fn()
       .mockResolvedValueOnce({ positionCount: 1, observedAt, digest })
       .mockResolvedValueOnce({ positionCount: 0, observedAt: new Date(Date.now() - 60000), digest })
-      .mockResolvedValueOnce({ positionCount: 0, observedAt, digest });
+      .mockResolvedValueOnce({ positionCount: 0, observedAt, digest, credentialGeneration: 0 });
     await expect(
       directory.bootstrapFlatAccount(account, { revision: 2, token }, read),
     ).rejects.toThrow();
@@ -70,7 +70,7 @@ describe('account runtime worker directory', () => {
     expect(query.mock.calls).toEqual([
       [
         expect.stringContaining('bootstrap_flat_account_runtime'),
-        [account, worker, sourceSha, 2, token, digest, observedAt, 0],
+        [account, worker, sourceSha, 2, token, digest, observedAt, 0, 0],
       ],
     ]);
   });

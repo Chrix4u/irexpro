@@ -1,5 +1,5 @@
 import { ExactDecimal } from '../../../common/utils/exact-decimal';
-import type { NativeExposureProof } from './native-exposure-proof';
+import type { BrokerBoundExposureProof } from './native-exposure-proof';
 
 interface PaperProofDb {
   query(sql: string, params: unknown[]): Promise<unknown>;
@@ -27,10 +27,10 @@ function decimal(value: unknown, positive: boolean): boolean {
  * supervisor still needs DB-side matching locked proof and order semantics. */
 export class PaperDurableExposureProofService {
   constructor(private readonly db: PaperProofDb) {}
-  async read(connectionId: string, userId: string): Promise<NativeExposureProof> {
+  async read(connectionId: string, userId: string): Promise<BrokerBoundExposureProof> {
     requireProof(UUID.test(connectionId) && UUID.test(userId));
     const rows = await this.db.query(
-      `SELECT s.state_version,s.state,clock_timestamp() AS observed_at,
+      `SELECT s.state_version,s.state,b.credential_generation,clock_timestamp() AS observed_at,
         encode(sha256(convert_to(jsonb_build_object('kind','PAPER_DURABLE_STATE_V1','connectionId',b.id::text,'providerAccountId',b.account_id,'state',s.state)::text,'UTF8')),'hex') AS digest
        FROM broker.broker_connections b JOIN broker.paper_broker_states s ON s.connection_id=b.id
        WHERE b.id=$1 AND b.user_id=$2 AND b.deleted_at IS NULL AND b.broker_id='paper-broker'
@@ -42,6 +42,8 @@ export class PaperDurableExposureProofService {
       state = row?.state;
     requireProof(
       row.state_version === 1 &&
+        Number.isSafeInteger(row.credential_generation) &&
+        row.credential_generation >= 0 &&
         state &&
         state.version === 1 &&
         Number.isSafeInteger(state.orderCounter) &&
@@ -87,6 +89,7 @@ export class PaperDurableExposureProofService {
     }
     return {
       digest: row.digest,
+      credentialGeneration: row.credential_generation,
       positionCount: state.positions.length,
       observedAt: new Date(row.observed_at),
     };

@@ -4,7 +4,7 @@ import type {
   LockedHandoverStore,
   RuntimeOwnership,
 } from './account-handover-coordinator';
-import type { NativeExposureProof } from './native-exposure-proof';
+import type { BrokerBoundExposureProof } from './native-exposure-proof';
 
 interface DedicatedPgSession {
   connect(): Promise<unknown>;
@@ -124,21 +124,22 @@ class SessionHandoverStore implements LockedHandoverStore {
       operationInFlight: r.operation_in_flight,
     };
   }
-  async prepare(r: HandoverRequest, p: NativeExposureProof): Promise<void> {
+  async prepare(r: HandoverRequest, p: BrokerBoundExposureProof): Promise<void> {
     await this.command('prepare_account_runtime_handover', [
       ...this.params(r),
       r.candidateSourceSha,
       p.digest,
       p.observedAt,
+      p.credentialGeneration,
     ]);
   }
   async drain(r: HandoverRequest): Promise<void> {
     await this.command('drain_account_runtime_handover', this.params(r));
   }
-  async transfer(r: HandoverRequest, p: NativeExposureProof): Promise<void> {
+  async transfer(r: HandoverRequest, p: BrokerBoundExposureProof): Promise<void> {
     await this.command(
       'transfer_account_runtime_handover',
-      [...this.params(r), p.digest, p.observedAt],
+      [...this.params(r), p.digest, p.observedAt, p.credentialGeneration],
       String(r.generation + 1),
     );
   }

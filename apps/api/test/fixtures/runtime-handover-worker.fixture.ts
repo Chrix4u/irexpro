@@ -93,30 +93,33 @@ const proof = async (account: string) => {
   const expected = await accountIdentity(account);
   const p = await fakePosition(account);
   const now = new Date();
-  return createNativeExposureProof(
-    expected,
-    {
-      ...expected,
-      observedAt: now,
-      complete: true,
-      orders: [],
-      positions: p
-        ? [
-            {
-              externalOrderId: p.positionId,
-              instrument: p.instrument,
-              direction: p.direction,
-              lotSize: p.lotSize,
-              openPrice: p.openPrice,
-              stopLoss: p.stopLoss,
-              takeProfit: p.takeProfit,
-              openedAt: new Date('2026-01-01T00:00:00Z'),
-            },
-          ]
-        : [],
-    },
-    now,
-  );
+  return {
+    ...createNativeExposureProof(
+      expected,
+      {
+        ...expected,
+        observedAt: now,
+        complete: true,
+        orders: [],
+        positions: p
+          ? [
+              {
+                externalOrderId: p.positionId,
+                instrument: p.instrument,
+                direction: p.direction,
+                lotSize: p.lotSize,
+                openPrice: p.openPrice,
+                stopLoss: p.stopLoss,
+                takeProfit: p.takeProfit,
+                openedAt: new Date('2026-01-01T00:00:00Z'),
+              },
+            ]
+          : [],
+      },
+      now,
+    ),
+    credentialGeneration: 0,
+  };
 };
 function syntheticAdapter(account: string, lostAck: boolean): IBrokerAdapter {
   return {

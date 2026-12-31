@@ -12,7 +12,7 @@ import { BrokerConnection } from './entities/broker-connection.entity';
 import { BrokerAccount } from './entities/broker-account.entity';
 import { BrokerAdapterRegistry } from './adapters/broker-adapter.registry';
 import { CTraderAdapter } from './adapters/ctrader/ctrader.adapter';
-import type { NativeExposureProof } from '../execution/runtime-handover/native-exposure-proof';
+import type { BrokerBoundExposureProof } from '../execution/runtime-handover/native-exposure-proof';
 import { PaperDurableExposureProofService } from '../execution/runtime-handover/paper-durable-exposure-proof.service';
 import { CredentialEncryptionService } from './services/credential-encryption.service';
 import { BrokerOAuthTokenLifecycleService } from './services/broker-oauth-token-lifecycle.service';
@@ -1980,7 +1980,7 @@ export class BrokerService {
   async readRuntimeHandoverProof(
     connectionId: string,
     userId: string,
-  ): Promise<NativeExposureProof> {
+  ): Promise<BrokerBoundExposureProof> {
     const connection = await this.findConnectionById(connectionId, userId);
     if (connection.brokerId === 'paper-broker') {
       return new PaperDurableExposureProofService(this.connectionRepo.manager).read(
@@ -2041,7 +2041,7 @@ export class BrokerService {
         proof.observedAt.getTime() > Date.now()
       )
         throw new ConflictException('Runtime native identity changed during proof');
-      return proof;
+      return { ...proof, credentialGeneration: connection.credentialGeneration };
     } finally {
       Object.keys(credentials).forEach((key) => {
         (credentials as unknown as Record<string, unknown>)[key] = null;

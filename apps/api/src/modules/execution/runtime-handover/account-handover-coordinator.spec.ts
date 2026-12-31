@@ -11,7 +11,7 @@ const connectionId = randomUUID(),
   newOwner = randomUUID();
 const newSha = 'b'.repeat(40),
   digest = 'c'.repeat(64);
-const proof = () => ({ digest, positionCount: 1, observedAt: new Date() });
+const proof = () => ({ digest, positionCount: 1, observedAt: new Date(), credentialGeneration: 0 });
 function fixture() {
   let state: RuntimeOwnership = {
     connectionId,
@@ -112,6 +112,34 @@ describe('account handover coordinator', () => {
     });
     expect(f.trace).not.toContain('drain');
   });
+  it('defers matching exposure from different credential generations and refuses unbound evidence', async () => {
+    const f = fixture();
+    f.request.readCandidate = async () => ({ ...proof(), credentialGeneration: 1 });
+    expect(await new AccountHandoverCoordinator(f.store).handover(f.request)).toMatchObject({
+      status: 'DEFERRED',
+    });
+    expect(f.trace).not.toContain('drain');
+    f.request.readCandidate = async () =>
+      ({ digest, positionCount: 1, observedAt: new Date() }) as never;
+    expect(await new AccountHandoverCoordinator(f.store).handover(f.request)).toMatchObject({
+      status: 'DEFERRED',
+    });
+    expect(f.trace).not.toContain('drain');
+  });
+
+  it('aborts if both workers use a rotated credential after drain rather than silently substituting a new proof binding', async () => {
+    const f = fixture();
+    let calls = 0;
+    const read = async () => ({ ...proof(), credentialGeneration: Math.floor(calls++ / 2) });
+    f.request.readPredecessor = read;
+    f.request.readCandidate = read;
+    expect(await new AccountHandoverCoordinator(f.store).handover(f.request)).toMatchObject({
+      status: 'DEFERRED',
+    });
+    expect(f.trace).toContain('abort');
+    expect(f.trace).not.toContain('transfer');
+  });
+
   it('aborts before transfer when post-drain provider read fails, keeps predecessor', async () => {
     const f = fixture();
     let calls = 0;

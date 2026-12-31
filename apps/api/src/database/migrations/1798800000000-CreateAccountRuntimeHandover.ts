@@ -65,15 +65,16 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         candidate_source_sha text CHECK (candidate_source_sha ~ '^[0-9a-f]{40}$'),
         candidate_proof text CHECK (candidate_proof ~ '^[0-9a-f]{64}$'),
         candidate_observed_at timestamptz,
+        candidate_credential_generation integer CHECK(candidate_credential_generation>=0),
         drain_started_at timestamptz,
         changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
         FOREIGN KEY (owner_instance,owner_source_sha) REFERENCES trading.account_runtime_workers(instance_id,source_sha),
         FOREIGN KEY (candidate_instance,candidate_source_sha) REFERENCES trading.account_runtime_workers(instance_id,source_sha),
         CHECK (candidate_instance IS NULL OR candidate_instance <> owner_instance),
         CHECK ((phase = 'ACTIVE' AND candidate_instance IS NULL AND candidate_source_sha IS NULL
-                  AND candidate_proof IS NULL AND candidate_observed_at IS NULL AND drain_started_at IS NULL)
+                  AND candidate_proof IS NULL AND candidate_observed_at IS NULL AND candidate_credential_generation IS NULL AND drain_started_at IS NULL)
           OR (phase IN ('PREPARED','DRAINING') AND candidate_instance IS NOT NULL AND candidate_source_sha IS NOT NULL
-                  AND candidate_proof IS NOT NULL AND candidate_observed_at IS NOT NULL
+                  AND candidate_proof IS NOT NULL AND candidate_observed_at IS NOT NULL AND candidate_credential_generation IS NOT NULL
                   AND ((phase = 'DRAINING') = (drain_started_at IS NOT NULL))))
       )
     `);
@@ -85,6 +86,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         fence_revision bigint NOT NULL CHECK(fence_revision>=1),
         native_flat_digest text NOT NULL CHECK(native_flat_digest ~ '^[0-9a-f]{64}$'),
         native_observed_at timestamptz NOT NULL,
+        credential_generation integer NOT NULL CHECK(credential_generation>=0),
         bootstrapped_at timestamptz NOT NULL DEFAULT clock_timestamp()
       )
     `);
@@ -256,7 +258,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
     await q.query(`
       CREATE FUNCTION trading.bootstrap_flat_account_runtime(
         account uuid, worker uuid, source text, expected_fence_revision bigint, fence_token uuid,
-        native_digest text, observed_at timestamptz, position_count integer
+        native_digest text, observed_at timestamptz, position_count integer, proof_credential_generation integer
       ) RETURNS boolean LANGUAGE plpgsql AS $$
       DECLARE native_account text;
       DECLARE native_mode text;
@@ -275,8 +277,8 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           AND operator_token=fence_token AND fence_token IS NOT NULL FOR SHARE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime bootstrap maintenance fence refused' USING ERRCODE='PHO01'; END IF;
         SELECT b.account_id,b.account_type::text,b.broker_id INTO native_account,native_mode,broker_kind
-          FROM broker.broker_connections b WHERE b.id=account AND b.deleted_at IS NULL FOR SHARE;
-        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime bootstrap unsupported broker identity' USING ERRCODE='PHO01'; END IF;
+          FROM broker.broker_connections b WHERE b.id=account AND b.deleted_at IS NULL AND b.credential_generation=proof_credential_generation AND proof_credential_generation>=0 FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime bootstrap unsupported broker identity or credential generation' USING ERRCODE='PHO01'; END IF;
         IF broker_kind='paper-broker' THEN
           SELECT p.digest,p.position_count INTO actual_digest,actual_count FROM trading.lock_paper_runtime_proof(account) p;
         ELSIF broker_kind IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader')
@@ -298,8 +300,8 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         INSERT INTO trading.account_runtime_ownership(broker_connection_id,owner_instance,owner_source_sha,provider_kind)
           VALUES(account,worker,source,CASE WHEN broker_kind='paper-broker' THEN 'PAPER' ELSE 'CTRADER' END) ON CONFLICT(broker_connection_id) DO NOTHING;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime account already bootstrapped' USING ERRCODE='PHO01'; END IF;
-        INSERT INTO trading.account_runtime_bootstrap_receipts(broker_connection_id,initial_worker,initial_source_sha,fence_revision,native_flat_digest,native_observed_at)
-          VALUES(account,worker,source,expected_fence_revision,native_digest,observed_at);
+        INSERT INTO trading.account_runtime_bootstrap_receipts(broker_connection_id,initial_worker,initial_source_sha,fence_revision,native_flat_digest,native_observed_at,credential_generation)
+          VALUES(account,worker,source,expected_fence_revision,native_digest,observed_at,proof_credential_generation);
         RETURN true;
       END $$
     `);
@@ -1474,7 +1476,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
     await q.query(`
       CREATE FUNCTION trading.prepare_account_runtime_handover(
         account uuid, predecessor uuid, expected_generation bigint, candidate uuid,
-        source_sha text, exposure_proof text, observed_at timestamptz
+        source_sha text, exposure_proof text, observed_at timestamptz, proof_credential_generation integer
       ) RETURNS boolean LANGUAGE plpgsql AS $$
       BEGIN
         -- The caller is an authenticated operator/runtime coordinator. The
@@ -1482,6 +1484,10 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         PERFORM 1 FROM trading.account_runtime_workers WHERE instance_id=candidate AND account_runtime_workers.source_sha=prepare_account_runtime_handover.source_sha
           AND state='READ_READY' AND heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Candidate runtime worker not ready' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.owner_instance=predecessor AND o.generation=expected_generation FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Candidate runtime account changed' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM broker.broker_connections b WHERE b.id=account AND b.deleted_at IS NULL AND b.credential_generation=proof_credential_generation AND proof_credential_generation>=0 FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Candidate runtime credential generation changed' USING ERRCODE='PHO01'; END IF;
         IF EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.provider_kind='PAPER') THEN
           PERFORM 1 FROM trading.account_runtime_ownership WHERE broker_connection_id=account AND owner_instance=predecessor AND generation=expected_generation FOR UPDATE;
           IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM trading.lock_paper_runtime_proof(account) p WHERE p.digest=exposure_proof) THEN
@@ -1491,14 +1497,15 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         UPDATE trading.account_runtime_ownership
            SET phase = CASE WHEN phase = 'ACTIVE' THEN 'PREPARED' ELSE phase END,
                candidate_instance = candidate, candidate_source_sha = source_sha,
-               candidate_proof = exposure_proof, candidate_observed_at = observed_at,
+               candidate_proof = exposure_proof, candidate_observed_at = observed_at, candidate_credential_generation=proof_credential_generation,
                changed_at = clock_timestamp()
          WHERE broker_connection_id = account AND owner_instance = predecessor
             AND generation = expected_generation AND candidate IS NOT NULL AND candidate <> predecessor
             AND source_sha ~ '^[0-9a-f]{40}$' AND exposure_proof ~ '^[0-9a-f]{64}$'
             AND observed_at BETWEEN clock_timestamp() - interval '15 seconds' AND clock_timestamp()
             AND (phase = 'ACTIVE' OR (candidate_instance = candidate AND candidate_source_sha = source_sha))
-            AND (candidate_observed_at IS NULL OR observed_at >= candidate_observed_at);
+            AND (candidate_observed_at IS NULL OR observed_at >= candidate_observed_at)
+            AND (candidate_credential_generation IS NULL OR candidate_credential_generation=proof_credential_generation);
         IF NOT FOUND THEN RAISE EXCEPTION 'Candidate readiness refused' USING ERRCODE = 'PHO01'; END IF;
         RETURN true;
       END $$
@@ -1508,6 +1515,11 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         account uuid, predecessor uuid, expected_generation bigint, candidate uuid
       ) RETURNS boolean LANGUAGE plpgsql AS $$
       BEGIN
+        PERFORM 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.owner_instance=predecessor AND o.generation=expected_generation FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime drain account changed' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM broker.broker_connections b JOIN trading.account_runtime_ownership o ON o.broker_connection_id=b.id
+          WHERE b.id=account AND b.deleted_at IS NULL AND b.credential_generation=o.candidate_credential_generation FOR SHARE OF b;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime drain credential changed' USING ERRCODE='PHO01'; END IF;
         UPDATE trading.account_runtime_ownership
            SET phase = 'DRAINING', drain_started_at = clock_timestamp(), changed_at = clock_timestamp()
          WHERE broker_connection_id = account AND owner_instance = predecessor
@@ -1524,13 +1536,17 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
     await q.query(`
       CREATE FUNCTION trading.transfer_account_runtime_handover(
         account uuid, predecessor uuid, expected_generation bigint, candidate uuid,
-        predecessor_proof text, predecessor_observed_at timestamptz
+        predecessor_proof text, predecessor_observed_at timestamptz, proof_credential_generation integer
       ) RETURNS bigint LANGUAGE plpgsql AS $$
       DECLARE new_generation bigint;
       BEGIN
         PERFORM 1 FROM trading.account_runtime_workers w WHERE w.instance_id=candidate
           AND w.state='READ_READY' AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Candidate runtime worker not ready for transfer' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.owner_instance=predecessor AND o.generation=expected_generation AND o.candidate_credential_generation=proof_credential_generation FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime transfer credential proof mismatch' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM broker.broker_connections b WHERE b.id=account AND b.deleted_at IS NULL AND b.credential_generation=proof_credential_generation AND proof_credential_generation>=0 FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime transfer credential changed' USING ERRCODE='PHO01'; END IF;
         IF EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.provider_kind='PAPER') THEN
           PERFORM 1 FROM trading.account_runtime_ownership WHERE broker_connection_id=account AND owner_instance=predecessor AND generation=expected_generation AND phase='DRAINING' AND active_work_count=0 FOR UPDATE;
           IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM trading.lock_paper_runtime_proof(account) p WHERE p.digest=predecessor_proof) THEN
@@ -1540,7 +1556,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         UPDATE trading.account_runtime_ownership
            SET owner_instance = candidate_instance, owner_source_sha = candidate_source_sha,
                generation = generation + 1, phase = 'ACTIVE', candidate_instance = NULL,
-               candidate_source_sha = NULL, candidate_proof = NULL, candidate_observed_at = NULL,
+               candidate_source_sha = NULL, candidate_proof = NULL, candidate_observed_at = NULL, candidate_credential_generation=NULL,
                drain_started_at = NULL, changed_at = clock_timestamp()
          WHERE broker_connection_id = account AND owner_instance = predecessor
             AND generation = expected_generation AND phase = 'DRAINING' AND candidate_instance = candidate
@@ -1564,7 +1580,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       BEGIN
         UPDATE trading.account_runtime_ownership
            SET phase = 'ACTIVE', candidate_instance = NULL, candidate_source_sha = NULL,
-               candidate_proof = NULL, candidate_observed_at = NULL, drain_started_at = NULL,
+               candidate_proof = NULL, candidate_observed_at = NULL, candidate_credential_generation=NULL, drain_started_at = NULL,
                changed_at = clock_timestamp()
          WHERE broker_connection_id = account AND owner_instance = predecessor
             AND generation = expected_generation AND phase IN ('PREPARED','DRAINING') AND candidate_instance = candidate;

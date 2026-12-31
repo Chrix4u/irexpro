@@ -62,6 +62,13 @@ export interface NativeExposureProof {
   observedAt: Date;
 }
 
+/** BrokerService attaches the persisted credential generation only after an
+ * independent provider read and identity recheck. Raw provider evidence alone
+ * must never advance runtime ownership. */
+export interface BrokerBoundExposureProof extends NativeExposureProof {
+  credentialGeneration: number;
+}
+
 const INVALID = 'EXPOSURE_PROOF_INVALID';
 const MAX_AGE_MS = 15_000;
 function requireEvidence(condition: unknown): asserts condition {

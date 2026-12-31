@@ -1,4 +1,4 @@
-import type { NativeExposureProof } from './native-exposure-proof';
+import type { BrokerBoundExposureProof } from './native-exposure-proof';
 
 export interface RuntimeOwnership {
   connectionId: string;
@@ -15,14 +15,14 @@ export interface HandoverRequest {
   candidate: string;
   candidateSourceSha: string;
   /** Independently authenticated, account-bound provider readers on each runtime. */
-  readPredecessor: () => Promise<NativeExposureProof>;
-  readCandidate: () => Promise<NativeExposureProof>;
+  readPredecessor: () => Promise<BrokerBoundExposureProof>;
+  readCandidate: () => Promise<BrokerBoundExposureProof>;
 }
 export interface LockedHandoverStore {
   read(connectionId: string): Promise<RuntimeOwnership | null>;
-  prepare(request: HandoverRequest, proof: NativeExposureProof): Promise<void>;
+  prepare(request: HandoverRequest, proof: BrokerBoundExposureProof): Promise<void>;
   drain(request: HandoverRequest): Promise<void>;
-  transfer(request: HandoverRequest, proof: NativeExposureProof): Promise<void>;
+  transfer(request: HandoverRequest, proof: BrokerBoundExposureProof): Promise<void>;
   abort(request: HandoverRequest): Promise<void>;
 }
 export interface HandoverStore {
@@ -39,20 +39,28 @@ export type HandoverResult =
   | { status: 'DEFERRED' | 'HOLD'; reason: string };
 const READ_TIMEOUT_MS = 2000;
 const MAX_PROOF_AGE_MS = 15_000;
-function valid(p: NativeExposureProof): boolean {
+function valid(p: BrokerBoundExposureProof): boolean {
   const elapsed = Date.now() - p?.observedAt?.getTime();
   return (
     !!p &&
     /^[0-9a-f]{64}$/.test(p.digest) &&
     Number.isSafeInteger(p.positionCount) &&
     p.positionCount >= 0 &&
+    Number.isSafeInteger(p.credentialGeneration) &&
+    p.credentialGeneration >= 0 &&
     Number.isFinite(elapsed) &&
     elapsed >= 0 &&
     elapsed <= MAX_PROOF_AGE_MS
   );
 }
-function same(a: NativeExposureProof, b: NativeExposureProof): boolean {
-  return valid(a) && valid(b) && a.digest === b.digest && a.positionCount === b.positionCount;
+function same(a: BrokerBoundExposureProof, b: BrokerBoundExposureProof): boolean {
+  return (
+    valid(a) &&
+    valid(b) &&
+    a.digest === b.digest &&
+    a.positionCount === b.positionCount &&
+    a.credentialGeneration === b.credentialGeneration
+  );
 }
 async function bounded<T>(fn: () => Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -136,7 +144,11 @@ export class AccountHandoverCoordinator {
         bounded(r.readPredecessor),
         bounded(r.readCandidate),
       ]);
-      if (!same(oldFinal, newFinal)) throw new Error('FINAL_NATIVE_PROOF_MISMATCH');
+      if (
+        !same(oldFinal, newFinal) ||
+        oldFinal.credentialGeneration !== oldFirst.credentialGeneration
+      )
+        throw new Error('FINAL_NATIVE_PROOF_MISMATCH');
       await store.prepare(r, newFinal);
       await store.transfer(r, oldFinal);
       const confirmed = await store.read(r.connectionId);

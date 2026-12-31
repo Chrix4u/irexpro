@@ -1,4 +1,4 @@
-import type { NativeExposureProof } from './native-exposure-proof';
+import type { BrokerBoundExposureProof } from './native-exposure-proof';
 
 export interface RuntimeWorkerIdentity {
   instanceId: string;
@@ -103,7 +103,7 @@ export class AccountRuntimeWorkerDirectory {
   async bootstrapFlatAccount(
     connectionId: string,
     fence: { revision: number; token: string },
-    readNative: () => Promise<NativeExposureProof>,
+    readNative: () => Promise<BrokerBoundExposureProof>,
   ): Promise<void> {
     if (
       !UUID.test(connectionId) ||
@@ -117,6 +117,8 @@ export class AccountRuntimeWorkerDirectory {
     if (
       !proof ||
       proof.positionCount !== 0 ||
+      !Number.isSafeInteger(proof.credentialGeneration) ||
+      proof.credentialGeneration < 0 ||
       !/^[0-9a-f]{64}$/.test(proof.digest) ||
       !Number.isFinite(age) ||
       age < 0 ||
@@ -126,7 +128,7 @@ export class AccountRuntimeWorkerDirectory {
     if (
       !confirmed(
         await this.db.query(
-          'SELECT trading.bootstrap_flat_account_runtime($1,$2,$3,$4,$5,$6,$7,$8) AS result',
+          'SELECT trading.bootstrap_flat_account_runtime($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result',
           [
             connectionId,
             this.identity.instanceId,
@@ -136,6 +138,7 @@ export class AccountRuntimeWorkerDirectory {
             proof.digest,
             proof.observedAt,
             proof.positionCount,
+            proof.credentialGeneration,
           ],
         ),
       )
