@@ -1,0 +1,109 @@
+import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { ManagedWorkerClient } from './managed-worker-client';
+
+describe('supervisor private IPC client', () => {
+  const identity = { instanceId: randomUUID(), sourceSha: 'a'.repeat(40) };
+  const fixture = () => {
+    const child = Object.assign(new EventEmitter(), {
+      connected: true,
+      pid: 123,
+      send: jest.fn(),
+      kill: jest.fn(),
+    });
+    const client = new ManagedWorkerClient(identity, child as never, 50);
+    return { client, child };
+  };
+  it('binds readiness and proof to the exact child identity and request', async () => {
+    const f = fixture();
+    const ready = f.client.waitReadReady();
+    f.child.emit('message', { event: 'READ_READY', ...identity });
+    await ready;
+    const result = f.client.readExposure(randomUUID(), randomUUID());
+    const request = f.child.send.mock.calls[0][0];
+    f.child.emit('message', {
+      requestId: randomUUID(),
+      ...identity,
+      ok: true,
+      result: { retired: true },
+    });
+    f.child.emit('message', {
+      requestId: request.requestId,
+      ...identity,
+      ok: true,
+      result: {
+        digest: 'b'.repeat(64),
+        positionCount: 1,
+        credentialGeneration: 0,
+        observedAt: new Date().toISOString(),
+      },
+    });
+    expect(await result).toMatchObject({
+      digest: 'b'.repeat(64),
+      positionCount: 1,
+      credentialGeneration: 0,
+      observedAt: expect.any(Date),
+    });
+    expect(f.child.kill).not.toHaveBeenCalled();
+  });
+  it('never kills or retries when a critical response is lost', async () => {
+    const f = fixture();
+    const ready = f.client.waitReadReady();
+    f.child.emit('message', { event: 'READ_READY', ...identity });
+    await ready;
+    await expect(f.client.retire()).rejects.toThrow('CONTROL_OUTCOME_UNKNOWN');
+    await expect(f.client.retire()).rejects.toThrow('CONTROL_OUTCOME_UNKNOWN');
+    expect(f.child.send).toHaveBeenCalledTimes(1);
+    expect(f.child.kill).not.toHaveBeenCalled();
+  });
+  it('a mismatched readiness identity never authorizes a command', async () => {
+    const f = fixture();
+    const ready = f.client.waitReadReady();
+    f.child.emit('message', { event: 'READ_READY', ...identity, sourceSha: 'c'.repeat(40) });
+    await expect(ready).rejects.toThrow();
+    await expect(f.client.readExposure(randomUUID(), randomUUID())).rejects.toThrow();
+    expect(f.child.send).not.toHaveBeenCalled();
+  });
+});
+
+it('uses inherited OS IPC with two independently started worker processes', async () => {
+  const { fork } = await import('node:child_process');
+  const { resolve } = await import('node:path');
+  const ids = [
+    { instanceId: randomUUID(), sourceSha: 'a'.repeat(40) },
+    { instanceId: randomUUID(), sourceSha: 'b'.repeat(40) },
+  ];
+  const children = ids.map((identity) =>
+    fork(
+      resolve(process.cwd(), 'test/fixtures/managed-worker-ipc.fixture.ts'),
+      [identity.instanceId, identity.sourceSha],
+      {
+        execArgv: ['-r', require.resolve('ts-node/register/transpile-only')],
+        env: { ...process.env, TS_NODE_PROJECT: resolve(process.cwd(), 'tsconfig.json') },
+        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      },
+    ),
+  );
+  const clients = children.map((child, i) => new ManagedWorkerClient(ids[i], child, 10000));
+  try {
+    await Promise.all(clients.map((client) => client.waitReadReady()));
+    expect(clients[0].pid).not.toBe(clients[1].pid);
+    expect(clients[0].pid).not.toBe(process.pid);
+    const [old, next] = await Promise.all(
+      clients.map((client) => client.readExposure(randomUUID(), randomUUID())),
+    );
+    expect(old.digest).toEqual(next.digest);
+    expect(old.positionCount).toBe(1);
+    await Promise.all(clients.map((client) => client.retire()));
+    await Promise.all(
+      children.map((child) =>
+        child.exitCode !== null
+          ? Promise.resolve()
+          : new Promise<void>((resolve) => child.once('exit', () => resolve())),
+      ),
+    );
+  } finally {
+    // Only synthetic disposable fixtures, never production processes.
+    for (const child of children) if (child.exitCode === null) child.kill();
+  }
+}, 20000);
