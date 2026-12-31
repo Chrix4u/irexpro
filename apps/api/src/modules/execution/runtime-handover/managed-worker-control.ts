@@ -22,12 +22,12 @@ type RuntimePort = {
     generation: number,
   ): Promise<BrokerBoundExposureProof>;
   startPaperStreams(account: string, generation: number): Promise<void>;
-  stopPaperStreams(): Promise<void>;
+  stopPaperStreams(account: string, generation: number): Promise<void>;
   retireAndStop(): Promise<void>;
 };
 type GlobalPort = {
   startOwned(): Promise<void>;
-  transferTo(candidate: RuntimeWorkerIdentity): Promise<number>;
+  transferTo(candidate: RuntimeWorkerIdentity): Promise<number | null>;
 };
 type IngressPort = {
   open(port: number): Promise<{ host: string; port: number }>;
@@ -58,7 +58,7 @@ const actionKeys: Readonly<Record<string, readonly string[]>> = Object.freeze({
   START_GLOBAL: [],
   TRANSFER_GLOBAL: ['candidateInstanceId', 'candidateSourceSha'],
   START_PAPER: ['connectionId', 'generation'],
-  STOP_PAPER: [],
+  STOP_PAPER: ['connectionId', 'generation'],
   OPEN_INGRESS: ['port'],
   DRAIN_INGRESS: [],
   RETIRE: [],
@@ -191,6 +191,7 @@ export class ManagedWorkerControl {
             instanceId: cmd.candidateInstanceId,
             sourceSha: cmd.candidateSourceSha,
           });
+          if (next === null) return success({ deferred: true });
           if (!generation(next)) return failed('CONTROL_HELD');
           return success({ generation: next });
         }
@@ -200,7 +201,9 @@ export class ManagedWorkerControl {
           await this.runtime.startPaperStreams(cmd.connectionId, cmd.generation);
           return success({ started: true });
         case 'STOP_PAPER':
-          await this.runtime.stopPaperStreams();
+          if (!uuid(cmd.connectionId) || !generation(cmd.generation))
+            return failed('CONTROL_INVALID');
+          await this.runtime.stopPaperStreams(cmd.connectionId, cmd.generation);
           return success({ stopped: true });
         case 'OPEN_INGRESS':
           if (

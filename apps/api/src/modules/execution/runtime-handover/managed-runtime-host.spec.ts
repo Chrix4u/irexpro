@@ -128,7 +128,9 @@ describe('managed runtime host exact service composition', () => {
     await host.startPaperStreams('paper', 3);
     expect(twelve.startManaged).toHaveBeenCalledWith('paper', 3);
     expect(deriv.startManaged).toHaveBeenCalledWith('paper', 3);
-    await host.stopPaperStreams();
+    await expect(host.stopPaperStreams('other', 3)).rejects.toThrow('binding mismatch');
+    expect(twelve.stopManaged).not.toHaveBeenCalled();
+    await host.stopPaperStreams('paper', 3);
     expect(twelve.stopManaged).toHaveBeenCalledTimes(1);
     expect(deriv.stopManaged).toHaveBeenCalledTimes(1);
     expect(await host.readOwnedExposure('account', 'user', 2)).toMatchObject({ positionCount: 1 });

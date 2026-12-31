@@ -209,6 +209,7 @@ export class ManagedWorkerClient {
       candidateInstanceId: candidate.instanceId,
       candidateSourceSha: candidate.sourceSha,
     });
+    if (keys(result, ['deferred']) && result.deferred === true) return null;
     if (
       !keys(result, ['generation']) ||
       !Number.isSafeInteger(expectedGeneration) ||
@@ -223,8 +224,8 @@ export class ManagedWorkerClient {
   startPaper(connectionId: string, generation: number) {
     return this.exactFlag('START_PAPER', 'started', { connectionId, generation });
   }
-  stopPaper() {
-    return this.exactFlag('STOP_PAPER', 'stopped');
+  stopPaper(connectionId: string, generation: number) {
+    return this.exactFlag('STOP_PAPER', 'stopped', { connectionId, generation });
   }
   async openIngress(port: number): Promise<{ host: '127.0.0.1'; port: number }> {
     if (!Number.isSafeInteger(port) || port < 0 || port > 65535 || (port > 0 && port < 1024))

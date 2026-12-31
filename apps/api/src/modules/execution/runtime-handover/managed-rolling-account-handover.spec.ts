@@ -9,12 +9,16 @@ describe('supervisor account transfer', () => {
       identity: { instanceId: randomUUID(), sourceSha: 'a'.repeat(40) },
       waitReadReady: jest.fn().mockResolvedValue(undefined),
       readExposure: jest.fn(),
+      startPaper: jest.fn().mockResolvedValue(undefined),
+      stopPaper: jest.fn().mockResolvedValue(undefined),
       readOwnedExposure: jest.fn(),
     };
     const candidate = {
       identity: { instanceId: randomUUID(), sourceSha: 'b'.repeat(40) },
       waitReadReady: jest.fn().mockResolvedValue(undefined),
       readExposure: jest.fn(),
+      startPaper: jest.fn().mockResolvedValue(undefined),
+      stopPaper: jest.fn().mockResolvedValue(undefined),
       readOwnedExposure: jest.fn().mockResolvedValue({
         digest: 'a'.repeat(64),
         positionCount: 1,
@@ -84,5 +88,60 @@ describe('supervisor account transfer', () => {
       reason: 'OPERATION_IN_FLIGHT',
     });
     expect(f.candidate.readOwnedExposure).not.toHaveBeenCalled();
+  });
+  it('drains the precise old PAPER stream before transfer and starts only the new generation', async () => {
+    const f = fixture();
+    f.directory.route
+      .mockReset()
+      .mockResolvedValueOnce({ ...f.predecessor.identity, generation: 1 })
+      .mockResolvedValueOnce({ ...f.predecessor.identity, generation: 1 })
+      .mockResolvedValue({ ...f.candidate.identity, generation: 2 });
+    const result = await f.supervisor.transferPaperStream(
+      account,
+      user,
+      1,
+      f.predecessor,
+      f.candidate,
+    );
+    expect(result.status).toBe('OWNERSHIP_TRANSFERRED');
+    expect(f.predecessor.stopPaper).toHaveBeenCalledTimes(1);
+    expect(f.predecessor.stopPaper.mock.invocationCallOrder[0]).toBeLessThan(
+      f.coordinator.handover.mock.invocationCallOrder[0],
+    );
+    expect(f.candidate.startPaper).toHaveBeenCalledWith(account, 2);
+    expect(f.predecessor.startPaper).not.toHaveBeenCalled();
+  });
+  it('restarts old stream on a definitive deferral only while exact ownership remains', async () => {
+    const f = fixture();
+    f.directory.route.mockReset().mockResolvedValue({ ...f.predecessor.identity, generation: 1 });
+    f.coordinator.handover.mockResolvedValue({ status: 'DEFERRED', reason: 'OPERATION_IN_FLIGHT' });
+    expect(
+      await f.supervisor.transferPaperStream(account, user, 1, f.predecessor, f.candidate),
+    ).toMatchObject({ status: 'DEFERRED' });
+    expect(f.predecessor.startPaper).toHaveBeenCalledWith(account, 1);
+    expect(f.candidate.startPaper).not.toHaveBeenCalled();
+  });
+  it('never restarts either stream on an unknown handover outcome', async () => {
+    const f = fixture();
+    f.directory.route.mockReset().mockResolvedValue({ ...f.predecessor.identity, generation: 1 });
+    f.coordinator.handover.mockRejectedValue(Error('lost response'));
+    expect(
+      await f.supervisor.transferPaperStream(account, user, 1, f.predecessor, f.candidate),
+    ).toMatchObject({ status: 'HOLD' });
+    expect(f.predecessor.startPaper).not.toHaveBeenCalled();
+    expect(f.candidate.startPaper).not.toHaveBeenCalled();
+  });
+  it('holds a confirmed account transfer if candidate stream cannot start', async () => {
+    const f = fixture();
+    f.directory.route
+      .mockReset()
+      .mockResolvedValueOnce({ ...f.predecessor.identity, generation: 1 })
+      .mockResolvedValueOnce({ ...f.predecessor.identity, generation: 1 })
+      .mockResolvedValue({ ...f.candidate.identity, generation: 2 });
+    f.candidate.startPaper.mockRejectedValue(Error('stream held'));
+    expect(
+      await f.supervisor.transferPaperStream(account, user, 1, f.predecessor, f.candidate),
+    ).toEqual({ status: 'TRANSFERRED_VERIFICATION_HELD', generation: 2 });
+    expect(f.predecessor.startPaper).not.toHaveBeenCalled();
   });
 });

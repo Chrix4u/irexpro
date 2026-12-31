@@ -28,6 +28,7 @@ import { TradeCloseReason } from '../entities/trade.entity';
  * native read readiness, and transport authorization are certified. */
 @Injectable()
 export class ManagedRuntimeHost {
+  private paperBinding?: { connectionId: string; generation: number };
   constructor(
     private readonly runtime: ManagedRuntimeComposition,
     private readonly reconciliation: TradeReconciliationCycle,
@@ -112,12 +113,20 @@ export class ManagedRuntimeHost {
   /** The supervisor calls only for the configured PAPER account, after
    * ownership is assigned and before starting any handover drain. */
   async startPaperStreams(connectionId: string, generation: number): Promise<void> {
+    if (this.paperBinding) throw Error('Managed PAPER stream already bound');
+    this.paperBinding = { connectionId, generation };
     await this.twelveDataStream.startManaged(connectionId, generation);
     await this.derivStream.startManaged(connectionId, generation);
   }
 
-  async stopPaperStreams(): Promise<void> {
+  async stopPaperStreams(connectionId: string, generation: number): Promise<void> {
+    if (
+      this.paperBinding?.connectionId !== connectionId ||
+      this.paperBinding.generation !== generation
+    )
+      throw Error('Managed PAPER stream binding mismatch');
     await Promise.all([this.twelveDataStream.stopManaged(), this.derivStream.stopManaged()]);
+    this.paperBinding = undefined;
   }
 
   async retireAndStop(): Promise<void> {

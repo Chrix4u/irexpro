@@ -15,6 +15,10 @@ interface Worker {
     generation: number,
   ): Promise<BrokerBoundExposureProof>;
 }
+interface PaperStreamWorker extends Worker {
+  startPaper(connectionId: string, generation: number): Promise<void>;
+  stopPaper(connectionId: string, generation: number): Promise<void>;
+}
 interface Directory {
   route(userId: string, connectionId: string): Promise<RuntimeAccountRoute | null>;
 }
@@ -113,5 +117,62 @@ export class ManagedRollingAccountHandover {
     } catch {
       return { status: 'HOLD', reason: 'OWNERSHIP_UNVERIFIED' };
     }
+  }
+  /** Only the configured PAPER stream uses this path. Drain its exact prior
+   * generation before the account CAS; never restart on uncertain ownership. */
+  async transferPaperStream(
+    connectionId: string,
+    userId: string,
+    generation: number,
+    predecessor: PaperStreamWorker,
+    candidate: PaperStreamWorker,
+  ): Promise<VerifiedTransfer> {
+    if (
+      predecessor.identity.instanceId === candidate.identity.instanceId ||
+      !Number.isSafeInteger(generation) ||
+      generation < 1
+    )
+      return { status: 'HOLD', reason: 'INVALID_REQUEST' };
+    try {
+      await Promise.all([predecessor.waitReadReady(), candidate.waitReadReady()]);
+      if (
+        !matches(await this.directory.route(userId, connectionId), predecessor.identity, generation)
+      )
+        return { status: 'HOLD', reason: 'OWNERSHIP_CHANGED' };
+      await predecessor.stopPaper(connectionId, generation);
+    } catch {
+      return { status: 'HOLD', reason: 'PAPER_STREAM_DRAIN_UNVERIFIED' };
+    }
+    const result = await this.transfer(connectionId, userId, generation, predecessor, candidate);
+    if (result.status === 'OWNERSHIP_TRANSFERRED') {
+      try {
+        await candidate.startPaper(connectionId, result.generation);
+        if (
+          !matches(
+            await this.directory.route(userId, connectionId),
+            candidate.identity,
+            result.generation,
+          )
+        )
+          throw Error('PAPER stream owner changed');
+      } catch {
+        return { status: 'TRANSFERRED_VERIFICATION_HELD', generation: result.generation };
+      }
+    } else if (result.status === 'DEFERRED') {
+      try {
+        if (
+          !matches(
+            await this.directory.route(userId, connectionId),
+            predecessor.identity,
+            generation,
+          )
+        )
+          throw Error('PAPER stream owner changed');
+        await predecessor.startPaper(connectionId, generation);
+      } catch {
+        return { status: 'HOLD', reason: 'PAPER_STREAM_RESUME_UNVERIFIED' };
+      }
+    }
+    return result;
   }
 }

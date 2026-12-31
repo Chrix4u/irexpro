@@ -130,3 +130,48 @@ RealtimeService.prototype.setServer = function (namespace) {
     });
   });
 };
+
+// Actual Deriv PAPER stream uses its normal ownership lifetime and callbacks,
+// but an inert disposable WebSocket records physical start/close ordering.
+// Do not enable the VPS signal collector or connect to any external endpoint.
+const { DerivPublicFxStreamService } = stagedRequire(resolve('dist/modules/broker/services/deriv-public-fx-stream.service.js'));
+const originalDerivInit = DerivPublicFxStreamService.prototype.onModuleInit;
+DerivPublicFxStreamService.prototype.onModuleInit = function () {
+  originalDerivInit.call(this);
+  const id=process.env.VPS_FOREX_SCANNER_BROKER_CONNECTION_ID;
+  if (!id || !/^[a-f0-9-]{36}$/.test(id)) throw Error('Fixture PAPER binding missing');
+  this.market.registerLiveConnection(id);
+};
+DerivPublicFxStreamService.prototype.enabled = function () { return true; };
+class SyntheticPaperSocket {
+  constructor(url) {
+    if(url!=='wss://api.derivws.com/trading/v1/options/ws/public') throw Error('Unapproved fixture socket');
+    this.id=randomUUID();this.readyState=0;this.events={};
+    this.opened=this.record('OPEN').then(()=>{
+      if(this.readyState===0){this.readyState=1;this.emit('open',{});}
+    });
+  }
+  addEventListener(event,fn){(this.events[event]??=[]).push(fn);}
+  emit(event,payload){for(const fn of this.events[event]??[])fn(payload);}
+  send(raw){
+    const value=JSON.parse(raw);
+    if(!value.ticks&&!value.ticks_history&&!value.ping)throw Error('Fixture provider mutation refused');
+  }
+  async record(event){
+    const db=new Client({host:'127.0.0.1',port:Number(process.env.DB_PORT??5432),database:'irexpro_managed_boot_fixture',user:'postgres',password:'ci_disposable_password'});
+    await db.connect();
+    try {await db.query('INSERT INTO trading.fixture_paper_stream_events(pid,socket_id,event) VALUES($1,$2,$3)',[process.pid,this.id,event]);}
+    finally {await db.end();}
+  }
+  close(){
+    if(this.readyState>=2)return;
+    this.readyState=2;
+    void this.opened.then(()=>new Promise(resolve=>setTimeout(resolve,200))).then(()=>this.record('CLOSED')).then(()=>{
+      this.readyState=3;this.emit('close',{code:1000});
+    });
+  }
+}
+globalThis.WebSocket=SyntheticPaperSocket;
+// The disposable transport always represents an open market; CI must not
+// depend on the calendar day. Real production session policy is untouched.
+stagedRequire(resolve('dist/modules/market-data/utils/fx-weekly-session.js')).isFxWeeklySessionOpen = () => true;

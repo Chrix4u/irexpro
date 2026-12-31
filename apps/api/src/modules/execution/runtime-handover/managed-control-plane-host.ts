@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import {
@@ -70,7 +70,7 @@ function oneResult(value: unknown): unknown {
   return value[0]?.result;
 }
 @Injectable()
-export class ManagedControlPlaneHost {
+export class ManagedControlPlaneHost implements OnModuleDestroy {
   private readonly logger = new Logger(ManagedControlPlaneHost.name);
   private composition?: ManagedControlPlaneComposition;
   private generation?: number;
@@ -123,7 +123,7 @@ export class ManagedControlPlaneHost {
     }
   }
 
-  private async startOwnedInternal(): Promise<void> {
+  private async startOwnedInternal(expectedGeneration?: number): Promise<void> {
     const local = this.directory.identity;
     const rows = await this.db.query(
       `SELECT c.generation::text FROM trading.account_runtime_control_plane c
@@ -137,7 +137,8 @@ export class ManagedControlPlaneHost {
       !Array.isArray(rows) ||
       rows.length !== 1 ||
       !Number.isSafeInteger(generation) ||
-      generation < 1
+      generation < 1 ||
+      (expectedGeneration !== undefined && generation !== expectedGeneration)
     )
       throw Error('Managed global maintenance ownership unavailable');
     const gate = new ManagedControlPlaneCycle(() => createDedicatedRuntimePgSession(this.db), {
@@ -208,30 +209,48 @@ export class ManagedControlPlaneHost {
     return this.researchFence.run(job, generation, run);
   }
 
-  /** No implicit re-election; the DB CAS and both global job locks must agree.
-   * A lost response does not authorize another attempt; inspect DB ownership.
-   */
-  async transferTo(candidate: RuntimeWorkerIdentity): Promise<number> {
+  /** Gracefully stop scheduling and await the old callbacks before attempting
+   * the exact DB CAS. Only an explicit PHO01 rollback and a fresh matching
+   * generation read allow restarting the predecessor. An ambiguous response
+   * is held without any attempt to elect another process. */
+  async transferTo(candidate: RuntimeWorkerIdentity): Promise<number | null> {
     if (!this.composition || this.generation === undefined)
       throw Error('Managed global maintenance not started');
-    const result = Number(
-      oneResult(
-        await this.db.query(
-          'SELECT trading.transfer_managed_control_plane($1,$2,$3,$4) AS result',
-          [
-            this.directory.identity.instanceId,
-            this.generation,
-            candidate.instanceId,
-            candidate.sourceSha,
-          ],
-        ),
-      ),
-    );
-    if (result !== this.generation + 1)
-      throw Error('Managed global maintenance transfer outcome unavailable');
+    const previous = this.generation;
     await this.composition.stop();
     this.composition = undefined;
     this.generation = undefined;
+    let result: number;
+    try {
+      result = Number(
+        oneResult(
+          await this.db.query(
+            'SELECT trading.transfer_managed_control_plane($1,$2,$3,$4) AS result',
+            [
+              this.directory.identity.instanceId,
+              previous,
+              candidate.instanceId,
+              candidate.sourceSha,
+            ],
+          ),
+        ),
+      );
+    } catch (error) {
+      if ((error as { code?: string })?.code !== 'PHO01') throw error;
+      await this.startOwnedInternal(previous);
+      return null;
+    }
+    if (result !== previous + 1)
+      throw Error('Managed global maintenance transfer outcome unavailable');
     return result;
+  }
+
+  // Actual managed worker only closes after persisted retirement, which
+  // refuses a current global owner. Drain any already-fenced local callbacks.
+  async onModuleDestroy(): Promise<void> {
+    if (!this.composition) return;
+    await this.composition.stop();
+    this.composition = undefined;
+    this.generation = undefined;
   }
 }

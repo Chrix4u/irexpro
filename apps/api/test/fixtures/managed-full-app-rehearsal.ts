@@ -232,7 +232,7 @@ async function run() {
     ); CREATE TABLE trading.fixture_native_provider_observations(
       id bigserial PRIMARY KEY,pid integer NOT NULL,transport_id uuid NOT NULL,mode text NOT NULL,
       payload_type integer NOT NULL,account_id bigint,accepted boolean NOT NULL
-    )`);
+    ); CREATE TABLE trading.fixture_paper_stream_events(id bigserial PRIMARY KEY,pid integer NOT NULL,socket_id uuid NOT NULL,event text NOT NULL CHECK(event IN ('OPEN','CLOSED')))`);
     mkdirSync(join(root, 'api'), { recursive: true });
     cpSync(resolve('dist'), join(root, 'api', 'dist'), { recursive: true });
     // Test fixture uses the installed CI dependencies, not an authenticated
@@ -245,12 +245,23 @@ async function run() {
       { instanceId: randomUUID(), sourceSha: sha! },
       { instanceId: randomUUID(), sourceSha: sha! },
     ];
+    const accounts = [0, 1].map(() => ({
+      id: randomUUID(),
+      user: randomUUID(),
+      trade: randomUUID(),
+      session: randomUUID(),
+      key: randomUUID(),
+    }));
     const clients = identities.map((identity) => {
       const args = ['--managed-worker', identity.sourceSha, identity.instanceId];
       verifyManagedWorkerLaunch(args, entry, true);
       const child = fork(entry, args, {
         cwd: join(root, 'api'),
-        env: fixtureEnv,
+        env: {
+          ...fixtureEnv,
+          VPS_FOREX_SCANNER_BROKER_CONNECTION_ID: accounts[1].id,
+          VPS_FOREX_SCANNER_USER_ID: accounts[1].user,
+        },
         execArgv: ['--require', resolve('test/fixtures/managed-native-transport.fixture.cjs')],
         stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
       });
@@ -314,13 +325,6 @@ async function run() {
       directory,
       new AccountHandoverCoordinator(store),
     );
-    const accounts = [0, 1].map(() => ({
-      id: randomUUID(),
-      user: randomUUID(),
-      trade: randomUUID(),
-      session: randomUUID(),
-      key: randomUUID(),
-    }));
     const nativeId = 'paper-account-001',
       logicalKey = 'paper-broker|paper-broker|paper-account-001';
     const baseState = {
@@ -370,6 +374,7 @@ async function run() {
       ).rows[0].revision,
     );
     assert.equal(fence, 2);
+
     // This fixture has no predecessor legacy process, so flat initial admission
     // is independently known. Both actual worker processes authenticate and
     // read the committed PAPER state; exact DB CAS verifies the proof.
@@ -519,7 +524,12 @@ async function run() {
       await supervisor.transfer(accounts[0].id, accounts[0].user, 1, clients[0], clients[1]),
       { status: 'DEFERRED', reason: 'OPERATION_IN_FLIGHT' },
     );
-    const moved = await supervisor.transfer(
+    await clients[0].startPaper(accounts[1].id, 1);
+    assert.deepEqual(
+      await supervisor.transfer(accounts[1].id, accounts[1].user, 1, clients[0], clients[1]),
+      { status: 'DEFERRED', reason: 'OPERATION_IN_FLIGHT' },
+    );
+    const moved = await supervisor.transferPaperStream(
       accounts[1].id,
       accounts[1].user,
       1,
@@ -633,7 +643,7 @@ async function run() {
       clients[1],
     );
     assert.equal(second.status, 'OWNERSHIP_TRANSFERRED');
-    const reversed = await supervisor.transfer(
+    const reversed = await supervisor.transferPaperStream(
       accounts[1].id,
       accounts[1].user,
       2,
@@ -647,6 +657,29 @@ async function run() {
     );
     assert.equal(reversed.generation, 3);
     assert.equal(reversed.proof.digest, snapshots[1].digest);
+    await clients[0].stopPaper(accounts[1].id, 3);
+    const streamEvents = (
+      await db.query(
+        'SELECT pid,event,socket_id FROM trading.fixture_paper_stream_events ORDER BY id',
+      )
+    ).rows;
+    assert.deepEqual(
+      streamEvents.map((e) => [e.pid, e.event]),
+      [
+        [clients[0].pid, 'OPEN'],
+        [clients[0].pid, 'CLOSED'],
+        [clients[1].pid, 'OPEN'],
+        [clients[1].pid, 'CLOSED'],
+        [clients[0].pid, 'OPEN'],
+        [clients[0].pid, 'CLOSED'],
+      ],
+    );
+    assert.equal(
+      new Set(streamEvents.filter((e) => e.event === 'OPEN').map((e) => e.socket_id)).size,
+      3,
+    );
+    console.log('MANAGED_FULL_NEST_PAPER_STREAM_DRAIN_AND_FORWARD_ROLLBACK_OK');
+
     assert.equal(
       (
         await db.query(
@@ -746,6 +779,19 @@ async function run() {
         () => clients[0].readExposure(account.id, account.user),
       );
     }
+    // Protected commissioning: no legacy process exists in this disposable
+    // fixture, and global ownership is intentionally not inferred from boot.
+    assert.equal(
+      (
+        await db.query('SELECT trading.enable_managed_control_plane($1,$2,$3,$4) AS result', [
+          identities[0].instanceId,
+          identities[0].sourceSha,
+          nativeFence,
+          nativeFenceToken,
+        ])
+      ).rows[0].result,
+      true,
+    );
     assert.equal(
       Number(
         (
@@ -962,6 +1008,72 @@ async function run() {
       1,
     );
     console.log('MANAGED_FULL_NEST_PRIVATE_INGRESS_DRAIN_PROTECTION_RETAINED_OK');
+    // The global producer/maintenance role is shared separately from trading
+    // ownership. Starting it requires exact persisted generation.
+    await clients[0].startGlobal();
+    const heldJobKey = 'irexpro:managed-control-plane:trade-entry-path-forensics:v1';
+    // Separate physical session holds a real global job lock, forcing a
+    // definitive SQL rollback after local jobs drain. Exact predecessor
+    // generation resumes and can later transfer without poisoning its IPC.
+    assert.equal(
+      (
+        await db.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS locked', [
+          heldJobKey,
+        ])
+      ).rows[0].locked,
+      true,
+    );
+    try {
+      assert.equal(await clients[0].transferGlobal(identities[1], 1), null);
+      assert.deepEqual(
+        (
+          await db.query(
+            'SELECT owner_instance,generation::text FROM trading.account_runtime_control_plane WHERE id=1',
+          )
+        ).rows,
+        [{ owner_instance: identities[0].instanceId, generation: '1' }],
+      );
+    } finally {
+      assert.equal(
+        (
+          await db.query('SELECT pg_advisory_unlock(hashtextextended($1,0)) AS released', [
+            heldJobKey,
+          ])
+        ).rows[0].released,
+        true,
+      );
+    }
+    assert.equal(await clients[0].transferGlobal(identities[1], 1), 2);
+    await clients[1].startGlobal();
+    assert.deepEqual(
+      (
+        await db.query(
+          'SELECT owner_instance,generation::text FROM trading.account_runtime_control_plane WHERE id=1',
+        )
+      ).rows,
+      [{ owner_instance: identities[1].instanceId, generation: '2' }],
+    );
+    assert.equal(
+      (await clients[0].readOwnedExposure(accounts[1].id, accounts[1].user, 3)).positionCount,
+      1,
+    );
+    assert.equal(
+      (await clients[1].readOwnedExposure(accounts[0].id, accounts[0].user, 2)).positionCount,
+      1,
+    );
+    // Reverse by advancing the generation, not by resurrecting a former one.
+    assert.equal(await clients[1].transferGlobal(identities[0], 2), 3);
+    await clients[0].startGlobal();
+    assert.deepEqual(
+      (
+        await db.query(
+          'SELECT owner_instance,generation::text FROM trading.account_runtime_control_plane WHERE id=1',
+        )
+      ).rows,
+      [{ owner_instance: identities[0].instanceId, generation: '3' }],
+    );
+    console.log('MANAGED_FULL_NEST_GLOBAL_ROLE_DRAIN_DEFER_TRANSFER_AND_FORWARD_ROLLBACK_OK');
+
     // Disposable fixture teardown ONLY. No production runtime may mark an
     // account retired this way. All protected position evidence is verified
     // before discarding the synthetic ownership, allowing safe worker exit.
@@ -969,6 +1081,7 @@ async function run() {
       "UPDATE trading.account_runtime_ownership SET phase='RETIRED' WHERE broker_connection_id=ANY($1::uuid[])",
       [[...accounts, ...nativeAccounts].map((account) => account.id)],
     );
+    await db.query('DELETE FROM trading.account_runtime_control_plane WHERE id=1'); // disposable fixture only
     await Promise.all(clients.map((client) => client.retire()));
     await Promise.all(children.map(exited));
     assert.equal(
