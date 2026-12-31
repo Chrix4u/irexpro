@@ -37,7 +37,10 @@ import type { EncryptedCredentialBundle } from './services/credential-encryption
 import type { BrokerBoundExposureProof } from '../execution/runtime-handover/native-exposure-proof';
 import { PaperDurableExposureProofService } from '../execution/runtime-handover/paper-durable-exposure-proof.service';
 import { CredentialEncryptionService } from './services/credential-encryption.service';
-import { BrokerOAuthTokenLifecycleService } from './services/broker-oauth-token-lifecycle.service';
+import {
+  BrokerOAuthTokenLifecycleService,
+  type ManagedInitialRefreshAuthority,
+} from './services/broker-oauth-token-lifecycle.service';
 import { BrokerLinkOutboxService } from './services/broker-link-outbox.service';
 import { TradingAuthorityService } from '../execution-authority/trading-authority.service';
 import { GrantInvalidationService } from '../execution-authority/grant-invalidation.service';
@@ -607,7 +610,13 @@ export class BrokerService {
     );
     if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.result !== true)
       throw new ForbiddenException('Managed initial connection claim unavailable');
-    return this.connectBrokerUnderAuthority(connectionId, userId);
+    return this.connectBrokerUnderAuthority(
+      connectionId,
+      userId,
+      undefined,
+      {},
+      { requestId, globalGeneration },
+    );
   }
 
   private async connectBrokerUnderAuthority(
@@ -615,6 +624,7 @@ export class BrokerService {
     userId: string,
     ipAddress?: string,
     options: { preserveSuspendedOnFailure?: boolean } = {},
+    initialAuthority?: ManagedInitialRefreshAuthority,
   ): Promise<BrokerConnection> {
     const connection = await this.findConnectionById(connectionId, userId);
     const preserveSuspendedOnFailure =
@@ -694,7 +704,9 @@ export class BrokerService {
     // the current token; a rejected refresh fails closed (INVALID).
     let connectCredentials = credentials;
     try {
-      connectCredentials = await this.tokenLifecycle.ensureFreshTokens(connection, credentials);
+      connectCredentials = initialAuthority
+        ? await this.tokenLifecycle.ensureFreshTokens(connection, credentials, initialAuthority)
+        : await this.tokenLifecycle.ensureFreshTokens(connection, credentials);
       const result = await adapter.connect(connectCredentials);
 
       // Round 7 (P0 — declared-vs-observed environment enforcement): the
@@ -1969,6 +1981,8 @@ export class BrokerService {
    * Called by BrokerHealthCheckJob (every 60s) and on-demand from admin panel.
    */
   async healthCheck(connectionId: string): Promise<boolean> {
+    if (this.runtimeOrderOperations)
+      this.runtimeOrderOperations.requireCurrentAccountWork(connectionId);
     const connection = await this.connectionRepo.findOne({ where: { id: connectionId } });
     if (!connection || connection.status !== BrokerConnectionStatus.CONNECTED) return false;
 
@@ -2373,6 +2387,10 @@ export class BrokerService {
       !connection.logicalAccountKey ||
       !Number.isSafeInteger(connection.credentialGeneration) ||
       connection.credentialGeneration < 0 ||
+      (connection.credentialRefreshLeaseOwner !== null &&
+        connection.credentialRefreshLeaseOwner !== undefined) ||
+      (connection.credentialRefreshLeaseExpiresAt !== null &&
+        connection.credentialRefreshLeaseExpiresAt !== undefined) ||
       ![BrokerMode.LIVE, BrokerMode.DEMO].includes(connection.accountType) ||
       !connection.encryptedCredentials ||
       !connection.credentialIv ||
@@ -2406,6 +2424,10 @@ export class BrokerService {
         current.providerBrokerIdentity !== connection.providerBrokerIdentity ||
         current.logicalAccountKey !== connection.logicalAccountKey ||
         current.credentialGeneration !== connection.credentialGeneration ||
+        (current.credentialRefreshLeaseOwner !== null &&
+          current.credentialRefreshLeaseOwner !== undefined) ||
+        (current.credentialRefreshLeaseExpiresAt !== null &&
+          current.credentialRefreshLeaseExpiresAt !== undefined) ||
         current.encryptedCredentials !== connection.encryptedCredentials ||
         current.credentialIv !== connection.credentialIv ||
         current.credentialTag !== connection.credentialTag ||
@@ -3739,6 +3761,8 @@ export class BrokerService {
    * an observation, not a health check).
    */
   async observeAccountSnapshotNow(userId: string, connectionId: string): Promise<void> {
+    if (this.runtimeOrderOperations)
+      this.runtimeOrderOperations.requireCurrentAccountWork(connectionId);
     const connection = await this.findConnectionById(connectionId, userId);
     if (!connection || connection.status !== BrokerConnectionStatus.CONNECTED) {
       throw new Error(`connection ${connectionId} is not CONNECTED — cannot observe`);

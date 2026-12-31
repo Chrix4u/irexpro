@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
@@ -18,6 +18,11 @@ import {
   BrokerCredentialStatus,
 } from '../authorization/broker-credential-status';
 import { DecryptedBrokerCredentials } from '../interfaces/broker-adapter.interface';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../../execution/runtime-handover/order-runtime-operation.service';
+import { AccountRuntimeWorkerDirectory } from '../../execution/runtime-handover/account-runtime-worker-directory';
 import { BrokerAdapterError, BrokerErrorCode } from '../interfaces/broker-adapter.errors';
 
 /**
@@ -131,6 +136,10 @@ type RefreshRejectionOutcome =
  * UNIQUE owner token that fences every winner-only write. Claimed atomically
  * (both columns in ONE conditional UPDATE); a takeover mints a NEW token.
  */
+export interface ManagedInitialRefreshAuthority {
+  requestId: string;
+  globalGeneration: number;
+}
 export interface RefreshLeaseClaim {
   claimUntil: Date;
   ownerToken: string;
@@ -192,6 +201,10 @@ export class BrokerOAuthTokenLifecycleService {
     // generation — leaf seams only, no module import cycle.
     private readonly tradingAuthorityService: TradingAuthorityService,
     private readonly grantInvalidation: GrantInvalidationService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOperations?: OrderRuntimeOperationService,
+    @Optional() private readonly runtimeDirectory?: AccountRuntimeWorkerDirectory,
   ) {}
 
   /**
@@ -201,6 +214,7 @@ export class BrokerOAuthTokenLifecycleService {
   async ensureFreshTokens(
     connection: BrokerConnection,
     credentials: DecryptedBrokerCredentials,
+    initialAuthority?: ManagedInitialRefreshAuthority,
   ): Promise<DecryptedBrokerCredentials> {
     if (!CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId)) {
       return credentials;
@@ -220,7 +234,62 @@ export class BrokerOAuthTokenLifecycleService {
     // timestamp): attempt the refresh — a success installs expiry tracking
     // going forward; an auth-class rejection is the honest fail-closed state.
     const observedGeneration = connection.credentialGeneration ?? 0;
-    return this.refreshUnderLease(connection, credentials, refreshToken, observedGeneration);
+    const authorityCheck = this.runtimeOperations
+      ? () => this.requireManagedRefreshAuthority(connection, observedGeneration, initialAuthority)
+      : undefined;
+    return this.refreshUnderLease(
+      connection,
+      credentials,
+      refreshToken,
+      observedGeneration,
+      authorityCheck,
+    );
+  }
+
+  private async requireManagedRefreshAuthority(
+    connection: BrokerConnection,
+    cred: number,
+    initial?: ManagedInitialRefreshAuthority,
+  ): Promise<void> {
+    if (!this.runtimeOperations || !this.runtimeDirectory)
+      throw new ConflictException('Managed credential refresh authority unavailable');
+    const { instanceId, sourceSha } = this.runtimeDirectory.identity;
+    try {
+      let rows: unknown;
+      if (initial) {
+        rows = await this.connectionRepo.manager.query(
+          'SELECT trading.authorize_managed_initial_credential_refresh($1,$2,$3,$4,$5,$6,$7) AS result',
+          [
+            connection.id,
+            connection.userId,
+            instanceId,
+            sourceSha,
+            initial.globalGeneration,
+            initial.requestId,
+            cred,
+          ],
+        );
+      } else {
+        const scope = this.runtimeOperations.requireCurrentAccountWork(connection.id);
+        if (scope.ownerInstance !== instanceId) throw Error('wrong worker');
+        rows = await this.connectionRepo.manager.query(
+          'SELECT trading.authorize_managed_owner_credential_refresh($1,$2,$3,$4,$5,$6,$7) AS result',
+          [
+            connection.id,
+            connection.userId,
+            instanceId,
+            sourceSha,
+            scope.generation,
+            scope.workId,
+            cred,
+          ],
+        );
+      }
+      if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.result !== true)
+        throw Error('scope unavailable');
+    } catch {
+      throw new ConflictException('Managed credential refresh authority unavailable');
+    }
   }
 
   // ─── Lease acquisition + bounded loser wait loop ───────────────────────────
@@ -236,11 +305,20 @@ export class BrokerOAuthTokenLifecycleService {
     credentials: DecryptedBrokerCredentials,
     refreshToken: string,
     observedGeneration: number,
+    authorityCheck?: () => Promise<void>,
   ): Promise<DecryptedBrokerCredentials> {
     // Fast path (the common case): nobody else is refreshing — claim once.
+    if (authorityCheck) await authorityCheck();
     let claim = await this.tryClaimLease(connection.id);
     if (claim) {
-      return this.refreshAsWinner(connection, credentials, refreshToken, observedGeneration, claim);
+      return this.refreshAsWinner(
+        connection,
+        credentials,
+        refreshToken,
+        observedGeneration,
+        claim,
+        authorityCheck,
+      );
     }
 
     // LOSER path: another replica/request holds a live lease for this
@@ -270,6 +348,7 @@ export class BrokerOAuthTokenLifecycleService {
       }
       // The lease is free (released or EXPIRED) → try to become the winner
       // ourselves; if another claimer won again, keep waiting.
+      if (authorityCheck) await authorityCheck();
       claim = await this.tryClaimLease(connection.id);
       if (claim) {
         return this.refreshAsWinner(
@@ -278,6 +357,7 @@ export class BrokerOAuthTokenLifecycleService {
           refreshToken,
           observedGeneration,
           claim,
+          authorityCheck,
         );
       }
       if (this.now() >= deadline) {
@@ -387,6 +467,7 @@ export class BrokerOAuthTokenLifecycleService {
     refreshToken: string,
     observedGeneration: number,
     claim: RefreshLeaseClaim,
+    authorityCheck?: () => Promise<void>,
   ): Promise<DecryptedBrokerCredentials> {
     // CLAIM-THEN-VERIFY: the lease can be acquired in the very instant a
     // newer generation (or a fail-closed INVALID) lands — a waiter's reload
@@ -413,6 +494,14 @@ export class BrokerOAuthTokenLifecycleService {
       throw this.refreshRejectedConflict(connection.id);
     }
 
+    if (authorityCheck) {
+      try {
+        await authorityCheck();
+      } catch (error) {
+        await this.releaseLease(connection.id, claim.ownerToken);
+        throw error;
+      }
+    }
     let tokens: CtraderOAuthTokens;
     try {
       tokens = await this.ctraderClient.refreshAccessToken(refreshToken);

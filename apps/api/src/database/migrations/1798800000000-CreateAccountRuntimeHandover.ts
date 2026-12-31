@@ -293,7 +293,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           AND operator_token=fence_token AND fence_token IS NOT NULL FOR SHARE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime bootstrap maintenance fence refused' USING ERRCODE='PHO01'; END IF;
         SELECT b.account_id,b.account_type::text,b.broker_id INTO native_account,native_mode,broker_kind
-          FROM broker.broker_connections b WHERE b.id=account AND b.deleted_at IS NULL AND b.credential_generation=proof_credential_generation AND proof_credential_generation>=0 FOR SHARE;
+          FROM broker.broker_connections b WHERE b.id=account AND b.deleted_at IS NULL AND b.credential_generation=proof_credential_generation AND proof_credential_generation>=0 AND b.credential_refresh_lease_owner IS NULL AND b.credential_refresh_lease_expires_at IS NULL FOR SHARE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime bootstrap unsupported broker identity or credential generation' USING ERRCODE='PHO01'; END IF;
         IF broker_kind='paper-broker' THEN
           SELECT p.digest,p.position_count INTO actual_digest,actual_count FROM trading.lock_paper_runtime_proof(account) p;
@@ -522,7 +522,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         IF NOT FOUND THEN RAISE EXCEPTION 'New account marker missing or consumed' USING ERRCODE='PHO01'; END IF;
         SELECT c.* INTO b FROM broker.broker_connections c WHERE c.id=account AND c.deleted_at IS NULL AND c.user_id=account_user
           AND c.broker_id=marker.broker_id AND c.account_id=marker.account_id AND c.account_type::text=marker.account_mode
-          AND c.credential_generation=proof_credential_generation AND proof_credential_generation>=0 FOR UPDATE;
+          AND c.credential_generation=proof_credential_generation AND proof_credential_generation>=0 AND c.credential_refresh_lease_owner IS NULL AND c.credential_refresh_lease_expires_at IS NULL FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'New account identity or credentials changed' USING ERRCODE='PHO01'; END IF;
         IF EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account)
           OR EXISTS(SELECT 1 FROM trading.trading_sessions s WHERE s.broker_connection_id=account)
@@ -1885,7 +1885,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         IF NOT FOUND THEN RAISE EXCEPTION 'Candidate runtime worker not ready' USING ERRCODE='PHO01'; END IF;
         PERFORM 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.owner_instance=predecessor AND o.generation=expected_generation FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Candidate runtime account changed' USING ERRCODE='PHO01'; END IF;
-        PERFORM 1 FROM broker.broker_connections b WHERE b.id=account AND b.deleted_at IS NULL AND b.credential_generation=proof_credential_generation AND proof_credential_generation>=0 FOR SHARE;
+        PERFORM 1 FROM broker.broker_connections b WHERE b.id=account AND b.deleted_at IS NULL AND b.credential_generation=proof_credential_generation AND proof_credential_generation>=0 AND b.credential_refresh_lease_owner IS NULL AND b.credential_refresh_lease_expires_at IS NULL FOR SHARE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Candidate runtime credential generation changed' USING ERRCODE='PHO01'; END IF;
         IF EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.provider_kind='PAPER') THEN
           PERFORM 1 FROM trading.account_runtime_ownership WHERE broker_connection_id=account AND owner_instance=predecessor AND generation=expected_generation FOR UPDATE;
@@ -1917,7 +1917,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         PERFORM 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.owner_instance=predecessor AND o.generation=expected_generation FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime drain account changed' USING ERRCODE='PHO01'; END IF;
         PERFORM 1 FROM broker.broker_connections b JOIN trading.account_runtime_ownership o ON o.broker_connection_id=b.id
-          WHERE b.id=account AND b.deleted_at IS NULL AND b.credential_generation=o.candidate_credential_generation FOR SHARE OF b;
+          WHERE b.id=account AND b.deleted_at IS NULL AND b.credential_generation=o.candidate_credential_generation AND b.credential_refresh_lease_owner IS NULL AND b.credential_refresh_lease_expires_at IS NULL FOR SHARE OF b;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime drain credential changed' USING ERRCODE='PHO01'; END IF;
         UPDATE trading.account_runtime_ownership
            SET phase = 'DRAINING', drain_started_at = clock_timestamp(), changed_at = clock_timestamp()
@@ -1944,7 +1944,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         IF NOT FOUND THEN RAISE EXCEPTION 'Candidate runtime worker not ready for transfer' USING ERRCODE='PHO01'; END IF;
         PERFORM 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.owner_instance=predecessor AND o.generation=expected_generation AND o.candidate_credential_generation=proof_credential_generation FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime transfer credential proof mismatch' USING ERRCODE='PHO01'; END IF;
-        PERFORM 1 FROM broker.broker_connections b WHERE b.id=account AND b.deleted_at IS NULL AND b.credential_generation=proof_credential_generation AND proof_credential_generation>=0 FOR SHARE;
+        PERFORM 1 FROM broker.broker_connections b WHERE b.id=account AND b.deleted_at IS NULL AND b.credential_generation=proof_credential_generation AND proof_credential_generation>=0 AND b.credential_refresh_lease_owner IS NULL AND b.credential_refresh_lease_expires_at IS NULL FOR SHARE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime transfer credential changed' USING ERRCODE='PHO01'; END IF;
         IF EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.provider_kind='PAPER') THEN
           PERFORM 1 FROM trading.account_runtime_ownership WHERE broker_connection_id=account AND owner_instance=predecessor AND generation=expected_generation AND phase='DRAINING' AND active_work_count=0 FOR UPDATE;
@@ -2412,6 +2412,32 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         END IF;
         RETURN true;
       END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.authorize_managed_owner_credential_refresh(account uuid,account_user uuid,worker uuid,source text,expected_generation bigint,work uuid,cred integer)
+      RETURNS boolean LANGUAGE sql STABLE AS $$
+        SELECT EXISTS(SELECT 1 FROM trading.account_runtime_ownership o
+          JOIN trading.account_runtime_work_claims w ON w.broker_connection_id=o.broker_connection_id AND w.owner_instance=o.owner_instance AND w.generation=o.generation
+          JOIN broker.broker_connections b ON b.id=o.broker_connection_id AND b.user_id=account_user AND b.deleted_at IS NULL
+          WHERE o.broker_connection_id=account AND o.owner_instance=worker AND o.owner_source_sha=source AND o.generation=expected_generation
+          AND o.phase IN ('ACTIVE','PREPARED') AND o.lifecycle_work_id IS NULL AND o.provider_kind='CTRADER'
+          AND w.work_id=work AND w.status='OPEN' AND b.broker_id IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader') AND b.credential_generation=cred)
+      $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.authorize_managed_initial_credential_refresh(account uuid,account_user uuid,worker uuid,source text,global_gen bigint,request uuid,cred integer)
+      RETURNS boolean LANGUAGE sql STABLE AS $$
+        SELECT EXISTS(SELECT 1 FROM trading.account_runtime_new_accounts n
+          JOIN broker.broker_connections b ON b.id=n.broker_connection_id AND b.user_id=n.user_id AND b.broker_id=n.broker_id AND b.account_id=n.account_id AND b.account_type::text=n.account_mode
+          JOIN trading.account_runtime_control_plane c ON c.id=1 AND c.owner_instance=worker AND c.owner_source_sha=source AND c.generation=global_gen
+          JOIN trading.account_runtime_workers w ON w.instance_id=worker AND w.source_sha=source AND w.state='READ_READY'
+          WHERE n.broker_connection_id=account AND n.user_id=account_user AND n.admitted_at IS NULL AND n.connect_request_state='CLAIMED'
+            AND n.connect_request_id=request AND n.connect_worker=worker AND n.connect_global_generation=global_gen AND n.connect_dispatched_at IS NOT NULL
+            AND n.broker_id IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader') AND b.deleted_at IS NULL AND b.credential_generation=cred AND n.connect_credential_generation=cred
+            AND b.status::text IN ('DISCONNECTED','ERROR','CONNECTING') AND b.credential_status::text IN ('CREATED','VERIFIED','ROTATED')
+            AND w.heartbeat_at BETWEEN statement_timestamp()-interval '30 seconds' AND statement_timestamp()
+            AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account))
+      $$
     `);
   }
 

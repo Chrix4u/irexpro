@@ -367,6 +367,13 @@ describe('managed application root shape', () => {
       expect(m.get(ManagedControlPlaneHost)).toBeDefined();
       const runtime = m.get(ManagedRuntimeComposition);
       expect(m.get(ORDER_RUNTIME_OPERATIONS)).toBe(runtime.operations);
+      const { BrokerOAuthTokenLifecycleService } =
+        await import('./modules/broker/services/broker-oauth-token-lifecycle.service');
+      expect(
+        (m.get(BrokerOAuthTokenLifecycleService) as unknown as { runtimeOperations: unknown })
+          .runtimeOperations,
+      ).toBe(runtime.operations);
+
       const { DemoProtectedProfitRunnerOrchestrator } =
         await import('./modules/execution/reconciliation/demo-protected-profit-runner-orchestrator.service');
       expect(

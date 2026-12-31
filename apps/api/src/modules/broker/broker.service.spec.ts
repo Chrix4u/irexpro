@@ -2539,6 +2539,28 @@ describe('BrokerService', () => {
       expect(registry.readCTraderHandoverProof).toHaveBeenCalledTimes(2);
     });
 
+    it('does not authenticate a handover candidate during a credential refresh and discards a racing proof', async () => {
+      const connection = { ...liveConnection(), credentialGeneration: 0 };
+      const leased = {
+        ...connection,
+        credentialRefreshLeaseOwner: 'fixture',
+        credentialRefreshLeaseExpiresAt: new Date(Date.now() - 1000),
+      };
+      connectionRepo.findOne.mockResolvedValue(leased);
+      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).rejects.toThrow();
+      expect(registry.readCTraderHandoverProof).not.toHaveBeenCalled();
+      connectionRepo.findOne.mockResolvedValueOnce(connection).mockResolvedValueOnce(leased);
+      registry.readCTraderHandoverProof.mockResolvedValue({
+        digest: 'a'.repeat(64),
+        positionCount: 2,
+        observedAt: new Date(),
+      });
+      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).rejects.toThrow(
+        'Runtime native identity changed during proof',
+      );
+      expect(registry.readCTraderHandoverProof).toHaveBeenCalledTimes(1);
+    });
+
     it('permits a disconnected native account to supply read-only flat handover evidence but not exposure', async () => {
       const connection = {
         ...liveConnection(),

@@ -704,6 +704,56 @@ describe('account runtime handover — real PostgreSQL', () => {
     await candidateStream.stop();
   });
 
+  it('permits managed token refresh only for the exact open owner work and current credential generation', async () => {
+    const work = randomUUID();
+    const check = (worker = owner, source = oldSha, cred = 0) =>
+      fn(a, 'authorize_managed_owner_credential_refresh', [
+        account,
+        fixtureUser,
+        worker,
+        source,
+        1,
+        work,
+        cred,
+      ]);
+    expect(await check()).toEqual([{ result: false }]);
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, work]);
+    expect(await check()).toEqual([{ result: true }]);
+    expect(await check(candidate, newSha)).toEqual([{ result: false }]);
+    expect(await check(owner, oldSha, 1)).toEqual([{ result: false }]);
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
+    expect(await check()).toEqual([{ result: false }]);
+  });
+  it('never transfers or prepares an account while a credential-refresh lease remains, even if its timestamp expired', async () => {
+    const hold = () =>
+      query(
+        "UPDATE broker.broker_connections SET credential_refresh_lease_owner='fixture-lease',credential_refresh_lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+        [account],
+      );
+    const release = () =>
+      query(
+        'UPDATE broker.broker_connections SET credential_refresh_lease_owner=NULL,credential_refresh_lease_expires_at=NULL WHERE id=$1',
+        [account],
+      );
+    await hold();
+    expect(
+      (await dedicatedStore().withExclusiveHandover(account, (store) => store.read(account)))
+        ?.operationInFlight,
+    ).toBe(true);
+    await expect(prepare()).rejects.toMatchObject({ code: 'PHO01' });
+    await release();
+    await prepare();
+    await hold();
+    await expect(drain()).rejects.toMatchObject({ code: 'PHO01' });
+    await release();
+    await drain();
+    await freshCandidateProof();
+    await hold();
+    await expect(transfer()).rejects.toMatchObject({ code: 'PHO01' });
+    await release();
+    await freshCandidateProof();
+    await transfer();
+  });
   it('binds preparation, drain and transfer to the exact persisted credential generation, including zero', async () => {
     const prepareAt = (generation: number) =>
       fn(b, 'prepare_account_runtime_handover', [
@@ -1658,6 +1708,17 @@ describe('account runtime handover — real PostgreSQL', () => {
       request,
     ]);
     await query('SELECT * FROM trading.claim_managed_new_accounts($1,$2,$3)', [owner, oldSha, 1]);
+    const refresh = (worker = owner, source = oldSha) =>
+      fn(a, 'authorize_managed_initial_credential_refresh', [
+        native,
+        fixtureUser,
+        worker,
+        source,
+        1,
+        request,
+        0,
+      ]);
+    expect(await refresh()).toEqual([{ result: false }]);
     await fn(a, 'begin_managed_new_account_connect_dispatch', [
       native,
       fixtureUser,
@@ -1666,6 +1727,8 @@ describe('account runtime handover — real PostgreSQL', () => {
       1,
       request,
     ]);
+    expect(await refresh()).toEqual([{ result: true }]);
+    expect(await refresh(candidate, newSha)).toEqual([{ result: false }]);
     await fn(a, 'finish_managed_new_account_connect', [
       native,
       fixtureUser,
@@ -1675,6 +1738,7 @@ describe('account runtime handover — real PostgreSQL', () => {
       request,
       'UNKNOWN',
     ]);
+    expect(await refresh()).toEqual([{ result: false }]);
     await expect(
       fn(b, 'request_managed_new_account_connect', [
         native,
