@@ -806,6 +806,7 @@ async function main() {
       // Additive, deliberately unseeded handover foundation. No existing
       // account is authorized for overlapping workers by this migration.
       "CreateAccountRuntimeHandover1798800000000",
+      "PreserveLegacyDemoBootstrapExceptions1798800001000",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),

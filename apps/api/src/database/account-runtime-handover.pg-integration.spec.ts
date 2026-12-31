@@ -32,6 +32,7 @@ import {
 } from '../modules/execution/runtime-handover/order-runtime-operation.service';
 import { createNativeExposureProof } from '../modules/execution/runtime-handover/native-exposure-proof';
 import { CreateAccountRuntimeHandover1798800000000 } from './migrations/1798800000000-CreateAccountRuntimeHandover';
+import { PreserveLegacyDemoBootstrapExceptions1798800001000 } from './migrations/1798800001000-PreserveLegacyDemoBootstrapExceptions';
 
 // A synthetic broker connection only. Actual native evidence must be supplied
 // by the future runtime integration, never by a trading test on production.
@@ -596,6 +597,82 @@ describe('account runtime handover — real PostgreSQL', () => {
       await query('SELECT * FROM trading.route_account_runtime_owner($1,$2)', [fixtureUser, id]),
     ).toEqual([{ owner_instance: owner, owner_source_sha: oldSha, generation: '1' }]);
     await expect(bootstrap()).rejects.toMatchObject({ code: 'PHO01' });
+  });
+  it('preserves historical DEMO close exceptions without treating them as active exposure during initial commissioning', async () => {
+    const id = randomUUID(),
+      trade = randomUUID(),
+      order = randomUUID();
+    await query(
+      "INSERT INTO broker.broker_connections (id,user_id,account_id,account_type) VALUES($1,$2,'123456','DEMO')",
+      [id, fixtureUser],
+    );
+    await query(
+      "INSERT INTO trading.trades (id,user_id,broker_connection_id,direction,status,lot_size,closed_at) VALUES($1,$2,$3,'BUY','CLOSED',0.05,'2026-11-27T12:00:00Z')",
+      [trade, fixtureUser, id],
+    );
+    await query(
+      "INSERT INTO trading.orders (id,user_id,broker_connection_id,trade_id,direction,status,requested_quantity,filled_quantity,created_at) VALUES($1,$2,$3,$4,'SELL','RECONCILIATION_PENDING',0.05,0,'2026-11-27T11:59:00Z')",
+      [order, fixtureUser, id, trade],
+    );
+    const bootstrap = async (mode: 'DEMO' | 'LIVE' = 'DEMO') => {
+      const identity = { connectionId: id, providerAccountId: '123456', accountMode: mode };
+      const now = new Date();
+      const evidence = createNativeExposureProof(
+        identity,
+        { ...identity, complete: true, positions: [], orders: [], observedAt: now },
+        now,
+      );
+      return fn(a, 'bootstrap_flat_account_runtime', [
+        id,
+        owner,
+        oldSha,
+        2,
+        bootstrapToken,
+        evidence.digest,
+        evidence.observedAt,
+        evidence.positionCount,
+        0,
+      ]);
+    };
+    await expect(bootstrap()).rejects.toMatchObject({ code: 'PHO01' });
+    await new PreserveLegacyDemoBootstrapExceptions1798800001000().up({
+      query,
+    } as unknown as QueryRunner);
+    await query("UPDATE broker.broker_connections SET account_type='LIVE' WHERE id=$1", [id]);
+    await expect(bootstrap('LIVE')).rejects.toMatchObject({ code: 'PHO01' });
+    await query("UPDATE broker.broker_connections SET account_type='DEMO' WHERE id=$1", [id]);
+    for (const [change, restore] of [
+      ["status='SUBMITTED'", "status='RECONCILIATION_PENDING'"],
+      ["provider_order_id='123'", 'provider_order_id=NULL'],
+      ['filled_quantity=0.01', 'filled_quantity=0'],
+      ["direction='BUY'", "direction='SELL'"],
+      ["created_at='2026-12-01T00:00:00Z'", "created_at='2026-11-27T11:59:00Z'"],
+    ]) {
+      await query('UPDATE trading.orders SET ' + change + ' WHERE id=$1', [order]);
+      await expect(bootstrap()).rejects.toMatchObject({ code: 'PHO01' });
+      await query('UPDATE trading.orders SET ' + restore + ' WHERE id=$1', [order]);
+    }
+    await query('UPDATE trading.orders SET user_id=$2 WHERE id=$1', [order, otherUser]);
+    await expect(bootstrap()).rejects.toMatchObject({ code: 'PHO01' });
+    await query('UPDATE trading.orders SET user_id=$2 WHERE id=$1', [order, fixtureUser]);
+    await query(
+      "INSERT INTO trading.order_fill_evidence(order_id,broker_connection_id,quantity,price,evidence_class) VALUES($1,$2,0.01,1,'NATIVE')",
+      [order, id],
+    );
+    await expect(bootstrap()).rejects.toMatchObject({ code: 'PHO01' });
+    await query('DELETE FROM trading.order_fill_evidence WHERE order_id=$1', [order]);
+    await query("UPDATE trading.trades SET status='OPEN' WHERE id=$1", [trade]);
+    await expect(bootstrap()).rejects.toMatchObject({ code: 'PHO01' });
+    await query("UPDATE trading.trades SET status='CLOSED' WHERE id=$1", [trade]);
+    await expect(bootstrap()).resolves.toEqual([{ result: true }]);
+    expect(
+      await query(
+        'SELECT status,filled_quantity::text,provider_order_id FROM trading.orders WHERE id=$1',
+        [order],
+      ),
+    ).toEqual([
+      { status: 'RECONCILIATION_PENDING', filled_quantity: '0', provider_order_id: null },
+    ]);
   });
   it('requires actual locked PAPER snapshot for bootstrap and open-position transfer; rejects changed or unmatched evidence', async () => {
     const id = randomUUID();
