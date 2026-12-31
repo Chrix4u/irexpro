@@ -34,7 +34,14 @@ export class InternalOhlcvQueryDto {
   before?: string;
 
   @IsOptional()
-  @Transform(({ value }) => value === true || value === 'true')
+  // The global ValidationPipe implicitly converts nonempty strings to true
+  // before custom transforms. Inspect the original HTTP value instead.
+  @Transform(({ obj, key }) => {
+    const raw: unknown = obj[key];
+    if (raw === true || raw === 'true') return true;
+    if (raw === false || raw === 'false') return false;
+    return raw;
+  })
   @IsBoolean()
   advanceSimulation?: boolean;
 }
