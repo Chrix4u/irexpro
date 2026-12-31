@@ -18,6 +18,10 @@ import {
   ORDER_RUNTIME_OPERATIONS,
   OrderRuntimeOperationService,
 } from '../execution/runtime-handover/order-runtime-operation.service';
+import {
+  RuntimeOwnerCommandRejected,
+  RuntimeOwnerCommandUnknown,
+} from '../execution/runtime-handover/managed-owner-command-transport';
 import { AccountRuntimeWorkerDirectory } from '../execution/runtime-handover/account-runtime-worker-directory';
 import type { BrokerBoundExposureProof } from '../execution/runtime-handover/native-exposure-proof';
 import { PaperDurableExposureProofService } from '../execution/runtime-handover/paper-durable-exposure-proof.service';
@@ -973,10 +977,113 @@ export class BrokerService {
     return this.findConnectionById(connectionId, userId);
   }
 
+  /** Lifecycle actions may remove a provider connection, so unlike a normal
+   * work claim they require exclusive flat exposure and durable evidence.
+   * A lost response after proof/dispatch does not reopen account admission. */
+  private async withManagedBrokerLifecycle(
+    connectionId: string,
+    userId: string,
+    action: 'DISCONNECT_BROKER' | 'DELETE_BROKER',
+    outerWorkId: string | undefined,
+    run: () => Promise<void>,
+  ): Promise<void> {
+    if (!this.runtimeOrderOperations) return run();
+    const { ownerInstance, generation, workId } =
+      this.runtimeOrderOperations.requireCurrentAccountWork(connectionId);
+    const db = this.connectionRepo.manager;
+    const confirmed = (rows: unknown): boolean =>
+      Array.isArray(rows) && rows.length === 1 && rows[0]?.result === true;
+    const fence = [connectionId, ownerInstance, generation, workId];
+    const blocked = () => new RuntimeOwnerCommandRejected({ code: 'BROKER_LIFECYCLE_BLOCKED' });
+    try {
+      if (
+        !confirmed(
+          await db.query(
+            'SELECT trading.begin_account_runtime_lifecycle($1,$2,$3,$4,$5,$6,$7) AS result',
+            [connectionId, userId, ownerInstance, generation, workId, outerWorkId ?? null, action],
+          ),
+        )
+      )
+        throw new RuntimeOwnerCommandUnknown();
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'PHO01') throw blocked();
+      throw new RuntimeOwnerCommandUnknown();
+    }
+    try {
+      const proof = await this.readRuntimeHandoverProof(connectionId, userId);
+      if (proof.positionCount !== 0) throw blocked();
+      if (
+        !confirmed(
+          await db.query(
+            'SELECT trading.confirm_account_runtime_lifecycle_flat($1,$2,$3,$4,$5,$6,$7,$8) AS result',
+            [
+              ...fence,
+              proof.digest,
+              proof.observedAt,
+              proof.positionCount,
+              proof.credentialGeneration,
+            ],
+          ),
+        )
+      )
+        throw new RuntimeOwnerCommandUnknown();
+    } catch {
+      // Abort is permitted only in PREPARING, never if a confirm may have
+      // committed. A failed abort leaves the durable fence held.
+      try {
+        if (
+          !confirmed(
+            await db.query(
+              'SELECT trading.finish_account_runtime_lifecycle($1,$2,$3,$4,$5) AS result',
+              [...fence, 'ABORTED'],
+            ),
+          )
+        )
+          throw new RuntimeOwnerCommandUnknown();
+      } catch {
+        throw new RuntimeOwnerCommandUnknown();
+      }
+      throw blocked();
+    }
+    try {
+      await run();
+      if (
+        !confirmed(
+          await db.query(
+            'SELECT trading.finish_account_runtime_lifecycle($1,$2,$3,$4,$5) AS result',
+            [...fence, 'COMPLETED'],
+          ),
+        )
+      )
+        throw new RuntimeOwnerCommandUnknown();
+    } catch {
+      // Cannot infer teardown or soft-delete from a failed response.
+      throw new RuntimeOwnerCommandUnknown();
+    }
+  }
+
   /**
    * Disconnect a broker connection. Suspends trading if active.
    */
-  async disconnectBroker(connectionId: string, userId: string, ipAddress?: string): Promise<void> {
+  async disconnectBroker(
+    connectionId: string,
+    userId: string,
+    ipAddress?: string,
+    outerWorkId?: string,
+  ): Promise<void> {
+    return this.withManagedBrokerLifecycle(
+      connectionId,
+      userId,
+      'DISCONNECT_BROKER',
+      outerWorkId,
+      () => this.disconnectBrokerUnderAuthority(connectionId, userId, ipAddress),
+    );
+  }
+  private async disconnectBrokerUnderAuthority(
+    connectionId: string,
+    userId: string,
+    ipAddress?: string,
+  ): Promise<void> {
     const connection = await this.findConnectionById(connectionId, userId);
 
     // #291 race finding (a) / correction round 3: the guarded persisted-state
@@ -1049,11 +1156,25 @@ export class BrokerService {
    * Soft-delete a broker connection.
    * Disconnects first if connected.
    */
-  async deleteConnection(connectionId: string, userId: string, ipAddress?: string): Promise<void> {
+  async deleteConnection(
+    connectionId: string,
+    userId: string,
+    ipAddress?: string,
+    outerWorkId?: string,
+  ): Promise<void> {
+    return this.withManagedBrokerLifecycle(connectionId, userId, 'DELETE_BROKER', outerWorkId, () =>
+      this.deleteConnectionUnderAuthority(connectionId, userId, ipAddress),
+    );
+  }
+  private async deleteConnectionUnderAuthority(
+    connectionId: string,
+    userId: string,
+    ipAddress?: string,
+  ): Promise<void> {
     const connection = await this.findConnectionById(connectionId, userId);
 
     if (connection.status === BrokerConnectionStatus.CONNECTED) {
-      await this.disconnectBroker(connectionId, userId, ipAddress);
+      await this.disconnectBrokerUnderAuthority(connectionId, userId, ipAddress);
     }
 
     await this.connectionRepo.softDelete(connectionId);
@@ -2033,7 +2154,9 @@ export class BrokerService {
     }
     if (
       !CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId) ||
-      connection.status !== BrokerConnectionStatus.CONNECTED ||
+      ![BrokerConnectionStatus.CONNECTED, BrokerConnectionStatus.DISCONNECTED].includes(
+        connection.status,
+      ) ||
       !connection.accountId ||
       !/^[1-9][0-9]*$/.test(connection.accountId) ||
       !connection.accountCurrency ||
@@ -2077,7 +2200,8 @@ export class BrokerService {
         current.credentialIv !== connection.credentialIv ||
         current.credentialTag !== connection.credentialTag ||
         current.encryptionKeyId !== connection.encryptionKeyId ||
-        current.status !== BrokerConnectionStatus.CONNECTED ||
+        current.status !== connection.status ||
+        (current.status === BrokerConnectionStatus.DISCONNECTED && proof.positionCount !== 0) ||
         !BrokerCredentialLifecycle.isUsable(current.credentialStatus) ||
         !Number.isFinite(proof.observedAt.getTime()) ||
         Date.now() - proof.observedAt.getTime() > 15000 ||

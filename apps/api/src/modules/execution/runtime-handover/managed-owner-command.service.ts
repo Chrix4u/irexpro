@@ -35,6 +35,7 @@ import {
   type TrustedOwnerCommand,
   type OwnerCommandResult,
   type BrokerConnectedReceipt,
+  type BrokerLifecycleReceipt,
 } from './managed-owner-command-transport';
 
 @Injectable()
@@ -152,6 +153,29 @@ export class ManagedOwnerCommandService {
     );
   }
 
+  async disconnect(userId: string, account: string): Promise<BrokerLifecycleReceipt> {
+    return this.lifecycle(userId, account, 'DISCONNECT_BROKER');
+  }
+  async remove(userId: string, account: string): Promise<BrokerLifecycleReceipt> {
+    return this.lifecycle(userId, account, 'DELETE_BROKER');
+  }
+  private async lifecycle(
+    userId: string,
+    account: string,
+    action: 'DISCONNECT_BROKER' | 'DELETE_BROKER',
+  ): Promise<BrokerLifecycleReceipt> {
+    const route = await this.directory?.route(userId, account);
+    if (!route)
+      throw new ServiceUnavailableException('Broker account owner temporarily unavailable.');
+    return this.route({
+      action,
+      subjectId: account,
+      connectionId: account,
+      userId,
+      mode: null,
+      destination: route,
+    }) as Promise<BrokerLifecycleReceipt>;
+  }
   async confirm(userId: string, id: string): Promise<ExecutionConfirmationResult> {
     const account = await this.confirmationAccount(userId, id);
     const route = await this.directory?.route(userId, account);
@@ -181,11 +205,13 @@ export class ManagedOwnerCommandService {
         throw new ConflictException({
           code: reason.code,
           message:
-            reason.code === 'RECONFIRMATION_REQUIRED'
-              ? 'Order facts changed. Refresh and confirm the new proposal.'
-              : reason.code === 'CURRENT_RISK_REJECTED'
-                ? 'Current risk evaluation rejected this order.'
-                : 'No current pending confirmation for this user.',
+            reason.code === 'BROKER_LIFECYCLE_BLOCKED'
+              ? 'End the account session and settle exposure before disconnecting or deleting.'
+              : reason.code === 'RECONFIRMATION_REQUIRED'
+                ? 'Order facts changed. Refresh and confirm the new proposal.'
+                : reason.code === 'CURRENT_RISK_REJECTED'
+                  ? 'Current risk evaluation rejected this order.'
+                  : 'No current pending confirmation for this user.',
         });
       }
       if (error instanceof RuntimeOwnerCommandUnknown)
@@ -196,7 +222,7 @@ export class ManagedOwnerCommandService {
       throw error;
     }
   }
-  private async accept(c: TrustedOwnerCommand): Promise<OwnerCommandResult> {
+  private async accept(c: TrustedOwnerCommand, outerWorkId?: string): Promise<OwnerCommandResult> {
     if (
       !this.directory ||
       !this.operations ||
@@ -229,6 +255,16 @@ export class ManagedOwnerCommandService {
             )
               throw new RuntimeOwnerCommandUnknown();
             return { brokerConnectionId: c.connectionId, status: 'CONNECTED' };
+          }
+          if (c.action === 'DISCONNECT_BROKER' || c.action === 'DELETE_BROKER') {
+            const broker = this.module.get(BrokerService, { strict: false });
+            if (c.action === 'DISCONNECT_BROKER')
+              await broker.disconnectBroker(c.connectionId, c.userId, undefined, outerWorkId);
+            else await broker.deleteConnection(c.connectionId, c.userId, undefined, outerWorkId);
+            return {
+              brokerConnectionId: c.connectionId,
+              status: c.action === 'DELETE_BROKER' ? 'DELETED' : 'DISCONNECTED',
+            };
           }
           if (c.action === 'START_SESSION')
             return toTradingSessionResponse(
@@ -286,7 +322,8 @@ export class ManagedOwnerCommandService {
     if (!transport) throw new RuntimeOrderAdmissionError();
     return {
       intervalMs: 200,
-      run: () => transport.runOwnedCycle((command) => this.accept(command)),
+      run: () =>
+        transport.runOwnedCycle((command, outerWorkId) => this.accept(command, outerWorkId)),
     };
   }
 }

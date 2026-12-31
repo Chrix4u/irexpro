@@ -11,7 +11,12 @@ import type { ExecutionConfirmationResult } from '../execution-confirmation.serv
 type OwnerSubject =
   | { readonly action: 'START_SESSION'; readonly subjectId: string; readonly mode: ExecutionMode }
   | { readonly action: 'CONFIRM_EXECUTION'; readonly subjectId: string; readonly mode: null }
-  | { readonly action: 'CONNECT_BROKER'; readonly subjectId: string; readonly mode: null };
+  | { readonly action: 'CONNECT_BROKER'; readonly subjectId: string; readonly mode: null }
+  | {
+      readonly action: 'DISCONNECT_BROKER' | 'DELETE_BROKER';
+      readonly subjectId: string;
+      readonly mode: null;
+    };
 export type TrustedOwnerCommand = OwnerSubject & {
   readonly userId: string;
   readonly connectionId: string;
@@ -21,10 +26,15 @@ export interface BrokerConnectedReceipt {
   readonly brokerConnectionId: string;
   readonly status: 'CONNECTED';
 }
+export interface BrokerLifecycleReceipt {
+  readonly brokerConnectionId: string;
+  readonly status: 'DISCONNECTED' | 'DELETED';
+}
 export type OwnerCommandResult =
   | TradingSessionResponseDto
   | ExecutionConfirmationResult
-  | BrokerConnectedReceipt;
+  | BrokerConnectedReceipt
+  | BrokerLifecycleReceipt;
 interface RuntimeDatabase {
   query(sql: string, params: unknown[]): Promise<unknown>;
 }
@@ -44,6 +54,7 @@ export class RuntimeOwnerCommandUnknown extends Error {
 }
 export type OwnerRejection =
   | { code: 'TRADING_NOT_READY'; missingSteps: ('PROFILE' | 'ELIGIBILITY' | 'BROKER_CONNECTION')[] }
+  | { code: 'BROKER_LIFECYCLE_BLOCKED' }
   | { code: 'RECONFIRMATION_REQUIRED' | 'CONFIRMATION_UNAVAILABLE' | 'CURRENT_RISK_REJECTED' };
 export class RuntimeOwnerCommandRejected extends Error {
   constructor(readonly rejection: OwnerRejection) {
@@ -63,6 +74,8 @@ function validRejection(c: TrustedOwnerCommand, result: unknown): result is Owne
       r.missingSteps.every((x) => ['PROFILE', 'ELIGIBILITY', 'BROKER_CONNECTION'].includes(x))
     );
   if (c.action === 'CONNECT_BROKER') return false;
+  if (c.action === 'DISCONNECT_BROKER' || c.action === 'DELETE_BROKER')
+    return Object.keys(r).length === 1 && r.code === 'BROKER_LIFECYCLE_BLOCKED';
   return (
     Object.keys(r).length === 1 &&
     ['RECONFIRMATION_REQUIRED', 'CONFIRMATION_UNAVAILABLE', 'CURRENT_RISK_REJECTED'].includes(
@@ -85,7 +98,11 @@ export function validOwnerCommand(c: TrustedOwnerCommand): boolean {
       c.subjectId === c.connectionId &&
       Object.values(ExecutionMode).includes(c.mode)) ||
       (c.action === 'CONFIRM_EXECUTION' && c.mode === null) ||
-      (c.action === 'CONNECT_BROKER' && c.subjectId === c.connectionId && c.mode === null))
+      ((c.action === 'CONNECT_BROKER' ||
+        c.action === 'DISCONNECT_BROKER' ||
+        c.action === 'DELETE_BROKER') &&
+        c.subjectId === c.connectionId &&
+        c.mode === null))
   );
 }
 function matchesResult(c: TrustedOwnerCommand, result: unknown): result is OwnerCommandResult {
@@ -96,6 +113,12 @@ function matchesResult(c: TrustedOwnerCommand, result: unknown): result is Owner
       Object.keys(r).length === 2 &&
       r.brokerConnectionId === c.connectionId &&
       r.status === 'CONNECTED'
+    );
+  if (c.action === 'DISCONNECT_BROKER' || c.action === 'DELETE_BROKER')
+    return (
+      Object.keys(r).length === 2 &&
+      r.brokerConnectionId === c.connectionId &&
+      r.status === (c.action === 'DELETE_BROKER' ? 'DELETED' : 'DISCONNECTED')
     );
   return c.action === 'START_SESSION'
     ? typeof r.id === 'string' &&
@@ -192,7 +215,7 @@ export class ManagedOwnerCommandTransport {
     throw new RuntimeOwnerCommandUnknown();
   }
   async runOwnedCycle(
-    accept: (command: TrustedOwnerCommand) => Promise<OwnerCommandResult>,
+    accept: (command: TrustedOwnerCommand, outerWorkId: string) => Promise<OwnerCommandResult>,
   ): Promise<number> {
     if (this.running) return 0;
     this.running = true;
@@ -238,7 +261,7 @@ export class ManagedOwnerCommandTransport {
           let outcome: 'COMPLETED' | 'UNKNOWN' | 'REJECTED' = 'UNKNOWN',
             response: string | null = null;
           try {
-            const value = await accept(command);
+            const value = await accept(command, row.request_id);
             if (matchesResult(command, value)) {
               const json = JSON.stringify(value);
               if (Buffer.byteLength(json) <= 31744) {

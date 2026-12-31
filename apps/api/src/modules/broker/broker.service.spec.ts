@@ -2295,6 +2295,56 @@ describe('BrokerService', () => {
           .fn()
           .mockResolvedValue({ positionCount: 0, pendingOrderCount: 1 }),
       });
+    it('managed disconnect requires an exclusive fence and fresh flat proof; aborts before teardown', async () => {
+      const claim = { ownerInstance: 'worker', generation: 3, workId: 'work' };
+      Object.defineProperty(service, 'runtimeOrderOperations', {
+        value: { requireCurrentAccountWork: jest.fn().mockReturnValue(claim) },
+      });
+      const query = jest.fn().mockResolvedValue([{ result: true }]);
+      Object.assign((connectionRepo as unknown as { manager: object }).manager, { query });
+      const raw = jest.spyOn(service, 'readRuntimeHandoverProof').mockResolvedValue({
+        digest: 'a'.repeat(64),
+        positionCount: 1,
+        observedAt: new Date(),
+        credentialGeneration: 0,
+      });
+      await expect(
+        service.disconnectBroker('conn-1', 'user-1', undefined, 'outer'),
+      ).rejects.toMatchObject({ rejection: { code: 'BROKER_LIFECYCLE_BLOCKED' } });
+      expect(query.mock.calls[0][1]).toEqual([
+        'conn-1',
+        'user-1',
+        'worker',
+        3,
+        'work',
+        'outer',
+        'DISCONNECT_BROKER',
+      ]);
+      expect(query.mock.calls[1][1]).toEqual(['conn-1', 'worker', 3, 'work', 'ABORTED']);
+      expect(connectionRepo.update).not.toHaveBeenCalled();
+      expect(registry.releaseAdapterForConnection).not.toHaveBeenCalled();
+      raw.mockResolvedValue({
+        digest: 'a'.repeat(64),
+        positionCount: 0,
+        observedAt: new Date(),
+        credentialGeneration: 0,
+      });
+      connectionRepo.findOne.mockResolvedValue({
+        ...liveConnection(),
+        status: BrokerConnectionStatus.DISCONNECTED,
+      });
+      connectionRepo.softDelete.mockResolvedValue({ affected: 1 });
+      await service.deleteConnection('conn-1', 'user-1');
+      expect(connectionRepo.softDelete).toHaveBeenCalledWith('conn-1');
+      expect(query.mock.calls[4][1]).toEqual(['conn-1', 'worker', 3, 'work', 'COMPLETED']);
+      const calls = query.mock.calls.length;
+      connectionRepo.softDelete.mockRejectedValueOnce(Error('unknown'));
+      await expect(service.deleteConnection('conn-1', 'user-1')).rejects.toThrow(
+        'RUNTIME_OWNER_COMMAND_OUTCOME_UNKNOWN',
+      );
+      expect(query.mock.calls.length).toBe(calls + 2);
+    });
+
     it('reads exact account handover proof independently of cached adapters and rejects credential drift', async () => {
       const connection = { ...liveConnection(), credentialGeneration: 0 };
       const proof = { digest: 'a'.repeat(64), positionCount: 2, observedAt: new Date() };
@@ -2319,6 +2369,25 @@ describe('BrokerService', () => {
       connectionRepo.findOne.mockResolvedValue({ ...connection, brokerId: 'oanda' });
       await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).rejects.toThrow();
       expect(registry.readCTraderHandoverProof).toHaveBeenCalledTimes(2);
+    });
+
+    it('permits a disconnected native account to supply read-only flat handover evidence but not exposure', async () => {
+      const connection = {
+        ...liveConnection(),
+        credentialGeneration: 0,
+        status: BrokerConnectionStatus.DISCONNECTED,
+      };
+      connectionRepo.findOne.mockResolvedValue(connection);
+      const proof = { digest: 'a'.repeat(64), positionCount: 0, observedAt: new Date() };
+      registry.readCTraderHandoverProof.mockResolvedValue(proof);
+      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).resolves.toEqual({
+        ...proof,
+        credentialGeneration: 0,
+      });
+      registry.readCTraderHandoverProof.mockResolvedValue({ ...proof, positionCount: 1 });
+      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).rejects.toThrow();
+      expect(registry.getAdapterForConnection).not.toHaveBeenCalled();
+      expect(connectionRepo.update).not.toHaveBeenCalled();
     });
 
     it('refreshes complete financial evidence only after a flat exact native account read', async () => {

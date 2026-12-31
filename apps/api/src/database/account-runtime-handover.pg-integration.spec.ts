@@ -340,6 +340,10 @@ describe('account runtime handover — real PostgreSQL', () => {
         [second],
       ),
     ).toEqual([{ status: 'DISPATCH_READY' }]);
+    const state = await dedicatedStore().withExclusiveHandover(account, (store) =>
+      store.read(account),
+    );
+    expect(state?.operationInFlight).toBe(true);
   });
 
   it('rolling compatibility reads actual PostgreSQL fingerprints and never advances a shared policy', async () => {
@@ -3429,6 +3433,118 @@ describe('account runtime handover — real PostgreSQL', () => {
       ]),
     ).toEqual([{ result: receipt }]);
     await drain();
+  });
+  it('routes remote deletion with the exact claimed outer work and retires only after a verified terminal response', async () => {
+    await query(
+      'CREATE TABLE trading.execution_confirmations(id uuid PRIMARY KEY,user_id uuid,broker_connection_id uuid,status text,expires_at timestamptz,session_id uuid,risk_grant_id uuid)',
+    );
+    await query(
+      'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,user_id uuid,broker_connection_id uuid,execution_mode text,status text)',
+    );
+    await query("UPDATE broker.broker_connections SET account_id='123456' WHERE id=$1", [account]);
+    const request = randomUUID(),
+      work = randomUUID();
+    const enqueue = () =>
+      fn(b, 'enqueue_runtime_owner_command', [
+        request,
+        candidate,
+        newSha,
+        owner,
+        oldSha,
+        1,
+        fixtureUser,
+        account,
+        'DELETE_BROKER',
+        account,
+        null,
+      ]);
+    await enqueue();
+    await fn(a, 'claim_runtime_owner_command', [request, owner, oldSha, 1]);
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, work]);
+    await expect(
+      fn(a, 'begin_account_runtime_lifecycle', [
+        account,
+        fixtureUser,
+        owner,
+        1,
+        work,
+        null,
+        'DELETE_BROKER',
+      ]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      fn(a, 'begin_account_runtime_lifecycle', [
+        account,
+        fixtureUser,
+        owner,
+        1,
+        work,
+        request,
+        'DISCONNECT_BROKER',
+      ]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'begin_account_runtime_lifecycle', [
+      account,
+      fixtureUser,
+      owner,
+      1,
+      work,
+      request,
+      'DELETE_BROKER',
+    ]);
+    const receipt = { brokerConnectionId: account, status: 'DELETED' };
+    const finish = (value: object) =>
+      fn(a, 'finish_runtime_owner_command', [
+        request,
+        owner,
+        oldSha,
+        1,
+        'COMPLETED',
+        JSON.stringify(value),
+      ]);
+    await expect(finish(receipt)).rejects.toMatchObject({ code: 'PHO01' });
+    await new Promise((r) => setTimeout(r, 10));
+    const observedAt = new Date();
+    const empty = createNativeExposureProof(
+      { connectionId: account, providerAccountId: '123456', accountMode: 'LIVE' },
+      {
+        connectionId: account,
+        providerAccountId: '123456',
+        accountMode: 'LIVE',
+        observedAt,
+        positions: [],
+        orders: [],
+        complete: true,
+      },
+      new Date(),
+    ).digest;
+    await fn(a, 'confirm_account_runtime_lifecycle_flat', [
+      account,
+      owner,
+      1,
+      work,
+      empty,
+      observedAt,
+      0,
+      0,
+    ]);
+    await query(
+      "UPDATE broker.broker_connections SET status='DISCONNECTED',deleted_at=clock_timestamp() WHERE id=$1",
+      [account],
+    );
+    await expect(finish(receipt)).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'finish_account_runtime_lifecycle', [account, owner, 1, work, 'COMPLETED']);
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
+    await expect(finish({ ...receipt, secret: 'fixture' })).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await finish(receipt);
+    expect(
+      await query(
+        'SELECT phase,active_work_count FROM trading.account_runtime_ownership WHERE broker_connection_id=$1',
+        [account],
+      ),
+    ).toEqual([{ phase: 'RETIRED', active_work_count: '0' }]);
   });
   it('pins owner-routed start/confirmation commands to exact account and unconsumed confirmation, never replays', async () => {
     await query(

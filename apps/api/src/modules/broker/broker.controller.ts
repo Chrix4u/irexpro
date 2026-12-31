@@ -160,6 +160,15 @@ export class BrokerController {
     @Param('connectionId', ParseUUIDPipe) connectionId: string,
     @CurrentUserId() userId: string,
   ): Promise<void> {
+    if (this.managedDirectory) {
+      if (!this.moduleRef)
+        throw new ServiceUnavailableException('Broker runtime routing unavailable.');
+      const service = this.moduleRef.get(ManagedOwnerCommandService, { strict: false });
+      if (!service.enabled)
+        throw new ServiceUnavailableException('Broker runtime routing unavailable.');
+      await service.disconnect(userId, connectionId);
+      return;
+    }
     await this.brokerService.disconnectBroker(connectionId, userId);
   }
 
@@ -174,6 +183,15 @@ export class BrokerController {
     @Param('connectionId', ParseUUIDPipe) connectionId: string,
     @CurrentUserId() userId: string,
   ): Promise<void> {
+    if (this.managedDirectory) {
+      if (!this.moduleRef)
+        throw new ServiceUnavailableException('Broker runtime routing unavailable.');
+      const service = this.moduleRef.get(ManagedOwnerCommandService, { strict: false });
+      if (!service.enabled)
+        throw new ServiceUnavailableException('Broker runtime routing unavailable.');
+      await service.remove(userId, connectionId);
+      return;
+    }
     await this.brokerService.deleteConnection(connectionId, userId);
   }
 

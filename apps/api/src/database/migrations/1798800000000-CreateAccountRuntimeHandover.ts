@@ -724,12 +724,12 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         generation bigint NOT NULL CHECK(generation>=1),
         user_id uuid NOT NULL,
         broker_connection_id uuid NOT NULL REFERENCES trading.account_runtime_ownership(broker_connection_id),
-        action text NOT NULL CHECK(action IN ('START_SESSION','CONFIRM_EXECUTION','CONNECT_BROKER')),
+        action text NOT NULL CHECK(action IN ('START_SESSION','CONFIRM_EXECUTION','CONNECT_BROKER','DISCONNECT_BROKER','DELETE_BROKER')),
         subject_id uuid NOT NULL,
         execution_mode text,
         CHECK((action='START_SESSION' AND subject_id=broker_connection_id AND execution_mode IS NOT NULL AND execution_mode IN ('PAPER_ONLY','SEMI_AUTO','FULL_AUTO'))
           OR (action='CONFIRM_EXECUTION' AND execution_mode IS NULL)
-          OR (action='CONNECT_BROKER' AND subject_id=broker_connection_id AND execution_mode IS NULL)),
+          OR (action IN ('CONNECT_BROKER','DISCONNECT_BROKER','DELETE_BROKER') AND subject_id=broker_connection_id AND execution_mode IS NULL)),
         status text NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','CLAIMED','COMPLETED','UNKNOWN','REJECTED')),
         created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
         expires_at timestamptz NOT NULL DEFAULT clock_timestamp()+interval '15 seconds',
@@ -768,7 +768,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           WHERE o.broker_connection_id=account AND o.owner_instance=recipient AND o.owner_source_sha=recipient_sha
             AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED') AND o.lifecycle_work_id IS NULL
             AND ((command_action='START_SESSION' AND subject=account AND mode IN ('PAPER_ONLY','SEMI_AUTO','FULL_AUTO'))
-              OR (command_action='CONNECT_BROKER' AND subject=account AND mode IS NULL)
+              OR (command_action IN ('CONNECT_BROKER','DISCONNECT_BROKER','DELETE_BROKER') AND subject=account AND mode IS NULL)
               OR (command_action='CONFIRM_EXECUTION' AND mode IS NULL AND EXISTS(SELECT 1 FROM trading.execution_confirmations f
                 WHERE f.id=subject AND f.user_id=account_user AND f.broker_connection_id=account AND f.status::text='PENDING' AND f.expires_at>clock_timestamp()))) FOR SHARE OF o,b;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command route refused' USING ERRCODE='PHO01'; END IF;
@@ -800,7 +800,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           WHERE o.broker_connection_id=c.broker_connection_id AND o.owner_instance=worker AND o.owner_source_sha=source
             AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED') AND o.lifecycle_work_id IS NULL
             AND ((c.action='START_SESSION' AND c.subject_id=c.broker_connection_id AND c.execution_mode IN ('PAPER_ONLY','SEMI_AUTO','FULL_AUTO'))
-              OR (c.action='CONNECT_BROKER' AND c.subject_id=c.broker_connection_id AND c.execution_mode IS NULL)
+              OR (c.action IN ('CONNECT_BROKER','DISCONNECT_BROKER','DELETE_BROKER') AND c.subject_id=c.broker_connection_id AND c.execution_mode IS NULL)
               OR (c.action='CONFIRM_EXECUTION' AND c.execution_mode IS NULL AND EXISTS(SELECT 1 FROM trading.execution_confirmations f
                 WHERE f.id=c.subject_id AND f.user_id=c.user_id AND f.broker_connection_id=c.broker_connection_id AND f.status::text='PENDING' AND f.expires_at>clock_timestamp()))) FOR UPDATE OF o;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command ownership changed' USING ERRCODE='PHO01'; END IF;
@@ -831,6 +831,13 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
               OR (c.action='CONNECT_BROKER' AND response->>'brokerConnectionId'=c.broker_connection_id::text AND response->>'status'='CONNECTED'
                 AND response - 'brokerConnectionId' - 'status'='{}'::jsonb
                 AND EXISTS(SELECT 1 FROM broker.broker_connections b WHERE b.id=c.broker_connection_id AND b.user_id=c.user_id AND b.deleted_at IS NULL AND b.status::text='CONNECTED'))
+              OR (c.action IN ('DISCONNECT_BROKER','DELETE_BROKER') AND response->>'brokerConnectionId'=c.broker_connection_id::text
+                AND response->>'status'=CASE WHEN c.action='DELETE_BROKER' THEN 'DELETED' ELSE 'DISCONNECTED' END
+                AND response - 'brokerConnectionId' - 'status'='{}'::jsonb
+                AND EXISTS(SELECT 1 FROM trading.account_runtime_lifecycle_receipts l JOIN broker.broker_connections b ON b.id=l.broker_connection_id AND b.user_id=l.user_id
+                  WHERE l.broker_connection_id=c.broker_connection_id AND l.user_id=c.user_id AND l.outer_work_id=c.request_id AND l.owner_instance=worker
+                  AND l.generation=expected_generation AND l.action=c.action AND l.status='COMPLETED' AND b.status::text='DISCONNECTED'
+                  AND ((c.action='DELETE_BROKER')=(b.deleted_at IS NOT NULL))))
               OR (c.action='CONFIRM_EXECUTION' AND response->>'confirmationId'=c.subject_id::text AND response->>'status'='CONSUMED'
                 AND EXISTS(SELECT 1 FROM trading.execution_confirmations f WHERE f.id=c.subject_id AND f.user_id=c.user_id
                   AND f.broker_connection_id=c.broker_connection_id AND f.status::text='CONSUMED'
@@ -841,6 +848,9 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
                 AND jsonb_typeof(response->'missingSteps')='array' AND jsonb_array_length(response->'missingSteps')<=3
                 AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(response->'missingSteps') v(step) WHERE v.step NOT IN ('PROFILE','ELIGIBILITY','BROKER_CONNECTION'))
                 AND response - 'code' - 'missingSteps'='{}'::jsonb)
+              OR (c.action IN ('DISCONNECT_BROKER','DELETE_BROKER') AND response->>'code'='BROKER_LIFECYCLE_BLOCKED'
+                AND response - 'code'='{}'::jsonb
+                AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_lifecycle_receipts l WHERE l.outer_work_id=c.request_id AND l.status<>'ABORTED'))
               OR (c.action='CONFIRM_EXECUTION' AND response->>'code' IN ('RECONFIRMATION_REQUIRED','CONFIRMATION_UNAVAILABLE','CURRENT_RISK_REJECTED')
                 AND response - 'code'='{}'::jsonb))) IS NOT TRUE))
           OR (outcome='UNKNOWN' AND response IS NOT NULL) OR (outcome IN ('COMPLETED','UNKNOWN','REJECTED')) IS NOT TRUE THEN
@@ -1889,7 +1899,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           OR EXISTS(SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.status='OPEN' AND w.work_id<>work AND w.work_id IS DISTINCT FROM outer_work)
           OR EXISTS(SELECT 1 FROM trading.account_runtime_owner_commands c WHERE c.broker_connection_id=account AND c.request_id IS DISTINCT FROM outer_work AND (c.status IN ('CLAIMED','UNKNOWN') OR (c.status='PENDING' AND c.expires_at>=clock_timestamp())))
         THEN RAISE EXCEPTION 'Runtime lifecycle claim refused' USING ERRCODE='PHO01'; END IF;
-        SELECT b.credential_generation INTO cred FROM broker.broker_connections b WHERE b.id=account AND b.user_id=account_user AND b.deleted_at IS NULL FOR UPDATE;
+        SELECT b.credential_generation INTO cred FROM broker.broker_connections b WHERE b.id=account AND b.user_id=account_user AND b.deleted_at IS NULL AND b.status::text IN ('CONNECTED','DISCONNECTED') FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime lifecycle account refused' USING ERRCODE='PHO01'; END IF;
         PERFORM trading.assert_account_runtime_lifecycle_flat_ledger(account);
         INSERT INTO trading.account_runtime_lifecycle_receipts(broker_connection_id,work_id,owner_instance,generation,user_id,outer_work_id,action,credential_generation)

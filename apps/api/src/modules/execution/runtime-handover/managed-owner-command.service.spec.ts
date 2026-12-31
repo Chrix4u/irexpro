@@ -84,6 +84,47 @@ describe('managed typed owner commands', () => {
     expect(ops.withRoutedAccountWork).toHaveBeenCalledWith(account, 2, expect.any(Function));
     expect(connectBroker).toHaveBeenCalledWith(account, user);
   });
+  it('routes disconnect and delete through the exact owner without returning credentials', async () => {
+    const directory = { identity, route: jest.fn().mockResolvedValue(route) };
+    const ops = { withRoutedAccountWork: jest.fn(async (_id, _gen, run) => run()) };
+    const disconnectBroker = jest.fn().mockResolvedValue(undefined);
+    const deleteConnection = jest.fn().mockResolvedValue(undefined);
+    const service = new ManagedOwnerCommandService(
+      { query: jest.fn() } as never,
+      {
+        get: jest.fn().mockReturnValue({ disconnectBroker, deleteConnection }),
+      } as never,
+      directory as never,
+      ops as never,
+    );
+    await expect(service.disconnect(user, account)).resolves.toEqual({
+      brokerConnectionId: account,
+      status: 'DISCONNECTED',
+    });
+    await expect(service.remove(user, account)).resolves.toEqual({
+      brokerConnectionId: account,
+      status: 'DELETED',
+    });
+    expect(disconnectBroker).toHaveBeenCalledWith(account, user, undefined, undefined);
+    expect(deleteConnection).toHaveBeenCalledWith(account, user, undefined, undefined);
+    const managed = {
+      enabled: true,
+      disconnect: jest.fn().mockRejectedValue(Error('unknown')),
+      remove: jest.fn().mockResolvedValue({ brokerConnectionId: account, status: 'DELETED' }),
+    };
+    const legacy = { disconnectBroker: jest.fn(), deleteConnection: jest.fn() };
+    const controller = new BrokerController(
+      legacy as never,
+      {} as never,
+      directory as never,
+      { get: jest.fn().mockReturnValue(managed) } as never,
+    );
+    await expect(controller.disconnectBroker(account, user)).rejects.toThrow('unknown');
+    await controller.deleteConnection(account, user);
+    expect(legacy.disconnectBroker).not.toHaveBeenCalled();
+    expect(legacy.deleteConnection).not.toHaveBeenCalled();
+    expect(managed.remove).toHaveBeenCalledWith(user, account);
+  });
   it('requests initial connection only through the durable authenticated enrollment path and waits for exact assigned owner', async () => {
     const directory = {
       identity,
