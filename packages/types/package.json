@@ -2,13 +2,17 @@
   "name": "@irexpro/types",
   "version": "0.1.0",
   "private": true,
-  "description": "iRexPro — shared frontend-safe TypeScript types (web, admin, mobile). No backend entities or secrets.",
+  "description": "iRexPro \u2014 shared frontend-safe TypeScript types (web, admin, mobile). No backend entities or secrets.",
   "main": "./src/root.ts",
   "types": "./src/root.ts",
   "exports": {
     ".": {
       "types": "./src/root.ts",
       "default": "./src/root.ts"
+    },
+    "./engines": {
+      "types": "./src/engines.ts",
+      "default": "./src/engines.ts"
     },
     "./execution": {
       "types": "./src/execution.ts",

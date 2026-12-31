@@ -22,6 +22,7 @@ import { api } from "../lib/api";
 import { ActionDialog, Banner } from "../components/ui";
 import { SimpleTraderOverview } from "../components/SimpleTraderOverview";
 import { reportedSessions } from "./simple-trader-overview.logic";
+import { TradingEnginesSection } from "./TradingEnginesSection";
 import {
   describeStopSummary,
   extractForexMarketSchedule,
@@ -683,6 +684,11 @@ export default function AiTradingScreen() {
           />
         }
       >
+        <TradingEnginesSection
+          activeConnection={
+            connections.find((c) => c.id === selectedBrokerId) ?? null
+          }
+        />
         <View style={styles.hero}>
           <View style={styles.heroCopy}>
             <Text style={styles.eyebrow}>NOVICE AI TRADER</Text>

@@ -25,6 +25,7 @@ import {
   type EngineAccountType,
 } from './entities/engine-runtime-config.entity';
 import { EngineRegistryService } from './engine-registry.service';
+import { EnginePerformanceReportService } from './engine-performance-report.service';
 
 export class UpsertEngineConfigDto {
   @IsIn(['DEMO', 'LIVE'])
@@ -53,6 +54,7 @@ export class EngineRuntimeController {
     @InjectRepository(EngineRuntimeConfigEntity)
     private readonly configs: Repository<EngineRuntimeConfigEntity>,
     private readonly registry: EngineRegistryService,
+    private readonly performanceReport: EnginePerformanceReportService,
   ) {}
 
   @Get()
@@ -179,5 +181,17 @@ export class EngineRuntimeController {
       })),
       arbitration: {},
     };
+  }
+  /** Per-strategy performance report (§11): realized, floating, costs, recovery, rejections, instruments. */
+  @Get('performance')
+  async performance(
+    @CurrentUser() principal: AuthenticatedPrincipal,
+    @Query('accountType') accountType?: 'DEMO' | 'LIVE',
+  ) {
+    const scope = accountType === 'DEMO' || accountType === 'LIVE' ? accountType : undefined;
+    return this.performanceReport.report({
+      userId: principal.userId,
+      accountType: scope,
+    });
   }
 }

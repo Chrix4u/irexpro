@@ -26,14 +26,14 @@ import type {
   AiSignalCandidate,
   StrategyResult,
 } from '../../../strategy/interfaces/strategy.interface';
-import type { AiSignalService } from '../../../ai/ai-signal.service';
-import type { ExecutionService } from '../../../execution/execution.service';
+import { AiSignalService } from '../../../ai/ai-signal.service';
+import { ExecutionService } from '../../../execution/execution.service';
 import { TradeCloseReason } from '../../../execution/entities/trade.entity';
 import { ENGINE_VERSIONS, type EngineCode } from '../engine-contracts';
-import type { EngineRegistryService } from '../engine-registry.service';
-import type { EngineConcurrencyService } from '../engine-concurrency.service';
-import type { ExitArbitrationService } from '../exit-arbitration.service';
-import type { EngineOwnershipGuard } from '../engine-ownership.guard';
+import { EngineRegistryService } from '../engine-registry.service';
+import { EngineConcurrencyService } from '../engine-concurrency.service';
+import { ExitArbitrationService } from '../exit-arbitration.service';
+import { EngineOwnershipGuard } from '../engine-ownership.guard';
 import { RseTickWindow } from './rse-tick-window';
 import { computeRseFeatures } from './rse-features';
 import {

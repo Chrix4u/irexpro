@@ -11,11 +11,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import type { ExecutionService } from '../../../execution/execution.service';
+import { ExecutionService } from '../../../execution/execution.service';
 import { TradeCloseReason } from '../../../execution/entities/trade.entity';
-import type { EngineRegistryService } from '../engine-registry.service';
-import type { ExitArbitrationService } from '../exit-arbitration.service';
-import type { EngineOwnershipGuard } from '../engine-ownership.guard';
+import { EngineRegistryService } from '../engine-registry.service';
+import { ExitArbitrationService } from '../exit-arbitration.service';
+import { EngineOwnershipGuard } from '../engine-ownership.guard';
 import {
   assessRecovery,
   type RecoveryLimits,
