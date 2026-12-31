@@ -952,7 +952,14 @@ async function main() {
              to_regprocedure('trading.heartbeat_account_runtime_worker(uuid,text)') IS NOT NULL AS worker_heartbeat_present,
              to_regprocedure('trading.retire_account_runtime_worker(uuid,text)') IS NOT NULL AS worker_retire_present,
              to_regprocedure('trading.route_account_runtime_owner(uuid,uuid)') IS NOT NULL AS worker_route_present,
-             to_regprocedure('trading.bootstrap_flat_account_runtime(uuid,uuid,text,bigint,uuid,text,timestamp with time zone,integer)') IS NOT NULL AS worker_bootstrap_present,
+             to_regprocedure('trading.bootstrap_flat_account_runtime(uuid,uuid,text,bigint,uuid,text,timestamp with time zone,integer,integer)') IS NOT NULL AS worker_bootstrap_present,
+             to_regprocedure('trading.prepare_account_runtime_handover(uuid,uuid,bigint,uuid,text,text,timestamp with time zone,integer)') IS NOT NULL AS credential_prepare_present,
+             EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='trading' AND table_name='account_runtime_ownership' AND column_name='candidate_credential_generation' AND data_type='integer') AS credential_binding_present,
+             (SELECT count(*)::int FROM trading.account_runtime_new_accounts) AS new_account_rows,
+             to_regprocedure('trading.claim_managed_new_accounts(uuid,text,bigint)') IS NOT NULL AS new_account_claim_present,
+             to_regprocedure('trading.admit_managed_new_account(uuid,uuid,uuid,text,bigint,integer,text,timestamp with time zone,integer)') IS NOT NULL AS new_account_admit_present,
+             to_regprocedure('trading.is_uninitialized_new_paper_account(uuid)') IS NOT NULL AS paper_init_proof_present,
+             EXISTS(SELECT 1 FROM information_schema.triggers WHERE event_object_schema='broker' AND event_object_table='broker_connections' AND trigger_name='stage_managed_new_account' AND event_manipulation='INSERT') AS new_account_stage_present,
              to_regprocedure('trading.lock_paper_runtime_proof(uuid)') IS NOT NULL AS paper_proof_present,
              (SELECT count(*)::int FROM trading.account_runtime_paper_dispatches) AS paper_dispatch_rows,
              to_regprocedure('trading.reserve_paper_order_runtime_operation(uuid,uuid,bigint,uuid,text)') IS NOT NULL AS paper_reserve_present,
@@ -981,7 +988,7 @@ async function main() {
              to_regprocedure('trading.settle_order_runtime_operation(uuid,uuid,bigint,uuid)') IS NOT NULL AS settle_order_present,
              to_regprocedure('trading.claim_account_runtime_operation_dispatch(uuid,uuid,bigint,uuid)') IS NOT NULL AS dispatch_claim_present,
              to_regprocedure('trading.claim_bound_order_runtime_dispatch(uuid,uuid,bigint,uuid,text,jsonb)') IS NOT NULL AS bound_claim_present,
-             to_regprocedure('trading.transfer_account_runtime_handover(uuid,uuid,bigint,uuid,text,timestamp with time zone)') IS NOT NULL AS transfer_present
+             to_regprocedure('trading.transfer_account_runtime_handover(uuid,uuid,bigint,uuid,text,timestamp with time zone,integer)') IS NOT NULL AS transfer_present
     `);
     assert(
       runtimeHandover.rows[0].ownership_rows === 0 &&
@@ -1002,6 +1009,13 @@ async function main() {
         runtimeHandover.rows[0].worker_retire_present === true &&
         runtimeHandover.rows[0].worker_route_present === true &&
         runtimeHandover.rows[0].worker_bootstrap_present === true &&
+        runtimeHandover.rows[0].credential_prepare_present === true &&
+        runtimeHandover.rows[0].credential_binding_present === true &&
+        runtimeHandover.rows[0].new_account_rows === 0 &&
+        runtimeHandover.rows[0].new_account_claim_present === true &&
+        runtimeHandover.rows[0].new_account_admit_present === true &&
+        runtimeHandover.rows[0].paper_init_proof_present === true &&
+        runtimeHandover.rows[0].new_account_stage_present === true &&
         runtimeHandover.rows[0].paper_proof_present === true &&
         runtimeHandover.rows[0].paper_dispatch_rows === 0 &&
         runtimeHandover.rows[0].paper_reserve_present === true &&
