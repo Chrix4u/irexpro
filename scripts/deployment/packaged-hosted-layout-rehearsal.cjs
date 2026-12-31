@@ -940,6 +940,9 @@ async function main() {
              (SELECT count(*)::int FROM trading.account_runtime_work_claims) AS work_rows,
              (SELECT count(*)::int FROM trading.account_runtime_lifecycle_receipts) AS lifecycle_rows,
              (SELECT count(*)::int FROM trading.account_runtime_credential_rotations) AS rotation_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_unassigned_credential_rotations) AS unassigned_rotation_rows,
+             to_regprocedure('trading.eligible_managed_unassigned_credential_rotation(uuid,uuid,uuid,text,integer)') IS NOT NULL AS unassigned_rotation_eligible,
+             to_regprocedure('trading.commit_managed_unassigned_credential_rotation(uuid,uuid,uuid,uuid,text,integer,text,text,text,text)') IS NOT NULL AS unassigned_rotation_commit,
              to_regprocedure('trading.enqueue_runtime_credential_rotation(uuid,uuid,text,uuid,text,bigint,uuid,uuid,integer,text,text,text,text)') IS NOT NULL AS rotation_enqueue_present,
              to_regprocedure('trading.consume_runtime_credential_rotation(uuid,uuid,text,bigint,uuid)') IS NOT NULL AS rotation_consume_present,
              to_regprocedure('trading.commit_runtime_credential_rotation(uuid,uuid,text,bigint,uuid,integer,text,text,text,text)') IS NOT NULL AS rotation_commit_present,
@@ -1008,6 +1011,9 @@ async function main() {
         runtimeHandover.rows[0].work_rows === 0 &&
         runtimeHandover.rows[0].lifecycle_rows === 0 &&
         runtimeHandover.rows[0].rotation_rows === 0 &&
+        runtimeHandover.rows[0].unassigned_rotation_rows === 0 &&
+        runtimeHandover.rows[0].unassigned_rotation_eligible === true &&
+        runtimeHandover.rows[0].unassigned_rotation_commit === true &&
         runtimeHandover.rows[0].rotation_enqueue_present === true &&
         runtimeHandover.rows[0].rotation_consume_present === true &&
         runtimeHandover.rows[0].rotation_commit_present === true &&

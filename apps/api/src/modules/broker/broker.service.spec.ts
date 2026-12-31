@@ -2298,6 +2298,79 @@ describe('BrokerService', () => {
           .fn()
           .mockResolvedValue({ positionCount: 0, pendingOrderCount: 1 }),
       });
+    it('allows only a marked never-admitted native account to rotate locally; no mutable adapter or legacy fallback', async () => {
+      const connectionId = randomUUID(),
+        userId = randomUUID(),
+        worker = randomUUID(),
+        sourceSha = 'c'.repeat(40);
+      const rotate = jest.fn();
+      Object.defineProperty(service, 'runtimeOrderOperations', { value: {} });
+      Object.defineProperty(service, 'runtimeDirectory', {
+        value: {
+          identity: { instanceId: worker, sourceSha },
+          route: jest.fn().mockResolvedValue(null),
+        },
+      });
+      Object.defineProperty(service, 'managedCredentialRotation', { value: { rotate } });
+      connectionRepo.findOne.mockResolvedValue({
+        ...liveConnection(),
+        id: connectionId,
+        userId,
+        credentialGeneration: 0,
+        status: BrokerConnectionStatus.DISCONNECTED,
+      });
+      const query = jest
+        .fn()
+        .mockResolvedValueOnce([{ result: false }])
+        .mockResolvedValueOnce([{ result: true }]);
+      const tx = { query: jest.fn().mockResolvedValue([{ result: true }]) };
+      const transaction = jest.fn(async (fn: (manager: unknown) => Promise<void>) => fn(tx));
+      Object.assign((connectionRepo as unknown as { manager: object }).manager, {
+        query,
+        transaction,
+      });
+      registry.createEphemeralAdapter.mockReturnValue({
+        setMode: jest.fn(),
+        testConnection: jest
+          .fn()
+          .mockResolvedValue({ success: true, accountId: '123456', accountType: BrokerMode.LIVE }),
+      });
+      const dto = {
+        brokerId: 'pepperstone-ctrader',
+        accountId: '123456',
+        accountType: BrokerMode.LIVE,
+        apiKey: 'fixture-new-secret',
+      };
+      await expect(service.rotateCredentials(connectionId, dto, userId)).rejects.toThrow(
+        'Broker account runtime owner unavailable',
+      );
+      expect(registry.createEphemeralAdapter).not.toHaveBeenCalled();
+      expect(transaction).not.toHaveBeenCalled();
+      await service.rotateCredentials(connectionId, dto, userId);
+      expect(query.mock.calls[1][1]).toEqual([connectionId, userId, worker, sourceSha, 0]);
+      expect(tx.query.mock.calls[0][0]).toContain('commit_managed_unassigned_credential_rotation');
+      expect(tx.query.mock.calls[0][1].slice(1, 6)).toEqual([
+        connectionId,
+        userId,
+        worker,
+        sourceSha,
+        0,
+      ]);
+      expect(JSON.stringify(tx.query.mock.calls)).not.toContain('fixture-new-secret');
+      expect(module.get(TradingAuthorityService).bumpGeneration).toHaveBeenCalledWith(
+        userId,
+        'BROKER_CREDENTIAL_ROTATED',
+        tx,
+      );
+      expect(
+        module.get(GrantInvalidationService).invalidateUserNewExposureAuthority,
+      ).toHaveBeenCalledWith(userId, 'BROKER_CREDENTIAL_ROTATED', tx);
+      expect(registry.getAdapterForConnection).not.toHaveBeenCalled();
+      expect(registry.releaseAdapterForConnection).not.toHaveBeenCalled();
+      expect(connectionRepo.update).not.toHaveBeenCalled();
+      expect(rotate).not.toHaveBeenCalled();
+    });
+
     it('rotates the exact sealed owner credential using a transactionally coupled authority update, never direct repository CAS', async () => {
       const connectionId = randomUUID(),
         userId = randomUUID(),

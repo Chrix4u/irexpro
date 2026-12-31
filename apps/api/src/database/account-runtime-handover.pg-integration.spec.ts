@@ -1361,6 +1361,148 @@ describe('account runtime handover — real PostgreSQL', () => {
       newOps.withAccountWork(paper, () => stateService.save(paper, initial)),
     ).rejects.toThrow(RuntimeOrderAdmissionError);
   });
+  it('rotates explicitly requested credentials of a never-admitted native account without implicit connect or adoption', async () => {
+    await query(
+      'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,broker_connection_id uuid)',
+    );
+    const native = randomUUID(),
+      legacy = randomUUID();
+    const insert = (id: string) =>
+      query(
+        "INSERT INTO broker.broker_connections(id,user_id,broker_id,account_id,account_type,status) VALUES($1,$2,'pepperstone-ctrader','123456','LIVE','DISCONNECTED')",
+        [id, fixtureUser],
+      );
+    await insert(legacy);
+    await fn(a, 'enable_managed_control_plane', [owner, oldSha, 2, bootstrapToken]);
+    await query('UPDATE trading.maintenance_admission SET operator_token=NULL WHERE id=1');
+    await insert(native);
+    const eligible = (id = native, user = fixtureUser, cred = 0) =>
+      fn(b, 'eligible_managed_unassigned_credential_rotation', [id, user, candidate, newSha, cred]);
+    const request = randomUUID(),
+      rotation = randomUUID();
+    const commit = (id = native, rotationId = rotation, cred = 0) =>
+      fn(b, 'commit_managed_unassigned_credential_rotation', [
+        rotationId,
+        id,
+        fixtureUser,
+        candidate,
+        newSha,
+        cred,
+        'aa'.repeat(40),
+        'bb'.repeat(12),
+        'cc'.repeat(16),
+        'env-key-v1',
+      ]);
+    expect(await eligible()).toEqual([{ result: true }]);
+    expect(await eligible(legacy)).toEqual([{ result: false }]);
+    expect(await eligible(native, otherUser)).toEqual([{ result: false }]);
+    await expect(commit(legacy)).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(b, 'request_managed_new_account_connect', [
+      native,
+      fixtureUser,
+      candidate,
+      newSha,
+      randomUUID(),
+    ]);
+    expect(await eligible()).toEqual([{ result: false }]);
+    await expect(commit()).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "UPDATE trading.account_runtime_new_accounts SET connect_expires_at=clock_timestamp()-interval '1 second' WHERE broker_connection_id=$1",
+      [native],
+    );
+    await a.startTransaction();
+    await fn(a, 'request_managed_new_account_connect', [
+      native,
+      fixtureUser,
+      candidate,
+      newSha,
+      request,
+    ]);
+    await fn(a, 'claim_managed_new_accounts', [owner, oldSha, 1]);
+    await b.startTransaction();
+    await b.query("SET LOCAL lock_timeout='150ms'");
+    await expect(commit()).rejects.toMatchObject({ code: '55P03' });
+    await b.rollbackTransaction();
+    await a.commitTransaction();
+    await expect(commit()).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'begin_managed_new_account_connect_dispatch', [
+      native,
+      fixtureUser,
+      owner,
+      oldSha,
+      1,
+      request,
+    ]);
+    await fn(a, 'finish_managed_new_account_connect', [
+      native,
+      fixtureUser,
+      owner,
+      oldSha,
+      1,
+      request,
+      'UNKNOWN',
+    ]);
+    await expect(
+      fn(b, 'request_managed_new_account_connect', [
+        native,
+        fixtureUser,
+        candidate,
+        newSha,
+        randomUUID(),
+      ]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    const oldSession = randomUUID();
+    await query('INSERT INTO trading.trading_sessions VALUES($1,$2)', [oldSession, native]);
+    await expect(commit()).rejects.toMatchObject({ code: 'PHO01' });
+    await query('DELETE FROM trading.trading_sessions WHERE id=$1', [oldSession]);
+    await b.startTransaction();
+    await commit();
+    await b.rollbackTransaction();
+    expect(await eligible()).toEqual([{ result: true }]);
+    await commit();
+    await expect(commit()).rejects.toMatchObject({ code: 'PHO01' });
+    expect(
+      await query(
+        'SELECT credential_generation,credential_status FROM broker.broker_connections WHERE id=$1',
+        [native],
+      ),
+    ).toEqual([{ credential_generation: 1, credential_status: 'ROTATED' }]);
+    expect(
+      await query(
+        'SELECT connect_request_state,connect_credential_generation,admitted_at FROM trading.account_runtime_new_accounts WHERE broker_connection_id=$1',
+        [native],
+      ),
+    ).toEqual([
+      { connect_request_state: 'UNKNOWN', connect_credential_generation: 0, admitted_at: null },
+    ]);
+    expect(
+      await query('SELECT * FROM trading.claim_managed_new_accounts($1,$2,$3)', [owner, oldSha, 1]),
+    ).toEqual([]);
+    const retry = randomUUID();
+    await fn(b, 'request_managed_new_account_connect', [
+      native,
+      fixtureUser,
+      candidate,
+      newSha,
+      retry,
+    ]);
+    expect(
+      (
+        await query('SELECT * FROM trading.claim_managed_new_accounts($1,$2,$3)', [
+          owner,
+          oldSha,
+          1,
+        ])
+      )[0],
+    ).toMatchObject({ connection_id: native, credential_gen: 1, initial_connect_request: retry });
+    expect(
+      await query(
+        'SELECT count(*)::int AS n FROM trading.account_runtime_ownership WHERE broker_connection_id=$1',
+        [native],
+      ),
+    ).toEqual([{ n: 0 }]);
+  });
+
   it('refuses delayed new-account admission after global ownership moves', async () => {
     await query(
       'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,broker_connection_id uuid)',

@@ -390,6 +390,9 @@ describe('managed application root shape', () => {
       jest
         .spyOn(broker, 'findConnectionById')
         .mockResolvedValue({ credentialGeneration: 3 } as never);
+      jest
+        .spyOn(runtime.directory, 'route')
+        .mockResolvedValue({ ...runtime.directory.identity, generation: 1 });
       const rotation = jest.spyOn(owner, 'rotate').mockResolvedValue({
         brokerConnectionId: account,
         status: 'ROTATED',

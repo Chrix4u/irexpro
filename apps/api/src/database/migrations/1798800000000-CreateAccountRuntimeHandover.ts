@@ -2076,6 +2076,82 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         RETURN erased;
       END $$
     `);
+    await q.query(`
+      CREATE TABLE trading.account_runtime_unassigned_credential_rotations (
+        request_id uuid PRIMARY KEY,
+        broker_connection_id uuid NOT NULL REFERENCES trading.account_runtime_new_accounts(broker_connection_id),
+        user_id uuid NOT NULL,
+        requester uuid NOT NULL,
+        requester_source_sha text NOT NULL,
+        previous_credential_generation integer NOT NULL CHECK(previous_credential_generation>=0 AND previous_credential_generation<2147483647),
+        committed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        UNIQUE(broker_connection_id,previous_credential_generation),
+        FOREIGN KEY(requester,requester_source_sha) REFERENCES trading.account_runtime_workers(instance_id,source_sha)
+      )
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.eligible_managed_unassigned_credential_rotation(account uuid,account_user uuid,sender uuid,sender_sha text,cred integer)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        -- Read-only preflight before an isolated new-credential validation.
+        -- Current owner routing may be unavailable, but an existing account
+        -- may never use this enrollment-only path as a fallback.
+        RETURN EXISTS(SELECT 1 FROM trading.account_runtime_workers w WHERE w.instance_id=sender AND w.source_sha=sender_sha AND w.state='READ_READY'
+          AND w.heartbeat_at BETWEEN statement_timestamp()-interval '30 seconds' AND statement_timestamp())
+          AND EXISTS(SELECT 1 FROM trading.account_runtime_control_plane c JOIN trading.account_runtime_workers w ON w.instance_id=c.owner_instance AND w.source_sha=c.owner_source_sha
+            WHERE c.id=1 AND w.state='READ_READY' AND w.heartbeat_at BETWEEN statement_timestamp()-interval '30 seconds' AND statement_timestamp())
+          AND EXISTS(SELECT 1 FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NULL)
+          AND EXISTS(SELECT 1 FROM trading.account_runtime_new_accounts n JOIN broker.broker_connections b
+            ON b.id=n.broker_connection_id AND b.user_id=n.user_id AND b.broker_id=n.broker_id AND b.account_id=n.account_id AND b.account_type::text=n.account_mode
+            WHERE n.broker_connection_id=account AND n.user_id=account_user AND n.admitted_at IS NULL AND n.broker_id IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader')
+              AND n.connect_request_state IS DISTINCT FROM 'CLAIMED'
+              AND (n.connect_request_state IS DISTINCT FROM 'REQUESTED' OR n.connect_expires_at<statement_timestamp())
+              AND b.deleted_at IS NULL AND b.status::text IN ('DISCONNECTED','ERROR','CONNECTED')
+              AND b.credential_generation=cred AND cred>=0 AND cred<2147483647
+              AND b.credential_refresh_lease_owner IS NULL AND b.credential_refresh_lease_expires_at IS NULL)
+          AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account)
+          AND NOT EXISTS(SELECT 1 FROM trading.trading_sessions s WHERE s.broker_connection_id=account)
+          AND NOT EXISTS(SELECT 1 FROM trading.trades t WHERE t.broker_connection_id=account)
+          AND NOT EXISTS(SELECT 1 FROM trading.orders o WHERE o.broker_connection_id=account);
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.commit_managed_unassigned_credential_rotation(request uuid,account uuid,account_user uuid,sender uuid,sender_sha text,cred integer,sealed text,sealed_iv text,sealed_tag text,sealed_key text)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        IF request IS NULL OR cred IS NULL OR cred<0 OR cred>=2147483647 OR sealed IS NULL OR length(sealed) NOT BETWEEN 2 AND 131072 OR length(sealed)%2<>0 OR sealed!~'^[a-f0-9]+$'
+          OR sealed_iv IS NULL OR sealed_iv!~'^[a-f0-9]{24}$' OR sealed_tag IS NULL OR sealed_tag!~'^[a-f0-9]{32}$' OR sealed_key IS DISTINCT FROM 'env-key-v1'
+        THEN RAISE EXCEPTION 'New account credential envelope refused' USING ERRCODE='PHO01'; END IF;
+        -- Serialize with global owner transfer, initial connection claim,
+        -- native admission and other credential commits. No provider
+        -- handshake or ownership/authorization change is performed here.
+        PERFORM 1 FROM trading.account_runtime_workers w WHERE w.instance_id=sender AND w.source_sha=sender_sha AND w.state='READ_READY'
+          AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'New account credential sender unavailable' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_control_plane c WHERE c.id=1 FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'New account global runtime unavailable' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NULL FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'New account maintenance hold' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_new_accounts n WHERE n.broker_connection_id=account AND n.user_id=account_user AND n.admitted_at IS NULL
+          AND n.connect_request_state IS DISTINCT FROM 'CLAIMED'
+          AND (n.connect_request_state IS DISTINCT FROM 'REQUESTED' OR n.connect_expires_at<clock_timestamp()) FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'New account rotation marker unavailable' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM broker.broker_connections b WHERE b.id=account AND b.user_id=account_user AND b.deleted_at IS NULL AND b.credential_generation=cred
+          AND b.credential_refresh_lease_owner IS NULL AND b.credential_refresh_lease_expires_at IS NULL FOR UPDATE;
+        IF NOT FOUND OR NOT trading.eligible_managed_unassigned_credential_rotation(account,account_user,sender,sender_sha,cred)
+        THEN RAISE EXCEPTION 'New account credential rotation scope unavailable' USING ERRCODE='PHO01'; END IF;
+        INSERT INTO trading.account_runtime_unassigned_credential_rotations(request_id,broker_connection_id,user_id,requester,requester_source_sha,previous_credential_generation)
+          VALUES(request,account,account_user,sender,sender_sha,cred) ON CONFLICT DO NOTHING;
+        IF NOT FOUND THEN RAISE EXCEPTION 'New account credential rotation replay refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE broker.broker_connections SET encrypted_credentials=sealed,credential_iv=sealed_iv,credential_tag=sealed_tag,encryption_key_id=sealed_key,credential_status='ROTATED',
+          credential_generation=cred+1,credential_refresh_lease_owner=NULL,credential_refresh_lease_expires_at=NULL,updated_at=clock_timestamp()
+          WHERE id=account AND user_id=account_user AND deleted_at IS NULL AND credential_generation=cred;
+        IF NOT FOUND THEN RAISE EXCEPTION 'New account credential generation changed' USING ERRCODE='PHO01'; END IF;
+        -- Keep the prior connection request intact as evidence. The old
+        -- generation can no longer dispatch; a fresh user connect is needed.
+        RETURN true;
+      END $$
+    `);
   }
 
   async down(_q: QueryRunner): Promise<void> {

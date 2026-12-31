@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -7,6 +8,7 @@ import {
   Optional,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
@@ -1554,16 +1556,82 @@ export class BrokerService {
       if (!this.managedCredentialRotation || !this.runtimeDirectory)
         throw new ConflictException('Broker runtime routing unavailable');
       const current = await this.findConnectionById(connectionId, userId);
-      await this.managedCredentialRotation.rotate(
-        userId,
-        connectionId,
-        current.credentialGeneration,
-        dto,
-        ipAddress,
+      const route = await this.runtimeDirectory.route(userId, connectionId);
+      if (route) {
+        await this.managedCredentialRotation.rotate(
+          userId,
+          connectionId,
+          current.credentialGeneration,
+          dto,
+          ipAddress,
+        );
+        return;
+      }
+      // Only a genuine never-admitted account may rotate here. An unavailable
+      // current owner, legacy account, held fence or active initial connect
+      // cannot fall through to ingress-side credentials or provider sessions.
+      const { instanceId, sourceSha } = this.runtimeDirectory.identity;
+      const preflight = [connectionId, userId, instanceId, sourceSha, current.credentialGeneration];
+      const eligible = await this.connectionRepo.manager.query(
+        'SELECT trading.eligible_managed_unassigned_credential_rotation($1,$2,$3,$4,$5) AS result',
+        preflight,
       );
+      if (!Array.isArray(eligible) || eligible.length !== 1 || eligible[0]?.result !== true)
+        throw new ConflictException('Broker account runtime owner unavailable');
+      const request = randomUUID();
+      await this.rotateCredentialsUnderAuthority(connectionId, dto, userId, ipAddress, {
+        expectedCredentialGeneration: current.credentialGeneration,
+        unassigned: true,
+        commit: async (encrypted) => {
+          try {
+            await this.commitManagedCredentialAuthority(
+              userId,
+              'SELECT trading.commit_managed_unassigned_credential_rotation($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS result',
+              [
+                request,
+                ...preflight,
+                encrypted.ciphertext,
+                encrypted.iv,
+                encrypted.tag,
+                encrypted.keyId,
+              ],
+            );
+          } catch (error) {
+            if ((error as { code?: string })?.code === 'PHO01')
+              throw new ConflictException('New broker account changed; refresh before retrying.');
+            throw new ServiceUnavailableException(
+              'Credential rotation result not confirmed. Refresh before retrying.',
+            );
+          }
+        },
+      });
       return;
     }
     return this.rotateCredentialsUnderAuthority(connectionId, dto, userId, ipAddress);
+  }
+
+  private async commitManagedCredentialAuthority(
+    userId: string,
+    sql: string,
+    params: unknown[],
+  ): Promise<void> {
+    await this.connectionRepo.manager.transaction(async (manager) => {
+      const result = await manager.query(sql, params);
+      if (!Array.isArray(result) || result.length !== 1 || result[0]?.result !== true)
+        throw new RuntimeOwnerCommandUnknown();
+      // Commit the same canonical invalidation atomically with the new
+      // credential generation; a failed authority update rolls it back.
+      await this.tradingAuthorityService.bumpGeneration(
+        userId,
+        'BROKER_CREDENTIAL_ROTATED',
+        manager,
+      );
+      await this.grantInvalidation.invalidateUserNewExposureAuthority(
+        userId,
+        'BROKER_CREDENTIAL_ROTATED',
+        manager,
+      );
+    });
   }
 
   /** Owner-only, one-shot consumption of the authenticated sealed request.
@@ -1616,33 +1684,11 @@ export class BrokerService {
           expectedCredentialGeneration: cred,
           commit: async (encrypted) => {
             commitStarted = true;
-            await this.connectionRepo.manager.transaction(async (manager) => {
-              const result = await manager.query(
-                'SELECT trading.commit_runtime_credential_rotation($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS result',
-                [
-                  ...params,
-                  cred,
-                  encrypted.ciphertext,
-                  encrypted.iv,
-                  encrypted.tag,
-                  encrypted.keyId,
-                ],
-              );
-              if (!Array.isArray(result) || result.length !== 1 || result[0]?.result !== true)
-                throw new RuntimeOwnerCommandUnknown();
-              // Keep the same canonical authority invalidation, but commit it
-              // atomically with the credential generation and rotation receipt.
-              await this.tradingAuthorityService.bumpGeneration(
-                userId,
-                'BROKER_CREDENTIAL_ROTATED',
-                manager,
-              );
-              await this.grantInvalidation.invalidateUserNewExposureAuthority(
-                userId,
-                'BROKER_CREDENTIAL_ROTATED',
-                manager,
-              );
-            });
+            await this.commitManagedCredentialAuthority(
+              userId,
+              'SELECT trading.commit_runtime_credential_rotation($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS result',
+              [...params, cred, encrypted.ciphertext, encrypted.iv, encrypted.tag, encrypted.keyId],
+            );
             committed = true;
           },
         },
@@ -1677,6 +1723,7 @@ export class BrokerService {
     ipAddress?: string,
     managed?: {
       expectedCredentialGeneration: number;
+      unassigned?: boolean;
       commit: (encrypted: EncryptedCredentialBundle) => Promise<void>;
     },
   ): Promise<void> {
@@ -1851,6 +1898,7 @@ export class BrokerService {
     // session lease. Release only this connection's context after persistence;
     // do not tear down healthy connections or change suspension/authorization.
     if (
+      !managed?.unassigned &&
       isCtraderRotation &&
       [
         BrokerConnectionStatus.ERROR,
