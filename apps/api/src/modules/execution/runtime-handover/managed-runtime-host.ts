@@ -1,0 +1,51 @@
+import { Injectable } from '@nestjs/common';
+import { ManagedRuntimeComposition } from './managed-runtime-composition';
+import { TradeReconciliationCycle } from '../jobs/trade-reconciliation.job';
+import { M1TacticalSchedulerService } from '../../ai/m1-tactical-scheduler.service';
+import { VpsForexSignalCollectorService } from '../../ai/vps-forex-signal-collector.service';
+import { LiveDemoProfitProtectionService } from '../reconciliation/live-demo-profit-protection.service';
+import { TradingService } from '../../trading/trading.service';
+import {
+  BrokerHealthCheckCycle,
+  BROKER_HEALTH_CHECK_INTERVAL_MS,
+} from '../../broker/jobs/broker-health-check.job';
+import { ExecutionService } from '../execution.service';
+import { TradeCloseReason } from '../entities/trade.entity';
+
+/** Explicit lifecycle for the actual injected service instances. No auto
+ * startup/onModuleInit and no shutdown hook capable of killing an owner.
+ * The managed supervisor may call this only after full graph isolation,
+ * native read readiness, and transport authorization are certified. */
+@Injectable()
+export class ManagedRuntimeHost {
+  constructor(
+    private readonly runtime: ManagedRuntimeComposition,
+    private readonly reconciliation: TradeReconciliationCycle,
+    private readonly scanner: M1TacticalSchedulerService,
+    private readonly profit: LiveDemoProfitProtectionService,
+    private readonly trading: TradingService,
+    private readonly health: BrokerHealthCheckCycle,
+    private readonly execution: ExecutionService,
+    private readonly vpsScanner: VpsForexSignalCollectorService,
+  ) {}
+
+  async startReadReady(): Promise<void> {
+    await this.runtime.startReadReady({
+      reconcile: () => this.reconciliation.runManagedCycle(),
+      scan: this.scanner.getManagedCycle(),
+      vpsScanner: this.vpsScanner.getManagedCycle(),
+      profit: this.profit.getManagedCycle(),
+      schedulerRecovery: this.trading.getManagedSchedulerRecoveryCycle(),
+      health: {
+        intervalMs: BROKER_HEALTH_CHECK_INTERVAL_MS,
+        run: () => this.health.runManagedCycle(),
+      },
+      close: (tradeId, userId) =>
+        this.execution.closeTrade(tradeId, userId, TradeCloseReason.KILL_SWITCH_FORCE_CLOSE),
+    });
+  }
+
+  async retireAndStop(): Promise<void> {
+    await this.runtime.retireAndStop();
+  }
+}

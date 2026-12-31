@@ -131,6 +131,6 @@ import { ExternalSignalApiKeyGuard } from '../../common/guards/external-signal-a
     },
     M1TacticalSchedulerService,
   ],
-  exports: [AiService, AiSignalService],
+  exports: [AiService, AiSignalService, M1TacticalSchedulerService, VpsForexSignalCollectorService],
 })
 export class AiModule {}

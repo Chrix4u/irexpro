@@ -27,6 +27,7 @@ interface ManagedRuntimeCycles {
   reconcile(): Promise<unknown>;
   /** Owner-scoped cycles from the actual injected scheduler services. */
   scan: ManagedScheduledCycle;
+  vpsScanner: ManagedScheduledCycle;
   profit: ManagedScheduledCycle;
   schedulerRecovery: ManagedScheduledCycle;
   health: ManagedScheduledCycle;
@@ -38,6 +39,7 @@ type RuntimeCycle =
   | 'emergency'
   | 'reconciliation'
   | 'scan'
+  | 'vpsScanner'
   | 'profit'
   | 'schedulerRecovery'
   | 'health';
@@ -85,6 +87,8 @@ export class ManagedRuntimeComposition {
       typeof cycles?.reconcile !== 'function' ||
       typeof cycles?.close !== 'function' ||
       typeof cycles?.scan?.run !== 'function' ||
+      typeof cycles?.vpsScanner?.run !== 'function' ||
+      cycles.vpsScanner.intervalMs !== 15_000 ||
       typeof cycles?.profit?.run !== 'function' ||
       typeof cycles?.schedulerRecovery?.run !== 'function' ||
       typeof cycles?.health?.run !== 'function' ||
@@ -117,6 +121,11 @@ export class ManagedRuntimeComposition {
       new ManagedReconciliationLoop(reconcile, 60_000, () => this.report('reconciliation')),
       new ManagedReconciliationLoop(cycles.scan.run.bind(cycles.scan), cycles.scan.intervalMs, () =>
         this.report('scan'),
+      ),
+      new ManagedReconciliationLoop(
+        cycles.vpsScanner.run.bind(cycles.vpsScanner),
+        cycles.vpsScanner.intervalMs,
+        () => this.report('vpsScanner'),
       ),
       new ManagedReconciliationLoop(
         cycles.schedulerRecovery.run.bind(cycles.schedulerRecovery),

@@ -1,8 +1,20 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { v5 as uuidv5 } from 'uuid';
 import { AiSignalService } from './ai-signal.service';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+  type RuntimeWorkClaim,
+} from '../execution/runtime-handover/order-runtime-operation.service';
 import { ExecutionService } from '../execution/execution.service';
 import { ExecutionMode } from '../execution/interfaces/execution-authority';
 import { SIGNAL_MAX_AGE_MS } from '../execution/orchestration/signal-identity.gate';
@@ -1047,6 +1059,8 @@ export class VpsForexSignalCollectorService implements OnModuleInit, OnModuleDes
   private timer: NodeJS.Timeout | null = null;
   private startupTimer: NodeJS.Timeout | null = null;
   private startupPrimePromise: Promise<void> | null = null;
+  private managedInitializedGeneration: number | null = null;
+  private managedCycleRunning = false;
   private destroyed = false;
   private running = false;
   private lastSlot: string | null = null;
@@ -1147,13 +1161,55 @@ export class VpsForexSignalCollectorService implements OnModuleInit, OnModuleDes
     @Optional()
     private readonly adaptivePredictionCalibration?: AdaptivePredictionCalibrationService,
     @Optional() private readonly providerQuoteCandleStore?: ProviderQuoteCandleStoreService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {}
 
   async onModuleInit(): Promise<void> {
     this.destroyed = false;
+    if (this.runtimeOrderOperations) {
+      // Local cache claim only (no provider read, DB, scheduler mutation or
+      // timer). Prevent PAPER synthetic fallback while candidate is waiting.
+      const connectionId = this.connectionId();
+      if (this.enabled() && connectionId) this.livePaperMarket.registerLiveConnection(connectionId);
+      return;
+    }
+    await this.initializeScanner(false);
+  }
+
+  getManagedCycle() {
+    if (!this.runtimeOrderOperations) throw new Error('Managed VPS collector unavailable');
+    return Object.freeze({ intervalMs: 15_000, run: () => this.runManagedCycle() });
+  }
+
+  private async runManagedCycle(now = new Date()): Promise<void> {
+    const operations = this.runtimeOrderOperations;
+    if (!operations || this.managedCycleRunning || this.destroyed || !this.enabled()) return;
+    const connectionId = this.connectionId();
+    if (!connectionId) return;
+    this.managedCycleRunning = true;
+    let claim: RuntimeWorkClaim | undefined;
+    try {
+      claim = await operations.beginAccountWork(connectionId);
+      if (claim.generation !== this.managedInitializedGeneration) {
+        if (await this.initializeScanner(true))
+          this.managedInitializedGeneration = claim.generation;
+        return;
+      }
+      await this.maybeCollectUnderWork(now);
+    } catch {
+      this.logger.debug('Managed VPS collector deferred under account ownership fence');
+    } finally {
+      if (claim) await operations.finishAccountWork(claim);
+      this.managedCycleRunning = false;
+    }
+  }
+
+  private async initializeScanner(managed: boolean): Promise<boolean> {
     if (!this.enabled()) {
       this.logger.log('VPS six-pair forex scanner disabled');
-      return;
+      return false;
     }
     const apiKey = this.apiKey();
     const userId = this.userId();
@@ -1162,7 +1218,7 @@ export class VpsForexSignalCollectorService implements OnModuleInit, OnModuleDes
       this.logger.error(
         'VPS forex scanner enabled but production evidence configuration is incomplete; scanner remains fail-closed',
       );
-      return;
+      return false;
     }
     // Claim the exact PAPER connection immediately so no restored live position
     // can fall back to the historical/default simulator during boot. Until the
@@ -1189,11 +1245,11 @@ export class VpsForexSignalCollectorService implements OnModuleInit, OnModuleDes
     } catch (error) {
       // Fail closed for signal publication: market collection may initialize,
       // but no scanner signal should compete with an unverified scheduler.
-      this.livePaperMarket.unregisterLiveConnection(connectionId);
+      if (!managed) this.livePaperMarket.unregisterLiveConnection(connectionId);
       this.logger.error(
         `VPS scanner could not isolate legacy scheduler; scanner remains disabled: ${(error as Error).message}`,
       );
-      return;
+      return false;
     }
 
     try {
@@ -1210,14 +1266,24 @@ export class VpsForexSignalCollectorService implements OnModuleInit, OnModuleDes
         // quote/risk path remains fail-closed until this prime actually succeeds.
         const startupPrime = this.primeStartupMarketData(apiKey, userId, connectionId);
         this.startupPrimePromise = startupPrime;
-        void startupPrime.finally(() => {
-          if (this.startupPrimePromise === startupPrime) this.startupPrimePromise = null;
-        });
+        if (managed) {
+          // No detached provider/heartbeat work may outlive the work receipt.
+          try {
+            await startupPrime;
+          } finally {
+            if (this.startupPrimePromise === startupPrime) this.startupPrimePromise = null;
+          }
+        } else {
+          void startupPrime.finally(() => {
+            if (this.startupPrimePromise === startupPrime) this.startupPrimePromise = null;
+          });
+        }
       }
     } catch (error) {
       this.logger.error(
         `VPS startup state restore failed; live PAPER remains fail-closed: ${(error as Error).message}`,
       );
+      if (managed) return false;
     }
 
     this.logger.log(
@@ -1225,10 +1291,12 @@ export class VpsForexSignalCollectorService implements OnModuleInit, OnModuleDes
         `legacyExecutionFrozen=${LEGACY_V7_EXECUTION_FROZEN} paperExecution=${MULTI_MODEL_PAPER_EXECUTION_ENABLED} ` +
         `cadence=${COLLECTION_CADENCE_MINUTES}m timeframe=M5 marketHours=FX_24X5_SUN21_FRI21_UTC`,
     );
+    if (managed) return true;
     this.timer = setInterval(() => void this.maybeCollect(), 15_000);
     this.timer.unref?.();
     this.startupTimer = setTimeout(() => void this.maybeCollect(), 2_000);
     this.startupTimer.unref?.();
+    return true;
   }
 
   private async primeStartupMarketData(
@@ -1524,6 +1592,11 @@ export class VpsForexSignalCollectorService implements OnModuleInit, OnModuleDes
   }
 
   async maybeCollect(now = new Date()): Promise<void> {
+    if (this.runtimeOrderOperations) return this.runManagedCycle(now);
+    return this.maybeCollectUnderWork(now);
+  }
+
+  private async maybeCollectUnderWork(now: Date): Promise<void> {
     if (this.destroyed || this.startupPrimePromise) return;
     if (this.providerCooldownUntil && this.providerCooldownUntil.getTime() <= now.getTime()) {
       this.providerCooldownUntil = null;
@@ -1537,7 +1610,8 @@ export class VpsForexSignalCollectorService implements OnModuleInit, OnModuleDes
     if (this.lastSlot === slot) return;
     this.lastSlot = slot;
     try {
-      await this.collectOnce();
+      if (this.runtimeOrderOperations) await this.collectOnceUnderWork();
+      else await this.collectOnce();
       this.nextCollectionAttemptAt = 0;
     } catch (error) {
       const retrySafeCode = (error as { code?: string }).code;
@@ -1585,6 +1659,11 @@ export class VpsForexSignalCollectorService implements OnModuleInit, OnModuleDes
   }
 
   async collectOnce(fetchImpl: typeof fetch = fetch): Promise<void> {
+    if (this.runtimeOrderOperations) throw new Error('Managed VPS collector requires owner cycle');
+    return this.collectOnceUnderWork(fetchImpl);
+  }
+
+  private async collectOnceUnderWork(fetchImpl: typeof fetch = fetch): Promise<void> {
     if (this.running) return;
     this.running = true;
     try {

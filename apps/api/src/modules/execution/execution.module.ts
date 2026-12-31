@@ -229,6 +229,9 @@ import { DemoProtectedProfitRunnerOrchestrator } from './reconciliation/demo-pro
   ],
   exports: [
     ExecutionService,
+    TradeReconciliationCycle,
+    LiveDemoProfitProtectionService,
+    ExecutionExpiryCycle,
     TradeIntentService,
     AllocationService,
     PositionSizingService,

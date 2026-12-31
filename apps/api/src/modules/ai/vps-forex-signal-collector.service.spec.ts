@@ -4244,6 +4244,68 @@ describe('VpsForexSignalCollectorService', () => {
     expect((collector as any).lastEnsembleDecision.instrument).toBe('EURUSD');
   });
 
+  it('managed candidate boot never stops the predecessor scheduler or starts a collection timer; exact owner work initializes once', async () => {
+    const live = new LivePaperMarketDataService();
+    const aiEngine = aiEngineClientMock();
+    const execution = {
+      getActiveSession: jest.fn().mockResolvedValue({
+        id: 'session-1',
+        brokerConnectionId: 'conn-1',
+        executionMode: ExecutionMode.PAPER_ONLY,
+      }),
+    } as unknown as ExecutionService;
+    const collector = createCollector(
+      config({
+        'vpsForexScanner.enabled': true,
+        'vpsForexScanner.apiKey': 'real-key-fixture',
+        'vpsForexScanner.userId': 'user-1',
+        'vpsForexScanner.brokerConnectionId': 'conn-1',
+      }),
+      { receiveSignal: jest.fn() } as unknown as AiSignalService,
+      execution,
+      {} as BrokerService,
+      live,
+      aiEngine,
+    );
+    const claim = { connectionId: 'conn-1', generation: 2, workId: 'fixture' };
+    const runtime = {
+      beginAccountWork: jest
+        .fn()
+        .mockRejectedValueOnce(new Error('not owner'))
+        .mockResolvedValue(claim),
+      finishAccountWork: jest.fn().mockResolvedValue(undefined),
+    };
+    Object.defineProperty(collector, 'runtimeOrderOperations', { value: runtime });
+    const prime = jest
+      .spyOn(collector as any, 'primeStartupMarketData')
+      .mockResolvedValue(undefined);
+    const restore = jest
+      .spyOn(collector as any, 'restorePublishedOpportunities')
+      .mockResolvedValue(undefined);
+    jest.spyOn(collector as any, 'marketSchedule').mockReturnValue({ paused: false });
+    const timer = jest.spyOn(global, 'setInterval');
+    try {
+      await collector.onModuleInit();
+      expect(timer).not.toHaveBeenCalled();
+      expect(aiEngine.notifySessionStopped).not.toHaveBeenCalled();
+      expect(prime).not.toHaveBeenCalled();
+      const cycle = collector.getManagedCycle();
+      expect(cycle.intervalMs).toBe(15000);
+      await cycle.run();
+      expect(aiEngine.notifySessionStopped).not.toHaveBeenCalled();
+      await expect(collector.collectOnce()).rejects.toThrow();
+      await cycle.run();
+      expect(aiEngine.notifySessionStopped).toHaveBeenCalledWith({ tradingSessionId: 'session-1' });
+      expect(prime).toHaveBeenCalledTimes(1);
+      expect(restore).toHaveBeenCalledTimes(1);
+      expect(runtime.finishAccountWork).toHaveBeenCalledWith(claim);
+      expect(timer).not.toHaveBeenCalled();
+    } finally {
+      timer.mockRestore();
+      collector.onModuleDestroy();
+    }
+  });
+
   it('does not block API bootstrap while startup market priming is unresolved', async () => {
     const live = new LivePaperMarketDataService();
     const collector = createCollector(

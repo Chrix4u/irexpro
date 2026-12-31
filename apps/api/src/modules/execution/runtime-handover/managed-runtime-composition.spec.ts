@@ -12,6 +12,7 @@ import { MANAGED_EMERGENCY_TARGETS } from './managed-emergency-target.service';
 import { AccountRuntimeWorkerDirectory } from './account-runtime-worker-directory';
 
 const safetyCycles = () => ({
+  vpsScanner: { intervalMs: 15000, run: jest.fn().mockResolvedValue(undefined) },
   health: { intervalMs: 60000, run: jest.fn().mockResolvedValue(undefined) },
   scan: { intervalMs: 15000, run: jest.fn().mockResolvedValue(undefined) },
   profit: { intervalMs: 5000, run: jest.fn().mockResolvedValue(undefined) },
@@ -94,6 +95,7 @@ describe('managed runtime composition', () => {
       expect(close).not.toHaveBeenCalled();
       expect(safety.profit.run).toHaveBeenCalledTimes(3);
       expect(safety.scan.run).toHaveBeenCalledTimes(1);
+      expect(safety.vpsScanner.run).toHaveBeenCalledTimes(1);
       expect(safety.health.run).toHaveBeenCalledTimes(1);
       const stopped = runtime.retireAndStop();
       finish();
@@ -103,6 +105,7 @@ describe('managed runtime composition', () => {
       expect(query).toHaveBeenCalledTimes(count);
       expect(safety.profit.run).toHaveBeenCalledTimes(3);
       expect(safety.scan.run).toHaveBeenCalledTimes(1);
+      expect(safety.vpsScanner.run).toHaveBeenCalledTimes(1);
       expect(safety.health.run).toHaveBeenCalledTimes(1);
     });
 

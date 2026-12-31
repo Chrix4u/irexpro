@@ -30,10 +30,9 @@ export class TradeReconciliationProducer implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    // A managed composition must never register this legacy producer. Fail
-    // startup before Redis mutation if a configuration accidentally does so.
-    if (this.runtimeOrderOperations)
-      throw new Error('Managed reconciliation cannot schedule the legacy queue');
+    // Managed root disables BullMQ worker registration. The explicit local
+    // reconciliation cycle replaces automatic Redis repeatable scheduling.
+    if (this.runtimeOrderOperations) return;
     try {
       // Remove any stale repeatable jobs from previous deployments
       const existing = await this.reconciliationQueue.getRepeatableJobs();

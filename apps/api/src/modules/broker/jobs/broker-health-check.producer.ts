@@ -1,6 +1,10 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../../execution/runtime-handover/order-runtime-operation.service';
 import { BROKER_HEALTH_QUEUE, BROKER_HEALTH_JOB } from './broker-health-check.job';
 
 /** Health check interval in milliseconds (default: 60 seconds) */
@@ -21,9 +25,14 @@ export class BrokerHealthCheckProducer implements OnModuleInit {
   constructor(
     @InjectQueue(BROKER_HEALTH_QUEUE)
     private readonly healthQueue: Queue,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {}
 
   async onModuleInit() {
+    // Managed root disables BullMQ registration; local owned/global cycles replace this producer.
+    if (this.runtimeOrderOperations) return;
     await this.scheduleHealthCheck();
   }
 

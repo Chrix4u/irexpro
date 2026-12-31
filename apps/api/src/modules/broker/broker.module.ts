@@ -163,6 +163,8 @@ import { HostedMt5Controller, HostedMt5WorkerController } from './direct-mt5/hos
   ],
   exports: [
     BrokerService,
+    BrokerHealthCheckCycle,
+    BrokerLinkOutboxService,
     // Round 6: exported so RiskModule (and the trading session start path)
     // can resolve fresh exact-connection snapshots for NEW-exposure authority.
     BrokerAccountSnapshotService,
