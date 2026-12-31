@@ -52,11 +52,18 @@ describe('all 8 engine enable/disable combinations operate concurrently without 
   it.each(combos)(
     'STANDARD=%s RSE=%s ESE=%s — registry resolves every combination independently',
     (std, rse, ese) => {
-      const svc = new EngineRegistryService(fakeRepoFor({ STANDARD_AI: std, RAPID_SCALPING: rse, EXTENDED_SCALPING: ese }));
+      const svc = new EngineRegistryService(
+        fakeRepoFor({ STANDARD_AI: std, RAPID_SCALPING: rse, EXTENDED_SCALPING: ese }),
+      );
       const states = svc.resolveOne;
       const standard = svc.resolveOne('STANDARD_AI', row('STANDARD_AI', std), SESSION_OK, 1);
       const rapid = svc.resolveOne('RAPID_SCALPING', row('RAPID_SCALPING', rse), SESSION_OK, 2);
-      const extended = svc.resolveOne('EXTENDED_SCALPING', row('EXTENDED_SCALPING', ese), SESSION_OK, 3);
+      const extended = svc.resolveOne(
+        'EXTENDED_SCALPING',
+        row('EXTENDED_SCALPING', ese),
+        SESSION_OK,
+        3,
+      );
 
       // STANDARD_AI: enabled → ACTIVE (existing pipeline), disabled → DRAINING (has positions).
       expect(standard.effectiveStatus).toBe(std ? 'ACTIVE' : 'DRAINING');
@@ -127,9 +134,16 @@ describe('toggle changes during active positions (drain semantics, §10)', () =>
   });
 
   it('switching RSE OFF mid-flight: positions still managed (DRAINING), entries stop, ESE unaffected', () => {
-    const svc = new EngineRegistryService(fakeRepoFor({ STANDARD_AI: true, RAPID_SCALPING: false, EXTENDED_SCALPING: true }));
+    const svc = new EngineRegistryService(
+      fakeRepoFor({ STANDARD_AI: true, RAPID_SCALPING: false, EXTENDED_SCALPING: true }),
+    );
     const rapid = svc.resolveOne('RAPID_SCALPING', row('RAPID_SCALPING', false), SESSION_OK, 2);
-    const extended = svc.resolveOne('EXTENDED_SCALPING', row('EXTENDED_SCALPING', true), SESSION_OK, 1);
+    const extended = svc.resolveOne(
+      'EXTENDED_SCALPING',
+      row('EXTENDED_SCALPING', true),
+      SESSION_OK,
+      1,
+    );
 
     expect(rapid.effectiveStatus).toBe('DRAINING');
     expect(svc.newEntriesAllowed(rapid)).toBe(false);
@@ -158,7 +172,9 @@ describe('toggle changes during active positions (drain semantics, §10)', () =>
   });
 
   it('disabling ALL three engines is legal: every engine drains, nothing new opens', () => {
-    const svc = new EngineRegistryService(fakeRepoFor({ STANDARD_AI: false, RAPID_SCALPING: false, EXTENDED_SCALPING: false }));
+    const svc = new EngineRegistryService(
+      fakeRepoFor({ STANDARD_AI: false, RAPID_SCALPING: false, EXTENDED_SCALPING: false }),
+    );
     for (const engine of ['STANDARD_AI', 'RAPID_SCALPING', 'EXTENDED_SCALPING'] as const) {
       const state = svc.resolveOne(engine, row(engine, false), SESSION_OK, 1);
       expect(state.effectiveStatus).toBe('DRAINING');
@@ -179,10 +195,14 @@ describe('toggle changes during active positions (drain semantics, §10)', () =>
       return r;
     });
     const repo = {
-      findOne: jest.fn(async ({ where }: { where: Record<string, string> }) =>
-        rows.find(
-          (r) => r.userId === where.userId && r.accountType === where.accountType && r.engine === where.engine,
-        ) ?? null,
+      findOne: jest.fn(
+        async ({ where }: { where: Record<string, string> }) =>
+          rows.find(
+            (r) =>
+              r.userId === where.userId &&
+              r.accountType === where.accountType &&
+              r.engine === where.engine,
+          ) ?? null,
       ),
       find: jest.fn(async ({ where }: { where: Record<string, string> }) =>
         rows.filter((r) => r.accountType === where.accountType),
@@ -191,7 +211,14 @@ describe('toggle changes during active positions (drain semantics, §10)', () =>
     const svc = new EngineRegistryService(repo);
 
     const demoStates = await svc.resolveEngines('u1', 'DEMO', SESSION_OK, {});
-    expect(demoStates.every((s) => s.effectiveStatus === 'ACTIVE' || s.engine === 'RAPID_SCALPING' || s.engine === 'EXTENDED_SCALPING')).toBe(true);
+    expect(
+      demoStates.every(
+        (s) =>
+          s.effectiveStatus === 'ACTIVE' ||
+          s.engine === 'RAPID_SCALPING' ||
+          s.engine === 'EXTENDED_SCALPING',
+      ),
+    ).toBe(true);
     // No LIVE rows exist → LIVE falls back to per-engine defaults.
     const liveStates = await svc.resolveEngines('u1', 'LIVE', SESSION_OK, {});
     expect(liveStates.find((s) => s.engine === 'STANDARD_AI')?.userEnabled).toBe(true);
@@ -203,10 +230,14 @@ describe('toggle changes during active positions (drain semantics, §10)', () =>
 function fakeRepoFor(enabled: Record<EngineCode, boolean>) {
   const rows = (Object.keys(enabled) as EngineCode[]).map((engine) => row(engine, enabled[engine]));
   return {
-    findOne: jest.fn(async ({ where }: { where: Record<string, string> }) =>
-      rows.find(
-        (r) => r.userId === where.userId && r.accountType === where.accountType && r.engine === where.engine,
-      ) ?? null,
+    findOne: jest.fn(
+      async ({ where }: { where: Record<string, string> }) =>
+        rows.find(
+          (r) =>
+            r.userId === where.userId &&
+            r.accountType === where.accountType &&
+            r.engine === where.engine,
+        ) ?? null,
     ),
     find: jest.fn(async ({ where }: { where: Record<string, string> }) =>
       rows.filter((r) => r.accountType === where.accountType),

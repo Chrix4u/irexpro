@@ -22,14 +22,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import type { AiSignalCandidate, StrategyResult } from '../../../strategy/interfaces/strategy.interface';
+import type {
+  AiSignalCandidate,
+  StrategyResult,
+} from '../../../strategy/interfaces/strategy.interface';
 import type { AiSignalService } from '../../../ai/ai-signal.service';
 import type { ExecutionService } from '../../../execution/execution.service';
 import { TradeCloseReason } from '../../../execution/entities/trade.entity';
-import {
-  ENGINE_VERSIONS,
-  type EngineCode,
-} from '../engine-contracts';
+import { ENGINE_VERSIONS, type EngineCode } from '../engine-contracts';
 import type { EngineRegistryService } from '../engine-registry.service';
 import type { EngineConcurrencyService } from '../engine-concurrency.service';
 import type { ExitArbitrationService } from '../exit-arbitration.service';
@@ -42,10 +42,7 @@ import {
   RSE_NEUTRAL_HTF,
   type RseHtfContext,
 } from './rse-entry-policy';
-import {
-  evaluateRseHarvest,
-  type RseHarvestCostEstimate,
-} from './rse-harvest-policy';
+import { evaluateRseHarvest, type RseHarvestCostEstimate } from './rse-harvest-policy';
 import { RseDecisionEvidenceEntity, type RseEvidenceKind } from './rse-evidence.entity';
 
 export const RSE_ENGINE_CODE: EngineCode = 'RAPID_SCALPING';
@@ -204,7 +201,10 @@ export class RseEngineService {
     if (rt.window.isStale(tsMs)) return; // stale feed never trades
     if (tsMs < rt.cooldownUntilMs) return;
 
-    const features = computeRseFeatures(rt.window.recent(tsMs, RSE_FEATURE_WINDOW_MS), RSE_FEATURE_WINDOW_MS);
+    const features = computeRseFeatures(
+      rt.window.recent(tsMs, RSE_FEATURE_WINDOW_MS),
+      RSE_FEATURE_WINDOW_MS,
+    );
     if (!features) return;
     const decision = evaluateRseEntry(
       features,
@@ -215,11 +215,17 @@ export class RseEngineService {
 
     this.stats.entriesQualified += 1;
     const decisionId = createHash('sha256')
-      .update(`rse-entry:${context.userId}:${instrument}:${decision.direction}:${Math.floor(tsMs / 1000)}`)
+      .update(
+        `rse-entry:${context.userId}:${instrument}:${decision.direction}:${Math.floor(tsMs / 1000)}`,
+      )
       .digest('hex');
 
     // Scalping discipline: one open position per instrument for this engine.
-    if (context.openPositions.some((p) => p.instrument === instrument && p.engineCode === 'RAPID_SCALPING')) {
+    if (
+      context.openPositions.some(
+        (p) => p.instrument === instrument && p.engineCode === 'RAPID_SCALPING',
+      )
+    ) {
       return;
     }
 
@@ -373,7 +379,12 @@ export class RseEngineService {
     quote: RseQuote | null,
     costs: RseHarvestCostEstimate,
     config: {
-      profitTarget: { mode: 'FIXED_MONETARY' | 'RISK_ADJUSTED' | 'ADAPTIVE'; fixedNetTarget: string; riskFraction: number; adaptiveGivebackMultiple: number };
+      profitTarget: {
+        mode: 'FIXED_MONETARY' | 'RISK_ADJUSTED' | 'ADAPTIVE';
+        fixedNetTarget: string;
+        riskFraction: number;
+        adaptiveGivebackMultiple: number;
+      };
       harvestWindowSeconds: number;
       accountType: 'DEMO' | 'LIVE';
     },
@@ -457,20 +468,29 @@ export class RseEngineService {
         operatingMode: mode,
         instrument: position.instrument,
         kind: 'HARVEST',
-        payload: { tradeId: position.tradeId, action: 'RECORDED_ONLY_NO_ORDER', rationale: evaluation.rationale },
+        payload: {
+          tradeId: position.tradeId,
+          action: 'RECORDED_ONLY_NO_ORDER',
+          rationale: evaluation.rationale,
+        },
         createdAt: new Date(nowMs),
       });
       return 'HARVEST';
     }
-    await this.execution.closeTrade(position.tradeId, position.userId, TradeCloseReason.AI_CLOSE_SIGNAL, {
-      source: 'AI_EXIT_ORCHESTRATOR' as const,
-      reasonCode: 'RSE_HARVEST_NET_TARGET',
-      decisionSignalId: arbitration.decisionId,
-      strategyCode: RSE_STRATEGY_CODE,
-      modelVersion: ENGINE_VERSIONS.RAPID_SCALPING,
-      confidenceScore: 1,
-      decisionAt: new Date(nowMs).toISOString(),
-    });
+    await this.execution.closeTrade(
+      position.tradeId,
+      position.userId,
+      TradeCloseReason.AI_CLOSE_SIGNAL,
+      {
+        source: 'AI_EXIT_ORCHESTRATOR' as const,
+        reasonCode: 'RSE_HARVEST_NET_TARGET',
+        decisionSignalId: arbitration.decisionId,
+        strategyCode: RSE_STRATEGY_CODE,
+        modelVersion: ENGINE_VERSIONS.RAPID_SCALPING,
+        confidenceScore: 1,
+        decisionAt: new Date(nowMs).toISOString(),
+      },
+    );
     const rt = this.runtime(position.instrument);
     rt.cooldownUntilMs = nowMs + RSE_INSTRUMENT_COOLDOWN_SEC * 1000;
     await this.recordEvidence({
@@ -480,7 +500,11 @@ export class RseEngineService {
       operatingMode: mode,
       instrument: position.instrument,
       kind: 'HARVEST',
-      payload: { tradeId: position.tradeId, action: 'CLOSE_DISPATCHED', rationale: evaluation.rationale },
+      payload: {
+        tradeId: position.tradeId,
+        action: 'CLOSE_DISPATCHED',
+        rationale: evaluation.rationale,
+      },
       createdAt: new Date(nowMs),
     });
     return 'HARVEST';

@@ -19,7 +19,8 @@ function trendingTicks(
     // arithmetic is deterministic; keeps per-tick variance non-zero.
     const noise = [jitter, -jitter, -jitter, jitter][i % 4];
     const effectiveStep = secondHalfStep !== undefined && i >= half ? secondHalfStep : step;
-    const mid = startMid + step * Math.min(i, half) + (i > half ? effectiveStep * (i - half) : 0) + noise;
+    const mid =
+      startMid + step * Math.min(i, half) + (i > half ? effectiveStep * (i - half) : 0) + noise;
     out.push({ bid: mid - spread / 2, ask: mid + spread / 2, tsMs: startTs + i * intervalMs });
   }
   return out;
@@ -55,7 +56,7 @@ describe('RSE features + entry policy (sub-minute, cost-aware)', () => {
 
   it('rising, ACCELERATING window → BUY qualification with momentum + acceleration evidence', () => {
     // First half +0.00004/tick, second half +0.00007/tick → positive acceleration.
-    const ticks = trendingTicks(now - 12_000, 24, 1.1000, 0.00004, 0.0002, 500, 0.00001, 0.00007);
+    const ticks = trendingTicks(now - 12_000, 24, 1.1, 0.00004, 0.0002, 500, 0.00001, 0.00007);
     const features = computeRseFeatures(ticks, 20_000)!;
     expect(features).not.toBeNull();
     expect(features.momentum).toBeGreaterThan(0);
@@ -70,7 +71,7 @@ describe('RSE features + entry policy (sub-minute, cost-aware)', () => {
   });
 
   it('falling window → SELL qualification', () => {
-    const ticks = trendingTicks(now - 12_000, 24, 1.1000, -0.00004);
+    const ticks = trendingTicks(now - 12_000, 24, 1.1, -0.00004);
     const features = computeRseFeatures(ticks, 20_000)!;
     const decision = evaluateRseEntry(features);
     expect(decision.outcome).toBe('QUALIFIED');
@@ -78,7 +79,7 @@ describe('RSE features + entry policy (sub-minute, cost-aware)', () => {
   });
 
   it('flat window → explicit NO_TRADE (no blind slot filling)', () => {
-    const ticks = trendingTicks(now - 12_000, 24, 1.1000, 0);
+    const ticks = trendingTicks(now - 12_000, 24, 1.1, 0);
     const features = computeRseFeatures(ticks, 20_000)!;
     const decision = evaluateRseEntry(features);
     expect(decision.outcome).toBe('NO_TRADE');
@@ -88,7 +89,7 @@ describe('RSE features + entry policy (sub-minute, cost-aware)', () => {
   it('spread expansion blocks entries (cost awareness)', () => {
     // First 20 ticks normal spread, last 4 ticks spread 4x.
     const ticks = [
-      ...trendingTicks(now - 12_000, 20, 1.1000, 0.00003, 0.0002),
+      ...trendingTicks(now - 12_000, 20, 1.1, 0.00003, 0.0002),
       ...trendingTicks(now - 2_000, 4, 1.1006, 0.00003, 0.0008),
     ];
     const features = computeRseFeatures(ticks, 20_000)!;
@@ -103,9 +104,17 @@ describe('RSE features + entry policy (sub-minute, cost-aware)', () => {
     // early low is then REJECTED — price snaps back above it. Momentum is
     // still negative (SELL-bait) but the downside breakout was rejected.
     const mids = [
-      1.1010, 1.1008, 1.1006, 1.1004, 1.1002, 1.1000, // early trend, earlyLow = 1.1000
-      1.0994, 1.0990, // push BELOW the early low
-      1.0996, 1.0999, 1.1001, // snap back ABOVE the early low (rejection)
+      1.101,
+      1.1008,
+      1.1006,
+      1.1004,
+      1.1002,
+      1.1, // early trend, earlyLow = 1.1000
+      1.0994,
+      1.099, // push BELOW the early low
+      1.0996,
+      1.0999,
+      1.1001, // snap back ABOVE the early low (rejection)
     ];
     const ticks = mids.map((mid, i) => ({
       bid: mid - 0.0001,
@@ -131,7 +140,7 @@ describe('RSE features + entry policy (sub-minute, cost-aware)', () => {
   });
 
   it('HTF context can only VETO (M1 strongly against blocks, neutral allows)', () => {
-    const ticks = trendingTicks(now - 12_000, 24, 1.1000, 0.00004);
+    const ticks = trendingTicks(now - 12_000, 24, 1.1, 0.00004);
     const features = computeRseFeatures(ticks, 20_000)!;
     const veto = evaluateRseEntry(features, undefined, {
       m1Trend: 'DOWN',

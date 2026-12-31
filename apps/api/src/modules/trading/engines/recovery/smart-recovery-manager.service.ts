@@ -20,12 +20,8 @@ import {
   assessRecovery,
   type RecoveryLimits,
   type RecoveryPositionFacts,
-  type RecoveryThesisAssessment,
 } from './smart-recovery-core';
-import {
-  SmartRecoveryStateEntity,
-  type RecoveryState,
-} from './smart-recovery-state.entity';
+import { SmartRecoveryStateEntity, type RecoveryState } from './smart-recovery-state.entity';
 
 export interface RecoveryManagedPosition extends RecoveryPositionFacts {
   userId: string;
@@ -88,9 +84,7 @@ export class SmartRecoveryManagerService {
     position: RecoveryManagedPosition,
     limits: RecoveryLimits,
     nowMs: number,
-  ): Promise<
-    'HARVEST_RECOVERED' | 'CLOSED' | 'CONTINUE_MONITORING' | 'NOOP'
-  > {
+  ): Promise<'HARVEST_RECOVERED' | 'CLOSED' | 'CONTINUE_MONITORING' | 'NOOP'> {
     const engineMode =
       position.engine === 'RAPID_SCALPING'
         ? this.registry.operatingMode('RAPID_SCALPING')
@@ -141,12 +135,17 @@ export class SmartRecoveryManagerService {
         ],
       );
       if (arbitration.newlyRecorded && engineMode === 'DEMO_ACTIVE') {
-        await this.execution.closeTrade(position.tradeId, position.userId, TradeCloseReason.AI_CLOSE_SIGNAL, {
-          source: 'AI_EXIT_ORCHESTRATOR' as const,
-          reasonCode: 'RECOVERY_HARVEST_NET_TARGET',
-          decisionSignalId: arbitration.decisionId,
-          decisionAt: new Date(nowMs).toISOString(),
-        });
+        await this.execution.closeTrade(
+          position.tradeId,
+          position.userId,
+          TradeCloseReason.AI_CLOSE_SIGNAL,
+          {
+            source: 'AI_EXIT_ORCHESTRATOR' as const,
+            reasonCode: 'RECOVERY_HARVEST_NET_TARGET',
+            decisionSignalId: arbitration.decisionId,
+            decisionAt: new Date(nowMs).toISOString(),
+          },
+        );
       }
       state.state = 'HARVESTED';
       await this.states.save(state);
@@ -184,12 +183,17 @@ export class SmartRecoveryManagerService {
     );
     if (arbitration.newlyRecorded && engineMode === 'DEMO_ACTIVE') {
       try {
-        await this.execution.closeTrade(position.tradeId, position.userId, TradeCloseReason.PROFIT_PROTECTION, {
-          source: 'BROKER_THESIS_PROTECTION' as const,
-          reasonCode: decision.action,
-          decisionSignalId: arbitration.decisionId,
-          decisionAt: new Date(nowMs).toISOString(),
-        });
+        await this.execution.closeTrade(
+          position.tradeId,
+          position.userId,
+          TradeCloseReason.PROFIT_PROTECTION,
+          {
+            source: 'BROKER_THESIS_PROTECTION' as const,
+            reasonCode: decision.action,
+            decisionSignalId: arbitration.decisionId,
+            decisionAt: new Date(nowMs).toISOString(),
+          },
+        );
       } catch (error) {
         this.stats.containedErrors += 1;
         this.logger.warn(`recovery close contained: ${String(error)}`);

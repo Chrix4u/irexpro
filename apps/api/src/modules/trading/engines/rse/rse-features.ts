@@ -64,7 +64,7 @@ function stdev(values: number[]): number {
 export function computeRseFeatures(
   ticks: Tick[],
   windowMs: number,
-  thresholds: RseFeatureThresholds = {},
+  _thresholds: RseFeatureThresholds = {},
 ): RseFeatures | null {
   if (ticks.length < 3) return null;
   const lastTs = ticks[ticks.length - 1].tsMs;

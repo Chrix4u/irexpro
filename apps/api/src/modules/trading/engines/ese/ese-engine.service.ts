@@ -12,7 +12,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import type { AiSignalCandidate, StrategyResult } from '../../../strategy/interfaces/strategy.interface';
+import type {
+  AiSignalCandidate,
+  StrategyResult,
+} from '../../../strategy/interfaces/strategy.interface';
 import type { AiSignalService } from '../../../ai/ai-signal.service';
 import type { ExecutionService } from '../../../execution/execution.service';
 import { TradeCloseReason } from '../../../execution/entities/trade.entity';
@@ -113,7 +116,9 @@ export class EseEngineService {
 
     const last = history[history.length - 1];
     const decisionId = createHash('sha256')
-      .update(`ese-entry:${context.userId}:${context.instrument}:${decision.direction}:${last.openTimeMs}`)
+      .update(
+        `ese-entry:${context.userId}:${context.instrument}:${decision.direction}:${last.openTimeMs}`,
+      )
       .digest('hex');
 
     if (mode === 'SHADOW') {
@@ -189,7 +194,10 @@ export class EseEngineService {
     } catch (error) {
       this.stats.containedErrors += 1;
       this.logger.warn(`ESE entry dispatch contained: ${String(error)}`);
-      await this.record(context, decisionId, 'CONTAINED_ERROR', { stage: 'DISPATCH', error: String(error) });
+      await this.record(context, decisionId, 'CONTAINED_ERROR', {
+        stage: 'DISPATCH',
+        error: String(error),
+      });
     } finally {
       await this.concurrency.releaseSlot(reservation.reservationKey).catch(() => undefined);
     }
@@ -239,7 +247,9 @@ export class EseEngineService {
       // close protectively now (the tighten is not aspirational).
       const sign = position.direction === 'BUY' ? 1 : -1;
       const breached =
-        sign === 1 ? position.currentPrice <= evaluation.newStop : position.currentPrice >= evaluation.newStop;
+        sign === 1
+          ? position.currentPrice <= evaluation.newStop
+          : position.currentPrice >= evaluation.newStop;
       if (breached) {
         return this.closeProtective(position, nowMs, `virtual stop ${evaluation.newStop} breached`);
       }
@@ -256,7 +266,12 @@ export class EseEngineService {
     // HARVEST
     this.stats.harvests += 1;
     const arbitration = await this.arbitration.arbitrateAndRecord(
-      { tradeId: position.tradeId, userId: position.userId, accountType: position.accountType, engineCode: 'EXTENDED_SCALPING' },
+      {
+        tradeId: position.tradeId,
+        userId: position.userId,
+        accountType: position.accountType,
+        engineCode: 'EXTENDED_SCALPING',
+      },
       [
         {
           source: 'ENGINE_HARVEST',
@@ -267,14 +282,19 @@ export class EseEngineService {
     );
     if (!arbitration.newlyRecorded) return 'HARVEST';
     if (mode === 'DEMO_ACTIVE') {
-      await this.execution.closeTrade(position.tradeId, position.userId, TradeCloseReason.AI_CLOSE_SIGNAL, {
-        source: 'AI_EXIT_ORCHESTRATOR' as const,
-        reasonCode: 'ESE_HARVEST_ADAPTIVE_TARGET',
-        decisionSignalId: arbitration.decisionId,
-        strategyCode: ESE_STRATEGY_CODE,
-        modelVersion: ENGINE_VERSIONS.EXTENDED_SCALPING,
-        decisionAt: new Date(nowMs).toISOString(),
-      });
+      await this.execution.closeTrade(
+        position.tradeId,
+        position.userId,
+        TradeCloseReason.AI_CLOSE_SIGNAL,
+        {
+          source: 'AI_EXIT_ORCHESTRATOR' as const,
+          reasonCode: 'ESE_HARVEST_ADAPTIVE_TARGET',
+          decisionSignalId: arbitration.decisionId,
+          strategyCode: ESE_STRATEGY_CODE,
+          modelVersion: ENGINE_VERSIONS.EXTENDED_SCALPING,
+          decisionAt: new Date(nowMs).toISOString(),
+        },
+      );
     }
     await this.record(ctx, arbitration.decisionId, 'HARVEST', {
       tradeId: position.tradeId,
@@ -284,24 +304,42 @@ export class EseEngineService {
     return 'HARVEST';
   }
 
-  private async closeProtective(position: EseOpenPosition, nowMs: number, rationale: string): Promise<'HARVEST'> {
+  private async closeProtective(
+    position: EseOpenPosition,
+    nowMs: number,
+    rationale: string,
+  ): Promise<'HARVEST'> {
     const arbitration = await this.arbitration.arbitrateAndRecord(
-      { tradeId: position.tradeId, userId: position.userId, accountType: position.accountType, engineCode: 'EXTENDED_SCALPING' },
+      {
+        tradeId: position.tradeId,
+        userId: position.userId,
+        accountType: position.accountType,
+        engineCode: 'EXTENDED_SCALPING',
+      },
       [{ source: 'RECOVERY_MANAGER_PROTECTIVE', raisedAtMs: nowMs, rationale }],
     );
     if (arbitration.newlyRecorded) {
       const mode = this.registry.operatingMode('EXTENDED_SCALPING');
       if (mode === 'DEMO_ACTIVE') {
-        await this.execution.closeTrade(position.tradeId, position.userId, TradeCloseReason.PROFIT_PROTECTION, {
-          source: 'BROKER_ADVERSE_PROTECTION' as const,
-          reasonCode: 'ESE_VIRTUAL_STOP_BREACH',
-          decisionSignalId: arbitration.decisionId,
-          strategyCode: ESE_STRATEGY_CODE,
-          decisionAt: new Date(nowMs).toISOString(),
-        });
+        await this.execution.closeTrade(
+          position.tradeId,
+          position.userId,
+          TradeCloseReason.PROFIT_PROTECTION,
+          {
+            source: 'BROKER_ADVERSE_PROTECTION' as const,
+            reasonCode: 'ESE_VIRTUAL_STOP_BREACH',
+            decisionSignalId: arbitration.decisionId,
+            strategyCode: ESE_STRATEGY_CODE,
+            decisionAt: new Date(nowMs).toISOString(),
+          },
+        );
       }
       await this.record(
-        { userId: position.userId, accountType: position.accountType, instrument: position.instrument },
+        {
+          userId: position.userId,
+          accountType: position.accountType,
+          instrument: position.instrument,
+        },
         arbitration.decisionId,
         'HARVEST',
         { tradeId: position.tradeId, action: 'PROTECTIVE_CLOSE', rationale },

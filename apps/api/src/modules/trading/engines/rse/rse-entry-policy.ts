@@ -124,7 +124,10 @@ export function evaluateRseEntry(
       (direction === 'SELL' && (htf.m1Trend === 'DOWN' || htf.m5Trend === 'DOWN')))
       ? 0.1
       : 0;
-  const confidence = Math.min(0.95, Math.max(config.minConfidence, momentumTerm + accelTerm + rejectionTerm + htfTerm));
+  const confidence = Math.min(
+    0.95,
+    Math.max(config.minConfidence, momentumTerm + accelTerm + rejectionTerm + htfTerm),
+  );
 
   if (confidence < config.minConfidence) {
     return { outcome: 'NO_TRADE', reason: 'NO_DIRECTIONAL_EDGE' };

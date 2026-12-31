@@ -60,7 +60,9 @@ export type EseEntryOutcome =
 
 function atr(candles: EseCandle[]): number {
   if (candles.length === 0) return 0;
-  const trs = candles.map((c) => Math.max(c.high - c.low, Math.abs(c.high - c.open), Math.abs(c.close - c.open)));
+  const trs = candles.map((c) =>
+    Math.max(c.high - c.low, Math.abs(c.high - c.open), Math.abs(c.close - c.open)),
+  );
   return trs.reduce((a, b) => a + b, 0) / trs.length;
 }
 
@@ -70,9 +72,13 @@ function reversalDetected(candles: EseCandle[], direction: 'BUY' | 'SELL'): bool
   const [prev, last] = candles.slice(-2);
   if (direction === 'BUY') {
     // Bearish reversal: prior up-candle followed by a down-candle closing below prior midpoint.
-    return prev.close > prev.open && last.close < last.open && last.close < (prev.high + prev.low) / 2;
+    return (
+      prev.close > prev.open && last.close < last.open && last.close < (prev.high + prev.low) / 2
+    );
   }
-  return prev.close < prev.open && last.close > last.open && last.close > (prev.high + prev.low) / 2;
+  return (
+    prev.close < prev.open && last.close > last.open && last.close > (prev.high + prev.low) / 2
+  );
 }
 
 export function evaluateEseEntry(
@@ -106,15 +112,13 @@ export function evaluateEseEntry(
   const range = setup.high - setup.low;
   const body = Math.abs(setup.close - setup.open);
   const bodyRatio = range > 0 ? body / range : 0;
-  const setupAligned =
-    direction === 'BUY' ? setup.close > setup.open : setup.close < setup.open;
+  const setupAligned = direction === 'BUY' ? setup.close > setup.open : setup.close < setup.open;
   if (!setupAligned || bodyRatio < config.minSetupBodyRatio) {
     return { outcome: 'NO_TRADE', reason: 'NO_SETUP_CANDLE' };
   }
 
   // Independent confirmation candle: last candle closes beyond setup close.
-  const confirmed =
-    direction === 'BUY' ? last.close > setup.close : last.close < setup.close;
+  const confirmed = direction === 'BUY' ? last.close > setup.close : last.close < setup.close;
   if (config.requireConfirmationClose && !confirmed) {
     return { outcome: 'NO_TRADE', reason: 'NO_CONFIRMATION' };
   }

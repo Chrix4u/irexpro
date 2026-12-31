@@ -72,7 +72,12 @@ describe('RSE harvest policy (cost-aware, window-aware)', () => {
 
   it('FIXED_MONETARY target uses the configured account-currency amount', () => {
     const target = resolveRseNetTarget(
-      { mode: 'FIXED_MONETARY', fixedNetTarget: '0.75', riskFraction: 0.5, adaptiveGivebackMultiple: 1 },
+      {
+        mode: 'FIXED_MONETARY',
+        fixedNetTarget: '0.75',
+        riskFraction: 0.5,
+        adaptiveGivebackMultiple: 1,
+      },
       position,
       costs,
     );
@@ -81,7 +86,12 @@ describe('RSE harvest policy (cost-aware, window-aware)', () => {
 
   it('ADAPTIVE target is a bounded function of the stop distance (no look-ahead)', () => {
     const target = resolveRseNetTarget(
-      { mode: 'ADAPTIVE', fixedNetTarget: '0.50', riskFraction: 0.5, adaptiveGivebackMultiple: 1.2 },
+      {
+        mode: 'ADAPTIVE',
+        fixedNetTarget: '0.50',
+        riskFraction: 0.5,
+        adaptiveGivebackMultiple: 1.2,
+      },
       position,
       costs,
     );

@@ -50,22 +50,35 @@ export function evaluateEseExit(state: EseExitState): EseExitOutcome {
   );
 
   if (favorable >= targetDistance) {
-    return { action: 'HARVEST', rationale: `adaptive target ${targetDistance.toFixed(5)} reached (${favorable.toFixed(5)} favorable)` };
+    return {
+      action: 'HARVEST',
+      rationale: `adaptive target ${targetDistance.toFixed(5)} reached (${favorable.toFixed(5)} favorable)`,
+    };
   }
 
   // Dynamic protective exits — stop only ever tightens (never widens).
   const breakeven = state.entryPrice;
   const trailStop = state.currentPrice - sign * state.atr;
   if (favorable >= 1.5 * state.atr) {
-    const newStop = sign === 1 ? Math.min(trailStop, state.currentPrice - 0.5 * state.atr) : Math.max(trailStop, state.currentPrice + 0.5 * state.atr);
-    if ((sign === 1 && newStop > state.currentStop) || (sign === -1 && newStop < state.currentStop)) {
+    const newStop =
+      sign === 1
+        ? Math.min(trailStop, state.currentPrice - 0.5 * state.atr)
+        : Math.max(trailStop, state.currentPrice + 0.5 * state.atr);
+    if (
+      (sign === 1 && newStop > state.currentStop) ||
+      (sign === -1 && newStop < state.currentStop)
+    ) {
       return { action: 'TIGHTEN_STOP', newStop, rationale: '1-ATR trail after 1.5×ATR favorable' };
     }
   }
   if (favorable >= 1 * state.atr) {
     const tightens = sign === 1 ? breakeven > state.currentStop : breakeven < state.currentStop;
     if (tightens) {
-      return { action: 'TIGHTEN_STOP', newStop: breakeven, rationale: 'breakeven protection after 1×ATR favorable' };
+      return {
+        action: 'TIGHTEN_STOP',
+        newStop: breakeven,
+        rationale: 'breakeven protection after 1×ATR favorable',
+      };
     }
   }
 
@@ -75,5 +88,8 @@ export function evaluateEseExit(state: EseExitState): EseExitOutcome {
       rationale: `window ${state.windowSeconds}s elapsed at ${favorable.toFixed(5)} favorable < target ${targetDistance.toFixed(5)} — Smart Recovery Manager assumes management`,
     };
   }
-  return { action: 'HOLD', rationale: `${Math.round(elapsedSec)}s/${state.windowSeconds}s, favorable ${favorable.toFixed(5)}` };
+  return {
+    action: 'HOLD',
+    rationale: `${Math.round(elapsedSec)}s/${state.windowSeconds}s, favorable ${favorable.toFixed(5)}`,
+  };
 }

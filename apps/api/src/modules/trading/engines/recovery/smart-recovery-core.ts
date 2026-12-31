@@ -56,7 +56,11 @@ export type RecoveryDecision =
  * excursion escalates to INVALIDATED for decision purposes after the
  * adverse excursion deepens past the give-up threshold.
  */
-export function assessRecovery(facts: RecoveryPositionFacts, limits: RecoveryLimits, nowMs: number): RecoveryDecision {
+export function assessRecovery(
+  facts: RecoveryPositionFacts,
+  limits: RecoveryLimits,
+  nowMs: number,
+): RecoveryDecision {
   const ageSec = (nowMs - facts.windowElapsedAtMs) / 1000;
   const net = Number(facts.netPnl);
   const target = Number(facts.targetNet);
@@ -86,7 +90,12 @@ export function assessRecovery(facts: RecoveryPositionFacts, limits: RecoveryLim
       rationale: 'original trade thesis invalidated by continuing market evidence',
     };
   }
-  if (facts.thesis === 'WEAKENED' && mae < 0 && Math.abs(mae) > Math.max(Math.abs(target) * 2, 1e-9) && net < 0) {
+  if (
+    facts.thesis === 'WEAKENED' &&
+    mae < 0 &&
+    Math.abs(mae) > Math.max(Math.abs(target) * 2, 1e-9) &&
+    net < 0
+  ) {
     return {
       action: 'CLOSE_THESIS_INVALID',
       rationale: `thesis weakened with MAE ${facts.maxAdverseExcursion} beyond 2× target and net ${facts.netPnl} negative`,

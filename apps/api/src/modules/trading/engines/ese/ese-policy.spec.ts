@@ -12,7 +12,7 @@ function candle(
   return { openTimeMs, open: o, high: h, low: l, close: c, finalized };
 }
 
-function uptrendHistory(n: number, start = 1.1000, step = 0.0004): EseCandle[] {
+function uptrendHistory(n: number, start = 1.1, step = 0.0004): EseCandle[] {
   const out: EseCandle[] = [];
   for (let i = 0; i < n; i += 1) {
     const o = start + step * i;
@@ -64,7 +64,13 @@ describe('ESE entry policy (finalized-candle, confirmation-required)', () => {
     const history = uptrendHistory(13);
     const prev = history[history.length - 1];
     history.push(
-      candle(prev.openTimeMs + 60_000, prev.close + 0.0002, prev.close + 0.0006, prev.close - 0.0012, prev.close - 0.0009),
+      candle(
+        prev.openTimeMs + 60_000,
+        prev.close + 0.0002,
+        prev.close + 0.0006,
+        prev.close - 0.0012,
+        prev.close - 0.0009,
+      ),
     );
     const decision = evaluateEseEntry(history);
     expect(decision.outcome).toBe('NO_TRADE');
@@ -74,8 +80,10 @@ describe('ESE entry policy (finalized-candle, confirmation-required)', () => {
   it('refuses range-bound markets (no trend)', () => {
     const history: EseCandle[] = [];
     for (let i = 0; i < 14; i += 1) {
-      const o = 1.1000 + (i % 2 === 0 ? 0 : 0.0002);
-      history.push(candle(i * 60_000, o, o + 0.0003, o - 0.0003, o + (i % 2 === 0 ? 0.0001 : -0.0001)));
+      const o = 1.1 + (i % 2 === 0 ? 0 : 0.0002);
+      history.push(
+        candle(i * 60_000, o, o + 0.0003, o - 0.0003, o + (i % 2 === 0 ? 0.0001 : -0.0001)),
+      );
     }
     const decision = evaluateEseEntry(history);
     expect(decision.outcome).toBe('NO_TRADE');
@@ -90,7 +98,7 @@ describe('ESE entry policy (finalized-candle, confirmation-required)', () => {
 describe('ESE exit policy (adaptive target + dynamic protective exits)', () => {
   const base = {
     direction: 'BUY' as const,
-    entryPrice: 1.1000,
+    entryPrice: 1.1,
     currentStop: 1.0988,
     windowSeconds: 120,
     openedAtMs: 1_700_000_000_000,
@@ -131,7 +139,11 @@ describe('ESE exit policy (adaptive target + dynamic protective exits)', () => {
   it('no tighten when the computed stop would WIDEN the existing stop', () => {
     // Current stop already above the trail → HOLD on stop logic.
     const price = base.entryPrice + base.atr * 1.1;
-    const decision = evaluateEseExit({ ...base, currentPrice: price, currentStop: base.entryPrice + base.atr * 0.8 });
+    const decision = evaluateEseExit({
+      ...base,
+      currentPrice: price,
+      currentStop: base.entryPrice + base.atr * 0.8,
+    });
     expect(decision.action).toBe('HOLD');
   });
 
@@ -146,7 +158,10 @@ describe('ESE exit policy (adaptive target + dynamic protective exits)', () => {
 
   it('SELL direction mirrors the geometry', () => {
     const sellBase = { ...base, direction: 'SELL' as const, currentStop: 1.1012 };
-    const decision = evaluateEseExit({ ...sellBase, currentPrice: sellBase.entryPrice - sellBase.atr * 1.1 });
+    const decision = evaluateEseExit({
+      ...sellBase,
+      currentPrice: sellBase.entryPrice - sellBase.atr * 1.1,
+    });
     expect(decision.action).toBe('TIGHTEN_STOP');
     if (decision.action === 'TIGHTEN_STOP') {
       expect(decision.newStop).toBe(sellBase.entryPrice);

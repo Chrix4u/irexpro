@@ -34,7 +34,11 @@ describe('smart recovery core (bounded, no martingale, thesis-driven)', () => {
   });
 
   it('escalates a WEAKENED thesis with deep MAE and negative net', () => {
-    const d = assessRecovery(facts({ thesis: 'WEAKENED', netPnl: '-1.5', maxAdverseExcursion: '-1.6' }), limits, now);
+    const d = assessRecovery(
+      facts({ thesis: 'WEAKENED', netPnl: '-1.5', maxAdverseExcursion: '-1.6' }),
+      limits,
+      now,
+    );
     expect(d.action).toBe('CLOSE_THESIS_INVALID');
   });
 
@@ -49,7 +53,11 @@ describe('smart recovery core (bounded, no martingale, thesis-driven)', () => {
   });
 
   it('enforces the hard recovery timeout bound (never hold-until-profit)', () => {
-    const d = assessRecovery(facts({ thesis: 'STILL_VALID', netPnl: '-0.10' }), { ...limits, maxRecoverySeconds: 30 }, now);
+    const d = assessRecovery(
+      facts({ thesis: 'STILL_VALID', netPnl: '-0.10' }),
+      { ...limits, maxRecoverySeconds: 30 },
+      now,
+    );
     expect(d.action).toBe('CLOSE_RECOVERY_TIMEOUT');
   });
 
