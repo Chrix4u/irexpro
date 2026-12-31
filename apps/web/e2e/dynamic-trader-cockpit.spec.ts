@@ -130,6 +130,8 @@ async function gotoAiTrader(
     brokerPayload?: unknown[];
     riskContractMismatch?: boolean;
     sessionContractMismatch?: boolean;
+    sessionExecutionMode?: "PAPER_ONLY" | "SEMI_AUTO" | "FULL_AUTO";
+    globalDemoPolicy?: boolean;
     sessionEnvelope?: boolean;
     sessionDataEnvelope?: boolean;
     sessionGenerationString?: boolean;
@@ -198,7 +200,7 @@ async function gotoAiTrader(
       const session = {
         id: "44444444-4444-4444-8444-444444444444",
         brokerConnectionId: mockBrokerConnections[0].id,
-        executionMode: "PAPER_ONLY",
+        executionMode: options.sessionExecutionMode ?? "PAPER_ONLY",
         authorityGeneration: options.sessionGenerationString ? "1" : 1,
         status: "ACTIVE",
         startedAt: "2026-08-31T00:30:00.000Z",
@@ -308,6 +310,17 @@ async function gotoAiTrader(
         pendingOrderCommitments: "50.00000000",
         openPositionCommitments: "175.00000000",
         availableCapital: "2250.00000000",
+      });
+    }
+    if (apiPath === "ai/external/vps-forex/m1-tactical/status" && options.globalDemoPolicy) {
+      return fulfill(200, {
+        enabled: true,
+        phase: "DEMO_EARLY_TRANSITION_PROFESSIONAL",
+        authorityMode: "DEMO_FULL_AUTO",
+        primaryEngineCode: "irexpro-multimodel-ensemble-v1",
+        lastRunAt: new Date().toISOString(),
+        lastError: null,
+        latestDecision: null,
       });
     }
     if (apiPath === "ai/external/vps-forex/status") {
@@ -439,6 +452,26 @@ async function gotoAiTrader(
     ).toBeVisible();
   }
 }
+
+test("shows the verified LIVE full-auto session outside scrolling model details", async ({ page }) => {
+  await gotoAiTrader(page, {
+    sessionExecutionMode: "FULL_AUTO",
+    globalDemoPolicy: true,
+    sessionEnvelope: true,
+    noLivePositions: true,
+    brokerPayload: [
+      { ...mockBrokerConnections[0], accountType: "LIVE", brokerId: "pepperstone-ctrader" },
+    ],
+  });
+  await page.locator(".ai-engine-advanced > summary").click();
+  const engine = page.getByRole("region", { name: "Active AI decision engine" });
+  const session = engine.getByTestId("active-model-session-mode");
+  await expect(session).toHaveText("Trading session: LIVE FULL AUTO · ACTIVE");
+  await expect(session).toBeVisible();
+  expect(await session.evaluate((element) => Boolean(element.closest(".ai-active-model-strip__signals")))).toBe(false);
+  await expect(engine.getByText("Model policy (global): DEMO FULL AUTO", { exact: true })).toHaveCount(1);
+  assertNoExternalRequests(page);
+});
 
 test("places the LIVE start warning title above the explanation", async ({ page }) => {
   let startRequests = 0;
