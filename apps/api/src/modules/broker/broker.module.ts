@@ -243,13 +243,15 @@ export class BrokerModule implements OnModuleInit {
     // brokerTitleShort) can fail closed on brand mismatch.
     this.registry.register(
       this.cTraderAdapter,
-      (requestedBrokerId: string, connectionId?: string) =>
+      (requestedBrokerId: string, connectionId?: string, isolation?: 'HANDOVER_READ_ONLY') =>
         new CTraderAdapter(
           // Credential validation must authenticate on a fresh transport. A
           // cached 2102 authorization from an existing account lease does not
           // prove the newly supplied OAuth token can authorize that account.
           // Persisted connection adapters retain the shared transport pool.
-          connectionId ? this.cTraderClient : new CTraderClientService(this.configService),
+          connectionId && isolation !== 'HANDOVER_READ_ONLY'
+            ? this.cTraderClient
+            : new CTraderClientService(this.configService),
           requestedBrokerId,
           connectionId,
         ),

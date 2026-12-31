@@ -494,6 +494,80 @@ describe('BrokerModule — connection-scoped cTrader adapter factory wiring', ()
     }
   });
 
+  it('native handover proof uses a new transport per read, preserves cached execution session and always disposes', async () => {
+    const identity = {
+      connectionId: 'conn-proof',
+      providerAccountId: '123456',
+      accountMode: 'LIVE' as const,
+    };
+    const contextClients: unknown[] = [];
+    const connect = jest
+      .spyOn(CTraderAdapter.prototype, 'connect')
+      .mockImplementation(async function (this: CTraderAdapter) {
+        contextClients.push((this as unknown as { client: unknown }).client);
+        return {
+          success: true,
+          accountId: '123456',
+          accountType: BrokerMode.LIVE,
+          currency: 'USD',
+          serverTime: new Date(),
+        };
+      });
+    const proof = { digest: 'a'.repeat(64), positionCount: 1, observedAt: new Date() };
+    const read = jest
+      .spyOn(CTraderAdapter.prototype, 'readNativeHandoverProof')
+      .mockResolvedValue(proof);
+    const dispose = jest.spyOn(CTraderAdapter.prototype, 'disconnect').mockResolvedValue(undefined);
+    const cached = registry.getAdapterForConnection('conn-proof', 'pepperstone-ctrader');
+    try {
+      await expect(
+        registry.readCTraderHandoverProof('pepperstone-ctrader', identity, 'USD', {
+          accountId: '123456',
+          apiKey: 'synthetic',
+        }),
+      ).resolves.toEqual(proof);
+      await expect(
+        registry.readCTraderHandoverProof('pepperstone-ctrader', identity, 'USD', {
+          accountId: '123456',
+          apiKey: 'synthetic',
+        }),
+      ).resolves.toEqual(proof);
+      expect(contextClients).toHaveLength(2);
+      expect(contextClients[0]).not.toBe(ctraderClientStub);
+      expect(contextClients[1]).not.toBe(contextClients[0]);
+      expect(registry.getAdapterForConnection('conn-proof', 'pepperstone-ctrader')).toBe(cached);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(dispose).toHaveBeenCalledTimes(2);
+      connect.mockResolvedValueOnce({
+        success: true,
+        accountId: 'wrong',
+        accountType: BrokerMode.LIVE,
+        currency: 'USD',
+        serverTime: new Date(),
+      });
+      await expect(
+        registry.readCTraderHandoverProof('pepperstone-ctrader', identity, 'USD', {
+          accountId: '123456',
+          apiKey: 'synthetic',
+        }),
+      ).rejects.toThrow();
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(dispose).toHaveBeenCalledTimes(3);
+      read.mockRejectedValueOnce(new Error('synthetic proof unavailable'));
+      await expect(
+        registry.readCTraderHandoverProof('pepperstone-ctrader', identity, 'USD', {
+          accountId: '123456',
+          apiKey: 'synthetic',
+        }),
+      ).rejects.toThrow();
+      expect(dispose).toHaveBeenCalledTimes(4);
+    } finally {
+      connect.mockRestore();
+      read.mockRestore();
+      dispose.mockRestore();
+    }
+  });
+
   it('cTrader family aliases share the canonical factory, NEVER a mutable adapter object', () => {
     const root = registry.getAdapter('ctrader');
     expect(root).toBeInstanceOf(CTraderAdapter);

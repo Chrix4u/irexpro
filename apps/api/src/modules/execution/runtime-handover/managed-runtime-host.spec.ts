@@ -81,6 +81,7 @@ describe('managed runtime host exact service composition', () => {
       { getManagedCycle: () => ({ intervalMs: 30000, run: jest.fn() }) } as never,
       twelve as never,
       deriv as never,
+      { readRuntimeHandoverProof: jest.fn() } as never,
     );
     expect(runtime.startReadReady).not.toHaveBeenCalled();
     await host.startReadReady();

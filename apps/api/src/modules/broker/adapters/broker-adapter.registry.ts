@@ -7,7 +7,16 @@ import {
   Optional,
 } from '@nestjs/common';
 import { LivePaperMarketDataService } from '../services/live-paper-market-data.service';
-import { IBrokerAdapter } from '../interfaces/broker-adapter.interface';
+import {
+  BrokerMode,
+  IBrokerAdapter,
+  type DecryptedBrokerCredentials,
+} from '../interfaces/broker-adapter.interface';
+import { CTraderAdapter } from './ctrader/ctrader.adapter';
+import type {
+  NativeExposureIdentity,
+  NativeExposureProof,
+} from '../../execution/runtime-handover/native-exposure-proof';
 import {
   ORDER_RUNTIME_OPERATIONS,
   OrderRuntimeOperationService,
@@ -36,6 +45,7 @@ export interface BrokerSummary {
 export type BrokerAdapterFactory = (
   requestedBrokerId: string,
   connectionId?: string,
+  isolation?: 'HANDOVER_READ_ONLY',
 ) => IBrokerAdapter;
 
 interface BrokerAdapterRegistration {
@@ -157,6 +167,40 @@ export class BrokerAdapterRegistry {
    */
   createEphemeralAdapter(brokerId: string): IBrokerAdapter {
     return this.guardMutations(this.instantiate(brokerId), null);
+  }
+
+  /** A fresh, independently authenticated transport and account-bound adapter
+   * for supervisor proof. Never return the adapter or touch its cached
+   * execution counterpart. Only raw reconcile read and private disposal. */
+  async readCTraderHandoverProof(
+    brokerId: string,
+    expected: NativeExposureIdentity,
+    currency: string,
+    credentials: DecryptedBrokerCredentials,
+  ): Promise<NativeExposureProof> {
+    if (
+      this.resolveCanonicalBrokerId(brokerId) !== 'ctrader' ||
+      !expected.connectionId ||
+      !currency ||
+      !['LIVE', 'DEMO'].includes(expected.accountMode)
+    )
+      throw new RuntimeOrderAdmissionError();
+    const adapter = this.instantiate(brokerId, expected.connectionId, 'HANDOVER_READ_ONLY');
+    if (!(adapter instanceof CTraderAdapter)) throw new RuntimeOrderAdmissionError();
+    try {
+      adapter.setMode(expected.accountMode === 'LIVE' ? BrokerMode.LIVE : BrokerMode.DEMO);
+      const connected = await adapter.connect(credentials);
+      if (
+        !connected.success ||
+        connected.accountId !== expected.providerAccountId ||
+        connected.accountType !== expected.accountMode ||
+        connected.currency !== currency
+      )
+        throw new RuntimeOrderAdmissionError();
+      return await adapter.readNativeHandoverProof(expected);
+    } finally {
+      await adapter.disconnect();
+    }
   }
 
   /**
@@ -307,7 +351,11 @@ export class BrokerAdapterRegistry {
     });
   }
 
-  private instantiate(brokerId: string, connectionId?: string): IBrokerAdapter {
+  private instantiate(
+    brokerId: string,
+    connectionId?: string,
+    isolation?: 'HANDOVER_READ_ONLY',
+  ): IBrokerAdapter {
     const registration = this.getRegistration(brokerId);
     if (!registration.factory) {
       throw new ConflictException(
@@ -316,7 +364,9 @@ export class BrokerAdapterRegistry {
       );
     }
 
-    const adapter = registration.factory(brokerId, connectionId);
+    const adapter = isolation
+      ? registration.factory(brokerId, connectionId, isolation)
+      : registration.factory(brokerId, connectionId);
     if (adapter === registration.adapter) {
       throw new ConflictException(
         `Broker adapter ${brokerId} isolation factory returned its metadata/root singleton; ` +

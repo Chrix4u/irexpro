@@ -19,6 +19,7 @@ import { ManagedManualCloseService } from './managed-manual-close.service';
 import { ManagedOwnerCommandService } from './managed-owner-command.service';
 import { TwelveDataFastMarkStreamService } from '../../broker/services/twelve-data-fast-mark-stream.service';
 import { DerivPublicFxStreamService } from '../../broker/services/deriv-public-fx-stream.service';
+import { BrokerService } from '../../broker/broker.service';
 import { TradeCloseReason } from '../entities/trade.entity';
 
 /** Explicit lifecycle for the actual injected service instances. No auto
@@ -45,7 +46,12 @@ export class ManagedRuntimeHost {
     private readonly metaApiQuotes: MetaApiQuoteCollectorService,
     private readonly twelveDataStream: TwelveDataFastMarkStreamService,
     private readonly derivStream: DerivPublicFxStreamService,
+    private readonly broker: BrokerService,
   ) {}
+
+  readExposureProof(connectionId: string, userId: string) {
+    return this.broker.readRuntimeHandoverProof(connectionId, userId);
+  }
 
   async startReadReady(): Promise<void> {
     const paper = this.paper.getManagedCycles();

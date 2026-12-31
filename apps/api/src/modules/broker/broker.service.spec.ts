@@ -80,6 +80,7 @@ const mockRegistry = () => {
       getAdapter(brokerId),
     ),
     createEphemeralAdapter: jest.fn((brokerId: string) => getAdapter(brokerId)),
+    readCTraderHandoverProof: jest.fn(),
     releaseAdapterForConnection: jest.fn(),
     getSupportedBrokers: jest
       .fn()
@@ -2294,6 +2295,29 @@ describe('BrokerService', () => {
           .fn()
           .mockResolvedValue({ positionCount: 0, pendingOrderCount: 1 }),
       });
+    it('reads exact account handover proof independently of cached adapters and rejects credential drift', async () => {
+      const connection = { ...liveConnection(), credentialGeneration: 0 };
+      const proof = { digest: 'a'.repeat(64), positionCount: 2, observedAt: new Date() };
+      connectionRepo.findOne.mockResolvedValue(connection);
+      registry.readCTraderHandoverProof.mockResolvedValue(proof);
+      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).resolves.toEqual(proof);
+      expect(registry.readCTraderHandoverProof).toHaveBeenCalledWith(
+        'pepperstone-ctrader',
+        { connectionId: 'conn-1', providerAccountId: '123456', accountMode: 'LIVE' },
+        'USD',
+        expect.anything(),
+      );
+      expect(registry.getAdapterForConnection).not.toHaveBeenCalled();
+      expect(connectionRepo.update).not.toHaveBeenCalled();
+      connectionRepo.findOne
+        .mockResolvedValueOnce(connection)
+        .mockResolvedValueOnce({ ...connection, credentialGeneration: 8 });
+      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).rejects.toThrow();
+      connectionRepo.findOne.mockResolvedValue({ ...connection, brokerId: 'oanda' });
+      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).rejects.toThrow();
+      expect(registry.readCTraderHandoverProof).toHaveBeenCalledTimes(2);
+    });
+
     it('refreshes complete financial evidence only after a flat exact native account read', async () => {
       connectionRepo.findOne.mockResolvedValue(liveConnection());
       const adapter = adapterFixture();

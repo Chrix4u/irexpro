@@ -12,6 +12,8 @@ import { BrokerConnection } from './entities/broker-connection.entity';
 import { BrokerAccount } from './entities/broker-account.entity';
 import { BrokerAdapterRegistry } from './adapters/broker-adapter.registry';
 import { CTraderAdapter } from './adapters/ctrader/ctrader.adapter';
+import type { NativeExposureProof } from '../execution/runtime-handover/native-exposure-proof';
+import { PaperDurableExposureProofService } from '../execution/runtime-handover/paper-durable-exposure-proof.service';
 import { CredentialEncryptionService } from './services/credential-encryption.service';
 import { BrokerOAuthTokenLifecycleService } from './services/broker-oauth-token-lifecycle.service';
 import { BrokerLinkOutboxService } from './services/broker-link-outbox.service';
@@ -1969,6 +1971,82 @@ export class BrokerService {
         ? adapter.getOpenPositionDisplay()
         : adapter.getOpenPositions(),
     );
+  }
+
+  /** Private runtime supervisor evidence, not a new user/HTTP route.
+   * Works for the exact owned native cTrader identity and durable PAPER
+   * simulator. No snapshot persistence, credential refresh, execution or
+   * permission change. The candidate must authenticate independently. */
+  async readRuntimeHandoverProof(
+    connectionId: string,
+    userId: string,
+  ): Promise<NativeExposureProof> {
+    const connection = await this.findConnectionById(connectionId, userId);
+    if (connection.brokerId === 'paper-broker') {
+      return new PaperDurableExposureProofService(this.connectionRepo.manager).read(
+        connectionId,
+        userId,
+      );
+    }
+    if (
+      !CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId) ||
+      connection.status !== BrokerConnectionStatus.CONNECTED ||
+      !connection.accountId ||
+      !/^[1-9][0-9]*$/.test(connection.accountId) ||
+      !connection.accountCurrency ||
+      !connection.logicalAccountKey ||
+      !Number.isSafeInteger(connection.credentialGeneration) ||
+      connection.credentialGeneration < 0 ||
+      ![BrokerMode.LIVE, BrokerMode.DEMO].includes(connection.accountType) ||
+      !connection.encryptedCredentials ||
+      !connection.credentialIv ||
+      !connection.credentialTag
+    )
+      throw new ForbiddenException('Runtime native exposure evidence unavailable');
+    this.assertCredentialsUsable(connection, 'readRuntimeHandoverProof');
+    const credentials = this.encryptionService.decrypt({
+      ciphertext: connection.encryptedCredentials,
+      iv: connection.credentialIv,
+      tag: connection.credentialTag,
+      keyId: connection.encryptionKeyId ?? 'env-key-v1',
+    });
+    try {
+      const proof = await this.adapterRegistry.readCTraderHandoverProof(
+        connection.brokerId,
+        {
+          connectionId,
+          providerAccountId: connection.accountId,
+          accountMode: connection.accountType === BrokerMode.LIVE ? 'LIVE' : 'DEMO',
+        },
+        connection.accountCurrency,
+        credentials,
+      );
+      const current = await this.findConnectionById(connectionId, userId);
+      if (
+        current.accountId !== connection.accountId ||
+        current.brokerId !== connection.brokerId ||
+        current.accountType !== connection.accountType ||
+        current.accountCurrency !== connection.accountCurrency ||
+        current.providerBrokerIdentity !== connection.providerBrokerIdentity ||
+        current.logicalAccountKey !== connection.logicalAccountKey ||
+        current.credentialGeneration !== connection.credentialGeneration ||
+        current.encryptedCredentials !== connection.encryptedCredentials ||
+        current.credentialIv !== connection.credentialIv ||
+        current.credentialTag !== connection.credentialTag ||
+        current.encryptionKeyId !== connection.encryptionKeyId ||
+        current.status !== BrokerConnectionStatus.CONNECTED ||
+        !BrokerCredentialLifecycle.isUsable(current.credentialStatus) ||
+        !Number.isFinite(proof.observedAt.getTime()) ||
+        Date.now() - proof.observedAt.getTime() > 15000 ||
+        proof.observedAt.getTime() > Date.now()
+      )
+        throw new ConflictException('Runtime native identity changed during proof');
+      return proof;
+    } finally {
+      Object.keys(credentials).forEach((key) => {
+        (credentials as unknown as Record<string, unknown>)[key] = null;
+      });
+    }
   }
 
   /** Native read-only exposure proof for the exact Pepperstone LIVE account. */
