@@ -562,6 +562,190 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       END $$
     `);
     await q.query(`
+      CREATE TABLE trading.account_runtime_paper_outcomes (
+        broker_connection_id uuid NOT NULL,
+        operation_id uuid NOT NULL,
+        position_id text NOT NULL CHECK(position_id~'^paper-order-[0-9]+$'),
+        quantity numeric NOT NULL CHECK(quantity>0),
+        price numeric NOT NULL CHECK(price>0),
+        filled_at timestamptz NOT NULL,
+        realised_pnl numeric,
+        after_digest text NOT NULL CHECK(after_digest~'^[a-f0-9]{64}$'),
+        committed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        PRIMARY KEY(broker_connection_id,operation_id),
+        FOREIGN KEY(broker_connection_id,operation_id) REFERENCES trading.account_runtime_paper_dispatches(broker_connection_id,operation_id)
+      )
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.commit_paper_runtime_outcome(
+        account uuid, worker uuid, expected_generation bigint, order_ref uuid, work uuid, next_state jsonb
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE prior jsonb;
+      DECLARE terms jsonb;
+      DECLARE prior_digest text;
+      DECLARE kind text;
+      DECLARE position_ref text;
+      DECLARE qty numeric;
+      DECLARE price_value numeric;
+      DECLARE fill_time timestamptz;
+      DECLARE pos jsonb;
+      DECLARE fill jsonb;
+      DECLARE order_state jsonb;
+      DECLARE removed jsonb;
+      DECLARE n integer;
+      BEGIN
+        -- One committed simulator state transition plus its operation-specific
+        -- outcome, never a separate ACK write. Ignore no other state changes.
+        PERFORM 1 FROM trading.account_runtime_ownership
+          WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation
+            AND provider_kind='PAPER' AND operation_id=order_ref AND phase IN ('ACTIVE','PREPARED') AND active_work_count>0 FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'PAPER outcome ownership refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.work_id=work
+          AND w.owner_instance=worker AND w.generation=expected_generation AND w.status='OPEN' FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'PAPER outcome work scope refused' USING ERRCODE='PHO01'; END IF;
+        SELECT d.request_terms,d.before_digest,r.resource_kind INTO terms,prior_digest,kind
+          FROM trading.account_runtime_paper_dispatches d JOIN trading.account_runtime_operation_receipts r USING(broker_connection_id,operation_id)
+          JOIN trading.orders o ON o.id=r.bound_order_id JOIN trading.trades t ON t.id=o.trade_id
+          JOIN broker.broker_connections b ON b.id=account AND b.user_id=o.user_id AND b.deleted_at IS NULL
+          WHERE d.broker_connection_id=account AND d.operation_id=order_ref AND d.work_id=work
+            AND r.owner_instance=worker AND r.generation=expected_generation AND r.status='DISPATCHING'
+            AND r.resource_kind IN ('PAPER_ENTRY','PAPER_CLOSE') AND r.dispatch_claimed_at IS NOT NULL
+            AND o.broker_connection_id=account AND t.broker_connection_id=account AND t.user_id=o.user_id
+            AND b.broker_id='paper-broker' AND b.account_id='paper-account-001' AND b.account_type::text='DEMO'
+            AND o.status::text IN ('SUBMITTED','DISPATCH_COMMITTED') AND o.order_kind::text='MARKET'
+            AND o.requested_quantity=t.lot_size AND o.instrument=t.instrument AND o.instrument=d.request_terms->>'instrument'
+            AND o.requested_quantity=(d.request_terms->>'lotSize')::numeric
+            AND ((r.resource_kind='PAPER_ENTRY' AND t.status::text='PENDING' AND o.direction::text=t.direction::text
+                AND t.direction::text=d.request_terms->>'direction' AND (t.order_id IS NULL OR t.order_id=o.id)
+                AND o.client_order_id=d.request_terms->>'clientOrderId' AND o.idempotency_key=d.request_terms->>'idempotencyKey'
+                AND o.time_in_force::text=d.request_terms->>'timeInForce'
+                AND t.stop_loss=(d.request_terms->>'stopLoss')::numeric AND t.take_profit=(d.request_terms->>'takeProfit')::numeric)
+              OR (r.resource_kind='PAPER_CLOSE' AND t.status::text='OPEN' AND t.direction::text=d.request_terms->>'direction'
+                AND coalesce(t.external_position_id,t.external_order_id)=d.request_terms->>'positionId'
+                AND ((o.direction::text='BUY' AND t.direction::text='SELL') OR (o.direction::text='SELL' AND t.direction::text='BUY'))))
+          FOR SHARE OF d,r,o,t,b;
+        IF NOT FOUND OR EXISTS(SELECT 1 FROM trading.account_runtime_paper_outcomes e WHERE e.broker_connection_id=account AND e.operation_id=order_ref) THEN
+          RAISE EXCEPTION 'PAPER outcome dispatch unavailable' USING ERRCODE='PHO01';
+        END IF;
+        SELECT state INTO prior FROM broker.paper_broker_states WHERE connection_id=account AND state_version=1 FOR UPDATE;
+        IF NOT FOUND OR encode(sha256(convert_to(prior::text,'UTF8')),'hex') IS DISTINCT FROM prior_digest
+          OR jsonb_typeof(next_state) IS DISTINCT FROM 'object'
+          OR jsonb_typeof(next_state->'positions') IS DISTINCT FROM 'array'
+          OR jsonb_typeof(next_state->'closedTrades') IS DISTINCT FROM 'array'
+          OR jsonb_typeof(next_state->'orderStates') IS DISTINCT FROM 'array'
+          OR jsonb_typeof(next_state->'resultsByDedupeKey') IS DISTINCT FROM 'array' THEN
+          RAISE EXCEPTION 'PAPER outcome snapshot changed or invalid' USING ERRCODE='PHO01';
+        END IF;
+        qty=(terms->>'lotSize')::numeric;
+        IF kind='PAPER_ENTRY' THEN
+          n=jsonb_array_length(prior->'positions');
+          pos=next_state->'positions'->n;
+          fill=next_state->'resultsByDedupeKey'->jsonb_array_length(prior->'resultsByDedupeKey')->1;
+          order_state=next_state->'orderStates'->jsonb_array_length(prior->'orderStates')->1;
+          position_ref=pos->>'positionId';
+          price_value=(fill->>'filledPrice')::numeric;
+          fill_time=(fill->>'filledAt')::timestamptz;
+          -- Arrays must retain all prior facts in order, plus precisely one
+          -- new position, order state and deduped placement result.
+          IF (position_ref~'^paper-order-[0-9]+$' AND substring(position_ref from 'paper-order-([0-9]+)')::numeric=(prior->>'orderCounter')::numeric+1
+            AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(prior->'positions') p(v) WHERE p.v->>'positionId'=position_ref)
+            AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(prior->'orderStates') p(v) WHERE p.v->>0=position_ref)
+            AND next_state = (prior || jsonb_build_object('orderCounter',(prior->>'orderCounter')::numeric+1,
+              'positions',(prior->'positions')||jsonb_build_array(pos),
+              'orderStates',(prior->'orderStates')||jsonb_build_array(jsonb_build_array(position_ref,order_state)),
+              'resultsByDedupeKey',(prior->'resultsByDedupeKey')||jsonb_build_array(jsonb_build_array(terms->>'clientOrderId',fill))))
+            AND pos->>'dedupeKey'=terms->>'clientOrderId' AND pos->>'instrument'=terms->>'instrument' AND pos->>'direction'=terms->>'direction'
+            AND (pos->>'lotSize')::numeric=qty AND (pos->>'units')::numeric=qty*100000
+            AND (pos->>'entryPrice')::numeric=price_value AND price_value>0
+            AND (pos->>'stopLoss')::numeric=(terms->>'stopLoss')::numeric AND (pos->>'takeProfit')::numeric=(terms->>'takeProfit')::numeric
+            AND (pos->>'openedAt')::timestamptz BETWEEN fill_time-interval '5 seconds' AND fill_time AND fill_time IS NOT NULL
+            AND fill->'success'='true'::jsonb AND fill->>'status'='FILLED' AND fill->>'externalOrderId'=position_ref
+            AND (fill->>'filledQuantity')::numeric=qty
+            AND order_state->>'providerOrderId'=position_ref AND order_state->>'clientOrderId'=terms->>'clientOrderId'
+            AND order_state->>'status'='FILLED' AND order_state->>'instrument'=terms->>'instrument' AND order_state->>'direction'=terms->>'direction'
+            AND (order_state->>'requestedQuantity')::numeric=qty AND (order_state->>'filledQuantity')::numeric=qty
+            AND (order_state->>'avgFillPrice')::numeric=price_value AND order_state->>'orderKind'='MARKET'
+            AND order_state->>'timeInForce'=terms->>'timeInForce') IS NOT TRUE THEN
+            RAISE EXCEPTION 'PAPER entry outcome mismatch' USING ERRCODE='PHO01';
+          END IF;
+        ELSE
+          position_ref=terms->>'positionId';
+          SELECT p.v INTO pos FROM jsonb_array_elements(prior->'positions') p(v) WHERE p.v->>'positionId'=position_ref;
+          IF NOT FOUND THEN RAISE EXCEPTION 'PAPER close position unavailable' USING ERRCODE='PHO01'; END IF;
+          SELECT coalesce(jsonb_agg(p.v ORDER BY p.n),'[]'::jsonb) INTO removed
+            FROM jsonb_array_elements(prior->'positions') WITH ORDINALITY p(v,n) WHERE p.v->>'positionId' IS DISTINCT FROM position_ref;
+          fill=next_state->'closedTrades'->jsonb_array_length(prior->'closedTrades');
+          price_value=(fill->>'closePrice')::numeric;
+          fill_time=(fill->>'closedAt')::timestamptz;
+          IF (next_state = (prior || jsonb_build_object('balance',next_state->'balance','positions',removed,
+              'closedTrades',(prior->'closedTrades')||jsonb_build_array(fill)))
+            AND jsonb_typeof(next_state->'balance')='string'
+            AND (next_state->>'balance')::numeric=(prior->>'balance')::numeric+(fill->>'realisedPnl')::numeric
+            AND fill->>'externalOrderId'=position_ref AND fill->>'closeReason'='MANUAL'
+            AND fill->>'instrument'=terms->>'instrument' AND fill->>'direction'=terms->>'direction'
+            AND (fill->>'lotSize')::numeric=qty AND (pos->>'lotSize')::numeric=qty
+            AND (fill->>'openPrice')::numeric=(pos->>'entryPrice')::numeric
+            AND price_value>0 AND fill_time IS NOT NULL AND (fill->>'commission')::numeric=0 AND (fill->>'swap')::numeric=0
+            AND (pos->>'openedAt')::timestamptz <= fill_time
+            AND fill->>'openedAt'=pos->>'openedAt'
+            AND fill->>'stopLoss' IS NOT DISTINCT FROM pos->>'stopLoss'
+            AND fill->>'takeProfit' IS NOT DISTINCT FROM pos->>'takeProfit') IS NOT TRUE THEN
+            RAISE EXCEPTION 'PAPER full-close outcome mismatch' USING ERRCODE='PHO01';
+          END IF;
+        END IF;
+        UPDATE broker.paper_broker_states SET state=next_state,updated_at=now() WHERE connection_id=account AND state_version=1;
+        IF NOT FOUND THEN RAISE EXCEPTION 'PAPER snapshot update refused' USING ERRCODE='PHO01'; END IF;
+        INSERT INTO trading.account_runtime_paper_outcomes(broker_connection_id,operation_id,position_id,quantity,price,filled_at,realised_pnl,after_digest)
+          VALUES(account,order_ref,position_ref,qty,price_value,fill_time,CASE WHEN kind='PAPER_CLOSE' THEN (fill->>'realisedPnl')::numeric ELSE NULL END,encode(sha256(convert_to(next_state::text,'UTF8')),'hex'));
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.settle_paper_order_runtime_operation(
+        account uuid, worker uuid, expected_generation bigint, order_ref uuid
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE current_operation uuid;
+      BEGIN
+        SELECT operation_id INTO current_operation FROM trading.account_runtime_ownership
+          WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation
+            AND provider_kind='PAPER' FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'PAPER settlement ownership refused' USING ERRCODE='PHO01'; END IF;
+        -- Match the committed local simulator outcome to the booked order AND
+        -- actual trade lifecycle. The normal historical fill ledger calls this
+        -- PROVIDER_RESPONSE; it is never upgraded to a fictitious native deal.
+        PERFORM 1 FROM trading.account_runtime_paper_outcomes e
+          JOIN trading.account_runtime_operation_receipts r USING(broker_connection_id,operation_id)
+          JOIN trading.orders o ON o.id=r.bound_order_id JOIN trading.trades t ON t.id=o.trade_id
+          JOIN broker.broker_connections b ON b.id=account AND b.user_id=o.user_id AND b.deleted_at IS NULL
+          WHERE e.broker_connection_id=account AND e.operation_id=order_ref AND r.owner_instance=worker
+            AND r.generation=expected_generation AND r.dispatch_claimed_at IS NOT NULL
+            AND ((r.status='DISPATCHING' AND current_operation=order_ref) OR r.status='UNRESOLVED')
+            AND b.broker_id='paper-broker' AND b.account_id='paper-account-001' AND b.account_type::text='DEMO'
+            AND t.broker_connection_id=account AND o.broker_connection_id=account AND t.user_id=o.user_id
+            AND o.status::text='FILLED' AND o.finalized_at IS NOT NULL AND o.requested_quantity=e.quantity AND o.filled_quantity=e.quantity
+            AND o.avg_fill_price=e.price AND o.provider_order_id=e.position_id AND o.provider_position_id IS NULL AND o.provider_deal_id IS NULL
+            AND coalesce(t.external_position_id,t.external_order_id)=e.position_id AND t.lot_size=e.quantity
+            AND ((r.resource_kind='PAPER_ENTRY' AND e.realised_pnl IS NULL AND t.status::text IN ('OPEN','CLOSED')
+                AND t.order_id=o.id AND t.direction::text=o.direction::text AND t.fill_price=e.price)
+              OR (r.resource_kind='PAPER_CLOSE' AND e.realised_pnl IS NOT NULL AND t.status::text='CLOSED' AND t.exit_price=e.price
+                AND t.realised_pnl=e.realised_pnl AND t.commission=0 AND t.swap=0
+                AND ((o.direction::text='BUY' AND t.direction::text='SELL') OR (o.direction::text='SELL' AND t.direction::text='BUY'))))
+            AND (SELECT count(*) FROM trading.order_fill_evidence f WHERE f.order_id=o.id)=1
+            AND EXISTS(SELECT 1 FROM trading.order_fill_evidence f WHERE f.order_id=o.id AND f.broker_connection_id=account
+              AND f.quantity=e.quantity AND f.price=e.price AND f.provider_order_id=e.position_id
+              AND f.provider_position_id IS NULL AND f.provider_deal_id IS NULL AND f.evidence_class='PROVIDER_RESPONSE')
+          FOR SHARE OF e,r,o,t,b;
+        IF NOT FOUND THEN RAISE EXCEPTION 'PAPER booked settlement proof unavailable' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_operation_receipts SET status='SETTLED',settled_at=clock_timestamp()
+          WHERE broker_connection_id=account AND operation_id=order_ref AND owner_instance=worker AND generation=expected_generation
+            AND status IN ('DISPATCHING','UNRESOLVED');
+        IF NOT FOUND THEN RAISE EXCEPTION 'PAPER settlement transition refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_ownership SET operation_id=NULL,changed_at=clock_timestamp()
+          WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation AND operation_id=order_ref;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
       CREATE TABLE trading.account_runtime_protection_repairs (
         broker_connection_id uuid NOT NULL,
         operation_id uuid NOT NULL,

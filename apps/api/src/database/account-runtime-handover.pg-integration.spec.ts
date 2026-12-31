@@ -125,7 +125,7 @@ describe('account runtime handover — real PostgreSQL', () => {
       otherUser,
     ]);
     await query(
-      'CREATE TABLE trading.trades (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,lot_size numeric NOT NULL,order_id uuid,external_position_id text,external_order_id text,dispatch_certainty text,fill_price numeric,exit_price numeric, instrument text, stop_loss numeric, take_profit numeric)',
+      'CREATE TABLE trading.trades (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,lot_size numeric NOT NULL,order_id uuid,external_position_id text,external_order_id text,dispatch_certainty text,fill_price numeric,exit_price numeric, instrument text, stop_loss numeric, take_profit numeric, realised_pnl numeric, commission numeric, swap numeric)',
     );
     await query(
       'CREATE TABLE trading.orders (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,trade_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,requested_quantity numeric NOT NULL,filled_quantity numeric NOT NULL DEFAULT 0,avg_fill_price numeric,provider_order_id text,provider_position_id text,provider_deal_id text,finalized_at timestamptz)',
@@ -968,6 +968,109 @@ describe('account runtime handover — real PostgreSQL', () => {
         work_id: work,
       },
     ]);
+    const filledAt = new Date().toISOString();
+    const position = {
+      positionId: 'paper-order-000001',
+      dedupeKey: f.order,
+      instrument: 'EURUSD',
+      direction: 'BUY',
+      units: '5000',
+      lotSize: '0.05',
+      entryPrice: '1.1',
+      stopLoss: '1.09',
+      takeProfit: '1.12',
+      openedAt: filledAt,
+    };
+    const fill = {
+      success: true,
+      externalOrderId: position.positionId,
+      status: 'FILLED',
+      filledQuantity: '0.05',
+      filledPrice: '1.1',
+      filledAt,
+    };
+    const orderState = {
+      providerOrderId: position.positionId,
+      clientOrderId: f.order,
+      status: 'FILLED',
+      instrument: 'EURUSD',
+      direction: 'BUY',
+      requestedQuantity: '0.05',
+      filledQuantity: '0.05',
+      avgFillPrice: '1.1',
+      orderKind: 'MARKET',
+      timeInForce: 'GTC',
+    };
+    const next = {
+      ...state,
+      orderCounter: 1,
+      positions: [position],
+      orderStates: [[position.positionId, orderState]],
+      resultsByDedupeKey: [[f.order, fill]],
+    };
+    const persist = (snapshot: object, scope = work) =>
+      fn(a, 'commit_paper_runtime_outcome', [
+        account,
+        owner,
+        1,
+        f.order,
+        scope,
+        JSON.stringify(snapshot),
+      ]);
+    await expect(persist(next, randomUUID())).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(persist({ ...next, balance: '20000.00' })).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await expect(
+      persist({ ...next, positions: [{ ...position, lotSize: '0.06' }] }),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    // Even the correct fill cannot overwrite intervening committed simulator data.
+    await query(
+      "UPDATE broker.paper_broker_states SET state=jsonb_set(state,'{marketTickCounter}','1') WHERE connection_id=$1",
+      [account],
+    );
+    await expect(persist(next)).rejects.toMatchObject({ code: 'PHO01' });
+    await query('UPDATE broker.paper_broker_states SET state=$2::jsonb WHERE connection_id=$1', [
+      account,
+      JSON.stringify(state),
+    ]);
+    await expect(persist(next)).resolves.toEqual([{ result: true }]);
+    await expect(persist(next)).rejects.toMatchObject({ code: 'PHO01' });
+    expect(
+      await query('SELECT state FROM broker.paper_broker_states WHERE connection_id=$1', [account]),
+    ).toEqual([{ state: next }]);
+    expect(
+      await query(
+        'SELECT position_id,quantity::text,price::text,after_digest FROM trading.account_runtime_paper_outcomes WHERE operation_id=$1',
+        [f.order],
+      ),
+    ).toEqual([
+      {
+        position_id: position.positionId,
+        quantity: '0.05',
+        price: '1.1',
+        after_digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      },
+    ]);
+    const settlePaper = () =>
+      fn(b, 'settle_paper_order_runtime_operation', [account, owner, 1, f.order]);
+    await expect(settlePaper()).rejects.toMatchObject({ code: 'PHO01' });
+    // Reconcile the actual persisted simulator response, never invent a deal ID.
+    await query(
+      "UPDATE trading.orders SET status='FILLED',filled_quantity=0.05,avg_fill_price=1.1,provider_order_id=$2,finalized_at=now() WHERE id=$1",
+      [f.order, position.positionId],
+    );
+    await query(
+      "UPDATE trading.trades SET status='OPEN',external_order_id=$2,fill_price=1.1 WHERE id=$1",
+      [f.trade, position.positionId],
+    );
+    await expect(settlePaper()).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "INSERT INTO trading.order_fill_evidence VALUES($1,$2,0.05,1.1,$3,NULL,NULL,'PROVIDER_RESPONSE')",
+      [f.order, account, position.positionId],
+    );
+    await expect(settlePaper()).resolves.toEqual([{ result: true }]);
+    await expect(settlePaper()).rejects.toMatchObject({ code: 'PHO01' });
     await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
   });
   it('binds a separate PAPER full-close claim to the persisted simulator position and rejects changed exposure', async () => {
@@ -998,6 +1101,10 @@ describe('account runtime handover — real PostgreSQL', () => {
       direction: 'BUY',
       lotSize: '0.05',
       entryPrice: '1.1',
+      openedAt: new Date(Date.now() - 10000).toISOString(),
+      stopLoss: '1.09',
+      takeProfit: '1.12',
+      units: '5000',
     };
     const state = {
       version: 1,
@@ -1057,6 +1164,77 @@ describe('account runtime handover — real PostgreSQL', () => {
         [f.order],
       ),
     ).toEqual([{ resource_kind: 'PAPER_CLOSE', status: 'DISPATCHING' }]);
+    const closedAt = new Date().toISOString();
+    const closed = {
+      externalOrderId: position.positionId,
+      instrument: position.instrument,
+      direction: position.direction,
+      lotSize: position.lotSize,
+      openPrice: position.entryPrice,
+      closePrice: '1.11',
+      openedAt: position.openedAt,
+      stopLoss: position.stopLoss,
+      takeProfit: position.takeProfit,
+      closeReason: 'MANUAL',
+      realisedPnl: '50.00',
+      commission: '0',
+      swap: '0',
+      closedAt,
+    };
+    const next = { ...state, balance: '10050.00', positions: [], closedTrades: [closed] };
+    const persist = (snapshot: object) =>
+      fn(a, 'commit_paper_runtime_outcome', [
+        account,
+        owner,
+        1,
+        f.order,
+        work,
+        JSON.stringify(snapshot),
+      ]);
+    await expect(persist({ ...next, positions: [position] })).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await expect(
+      persist({ ...next, closedTrades: [{ ...closed, closeReason: 'SL' }] }),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(persist({ ...next, balance: '10051.00' })).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await expect(persist(next)).resolves.toEqual([{ result: true }]);
+    await expect(persist(next)).rejects.toMatchObject({ code: 'PHO01' });
+    expect(
+      await query('SELECT state FROM broker.paper_broker_states WHERE connection_id=$1', [account]),
+    ).toEqual([{ state: next }]);
+    expect(
+      await query(
+        'SELECT position_id,quantity::text,price::text FROM trading.account_runtime_paper_outcomes WHERE operation_id=$1',
+        [f.order],
+      ),
+    ).toEqual([{ position_id: position.positionId, quantity: '0.05', price: '1.11' }]);
+    const settlePaper = () =>
+      fn(b, 'settle_paper_order_runtime_operation', [account, owner, 1, f.order]);
+    await expect(settlePaper()).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "UPDATE trading.orders SET status='FILLED',filled_quantity=0.05,avg_fill_price=1.11,provider_order_id=$2,finalized_at=now() WHERE id=$1",
+      [f.order, position.positionId],
+    );
+    await query(
+      "INSERT INTO trading.order_fill_evidence VALUES($1,$2,0.05,1.11,$3,NULL,NULL,'PROVIDER_RESPONSE')",
+      [f.order, account, position.positionId],
+    );
+    await query(
+      "UPDATE trading.trades SET status='CLOSED',exit_price=1.11,realised_pnl=51,commission=0,swap=0 WHERE id=$1",
+      [f.trade],
+    );
+    await expect(settlePaper()).rejects.toMatchObject({ code: 'PHO01' });
+    await query('UPDATE trading.trades SET realised_pnl=50 WHERE id=$1', [f.trade]);
+    await expect(settlePaper()).resolves.toEqual([{ result: true }]);
+    expect(
+      await query(
+        'SELECT status FROM trading.account_runtime_operation_receipts WHERE operation_id=$1',
+        [f.order],
+      ),
+    ).toEqual([{ status: 'SETTLED' }]);
     await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
   });
   const nativeRepairObservation = (changes: Record<string, unknown> = {}) => ({
