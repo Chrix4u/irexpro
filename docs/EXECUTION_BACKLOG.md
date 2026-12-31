@@ -976,3 +976,12 @@ Safety: this code change is isolated and not deployed. No staging PM2 configurat
 - PR #991 merged; exact-main `316d5f5e` passed all 12 push workflows. PR #985 merged as `00fa8026` after 4/4 workflows passed and independent approval.
 - PRs #986, #989 and #990 received independent exact-head approvals and passed all 15 applicable workflows before shared append-only documentation conflicts arose after #985 merged.
 - Integrate their exact approved non-documentation blobs and retain the engineering record additions together; require fresh integrated CI and independent review. No runtime authority, drain certification, financial reconciliation, or deployment is implied by source integration.
+
+### Multi-engine trading runtime — 2026-12-31
+- [x] Foundation branch `feat/multi-engine-runtime-20261231`: engine registry (STANDARD_AI / RAPID_SCALPING / EXTENDED_SCALPING, per-user per-account-type configs, drain semantics), durable engine ownership on trading.trades (additive), race-free engine-slot reservations under the allocator's advisory lock, deterministic exit arbitration (append-only evidence), shared ExactDecimal net-profit cost model.
+- [x] Engines branch `feat/scalping-engines-and-recovery-20261231`: tick-aware RSE (30/60s windows, explicit no-trade outcomes, cost-aware harvest), M1-finalized ESE (60–300s windows, confirmation entries, adaptive targets, virtual protective stops), Smart Recovery Manager (bounded, no martingale/averaging by construction, restart-safe state).
+- [x] APG branch `feat/apg-multi-engine-20261231`: strategy-aware APG profiles (STANDARD frozen C15 / MICRO / EXTENDED), micro-horizon APG research candidate (tick-based, SHADOW-only, pre-registered protocol doc 40 with G1–G6 gates).
+- [x] UI branch `feat/trading-engines-ui-20261231`: web /trade/engines (three independent toggles + Configure + status + per-engine performance), mobile TradingEnginesSection, GET /trading/engines/performance per-strategy reporting, api-client + shared types.
+- [ ] RSE/ESE model qualification (§12): requires historical bid/ask tick data (not available in this environment); pre-registered protocols define the path; engines remain SHADOW/DEMO research status — NOT QUALIFIED for LIVE.
+- [ ] RSE native streaming tick source (pluggable provider today); ESE broker-side stop amend path (virtual stops today).
+- [ ] Merge order: #1 foundation → #2 engines → #3 APG → #4 UI (stacked bases); each PR's CI must be green at its exact head.
