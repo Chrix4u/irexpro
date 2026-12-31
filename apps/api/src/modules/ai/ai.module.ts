@@ -132,6 +132,18 @@ import { ExternalSignalApiKeyGuard } from '../../common/guards/external-signal-a
     M1TacticalSchedulerService,
   ],
   exports: [
+    EnsemblePostEntryProtectionShadowService,
+    M1DelayedEntryParityService,
+    M1ProbationCausalCostStressService,
+    M1ProbationMissedOpportunityShadowService,
+    M1ReversalTimingFusionShadowService,
+    PostClosePathForensicsService,
+    PostEntryMinute1TelemetryService,
+    PostEntryProtectionShadowService,
+    ProfitExitAlternativesService,
+    ProfitProtectionCounterfactualService,
+    TradeEntryPathForensicsService,
+
     AiService,
     AiSignalService,
     M1TacticalSchedulerService,

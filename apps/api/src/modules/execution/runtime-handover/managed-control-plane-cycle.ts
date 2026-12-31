@@ -1,12 +1,19 @@
+import { RESEARCH_CADENCES, type ResearchJob } from './managed-research-fence';
 interface DedicatedPgSession {
   connect(): Promise<unknown>;
   end(): Promise<unknown>;
   query(sql: string, params?: unknown[]): Promise<{ rows: Record<string, unknown>[] }>;
 }
-type ControlPlaneJob = 'broker-link-outbox' | 'execution-expiry';
+export type ControlPlaneJob = 'broker-link-outbox' | 'execution-expiry' | ResearchJob;
 const JOB_KEYS: Record<ControlPlaneJob, string> = Object.freeze({
   'broker-link-outbox': 'irexpro:managed-control-plane:broker-link-outbox:v1',
   'execution-expiry': 'irexpro:managed-control-plane:execution-expiry:v1',
+  ...(Object.fromEntries(
+    Object.keys(RESEARCH_CADENCES).map((job) => [
+      job,
+      'irexpro:managed-control-plane:' + job + ':v1',
+    ]),
+  ) as Record<ResearchJob, string>),
 });
 function requireCondition(value: unknown): asserts value {
   if (!value) throw new Error('MANAGED_CONTROL_PLANE_CYCLE_REFUSED');

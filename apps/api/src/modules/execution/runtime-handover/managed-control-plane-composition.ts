@@ -1,4 +1,9 @@
-import type { ManagedControlPlaneCycle } from './managed-control-plane-cycle';
+import {
+  RESEARCH_CADENCES,
+  RESEARCH_START_DELAYS,
+  type ResearchJob,
+} from './managed-research-fence';
+import type { ControlPlaneJob, ManagedControlPlaneCycle } from './managed-control-plane-cycle';
 import { ManagedReconciliationLoop } from './managed-reconciliation-loop';
 
 /** Explicit global maintenance role, not an account worker. The certified
@@ -12,7 +17,8 @@ export class ManagedControlPlaneComposition {
     gate: ManagedControlPlaneCycle,
     sweepBrokerLinkOutbox: () => Promise<unknown>,
     sweepExecutionExpiry: () => Promise<unknown>,
-    report: (job: 'broker-link-outbox' | 'execution-expiry') => void = () => {},
+    report: (job: ControlPlaneJob) => void = () => {},
+    research?: Readonly<Record<ResearchJob, () => Promise<unknown>>>,
   ) {
     this.loops = [
       new ManagedReconciliationLoop(
@@ -24,6 +30,16 @@ export class ManagedControlPlaneComposition {
         () => gate.tryRun('execution-expiry', sweepExecutionExpiry),
         60_000,
         () => report('execution-expiry'),
+      ),
+      ...(research ? (Object.keys(RESEARCH_CADENCES) as ResearchJob[]) : []).map(
+        (job) =>
+          new ManagedReconciliationLoop(
+            () => gate.tryRun(job, research![job]),
+            RESEARCH_CADENCES[job],
+            () => report(job),
+            1000,
+            RESEARCH_START_DELAYS[job],
+          ),
       ),
     ];
   }

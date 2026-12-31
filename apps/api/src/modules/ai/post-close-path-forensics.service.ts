@@ -1,5 +1,6 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Optional, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { ManagedResearchFence } from '../execution/runtime-handover/managed-research-fence';
 
 /**
  * Historical-only, broker-native M1 replay across DEMO closed trades.
@@ -184,9 +185,13 @@ export class PostClosePathForensicsService implements OnModuleInit, OnModuleDest
   private timer: NodeJS.Timeout | null = null;
   private running = false;
 
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    @Optional() private readonly managedResearch?: ManagedResearchFence,
+  ) {}
 
   onModuleInit(): void {
+    if (this.managedResearch) return;
     if (process.env.NODE_ENV === 'test') return;
     setTimeout(() => void this.runOnce(), 42_000).unref?.();
     this.timer = setInterval(() => void this.runOnce(), OBSERVATION_INTERVAL_MS);
@@ -201,7 +206,17 @@ export class PostClosePathForensicsService implements OnModuleInit, OnModuleDest
     this.timer = null;
   }
 
+  private writeEvidence(sql: string, params: unknown[]): Promise<unknown> {
+    return this.managedResearch
+      ? this.managedResearch.write(this.dataSource, 'post-close-path-forensics', sql, params)
+      : this.dataSource.query(sql, params);
+  }
+
   async runOnce(now = new Date()): Promise<void> {
+    if (this.managedResearch) {
+      const generation = this.managedResearch.generation('post-close-path-forensics');
+      if (generation === undefined) return;
+    }
     if (this.running) return;
     this.running = true;
     try {
@@ -350,7 +365,7 @@ export class PostClosePathForensicsService implements OnModuleInit, OnModuleDest
       execution_authority: 'NONE',
       modifies_execution: false,
     };
-    await this.dataSource.query(
+    await this.writeEvidence(
       `
         INSERT INTO trading.post_entry_shadow_observations (
           user_id, trade_id, trade_intent_id, execution_broker_connection_id,

@@ -86,3 +86,44 @@ describe('managed global control-plane lifecycle', () => {
     expect(expiry).toHaveBeenCalledTimes(2);
   });
 });
+
+it('starts each of eleven research jobs on its original staggered cadence behind its own gate', async () => {
+  const { RESEARCH_CADENCES, RESEARCH_START_DELAYS } = await import('./managed-research-fence');
+  jest.useFakeTimers();
+  const gate = {
+    tryRun: jest.fn(async (_job, work) => {
+      await work();
+      return true;
+    }),
+  };
+  const research = Object.fromEntries(
+    Object.keys(RESEARCH_CADENCES).map((key) => [key, jest.fn().mockResolvedValue(undefined)]),
+  ) as unknown as Record<keyof typeof RESEARCH_CADENCES, jest.Mock>;
+  const composition = new ManagedControlPlaneComposition(
+    gate as never,
+    jest.fn().mockResolvedValue(undefined),
+    jest.fn().mockResolvedValue(undefined),
+    () => {},
+    research,
+  );
+  try {
+    composition.startAfterLegacyDrain();
+    await jest.advanceTimersByTimeAsync(9999);
+    expect(gate.tryRun).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(research['post-entry-protection-shadow']).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(51000);
+    for (const job of Object.keys(
+      RESEARCH_START_DELAYS,
+    ) as (keyof typeof RESEARCH_START_DELAYS)[]) {
+      expect(gate.tryRun.mock.calls.filter((c) => c[0] === job)).toHaveLength(1);
+      expect(research[job]).toHaveBeenCalledTimes(1);
+    }
+    await jest.advanceTimersByTimeAsync(9000);
+    expect(research['post-entry-protection-shadow']).toHaveBeenCalledTimes(2);
+    expect(research['m1-delayed-entry-parity']).toHaveBeenCalledTimes(1);
+  } finally {
+    await composition.stop();
+    jest.useRealTimers();
+  }
+});

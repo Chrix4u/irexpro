@@ -8,6 +8,7 @@ import { Order } from '../modules/execution/orders/order.entity';
 import { OrderKind, OrderTimeInForce } from '../modules/execution/orders/order.enums';
 import { Client } from 'pg';
 import { createDedicatedRuntimePgSession } from '../modules/execution/runtime-handover/managed-control-plane-host';
+import { ManagedResearchFence } from '../modules/execution/runtime-handover/managed-research-fence';
 import { ManagedControlPlaneCycle } from '../modules/execution/runtime-handover/managed-control-plane-cycle';
 import { PaperDurableExposureProofService } from '../modules/execution/runtime-handover/paper-durable-exposure-proof.service';
 import { ManagedPaperStreamLifetime } from '../modules/broker/services/managed-paper-stream-lifetime';
@@ -876,6 +877,55 @@ describe('account runtime handover — real PostgreSQL', () => {
     expect(unexpected).not.toHaveBeenCalled();
     await expect(move()).rejects.toMatchObject({ code: 'PHO01' });
   });
+  it('fences research job transfer and refuses stale writes even after a lost advisory lock', async () => {
+    await fn(a, 'enable_managed_control_plane', [owner, oldSha, 2, bootstrapToken]);
+    await query('CREATE TABLE trading.research_fixture (value text NOT NULL)');
+    const scopedDb = {
+      transaction: (
+        run: (manager: {
+          query: (sql: string, params?: unknown[]) => Promise<unknown>;
+        }) => Promise<unknown>,
+      ) =>
+        db.transaction((manager) =>
+          run({
+            query: (sql, params) =>
+              manager.query(sql.replace(/(?:trading|broker)\./g, schema + '.'), params),
+          }),
+        ),
+    };
+    const job = 'post-entry-minute1-telemetry' as const;
+    const old = new ManagedResearchFence({ instanceId: owner, sourceSha: oldSha });
+    const next = new ManagedResearchFence({ instanceId: candidate, sourceSha: newSha });
+    const write = (fence: ManagedResearchFence, value: string) =>
+      fence.write(scopedDb as never, job, 'INSERT INTO trading.research_fixture VALUES($1)', [
+        value,
+      ]);
+    await expect(write(old, 'unscoped')).rejects.toThrow();
+    await expect(next.run(job, 2, () => write(next, 'candidate'))).rejects.toThrow();
+    await a.query('SELECT pg_advisory_lock(hashtextextended($1,0))', [
+      'irexpro:managed-control-plane:' + job + ':v1',
+    ]);
+    try {
+      await expect(
+        fn(b, 'transfer_managed_control_plane', [owner, 1, candidate, newSha]),
+      ).rejects.toMatchObject({ code: 'PHO01' });
+      await old.run(job, 1, () => write(old, 'old'));
+    } finally {
+      await a.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [
+        'irexpro:managed-control-plane:' + job + ':v1',
+      ]);
+    }
+    await old.run(job, 1, async () => {
+      await fn(b, 'transfer_managed_control_plane', [owner, 1, candidate, newSha]);
+      await expect(write(old, 'stale')).rejects.toThrow();
+    });
+    await next.run(job, 2, () => write(next, 'new'));
+    expect(await query('SELECT value FROM trading.research_fixture ORDER BY value')).toEqual([
+      { value: 'new' },
+      { value: 'old' },
+    ]);
+  });
+
   it('constructs a real dedicated PostgreSQL session from the exact application DataSource and prevents retiring the global owner', async () => {
     const client = createDedicatedRuntimePgSession(db);
     await client.connect();

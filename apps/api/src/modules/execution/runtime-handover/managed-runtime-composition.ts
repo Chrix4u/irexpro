@@ -13,6 +13,7 @@ import {
   OrderRuntimeOperationService,
   ORDER_RUNTIME_OPERATIONS,
 } from './order-runtime-operation.service';
+import { ManagedResearchFence } from './managed-research-fence';
 import { RUNTIME_MUTATION_GUARD } from './runtime-mutation-guard';
 
 interface RuntimeDatabase {
@@ -267,6 +268,12 @@ export class ManagedRuntimeBindingsModule {
         },
       },
       {
+        provide: ManagedResearchFence,
+        inject: [ManagedRuntimeComposition],
+        useFactory: (r: ManagedRuntimeComposition) =>
+          new ManagedResearchFence(r.directory.identity),
+      },
+      {
         provide: AccountRuntimeWorkerDirectory,
         inject: [ManagedRuntimeComposition],
         useFactory: (r: ManagedRuntimeComposition) => r.directory,
@@ -300,6 +307,10 @@ export class ManagedRuntimeBindingsModule {
   static bind(runtime: ManagedRuntimeComposition): DynamicModule {
     const providers = [
       { provide: ManagedRuntimeComposition, useValue: runtime },
+      {
+        provide: ManagedResearchFence,
+        useValue: new ManagedResearchFence(runtime.directory.identity),
+      },
       { provide: AccountRuntimeWorkerDirectory, useValue: runtime.directory },
       { provide: ORDER_RUNTIME_OPERATIONS, useValue: runtime.operations },
       { provide: RUNTIME_MUTATION_GUARD, useValue: runtime.operations.guard },

@@ -13,11 +13,15 @@ export class ManagedReconciliationLoop {
     private readonly intervalMs: number,
     private readonly onError: () => void = () => {},
     private readonly minimumDelayMs?: number,
+    private readonly initialDelayMs = 0,
   ) {
     if (
       !Number.isSafeInteger(intervalMs) ||
       intervalMs < 1 ||
       intervalMs > 2_147_483_647 ||
+      !Number.isSafeInteger(initialDelayMs) ||
+      initialDelayMs < 0 ||
+      initialDelayMs > intervalMs ||
       (minimumDelayMs !== undefined &&
         (!Number.isSafeInteger(minimumDelayMs) ||
           minimumDelayMs < 1 ||
@@ -30,7 +34,7 @@ export class ManagedReconciliationLoop {
     if (this.state !== 'NEW')
       throw new Error('Managed reconciliation loop already started or stopped');
     this.state = 'RUNNING';
-    this.schedule(0);
+    this.schedule(this.initialDelayMs);
   }
 
   async stop(): Promise<void> {

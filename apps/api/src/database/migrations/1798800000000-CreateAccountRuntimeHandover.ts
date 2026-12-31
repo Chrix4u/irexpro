@@ -128,7 +128,18 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         -- Match the exact independent session locks used by each actual
         -- maintenance cycle. No healthy job can straddle owner transfer.
         IF NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:broker-link-outbox:v1',0))
-          OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:execution-expiry:v1',0)) THEN
+          OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:execution-expiry:v1',0))
+          OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:ensemble-post-entry-protection-shadow:v1',0))
+          OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:m1-delayed-entry-parity:v1',0))
+          OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:m1-probation-causal-cost-stress:v1',0))
+          OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:m1-probation-missed-opportunity-shadow:v1',0))
+          OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:m1-reversal-timing-fusion-shadow:v1',0))
+          OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:post-close-path-forensics:v1',0))
+          OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:post-entry-minute1-telemetry:v1',0))
+          OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:post-entry-protection-shadow:v1',0))
+          OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:profit-exit-alternatives:v1',0))
+          OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:profit-protection-counterfactual:v1',0))
+          OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:trade-entry-path-forensics:v1',0)) THEN
           RAISE EXCEPTION 'Managed global maintenance job still running' USING ERRCODE='PHO01';
         END IF;
         UPDATE trading.account_runtime_control_plane SET owner_instance=candidate,owner_source_sha=source,

@@ -8,6 +8,18 @@ import {
 import { ManagedControlPlaneCycle } from './managed-control-plane-cycle';
 import { ManagedControlPlaneComposition } from './managed-control-plane-composition';
 import { BrokerLinkOutboxService } from '../../broker/services/broker-link-outbox.service';
+import { ManagedResearchFence, type ResearchJob } from './managed-research-fence';
+import { EnsemblePostEntryProtectionShadowService } from '../../ai/ensemble-post-entry-protection-shadow.service';
+import { M1DelayedEntryParityService } from '../../ai/m1-delayed-entry-parity.service';
+import { M1ProbationCausalCostStressService } from '../../ai/m1-probation-causal-cost-stress.service';
+import { M1ProbationMissedOpportunityShadowService } from '../../ai/m1-probation-missed-opportunity-shadow.service';
+import { M1ReversalTimingFusionShadowService } from '../../ai/m1-reversal-timing-fusion-shadow.service';
+import { PostClosePathForensicsService } from '../../ai/post-close-path-forensics.service';
+import { PostEntryMinute1TelemetryService } from '../../ai/post-entry-minute1-telemetry.service';
+import { PostEntryProtectionShadowService } from '../../ai/post-entry-protection-shadow.service';
+import { ProfitExitAlternativesService } from '../../ai/profit-exit-alternatives.service';
+import { ProfitProtectionCounterfactualService } from '../../ai/profit-protection-counterfactual.service';
+import { TradeEntryPathForensicsService } from '../../ai/trade-entry-path-forensics.service';
 import { ExecutionExpiryCycle } from '../jobs/execution-expiry.job';
 
 /** Construct a true dedicated PostgreSQL session against the same configured
@@ -61,11 +73,24 @@ export class ManagedControlPlaneHost {
   private readonly logger = new Logger(ManagedControlPlaneHost.name);
   private composition?: ManagedControlPlaneComposition;
   private generation?: number;
+  private starting = false;
   constructor(
     private readonly db: DataSource,
     private readonly directory: AccountRuntimeWorkerDirectory,
     private readonly brokerLinkOutbox: BrokerLinkOutboxService,
     private readonly expiry: ExecutionExpiryCycle,
+    private readonly researchFence: ManagedResearchFence,
+    private readonly ensemblePostEntryProtectionShadow: EnsemblePostEntryProtectionShadowService,
+    private readonly m1DelayedEntryParity: M1DelayedEntryParityService,
+    private readonly m1ProbationCausalCostStress: M1ProbationCausalCostStressService,
+    private readonly m1ProbationMissedOpportunityShadow: M1ProbationMissedOpportunityShadowService,
+    private readonly m1ReversalTimingFusionShadow: M1ReversalTimingFusionShadowService,
+    private readonly postClosePathForensics: PostClosePathForensicsService,
+    private readonly postEntryMinute1Telemetry: PostEntryMinute1TelemetryService,
+    private readonly postEntryProtectionShadow: PostEntryProtectionShadowService,
+    private readonly profitExitAlternatives: ProfitExitAlternativesService,
+    private readonly profitProtectionCounterfactual: ProfitProtectionCounterfactualService,
+    private readonly tradeEntryPathForensics: TradeEntryPathForensicsService,
   ) {}
   /** Explicit supervisor call, only after proving legacy producer/consumer drain
    * and held exact maintenance fence. This does not run the jobs yet.
@@ -86,7 +111,17 @@ export class ManagedControlPlaneHost {
   }
   /** Only the operator-designated current global owner starts these loops. */
   async startOwned(): Promise<void> {
-    if (this.composition) throw Error('Managed global maintenance already started');
+    if (this.composition || this.starting)
+      throw Error('Managed global maintenance already started');
+    this.starting = true;
+    try {
+      await this.startOwnedInternal();
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  private async startOwnedInternal(): Promise<void> {
     const local = this.directory.identity;
     const rows = await this.db.query(
       `SELECT c.generation::text FROM trading.account_runtime_control_plane c
@@ -112,10 +147,64 @@ export class ManagedControlPlaneHost {
       () => this.brokerLinkOutbox.sweep(),
       () => this.expiry.runManagedCycle(),
       (job) => this.logger.error('Managed global maintenance held: ' + job),
+      {
+        'ensemble-post-entry-protection-shadow': () =>
+          this.runResearch('ensemble-post-entry-protection-shadow', generation, () =>
+            this.ensemblePostEntryProtectionShadow.runOnce(),
+          ),
+        'm1-delayed-entry-parity': () =>
+          this.runResearch('m1-delayed-entry-parity', generation, () =>
+            this.m1DelayedEntryParity.runOnce(),
+          ),
+        'm1-probation-causal-cost-stress': () =>
+          this.runResearch('m1-probation-causal-cost-stress', generation, () =>
+            this.m1ProbationCausalCostStress.runOnce(),
+          ),
+        'm1-probation-missed-opportunity-shadow': () =>
+          this.runResearch('m1-probation-missed-opportunity-shadow', generation, () =>
+            this.m1ProbationMissedOpportunityShadow.runOnce(),
+          ),
+        'm1-reversal-timing-fusion-shadow': () =>
+          this.runResearch('m1-reversal-timing-fusion-shadow', generation, () =>
+            this.m1ReversalTimingFusionShadow.runOnce(),
+          ),
+        'post-close-path-forensics': () =>
+          this.runResearch('post-close-path-forensics', generation, () =>
+            this.postClosePathForensics.runOnce(),
+          ),
+        'post-entry-minute1-telemetry': () =>
+          this.runResearch('post-entry-minute1-telemetry', generation, () =>
+            this.postEntryMinute1Telemetry.runOnce(),
+          ),
+        'post-entry-protection-shadow': () =>
+          this.runResearch('post-entry-protection-shadow', generation, () =>
+            this.postEntryProtectionShadow.runOnce(),
+          ),
+        'profit-exit-alternatives': () =>
+          this.runResearch('profit-exit-alternatives', generation, () =>
+            this.profitExitAlternatives.runOnce(),
+          ),
+        'profit-protection-counterfactual': () =>
+          this.runResearch('profit-protection-counterfactual', generation, () =>
+            this.profitProtectionCounterfactual.runOnce(),
+          ),
+        'trade-entry-path-forensics': () =>
+          this.runResearch('trade-entry-path-forensics', generation, () =>
+            this.tradeEntryPathForensics.runOnce(),
+          ),
+      },
     );
     this.generation = generation;
     this.composition.startAfterLegacyDrain();
   }
+  private runResearch(
+    job: ResearchJob,
+    generation: number,
+    run: () => Promise<void>,
+  ): Promise<void> {
+    return this.researchFence.run(job, generation, run);
+  }
+
   /** No implicit re-election; the DB CAS and both global job locks must agree.
    * A lost response does not authorize another attempt; inspect DB ownership.
    */
