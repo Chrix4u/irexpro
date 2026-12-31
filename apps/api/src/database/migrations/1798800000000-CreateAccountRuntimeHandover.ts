@@ -145,6 +145,10 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:trade-entry-path-forensics:v1',0)) THEN
           RAISE EXCEPTION 'Managed global maintenance job still running' USING ERRCODE='PHO01';
         END IF;
+        PERFORM 1 FROM trading.account_runtime_control_plane c WHERE c.id=1 AND c.owner_instance=predecessor AND c.generation=expected_generation FOR UPDATE;
+        IF NOT FOUND OR EXISTS(SELECT 1 FROM trading.account_runtime_new_accounts n WHERE n.connect_request_state='CLAIMED') THEN
+          RAISE EXCEPTION 'Managed new account connect still held or owner changed' USING ERRCODE='PHO01';
+        END IF;
         UPDATE trading.account_runtime_control_plane SET owner_instance=candidate,owner_source_sha=source,
           generation=generation+1,changed_at=clock_timestamp()
           WHERE id=1 AND owner_instance=predecessor AND generation=expected_generation RETURNING generation INTO next_generation;
@@ -332,6 +336,19 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         credential_generation integer,
         proof_kind text CHECK(proof_kind IN ('NATIVE_FLAT','PAPER_UNINITIALIZED')),
         paper_initialized_at timestamptz CHECK(paper_initialized_at IS NULL OR proof_kind='PAPER_UNINITIALIZED'),
+        connect_request_id uuid UNIQUE,
+        connect_request_state text CHECK(connect_request_state IN ('REQUESTED','CLAIMED','CONNECTED','UNKNOWN')),
+        connect_requested_at timestamptz,
+        connect_expires_at timestamptz,
+        connect_credential_generation integer CHECK(connect_credential_generation>=0),
+        connect_dispatched_at timestamptz,
+        connect_worker uuid REFERENCES trading.account_runtime_workers(instance_id),
+        connect_global_generation bigint CHECK(connect_global_generation>=1),
+        CHECK((connect_request_state IS NULL AND connect_request_id IS NULL AND connect_requested_at IS NULL AND connect_expires_at IS NULL AND connect_credential_generation IS NULL AND connect_worker IS NULL AND connect_global_generation IS NULL AND connect_dispatched_at IS NULL)
+          OR (connect_request_state IS NOT NULL AND connect_request_id IS NOT NULL AND connect_requested_at IS NOT NULL AND connect_expires_at IS NOT NULL AND connect_credential_generation IS NOT NULL
+            AND ((connect_request_state='REQUESTED' AND connect_worker IS NULL AND connect_global_generation IS NULL AND connect_dispatched_at IS NULL)
+              OR (connect_request_state IN ('CLAIMED','CONNECTED','UNKNOWN') AND connect_worker IS NOT NULL AND connect_global_generation IS NOT NULL)))),
+
         native_digest text CHECK(native_digest ~ '^[a-f0-9]{64}$'),
         native_observed_at timestamptz,
         CHECK ((admitted_at IS NULL AND admitted_worker IS NULL AND admitted_source_sha IS NULL AND global_generation IS NULL AND credential_generation IS NULL AND proof_kind IS NULL AND native_digest IS NULL AND native_observed_at IS NULL)
@@ -377,8 +394,82 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       END $$
     `);
     await q.query(`
+      CREATE FUNCTION trading.request_managed_new_account_connect(account uuid, account_user uuid, sender uuid, sender_sha text, request uuid)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE n trading.account_runtime_new_accounts%ROWTYPE;
+      DECLARE b broker.broker_connections%ROWTYPE;
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_workers w WHERE w.instance_id=sender AND w.source_sha=sender_sha AND w.state='READ_READY'
+          AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'New account connect sender refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NULL FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'New account connect maintenance hold' USING ERRCODE='PHO01'; END IF;
+        SELECT a.* INTO n FROM trading.account_runtime_new_accounts a WHERE a.broker_connection_id=account AND a.user_id=account_user AND a.admitted_at IS NULL FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'New account not eligible for initial connection' USING ERRCODE='PHO01'; END IF;
+        SELECT c.* INTO b FROM broker.broker_connections c WHERE c.id=account AND c.user_id=account_user AND c.deleted_at IS NULL AND c.broker_id=n.broker_id
+          AND c.account_id=n.account_id AND c.account_type::text=n.account_mode AND c.credential_status::text IN ('CREATED','VERIFIED','ROTATED') FOR SHARE;
+        IF NOT FOUND OR EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account) THEN
+          RAISE EXCEPTION 'New account identity refused' USING ERRCODE='PHO01'; END IF;
+        -- PAPER is assigned before its first actual connection command.
+        -- A connected native account only needs independent flat proof.
+        IF n.broker_id='paper-broker' OR b.status::text='CONNECTED' THEN RETURN true; END IF;
+        IF n.connect_request_state='CLAIMED' OR (n.connect_request_state='REQUESTED' AND n.connect_expires_at>=clock_timestamp()) THEN RETURN true; END IF;
+        IF b.status::text NOT IN ('DISCONNECTED','ERROR')
+          OR (n.connect_request_state IN ('CONNECTED','UNKNOWN') AND n.connect_credential_generation=b.credential_generation)
+          OR request IS NULL THEN
+          RAISE EXCEPTION 'New account connection outcome not reconciled' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_new_accounts SET connect_request_id=request,connect_request_state='REQUESTED',
+          connect_requested_at=clock_timestamp(),connect_expires_at=clock_timestamp()+interval '45 seconds',
+          connect_credential_generation=b.credential_generation,connect_worker=NULL,connect_global_generation=NULL,connect_dispatched_at=NULL,next_attempt_at=clock_timestamp()
+          WHERE broker_connection_id=account;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.begin_managed_new_account_connect_dispatch(account uuid, account_user uuid, worker uuid, source text, global_gen bigint, request uuid)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_new_accounts n
+          JOIN broker.broker_connections b ON b.id=n.broker_connection_id AND b.user_id=n.user_id AND b.broker_id=n.broker_id AND b.account_id=n.account_id AND b.account_type::text=n.account_mode
+          JOIN trading.account_runtime_control_plane c ON c.id=1 AND c.owner_instance=worker AND c.owner_source_sha=source AND c.generation=global_gen
+          JOIN trading.account_runtime_workers w ON w.instance_id=worker AND w.source_sha=source AND w.state='READ_READY'
+          WHERE n.broker_connection_id=account AND n.user_id=account_user AND n.admitted_at IS NULL AND n.connect_request_state='CLAIMED'
+            AND n.connect_request_id=request AND n.connect_worker=worker AND n.connect_global_generation=global_gen AND n.connect_dispatched_at IS NULL
+            AND n.broker_id IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader')
+            AND b.deleted_at IS NULL AND b.credential_generation=n.connect_credential_generation
+            AND b.status::text IN ('DISCONNECTED','ERROR') AND b.credential_status::text IN ('CREATED','VERIFIED','ROTATED')
+            AND w.heartbeat_at BETWEEN statement_timestamp()-interval '30 seconds' AND statement_timestamp()
+            AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account)
+            AND NOT EXISTS(SELECT 1 FROM trading.trading_sessions s WHERE s.broker_connection_id=account)
+            AND NOT EXISTS(SELECT 1 FROM trading.trades t WHERE t.broker_connection_id=account)
+            AND NOT EXISTS(SELECT 1 FROM trading.orders o WHERE o.broker_connection_id=account) FOR UPDATE OF n;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Initial broker connect dispatch refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_new_accounts SET connect_dispatched_at=clock_timestamp() WHERE broker_connection_id=account AND connect_dispatched_at IS NULL;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Initial broker connect dispatch replay refused' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.finish_managed_new_account_connect(account uuid, account_user uuid, worker uuid, source text, global_gen bigint, request uuid, outcome text)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE n trading.account_runtime_new_accounts%ROWTYPE;
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_control_plane c WHERE c.id=1 AND c.owner_instance=worker AND c.owner_source_sha=source AND c.generation=global_gen FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'New account connect owner changed' USING ERRCODE='PHO01'; END IF;
+        SELECT a.* INTO n FROM trading.account_runtime_new_accounts a WHERE a.broker_connection_id=account AND a.user_id=account_user AND a.admitted_at IS NULL
+          AND a.connect_request_state='CLAIMED' AND a.connect_request_id=request AND a.connect_worker=worker AND a.connect_global_generation=global_gen FOR UPDATE;
+        IF NOT FOUND OR outcome NOT IN ('CONNECTED','UNKNOWN') OR outcome IS NULL THEN RAISE EXCEPTION 'New account connect completion refused' USING ERRCODE='PHO01'; END IF;
+        IF outcome='CONNECTED' AND (n.connect_dispatched_at IS NULL OR NOT EXISTS(SELECT 1 FROM broker.broker_connections b WHERE b.id=account AND b.user_id=account_user AND b.deleted_at IS NULL
+          AND b.broker_id=n.broker_id AND b.account_id=n.account_id AND b.account_type::text=n.account_mode AND b.status::text='CONNECTED' AND b.credential_status::text IN ('CREATED','VERIFIED','ROTATED'))) THEN
+          RAISE EXCEPTION 'New account connected evidence refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_new_accounts SET connect_request_state=outcome,next_attempt_at=clock_timestamp()
+          WHERE broker_connection_id=account;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
       CREATE FUNCTION trading.claim_managed_new_accounts(worker uuid, source text, global_gen bigint)
-      RETURNS TABLE(connection_id uuid,account_user_id uuid,kind text,credential_gen integer) LANGUAGE plpgsql AS $$
+      RETURNS TABLE(connection_id uuid,account_user_id uuid,kind text,credential_gen integer,initial_connect_request uuid) LANGUAGE plpgsql AS $$
       BEGIN
         PERFORM 1 FROM trading.account_runtime_control_plane c JOIN trading.account_runtime_workers w ON w.instance_id=c.owner_instance AND w.source_sha=c.owner_source_sha
           WHERE c.id=1 AND c.owner_instance=worker AND c.owner_source_sha=source AND c.generation=global_gen AND w.state='READ_READY'
@@ -387,19 +478,25 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         PERFORM 1 FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NULL FOR SHARE;
         IF NOT FOUND THEN RETURN; END IF;
         RETURN QUERY WITH due AS (
-          SELECT n.broker_connection_id FROM trading.account_runtime_new_accounts n JOIN broker.broker_connections b ON b.id=n.broker_connection_id
+          SELECT n.broker_connection_id,(n.broker_id<>'paper-broker' AND b.status::text IN ('DISCONNECTED','ERROR')) AS needs_connect
+          FROM trading.account_runtime_new_accounts n JOIN broker.broker_connections b ON b.id=n.broker_connection_id
           WHERE n.admitted_at IS NULL AND n.next_attempt_at<=clock_timestamp() AND b.deleted_at IS NULL
             AND b.user_id=n.user_id AND b.broker_id=n.broker_id AND b.account_id=n.account_id AND b.account_type::text=n.account_mode
             AND ((n.broker_id='paper-broker' AND b.status::text='DISCONNECTED')
-                 OR (n.broker_id<>'paper-broker' AND b.status::text='CONNECTED' AND b.credential_status::text IN ('CREATED','VERIFIED','ROTATED')))
+                 OR (n.broker_id<>'paper-broker' AND b.credential_status::text IN ('CREATED','VERIFIED','ROTATED') AND n.connect_request_state IS DISTINCT FROM 'CLAIMED'
+                   AND (b.status::text='CONNECTED' OR (b.status::text IN ('DISCONNECTED','ERROR') AND n.connect_request_state='REQUESTED'
+                     AND n.connect_expires_at>=clock_timestamp() AND n.connect_credential_generation=b.credential_generation))))
             AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=n.broker_connection_id)
           ORDER BY n.next_attempt_at,n.created_at,n.broker_connection_id LIMIT 4 FOR UPDATE OF n SKIP LOCKED
         ), claimed AS (
-          UPDATE trading.account_runtime_new_accounts n SET next_attempt_at=clock_timestamp()+interval '60 seconds'
+          UPDATE trading.account_runtime_new_accounts n SET next_attempt_at=clock_timestamp()+interval '60 seconds',
+              connect_request_state=CASE WHEN due.needs_connect THEN 'CLAIMED' ELSE n.connect_request_state END,
+              connect_worker=CASE WHEN due.needs_connect THEN worker ELSE n.connect_worker END,
+              connect_global_generation=CASE WHEN due.needs_connect THEN global_gen ELSE n.connect_global_generation END
             FROM due WHERE n.broker_connection_id=due.broker_connection_id
-            RETURNING n.broker_connection_id,n.user_id,n.broker_id
+            RETURNING n.broker_connection_id,n.user_id,n.broker_id,CASE WHEN due.needs_connect THEN n.connect_request_id ELSE NULL END AS initial_request
         )
-        SELECT c.broker_connection_id,c.user_id,CASE WHEN c.broker_id='paper-broker' THEN 'PAPER' ELSE 'CTRADER' END,b.credential_generation
+        SELECT c.broker_connection_id,c.user_id,CASE WHEN c.broker_id='paper-broker' THEN 'PAPER' ELSE 'CTRADER' END,b.credential_generation,c.initial_request
           FROM claimed c JOIN broker.broker_connections b ON b.id=c.broker_connection_id;
       END $$
     `);
@@ -419,7 +516,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         IF NOT FOUND THEN RAISE EXCEPTION 'New account owner refused' USING ERRCODE='PHO01'; END IF;
         PERFORM 1 FROM trading.maintenance_admission WHERE id=1 AND operator_token IS NULL FOR SHARE;
         IF NOT FOUND THEN RAISE EXCEPTION 'New account during protected maintenance refused' USING ERRCODE='PHO01'; END IF;
-        SELECT n.* INTO marker FROM trading.account_runtime_new_accounts n WHERE n.broker_connection_id=account AND n.user_id=account_user AND n.admitted_at IS NULL FOR UPDATE;
+        SELECT n.* INTO marker FROM trading.account_runtime_new_accounts n WHERE n.broker_connection_id=account AND n.user_id=account_user AND n.admitted_at IS NULL AND n.connect_request_state IS DISTINCT FROM 'CLAIMED' FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'New account marker missing or consumed' USING ERRCODE='PHO01'; END IF;
         SELECT c.* INTO b FROM broker.broker_connections c WHERE c.id=account AND c.deleted_at IS NULL AND c.user_id=account_user
           AND c.broker_id=marker.broker_id AND c.account_id=marker.account_id AND c.account_type::text=marker.account_mode

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   ConflictException,
   Inject,
@@ -86,19 +87,69 @@ export class ManagedOwnerCommandService {
     }) as Promise<TradingSessionResponseDto>;
   }
   async connect(userId: string, account: string): Promise<BrokerConnectedReceipt> {
-    const route = await this.directory?.route(userId, account);
-    if (!route)
+    const initialRoute = await this.directory?.route(userId, account);
+    if (initialRoute)
+      return this.route({
+        action: 'CONNECT_BROKER',
+        subjectId: account,
+        connectionId: account,
+        userId,
+        mode: null,
+        destination: initialRoute,
+      }) as Promise<BrokerConnectedReceipt>;
+    if (!this.directory || !this.transport)
+      throw new ServiceUnavailableException('Broker runtime routing unavailable.');
+    const { instanceId, sourceSha } = this.directory.identity;
+    try {
+      const rows = await this.db.query(
+        'SELECT trading.request_managed_new_account_connect($1,$2,$3,$4,$5) AS result',
+        [account, userId, instanceId, sourceSha, randomUUID()],
+      );
+      if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.result !== true)
+        throw Error('request unavailable');
+    } catch {
       throw new ServiceUnavailableException(
         'Broker account runtime assignment is not ready. Refresh before retrying.',
       );
-    return this.route({
-      action: 'CONNECT_BROKER',
-      subjectId: account,
-      connectionId: account,
-      userId,
-      mode: null,
-      destination: route,
-    }) as Promise<BrokerConnectedReceipt>;
+    }
+    // For a new native account the global worker performs the one explicitly
+    // requested handshake and proves native exposure flat. For PAPER it
+    // assigns an uninitialized account first, then routes the actual connect.
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      const route = await this.directory.route(userId, account);
+      if (route) {
+        const current = await this.db.query(
+          'SELECT status FROM broker.broker_connections WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL',
+          [account, userId],
+        );
+        if (Array.isArray(current) && current.length === 1 && current[0]?.status === 'CONNECTED')
+          return { brokerConnectionId: account, status: 'CONNECTED' };
+        return this.route({
+          action: 'CONNECT_BROKER',
+          subjectId: account,
+          connectionId: account,
+          userId,
+          mode: null,
+          destination: route,
+        }) as Promise<BrokerConnectedReceipt>;
+      }
+      const progress = await this.db.query(
+        'SELECT n.connect_request_state,b.status FROM trading.account_runtime_new_accounts n JOIN broker.broker_connections b ON b.id=n.broker_connection_id AND b.user_id=n.user_id AND b.deleted_at IS NULL WHERE n.broker_connection_id=$1 AND n.user_id=$2',
+        [account, userId],
+      );
+      if (
+        Array.isArray(progress) &&
+        progress.length === 1 &&
+        progress[0]?.connect_request_state === 'UNKNOWN' &&
+        progress[0]?.status !== 'CONNECTED'
+      )
+        break;
+      await new Promise<void>((resolve) => setTimeout(resolve, 200));
+    }
+    throw new ServiceUnavailableException(
+      'Broker connection or flat-exposure verification is pending. Refresh account status before retrying.',
+    );
   }
 
   async confirm(userId: string, id: string): Promise<ExecutionConfirmationResult> {

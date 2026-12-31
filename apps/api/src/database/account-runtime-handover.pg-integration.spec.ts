@@ -1229,6 +1229,153 @@ describe('account runtime handover — real PostgreSQL', () => {
     ).resolves.toEqual([{ result: true }]);
   });
 
+  it('initial native connect is explicit owner-requested, one-shot, and pins global ownership until a durable result', async () => {
+    await query(
+      'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,broker_connection_id uuid)',
+    );
+    await query(
+      'CREATE TABLE broker.paper_broker_states(connection_id uuid PRIMARY KEY,state_version integer,state jsonb)',
+    );
+    await fn(a, 'enable_managed_control_plane', [owner, oldSha, 2, bootstrapToken]);
+    await query('UPDATE trading.maintenance_admission SET operator_token=NULL WHERE id=1');
+    const native = randomUUID(),
+      request = randomUUID(),
+      another = randomUUID();
+    await query(
+      "INSERT INTO broker.broker_connections(id,user_id,broker_id,account_id,account_type,status) VALUES($1,$2,'pepperstone-ctrader','404','LIVE','DISCONNECTED')",
+      [native, fixtureUser],
+    );
+    const claim = () =>
+      query('SELECT * FROM trading.claim_managed_new_accounts($1,$2,$3)', [owner, oldSha, 1]);
+    const ask = (user: string = fixtureUser, id: string = request, connection: string = native) =>
+      fn(b, 'request_managed_new_account_connect', [connection, user, candidate, newSha, id]);
+    const begin = (worker = owner, subject = fixtureUser) =>
+      fn(a, 'begin_managed_new_account_connect_dispatch', [
+        native,
+        subject,
+        worker,
+        oldSha,
+        1,
+        request,
+      ]);
+    const finish = (outcome = 'CONNECTED') =>
+      fn(a, 'finish_managed_new_account_connect', [
+        native,
+        fixtureUser,
+        owner,
+        oldSha,
+        1,
+        request,
+        outcome,
+      ]);
+    expect(await claim()).toEqual([]);
+    await expect(ask(otherUser)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(ask(fixtureUser, request, account)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(ask()).resolves.toEqual([{ result: true }]);
+    await expect(ask(fixtureUser, another)).resolves.toEqual([{ result: true }]);
+    expect(await claim()).toEqual([
+      {
+        connection_id: native,
+        account_user_id: fixtureUser,
+        kind: 'CTRADER',
+        credential_gen: 0,
+        initial_connect_request: request,
+      },
+    ]);
+    expect(await claim()).toEqual([]);
+    await expect(
+      fn(b, 'transfer_managed_control_plane', [owner, 1, candidate, newSha]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(begin(candidate)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(begin(owner, otherUser)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(finish()).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(begin()).resolves.toEqual([{ result: true }]);
+    await expect(begin()).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(finish()).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "UPDATE broker.broker_connections SET status='CONNECTED',credential_generation=1 WHERE id=$1",
+      [native],
+    );
+    await expect(finish()).resolves.toEqual([{ result: true }]);
+    const identity = {
+      connectionId: native,
+      providerAccountId: '404',
+      accountMode: 'LIVE' as const,
+    };
+    const observedAt = new Date();
+    const proof = createNativeExposureProof(
+      identity,
+      { ...identity, observedAt, complete: true, positions: [], orders: [] },
+      observedAt,
+    );
+    await expect(
+      fn(a, 'admit_managed_new_account', [
+        native,
+        fixtureUser,
+        owner,
+        oldSha,
+        1,
+        1,
+        proof.digest,
+        proof.observedAt,
+        0,
+      ]),
+    ).resolves.toEqual([{ result: true }]);
+    await expect(
+      fn(b, 'transfer_managed_control_plane', [owner, 1, candidate, newSha]),
+    ).resolves.toEqual([{ result: '2' }]);
+  });
+  it('uncertain initial native connect cannot be automatically repeated under the same credential generation', async () => {
+    await query(
+      'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,broker_connection_id uuid)',
+    );
+    await fn(a, 'enable_managed_control_plane', [owner, oldSha, 2, bootstrapToken]);
+    await query('UPDATE trading.maintenance_admission SET operator_token=NULL WHERE id=1');
+    const native = randomUUID(),
+      request = randomUUID();
+    await query(
+      "INSERT INTO broker.broker_connections(id,user_id,broker_id,account_id,account_type,status) VALUES($1,$2,'ctrader','505','DEMO','DISCONNECTED')",
+      [native, fixtureUser],
+    );
+    await fn(b, 'request_managed_new_account_connect', [
+      native,
+      fixtureUser,
+      candidate,
+      newSha,
+      request,
+    ]);
+    await query('SELECT * FROM trading.claim_managed_new_accounts($1,$2,$3)', [owner, oldSha, 1]);
+    await fn(a, 'begin_managed_new_account_connect_dispatch', [
+      native,
+      fixtureUser,
+      owner,
+      oldSha,
+      1,
+      request,
+    ]);
+    await fn(a, 'finish_managed_new_account_connect', [
+      native,
+      fixtureUser,
+      owner,
+      oldSha,
+      1,
+      request,
+      'UNKNOWN',
+    ]);
+    await expect(
+      fn(b, 'request_managed_new_account_connect', [
+        native,
+        fixtureUser,
+        candidate,
+        newSha,
+        randomUUID(),
+      ]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    expect(
+      await query('SELECT * FROM trading.claim_managed_new_accounts($1,$2,$3)', [owner, oldSha, 1]),
+    ).toEqual([]);
+  });
+
   it('constructs a real dedicated PostgreSQL session from the exact application DataSource and prevents retiring the global owner', async () => {
     const client = createDedicatedRuntimePgSession(db);
     await client.connect();

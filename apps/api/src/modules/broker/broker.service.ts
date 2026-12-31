@@ -18,6 +18,7 @@ import {
   ORDER_RUNTIME_OPERATIONS,
   OrderRuntimeOperationService,
 } from '../execution/runtime-handover/order-runtime-operation.service';
+import { AccountRuntimeWorkerDirectory } from '../execution/runtime-handover/account-runtime-worker-directory';
 import type { BrokerBoundExposureProof } from '../execution/runtime-handover/native-exposure-proof';
 import { PaperDurableExposureProofService } from '../execution/runtime-handover/paper-durable-exposure-proof.service';
 import { CredentialEncryptionService } from './services/credential-encryption.service';
@@ -168,6 +169,7 @@ export class BrokerService {
     @Optional()
     @Inject(ORDER_RUNTIME_OPERATIONS)
     private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
+    @Optional() private readonly runtimeDirectory?: AccountRuntimeWorkerDirectory,
   ) {}
 
   // ─── Read operations ──────────────────────────────────────────────────────
@@ -566,6 +568,27 @@ export class BrokerService {
     if (this.runtimeOrderOperations)
       this.runtimeOrderOperations.requireCurrentAccountWork(connectionId);
     return this.connectBrokerUnderAuthority(connectionId, userId, ipAddress, options);
+  }
+
+  /** Only an exact durable initial connection request claimed by this
+   * global worker authorizes a new native broker handshake before ownership.
+   * A claimed request pins global transfer; no arbitrary account adoption. */
+  async connectInitialManagedBroker(
+    connectionId: string,
+    userId: string,
+    requestId: string,
+    globalGeneration: number,
+  ): Promise<BrokerConnection> {
+    if (!this.runtimeOrderOperations || !this.runtimeDirectory)
+      throw new ForbiddenException('Managed initial connection unavailable');
+    const { instanceId, sourceSha } = this.runtimeDirectory.identity;
+    const rows = await this.connectionRepo.manager.query(
+      'SELECT trading.begin_managed_new_account_connect_dispatch($1,$2,$3,$4,$5,$6) AS result',
+      [connectionId, userId, instanceId, sourceSha, globalGeneration, requestId],
+    );
+    if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.result !== true)
+      throw new ForbiddenException('Managed initial connection claim unavailable');
+    return this.connectBrokerUnderAuthority(connectionId, userId);
   }
 
   private async connectBrokerUnderAuthority(

@@ -957,6 +957,9 @@ async function main() {
              EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='trading' AND table_name='account_runtime_ownership' AND column_name='candidate_credential_generation' AND data_type='integer') AS credential_binding_present,
              (SELECT count(*)::int FROM trading.account_runtime_new_accounts) AS new_account_rows,
              to_regprocedure('trading.claim_managed_new_accounts(uuid,text,bigint)') IS NOT NULL AS new_account_claim_present,
+             to_regprocedure('trading.request_managed_new_account_connect(uuid,uuid,uuid,text,uuid)') IS NOT NULL AS new_account_connect_request_present,
+             to_regprocedure('trading.begin_managed_new_account_connect_dispatch(uuid,uuid,uuid,text,bigint,uuid)') IS NOT NULL AS new_account_connect_dispatch_present,
+             to_regprocedure('trading.finish_managed_new_account_connect(uuid,uuid,uuid,text,bigint,uuid,text)') IS NOT NULL AS new_account_connect_finish_present,
              to_regprocedure('trading.admit_managed_new_account(uuid,uuid,uuid,text,bigint,integer,text,timestamp with time zone,integer)') IS NOT NULL AS new_account_admit_present,
              to_regprocedure('trading.is_uninitialized_new_paper_account(uuid)') IS NOT NULL AS paper_init_proof_present,
              EXISTS(SELECT 1 FROM information_schema.triggers WHERE event_object_schema='broker' AND event_object_table='broker_connections' AND trigger_name='stage_managed_new_account' AND event_manipulation='INSERT') AS new_account_stage_present,
@@ -1013,6 +1016,9 @@ async function main() {
         runtimeHandover.rows[0].credential_binding_present === true &&
         runtimeHandover.rows[0].new_account_rows === 0 &&
         runtimeHandover.rows[0].new_account_claim_present === true &&
+        runtimeHandover.rows[0].new_account_connect_request_present === true &&
+        runtimeHandover.rows[0].new_account_connect_dispatch_present === true &&
+        runtimeHandover.rows[0].new_account_connect_finish_present === true &&
         runtimeHandover.rows[0].new_account_admit_present === true &&
         runtimeHandover.rows[0].paper_init_proof_present === true &&
         runtimeHandover.rows[0].new_account_stage_present === true &&

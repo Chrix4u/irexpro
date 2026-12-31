@@ -84,6 +84,36 @@ describe('managed typed owner commands', () => {
     expect(ops.withRoutedAccountWork).toHaveBeenCalledWith(account, 2, expect.any(Function));
     expect(connectBroker).toHaveBeenCalledWith(account, user);
   });
+  it('requests initial connection only through the durable authenticated enrollment path and waits for exact assigned owner', async () => {
+    const directory = {
+      identity,
+      route: jest.fn().mockResolvedValueOnce(null).mockResolvedValue(route),
+    };
+    const query = jest
+      .fn()
+      .mockResolvedValueOnce([{ result: true }])
+      .mockResolvedValueOnce([{ status: 'CONNECTED' }]);
+    const moduleRef = { get: jest.fn() };
+    const service = new ManagedOwnerCommandService(
+      { query } as never,
+      moduleRef as never,
+      directory as never,
+      {} as never,
+    );
+    expect(await service.connect(user, account)).toEqual({
+      brokerConnectionId: account,
+      status: 'CONNECTED',
+    });
+    expect(query.mock.calls[0][0]).toContain('request_managed_new_account_connect');
+    expect(query.mock.calls[0][1]).toEqual([
+      account,
+      user,
+      identity.instanceId,
+      identity.sourceSha,
+      expect.any(String),
+    ]);
+    expect(moduleRef.get).not.toHaveBeenCalled();
+  });
   it('controller reloads owner-scoped connection only after managed connect; never falls back on uncertain response', async () => {
     const broker = {
       connectBroker: jest.fn(),

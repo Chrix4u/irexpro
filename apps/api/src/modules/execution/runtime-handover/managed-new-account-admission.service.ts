@@ -9,6 +9,7 @@ type Claim = {
   account_user_id: string;
   kind: 'PAPER' | 'CTRADER';
   credential_gen: number;
+  initial_connect_request?: string | null;
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -43,7 +44,9 @@ export class ManagedNewAccountAdmissionService {
           !UUID.test(r.account_user_id) ||
           !['PAPER', 'CTRADER'].includes(r.kind) ||
           !Number.isSafeInteger(r.credential_gen) ||
-          r.credential_gen < 0,
+          r.credential_gen < 0 ||
+          (r.initial_connect_request != null &&
+            (r.kind !== 'CTRADER' || !UUID.test(r.initial_connect_request))),
       )
     )
       throw Error('New account claim unavailable');
@@ -51,6 +54,46 @@ export class ManagedNewAccountAdmissionService {
     for (const row of rows) {
       try {
         let proof: BrokerBoundExposureProof | undefined;
+        if (row.initial_connect_request) {
+          let outcome: 'CONNECTED' | 'UNKNOWN' = 'UNKNOWN';
+          try {
+            const connected = await this.broker.connectInitialManagedBroker(
+              row.connection_id,
+              row.account_user_id,
+              row.initial_connect_request,
+              globalGeneration,
+            );
+            if (
+              connected.id === row.connection_id &&
+              connected.userId === row.account_user_id &&
+              connected.status === 'CONNECTED'
+            )
+              outcome = 'CONNECTED';
+          } catch {
+            this.logger.debug('Initial native connect outcome not confirmed');
+          }
+          const completed = await this.db.query(
+            'SELECT trading.finish_managed_new_account_connect($1,$2,$3,$4,$5,$6,$7) AS result',
+            [
+              row.connection_id,
+              row.account_user_id,
+              instanceId,
+              sourceSha,
+              globalGeneration,
+              row.initial_connect_request,
+              outcome,
+            ],
+          );
+          if (
+            !Array.isArray(completed) ||
+            completed.length !== 1 ||
+            completed[0]?.result !== true ||
+            outcome !== 'CONNECTED'
+          )
+            continue;
+          // The stored token can rotate during the authorized handshake. Obtain
+          // fresh proof and use its independently verified current generation.
+        }
         if (row.kind === 'CTRADER') {
           proof = await this.broker.readRuntimeHandoverProof(
             row.connection_id,
@@ -60,7 +103,7 @@ export class ManagedNewAccountAdmissionService {
           if (
             !proof ||
             proof.positionCount !== 0 ||
-            proof.credentialGeneration !== row.credential_gen ||
+            (!row.initial_connect_request && proof.credentialGeneration !== row.credential_gen) ||
             !Number.isFinite(age) ||
             age < 0 ||
             age > 15000 ||
@@ -76,7 +119,7 @@ export class ManagedNewAccountAdmissionService {
             instanceId,
             sourceSha,
             globalGeneration,
-            row.credential_gen,
+            proof?.credentialGeneration ?? row.credential_gen,
             proof?.digest ?? null,
             proof?.observedAt ?? null,
             0,
