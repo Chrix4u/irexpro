@@ -504,6 +504,28 @@ export async function loadTraderTerminalStatus(): Promise<TraderTerminalStatus> 
   };
 }
 
+/** Workspace session identity from the verified session and its exact bound broker.
+ * Never use the global scanner policy, selected broker fallback, or permission
+ * ceiling as a substitute for session mode. This is descriptive, not authorization.
+ */
+export function describeCurrentTradingSession(
+  terminal: Pick<TraderTerminalStatus, "session" | "brokers" | "sessionStateKnown"> | null,
+): string {
+  if (!terminal?.sessionStateKnown) return "Unverified";
+  const session = terminal.session;
+  if (!session || session.status === "ENDED") return "No current session";
+  const broker = terminal.brokers.find((candidate) => candidate.id === session.brokerConnectionId);
+  if (!broker || !["DEMO", "LIVE"].includes(broker.accountType)) return "Unverified binding";
+  const mode = session.executionMode.replaceAll("_", " ");
+  const status = session.status.replaceAll("_", " ");
+  const label = broker.brokerId === "paper-broker"
+    ? (mode === "PAPER ONLY" ? mode : `PAPER ${mode}`)
+    : mode === "PAPER ONLY"
+      ? `${mode} (${broker.accountType} account)`
+      : `${broker.accountType} ${mode}`;
+  return `${label} · ${status}`;
+}
+
 /** Exact provider-account session state, independently from scanner routing. */
 export function describeProviderSessionModes(
   terminal: Pick<TraderTerminalStatus, "sessions" | "brokers" | "sessionStateKnown"> | null,

@@ -1,4 +1,4 @@
-import { describeLiveModePermission, describeProviderSessionModes, type TraderTerminalStatus } from "./trader-terminal-status";
+import { describeCurrentTradingSession, describeLiveModePermission, describeProviderSessionModes, type TraderTerminalStatus } from "./trader-terminal-status";
 
 jest.mock("@/lib/api", () => ({ api: {} }));
 
@@ -41,5 +41,45 @@ describe("LIVE permission readout", () => {
     ["unknown", "Unverified"],
   ])("describes the saved %s permission without claiming active authority", (value, label) => {
     expect(describeLiveModePermission(value)).toBe(label);
+  });
+});
+
+describe("current trading session identity", () => {
+  const live = { id: "live", accountType: "LIVE", brokerId: "pepperstone-ctrader" };
+  const demo = { id: "demo", accountType: "DEMO", brokerId: "ctrader" };
+  const paper = { id: "paper", accountType: "DEMO", brokerId: "paper-broker" };
+  const terminal = {
+    sessionStateKnown: true,
+    session: { brokerConnectionId: "live", executionMode: "FULL_AUTO", status: "ACTIVE" },
+    brokers: [live, demo, paper],
+  } as Pick<TraderTerminalStatus, "session" | "brokers" | "sessionStateKnown">;
+
+  it("shows the bound LIVE session regardless of other broker or scanner policy", () => {
+    expect(describeCurrentTradingSession(terminal)).toBe("LIVE FULL AUTO · ACTIVE");
+  });
+
+  it("preserves DEMO, semi-auto, and paused distinctions", () => {
+    expect(describeCurrentTradingSession({
+      ...terminal, session: { ...terminal.session!, brokerConnectionId: "demo", executionMode: "SEMI_AUTO", status: "PAUSED" },
+    })).toBe("DEMO SEMI AUTO · PAUSED");
+  });
+
+  it("distinguishes paper-only mode from live-money execution", () => {
+    expect(describeCurrentTradingSession({
+      ...terminal, session: { ...terminal.session!, executionMode: "PAPER_ONLY" },
+    })).toBe("PAPER ONLY (LIVE account) · ACTIVE");
+    expect(describeCurrentTradingSession({
+      ...terminal, session: { ...terminal.session!, brokerConnectionId: "paper", executionMode: "PAPER_ONLY" },
+    })).toBe("PAPER ONLY · ACTIVE");
+  });
+
+  it("does not show active full-auto when suspended, ended, missing, or unverified", () => {
+    expect(describeCurrentTradingSession({
+      ...terminal, session: { ...terminal.session!, status: "SUSPENDED_RISK_LIMIT" },
+    })).toBe("LIVE FULL AUTO · SUSPENDED RISK LIMIT");
+    expect(describeCurrentTradingSession({ ...terminal, session: { ...terminal.session!, status: "ENDED" } })).toBe("No current session");
+    expect(describeCurrentTradingSession({ ...terminal, session: null })).toBe("No current session");
+    expect(describeCurrentTradingSession({ ...terminal, sessionStateKnown: false })).toBe("Unverified");
+    expect(describeCurrentTradingSession({ ...terminal, brokers: terminal.brokers.filter((broker) => broker.id === "demo") })).toBe("Unverified binding");
   });
 });
