@@ -38,6 +38,30 @@ describe('PaperBrokerAdapter durable restart state', () => {
     expect(store.load).toHaveBeenCalledTimes(2);
   });
 
+  it('managed simulator commit response loss is uncertain, not definitely-not-sent', async () => {
+    const store = {
+      isManagedRuntime: () => true,
+      load: jest.fn().mockResolvedValue(null),
+      save: jest
+        .fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('commit response lost')),
+    };
+    const adapter = new PaperBrokerAdapter(undefined, undefined, store as never, CONNECTION_ID);
+    await adapter.connect(CREDENTIALS);
+    await expect(
+      adapter.placeOrder({
+        idempotencyKey: 'fixture-lost-ack',
+        instrument: 'EURUSD',
+        direction: 'BUY',
+        lotSize: '0.01',
+        stopLoss: '1.00000',
+        takeProfit: '2.00000',
+      }),
+    ).rejects.toMatchObject({ dispatchCertainty: 'MAY_HAVE_REACHED_PROVIDER', isRetryable: false });
+    expect(adapter.isConnected()).toBe(false);
+  });
+
   it('rehydrates open exposure and preserves dedupe/order sequencing across restart', async () => {
     const store = new InMemoryPaperStateStore();
 

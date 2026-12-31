@@ -57,6 +57,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         owner_instance uuid NOT NULL,
         owner_source_sha text NOT NULL CHECK (owner_source_sha ~ '^[0-9a-f]{40}$'),
         generation bigint NOT NULL DEFAULT 1 CHECK (generation >= 1),
+        provider_kind text NOT NULL DEFAULT 'CTRADER' CHECK (provider_kind IN ('CTRADER','PAPER')),
         phase text NOT NULL DEFAULT 'ACTIVE' CHECK (phase IN ('ACTIVE','PREPARED','DRAINING')),
         operation_id uuid,
         active_work_count bigint NOT NULL DEFAULT 0 CHECK (active_work_count >= 0),
@@ -117,6 +118,80 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       $$
     `);
     await q.query(`
+      CREATE FUNCTION trading.lock_paper_runtime_proof(account uuid)
+      RETURNS TABLE(digest text,position_count integer) LANGUAGE plpgsql AS $$
+      DECLARE snapshot jsonb;
+      DECLARE snapshot_version integer;
+      DECLARE account_user uuid;
+      DECLARE native_account text;
+      DECLARE p jsonb;
+      DECLARE n integer;
+      BEGIN
+        -- The committed simulator state is its provider authority. Acquire
+        -- the broker/state row locks after the owner row (on handover) to
+        -- verify the exact snapshot before advancing a generation.
+        SELECT s.state,s.state_version,b.user_id,b.account_id
+          INTO snapshot,snapshot_version,account_user,native_account
+          FROM broker.broker_connections b JOIN broker.paper_broker_states s ON s.connection_id=b.id
+          WHERE b.id=account AND b.deleted_at IS NULL AND b.broker_id='paper-broker'
+            AND b.account_id='paper-account-001' AND b.account_type::text='DEMO' FOR SHARE OF b,s;
+        IF NOT FOUND OR snapshot_version IS DISTINCT FROM 1 OR snapshot->'version' IS DISTINCT FROM '1'::jsonb
+          OR coalesce(snapshot->>'orderCounter','') !~ '^[0-9]{1,16}$'
+          OR coalesce(snapshot->>'marketTickCounter','') !~ '^[0-9]{1,16}$'
+          OR coalesce(snapshot->>'balance','') !~ '^[+-]?[0-9]+([.][0-9]+)?$'
+          OR jsonb_typeof(snapshot->'orderCounter') IS DISTINCT FROM 'number'
+          OR jsonb_typeof(snapshot->'marketTickCounter') IS DISTINCT FROM 'number'
+          OR jsonb_typeof(snapshot->'balance') IS DISTINCT FROM 'string'
+          OR jsonb_typeof(snapshot->'working') IS DISTINCT FROM 'array'
+          OR jsonb_typeof(snapshot->'positions') IS DISTINCT FROM 'array'
+          OR jsonb_typeof(snapshot->'closedTrades') IS DISTINCT FROM 'array'
+          OR jsonb_typeof(snapshot->'orderStates') IS DISTINCT FROM 'array'
+          OR jsonb_typeof(snapshot->'resultsByDedupeKey') IS DISTINCT FROM 'array' THEN
+          RAISE EXCEPTION 'PAPER state proof refused' USING ERRCODE='PHO01';
+        END IF;
+        IF (snapshot->>'orderCounter')::numeric>9007199254740991
+          OR (snapshot->>'marketTickCounter')::numeric>9007199254740991
+          OR jsonb_array_length(snapshot->'working')<>0 THEN
+          RAISE EXCEPTION 'PAPER counter or pending-order proof refused' USING ERRCODE='PHO01';
+        END IF;
+        n=jsonb_array_length(snapshot->'positions');
+        IF n<>(SELECT count(DISTINCT x.p->>'positionId') FROM jsonb_array_elements(snapshot->'positions') x(p)) THEN
+          RAISE EXCEPTION 'PAPER position identity proof refused' USING ERRCODE='PHO01';
+        END IF;
+        FOR p IN SELECT x.v FROM jsonb_array_elements(snapshot->'positions') x(v) LOOP
+          IF jsonb_typeof(p) IS DISTINCT FROM 'object'
+            OR jsonb_typeof(p->'positionId') IS DISTINCT FROM 'string'
+            OR length(coalesce(p->>'positionId','')) NOT BETWEEN 1 AND 255
+            OR jsonb_typeof(p->'instrument') IS DISTINCT FROM 'string'
+            OR length(coalesce(p->>'instrument','')) NOT BETWEEN 1 AND 255
+            OR coalesce(p->>'direction','') NOT IN ('BUY','SELL')
+            OR jsonb_typeof(p->'units') IS DISTINCT FROM 'string' OR coalesce(p->>'units','') !~ '^[1-9][0-9]{0,99}$'
+            OR jsonb_typeof(p->'lotSize') IS DISTINCT FROM 'string' OR coalesce(p->>'lotSize','') !~ '^[0-9]+([.][0-9]+)?$'
+            OR jsonb_typeof(p->'entryPrice') IS DISTINCT FROM 'string' OR coalesce(p->>'entryPrice','') !~ '^[0-9]+([.][0-9]+)?$'
+            OR jsonb_typeof(p->'stopLoss') IS DISTINCT FROM 'string' OR coalesce(p->>'stopLoss','') !~ '^[0-9]+([.][0-9]+)?$'
+            OR jsonb_typeof(p->'takeProfit') IS DISTINCT FROM 'string' OR coalesce(p->>'takeProfit','') !~ '^[0-9]+([.][0-9]+)?$'
+            OR jsonb_typeof(p->'openedAt') IS DISTINCT FROM 'string' OR coalesce(p->>'openedAt','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' THEN
+            RAISE EXCEPTION 'PAPER position structure refused' USING ERRCODE='PHO01';
+          END IF;
+          IF (p->>'lotSize')::numeric<=0 OR (p->>'entryPrice')::numeric<=0 OR (p->>'stopLoss')::numeric<=0
+            OR (p->>'takeProfit')::numeric<0 OR (p->>'openedAt')::timestamptz>clock_timestamp()
+            OR NOT EXISTS(SELECT 1 FROM trading.trades t WHERE t.broker_connection_id=account
+              AND t.user_id=account_user AND t.status::text='OPEN'
+              AND coalesce(t.external_position_id,t.external_order_id)=p->>'positionId'
+              AND t.instrument=p->>'instrument' AND t.direction::text=p->>'direction'
+              AND t.lot_size=(p->>'lotSize')::numeric AND t.fill_price=(p->>'entryPrice')::numeric) THEN
+            RAISE EXCEPTION 'PAPER protected position ledger proof refused' USING ERRCODE='PHO01';
+          END IF;
+        END LOOP;
+        IF n<>(SELECT count(*) FROM trading.trades t WHERE t.broker_connection_id=account AND t.user_id=account_user AND t.status::text='OPEN')
+          OR EXISTS(SELECT 1 FROM trading.trades t WHERE t.broker_connection_id=account AND (t.user_id<>account_user OR t.status::text IN ('PENDING','RECONCILIATION_PENDING')))
+          OR EXISTS(SELECT 1 FROM trading.orders o WHERE o.broker_connection_id=account AND o.status::text IN ('CREATED','SUBMITTED','DISPATCH_COMMITTED','ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING')) THEN
+          RAISE EXCEPTION 'PAPER unresolved ledger proof refused' USING ERRCODE='PHO01';
+        END IF;
+        RETURN QUERY SELECT encode(sha256(convert_to(jsonb_build_object('kind','PAPER_DURABLE_STATE_V1','connectionId',account::text,'providerAccountId',native_account,'state',snapshot)::text,'UTF8')),'hex'),n;
+      END $$
+    `);
+    await q.query(`
       CREATE FUNCTION trading.bootstrap_flat_account_runtime(
         account uuid, worker uuid, source text, expected_fence_revision bigint, fence_token uuid,
         native_digest text, observed_at timestamptz, position_count integer
@@ -124,6 +199,9 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       DECLARE native_account text;
       DECLARE native_mode text;
       DECLARE canonical_empty text;
+      DECLARE broker_kind text;
+      DECLARE actual_digest text;
+      DECLARE actual_count integer;
       BEGIN
         -- Only during the existing protected flat maintenance cutover,
         -- after the external operator verified predecessor worker+ingress
@@ -134,23 +212,29 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         PERFORM 1 FROM trading.maintenance_admission WHERE id=1 AND revision=expected_fence_revision
           AND operator_token=fence_token AND fence_token IS NOT NULL FOR SHARE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime bootstrap maintenance fence refused' USING ERRCODE='PHO01'; END IF;
-        SELECT b.account_id,b.account_type::text INTO native_account,native_mode
-          FROM broker.broker_connections b WHERE b.id=account AND b.deleted_at IS NULL
-            AND b.broker_id IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader')
-            AND b.account_id ~ '^[1-9][0-9]*$' AND b.account_type::text IN ('LIVE','DEMO') FOR SHARE;
+        SELECT b.account_id,b.account_type::text,b.broker_id INTO native_account,native_mode,broker_kind
+          FROM broker.broker_connections b WHERE b.id=account AND b.deleted_at IS NULL FOR SHARE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime bootstrap unsupported broker identity' USING ERRCODE='PHO01'; END IF;
-        -- Same canonical empty exposure digest produced by NativeExposureProof.
-        -- Native account IDs in this first supported provider are numeric.
-        canonical_empty='{"version":1,"connectionId":'||to_json(account::text)::text||
-          ',"providerAccountId":'||to_json(native_account)::text||',"accountMode":'||to_json(native_mode)::text||',"positions":[],"orders":[]}';
-        IF position_count IS DISTINCT FROM 0 OR native_digest IS DISTINCT FROM encode(sha256(convert_to(canonical_empty,'UTF8')),'hex')
+        IF broker_kind='paper-broker' THEN
+          SELECT p.digest,p.position_count INTO actual_digest,actual_count FROM trading.lock_paper_runtime_proof(account) p;
+        ELSIF broker_kind IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader')
+            AND native_account ~ '^[1-9][0-9]*$' AND native_mode IN ('LIVE','DEMO') THEN
+          -- Same canonical empty exposure digest produced by NativeExposureProof.
+          canonical_empty='{"version":1,"connectionId":'||to_json(account::text)::text||
+            ',"providerAccountId":'||to_json(native_account)::text||',"accountMode":'||to_json(native_mode)::text||',"positions":[],"orders":[]}';
+          actual_digest=encode(sha256(convert_to(canonical_empty,'UTF8')),'hex');
+          actual_count=0;
+        ELSE
+          RAISE EXCEPTION 'Runtime bootstrap unsupported broker identity' USING ERRCODE='PHO01';
+        END IF;
+        IF position_count IS DISTINCT FROM 0 OR actual_count IS DISTINCT FROM 0 OR native_digest IS DISTINCT FROM actual_digest
           OR observed_at IS NULL OR observed_at NOT BETWEEN clock_timestamp()-interval '15 seconds' AND clock_timestamp()
           OR EXISTS(SELECT 1 FROM trading.trades t WHERE t.broker_connection_id=account AND t.status::text IN ('OPEN','PENDING','RECONCILIATION_PENDING'))
           OR EXISTS(SELECT 1 FROM trading.orders o WHERE o.broker_connection_id=account AND o.status::text IN ('CREATED','SUBMITTED','DISPATCH_COMMITTED','ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING')) THEN
           RAISE EXCEPTION 'Runtime bootstrap flat exposure refused' USING ERRCODE='PHO01';
         END IF;
-        INSERT INTO trading.account_runtime_ownership(broker_connection_id,owner_instance,owner_source_sha)
-          VALUES(account,worker,source) ON CONFLICT(broker_connection_id) DO NOTHING;
+        INSERT INTO trading.account_runtime_ownership(broker_connection_id,owner_instance,owner_source_sha,provider_kind)
+          VALUES(account,worker,source,CASE WHEN broker_kind='paper-broker' THEN 'PAPER' ELSE 'CTRADER' END) ON CONFLICT(broker_connection_id) DO NOTHING;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime account already bootstrapped' USING ERRCODE='PHO01'; END IF;
         INSERT INTO trading.account_runtime_bootstrap_receipts(broker_connection_id,initial_worker,initial_source_sha,fence_revision,native_flat_digest,native_observed_at)
           VALUES(account,worker,source,expected_fence_revision,native_digest,observed_at);
@@ -763,6 +847,12 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         PERFORM 1 FROM trading.account_runtime_workers WHERE instance_id=candidate AND account_runtime_workers.source_sha=prepare_account_runtime_handover.source_sha
           AND state='READ_READY' AND heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Candidate runtime worker not ready' USING ERRCODE='PHO01'; END IF;
+        IF EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.provider_kind='PAPER') THEN
+          PERFORM 1 FROM trading.account_runtime_ownership WHERE broker_connection_id=account AND owner_instance=predecessor AND generation=expected_generation FOR UPDATE;
+          IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM trading.lock_paper_runtime_proof(account) p WHERE p.digest=exposure_proof) THEN
+            RAISE EXCEPTION 'PAPER candidate durable proof refused' USING ERRCODE='PHO01';
+          END IF;
+        END IF;
         UPDATE trading.account_runtime_ownership
            SET phase = CASE WHEN phase = 'ACTIVE' THEN 'PREPARED' ELSE phase END,
                candidate_instance = candidate, candidate_source_sha = source_sha,
@@ -804,6 +894,12 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         PERFORM 1 FROM trading.account_runtime_workers w WHERE w.instance_id=candidate
           AND w.state='READ_READY' AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Candidate runtime worker not ready for transfer' USING ERRCODE='PHO01'; END IF;
+        IF EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.provider_kind='PAPER') THEN
+          PERFORM 1 FROM trading.account_runtime_ownership WHERE broker_connection_id=account AND owner_instance=predecessor AND generation=expected_generation AND phase='DRAINING' AND active_work_count=0 FOR UPDATE;
+          IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM trading.lock_paper_runtime_proof(account) p WHERE p.digest=predecessor_proof) THEN
+            RAISE EXCEPTION 'PAPER transfer durable proof refused' USING ERRCODE='PHO01';
+          END IF;
+        END IF;
         UPDATE trading.account_runtime_ownership
            SET owner_instance = candidate_instance, owner_source_sha = candidate_source_sha,
                generation = generation + 1, phase = 'ACTIVE', candidate_instance = NULL,

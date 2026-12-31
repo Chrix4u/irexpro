@@ -125,7 +125,7 @@ describe('account runtime handover — real PostgreSQL', () => {
       otherUser,
     ]);
     await query(
-      'CREATE TABLE trading.trades (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,lot_size numeric NOT NULL,order_id uuid,external_position_id text,dispatch_certainty text,fill_price numeric,exit_price numeric, instrument text, stop_loss numeric, take_profit numeric)',
+      'CREATE TABLE trading.trades (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,lot_size numeric NOT NULL,order_id uuid,external_position_id text,external_order_id text,dispatch_certainty text,fill_price numeric,exit_price numeric, instrument text, stop_loss numeric, take_profit numeric)',
     );
     await query(
       'CREATE TABLE trading.orders (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,trade_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,requested_quantity numeric NOT NULL,filled_quantity numeric NOT NULL DEFAULT 0,avg_fill_price numeric,provider_order_id text,provider_position_id text,provider_deal_id text,finalized_at timestamptz)',
@@ -322,6 +322,147 @@ describe('account runtime handover — real PostgreSQL', () => {
     ).toEqual([{ owner_instance: owner, owner_source_sha: oldSha, generation: '1' }]);
     await expect(bootstrap()).rejects.toMatchObject({ code: 'PHO01' });
   });
+  it('requires actual locked PAPER snapshot for bootstrap and open-position transfer; rejects changed or unmatched evidence', async () => {
+    const id = randomUUID();
+    await query(
+      "INSERT INTO broker.broker_connections (id,user_id,account_id,broker_id,account_type) VALUES($1,$2,'paper-account-001','paper-broker','DEMO')",
+      [id, fixtureUser],
+    );
+    await query(
+      'CREATE TABLE broker.paper_broker_states (connection_id uuid PRIMARY KEY,state_version integer NOT NULL,state jsonb NOT NULL,created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL)',
+    );
+    const state = {
+      version: 1,
+      orderCounter: 0,
+      marketTickCounter: 0,
+      balance: '10000.00',
+      working: [],
+      positions: [],
+      closedTrades: [],
+      orderStates: [],
+      resultsByDedupeKey: [],
+    };
+    const reader = new PaperDurableExposureProofService({ query });
+    await query('INSERT INTO broker.paper_broker_states VALUES($1,1,$2::jsonb,now(),now())', [
+      id,
+      JSON.stringify(state),
+    ]);
+    const bootstrap = async (digest?: string, token = bootstrapToken) => {
+      const p = await reader.read(id, fixtureUser);
+      return fn(a, 'bootstrap_flat_account_runtime', [
+        id,
+        owner,
+        oldSha,
+        2,
+        token,
+        digest ?? p.digest,
+        p.observedAt,
+        p.positionCount,
+      ]);
+    };
+    await expect(bootstrap('f'.repeat(64))).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(bootstrap(undefined, randomUUID())).rejects.toMatchObject({ code: 'PHO01' });
+    const position = {
+      positionId: 'paper-order-000001',
+      instrument: 'EURUSD',
+      direction: 'BUY',
+      units: '1000',
+      lotSize: '0.01',
+      entryPrice: '1.1',
+      stopLoss: '1.09',
+      takeProfit: '1.2',
+      openedAt: new Date(Date.now() - 1000).toISOString(),
+    };
+    const withPosition = { ...state, orderCounter: 1, marketTickCounter: 1, positions: [position] };
+    await query('UPDATE broker.paper_broker_states SET state=$2::jsonb WHERE connection_id=$1', [
+      id,
+      JSON.stringify(withPosition),
+    ]);
+    await expect(bootstrap()).rejects.toMatchObject({ code: 'PHO01' });
+    await query('UPDATE broker.paper_broker_states SET state=$2::jsonb WHERE connection_id=$1', [
+      id,
+      JSON.stringify(state),
+    ]);
+    expect(await bootstrap()).toEqual([{ result: true }]);
+    const own = new OrderRuntimeOperationService(owner, { query });
+    const paper = new PaperBrokerStateService({ query } as never, own);
+    await own.withAccountWork(id, () => paper.save(id, withPosition));
+    const readiness = async (
+      p = undefined as Awaited<ReturnType<PaperDurableExposureProofService['read']>> | undefined,
+    ) => {
+      const proof = p ?? (await reader.read(id, fixtureUser));
+      return fn(b, 'prepare_account_runtime_handover', [
+        id,
+        owner,
+        1,
+        candidate,
+        newSha,
+        proof.digest,
+        proof.observedAt,
+      ]);
+    };
+    // Simulator positions must match the internal trade identities/size.
+    await expect(readiness()).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "INSERT INTO trading.trades (id,user_id,broker_connection_id,direction,status,lot_size,external_order_id,instrument,fill_price,stop_loss,take_profit) VALUES($1,$2,$3,'BUY','OPEN',0.01,'paper-order-000001','EURUSD',1.1,1.09,1.2)",
+      [randomUUID(), fixtureUser, id],
+    );
+    await readiness();
+    await fn(a, 'drain_account_runtime_handover', [id, owner, 1, candidate]);
+    await new Promise((r) => setTimeout(r, 10));
+    const prior = await reader.read(id, fixtureUser);
+    await readiness(prior);
+    // Broker identity changes cannot downgrade PAPER proof to the external
+    // broker branch, since provider_kind was immutably set at bootstrap.
+    await query("UPDATE broker.broker_connections SET broker_id='ctrader' WHERE id=$1", [id]);
+    await expect(
+      fn(a, 'transfer_account_runtime_handover', [
+        id,
+        owner,
+        1,
+        candidate,
+        prior.digest,
+        prior.observedAt,
+      ]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await query("UPDATE broker.broker_connections SET broker_id='paper-broker' WHERE id=$1", [id]);
+
+    // Simulated corruption/change after proofs: locked comparison must refuse.
+    await query(
+      "UPDATE broker.paper_broker_states SET state=jsonb_set(state,'{marketTickCounter}','2') WHERE connection_id=$1",
+      [id],
+    );
+    await expect(
+      fn(a, 'transfer_account_runtime_handover', [
+        id,
+        owner,
+        1,
+        candidate,
+        prior.digest,
+        prior.observedAt,
+      ]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    const fresh = await reader.read(id, fixtureUser);
+    await readiness(fresh);
+    expect(
+      await fn(a, 'transfer_account_runtime_handover', [
+        id,
+        owner,
+        1,
+        candidate,
+        fresh.digest,
+        fresh.observedAt,
+      ]),
+    ).toEqual([{ result: '2' }]);
+    expect(await reader.read(id, fixtureUser)).toMatchObject({
+      digest: fresh.digest,
+      positionCount: 1,
+    });
+    expect(
+      await query('SELECT * FROM trading.route_account_runtime_owner($1,$2)', [fixtureUser, id]),
+    ).toEqual([{ owner_instance: candidate, owner_source_sha: newSha, generation: '2' }]);
+  });
+
   it('rejects candidate and stale generations before any handover', async () => {
     await expect(reserve(b, candidate, 1, randomUUID())).rejects.toMatchObject({ code: 'PHO01' });
     await expect(reserve(a, owner, 2, randomUUID())).rejects.toMatchObject({ code: 'PHO01' });
@@ -1497,11 +1638,15 @@ describe('account runtime handover — real PostgreSQL', () => {
 
   it('fences durable PAPER saves to exact active claims, refuses stale/foreign/detached/unscoped work', async () => {
     await query(
-      "UPDATE broker.broker_connections SET broker_id='paper-broker',account_type='DEMO' WHERE id=$1",
+      "UPDATE broker.broker_connections SET broker_id='paper-broker',account_type='DEMO',account_id='paper-account-001' WHERE id=$1",
       [account],
     );
     await query(
       'CREATE TABLE broker.paper_broker_states (connection_id uuid PRIMARY KEY,state_version integer NOT NULL,state jsonb NOT NULL,created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL)',
+    );
+    await query(
+      "UPDATE trading.account_runtime_ownership SET provider_kind='PAPER' WHERE broker_connection_id=$1",
+      [account],
     );
     const own = new OrderRuntimeOperationService(owner, { query });
     const other = new OrderRuntimeOperationService(candidate, { query });

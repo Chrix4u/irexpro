@@ -2303,6 +2303,18 @@ export class PaperBrokerAdapter implements IBrokerAdapter {
    * is classified DEFINITELY_NOT_SENT (retrying later is always safe).
    */
   private toLocalWriteError(err: unknown): BrokerAdapterError {
+    if (this._durableStateFaulted) {
+      // In managed PAPER a connection loss at durable commit may have
+      // persisted the simulated write. Treat that outcome as ambiguous;
+      // only exact committed state readback can settle it, never retry.
+      return new BrokerAdapterError(
+        BrokerErrorCode.UNKNOWN,
+        'Managed PAPER durable write outcome unresolved',
+        undefined,
+        false,
+        ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+      );
+    }
     if (err instanceof BrokerAdapterError) {
       if (err.dispatchCertainty) return err;
       return new BrokerAdapterError(

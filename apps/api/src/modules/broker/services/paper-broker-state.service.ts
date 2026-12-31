@@ -153,7 +153,7 @@ export class PaperBrokerStateService {
          WHERE o.broker_connection_id=$1 AND o.owner_instance=$3 AND o.generation=$4
            AND o.phase IN ('ACTIVE','PREPARED') AND o.active_work_count>0
            AND w.owner_instance=$3 AND w.generation=$4 AND w.work_id=$5 AND w.status='OPEN'
-           AND b.broker_id='paper-broker' AND b.account_type::text='DEMO' AND b.deleted_at IS NULL
+           AND b.broker_id='paper-broker' AND b.account_id='paper-account-001' AND b.account_type::text='DEMO' AND b.deleted_at IS NULL AND o.provider_kind='PAPER'
          FOR SHARE OF o,w,b`
       : 'VALUES ($1, 1, $2::jsonb, now(), now())';
     const result = await this.repository.query(
