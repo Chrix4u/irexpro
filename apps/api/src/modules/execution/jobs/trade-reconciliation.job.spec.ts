@@ -238,9 +238,8 @@ describe('TradeReconciliationJob', () => {
       queue as never,
       runtimeOrders as unknown as OrderRuntimeOperationService,
     );
-    await expect(producer.onModuleInit()).rejects.toThrow(
-      'Managed reconciliation cannot schedule the legacy queue',
-    );
+    await expect(producer.onModuleInit()).resolves.toBeUndefined();
+    expect(queue.removeRepeatableByKey).not.toHaveBeenCalled();
     expect(queue.getRepeatableJobs).not.toHaveBeenCalled();
     expect(queue.add).not.toHaveBeenCalled();
   });

@@ -585,3 +585,47 @@ describe('BrokerModule — connection-scoped cTrader adapter factory wiring', ()
     ).toEqual(['ctrader', 'direct-mt5', 'metatrader5', 'oanda', 'paper-broker']);
   });
 });
+
+describe('managed PAPER adapter cache generation', () => {
+  it('blocks unowned and stale cached reads before simulator mutation, creates a fresh cache on generation advance', async () => {
+    let generation: number | null = null;
+    const operation = {
+      requireCurrentAccountWork: jest.fn((id: string) => {
+        if (generation === null || id !== 'paper-connection') throw new Error('not owner');
+        return { connectionId: id, generation };
+      }),
+    };
+    const registry = new BrokerAdapterRegistry(
+      { authorize: jest.fn() } as never,
+      operation as never,
+    );
+    const readA = jest.fn().mockResolvedValue([]);
+    const readB = jest.fn().mockResolvedValue([]);
+    const make = jest
+      .fn()
+      .mockImplementationOnce(() => ({
+        ...makeAdapter('paper-broker', 'PAPER'),
+        getOpenPositions: readA,
+      }))
+      .mockImplementationOnce(() => ({
+        ...makeAdapter('paper-broker', 'PAPER'),
+        getOpenPositions: readB,
+      }));
+    registry.register(makeAdapter('paper-broker', 'PAPER'), make);
+    expect(() => registry.getAdapterForConnection('paper-connection', 'paper-broker')).toThrow();
+    expect(make).not.toHaveBeenCalled();
+    generation = 1;
+    const first = registry.getAdapterForConnection('paper-connection', 'paper-broker');
+    await first.getOpenPositions();
+    expect(readA).toHaveBeenCalledTimes(1);
+    generation = null;
+    expect(() => first.getOpenPositions()).toThrow();
+    generation = 2;
+    const second = registry.getAdapterForConnection('paper-connection', 'paper-broker');
+    expect(second).not.toBe(first);
+    expect(() => first.getOpenPositions()).toThrow();
+    await second.getOpenPositions();
+    expect(readA).toHaveBeenCalledTimes(1);
+    expect(readB).toHaveBeenCalledTimes(1);
+  });
+});

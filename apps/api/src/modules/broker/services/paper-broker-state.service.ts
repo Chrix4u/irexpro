@@ -1,7 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { PaperBrokerState } from '../entities/paper-broker-state.entity';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+  RuntimeOrderAdmissionError,
+} from '../../execution/runtime-handover/order-runtime-operation.service';
 
 export interface PaperOpenPositionTelemetry {
   externalPositionId: string;
@@ -43,7 +48,14 @@ export class PaperBrokerStateService {
   constructor(
     @InjectRepository(PaperBrokerState)
     private readonly repository: Repository<PaperBrokerState>,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {}
+
+  isManagedRuntime(): boolean {
+    return Boolean(this.runtimeOrderOperations);
+  }
 
   async load(connectionId: string): Promise<Record<string, unknown> | null> {
     const row = await this.repository.findOne({ where: { connectionId } });
@@ -101,6 +113,7 @@ export class PaperBrokerStateService {
    * and is never deleted by this operation.
    */
   async resetForQualification(connectionId: string): Promise<void> {
+    if (this.runtimeOrderOperations) throw new RuntimeOrderAdmissionError();
     const pristine = {
       version: 1,
       orderCounter: 0,
@@ -128,11 +141,26 @@ export class PaperBrokerStateService {
   }
 
   async save(connectionId: string, state: Record<string, unknown>): Promise<void> {
-    await this.repository.query(
+    // A PAPER "read" can settle simulated positions and persist state. A
+    // process-local generation check is not enough: atomically require its
+    // exact open receipt and matching owner while locking both rows.
+    const authority = this.runtimeOrderOperations?.requireCurrentAccountWork(connectionId);
+    const source = authority
+      ? `SELECT $1,1,$2::jsonb,now(),now()
+         FROM trading.account_runtime_ownership o
+         JOIN trading.account_runtime_work_claims w ON w.broker_connection_id=o.broker_connection_id
+         JOIN broker.broker_connections b ON b.id=o.broker_connection_id
+         WHERE o.broker_connection_id=$1 AND o.owner_instance=$3 AND o.generation=$4
+           AND o.phase IN ('ACTIVE','PREPARED') AND o.active_work_count>0
+           AND w.owner_instance=$3 AND w.generation=$4 AND w.work_id=$5 AND w.status='OPEN'
+           AND b.broker_id='paper-broker' AND b.account_type::text='DEMO' AND b.deleted_at IS NULL
+         FOR SHARE OF o,w,b`
+      : 'VALUES ($1, 1, $2::jsonb, now(), now())';
+    const result = await this.repository.query(
       `
         INSERT INTO broker.paper_broker_states
           (connection_id, state_version, state, created_at, updated_at)
-        VALUES ($1, 1, $2::jsonb, now(), now())
+        ${source}
         ON CONFLICT (connection_id)
         DO UPDATE SET
           state_version = EXCLUDED.state_version,
@@ -156,8 +184,18 @@ export class PaperBrokerStateService {
             >= COALESCE(jsonb_array_length(paper_broker_states.state -> 'orderStates'), 0)
           AND COALESCE(jsonb_array_length(EXCLUDED.state -> 'resultsByDedupeKey'), 0)
             >= COALESCE(jsonb_array_length(paper_broker_states.state -> 'resultsByDedupeKey'), 0)
+        ${authority ? 'RETURNING connection_id' : ''}
       `,
-      [connectionId, JSON.stringify(state)],
+      [
+        connectionId,
+        JSON.stringify(state),
+        ...(authority ? [authority.ownerInstance, authority.generation, authority.workId] : []),
+      ],
     );
+    if (
+      authority &&
+      (!Array.isArray(result) || result.length !== 1 || result[0]?.connection_id !== connectionId)
+    )
+      throw new RuntimeOrderAdmissionError();
   }
 }

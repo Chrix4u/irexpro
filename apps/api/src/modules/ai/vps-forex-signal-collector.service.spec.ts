@@ -4274,6 +4274,7 @@ describe('VpsForexSignalCollectorService', () => {
         .mockRejectedValueOnce(new Error('not owner'))
         .mockResolvedValue(claim),
       finishAccountWork: jest.fn().mockResolvedValue(undefined),
+      runClaimedAccountWork: jest.fn().mockImplementation(async (_claim, run) => run()),
     };
     Object.defineProperty(collector, 'runtimeOrderOperations', { value: runtime });
     const prime = jest

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { ExactDecimal } from '../../../common/utils/exact-decimal';
 import type {
   IBrokerAdapter,
@@ -27,6 +28,13 @@ export interface RuntimeWorkClaim {
   readonly generation: number;
   readonly workId: string;
 }
+export interface RuntimeWorkAuthority extends RuntimeWorkClaim {
+  readonly ownerInstance: string;
+}
+interface RuntimeWorkScope {
+  readonly claim: RuntimeWorkClaim;
+  active: boolean;
+}
 interface RuntimeDatabase {
   query(sql: string, params: unknown[]): Promise<unknown>;
 }
@@ -54,6 +62,9 @@ function confirmed(result: unknown): boolean {
  */
 export class OrderRuntimeOperationService {
   readonly guard: RuntimeMutationGuard;
+  private readonly workScopes = new AsyncLocalStorage<RuntimeWorkScope>();
+  private readonly activeClaims = new WeakSet<RuntimeWorkClaim>();
+  private readonly enteredClaims = new WeakSet<RuntimeWorkClaim>();
   constructor(
     private readonly worker: string,
     private readonly db: RuntimeDatabase,
@@ -118,13 +129,20 @@ export class OrderRuntimeOperationService {
         )
       )
         throw new RuntimeOrderAdmissionError();
-      return Object.freeze({ connectionId, generation, workId });
+      const claim = Object.freeze({ connectionId, generation, workId });
+      this.activeClaims.add(claim);
+      return claim;
     } catch {
       this.notifyHold();
       throw new RuntimeOrderAdmissionError();
     }
   }
   async finishAccountWork(claim: RuntimeWorkClaim): Promise<void> {
+    // Invalidate the in-memory scope before SQL, even on uncertain completion.
+    if (!this.activeClaims.delete(claim)) {
+      this.notifyHold();
+      return;
+    }
     try {
       if (
         !confirmed(
@@ -141,10 +159,39 @@ export class OrderRuntimeOperationService {
       this.notifyHold();
     }
   }
+  /** High-level work context is only attached to a receipt minted by this
+   * instance, once. Nested work can have its own claim; detached async
+   * callbacks lose authority once the original callback settles. Database
+   * sinks still independently verify the exact OPEN claim and owner row. */
+  async runClaimedAccountWork<T>(claim: RuntimeWorkClaim, run: () => Promise<T>): Promise<T> {
+    if (!this.activeClaims.has(claim) || this.enteredClaims.has(claim))
+      throw new RuntimeOrderAdmissionError();
+    this.enteredClaims.add(claim);
+    const scope: RuntimeWorkScope = { claim, active: true };
+    return this.workScopes.run(scope, async () => {
+      try {
+        return await run();
+      } finally {
+        scope.active = false;
+      }
+    });
+  }
+
+  requireCurrentAccountWork(connectionId: string): Readonly<RuntimeWorkAuthority> {
+    const scope = this.workScopes.getStore();
+    if (
+      !scope?.active ||
+      scope.claim.connectionId !== connectionId ||
+      !this.activeClaims.has(scope.claim)
+    )
+      throw new RuntimeOrderAdmissionError();
+    return Object.freeze({ ...scope.claim, ownerInstance: this.worker });
+  }
+
   async withAccountWork<T>(connectionId: string, run: () => Promise<T>): Promise<T> {
     const claim = await this.beginAccountWork(connectionId);
     try {
-      return await run();
+      return await this.runClaimedAccountWork(claim, run);
     } finally {
       await this.finishAccountWork(claim);
     }
@@ -162,7 +209,7 @@ export class OrderRuntimeOperationService {
       throw new RuntimeOrderAdmissionError();
     const claim = await this.beginAccountWork(connectionId, expectedGeneration);
     try {
-      return await run();
+      return await this.runClaimedAccountWork(claim, run);
     } finally {
       await this.finishAccountWork(claim);
     }

@@ -1192,12 +1192,14 @@ export class VpsForexSignalCollectorService implements OnModuleInit, OnModuleDes
     let claim: RuntimeWorkClaim | undefined;
     try {
       claim = await operations.beginAccountWork(connectionId);
-      if (claim.generation !== this.managedInitializedGeneration) {
-        if (await this.initializeScanner(true))
-          this.managedInitializedGeneration = claim.generation;
-        return;
-      }
-      await this.maybeCollectUnderWork(now);
+      const generation = claim.generation;
+      await operations.runClaimedAccountWork(claim, async () => {
+        if (generation !== this.managedInitializedGeneration) {
+          if (await this.initializeScanner(true)) this.managedInitializedGeneration = generation;
+          return;
+        }
+        await this.maybeCollectUnderWork(now);
+      });
     } catch {
       this.logger.debug('Managed VPS collector deferred under account ownership fence');
     } finally {

@@ -8,6 +8,8 @@ import { Order } from '../modules/execution/orders/order.entity';
 import { OrderKind, OrderTimeInForce } from '../modules/execution/orders/order.enums';
 import { Client } from 'pg';
 import { ManagedControlPlaneCycle } from '../modules/execution/runtime-handover/managed-control-plane-cycle';
+import { PaperDurableExposureProofService } from '../modules/execution/runtime-handover/paper-durable-exposure-proof.service';
+import { PaperBrokerStateService } from '../modules/broker/services/paper-broker-state.service';
 import { SharedControlRevisionService } from '../modules/execution-authority/shared-control-revision.service';
 import { PostgresHandoverStore } from '../modules/execution/runtime-handover/postgres-handover-store';
 import { AccountHandoverCoordinator } from '../modules/execution/runtime-handover/account-handover-coordinator';
@@ -1437,6 +1439,127 @@ describe('account runtime handover — real PostgreSQL', () => {
     await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
     await drain();
   });
+  it('reads exact durable simulator state without invoking the mutable PAPER adapter', async () => {
+    await query(
+      "UPDATE broker.broker_connections SET broker_id='paper-broker',account_type='DEMO',account_id='paper-account-001' WHERE id=$1",
+      [account],
+    );
+    await query(
+      'CREATE TABLE broker.paper_broker_states (connection_id uuid PRIMARY KEY,state_version integer NOT NULL,state jsonb NOT NULL,created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL)',
+    );
+    const proof = new PaperDurableExposureProofService({ query });
+    await expect(proof.read(account, fixtureUser)).rejects.toThrow();
+    const state = {
+      version: 1,
+      orderCounter: 1,
+      marketTickCounter: 1,
+      balance: '10000.00',
+      working: [],
+      positions: [
+        {
+          positionId: 'paper-order-000001',
+          instrument: 'EURUSD',
+          direction: 'BUY',
+          units: '1000',
+          lotSize: '0.01',
+          entryPrice: '1.1',
+          stopLoss: '1.09',
+          takeProfit: '1.2',
+          openedAt: new Date(Date.now() - 1000).toISOString(),
+        },
+      ],
+      closedTrades: [],
+      orderStates: [],
+      resultsByDedupeKey: [],
+    };
+    await query('INSERT INTO broker.paper_broker_states VALUES($1,1,$2::jsonb,now(),now())', [
+      account,
+      JSON.stringify(state),
+    ]);
+    const first = await proof.read(account, fixtureUser);
+    const second = await new PaperDurableExposureProofService({
+      query: (sql, params) => a.query(sql.replace(/(?:trading|broker)\./g, schema + '.'), params),
+    }).read(account, fixtureUser);
+    expect(first.positionCount).toBe(1);
+    expect(first.digest).toBe(second.digest);
+    await expect(proof.read(account, otherUser)).rejects.toThrow();
+    await query(
+      "UPDATE broker.paper_broker_states SET state=jsonb_set(state,'{marketTickCounter}','2') WHERE connection_id=$1",
+      [account],
+    );
+    expect((await proof.read(account, fixtureUser)).digest).not.toBe(first.digest);
+    await query(
+      "UPDATE broker.paper_broker_states SET state=jsonb_set(state,'{positions,0,stopLoss}',to_jsonb('0'::text)) WHERE connection_id=$1",
+      [account],
+    );
+    await expect(proof.read(account, fixtureUser)).rejects.toThrow();
+  });
+
+  it('fences durable PAPER saves to exact active claims, refuses stale/foreign/detached/unscoped work', async () => {
+    await query(
+      "UPDATE broker.broker_connections SET broker_id='paper-broker',account_type='DEMO' WHERE id=$1",
+      [account],
+    );
+    await query(
+      'CREATE TABLE broker.paper_broker_states (connection_id uuid PRIMARY KEY,state_version integer NOT NULL,state jsonb NOT NULL,created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL)',
+    );
+    const own = new OrderRuntimeOperationService(owner, { query });
+    const other = new OrderRuntimeOperationService(candidate, { query });
+    const paper = new PaperBrokerStateService({ query } as never, own);
+    const wrong = new PaperBrokerStateService({ query } as never, other);
+    const snapshot = (n: number) => ({
+      version: 1,
+      orderCounter: n,
+      marketTickCounter: n,
+      balance: '10000.00',
+      working: [],
+      positions: [],
+      closedTrades: [],
+      orderStates: [],
+      resultsByDedupeKey: [],
+    });
+    await expect(paper.save(account, snapshot(1))).rejects.toThrow();
+    await expect(paper.resetForQualification(account)).rejects.toThrow();
+    await expect(
+      other.withAccountWork(account, () => wrong.save(account, snapshot(1))),
+    ).rejects.toThrow();
+    let detached!: Promise<unknown>, release!: () => void;
+    const block = new Promise<void>((r) => {
+      release = r;
+    });
+    await own.withAccountWork(account, async () => {
+      const claim = own.requireCurrentAccountWork(account);
+      expect(claim.ownerInstance).toBe(owner);
+      expect(claim.generation).toBe(1);
+      await paper.save(account, snapshot(3));
+      await expect(paper.save(account, snapshot(2))).rejects.toThrow();
+      await expect(paper.save(otherAccount, snapshot(4))).rejects.toThrow();
+      await expect(
+        own.runClaimedAccountWork({ ...claim }, async () => undefined),
+      ).rejects.toThrow();
+      detached = block.then(() => paper.save(account, snapshot(4)));
+    });
+    release();
+    await expect(detached).rejects.toThrow();
+    await own.withAccountWork(otherAccount, async () => {
+      await expect(paper.save(otherAccount, snapshot(5))).rejects.toThrow(); // cTrader is not PAPER
+    });
+    await query(
+      'UPDATE trading.account_runtime_ownership SET owner_instance=$2,owner_source_sha=$3,generation=2 WHERE broker_connection_id=$1',
+      [account, candidate, newSha],
+    );
+    await expect(
+      own.withAccountWork(account, () => paper.save(account, snapshot(8))),
+    ).rejects.toThrow();
+    await other.withRoutedAccountWork(account, 2, () => wrong.save(account, snapshot(5)));
+    expect(
+      await query(
+        "SELECT state->>'orderCounter' AS n FROM broker.paper_broker_states WHERE connection_id=$1",
+        [account],
+      ),
+    ).toEqual([{ n: '5' }]);
+  });
+
   it('keeps a high-level work scope through the application callback and releases it on completion', async () => {
     const own = new OrderRuntimeOperationService(owner, { query }),
       other = new OrderRuntimeOperationService(candidate, { query });

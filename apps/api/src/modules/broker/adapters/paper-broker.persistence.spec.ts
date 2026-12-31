@@ -17,6 +17,27 @@ const CONNECTION_ID = '11111111-1111-4111-8111-111111111111';
 const CREDENTIALS = { accountId: 'paper-account-001' };
 
 describe('PaperBrokerAdapter durable restart state', () => {
+  it('managed failed persistence poisons the adapter; only fresh instance can reload durable state', async () => {
+    const store = {
+      isManagedRuntime: () => true,
+      load: jest.fn().mockResolvedValue(null),
+      save: jest
+        .fn()
+        .mockRejectedValueOnce(new Error('uncertain persistence'))
+        .mockResolvedValue(undefined),
+    };
+    const first = new PaperBrokerAdapter(undefined, undefined, store as never, CONNECTION_ID);
+    await expect(first.connect(CREDENTIALS)).rejects.toThrow('uncertain persistence');
+    expect(first.isConnected()).toBe(false);
+    await expect(first.connect(CREDENTIALS)).rejects.toThrow();
+    await expect(first.getOpenPositions()).rejects.toThrow();
+    expect(store.save).toHaveBeenCalledTimes(1);
+    const fresh = new PaperBrokerAdapter(undefined, undefined, store as never, CONNECTION_ID);
+    await fresh.connect(CREDENTIALS);
+    expect(await fresh.getOpenPositions()).toEqual([]);
+    expect(store.load).toHaveBeenCalledTimes(2);
+  });
+
   it('rehydrates open exposure and preserves dedupe/order sequencing across restart', async () => {
     const store = new InMemoryPaperStateStore();
 

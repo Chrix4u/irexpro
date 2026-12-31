@@ -8,6 +8,11 @@ import {
 } from '@nestjs/common';
 import { IBrokerAdapter } from '../interfaces/broker-adapter.interface';
 import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+  RuntimeOrderAdmissionError,
+} from '../../execution/runtime-handover/order-runtime-operation.service';
+import {
   RUNTIME_MUTATION_GUARD,
   type RuntimeMutationAuthorizer,
 } from '../../execution/runtime-handover/runtime-mutation-guard';
@@ -40,6 +45,7 @@ interface BrokerAdapterRegistration {
 interface BrokerAdapterSession {
   brokerId: string;
   adapter: IBrokerAdapter;
+  paperGeneration?: number;
 }
 
 /**
@@ -70,6 +76,9 @@ export class BrokerAdapterRegistry {
     @Optional()
     @Inject(RUNTIME_MUTATION_GUARD)
     private readonly mutationGuard?: RuntimeMutationAuthorizer,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {}
   private readonly logger = new Logger(BrokerAdapterRegistry.name);
   private readonly registrations = new Map<string, BrokerAdapterRegistration>();
@@ -159,6 +168,20 @@ export class BrokerAdapterRegistry {
       throw new ConflictException('Broker adapter session requires a connection id');
     }
 
+    // A persisted simulator adapter's nominal reads may close positions and
+    // mutate in-memory state. In managed mode, require the exact active
+    // work even for obtaining its cache, and recreate it after generation
+    // change before restoring the durable snapshot.
+    const managedPaper =
+      (this.mutationGuard || this.runtimeOrderOperations) &&
+      this.resolveCanonicalBrokerId(brokerId) === 'paper-broker';
+    let paperGeneration: number | undefined;
+    if (managedPaper) {
+      if (!this.mutationGuard || !this.runtimeOrderOperations)
+        throw new RuntimeOrderAdmissionError();
+      paperGeneration =
+        this.runtimeOrderOperations.requireCurrentAccountWork(connectionId).generation;
+    }
     const existing = this.connectionSessions.get(connectionId);
     if (existing) {
       if (existing.brokerId !== brokerId) {
@@ -167,11 +190,16 @@ export class BrokerAdapterRegistry {
             `${existing.brokerId}; refusing cross-provider session reuse`,
         );
       }
-      return existing.adapter;
+      if (existing.paperGeneration === paperGeneration) return existing.adapter;
+      this.connectionSessions.delete(connectionId);
     }
 
-    const adapter = this.guardMutations(this.instantiate(brokerId, connectionId), connectionId);
-    this.connectionSessions.set(connectionId, { brokerId, adapter });
+    const adapter = this.guardMutations(
+      this.instantiate(brokerId, connectionId),
+      connectionId,
+      paperGeneration,
+    );
+    this.connectionSessions.set(connectionId, { brokerId, adapter, paperGeneration });
     return adapter;
   }
 
@@ -207,9 +235,23 @@ export class BrokerAdapterRegistry {
    * Legacy single-process deployments remain unchanged until the full managed
    * runtime composition is certified and registers the guard. The provider
    * adapter itself retains its normal `this` and connection isolation. */
-  private guardMutations(adapter: IBrokerAdapter, connectionId: string | null): IBrokerAdapter {
+  private guardMutations(
+    adapter: IBrokerAdapter,
+    connectionId: string | null,
+    paperGeneration?: number,
+  ): IBrokerAdapter {
     const guard = this.mutationGuard;
+    const operations = this.runtimeOrderOperations;
     if (!guard) return adapter;
+    const assertPaperScope = () => {
+      if (paperGeneration === undefined) return;
+      if (
+        !connectionId ||
+        !operations ||
+        operations.requireCurrentAccountWork(connectionId).generation !== paperGeneration
+      )
+        throw new RuntimeOrderAdmissionError();
+    };
     const writes = new Set([
       'placeOrder',
       'modifyOrder',
@@ -234,10 +276,17 @@ export class BrokerAdapterRegistry {
                 copy.observedAt = new Date(copy.observedAt.getTime());
               return Object.freeze(copy);
             });
+            assertPaperScope();
             await guard.authorize(connectionId, property, captured);
+            assertPaperScope();
             return Reflect.apply(value, target, captured);
           };
         }
+        if (paperGeneration !== undefined)
+          return (...args: unknown[]) => {
+            assertPaperScope();
+            return Reflect.apply(value, target, args);
+          };
         return value.bind(target);
       },
     });
