@@ -1,5 +1,6 @@
 "use client";
 
+import { TradingHelp } from "./TradingHelp";
 import { useCallback, useEffect, useRef, useState, useId, type FormEvent, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { RiskSettingsDialog } from "./RiskSettingsDialog";
@@ -114,7 +115,7 @@ function AccountProtection({ livePolicySettings, ...props }: {
   const [revision, setRevision] = useState(0);
   return <div className="loss-protection">
     <section className="risk-settings" aria-label="Risk settings">
-      <h3>Risk settings</h3>
+      <div className="trade-help-line"><h3>Risk settings</h3><TradingHelp topic="risk" /></div>
       <div className={livePolicySettings ? "risk-settings__cards risk-settings__cards--paired" : "risk-settings__cards"}>
         <ProtectionSettings {...props} onSaved={() => setRevision(n => n + 1)} />
         {livePolicySettings}
@@ -556,7 +557,7 @@ function ProtectionSettings({ accountType, brokerConnectionId, onSaved }: {
   return <>
     <div className="risk-settings__row">
       <div>
-        <h4>Daily-loss protection</h4>
+        <div className="trade-help-line"><h4>Daily-loss protection</h4><TradingHelp topic="protection" /></div>
         <p role="status" aria-label="Saved protection mode">
           {mode ? <strong>{MODE_LABELS[mode]}</strong> : error ? "Saved mode unavailable" : "Checking saved mode…"}
         </p>

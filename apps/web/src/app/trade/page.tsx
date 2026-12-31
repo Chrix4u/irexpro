@@ -105,6 +105,7 @@ import {
   shouldOfferRiskResetAfterEndedSession,
 } from "@/lib/trader-session";
 import { SimpleTraderOverview } from "@/components/trading/SimpleTraderOverview";
+import { TradingHelp, type TradingHelpTopic } from "@/components/trading/TradingHelp";
 import { formatVerifiedZero, isExactZero, verifiedEmptyPnlCurrency } from "@/lib/verified-empty-pnl";
 import "./ai-trader.css";
 import "./simple-trader.css";
@@ -1402,16 +1403,18 @@ function FinancialKpi({
   hint,
   tone = "neutral",
   loading = false,
+  helpTopic,
 }: {
   label: string;
   value: string;
   hint: string;
   tone?: "positive" | "negative" | "neutral";
   loading?: boolean;
+  helpTopic: TradingHelpTopic;
 }) {
   return (
     <article className={`ai-kpi-card ai-kpi-card--${tone}`} aria-busy={loading}>
-      <span className="ai-kpi-card__label">{label}</span>
+      <div className="trade-help-line"><span className="ai-kpi-card__label">{label}</span><TradingHelp topic={helpTopic} /></div>
       {loading ? (
         <>
           <span className="ai-loading-shimmer ai-kpi-card__value--loading" aria-hidden="true" />
@@ -1468,7 +1471,7 @@ function TradeReadinessGauge({
       <div className="ai-readiness__head">
         <div>
           <p className="workspace-hero__eyebrow">Live decision state</p>
-          <h2 id="trade-readiness-title">Trade Readiness</h2>
+          <div className="trade-help-line"><h2 id="trade-readiness-title">Trade Readiness</h2><TradingHelp topic="readiness" /></div>
         </div>
         <Badge variant={band === "READY" ? "success" : band === "FORMING" ? "warning" : "info"}>
           {scoreUnavailable ? "VERIFYING" : band === "READY" ? "TRADE READY" : band === "FORMING" ? "ENTRY NOT QUALIFIED" : "WAITING"}
@@ -3604,9 +3607,19 @@ export default function AiTradingPage() {
           </div>
         </section>
 
-        <div className="simple-trader-mode" role="group" aria-label="Trader view">
-          <button type="button" aria-pressed={traderView === "simple"} onClick={() => chooseTraderView("simple")}><span aria-hidden="true">✧</span> Simple Mode</button>
-          <button type="button" aria-pressed={traderView === "professional"} onClick={() => chooseTraderView("professional")}><span aria-hidden="true">▥</span> Professional Mode</button>
+        <section className="ai-getting-started" aria-label="Getting started with AI Trading">
+          <div>
+            <strong>New to AI Trading?</strong>
+            <p>Choose Simple Mode for the essentials. Connect or select your account, review capital and risk settings, then learn how the AI session works. Practice with a simulated account before considering real-money trading.</p>
+          </div>
+          <Link href="/help" prefetch={false} className="btn btn--secondary btn--sm">Open user guide</Link>
+        </section>
+        <div className="trade-help-line">
+          <div className="simple-trader-mode" role="group" aria-label="Trader view">
+            <button type="button" aria-pressed={traderView === "simple"} onClick={() => chooseTraderView("simple")}><span aria-hidden="true">✧</span> Simple Mode</button>
+            <button type="button" aria-pressed={traderView === "professional"} onClick={() => chooseTraderView("professional")}><span aria-hidden="true">▥</span> Professional Mode</button>
+          </div>
+          <TradingHelp topic="view" />
         </div>
         <section className="ai-live-notices" aria-label="Trading notices" tabIndex={0}>
         {automationOn && (portfolioLossPause?.active || strategyLossAlerts?.active) && (
@@ -3717,18 +3730,21 @@ export default function AiTradingPage() {
             >
               <FinancialKpi
                 label="Equity"
+                helpTopic="equity"
                 loading={!allocation && !allocationWarning}
                 value={money(allocation?.brokerEquity, allocation?.accountCurrency)}
                 hint="Current broker account equity"
               />
               <FinancialKpi
                 label="AI Allocation"
+                helpTopic="allocationMetric"
                 loading={!allocation && !allocationWarning}
                 value={money(allocation?.allocatedCapital, allocation?.accountCurrency)}
                 hint={`${money(allocation?.availableCapital, allocation?.accountCurrency)} available · ${money(allocation?.committedCapital, allocation?.accountCurrency)} in use`}
               />
               <FinancialKpi
                 label="24h Net P&L"
+                helpTopic="realised"
                 loading={!realised24hReport && !execution && !activityWarning}
                 value={authoritative24hSummary && isExactZero(realised24hNetPnl) && realisedCurrency && /^[A-Z]{3}$/.test(realisedCurrency) ? formatVerifiedZero(realisedCurrency) : signedMoney(realised24hNetPnl, realisedCurrency)}
                 hint={`${realised24hWins} wins · ${realised24hLosses} losses`}
@@ -3736,6 +3752,7 @@ export default function AiTradingPage() {
               />
               <FinancialKpi
                 label="Open P&L"
+                helpTopic="openPnl"
                 loading={positionFeedStatus === "PENDING"}
                 value={openPositionPnlLabel}
                 hint={positionDisplay.countLabel}
@@ -3749,7 +3766,7 @@ export default function AiTradingPage() {
               aria-label="AI trading controls"
             >
               <Card className="ai-control-card ai-control-card--broker">
-                <span className="ai-control-card__label">Broker account</span>
+                <div className="trade-help-line"><span className="ai-control-card__label">Broker account</span><TradingHelp topic="account" /></div>
                 {terminal?.brokers.length ? (
                   <>
                     <select
@@ -3794,9 +3811,9 @@ export default function AiTradingPage() {
                   </>
                 )}
                 <div className="ai-control-card__allocation-section" role="group" aria-label="Capital allocation for selected broker">
-                <span className="ai-control-card__label">
+                <div className="trade-help-line"><span className="ai-control-card__label">
                   AI capital allocation
-                </span>
+                </span><TradingHelp topic="allocation" /></div>
                 <div className="ai-allocation-row">
                   <Input
                     aria-label="AI capital allocation amount"
@@ -3851,7 +3868,7 @@ export default function AiTradingPage() {
                   <strong>{!terminal?.sessionStateKnown ? "Checking" : (terminal.session?.status ?? "STOPPED")}</strong>
                 </div>
                 <div className="ai-control-card__status-row">
-                  <span className="ai-control-card__label">AI Trading</span>
+                  <div className="trade-help-line"><span className="ai-control-card__label">AI Trading</span><TradingHelp topic="session" /></div>
                   <Badge
                     variant={
                       demoAutomationNeedsActivation
@@ -4191,7 +4208,7 @@ export default function AiTradingPage() {
                 <div className="ai-performance-panel__head">
                   <div>
                     <p className="workspace-hero__eyebrow">Realized results</p>
-                    <h2 id="recent-performance-title">Recent Performance</h2>
+                    <div className="trade-help-line"><h2 id="recent-performance-title">Recent Performance</h2><TradingHelp topic="performance" /></div>
                   </div>
                   <div className="ai-performance-panel__head-actions">
                     <Badge variant={netPnlTone === "negative" ? "error" : netPnlTone === "positive" ? "success" : "info"}>
@@ -4285,7 +4302,7 @@ export default function AiTradingPage() {
                 <section className="ai-performance-quality" aria-label="Realized profit quality">
                   <div className="ai-performance-quality__head">
                     <div>
-                      <span>Profit quality</span>
+                      <div className="trade-help-line"><span>Profit quality</span><TradingHelp topic="profitQuality" /></div>
                       <small>Trailing 24-hour realized trades</small>
                     </div>
                     <b>{realised24hClosedCount} closed</b>
@@ -4330,7 +4347,7 @@ export default function AiTradingPage() {
               <summary>Capital breakdown</summary>
             <section className="ai-overview-grid">
               <Card className="ai-overview-card ai-overview-card--allocation-pool">
-                <span className="ai-control-card__label">AI capital pool</span>
+                <div className="trade-help-line"><span className="ai-control-card__label">AI capital pool</span><TradingHelp topic="capital" /></div>
                 <strong className="ai-overview-card__value">
                   {money(
                     allocation?.allocatedCapital,
@@ -5819,7 +5836,7 @@ export default function AiTradingPage() {
                 <div className="ai-cockpit__topbar">
                   <div>
                     <p className="workspace-hero__eyebrow">Live market</p>
-                    <h2>Market</h2>
+                    <div className="trade-help-line"><h2>Market</h2><TradingHelp topic="market" /></div>
                   </div>
                   <div className="ai-cockpit__status">
                     <MotionStatusOrb
@@ -5944,7 +5961,7 @@ export default function AiTradingPage() {
                   <details className="ai-dashboard-details ai-market-advanced">
                     <summary>Market analysis</summary>
                   <aside className={`ai-market-readiness ai-market-readiness--${tradeReadiness.band.toLowerCase()}`}>
-                    <span className="ai-cockpit__label">Current AI view</span>
+                    <div className="trade-help-line"><span className="ai-cockpit__label">Current AI view</span><TradingHelp topic="analysis" /></div>
                     <strong>{tradeReadiness.headline}</strong>
                     <p>{tradeReadiness.detail}</p>
                     {tradeReadiness.secondaryChecks?.length ? (
@@ -6100,7 +6117,7 @@ export default function AiTradingPage() {
               <div className="ai-section__heading ai-section__heading--positions">
                 <div>
                   <p className="workspace-hero__eyebrow">Live exposure</p>
-                  <h2 id="open-positions-title">Open Positions</h2>
+                  <div className="trade-help-line"><h2 id="open-positions-title">Open Positions</h2><TradingHelp topic="positions" /></div>
                 </div>
                 <div className="ai-position-toolbar">
                   <div
@@ -6262,9 +6279,9 @@ export default function AiTradingPage() {
                     <p className="workspace-hero__eyebrow">
                       Completed positions
                     </p>
-                    <h2 id="closed-trades-title">
+                    <div className="trade-help-line"><h2 id="closed-trades-title">
                       Closed Trades &amp; Realized P&amp;L
-                    </h2>
+                    </h2><TradingHelp topic="closed" /></div>
                   </div>
                   <div className="ai-section__heading-actions">
                     <Badge
@@ -6307,7 +6324,7 @@ export default function AiTradingPage() {
                     <p className="workspace-hero__eyebrow">
                       Orders &amp; decisions
                     </p>
-                    <h2 id="recent-ai-activity-title">Recent AI Activity</h2>
+                    <div className="trade-help-line"><h2 id="recent-ai-activity-title">Recent AI Activity</h2><TradingHelp topic="activity" /></div>
                   </div>
                   <Link href="/live-account" className="ai-text-link">
                     View all
@@ -6337,7 +6354,7 @@ export default function AiTradingPage() {
               <summary>Advanced model information</summary>
             <section className="ai-active-model-strip" aria-label="Active AI decision engine">
               <div className="ai-active-model-strip__identity">
-                <span>Active decision engine</span>
+                <div className="trade-help-line"><span>Active decision engine</span><TradingHelp topic="model" /></div>
                 <strong>{activeModelUi.label}</strong>
                 <small>{activeModelUi.engineCode}</small>
                 <strong data-testid="active-model-session-mode">Model policy (session): {describeCurrentTradingSession(terminal)}</strong>
@@ -6396,7 +6413,7 @@ export default function AiTradingPage() {
               aria-label="Automatic risk protection"
             >
               <div>
-                <strong>Automatic risk protection is active</strong>
+                <div className="trade-help-line"><strong>Automatic risk protection is active</strong><TradingHelp topic="safeguards" /></div>
                 <span>
                   There is no fixed trades-per-day cap. The AI may take every
                   qualified opportunity while daily loss, drawdown,

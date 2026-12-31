@@ -1,5 +1,6 @@
 "use client";
 
+import { TradingHelp } from "./TradingHelp";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { RiskSettingsDialog } from "./RiskSettingsDialog";
@@ -389,6 +390,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
                 <input type="number" min="1" max="5" step="1" value={Number.isNaN(draft.maxConcurrentPositions ?? 1) ? "" : (draft.maxConcurrentPositions ?? 1)} disabled={busy}
                   onChange={e => editDraft({ maxConcurrentPositions: e.currentTarget.valueAsNumber })} />
               </label>
+              <TradingHelp topic="concurrency" />
               <small>Includes open, pending and in-flight positions. {ownerLimits ? `You can authorize up to ${ownerLimits.maxConcurrentPositions ?? 1} yourself.` : "A saved proposal does not change the active limit."}</small>
             </div>
             {ownerLimits?.maxLotsPerOrder && (
@@ -403,6 +405,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
                     onChange={e => editDraft({ maxLotsPerOrder: e.target.value })} />
                 </label>
                 {lotCapError && <p id={lotCapErrorId} className="live-policy__notice" role="alert">{lotCapError}</p>}
+                <TradingHelp topic="lots" />
                 <small>A ceiling, not a target. The signal, stop-loss risk, available margin, exposure and broker limits can still require a smaller order.</small>
               </div>
             )}
@@ -415,6 +418,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
                     <input type="number" min="0.5" max={ownerLimits?.maxTradeRiskPercent ?? "10"} step="0.01" value={draft.maxTradeRiskPercent} disabled={busy}
                       onChange={e => editDraft({ maxTradeRiskPercent: e.target.value })} />
                   </label>
+                  <TradingHelp topic="perTradeRisk" />
                   <small>Calculated risk budget for a new trade.</small>
                 </div>
                 <div className="live-policy__field">
@@ -422,6 +426,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
                     <input type="number" min="0.5" max={ownerLimits?.maxDailyLossPercent ?? "20"} step="0.01" value={draft.maxDailyLossPercent} disabled={busy}
                       onChange={e => editDraft({ maxDailyLossPercent: e.target.value })} />
                   </label>
+                  <TradingHelp topic="dailyLimit" />
                   <small>Daily loss guard; other portfolio limits may also apply.</small>
                 </div>
                 <div className="live-policy__field">
@@ -429,6 +434,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
                     <input type="number" min="1" max={ownerLimits ? Math.min(ownerLimits.maxEffectiveLeverage, view.brokerLeverage ?? ownerLimits.maxEffectiveLeverage) : 500} step="1" value={draft.maxEffectiveLeverage} disabled={busy}
                       onChange={e => editDraft({ maxEffectiveLeverage: Number(e.target.value) })} />
                   </label>
+                  <TradingHelp topic="leverage" />
                   <small>Maximum effective leverage, subject to broker verification.</small>
                 </div>
                 <div className="live-policy__field">
@@ -436,11 +442,13 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
                     <input type="number" min="0.01" max="1" step="0.01" value={draft.preferredLots} disabled={busy}
                       onChange={e => editDraft({ preferredLots: e.target.value })} />
                   </label>
+                  <TradingHelp topic="preferredLot" />
                   <small>A sizing preference, not a guaranteed minimum.</small>
                 </div>
               </div>
               <fieldset className="live-policy__exposure" disabled={busy}>
                 <legend>Currency exposure controls</legend>
+                <TradingHelp topic="exposure" />
                 <p className="live-policy__note">Set both thresholds explicitly; reduction must be below blocking.</p>
                 <div className="live-policy__fields">
                   <div className="live-policy__field">
@@ -484,7 +492,7 @@ function AccountPolicyView({ brokerConnectionId }: { brokerConnectionId: string 
     <>
       <div className="risk-settings__row">
         <div>
-          <h4>LIVE trading policy</h4>
+          <div className="trade-help-line"><h4>LIVE trading policy</h4><TradingHelp topic="livePolicy" /></div>
           <p role="status" aria-label="Current LIVE policy limits">
             {summaryAvailable
               ? <strong>Up to {view.active.maxConcurrentPositions ?? 1} {(view.active.maxConcurrentPositions ?? 1) === 1 ? "position" : "positions"} · {Number(view.active.maxLotsPerOrder ?? "1")} lots per order</strong>

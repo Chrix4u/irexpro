@@ -1,6 +1,14 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('Register responsive layout', () => {
+  test('explains next steps and the phone prefix to new users', async ({ page }) => {
+    await page.goto('/register');
+    await expect(page.getByText('Creating an account does not start trading.')).toBeVisible();
+    await expect(page.getByText(/complete your profile, disclosures and broker setup/i)).toBeVisible();
+    await expect(page.getByText(/country calling code is added automatically/i)).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Read the user guide' })).toHaveAttribute('href', '/help');
+  });
+
   test('desktop register heading and first fields remain accessible', async ({ page }) => {
     const viewport = page.viewportSize();
     test.skip(!viewport || viewport.width < 901, 'Desktop auth layout regression only');

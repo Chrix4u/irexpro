@@ -1512,3 +1512,31 @@ test.describe("AI Trader novice workflow", () => {
     assertNoExternalRequests(page);
   });
 });
+
+test.describe("AI Trading contextual help", () => {
+  test("opens section explanations without changing trading state", async ({page}) => {
+    let writes = 0;
+    await gotoAiTrader(page,{onStart:()=>{writes+=1;},onStop:()=>{writes+=1;}});
+    await expect(page.getByRole("link",{name:"Open user guide",exact:true})).toHaveAttribute("href","/help");
+    const help = page.getByRole("button",{name:"Explain AI capital allocation",exact:true});
+    await expect(help).toHaveAttribute("aria-expanded","false");
+    await help.click();
+    await expect(help).toHaveAttribute("aria-expanded","true");
+    await expect(page.getByText("This is the amount you choose to make available to the AI, not a deposit or a fixed amount for each order.",{exact:false})).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(help).toHaveAttribute("aria-expanded","false");
+    await expect(help).toBeFocused();
+    await help.press("Enter");
+    await expect(help).toHaveAttribute("aria-expanded","true");
+    await assertNoHorizontalOverflow(page);
+    expect(writes).toBe(0);
+  });
+
+  test("keeps preparation and user guide available on a closed market weekend",async ({page})=>{
+    await gotoAiTrader(page,{marketClosed:true});
+    await expect(page.getByRole("heading",{name:"Get ready while the market is closed"})).toBeVisible();
+    await expect(page.getByRole("link",{name:"Open user guide",exact:true})).toHaveAttribute("href","/help");
+    await expect(page.getByRole("region",{name:"AI trading controls"})).toHaveCount(0);
+    await assertNoHorizontalOverflow(page);
+  });
+});
