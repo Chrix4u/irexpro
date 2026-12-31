@@ -453,7 +453,7 @@ async function gotoAiTrader(
   }
 }
 
-test("shows the verified LIVE full-auto session outside scrolling model details", async ({ page }) => {
+test("shows the LIVE model policy for the verified LIVE session and hides the global preset", async ({ page }) => {
   await gotoAiTrader(page, {
     sessionExecutionMode: "FULL_AUTO",
     globalDemoPolicy: true,
@@ -466,10 +466,14 @@ test("shows the verified LIVE full-auto session outside scrolling model details"
   await page.locator(".ai-engine-advanced > summary").click();
   const engine = page.getByRole("region", { name: "Active AI decision engine" });
   const session = engine.getByTestId("active-model-session-mode");
-  await expect(session).toHaveText("Trading session: LIVE FULL AUTO · ACTIVE");
+  await expect(session).toHaveText("Model policy (session): LIVE FULL AUTO · ACTIVE");
   await expect(session).toBeVisible();
   expect(await session.evaluate((element) => Boolean(element.closest(".ai-active-model-strip__signals")))).toBe(false);
-  await expect(engine.getByText("Model policy (global): DEMO FULL AUTO", { exact: true })).toHaveCount(1);
+  const globalPolicy = page.getByText("Model policy (global): DEMO FULL AUTO", { exact: true });
+  await expect(globalPolicy).toHaveCount(1);
+  await expect(globalPolicy).not.toBeVisible();
+  await page.getByText("Global policy diagnostics", { exact: true }).click();
+  await expect(globalPolicy).toBeVisible();
   assertNoExternalRequests(page);
 });
 

@@ -6340,7 +6340,7 @@ export default function AiTradingPage() {
                 <span>Active decision engine</span>
                 <strong>{activeModelUi.label}</strong>
                 <small>{activeModelUi.engineCode}</small>
-                <strong data-testid="active-model-session-mode">Trading session: {describeCurrentTradingSession(terminal)}</strong>
+                <strong data-testid="active-model-session-mode">Model policy (session): {describeCurrentTradingSession(terminal)}</strong>
               </div>
               <div className="ai-active-model-strip__signals" role="region" aria-label="Live model signal details" tabIndex={0}>
                 <span>DEMO session: {describeProviderSessionModes(terminal, "DEMO")}</span>
@@ -6350,12 +6350,16 @@ export default function AiTradingPage() {
                 <span>{activeModelUi.planBLabel}</span>
                 <span>{activeModelUi.trainedExpertLabel}</span>
                 <span>{activeModelUi.m1TimingLabel}</span>
-                <span>Model policy (global): {activeModelUi.authorityLabel}</span>
               </div>
               <Badge variant={activeModelUi.executable ? "success" : "info"}>
                 {activeModelUi.executable ? "QUORUM READY" : "SCANNING"}
               </Badge>
             </section>
+            <details className="ai-dashboard-details">
+              <summary>Global policy diagnostics</summary>
+              <p className="muted text-sm">Model policy (global): {activeModelUi.authorityLabel}</p>
+              <p className="muted text-sm">This is the engine-wide preset, not the mode of the current trading session.</p>
+            </details>
 
               <div
                 className="ai-overview-summary-stack"
