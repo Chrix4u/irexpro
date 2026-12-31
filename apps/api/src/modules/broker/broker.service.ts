@@ -14,7 +14,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { BrokerConnection } from './entities/broker-connection.entity';
 import { BrokerAccount } from './entities/broker-account.entity';
-import { BrokerAdapterRegistry } from './adapters/broker-adapter.registry';
+import {
+  BrokerAdapterRegistry,
+  type CTraderReadCapability,
+} from './adapters/broker-adapter.registry';
 import { CTraderAdapter } from './adapters/ctrader/ctrader.adapter';
 import {
   ORDER_RUNTIME_OPERATIONS,
@@ -2290,6 +2293,24 @@ export class BrokerService {
       throw new ForbiddenException('Broker connection is not active');
     }
 
+    if (
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connection.id)
+    ) {
+      return this.readOutsideManagedWork(
+        connection,
+        (cap) => cap.getOHLCV(instrument, timeframe, limit),
+        () =>
+          this.getOhlcvForConnection(
+            userId,
+            brokerConnectionId,
+            instrument,
+            timeframe,
+            limit,
+            before,
+          ),
+      );
+    }
     const adapter = this.adapterRegistry.getAdapterForConnection(
       connection.id,
       connection.brokerId,
@@ -2453,13 +2474,28 @@ export class BrokerService {
     connectionId: string,
     userId: string,
     refreshSnapshot = false,
-  ) {
+  ): Promise<{ connection: BrokerConnection; positionCount: number; pendingOrderCount: number }> {
+    if (
+      refreshSnapshot &&
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connectionId)
+    ) {
+      const connection = await this.findConnectionById(connectionId, userId);
+      return this.readOutsideManagedWork(
+        connection,
+        async () => {
+          throw new ForbiddenException('Owner runtime required for snapshot recording');
+        },
+        () => this.readLivePolicyNativeExposure(connectionId, userId, true),
+        true,
+      );
+    }
     const beganAt = Date.now();
     const { connection, data } = await this.readConnectionData(
       connectionId,
       userId,
       async (adapter) => {
-        if (!(adapter instanceof CTraderAdapter)) {
+        if (!adapter.readNativeExposureCounts) {
           throw new ForbiddenException('Native cTrader exposure evidence unavailable');
         }
         const account = refreshSnapshot ? await adapter.getAccountInfo() : null;
@@ -2502,10 +2538,94 @@ export class BrokerService {
     return { connection, ...counts };
   }
 
+  private async readOutsideManagedWork<T>(
+    connection: BrokerConnection,
+    read: (adapter: Readonly<CTraderReadCapability>) => Promise<T>,
+    owned: () => Promise<T>,
+    requireOwner = false,
+  ): Promise<T> {
+    if (!this.runtimeOrderOperations || !this.runtimeDirectory)
+      throw new ForbiddenException('Runtime read routing unavailable');
+    const route = await this.runtimeDirectory.route(connection.userId, connection.id);
+    const self = this.runtimeDirectory.identity;
+    if (route?.instanceId === self.instanceId && route.sourceSha === self.sourceSha)
+      return this.runtimeOrderOperations.withRoutedAccountWork(
+        connection.id,
+        route.generation,
+        owned,
+      );
+    if (
+      requireOwner ||
+      !CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId) ||
+      connection.status !== BrokerConnectionStatus.CONNECTED ||
+      !connection.accountId ||
+      !/^[1-9][0-9]*$/.test(connection.accountId) ||
+      !connection.accountCurrency ||
+      !connection.logicalAccountKey ||
+      !Number.isSafeInteger(connection.credentialGeneration) ||
+      connection.credentialGeneration < 0 ||
+      connection.credentialRefreshLeaseOwner != null ||
+      connection.credentialRefreshLeaseExpiresAt != null ||
+      ![BrokerMode.LIVE, BrokerMode.DEMO].includes(connection.accountType) ||
+      !connection.encryptedCredentials ||
+      !connection.credentialIv ||
+      !connection.credentialTag
+    )
+      throw new ForbiddenException(
+        'Runtime read requires current owner or isolated native evidence',
+      );
+    this.assertCredentialsUsable(connection, 'readOutsideManagedWork');
+    const credentials = this.encryptionService.decrypt({
+      ciphertext: connection.encryptedCredentials,
+      iv: connection.credentialIv,
+      tag: connection.credentialTag,
+      keyId: connection.encryptionKeyId ?? 'env-key-v1',
+    });
+    try {
+      const data = await this.adapterRegistry.readIsolatedCTrader(
+        connection.brokerId,
+        {
+          connectionId: connection.id,
+          providerAccountId: connection.accountId,
+          accountMode: connection.accountType === BrokerMode.LIVE ? 'LIVE' : 'DEMO',
+        },
+        connection.accountCurrency,
+        credentials,
+        read,
+      );
+      const current = await this.findConnectionById(connection.id, connection.userId);
+      if (
+        current.accountId !== connection.accountId ||
+        current.brokerId !== connection.brokerId ||
+        current.accountType !== connection.accountType ||
+        current.accountCurrency !== connection.accountCurrency ||
+        current.providerBrokerIdentity !== connection.providerBrokerIdentity ||
+        current.logicalAccountKey !== connection.logicalAccountKey ||
+        current.credentialGeneration !== connection.credentialGeneration ||
+        current.credentialRefreshLeaseOwner != null ||
+        current.credentialRefreshLeaseExpiresAt != null ||
+        current.encryptedCredentials !== connection.encryptedCredentials ||
+        current.credentialIv !== connection.credentialIv ||
+        current.credentialTag !== connection.credentialTag ||
+        current.encryptionKeyId !== connection.encryptionKeyId ||
+        current.status !== connection.status ||
+        !BrokerCredentialLifecycle.isUsable(current.credentialStatus)
+      )
+        throw new ConflictException('Runtime native identity changed during read');
+      return data;
+    } finally {
+      Object.keys(credentials).forEach((key) => {
+        (credentials as unknown as Record<string, unknown>)[key] = null;
+      });
+    }
+  }
+
   private async readConnectionPositions<T extends BrokerPositionDisplay>(
     connectionId: string,
     userId: string,
-    read: (adapter: IBrokerAdapter) => Promise<T[]>,
+    read: (
+      adapter: Pick<IBrokerAdapter, 'getOpenPositions' | 'getOpenPositionDisplay'>,
+    ) => Promise<T[]>,
   ): Promise<{ connection: BrokerConnection; positions: T[] }> {
     const result = await this.readConnectionData(connectionId, userId, read);
     return { connection: result.connection, positions: result.data };
@@ -2514,7 +2634,13 @@ export class BrokerService {
   private async readConnectionData<T>(
     connectionId: string,
     userId: string,
-    read: (adapter: IBrokerAdapter) => Promise<T>,
+    read: (
+      adapter: Pick<
+        IBrokerAdapter,
+        'getOpenPositions' | 'getOpenPositionDisplay' | 'getAccountInfo'
+      > &
+        Partial<Pick<CTraderReadCapability, 'readNativeExposureCounts'>>,
+    ) => Promise<T>,
     strictLivePolicyProof = false,
   ): Promise<{ connection: BrokerConnection; data: T }> {
     const connection = await this.findConnectionById(connectionId, userId);
@@ -2535,6 +2661,16 @@ export class BrokerService {
     ) {
       throw new ForbiddenException(
         'Native exposure proof requires an exact Pepperstone LIVE USD account',
+      );
+    }
+    if (
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connection.id)
+    ) {
+      return this.readOutsideManagedWork(
+        connection,
+        async (capability) => ({ connection, data: await read(capability) }),
+        () => this.readConnectionData(connectionId, userId, read, strictLivePolicyProof),
       );
     }
     const adapter = this.adapterRegistry.getAdapterForConnection(
@@ -2571,6 +2707,8 @@ export class BrokerService {
       ) {
         throw new ForbiddenException('Native exposure proof account identity mismatch');
       }
+      if (strictLivePolicyProof && !(adapter instanceof CTraderAdapter))
+        throw new ForbiddenException('Native cTrader exposure evidence unavailable');
       const data = await read(adapter);
       return { connection, data };
     } catch (err) {
@@ -2967,6 +3105,16 @@ export class BrokerService {
       );
     }
 
+    if (
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connection.id)
+    ) {
+      return this.readOutsideManagedWork(
+        connection,
+        async (cap) => ({ connection, trades: await cap.getClosedTrades(from, to) }),
+        () => this.getClosedTradesForConnection(connectionId, userId, from, to),
+      );
+    }
     const adapter = this.adapterRegistry.getAdapterForConnection(
       connection.id,
       connection.brokerId,
@@ -3169,6 +3317,19 @@ export class BrokerService {
     if (!directMt5)
       this.assertCredentialsUsable(connection, 'getSupportedInstrumentsForConnection');
 
+    if (
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connection.id)
+    ) {
+      return this.readOutsideManagedWork(
+        connection,
+        async (cap) => {
+          const result = await cap.getInstrumentList();
+          return Array.isArray(result) ? result : [];
+        },
+        () => this.getSupportedInstrumentsForConnection(userId, brokerConnectionId),
+      );
+    }
     const adapter = this.adapterRegistry.getAdapterForConnection(
       connection.id,
       connection.brokerId,
@@ -3223,7 +3384,7 @@ export class BrokerService {
   ): Promise<BrokerInstrument | null> {
     const cacheKey = `${brokerConnectionId}:${instrument}`;
     const cached = this.instrumentSpecCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
+    if (!this.runtimeOrderOperations && cached && cached.expiresAt > Date.now()) {
       return cached.spec;
     }
 
@@ -3245,6 +3406,23 @@ export class BrokerService {
     // cloud providers retain the encrypted credential lifecycle below.
     if (!directMt5) this.assertCredentialsUsable(connection, 'getInstrumentSpecForConnection');
 
+    if (
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connection.id)
+    ) {
+      return this.readOutsideManagedWork(
+        connection,
+        async (cap) => {
+          const instruments = await cap.getInstrumentList();
+          return (
+            instruments.find((i) => i.symbol === instrument) ??
+            instruments.find((i) => i.symbol.toLowerCase() === instrument.toLowerCase()) ??
+            null
+          );
+        },
+        () => this.getInstrumentSpecForConnection(userId, brokerConnectionId, instrument),
+      );
+    }
     const adapter = this.adapterRegistry.getAdapterForConnection(
       connection.id,
       connection.brokerId,
@@ -3325,6 +3503,24 @@ export class BrokerService {
 
     if (!directMt5) this.assertCredentialsUsable(connection, 'getCurrentPriceForConnection');
 
+    if (
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connection.id)
+    ) {
+      return this.readOutsideManagedWork(
+        connection,
+        async (cap) => {
+          const price = await cap.getCurrentPrice(instrument);
+          return price?.bid &&
+            price.ask &&
+            price.timestamp &&
+            Number.isFinite(new Date(price.timestamp).getTime())
+            ? price
+            : null;
+        },
+        () => this.getCurrentPriceForConnection(userId, brokerConnectionId, instrument, options),
+      );
+    }
     const adapter = this.adapterRegistry.getAdapterForConnection(
       connection.id,
       connection.brokerId,
@@ -3399,6 +3595,24 @@ export class BrokerService {
     const directMt5 = connection.brokerId === 'direct-mt5';
     if (!directMt5 && !BrokerCredentialLifecycle.isUsable(connection.credentialStatus)) return null;
 
+    if (
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connection.id)
+    ) {
+      try {
+        return await this.readOutsideManagedWork(
+          connection,
+          (cap) =>
+            cap.getRequiredMargin({
+              ...params,
+              connectionReference: connection.accountId ?? undefined,
+            }),
+          () => this.getRequiredMargin(connectionId, params),
+        );
+      } catch {
+        return null;
+      }
+    }
     const adapter = this.adapterRegistry.getAdapterForConnection(
       connection.id,
       connection.brokerId,

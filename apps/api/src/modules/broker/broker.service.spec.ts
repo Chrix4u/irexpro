@@ -84,6 +84,7 @@ const mockRegistry = () => {
     ),
     createEphemeralAdapter: jest.fn((brokerId: string) => getAdapter(brokerId)),
     readCTraderHandoverProof: jest.fn(),
+    readIsolatedCTrader: jest.fn(),
     releaseAdapterForConnection: jest.fn(),
     getSupportedBrokers: jest
       .fn()
@@ -2511,6 +2512,91 @@ describe('BrokerService', () => {
         'RUNTIME_OWNER_COMMAND_OUTCOME_UNKNOWN',
       );
       expect(query.mock.calls.length).toBe(calls + 2);
+    });
+
+    it('isolates managed nonowner position reads and refuses results if the stored credentials change', async () => {
+      const connection = { ...liveConnection(), credentialGeneration: 0 };
+      Object.defineProperty(service, 'runtimeOrderOperations', {
+        value: { hasCurrentAccountWork: jest.fn().mockReturnValue(false) },
+      });
+      Object.defineProperty(service, 'runtimeDirectory', {
+        value: {
+          identity: { instanceId: 'self', sourceSha: 'a'.repeat(40) },
+          route: jest
+            .fn()
+            .mockResolvedValue({ instanceId: 'other', sourceSha: 'b'.repeat(40), generation: 2 }),
+        },
+      });
+      connectionRepo.findOne.mockResolvedValue(connection);
+      registry.readIsolatedCTrader.mockImplementation(
+        async (_broker, _identity, _currency, _credentials, run) =>
+          run({ getOpenPositions: async () => [{ externalOrderId: 'fixture' }] }),
+      );
+      await expect(
+        service.getOpenPositionsForConnection('conn-1', 'user-1'),
+      ).resolves.toMatchObject({ positions: [{ externalOrderId: 'fixture' }] });
+      expect(registry.getAdapterForConnection).not.toHaveBeenCalled();
+      expect(registry.readIsolatedCTrader).toHaveBeenCalledTimes(1);
+      connectionRepo.findOne
+        .mockResolvedValueOnce(connection)
+        .mockResolvedValueOnce({ ...connection, credentialGeneration: 1 });
+      await expect(service.getOpenPositionsForConnection('conn-1', 'user-1')).rejects.toThrow();
+      expect(registry.getAdapterForConnection).not.toHaveBeenCalled();
+      connectionRepo.findOne.mockResolvedValue({
+        ...connection,
+        credentialRefreshLeaseOwner: 'busy',
+      });
+      await expect(service.getOpenPositionsForConnection('conn-1', 'user-1')).rejects.toThrow();
+      expect(registry.readIsolatedCTrader).toHaveBeenCalledTimes(2);
+    });
+
+    it('takes the exact local owner generation before using a cached simulator read, and never falls back on refusal', async () => {
+      const connection = connectedConnection({
+        brokerId: 'paper-broker',
+        accountType: BrokerMode.DEMO,
+        credentialGeneration: 0,
+      });
+      let inside = false;
+      const ops = {
+        hasCurrentAccountWork: jest.fn(() => inside),
+        withRoutedAccountWork: jest.fn(async (_id, _gen, run) => {
+          inside = true;
+          try {
+            return await run();
+          } finally {
+            inside = false;
+          }
+        }),
+      };
+      Object.defineProperty(service, 'runtimeOrderOperations', { value: ops });
+      const route = jest
+        .fn()
+        .mockResolvedValue({ instanceId: 'self', sourceSha: 'a'.repeat(40), generation: 7 });
+      Object.defineProperty(service, 'runtimeDirectory', {
+        value: { identity: { instanceId: 'self', sourceSha: 'a'.repeat(40) }, route },
+      });
+      connectionRepo.findOne.mockResolvedValue(connection);
+      registry.getAdapterForConnection.mockImplementation(() => {
+        expect(inside).toBe(true);
+        return {
+          setMode: jest.fn(),
+          connect: jest.fn().mockResolvedValue({ success: true }),
+          getOpenPositions: jest.fn().mockResolvedValue([]),
+        };
+      });
+      await expect(
+        service.getOpenPositionsForConnection('conn-1', 'user-1'),
+      ).resolves.toMatchObject({ positions: [] });
+      expect(ops.withRoutedAccountWork).toHaveBeenCalledWith('conn-1', 7, expect.any(Function));
+      expect(registry.getAdapterForConnection).toHaveBeenCalledTimes(1);
+      ops.withRoutedAccountWork.mockRejectedValueOnce(Error('generation changed'));
+      await expect(service.getOpenPositionsForConnection('conn-1', 'user-1')).rejects.toThrow(
+        'generation changed',
+      );
+      route.mockResolvedValue({ instanceId: 'other', sourceSha: 'b'.repeat(40), generation: 8 });
+      await expect(service.getOpenPositionsForConnection('conn-1', 'user-1')).rejects.toThrow();
+      expect(registry.getAdapterForConnection).toHaveBeenCalledTimes(1);
+      expect(registry.readIsolatedCTrader).not.toHaveBeenCalled();
     });
 
     it('reads exact account handover proof independently of cached adapters and rejects credential drift', async () => {

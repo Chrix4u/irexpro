@@ -195,6 +195,15 @@ export class OrderRuntimeOperationService {
     });
   }
 
+  hasCurrentAccountWork(connectionId: string): boolean {
+    const scope = this.workScopes.getStore();
+    return (
+      !!scope?.active &&
+      scope.claim.connectionId === connectionId &&
+      this.activeClaims.has(scope.claim)
+    );
+  }
+
   requireCurrentAccountWork(connectionId: string): Readonly<RuntimeWorkAuthority> {
     const scope = this.workScopes.getStore();
     if (

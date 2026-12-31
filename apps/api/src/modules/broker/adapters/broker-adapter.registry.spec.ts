@@ -494,6 +494,69 @@ describe('BrokerModule — connection-scoped cTrader adapter factory wiring', ()
     }
   });
 
+  it('isolates ordinary native reads, never exposes adapter mutation or a live escaped callback', async () => {
+    const identity = {
+      connectionId: 'conn-read',
+      providerAccountId: '123456',
+      accountMode: 'LIVE' as const,
+    };
+    const connect = jest.spyOn(CTraderAdapter.prototype, 'connect').mockResolvedValue({
+      success: true,
+      accountId: '123456',
+      accountType: BrokerMode.LIVE,
+      currency: 'USD',
+      serverTime: new Date(),
+    });
+    const read = jest.spyOn(CTraderAdapter.prototype, 'getOpenPositions').mockResolvedValue([]);
+    const dispose = jest.spyOn(CTraderAdapter.prototype, 'disconnect').mockResolvedValue(undefined);
+    const cached = registry.getAdapterForConnection('conn-read', 'pepperstone-ctrader');
+    let escaped: (() => Promise<unknown>) | undefined;
+    try {
+      await expect(
+        registry.readIsolatedCTrader(
+          'pepperstone-ctrader',
+          identity,
+          'USD',
+          { accountId: '123456' },
+          async (capability) => {
+            expect(Object.isFrozen(capability)).toBe(true);
+            expect('placeOrder' in capability).toBe(false);
+            expect('connect' in capability).toBe(false);
+            expect('disconnect' in capability).toBe(false);
+            escaped = capability.getOpenPositions;
+            return capability.getOpenPositions();
+          },
+        ),
+      ).resolves.toEqual([]);
+      expect(registry.getAdapterForConnection('conn-read', 'pepperstone-ctrader')).toBe(cached);
+      expect(dispose).toHaveBeenCalledTimes(1);
+      await expect(escaped!()).rejects.toThrow();
+      expect(read).toHaveBeenCalledTimes(1);
+      connect.mockResolvedValueOnce({
+        success: true,
+        accountId: 'other',
+        accountType: BrokerMode.LIVE,
+        currency: 'USD',
+        serverTime: new Date(),
+      });
+      await expect(
+        registry.readIsolatedCTrader(
+          'pepperstone-ctrader',
+          identity,
+          'USD',
+          { accountId: '123456' },
+          (capability) => capability.getOpenPositions(),
+        ),
+      ).rejects.toThrow();
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(dispose).toHaveBeenCalledTimes(2);
+    } finally {
+      connect.mockRestore();
+      read.mockRestore();
+      dispose.mockRestore();
+    }
+  });
+
   it('native handover proof uses a new transport per read, preserves cached execution session and always disposes', async () => {
     const identity = {
       connectionId: 'conn-proof',

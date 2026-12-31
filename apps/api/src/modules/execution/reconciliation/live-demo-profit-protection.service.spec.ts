@@ -188,6 +188,7 @@ describe('LiveDemoProfitProtectionService', () => {
     const runtime = {
       canRunAccount: jest.fn().mockResolvedValue(true),
       beginAccountWork: jest.fn().mockResolvedValue(claim),
+      runClaimedAccountWork: jest.fn(async (_claim, run) => run()),
       finishAccountWork: jest.fn().mockResolvedValue(undefined),
     };
     const h = harness(
@@ -209,12 +210,56 @@ describe('LiveDemoProfitProtectionService', () => {
     );
     h.brokerService.getOpenPositionsForConnection.mockImplementationOnce(async () => {
       expect(runtime.beginAccountWork).toHaveBeenCalledWith('conn-1');
+      expect(runtime.runClaimedAccountWork).toHaveBeenCalledWith(claim, expect.any(Function));
       expect(runtime.finishAccountWork).not.toHaveBeenCalled();
       throw Error('native read failed');
     });
     await h.service.runOnce();
+    expect(h.brokerService.getOpenPositionsForConnection).toHaveBeenCalledTimes(1);
     expect(runtime.finishAccountWork).toHaveBeenCalledWith(claim);
   });
+  it('keeps the exact managed group claim during pending shadow observer work', async () => {
+    const claim = { connectionId: 'conn-1', generation: 1, workId: 'fixture-work' };
+    const runtime = {
+      canRunAccount: jest.fn().mockResolvedValue(true),
+      beginAccountWork: jest.fn().mockResolvedValue(claim),
+      runClaimedAccountWork: jest.fn(async (_claim, run) => run()),
+      finishAccountWork: jest.fn().mockResolvedValue(undefined),
+    };
+    const h = harness(
+      [candidate()],
+      '7.00',
+      'LIVE',
+      [],
+      '1.11340',
+      [],
+      undefined,
+      [],
+      [],
+      [],
+      'ctrader',
+      [],
+      [],
+      {},
+      runtime as unknown as OrderRuntimeOperationService,
+    );
+    let complete!: () => void;
+    let entered!: () => void;
+    const ready = new Promise<void>((resolve) => (entered = resolve));
+    const pending = new Promise<void>((resolve) => (complete = resolve));
+    const observePosition = jest.fn(async () => {
+      entered();
+      await pending;
+    });
+    Object.defineProperty(h.service, 'apgIntegration', { value: { observePosition } });
+    const run = h.service.runOnce();
+    await ready;
+    expect(runtime.finishAccountWork).not.toHaveBeenCalled();
+    complete();
+    await run;
+    expect(runtime.finishAccountWork).toHaveBeenCalledWith(claim);
+  });
+
   it('rescues only a verified owner DEMO Confirmed Reversal loss after a 0.34R peak', async () => {
     const previousOwner = process.env.VPS_FOREX_SCANNER_USER_ID;
     const previousFlag = process.env.IREXPRO_PEPPERSTONE_DEMO_POST_PEAK_ADVERSE_RESCUE;

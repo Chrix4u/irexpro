@@ -27,6 +27,22 @@ import {
   type RuntimeMutationAuthorizer,
 } from '../../execution/runtime-handover/runtime-mutation-guard';
 
+/** An intentionally small, revocable capability: no provider session or
+ * mutation methods escape the independent authentication boundary. */
+export type CTraderReadCapability = Pick<
+  CTraderAdapter,
+  | 'getOpenPositions'
+  | 'getOpenPositionDisplay'
+  | 'getClosedTrades'
+  | 'getInstrumentList'
+  | 'getCurrentPrice'
+  | 'getOHLCV'
+  | 'getRequiredMargin'
+  | 'getAccountInfo'
+  | 'readNativeExposureCounts'
+  | 'readNativeHandoverProof'
+>;
+
 export interface BrokerSummary {
   brokerId: string;
   brokerName: string;
@@ -178,6 +194,18 @@ export class BrokerAdapterRegistry {
     currency: string,
     credentials: DecryptedBrokerCredentials,
   ): Promise<NativeExposureProof> {
+    return this.readIsolatedCTrader(brokerId, expected, currency, credentials, (read) =>
+      read.readNativeHandoverProof(expected),
+    );
+  }
+
+  async readIsolatedCTrader<T>(
+    brokerId: string,
+    expected: NativeExposureIdentity,
+    currency: string,
+    credentials: DecryptedBrokerCredentials,
+    run: (read: Readonly<CTraderReadCapability>) => Promise<T>,
+  ): Promise<T> {
     if (
       this.resolveCanonicalBrokerId(brokerId) !== 'ctrader' ||
       !expected.connectionId ||
@@ -187,6 +215,20 @@ export class BrokerAdapterRegistry {
       throw new RuntimeOrderAdmissionError();
     const adapter = this.instantiate(brokerId, expected.connectionId, 'HANDOVER_READ_ONLY');
     if (!(adapter instanceof CTraderAdapter)) throw new RuntimeOrderAdmissionError();
+    let active = true;
+    const pending = new Set<Promise<unknown>>();
+    const bind =
+      <A extends unknown[], R>(method: (...args: A) => Promise<R>) =>
+      (...args: A): Promise<R> => {
+        if (!active) return Promise.reject(new RuntimeOrderAdmissionError());
+        const task = Promise.resolve().then(() => method.apply(adapter, args));
+        pending.add(task);
+        void task.then(
+          () => pending.delete(task),
+          () => pending.delete(task),
+        );
+        return task;
+      };
     try {
       adapter.setMode(expected.accountMode === 'LIVE' ? BrokerMode.LIVE : BrokerMode.DEMO);
       const connected = await adapter.connect(credentials);
@@ -197,8 +239,23 @@ export class BrokerAdapterRegistry {
         connected.currency !== currency
       )
         throw new RuntimeOrderAdmissionError();
-      return await adapter.readNativeHandoverProof(expected);
+      return await run(
+        Object.freeze({
+          getOpenPositions: bind(adapter.getOpenPositions),
+          getOpenPositionDisplay: bind(adapter.getOpenPositionDisplay),
+          getClosedTrades: bind(adapter.getClosedTrades),
+          getInstrumentList: bind(adapter.getInstrumentList),
+          getCurrentPrice: bind(adapter.getCurrentPrice),
+          getOHLCV: bind(adapter.getOHLCV),
+          getRequiredMargin: bind(adapter.getRequiredMargin),
+          getAccountInfo: bind(adapter.getAccountInfo),
+          readNativeExposureCounts: bind(adapter.readNativeExposureCounts),
+          readNativeHandoverProof: bind(adapter.readNativeHandoverProof),
+        }),
+      );
     } finally {
+      active = false;
+      await Promise.allSettled([...pending]);
       await adapter.disconnect();
     }
   }
