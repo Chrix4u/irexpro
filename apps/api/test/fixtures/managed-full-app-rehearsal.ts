@@ -1025,6 +1025,77 @@ async function run() {
       0,
     );
     console.log('MANAGED_FULL_NEST_PROTECTED_CTRADER_LIVE_DEMO_FAKE_TRANSPORT_HANDOVER_OK');
+    // An authenticated request arriving at the predecessor must close only
+    // the intended PAPER position through its new owner. Nothing in the
+    // cTrader fake transport permits a provider mutation.
+    const closePaper = async (user: string) => {
+      const response = await fetch(
+        'http://127.0.0.1:' +
+          oldIngress.port +
+          '/api/v1/execution/positions/' +
+          accounts[0].trade +
+          '/close',
+        {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + accessTokenFor(user) },
+          signal: AbortSignal.timeout(20000),
+        },
+      );
+      return { status: response.status, body: await response.json() };
+    };
+    assert.ok((await closePaper(accounts[1].user)).status >= 400);
+    const manual = await closePaper(accounts[0].user);
+    assert.ok(
+      [200, 201].includes(manual.status),
+      'Managed PAPER manual close HTTP status ' + manual.status,
+    );
+    assert.equal(manual.body.id, accounts[0].trade);
+    assert.equal(manual.body.status, 'CLOSED');
+    assert.equal(
+      (await clients[1].readOwnedExposure(accounts[0].id, accounts[0].user, 2)).positionCount,
+      0,
+    );
+    assert.equal(
+      (await clients[0].readOwnedExposure(accounts[1].id, accounts[1].user, 3)).positionCount,
+      1,
+    );
+    const closeReceipt = () =>
+      db.query(
+        `SELECT r.status,r.resource_kind,r.owner_instance,r.generation::text,o.status AS order_status
+         FROM trading.account_runtime_operation_receipts r
+         JOIN trading.orders o ON o.id=r.bound_order_id
+         WHERE r.broker_connection_id=$1`,
+        [accounts[0].id],
+      );
+    const expectedReceipt = [
+      {
+        status: 'SETTLED',
+        resource_kind: 'PAPER_CLOSE',
+        owner_instance: identities[1].instanceId,
+        generation: '2',
+        order_status: 'FILLED',
+      },
+    ];
+    assert.deepEqual((await closeReceipt()).rows, expectedReceipt);
+    assert.deepEqual(
+      (
+        await db.query(
+          'SELECT sender_instance,recipient_instance,generation::text,status FROM trading.account_runtime_manual_close_commands WHERE trade_id=$1',
+          [accounts[0].trade],
+        )
+      ).rows,
+      [
+        {
+          sender_instance: identities[0].instanceId,
+          recipient_instance: identities[1].instanceId,
+          generation: '2',
+          status: 'COMPLETED',
+        },
+      ],
+    );
+    assert.ok((await closePaper(accounts[0].user)).status >= 400);
+    assert.deepEqual((await closeReceipt()).rows, expectedReceipt);
+    console.log('MANAGED_FULL_NEST_OWNER_ROUTED_PAPER_MANUAL_CLOSE_OK');
     // Explicit HTTP/realtime drain is separate from owner retirement.
     // Transport closes without terminating protection, and the next worker
     // can still serve the same persisted records using the same JWT.
@@ -1044,7 +1115,7 @@ async function run() {
     assert.equal(nextReason, 'transport close');
     assert.equal(
       (await clients[1].readOwnedExposure(accounts[0].id, accounts[0].user, 2)).positionCount,
-      1,
+      0,
     );
     console.log('MANAGED_FULL_NEST_PRIVATE_INGRESS_DRAIN_PROTECTION_RETAINED_OK');
     // The global producer/maintenance role is shared separately from trading
@@ -1098,7 +1169,7 @@ async function run() {
     );
     assert.equal(
       (await clients[1].readOwnedExposure(accounts[0].id, accounts[0].user, 2)).positionCount,
-      1,
+      0,
     );
     // Reverse by advancing the generation, not by resurrecting a former one.
     assert.equal(await clients[1].transferGlobal(identities[0], 2), 3);
