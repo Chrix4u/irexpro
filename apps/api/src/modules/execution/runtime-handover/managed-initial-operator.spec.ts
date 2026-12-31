@@ -15,6 +15,8 @@ describe('initial operator approval', () => {
     predecessorSha: 'b'.repeat(40),
     predecessorRelease: '/srv/old',
     predecessorPort: 3010,
+    candidateIngressPort: 3010,
+    paperStreamConnectionId: null,
     candidateRelease: '/srv/new',
     databaseName: 'irexpro_staging',
     approvalRunId: '123',

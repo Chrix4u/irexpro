@@ -6,6 +6,7 @@ import { verifyManagedWorkerLaunch } from './managed-worker-launch';
 import { migrationLedgerDigest } from './managed-rollout-approval';
 import { rolloutDatabaseConfig } from './managed-rollout-operator';
 import { connectManagedWorkerSocket } from './managed-worker-socket';
+import { startCommissionedManagedRuntime } from './managed-initial-start';
 import {
   commissionManagedRuntime,
   type InitialCommissioningPlan,
@@ -17,6 +18,8 @@ export interface InitialOperatorApproval {
   predecessorSha: string;
   predecessorRelease: string;
   predecessorPort: number;
+  candidateIngressPort: number;
+  paperStreamConnectionId: string | null;
   candidateRelease: string;
   databaseName: string;
   approvalRunId: string;
@@ -74,6 +77,8 @@ export function parseInitialOperatorApproval(
       'predecessorSha',
       'predecessorRelease',
       'predecessorPort',
+      'candidateIngressPort',
+      'paperStreamConnectionId',
       'candidateRelease',
       'databaseName',
       'approvalRunId',
@@ -96,6 +101,10 @@ export function parseInitialOperatorApproval(
       Number.isSafeInteger(v.predecessorPort) &&
       Number(v.predecessorPort) >= 1024 &&
       Number(v.predecessorPort) <= 65535 &&
+      Number.isSafeInteger(v.candidateIngressPort) &&
+      Number(v.candidateIngressPort) >= 1024 &&
+      Number(v.candidateIngressPort) <= 65535 &&
+      (v.paperStreamConnectionId === null || str(v.paperStreamConnectionId, UUID)) &&
       str(v.databaseName, /^[A-Za-z0-9_]{1,63}$/) &&
       str(v.approvalRunId, positiveId) &&
       str(v.hostedRunId, positiveId) &&
@@ -123,7 +132,9 @@ export function parseInitialOperatorApproval(
         (a) =>
           exact(a, ['connectionId', 'userId']) && str(a.connectionId, UUID) && str(a.userId, UUID),
       ) &&
-      new Set(v.plan.accounts.map((a) => a.connectionId)).size === v.plan.accounts.length,
+      new Set(v.plan.accounts.map((a) => a.connectionId)).size === v.plan.accounts.length &&
+      (v.paperStreamConnectionId === null ||
+        v.plan.accounts.some((a) => a.connectionId === v.paperStreamConnectionId)),
   );
   const approval = stamp(v.approvedAt),
     expiry = stamp(v.expiresAt),
@@ -185,6 +196,7 @@ export async function runInitialManagedOperator(
   input: InitialOperatorApproval,
   controlDirectory: string,
   env: NodeJS.ProcessEnv,
+  start = false,
 ) {
   const a = parseInitialOperatorApproval(input);
   verifyManagedWorkerLaunch(
@@ -207,11 +219,33 @@ export async function runInitialManagedOperator(
       migrationLedgerDigest(ledger) === a.migrationLedgerSha256 &&
         ledger.some((r) => r.name === 'CreateAccountRuntimeHandover1798800000000'),
     );
+    // The configuration is preserved. In particular a deleted/unassigned
+    // historical scanner binding is never resurrected as an actual PAPER account.
+    const configured = env.VPS_FOREX_SCANNER_BROKER_CONNECTION_ID?.trim();
+    let stream: string | null = null;
+    if (configured) {
+      const rows = (
+        await db.query(
+          "SELECT id FROM broker.broker_connections WHERE id=$1 AND deleted_at IS NULL AND broker_id='paper-broker'",
+          [configured],
+        )
+      ).rows;
+      if (rows.length === 1) stream = String(rows[0].id);
+    }
+    check(stream === a.paperStreamConnectionId);
     socket = connectManagedWorkerSocket(controlDirectory, a.plan.identity);
-    return await commissionManagedRuntime(a.plan, db, socket.client, async () => {
+    const commissioned = await commissionManagedRuntime(a.plan, db, socket.client, async () => {
       parseInitialOperatorApproval(a);
       await verifyLegacyReleaseStopped(a);
     });
+    if (commissioned.status !== 'COMMISSIONED_FENCE_RETAINED' || !start) return commissioned;
+    return await startCommissionedManagedRuntime(
+      a.plan,
+      a.candidateIngressPort,
+      a.paperStreamConnectionId,
+      db,
+      socket.client,
+    );
   } finally {
     socket?.disconnect();
     await db.end();

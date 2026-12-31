@@ -128,3 +128,18 @@ A separately approved operator must review the diff, verify the new local
 listener, install only that verified file, test/reload Nginx, verify HTTPS
 API and realtime, and then drain the old HTTP listener. Do not auto-reload
 or reverse to an unverified listener.
+
+The initial operator approval also binds the candidate loopback ingress port
+and the existing configured live PAPER-stream connection (or null when there is
+no current eligible PAPER binding). Use `--commission-and-start` for the
+single protected initial invocation: after the all-account atomic commit it
+reconfirms the fence, owner/global receipts and flat broker proofs, starts
+only the approved global role and eligible PAPER stream, opens the approved
+private listener and rechecks the fence. It does not release trading admission.
+A lost startup acknowledgement is a HOLD, not permission to retry or restart.
+
+For first installation on the same approved API port, the proxy renderer's
+`--socket-only` option permits the exact existing port and two existing API
+routes and appends only the explicit Socket.IO location. It refuses duplicate
+socket routing or a modified configuration digest. Subsequent releases use a
+separate new port with all three exact API/realtime routes updated together.

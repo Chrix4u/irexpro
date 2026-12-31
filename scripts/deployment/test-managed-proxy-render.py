@@ -38,6 +38,13 @@ class ManagedProxyRender(unittest.TestCase):
         self.assertEqual(again.count(b'location ^~ /socket.io/'),1)
         self.assertEqual(again.count(b'proxy_pass http://127.0.0.1:3012;'),3)
 
+    def test_initial_same_port_adds_socket_without_changing_existing_bytes(self):
+        proposed=render(CURRENT,hashlib.sha256(CURRENT).hexdigest(),3010,3010,2,True)
+        self.assertTrue(proposed.startswith(CURRENT))
+        self.assertEqual(proposed.count(b'proxy_pass http://127.0.0.1:3010;'),3)
+        with self.assertRaises(ValueError):
+            render(proposed,hashlib.sha256(proposed).hexdigest(),3010,3010,3,True)
+
     def test_refuses_hash_mismatch_port_count_alias_or_wrong_routes(self):
         digest=hashlib.sha256(CURRENT).hexdigest()
         for old,new,count in [(3010,3010,2),(3010,80,2),(3010,3011,3),(3012,3011,2)]:

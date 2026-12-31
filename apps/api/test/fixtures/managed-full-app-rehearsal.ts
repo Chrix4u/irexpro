@@ -56,6 +56,7 @@ import {
 } from '../../src/modules/execution/runtime-handover/managed-rollout-approval';
 import { CredentialEncryptionService } from '../../src/modules/broker/services/credential-encryption.service';
 import { commissionManagedRuntime } from '../../src/modules/execution/runtime-handover/managed-initial-commissioning';
+import { startCommissionedManagedRuntime } from '../../src/modules/execution/runtime-handover/managed-initial-start';
 import { DeterministicPaperClock } from '../../src/modules/broker/adapters/paper-broker.adapter';
 
 const sha = process.env.CANDIDATE_SHA;
@@ -454,6 +455,40 @@ async function run() {
       2,
     );
     console.log('MANAGED_FULL_NEST_INITIAL_ATOMIC_COMMISSIONING_FENCE_RETAINED_OK');
+    const started = await startCommissionedManagedRuntime(
+      initialPlan,
+      13011,
+      accounts[1].id,
+      db,
+      clients[0],
+    );
+    assert.deepEqual(started, {
+      status: 'STARTED_FENCE_RETAINED',
+      host: '127.0.0.1',
+      port: 13011,
+      accounts: 2,
+    });
+    const oldIngress = { host: '127.0.0.1', port: 13011 };
+    // Verify the first startup transport while still fenced. Then stop only
+    // its synthetic PAPER stream to exercise the later protected handover.
+    const initialHealth = await fetch('http://127.0.0.1:13011/api/v1/health/live', {
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(initialHealth.status, 200);
+    const streamDeadline = Date.now() + 5000;
+    while (
+      (
+        await db.query(
+          "SELECT count(*)::int n FROM trading.fixture_paper_stream_events WHERE event='OPEN'",
+        )
+      ).rows[0].n < 1
+    ) {
+      assert.ok(Date.now() < streamDeadline, 'Initial PAPER stream not observed');
+      await delay(25);
+    }
+    await clients[0].stopPaper(accounts[1].id, 1);
+    console.log('MANAGED_FULL_NEST_INITIAL_ROLES_AND_INGRESS_FENCE_RETAINED_OK');
+
     assert.equal(
       Number(
         (
@@ -556,7 +591,6 @@ async function run() {
     for (const account of accounts)
       snapshots.push(await clients[0].readOwnedExposure(account.id, account.user, 1));
     console.log('MANAGED_FULL_NEST_PAPER_OWNED_PROOFS_OK');
-    const oldIngress = await clients[0].openIngress(0);
     assert.equal(oldIngress.host, '127.0.0.1');
     await assertUserViews(oldIngress.port, accounts[1]);
     assert.equal((await request(oldIngress.port, 'execution/positions/open')).response.status, 401);
@@ -857,6 +891,8 @@ async function run() {
       [
         [children[0].pid, 'OPEN'],
         [children[0].pid, 'CLOSED'],
+        [children[0].pid, 'OPEN'],
+        [children[0].pid, 'CLOSED'],
         [children[1].pid, 'OPEN'],
         [children[1].pid, 'CLOSED'],
         [children[0].pid, 'OPEN'],
@@ -865,7 +901,7 @@ async function run() {
     );
     assert.equal(
       new Set(streamEvents.filter((e) => e.event === 'OPEN').map((e) => e.socket_id)).size,
-      3,
+      4,
     );
     console.log('MANAGED_FULL_NEST_PAPER_STREAM_DRAIN_AND_FORWARD_ROLLBACK_OK');
 
@@ -1276,7 +1312,6 @@ async function run() {
     console.log('MANAGED_FULL_NEST_PRIVATE_INGRESS_DRAIN_PROTECTION_RETAINED_OK');
     // The global producer/maintenance role is shared separately from trading
     // ownership. Starting it requires exact persisted generation.
-    await clients[0].startGlobal();
     const heldJobKey = 'irexpro:managed-control-plane:trade-entry-path-forensics:v1';
     // Separate physical session holds a real global job lock, forcing a
     // definitive SQL rollback after local jobs drain. Exact predecessor
