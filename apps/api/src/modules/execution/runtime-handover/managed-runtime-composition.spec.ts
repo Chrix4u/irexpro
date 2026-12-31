@@ -12,6 +12,10 @@ import { MANAGED_EMERGENCY_TARGETS } from './managed-emergency-target.service';
 import { AccountRuntimeWorkerDirectory } from './account-runtime-worker-directory';
 
 const safetyCycles = () => ({
+  paperMark: { intervalMs: 5000, run: jest.fn().mockResolvedValue(undefined) },
+  paperProtection: { intervalMs: 1000, run: jest.fn().mockResolvedValue(undefined) },
+  brokerParity: { intervalMs: 15000, run: jest.fn().mockResolvedValue(undefined) },
+  demoDrawdown: { intervalMs: 15000, run: jest.fn().mockResolvedValue(undefined) },
   vpsScanner: { intervalMs: 15000, run: jest.fn().mockResolvedValue(undefined) },
   health: { intervalMs: 60000, run: jest.fn().mockResolvedValue(undefined) },
   scan: { intervalMs: 15000, run: jest.fn().mockResolvedValue(undefined) },
@@ -94,6 +98,10 @@ describe('managed runtime composition', () => {
       expect(query.mock.calls.filter((c) => c[0].includes('SELECT e.target_id'))).toHaveLength(11);
       expect(close).not.toHaveBeenCalled();
       expect(safety.profit.run).toHaveBeenCalledTimes(3);
+      expect(safety.paperMark.run).toHaveBeenCalledTimes(3);
+      expect(safety.paperProtection.run).toHaveBeenCalledTimes(11);
+      expect(safety.brokerParity.run).toHaveBeenCalledTimes(1);
+      expect(safety.demoDrawdown.run).toHaveBeenCalledTimes(1);
       expect(safety.scan.run).toHaveBeenCalledTimes(1);
       expect(safety.vpsScanner.run).toHaveBeenCalledTimes(1);
       expect(safety.health.run).toHaveBeenCalledTimes(1);
@@ -104,6 +112,10 @@ describe('managed runtime composition', () => {
       await jest.advanceTimersByTimeAsync(60_000);
       expect(query).toHaveBeenCalledTimes(count);
       expect(safety.profit.run).toHaveBeenCalledTimes(3);
+      expect(safety.paperMark.run).toHaveBeenCalledTimes(3);
+      expect(safety.paperProtection.run).toHaveBeenCalledTimes(11);
+      expect(safety.brokerParity.run).toHaveBeenCalledTimes(1);
+      expect(safety.demoDrawdown.run).toHaveBeenCalledTimes(1);
       expect(safety.scan.run).toHaveBeenCalledTimes(1);
       expect(safety.vpsScanner.run).toHaveBeenCalledTimes(1);
       expect(safety.health.run).toHaveBeenCalledTimes(1);

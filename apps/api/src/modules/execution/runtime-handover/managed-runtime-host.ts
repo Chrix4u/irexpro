@@ -3,6 +3,9 @@ import { ManagedRuntimeComposition } from './managed-runtime-composition';
 import { TradeReconciliationCycle } from '../jobs/trade-reconciliation.job';
 import { M1TacticalSchedulerService } from '../../ai/m1-tactical-scheduler.service';
 import { VpsForexSignalCollectorService } from '../../ai/vps-forex-signal-collector.service';
+import { PaperPositionMarkBridgeService } from '../../market-data/services/paper-position-mark-bridge.service';
+import { BrokerParityV7Service } from '../../ai/broker-parity-v7.service';
+import { PostEntryDemoDrawdownGuardService } from '../../ai/post-entry-demo-drawdown-guard.service';
 import { LiveDemoProfitProtectionService } from '../reconciliation/live-demo-profit-protection.service';
 import { TradingService } from '../../trading/trading.service';
 import {
@@ -27,13 +30,21 @@ export class ManagedRuntimeHost {
     private readonly health: BrokerHealthCheckCycle,
     private readonly execution: ExecutionService,
     private readonly vpsScanner: VpsForexSignalCollectorService,
+    private readonly paper: PaperPositionMarkBridgeService,
+    private readonly brokerParity: BrokerParityV7Service,
+    private readonly drawdown: PostEntryDemoDrawdownGuardService,
   ) {}
 
   async startReadReady(): Promise<void> {
+    const paper = this.paper.getManagedCycles();
     await this.runtime.startReadReady({
       reconcile: () => this.reconciliation.runManagedCycle(),
       scan: this.scanner.getManagedCycle(),
       vpsScanner: this.vpsScanner.getManagedCycle(),
+      paperMark: paper.mark,
+      paperProtection: paper.protection,
+      brokerParity: this.brokerParity.getManagedCycle(),
+      demoDrawdown: this.drawdown.getManagedCycle(),
       profit: this.profit.getManagedCycle(),
       schedulerRecovery: this.trading.getManagedSchedulerRecoveryCycle(),
       health: {

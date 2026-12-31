@@ -47,6 +47,47 @@ describe('PaperPositionMarkBridgeService', () => {
     } as unknown as LivePaperMarketDataService;
   }
 
+  it('managed boot starts neither PAPER timer; nonowner cannot trigger side-effecting adapter reads or marks', async () => {
+    const state = { load: jest.fn().mockResolvedValue({ positions: [{ instrument: 'EURUSD' }] }) };
+    const store = { getLatestPositiveSpreadQuote: jest.fn().mockResolvedValue(null) };
+    const getPositions = jest.fn().mockResolvedValue([]);
+    const adapters = brokerAdapters(getPositions);
+    const runtime = {
+      canRunAccount: jest.fn().mockResolvedValue(false),
+      withAccountWork: jest.fn().mockRejectedValue(new Error('not owner')),
+    };
+    const service = new PaperPositionMarkBridgeService(
+      config(),
+      state as never,
+      store as never,
+      livePaper(),
+      adapters,
+      runtime as never,
+    );
+    const timers = jest.spyOn(global, 'setInterval');
+    try {
+      service.onModuleInit();
+      expect(timers).not.toHaveBeenCalled();
+      await service.collectOnce();
+      await service.protectOnce();
+      expect(state.load).not.toHaveBeenCalled();
+      expect(getPositions).not.toHaveBeenCalled();
+      const cycles = service.getManagedCycles();
+      expect(cycles.mark.intervalMs).toBe(5000);
+      expect(cycles.protection.intervalMs).toBe(1000);
+      runtime.canRunAccount.mockResolvedValue(true);
+      runtime.withAccountWork.mockImplementation(async (_id, run) => run());
+      await cycles.mark.run();
+      await cycles.protection.run();
+      expect(runtime.withAccountWork).toHaveBeenCalledWith('paper-1', expect.any(Function));
+      expect(state.load).toHaveBeenCalledTimes(1);
+      expect(getPositions).toHaveBeenCalledTimes(2);
+    } finally {
+      timers.mockRestore();
+      service.onModuleDestroy();
+    }
+  });
+
   it('primes executable provider quotes for all six PAPER instruments even with no open positions', async () => {
     const now = new Date('2026-10-05T10:55:30.000Z');
     const paperState = {

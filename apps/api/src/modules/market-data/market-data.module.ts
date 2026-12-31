@@ -27,6 +27,7 @@ import { BrokerFxConversionService } from './services/broker-fx-conversion.servi
     BrokerFxConversionService,
   ],
   exports: [
+    PaperPositionMarkBridgeService,
     MarketDataService,
     MarketIntelligenceService,
     ProviderQuoteCandleStoreService,

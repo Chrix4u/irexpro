@@ -8,6 +8,10 @@ describe('managed runtime host exact service composition', () => {
         await cycles.reconcile();
         await cycles.scan.run();
         await cycles.vpsScanner.run();
+        await cycles.paperMark.run();
+        await cycles.paperProtection.run();
+        await cycles.brokerParity.run();
+        await cycles.demoDrawdown.run();
         await cycles.profit.run();
         await cycles.schedulerRecovery.run();
         await cycles.health.run();
@@ -32,6 +36,17 @@ describe('managed runtime host exact service composition', () => {
     const vpsScanner = {
       getManagedCycle: jest.fn().mockReturnValue({ intervalMs: 15000, run: jest.fn() }),
     };
+    const paperCycles = {
+      mark: { intervalMs: 5000, run: jest.fn() },
+      protection: { intervalMs: 1000, run: jest.fn() },
+    };
+    const paper = { getManagedCycles: jest.fn().mockReturnValue(paperCycles) };
+    const parity = {
+      getManagedCycle: jest.fn().mockReturnValue({ intervalMs: 15000, run: jest.fn() }),
+    };
+    const drawdown = {
+      getManagedCycle: jest.fn().mockReturnValue({ intervalMs: 15000, run: jest.fn() }),
+    };
     const host = new ManagedRuntimeHost(
       runtime as never,
       reconcile as never,
@@ -41,12 +56,19 @@ describe('managed runtime host exact service composition', () => {
       health as never,
       execution as never,
       vpsScanner as never,
+      paper as never,
+      parity as never,
+      drawdown as never,
     );
     expect(runtime.startReadReady).not.toHaveBeenCalled();
     await host.startReadReady();
     expect(reconcile.runManagedCycle).toHaveBeenCalledTimes(1);
     expect(scan.getManagedCycle().run).toHaveBeenCalledTimes(1);
     expect(vpsScanner.getManagedCycle().run).toHaveBeenCalledTimes(1);
+    expect(paperCycles.mark.run).toHaveBeenCalledTimes(1);
+    expect(paperCycles.protection.run).toHaveBeenCalledTimes(1);
+    expect(parity.getManagedCycle().run).toHaveBeenCalledTimes(1);
+    expect(drawdown.getManagedCycle().run).toHaveBeenCalledTimes(1);
     expect(profit.getManagedCycle().run).toHaveBeenCalledTimes(1);
     expect(recovery.getManagedSchedulerRecoveryCycle().run).toHaveBeenCalledTimes(1);
     expect(health.runManagedCycle).toHaveBeenCalledTimes(1);

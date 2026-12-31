@@ -1,9 +1,20 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { BrokerAdapterRegistry } from '../../broker/adapters/broker-adapter.registry';
 import { LivePaperMarketDataService } from '../../broker/services/live-paper-market-data.service';
 import { PaperBrokerStateService } from '../../broker/services/paper-broker-state.service';
 import { ProviderQuoteCandleStoreService } from './provider-quote-candle-store.service';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../../execution/runtime-handover/order-runtime-operation.service';
 
 const DEFAULT_BRIDGE_INTERVAL_MS = 5_000;
 const DEFAULT_PROTECTION_INTERVAL_MS = 1_000;
@@ -38,9 +49,13 @@ export class PaperPositionMarkBridgeService implements OnModuleInit, OnModuleDes
     private readonly store: ProviderQuoteCandleStoreService,
     private readonly livePaperMarket: LivePaperMarketDataService,
     private readonly brokerAdapters: BrokerAdapterRegistry,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {}
 
   onModuleInit(): void {
+    if (this.runtimeOrderOperations) return;
     const providerBridgeEnabled = this.enabled();
     const protectionEnabled = this.protectionEnabled();
     if (!providerBridgeEnabled && !protectionEnabled) return;
@@ -67,6 +82,20 @@ export class PaperPositionMarkBridgeService implements OnModuleInit, OnModuleDes
     }
   }
 
+  getManagedCycles() {
+    if (!this.runtimeOrderOperations) throw new Error('Managed PAPER bridge unavailable');
+    return Object.freeze({
+      mark: Object.freeze({
+        intervalMs: DEFAULT_BRIDGE_INTERVAL_MS,
+        run: () => this.collectOnce(),
+      }),
+      protection: Object.freeze({
+        intervalMs: DEFAULT_PROTECTION_INTERVAL_MS,
+        run: () => this.protectOnce(),
+      }),
+    });
+  }
+
   onModuleDestroy(): void {
     if (this.timer) clearInterval(this.timer);
     if (this.protectionTimer) clearInterval(this.protectionTimer);
@@ -80,11 +109,17 @@ export class PaperPositionMarkBridgeService implements OnModuleInit, OnModuleDes
     try {
       const paperConnectionId = this.paperConnectionId();
       if (!paperConnectionId) return;
-      const adapter = this.brokerAdapters.getAdapterForConnection(
-        paperConnectionId,
-        'paper-broker',
-      );
-      await adapter.getOpenPositions();
+      const run = async () => {
+        const adapter = this.brokerAdapters.getAdapterForConnection(
+          paperConnectionId,
+          'paper-broker',
+        );
+        await adapter.getOpenPositions();
+      };
+      if (this.runtimeOrderOperations) {
+        if (!(await this.runtimeOrderOperations.canRunAccount(paperConnectionId))) return;
+        await this.runtimeOrderOperations.withAccountWork(paperConnectionId, run);
+      } else await run();
     } catch (error) {
       this.logger.debug(`PAPER fast protection heartbeat deferred: ${(error as Error).message}`);
     } finally {
@@ -99,91 +134,102 @@ export class PaperPositionMarkBridgeService implements OnModuleInit, OnModuleDes
       const paperConnectionId = this.paperConnectionId();
       const sourceConnectionId = this.sourceConnectionId();
       if (!paperConnectionId || !sourceConnectionId) return;
-
-      const state = await this.paperState.load(paperConnectionId);
-      const positions = Array.isArray(state?.positions) ? state.positions : [];
-      const openInstruments = new Set(
-        positions
-          .map((raw) =>
-            raw &&
-            typeof raw === 'object' &&
-            typeof (raw as { instrument?: unknown }).instrument === 'string'
-              ? (raw as { instrument: string }).instrument.trim().toUpperCase()
-              : '',
-          )
-          .filter(Boolean),
-      );
-
-      // Prime broker-native executable quotes for all six PAPER instruments,
-      // not only instruments that already have an open position. The store
-      // returns the latest provider mid with a conservative spread equal to
-      // max(current spread, rolling positive-spread P90). This prevents zero
-      // spread fills while avoiding the stale hard-coded PAPER spread floor.
-      const instruments = [...this.livePaperMarket.instruments];
-      for (const instrument of instruments) {
-        const quote = await this.store.getLatestPositiveSpreadQuote(
-          sourceConnectionId,
-          instrument,
-          now,
-        );
-        if (!quote) continue;
-        const observedAt = new Date(quote.timestamp);
-        const ageMs = now.getTime() - observedAt.getTime();
-        const positiveAgeMs = now.getTime() - quote.latestPositiveSampleAt.getTime();
-        if (
-          !Number.isFinite(ageMs) ||
-          ageMs < -5_000 ||
-          ageMs > MAX_PROVIDER_MARK_AGE_MS ||
-          !Number.isFinite(positiveAgeMs) ||
-          positiveAgeMs < -5_000 ||
-          positiveAgeMs > 5 * 60_000 ||
-          quote.positiveSampleCount < 10
-        ) {
-          continue;
-        }
-
-        const lastApplied = this.lastSourceTimestampByInstrument.get(instrument) ?? 0;
-        if (observedAt.getTime() <= lastApplied) continue;
-
-        this.livePaperMarket.updateProviderQuote(
-          instrument,
-          quote.bid,
-          quote.ask,
-          observedAt,
-          paperConnectionId,
-        );
-        this.lastSourceTimestampByInstrument.set(instrument, observedAt.getTime());
-        if (!this.announcedInstruments.has(instrument)) {
-          this.announcedInstruments.add(instrument);
-          this.logger.log(
-            `PAPER provider execution/mark bridge active instrument=${instrument} ` +
-              `sourceObservedAt=${observedAt.toISOString()} positiveSamples=${quote.positiveSampleCount}`,
-          );
-        }
-      }
-
-      // Protection must never depend on a browser polling the open-positions
-      // endpoint. Every 5-second server heartbeat asks the connection-scoped
-      // PAPER adapter to evaluate whichever fresh STREAM/PROVIDER mark is
-      // currently available. getOpenPositions() applies and persists PAPER
-      // protection before returning. If the adapter is not connected yet
-      // during bootstrap, defer silently; the scanner will connect the same
-      // isolated session.
-      if (openInstruments.size > 0) {
-        try {
-          const adapter = this.brokerAdapters.getAdapterForConnection(
-            paperConnectionId,
-            'paper-broker',
-          );
-          await adapter.getOpenPositions();
-        } catch (error) {
-          this.logger.debug(`PAPER protection heartbeat deferred: ${(error as Error).message}`);
-        }
-      }
+      const run = () => this.collectUnderWork(paperConnectionId, sourceConnectionId, now);
+      if (this.runtimeOrderOperations) {
+        if (!(await this.runtimeOrderOperations.canRunAccount(paperConnectionId))) return;
+        await this.runtimeOrderOperations.withAccountWork(paperConnectionId, run);
+      } else await run();
     } catch (error) {
       this.logger.warn(`PAPER position mark bridge deferred: ${(error as Error).message}`);
     } finally {
       this.busy = false;
+    }
+  }
+
+  private async collectUnderWork(
+    paperConnectionId: string,
+    sourceConnectionId: string,
+    now: Date,
+  ): Promise<void> {
+    const state = await this.paperState.load(paperConnectionId);
+    const positions = Array.isArray(state?.positions) ? state.positions : [];
+    const openInstruments = new Set(
+      positions
+        .map((raw) =>
+          raw &&
+          typeof raw === 'object' &&
+          typeof (raw as { instrument?: unknown }).instrument === 'string'
+            ? (raw as { instrument: string }).instrument.trim().toUpperCase()
+            : '',
+        )
+        .filter(Boolean),
+    );
+
+    // Prime broker-native executable quotes for all six PAPER instruments,
+    // not only instruments that already have an open position. The store
+    // returns the latest provider mid with a conservative spread equal to
+    // max(current spread, rolling positive-spread P90). This prevents zero
+    // spread fills while avoiding the stale hard-coded PAPER spread floor.
+    const instruments = [...this.livePaperMarket.instruments];
+    for (const instrument of instruments) {
+      const quote = await this.store.getLatestPositiveSpreadQuote(
+        sourceConnectionId,
+        instrument,
+        now,
+      );
+      if (!quote) continue;
+      const observedAt = new Date(quote.timestamp);
+      const ageMs = now.getTime() - observedAt.getTime();
+      const positiveAgeMs = now.getTime() - quote.latestPositiveSampleAt.getTime();
+      if (
+        !Number.isFinite(ageMs) ||
+        ageMs < -5_000 ||
+        ageMs > MAX_PROVIDER_MARK_AGE_MS ||
+        !Number.isFinite(positiveAgeMs) ||
+        positiveAgeMs < -5_000 ||
+        positiveAgeMs > 5 * 60_000 ||
+        quote.positiveSampleCount < 10
+      ) {
+        continue;
+      }
+
+      const lastApplied = this.lastSourceTimestampByInstrument.get(instrument) ?? 0;
+      if (observedAt.getTime() <= lastApplied) continue;
+
+      this.livePaperMarket.updateProviderQuote(
+        instrument,
+        quote.bid,
+        quote.ask,
+        observedAt,
+        paperConnectionId,
+      );
+      this.lastSourceTimestampByInstrument.set(instrument, observedAt.getTime());
+      if (!this.announcedInstruments.has(instrument)) {
+        this.announcedInstruments.add(instrument);
+        this.logger.log(
+          `PAPER provider execution/mark bridge active instrument=${instrument} ` +
+            `sourceObservedAt=${observedAt.toISOString()} positiveSamples=${quote.positiveSampleCount}`,
+        );
+      }
+    }
+
+    // Protection must never depend on a browser polling the open-positions
+    // endpoint. Every 5-second server heartbeat asks the connection-scoped
+    // PAPER adapter to evaluate whichever fresh STREAM/PROVIDER mark is
+    // currently available. getOpenPositions() applies and persists PAPER
+    // protection before returning. If the adapter is not connected yet
+    // during bootstrap, defer silently; the scanner will connect the same
+    // isolated session.
+    if (openInstruments.size > 0) {
+      try {
+        const adapter = this.brokerAdapters.getAdapterForConnection(
+          paperConnectionId,
+          'paper-broker',
+        );
+        await adapter.getOpenPositions();
+      } catch (error) {
+        this.logger.debug(`PAPER protection heartbeat deferred: ${(error as Error).message}`);
+      }
     }
   }
 

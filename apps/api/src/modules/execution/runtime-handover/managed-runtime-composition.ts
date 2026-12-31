@@ -28,6 +28,10 @@ interface ManagedRuntimeCycles {
   /** Owner-scoped cycles from the actual injected scheduler services. */
   scan: ManagedScheduledCycle;
   vpsScanner: ManagedScheduledCycle;
+  paperMark: ManagedScheduledCycle;
+  paperProtection: ManagedScheduledCycle;
+  brokerParity: ManagedScheduledCycle;
+  demoDrawdown: ManagedScheduledCycle;
   profit: ManagedScheduledCycle;
   schedulerRecovery: ManagedScheduledCycle;
   health: ManagedScheduledCycle;
@@ -40,6 +44,10 @@ type RuntimeCycle =
   | 'reconciliation'
   | 'scan'
   | 'vpsScanner'
+  | 'paperMark'
+  | 'paperProtection'
+  | 'brokerParity'
+  | 'demoDrawdown'
   | 'profit'
   | 'schedulerRecovery'
   | 'health';
@@ -88,6 +96,14 @@ export class ManagedRuntimeComposition {
       typeof cycles?.close !== 'function' ||
       typeof cycles?.scan?.run !== 'function' ||
       typeof cycles?.vpsScanner?.run !== 'function' ||
+      typeof cycles?.paperMark?.run !== 'function' ||
+      cycles.paperMark.intervalMs !== 5000 ||
+      typeof cycles?.paperProtection?.run !== 'function' ||
+      cycles.paperProtection.intervalMs !== 1000 ||
+      typeof cycles?.brokerParity?.run !== 'function' ||
+      cycles.brokerParity.intervalMs !== 15000 ||
+      typeof cycles?.demoDrawdown?.run !== 'function' ||
+      cycles.demoDrawdown.intervalMs !== 15000 ||
       cycles.vpsScanner.intervalMs !== 15_000 ||
       typeof cycles?.profit?.run !== 'function' ||
       typeof cycles?.schedulerRecovery?.run !== 'function' ||
@@ -126,6 +142,26 @@ export class ManagedRuntimeComposition {
         cycles.vpsScanner.run.bind(cycles.vpsScanner),
         cycles.vpsScanner.intervalMs,
         () => this.report('vpsScanner'),
+      ),
+      new ManagedReconciliationLoop(
+        cycles.paperMark.run.bind(cycles.paperMark),
+        cycles.paperMark.intervalMs,
+        () => this.report('paperMark'),
+      ),
+      new ManagedReconciliationLoop(
+        cycles.paperProtection.run.bind(cycles.paperProtection),
+        cycles.paperProtection.intervalMs,
+        () => this.report('paperProtection'),
+      ),
+      new ManagedReconciliationLoop(
+        cycles.brokerParity.run.bind(cycles.brokerParity),
+        cycles.brokerParity.intervalMs,
+        () => this.report('brokerParity'),
+      ),
+      new ManagedReconciliationLoop(
+        cycles.demoDrawdown.run.bind(cycles.demoDrawdown),
+        cycles.demoDrawdown.intervalMs,
+        () => this.report('demoDrawdown'),
       ),
       new ManagedReconciliationLoop(
         cycles.schedulerRecovery.run.bind(cycles.schedulerRecovery),
