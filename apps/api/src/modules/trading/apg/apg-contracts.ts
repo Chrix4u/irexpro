@@ -84,6 +84,13 @@ export interface ApgPositionFacts {
   initialRiskPnl: number | null;
   strategyRoute: 'TREND_CONTINUATION' | 'CONFIRMED_REVERSAL' | 'EARLY_TRANSITION' | null;
   isM1Strategy: boolean;
+  /**
+   * Multi-engine runtime (§6.1, additive): durable owning-engine code when
+   * the position belongs to a new engine (RAPID_SCALPING / EXTENDED_SCALPING).
+   * NULL/absent = standard pipeline position (frozen C15 behaviour).
+   * Consumed by resolveApgEnginePolicy for strategy-aware policy selection.
+   */
+  engineCode?: string | null;
 }
 
 /** Persisted path telemetry from the deployed 5s observer (trade row columns). */
