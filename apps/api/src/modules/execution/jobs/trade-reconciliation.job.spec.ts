@@ -96,6 +96,7 @@ describe('TradeReconciliationJob', () => {
   let job: TradeReconciliationJob;
   let runtimeOrders: {
     settleDeferredForAccount: jest.Mock;
+    settleDemoStopObligationsForAccount: jest.Mock;
     canRunAccount: jest.Mock;
     withAccountWork: jest.Mock;
   };
@@ -114,6 +115,7 @@ describe('TradeReconciliationJob', () => {
   beforeEach(async () => {
     runtimeOrders = {
       settleDeferredForAccount: jest.fn().mockResolvedValue(0),
+      settleDemoStopObligationsForAccount: jest.fn().mockResolvedValue(0),
       canRunAccount: jest.fn().mockResolvedValue(true),
       withAccountWork: jest.fn(async (_id, run) => run()),
     };
@@ -173,6 +175,10 @@ describe('TradeReconciliationJob', () => {
       .mockResolvedValueOnce(makeOutcome('conn-2', { status: ReconciliationRunStatus.FAILED }));
     await managedJob.runManagedCycle();
     expect(runtimeOrders.settleDeferredForAccount.mock.calls).toEqual([['conn-1']]);
+    expect(runtimeOrders.settleDemoStopObligationsForAccount.mock.calls).toEqual([
+      ['conn-1'],
+      ['conn-2'],
+    ]);
   });
   it('managed workers refuse consuming the shared legacy queue before discovery', async () => {
     await expect(new TradeReconciliationJob(managedJob).process(fakeJob)).rejects.toThrow(

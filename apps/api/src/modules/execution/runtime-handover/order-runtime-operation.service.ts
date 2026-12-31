@@ -641,6 +641,61 @@ export class OrderRuntimeOperationService {
       return false;
     }
   }
+  /** Reconcile handover obligations only from durable no-send or exact
+   * provider-deal evidence. This path never reads/writes an adapter. */
+  async settleDemoStopObligationsForAccount(connectionId: string): Promise<number> {
+    try {
+      const scope = this.requireCurrentAccountWork(connectionId);
+      const source = rows(
+        await this.db.query(
+          'SELECT owner_source_sha FROM trading.account_runtime_ownership WHERE broker_connection_id=$1 AND owner_instance=$2 AND generation=$3',
+          [connectionId, this.worker, scope.generation],
+        ),
+      );
+      if (
+        source.length !== 1 ||
+        typeof source[0].owner_source_sha !== 'string' ||
+        !/^[a-f0-9]{40}$/.test(source[0].owner_source_sha)
+      )
+        return 0;
+      const candidates = rows(
+        await this.db.query('SELECT ledger_id FROM trading.runtime_demo_stop_obligation_ids($1)', [
+          connectionId,
+        ]),
+      );
+      let resolved = 0;
+      for (const candidate of candidates) {
+        if (typeof candidate.ledger_id !== 'string' || !UUID.test(candidate.ledger_id)) continue;
+        try {
+          if (
+            confirmed(
+              await this.db.query(
+                'SELECT trading.reconcile_runtime_demo_stop_obligation($1,$2,$3,$4,$5,$6,$7,$8) AS result',
+                [
+                  connectionId,
+                  this.worker,
+                  source[0].owner_source_sha,
+                  scope.generation,
+                  scope.workId,
+                  candidate.ledger_id,
+                  null,
+                  null,
+                ],
+              ),
+            )
+          )
+            resolved++;
+        } catch (error) {
+          if ((error as { code?: string })?.code !== 'PHO01') this.notifyHold();
+        }
+      }
+      return resolved;
+    } catch {
+      this.notifyHold();
+      return 0;
+    }
+  }
+
   /** Called after a real native reconciliation cycle. Do not touch active
    * dispatch scopes; only detached receipts can be considered. */
   async settleDeferredForAccount(connectionId: string): Promise<number> {

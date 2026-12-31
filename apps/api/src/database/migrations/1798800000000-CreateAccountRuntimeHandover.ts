@@ -309,6 +309,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         END IF;
         IF position_count IS DISTINCT FROM 0 OR actual_count IS DISTINCT FROM 0 OR native_digest IS DISTINCT FROM actual_digest
           OR observed_at IS NULL OR observed_at NOT BETWEEN clock_timestamp()-interval '15 seconds' AND clock_timestamp()
+          OR trading.has_unresolved_runtime_demo_stop(account)
           OR EXISTS(SELECT 1 FROM trading.trades t WHERE t.broker_connection_id=account AND t.status::text IN ('OPEN','PENDING','RECONCILIATION_PENDING'))
           OR EXISTS(SELECT 1 FROM trading.orders o WHERE o.broker_connection_id=account AND o.status::text IN ('CREATED','SUBMITTED','DISPATCH_COMMITTED','ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING')) THEN
           RAISE EXCEPTION 'Runtime bootstrap flat exposure refused' USING ERRCODE='PHO01';
@@ -1962,6 +1963,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
             AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_emergency_targets e WHERE e.broker_connection_id=account AND e.status<>'SETTLED')
             AND operation_id IS NULL AND NOT EXISTS (SELECT 1 FROM trading.account_runtime_operation_receipts r
                 WHERE r.broker_connection_id = account AND r.status <> 'SETTLED')
+            AND NOT trading.has_unresolved_runtime_demo_stop(account)
             AND predecessor_proof = candidate_proof
             AND predecessor_observed_at >= drain_started_at AND candidate_observed_at >= drain_started_at
             AND predecessor_observed_at BETWEEN clock_timestamp() - interval '15 seconds' AND clock_timestamp()
@@ -2009,7 +2011,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       CREATE FUNCTION trading.assert_account_runtime_lifecycle_flat_ledger(account uuid)
       RETURNS void LANGUAGE plpgsql AS $$
       BEGIN
-        IF EXISTS(SELECT 1 FROM trading.trading_sessions s WHERE s.broker_connection_id=account AND s.status::text<>'ENDED')
+        IF trading.has_unresolved_runtime_demo_stop(account) OR EXISTS(SELECT 1 FROM trading.trading_sessions s WHERE s.broker_connection_id=account AND s.status::text<>'ENDED')
           OR EXISTS(SELECT 1 FROM trading.trades t WHERE t.broker_connection_id=account AND t.status::text IN ('OPEN','PENDING','RECONCILIATION_PENDING'))
           OR EXISTS(SELECT 1 FROM trading.orders o WHERE o.broker_connection_id=account AND o.status::text IN ('CREATED','SUBMITTED','DISPATCH_COMMITTED','ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING'))
           OR EXISTS(SELECT 1 FROM trading.account_runtime_operation_receipts r WHERE r.broker_connection_id=account AND r.status<>'SETTLED')
@@ -2270,6 +2272,144 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         IF NOT FOUND THEN RAISE EXCEPTION 'New account credential generation changed' USING ERRCODE='PHO01'; END IF;
         -- Keep the prior connection request intact as evidence. The old
         -- generation can no longer dispatch; a fresh user connect is needed.
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE TABLE trading.account_runtime_demo_stop_resolutions (
+        ledger_id uuid PRIMARY KEY REFERENCES trading.demo_profit_stop_amendment_intents(id),
+        broker_connection_id uuid NOT NULL REFERENCES broker.broker_connections(id),
+        user_id uuid NOT NULL,
+        trade_id uuid NOT NULL REFERENCES trading.trades(id),
+        resolver_worker uuid NOT NULL,
+        resolver_source_sha text NOT NULL,
+        owner_generation bigint CHECK(owner_generation>=1),
+        maintenance_revision bigint,
+        resolution_kind text NOT NULL CHECK(resolution_kind IN ('EXPIRED_NO_DISPATCH','CLOSED_PROVIDER_DEAL')),
+        original_state text NOT NULL,
+        original_error text,
+        close_order_id uuid REFERENCES trading.orders(id),
+        resolved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        FOREIGN KEY(resolver_worker,resolver_source_sha) REFERENCES trading.account_runtime_workers(instance_id,source_sha),
+        CHECK((owner_generation IS NULL)=(maintenance_revision IS NOT NULL)),
+        CHECK((resolution_kind='CLOSED_PROVIDER_DEAL')=(close_order_id IS NOT NULL))
+      )
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.reject_runtime_demo_stop_resolution_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'Runtime stop resolution evidence is append-only' USING ERRCODE='PHO01'; END $$
+    `);
+    await q.query(`
+      CREATE TRIGGER protect_runtime_demo_stop_resolution BEFORE UPDATE OR DELETE ON trading.account_runtime_demo_stop_resolutions
+        FOR EACH ROW EXECUTE FUNCTION trading.reject_runtime_demo_stop_resolution_mutation()
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.has_unresolved_runtime_demo_stop(account uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+        SELECT EXISTS(SELECT 1 FROM trading.demo_profit_stop_amendment_intents l
+          WHERE l.broker_connection_id=account AND l.state IN ('PREPARED','DISPATCHING','ACKNOWLEDGED','BROKER_VERIFIED','NEEDS_MANUAL_RECONCILIATION')
+            AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_demo_stop_resolutions s WHERE s.ledger_id=l.id AND s.broker_connection_id=account))
+      $$
+    `);
+
+    await q.query(`
+      CREATE FUNCTION trading.runtime_demo_stop_obligation_ids(account uuid) RETURNS TABLE(ledger_id uuid) LANGUAGE sql STABLE AS $$
+        SELECT l.id FROM trading.demo_profit_stop_amendment_intents l
+          LEFT JOIN trading.account_runtime_operation_receipts r ON r.operation_id=l.id AND r.broker_connection_id=l.broker_connection_id AND r.resource_kind='DEMO_POSITIVE_STOP'
+          WHERE l.broker_connection_id=account
+            AND (l.state IN ('PREPARED','DISPATCHING','ACKNOWLEDGED','BROKER_VERIFIED','NEEDS_MANUAL_RECONCILIATION') OR r.status<>'SETTLED')
+            AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_demo_stop_resolutions s WHERE s.ledger_id=l.id AND s.broker_connection_id=account)
+          ORDER BY l.created_at,l.id LIMIT 50
+      $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.reconcile_runtime_demo_stop_obligation(account uuid,worker uuid,source text,expected_generation bigint,work uuid,ledger uuid,expected_fence_revision bigint,fence_token uuid)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE l trading.demo_profit_stop_amendment_intents%ROWTYPE;
+      DECLARE receipt trading.account_runtime_operation_receipts%ROWTYPE;
+      DECLARE receipt_exists boolean;
+      DECLARE close_order uuid;
+      DECLARE kind text;
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_workers w WHERE w.instance_id=worker AND w.source_sha=source AND w.state='READ_READY'
+          AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Stop resolution worker unavailable' USING ERRCODE='PHO01'; END IF;
+        IF expected_generation IS NULL THEN
+          -- Initial protected bootstrap only. The supervisor must separately
+          -- establish legacy ingress/dispatch drain before using this lane.
+          PERFORM 1 FROM trading.maintenance_admission WHERE id=1 AND revision=expected_fence_revision
+            AND operator_token=fence_token AND fence_token IS NOT NULL FOR SHARE;
+          IF NOT FOUND OR work IS NOT NULL OR EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account)
+          THEN RAISE EXCEPTION 'Stop resolution initial maintenance scope refused' USING ERRCODE='PHO01'; END IF;
+        ELSE
+          PERFORM 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.owner_instance=worker AND o.owner_source_sha=source
+            AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED') AND o.active_work_count=1 AND o.lifecycle_work_id IS NULL
+            AND (o.operation_id IS NULL OR o.operation_id=ledger) FOR UPDATE;
+          IF NOT FOUND OR expected_fence_revision IS NOT NULL OR fence_token IS NOT NULL
+            OR NOT EXISTS(SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.work_id=work
+              AND w.owner_instance=worker AND w.generation=expected_generation AND w.status='OPEN')
+            OR EXISTS(SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.status='OPEN' AND w.work_id<>work)
+          THEN RAISE EXCEPTION 'Stop resolution exact owner work refused' USING ERRCODE='PHO01'; END IF;
+        END IF;
+        SELECT * INTO l FROM trading.demo_profit_stop_amendment_intents p WHERE p.id=ledger AND p.broker_connection_id=account FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Stop resolution exact intent unavailable' USING ERRCODE='PHO01'; END IF;
+        IF EXISTS(SELECT 1 FROM trading.account_runtime_demo_stop_resolutions s WHERE s.ledger_id=ledger AND s.broker_connection_id=account) THEN RETURN true; END IF;
+        PERFORM 1 FROM broker.broker_connections b WHERE b.id=account AND b.user_id=l.user_id AND b.deleted_at IS NULL
+          AND b.broker_id='pepperstone-ctrader' AND b.account_type::text='DEMO' AND b.account_currency='USD'
+          AND l.broker_id=b.broker_id AND l.account_type=b.account_type::text AND l.account_currency=b.account_currency FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Stop resolution broker identity refused' USING ERRCODE='PHO01'; END IF;
+        SELECT * INTO receipt FROM trading.account_runtime_operation_receipts r WHERE r.broker_connection_id=account AND r.operation_id=ledger FOR UPDATE;
+        receipt_exists=FOUND;
+        IF receipt_exists AND (expected_generation IS NULL OR receipt.resource_kind<>'DEMO_POSITIVE_STOP' OR receipt.owner_instance<>worker OR receipt.generation<>expected_generation
+          OR NOT EXISTS(SELECT 1 FROM trading.account_runtime_protection_repairs p WHERE p.broker_connection_id=account AND p.operation_id=ledger AND p.trade_id=l.trade_id AND p.position_id=l.broker_position_id))
+        THEN RAISE EXCEPTION 'Stop resolution runtime receipt mismatch' USING ERRCODE='PHO01'; END IF;
+        IF l.state IN ('PREPARED','DISPATCHING') AND l.last_error_code IS NULL AND l.broker_ack_at IS NULL AND l.broker_verified_at IS NULL
+          AND l.broker_readback_stop IS NULL AND l.authority_committed_at IS NULL AND l.expires_at<=clock_timestamp()
+          AND (NOT receipt_exists OR (receipt.status='RESERVED' AND receipt.dispatch_claimed_at IS NULL)) THEN
+          kind='EXPIRED_NO_DISPATCH';
+        ELSE
+          -- Closed is not enough. Require the exact native full-close deal
+          -- booked to this trade; no inference from a missing position,
+          -- an acknowledgement, a mixed/partial fill or provider response.
+          BEGIN
+            SELECT o.id INTO STRICT close_order FROM trading.trades t JOIN trading.orders o ON o.trade_id=t.id AND o.user_id=t.user_id AND o.broker_connection_id=t.broker_connection_id
+              JOIN broker.broker_connections b ON b.id=t.broker_connection_id AND b.user_id=t.user_id AND b.deleted_at IS NULL
+              WHERE t.id=l.trade_id AND t.user_id=l.user_id AND t.broker_connection_id=account AND t.status::text='CLOSED'
+                AND t.closed_at IS NOT NULL AND t.closed_at>=l.created_at AND t.closed_at<=clock_timestamp()
+                AND t.closed_at>=COALESCE(l.broker_ack_at,l.created_at)
+                AND (NOT receipt_exists OR receipt.dispatch_claimed_at IS NULL OR t.closed_at>=date_trunc('milliseconds',receipt.dispatch_claimed_at))
+                AND t.logical_account_key IS NOT NULL AND t.logical_account_key=b.logical_account_key AND t.account_currency='USD'
+                AND t.instrument=l.instrument AND t.direction::text=l.direction AND t.fill_price=l.entry_price AND t.lot_size=l.trade_lots
+                AND COALESCE(t.external_position_id,t.external_order_id)=l.broker_position_id
+                AND o.status::text='FILLED' AND o.requested_quantity=t.lot_size AND o.filled_quantity=o.requested_quantity AND o.filled_quantity>0 AND o.avg_fill_price=t.exit_price AND o.avg_fill_price>0
+                AND o.finalized_at IS NOT NULL AND o.finalized_at>=date_trunc('milliseconds',t.closed_at)
+                AND o.provider_position_id=l.broker_position_id AND o.provider_order_id IS NOT NULL AND btrim(o.provider_order_id)<>'' AND o.provider_deal_id IS NOT NULL AND btrim(o.provider_deal_id)<>''
+                AND ((t.direction::text='BUY' AND o.direction::text='SELL') OR (t.direction::text='SELL' AND o.direction::text='BUY'))
+                AND EXISTS(SELECT 1 FROM trading.order_fill_evidence f WHERE f.order_id=o.id AND f.broker_connection_id=account AND f.provider_deal_id=o.provider_deal_id)
+                AND (SELECT COALESCE(sum(f.quantity),0) FROM trading.order_fill_evidence f WHERE f.order_id=o.id)=o.filled_quantity
+                AND (SELECT round(sum(f.quantity*f.price)/NULLIF(sum(f.quantity),0),8) FROM trading.order_fill_evidence f WHERE f.order_id=o.id)=round(o.avg_fill_price,8)
+                AND NOT EXISTS(SELECT 1 FROM trading.order_fill_evidence f WHERE f.order_id=o.id AND (f.broker_connection_id IS DISTINCT FROM account OR f.provider_order_id IS DISTINCT FROM o.provider_order_id OR f.provider_position_id IS DISTINCT FROM o.provider_position_id
+                  OR f.provider_deal_id IS NULL OR btrim(f.provider_deal_id)='' OR f.evidence_class IS DISTINCT FROM 'PROVIDER_DEAL' OR f.quantity<=0 OR f.price<=0))
+                AND (SELECT count(DISTINCT f.provider_deal_id) FROM trading.order_fill_evidence f WHERE f.order_id=o.id)=(SELECT count(*) FROM trading.order_fill_evidence f WHERE f.order_id=o.id)
+                AND NOT EXISTS(SELECT 1 FROM trading.orders z WHERE z.trade_id=t.id AND z.status::text IN ('CREATED','SUBMITTED','DISPATCH_COMMITTED','ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING'))
+                AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_operation_receipts r JOIN trading.orders z ON z.id=r.bound_order_id WHERE z.trade_id=t.id AND r.status<>'SETTLED')
+              FOR SHARE OF t,o,b;
+          EXCEPTION WHEN NO_DATA_FOUND OR TOO_MANY_ROWS THEN
+            RAISE EXCEPTION 'Stop resolution exact full provider deal unavailable' USING ERRCODE='PHO01';
+          END;
+          kind='CLOSED_PROVIDER_DEAL';
+        END IF;
+        INSERT INTO trading.account_runtime_demo_stop_resolutions(ledger_id,broker_connection_id,user_id,trade_id,resolver_worker,resolver_source_sha,owner_generation,maintenance_revision,resolution_kind,original_state,original_error,close_order_id)
+          VALUES(ledger,account,l.user_id,l.trade_id,worker,source,expected_generation,expected_fence_revision,kind,l.state,l.last_error_code,close_order);
+        IF kind='EXPIRED_NO_DISPATCH' THEN
+          UPDATE trading.demo_profit_stop_amendment_intents SET state='EXPIRED',last_error_code='RUNTIME_EXPIRED_NO_SEND',updated_at=clock_timestamp() WHERE id=ledger;
+        END IF;
+        -- Preserve ambiguous/acknowledged stop state for audit. The separate
+        -- terminal close receipt resolves only the handover obligation.
+        IF receipt_exists AND receipt.status<>'SETTLED' THEN
+          UPDATE trading.account_runtime_operation_receipts SET status='SETTLED',settled_at=clock_timestamp() WHERE broker_connection_id=account AND operation_id=ledger;
+          UPDATE trading.account_runtime_ownership SET operation_id=NULL,changed_at=clock_timestamp()
+            WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation AND operation_id=ledger;
+        END IF;
         RETURN true;
       END $$
     `);

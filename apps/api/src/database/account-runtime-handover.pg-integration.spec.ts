@@ -1,3 +1,4 @@
+import { AccountRuntimeWorkerDirectory } from '../modules/execution/runtime-handover/account-runtime-worker-directory';
 import { CreateDemoProfitStopAmendmentIntents1795082400000 } from './migrations/1795082400000-CreateDemoProfitStopAmendmentIntents';
 import { randomUUID } from 'crypto';
 import { fork, ChildProcess } from 'node:child_process';
@@ -129,7 +130,7 @@ describe('account runtime handover — real PostgreSQL', () => {
     account = randomUUID();
     otherAccount = randomUUID();
     await query(
-      "CREATE TABLE broker.broker_connections (id uuid PRIMARY KEY,user_id uuid NOT NULL,deleted_at timestamptz,account_id text NOT NULL DEFAULT 'native-account',account_type text NOT NULL DEFAULT 'LIVE',broker_id text NOT NULL DEFAULT 'pepperstone-ctrader',credential_generation integer NOT NULL DEFAULT 0,status text NOT NULL DEFAULT 'CONNECTED',credential_status text NOT NULL DEFAULT 'VERIFIED',encrypted_credentials text,credential_iv text,credential_tag text,encryption_key_id text,credential_refresh_lease_expires_at timestamptz,credential_refresh_lease_owner text,updated_at timestamptz)",
+      "CREATE TABLE broker.broker_connections (id uuid PRIMARY KEY,user_id uuid NOT NULL,deleted_at timestamptz,account_id text NOT NULL DEFAULT 'native-account',account_type text NOT NULL DEFAULT 'LIVE',broker_id text NOT NULL DEFAULT 'pepperstone-ctrader',credential_generation integer NOT NULL DEFAULT 0,status text NOT NULL DEFAULT 'CONNECTED',credential_status text NOT NULL DEFAULT 'VERIFIED',encrypted_credentials text,credential_iv text,credential_tag text,encryption_key_id text,credential_refresh_lease_expires_at timestamptz,credential_refresh_lease_owner text,updated_at timestamptz,account_currency text,logical_account_key text)",
     );
     await query('INSERT INTO broker.broker_connections (id,user_id) VALUES ($1,$2),($3,$4)', [
       account,
@@ -138,7 +139,7 @@ describe('account runtime handover — real PostgreSQL', () => {
       otherUser,
     ]);
     await query(
-      'CREATE TABLE trading.trades (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,lot_size numeric NOT NULL,order_id uuid,external_position_id text,external_order_id text,dispatch_certainty text,fill_price numeric,exit_price numeric, instrument text, stop_loss numeric, take_profit numeric, realised_pnl numeric, commission numeric, swap numeric, trading_session_id uuid, trade_intent_id uuid, signal_id uuid, risk_grant_id uuid)',
+      'CREATE TABLE trading.trades (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,lot_size numeric NOT NULL,order_id uuid,external_position_id text,external_order_id text,dispatch_certainty text,fill_price numeric,exit_price numeric, instrument text, stop_loss numeric, take_profit numeric, realised_pnl numeric, commission numeric, swap numeric, trading_session_id uuid, trade_intent_id uuid, signal_id uuid, risk_grant_id uuid,closed_at timestamptz,account_currency text,logical_account_key text)',
     );
     await query(
       'CREATE TABLE trading.orders (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,trade_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,requested_quantity numeric NOT NULL,filled_quantity numeric NOT NULL DEFAULT 0,avg_fill_price numeric,provider_order_id text,provider_position_id text,provider_deal_id text,finalized_at timestamptz)',
@@ -156,6 +157,9 @@ describe('account runtime handover — real PostgreSQL', () => {
     await query(
       'CREATE TABLE trading.risk_profiles (user_id uuid PRIMARY KEY,revision bigint NOT NULL,kill_switch_active boolean NOT NULL)',
     );
+    await new CreateDemoProfitStopAmendmentIntents1795082400000().up({
+      query,
+    } as unknown as QueryRunner);
     await migration.up({ query } as unknown as QueryRunner);
     a = db.createQueryRunner();
     b = db.createQueryRunner();
@@ -2442,12 +2446,7 @@ describe('account runtime handover — real PostgreSQL', () => {
       ledger = randomUUID(),
       session = randomUUID(),
       intent = randomUUID();
-    await query(
-      'ALTER TABLE broker.broker_connections ADD COLUMN account_currency text, ADD COLUMN logical_account_key text',
-    );
-    await query(
-      'ALTER TABLE trading.trades ADD COLUMN account_currency text, ADD COLUMN logical_account_key text',
-    );
+
     await query(
       "UPDATE broker.broker_connections SET account_type='DEMO',account_currency='USD',logical_account_key='fixture-identity' WHERE id=$1",
       [account],
@@ -2711,6 +2710,224 @@ describe('account runtime handover — real PostgreSQL', () => {
     ]);
   });
 
+  it('blocks handover for a legacy stop intent without a runtime receipt and expires only provably unclaimed work', async () => {
+    const { ledger } = await positiveStopFixture();
+    const state = await dedicatedStore().withExclusiveHandover(account, (store) =>
+      store.read(account),
+    );
+    expect(state?.operationInFlight).toBe(true);
+    await prepare();
+    await drain();
+    await freshCandidateProof();
+    await expect(transfer()).rejects.toMatchObject({ code: 'PHO01' });
+    await abort();
+    const work = randomUUID();
+    const reconcile = () =>
+      fn(a, 'reconcile_runtime_demo_stop_obligation', [
+        account,
+        owner,
+        oldSha,
+        1,
+        work,
+        ledger,
+        null,
+        null,
+      ]);
+    await expect(reconcile()).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, work]);
+    await expect(reconcile()).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "UPDATE trading.demo_profit_stop_amendment_intents SET broker_quote_at=clock_timestamp()-interval '60 seconds',expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+      [ledger],
+    );
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
+    const runtime = new OrderRuntimeOperationService(owner, { query });
+    expect(await runtime.settleDemoStopObligationsForAccount(account)).toBe(0);
+    expect(
+      await runtime.withAccountWork(account, () =>
+        runtime.settleDemoStopObligationsForAccount(account),
+      ),
+    ).toBe(1);
+    expect(
+      await query('SELECT state FROM trading.demo_profit_stop_amendment_intents WHERE id=$1', [
+        ledger,
+      ]),
+    ).toEqual([{ state: 'EXPIRED' }]);
+    expect(
+      await query(
+        'SELECT resolution_kind FROM trading.account_runtime_demo_stop_resolutions WHERE ledger_id=$1',
+        [ledger],
+      ),
+    ).toEqual([{ resolution_kind: 'EXPIRED_NO_DISPATCH' }]);
+    expect(
+      (await dedicatedStore().withExclusiveHandover(account, (store) => store.read(account)))
+        ?.operationInFlight,
+    ).toBe(false);
+    await prepare();
+    await drain();
+    await freshCandidateProof();
+    await transfer();
+  });
+  it('resolves an uncertain positive-stop receipt only on exact independently booked provider-deal full close, retaining uncertain stop history', async () => {
+    const { f, ledger } = await positiveStopFixture();
+    const obs = nativeRepairObservation({ accountMode: 'DEMO', stopLoss: '1.09' }),
+      work = randomUUID();
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, work]);
+    await fn(a, 'reserve_demo_positive_stop_runtime', [
+      account,
+      owner,
+      1,
+      work,
+      ledger,
+      0,
+      JSON.stringify(obs),
+    ]);
+    await fn(a, 'claim_demo_positive_stop_runtime', [
+      account,
+      owner,
+      1,
+      ledger,
+      'native-position',
+      '1.105',
+      '1.12',
+      JSON.stringify(obs),
+    ]);
+    await fn(a, 'defer_protection_runtime_repair', [account, owner, 1, ledger]);
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
+    const resolveWork = randomUUID();
+    const reconcile = () =>
+      fn(a, 'reconcile_runtime_demo_stop_obligation', [
+        account,
+        owner,
+        oldSha,
+        1,
+        resolveWork,
+        ledger,
+        null,
+        null,
+      ]);
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, resolveWork]);
+    await query(
+      "UPDATE trading.trades SET status='CLOSED',closed_at=clock_timestamp(),exit_price=1.106 WHERE id=$1",
+      [f.trade],
+    );
+    await expect(reconcile()).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "UPDATE trading.orders SET status='FILLED',filled_quantity=0.05,avg_fill_price=1.106,provider_position_id='native-position',provider_order_id='close-order',provider_deal_id='close-deal',finalized_at=clock_timestamp() WHERE id=$1",
+      [f.order],
+    );
+    await query(
+      "INSERT INTO trading.order_fill_evidence VALUES($1,$2,0.05,1.106,'close-order','native-position','close-deal','PROVIDER_RESPONSE')",
+      [f.order, account],
+    );
+    await expect(reconcile()).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "UPDATE trading.order_fill_evidence SET evidence_class='PROVIDER_DEAL',provider_position_id='wrong' WHERE order_id=$1",
+      [f.order],
+    );
+    await expect(reconcile()).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "UPDATE trading.order_fill_evidence SET provider_position_id='native-position' WHERE order_id=$1",
+      [f.order],
+    );
+    await reconcile();
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, resolveWork]);
+    expect(
+      await query('SELECT state FROM trading.demo_profit_stop_amendment_intents WHERE id=$1', [
+        ledger,
+      ]),
+    ).toEqual([{ state: 'NEEDS_MANUAL_RECONCILIATION' }]);
+    expect(
+      await query(
+        'SELECT resolution_kind,close_order_id FROM trading.account_runtime_demo_stop_resolutions WHERE ledger_id=$1',
+        [ledger],
+      ),
+    ).toEqual([{ resolution_kind: 'CLOSED_PROVIDER_DEAL', close_order_id: f.order }]);
+    expect(
+      await query(
+        'SELECT status FROM trading.account_runtime_operation_receipts WHERE operation_id=$1',
+        [ledger],
+      ),
+    ).toEqual([{ status: 'SETTLED' }]);
+    await prepare();
+    await drain();
+    await freshCandidateProof();
+    await transfer();
+  });
+  it('initial protected bootstrap refuses a legacy uncertain stop even on flat native exposure, then resolves only exact terminal provider deals', async () => {
+    const { f, ledger } = await positiveStopFixture();
+    await query('DELETE FROM trading.account_runtime_ownership WHERE broker_connection_id=$1', [
+      account,
+    ]);
+    await query("UPDATE broker.broker_connections SET account_id='123456' WHERE id=$1", [account]);
+    await query(
+      "UPDATE trading.demo_profit_stop_amendment_intents SET state='NEEDS_MANUAL_RECONCILIATION',last_error_code='PROVIDER_STOP_AMEND_UNCERTAIN' WHERE id=$1",
+      [ledger],
+    );
+    await query(
+      "UPDATE trading.trades SET status='CLOSED',closed_at=clock_timestamp(),exit_price=1.106 WHERE id=$1",
+      [f.trade],
+    );
+    const directory = new AccountRuntimeWorkerDirectory(
+      { query },
+      { instanceId: owner, sourceSha: oldSha },
+    );
+    const identity = {
+      connectionId: account,
+      providerAccountId: '123456',
+      accountMode: 'DEMO' as const,
+    };
+    const read = async () => {
+      const observedAt = new Date();
+      return {
+        ...createNativeExposureProof(
+          identity,
+          { ...identity, observedAt, complete: true, positions: [], orders: [] },
+          observedAt,
+        ),
+        credentialGeneration: 0,
+      };
+    };
+    const bootstrap = () =>
+      directory.bootstrapFlatAccount(account, { revision: 2, token: bootstrapToken }, read);
+    await expect(bootstrap()).rejects.toThrow();
+    expect(
+      await query('SELECT count(*)::int AS n FROM trading.account_runtime_demo_stop_resolutions'),
+    ).toEqual([{ n: 0 }]);
+    await query(
+      "UPDATE trading.orders SET status='FILLED',filled_quantity=0.05,avg_fill_price=1.106,provider_position_id='native-position',provider_order_id='close-order',provider_deal_id='close-deal',finalized_at=clock_timestamp() WHERE id=$1",
+      [f.order],
+    );
+    await query(
+      "INSERT INTO trading.order_fill_evidence VALUES($1,$2,0.05,1.106,'close-order','native-position','close-deal','PROVIDER_DEAL')",
+      [f.order, account],
+    );
+    await bootstrap();
+    expect(
+      await query(
+        'SELECT resolution_kind,owner_generation,maintenance_revision FROM trading.account_runtime_demo_stop_resolutions WHERE ledger_id=$1',
+        [ledger],
+      ),
+    ).toEqual([
+      {
+        resolution_kind: 'CLOSED_PROVIDER_DEAL',
+        owner_generation: null,
+        maintenance_revision: '2',
+      },
+    ]);
+    await expect(
+      query(
+        "UPDATE trading.account_runtime_demo_stop_resolutions SET original_state='FAILED' WHERE ledger_id=$1",
+        [ledger],
+      ),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    expect(
+      await query(
+        'SELECT owner_instance FROM trading.account_runtime_ownership WHERE broker_connection_id=$1',
+        [account],
+      ),
+    ).toEqual([{ owner_instance: owner }]);
+  });
   it('binds a protection repair to fresh native account/position and authoritative trade terms without loosening a stronger stop', async () => {
     const f = await orderFixture('CLOSE');
     const op = randomUUID();

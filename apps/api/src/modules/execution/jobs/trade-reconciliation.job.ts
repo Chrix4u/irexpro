@@ -223,6 +223,12 @@ export class TradeReconciliationCycle {
           }
         }
 
+        // This reconciliation is read/write ledger-only: even with provider
+        // cooldown it may prove an expired no-send or an already booked full
+        // native deal. Missing position or a failed sweep is not proof.
+        if (this.runtimeOrderOperations)
+          await this.runtimeOrderOperations.settleDemoStopObligationsForAccount(connection.id);
+
         // A provider dispatch can cross the final commitment immediately before
         // the user presses Stop. The state sweep above first converges that
         // provider truth; this follow-up then closes any newly OPEN position

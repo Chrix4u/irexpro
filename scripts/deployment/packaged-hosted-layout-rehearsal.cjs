@@ -939,6 +939,10 @@ async function main() {
              (SELECT count(*)::int FROM trading.account_runtime_operation_receipts) AS operation_rows,
              (SELECT count(*)::int FROM trading.account_runtime_work_claims) AS work_rows,
              (SELECT count(*)::int FROM trading.account_runtime_lifecycle_receipts) AS lifecycle_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_demo_stop_resolutions) AS stop_resolution_rows,
+             to_regprocedure('trading.has_unresolved_runtime_demo_stop(uuid)') IS NOT NULL AS stop_obligation_present,
+             to_regprocedure('trading.runtime_demo_stop_obligation_ids(uuid)') IS NOT NULL AS stop_obligation_ids_present,
+             to_regprocedure('trading.reconcile_runtime_demo_stop_obligation(uuid,uuid,text,bigint,uuid,uuid,bigint,uuid)') IS NOT NULL AS stop_resolution_present,
              (SELECT count(*)::int FROM trading.account_runtime_credential_rotations) AS rotation_rows,
              (SELECT count(*)::int FROM trading.account_runtime_unassigned_credential_rotations) AS unassigned_rotation_rows,
              to_regprocedure('trading.eligible_managed_unassigned_credential_rotation(uuid,uuid,uuid,text,integer)') IS NOT NULL AS unassigned_rotation_eligible,
@@ -1012,6 +1016,10 @@ async function main() {
         runtimeHandover.rows[0].operation_rows === 0 &&
         runtimeHandover.rows[0].work_rows === 0 &&
         runtimeHandover.rows[0].lifecycle_rows === 0 &&
+        runtimeHandover.rows[0].stop_resolution_rows === 0 &&
+        runtimeHandover.rows[0].stop_obligation_present === true &&
+        runtimeHandover.rows[0].stop_obligation_ids_present === true &&
+        runtimeHandover.rows[0].stop_resolution_present === true &&
         runtimeHandover.rows[0].rotation_rows === 0 &&
         runtimeHandover.rows[0].unassigned_rotation_rows === 0 &&
         runtimeHandover.rows[0].unassigned_rotation_eligible === true &&

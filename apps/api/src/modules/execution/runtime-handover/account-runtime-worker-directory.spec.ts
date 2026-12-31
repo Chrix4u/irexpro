@@ -47,7 +47,10 @@ describe('account runtime worker directory', () => {
     ]);
   });
   it('bootstraps only with fresh independently read empty exposure and held exact fence credentials', async () => {
-    const query = jest.fn().mockResolvedValue([{ result: true }]);
+    const query = jest
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([{ result: true }]);
     const directory = new AccountRuntimeWorkerDirectory(
       { query },
       { instanceId: worker, sourceSha },
@@ -68,6 +71,7 @@ describe('account runtime worker directory', () => {
     expect(query).not.toHaveBeenCalled();
     await directory.bootstrapFlatAccount(account, { revision: 2, token }, read);
     expect(query.mock.calls).toEqual([
+      [expect.stringContaining('runtime_demo_stop_obligation_ids'), [account]],
       [
         expect.stringContaining('bootstrap_flat_account_runtime'),
         [account, worker, sourceSha, 2, token, digest, observedAt, 0, 0],

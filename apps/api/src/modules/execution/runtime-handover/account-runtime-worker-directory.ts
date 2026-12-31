@@ -125,6 +125,39 @@ export class AccountRuntimeWorkerDirectory {
       age > 15000
     )
       refuse();
+    // The supervisor reached a protected, independently drained flat
+    // maintenance lane. Resolve only provable legacy obligations; the
+    // bootstrap DB check will still refuse any remaining uncertainty.
+    const obligations = await this.db.query(
+      'SELECT ledger_id FROM trading.runtime_demo_stop_obligation_ids($1)',
+      [connectionId],
+    );
+    if (!Array.isArray(obligations)) refuse();
+    for (const row of obligations) {
+      if (typeof row?.ledger_id !== 'string' || !UUID.test(row.ledger_id)) refuse();
+      try {
+        if (
+          !confirmed(
+            await this.db.query(
+              'SELECT trading.reconcile_runtime_demo_stop_obligation($1,$2,$3,$4,$5,$6,$7,$8) AS result',
+              [
+                connectionId,
+                this.identity.instanceId,
+                this.identity.sourceSha,
+                null,
+                null,
+                row.ledger_id,
+                fence.revision,
+                fence.token,
+              ],
+            ),
+          )
+        )
+          refuse();
+      } catch (error) {
+        if ((error as { code?: string })?.code !== 'PHO01') throw error;
+      }
+    }
     if (
       !confirmed(
         await this.db.query(
