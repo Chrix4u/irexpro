@@ -955,6 +955,48 @@ describe('ExecutionService', () => {
       ]);
     });
 
+    it('routes only captured AI positions and continues after an ambiguous routed close', async () => {
+      tradeRepo.find.mockResolvedValue([
+        { ...baseTradeFixture, id: 'trade-ai-a', tradingSessionId: 'session-1' },
+        { ...baseTradeFixture, id: 'trade-ai-b', tradingSessionId: 'session-2' },
+        {
+          ...baseTradeFixture,
+          id: 'manual',
+          tradingSessionId: null,
+          tradeIntentId: null,
+          signalId: null,
+        },
+      ] as Trade[]);
+      tradeRepo.findOne.mockResolvedValueOnce({
+        ...baseTradeFixture,
+        id: 'trade-ai-a',
+        status: TradeStatus.OPEN,
+      } as Trade);
+      const route = jest
+        .fn()
+        .mockRejectedValueOnce(Error('unknown routed result'))
+        .mockResolvedValueOnce({ status: TradeStatus.CLOSED });
+      const closeSpy = jest.spyOn(service, 'closeTrade');
+      const result = await service.closeAllAiOpenPositions(
+        'user-1',
+        TradeCloseReason.MANUAL_CLOSE,
+        undefined,
+        route,
+      );
+      expect(route.mock.calls).toEqual([
+        ['trade-ai-a', 'user-1'],
+        ['trade-ai-b', 'user-1'],
+      ]);
+      expect(closeSpy).not.toHaveBeenCalled();
+      expect(sessionRepo.update).toHaveBeenCalledWith(
+        { id: 'session-1', userId: 'user-1' },
+        { closeAiPositionsOnStop: true },
+      );
+      expect(result.map((r) => [r.tradeId, r.closed])).toEqual([
+        ['trade-ai-a', false],
+        ['trade-ai-b', true],
+      ]);
+    });
     it('reconciliation closes only late OPEN positions tied to sessions marked by explicit Stop', async () => {
       sessionRepo.find.mockResolvedValue([
         {

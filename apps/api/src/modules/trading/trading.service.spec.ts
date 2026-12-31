@@ -1566,6 +1566,28 @@ describe('TradingService (Sprint 29 amendment — centralized readiness gate)', 
       );
     });
 
+    it('stops authority first, then hands the exact session/account scope to routed flatten', async () => {
+      const routed = jest.fn();
+      executionService.closeAllAiOpenPositions.mockResolvedValue([
+        { tradeId: 'trade-1', closed: false, status: TradeStatus.OPEN },
+      ]);
+      const result = await service.stopTradingSession('user-1', 'session-1', routed);
+      expect(executionService.endSession.mock.invocationCallOrder[0]).toBeLessThan(
+        executionService.closeAllAiOpenPositions.mock.invocationCallOrder[0],
+      );
+      expect(executionService.closeAllAiOpenPositions).toHaveBeenCalledWith(
+        'user-1',
+        TradeCloseReason.MANUAL_CLOSE,
+        { brokerConnectionId: 'conn-1', sessionId: 'session-1' },
+        routed,
+      );
+      expect(result.positionCloseSummary).toEqual({
+        state: 'PARTIAL',
+        targetCount: 1,
+        closedCount: 0,
+        unresolvedCount: 1,
+      });
+    });
     it('returns COMPLETE only when every AI-opened position is confirmed closed', async () => {
       executionService.closeAllAiOpenPositions.mockResolvedValue([
         { tradeId: 'trade-1', closed: true, status: TradeStatus.CLOSED },

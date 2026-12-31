@@ -159,6 +159,27 @@ describe('ExecutionController frontend-safe responses', () => {
     );
     expect(legacy.closeTrade).not.toHaveBeenCalled();
   });
+  it('routes close-all through the managed AI-only flatten service', async () => {
+    const legacy = { closeAllAiOpenPositions: jest.fn() };
+    const managed = {
+      enabled: true,
+      closeAllAiOpenPositions: jest
+        .fn()
+        .mockResolvedValue([{ tradeId: makeTrade().id, closed: false, status: TradeStatus.OPEN }]),
+    };
+    const instance = new ExecutionController(
+      readService as never,
+      {} as never,
+      legacy as never,
+      paperStateService as never,
+      managed as never,
+    );
+    expect(await instance.closeAllAiPositions(USER_ID)).toEqual([
+      { tradeId: makeTrade().id, closed: false, status: TradeStatus.OPEN },
+    ]);
+    expect(managed.closeAllAiOpenPositions).toHaveBeenCalledWith(USER_ID);
+    expect(legacy.closeAllAiOpenPositions).not.toHaveBeenCalled();
+  });
   it('keeps legacy direct close behavior when managed mode is inactive', async () => {
     const trade = makeTrade({ status: TradeStatus.CLOSED });
     const legacy = { closeTrade: jest.fn().mockResolvedValue(trade) };

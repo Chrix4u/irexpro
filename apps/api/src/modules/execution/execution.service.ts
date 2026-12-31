@@ -62,6 +62,11 @@ import { finalizeFreshUnsentEntry } from './reconciliation/proven-unsent-entry';
  *  generation advances (mode change / end / suspension — issue #298). */
 export const SESSION_AUTHORITY_GENERATION_CHANGED = 'SESSION_AUTHORITY_GENERATION_CHANGED';
 
+export type AiPositionCloseRouter = (
+  tradeId: string,
+  userId: string,
+) => Promise<{ status: TradeStatus }>;
+
 export interface AiPositionCloseResult {
   tradeId: string;
   closed: boolean;
@@ -914,6 +919,7 @@ export class ExecutionService {
     userId: string,
     reason: TradeCloseReason = TradeCloseReason.MANUAL_CLOSE,
     scope?: { brokerConnectionId?: string; sessionId?: string },
+    routeClose?: AiPositionCloseRouter,
   ): Promise<AiPositionCloseResult[]> {
     // CONCURRENT ACCOUNT AUTHORITY: a Stop request for one account must never
     // close the other account's positions. When a scope is supplied, only
@@ -951,7 +957,7 @@ export class ExecutionService {
       ),
     );
 
-    return this.closeAiTrades(userId, aiOpenTrades, reason, 'AI-stop flatten');
+    return this.closeAiTrades(userId, aiOpenTrades, reason, 'AI-stop flatten', routeClose);
   }
 
   /**
@@ -1007,6 +1013,7 @@ export class ExecutionService {
     trades: Trade[],
     reason: TradeCloseReason,
     logPrefix: string,
+    routeClose?: AiPositionCloseRouter,
   ): Promise<AiPositionCloseResult[]> {
     if (trades.length === 0) {
       this.logger.log(logPrefix + ' for user ' + userId + ': no OPEN positions');
@@ -1025,7 +1032,9 @@ export class ExecutionService {
     const results: AiPositionCloseResult[] = [];
     for (const trade of trades) {
       try {
-        const closed = await this.closeTrade(trade.id, userId, reason);
+        const closed = routeClose
+          ? await routeClose(trade.id, userId)
+          : await this.closeTrade(trade.id, userId, reason);
         results.push({
           tradeId: trade.id,
           closed: closed.status === TradeStatus.CLOSED,

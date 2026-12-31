@@ -15,6 +15,7 @@ export interface TrustedManualCloseCommand {
   readonly tradeId: string;
   readonly connectionId: string;
   readonly destination: RuntimeAccountRoute;
+  readonly aiOnly?: boolean;
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -38,12 +39,16 @@ export class ManagedManualCloseRouter<T> {
     ) => Promise<T>,
   ) {}
 
-  private async resolveConnection(userId: string, tradeId: string): Promise<string> {
+  private async resolveConnection(
+    userId: string,
+    tradeId: string,
+    aiOnly = false,
+  ): Promise<string> {
     if (!UUID.test(userId) || !UUID.test(tradeId)) throw new RuntimeOrderAdmissionError();
     const rows = await this.db.query(
       `SELECT t.broker_connection_id FROM trading.trades t
        JOIN broker.broker_connections b ON b.id=t.broker_connection_id AND b.user_id=t.user_id AND b.deleted_at IS NULL
-       WHERE t.id=$1 AND t.user_id=$2 AND t.status::text='OPEN'`,
+       WHERE t.id=$1 AND t.user_id=$2 AND t.status::text='OPEN'${aiOnly ? ' AND (t.trading_session_id IS NOT NULL OR t.trade_intent_id IS NOT NULL OR t.signal_id IS NOT NULL)' : ''}`,
       [tradeId, userId],
     );
     if (!Array.isArray(rows) || rows.length !== 1 || !UUID.test(rows[0]?.broker_connection_id)) {
@@ -52,8 +57,8 @@ export class ManagedManualCloseRouter<T> {
     return rows[0].broker_connection_id;
   }
 
-  async closeOwnedTrade(authenticatedUserId: string, tradeId: string): Promise<T> {
-    const connectionId = await this.resolveConnection(authenticatedUserId, tradeId);
+  async closeOwnedTrade(authenticatedUserId: string, tradeId: string, aiOnly = false): Promise<T> {
+    const connectionId = await this.resolveConnection(authenticatedUserId, tradeId, aiOnly);
     const route = await this.directory.route(authenticatedUserId, connectionId);
     if (!route) throw new RuntimeOrderAdmissionError();
     const command = Object.freeze({
@@ -61,6 +66,7 @@ export class ManagedManualCloseRouter<T> {
       tradeId,
       connectionId,
       destination: Object.freeze({ ...route }),
+      ...(aiOnly ? { aiOnly: true } : {}),
     });
     if (route.instanceId === this.directory.identity.instanceId) return this.acceptTrusted(command);
     // Transport gets an identity from the DB, not a URL or caller-selected
@@ -73,6 +79,7 @@ export class ManagedManualCloseRouter<T> {
     const userId = command?.userId,
       tradeId = command?.tradeId,
       connectionId = command?.connectionId;
+    const aiOnly = command?.aiOnly === true;
     const route = command?.destination;
     const generation = route?.generation;
     if (
@@ -83,7 +90,7 @@ export class ManagedManualCloseRouter<T> {
       generation < 1
     )
       throw new RuntimeOrderAdmissionError();
-    if ((await this.resolveConnection(userId, tradeId)) !== connectionId)
+    if ((await this.resolveConnection(userId, tradeId, aiOnly)) !== connectionId)
       throw new RuntimeOrderAdmissionError();
     return this.operations.withRoutedAccountWork(connectionId, generation, () =>
       this.close(tradeId, userId),

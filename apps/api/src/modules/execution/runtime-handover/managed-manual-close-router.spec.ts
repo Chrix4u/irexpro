@@ -43,6 +43,18 @@ describe('managed manual close routing', () => {
     expect(f.close).toHaveBeenCalledWith(trade, user);
     expect(f.forward).not.toHaveBeenCalled();
   });
+  it('rechecks AI provenance at ingress and receiving owner for bulk close commands', async () => {
+    const f = fixture();
+    f.db.query
+      .mockResolvedValueOnce([{ broker_connection_id: connection }])
+      .mockResolvedValueOnce([]);
+    await expect(f.router.closeOwnedTrade(user, trade, true)).rejects.toThrow();
+    expect(
+      f.db.query.mock.calls.every((c) => String(c[0]).includes('t.trading_session_id IS NOT NULL')),
+    ).toBe(true);
+    expect(f.close).not.toHaveBeenCalled();
+    expect(f.operations.withRoutedAccountWork).not.toHaveBeenCalled();
+  });
   it('routes away from the local process only by directory identity, and never retries unknown results', async () => {
     const f = fixture();
     const remote = { ...destination, instanceId: other };

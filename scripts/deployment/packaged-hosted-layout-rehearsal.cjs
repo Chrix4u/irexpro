@@ -958,7 +958,7 @@ async function main() {
              to_regprocedure('trading.commit_paper_runtime_outcome(uuid,uuid,bigint,uuid,uuid,jsonb)') IS NOT NULL AS paper_commit_present,
              to_regprocedure('trading.settle_paper_order_runtime_operation(uuid,uuid,bigint,uuid)') IS NOT NULL AS paper_settle_present,
              (SELECT count(*)::int FROM trading.account_runtime_manual_close_commands) AS manual_close_rows,
-             to_regprocedure('trading.enqueue_runtime_manual_close(uuid,uuid,text,uuid,text,bigint,uuid,uuid,uuid)') IS NOT NULL AS manual_close_enqueue,
+             to_regprocedure('trading.enqueue_runtime_manual_close(uuid,uuid,text,uuid,text,bigint,uuid,uuid,uuid,boolean)') IS NOT NULL AS manual_close_enqueue,
              to_regprocedure('trading.claim_runtime_manual_close(uuid,uuid,text,bigint)') IS NOT NULL AS manual_close_claim,
              to_regprocedure('trading.finish_runtime_manual_close(uuid,uuid,text,bigint,text,jsonb)') IS NOT NULL AS manual_close_finish,
              EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='trading' AND table_name='account_runtime_ownership' AND column_name='provider_kind' AND is_nullable='NO') AS provider_kind_present,

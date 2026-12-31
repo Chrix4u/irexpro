@@ -11,10 +11,12 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { TradingService, type StopTradingSessionResult } from './trading.service';
+import { ManagedManualCloseService } from '../execution/runtime-handover/managed-manual-close.service';
 import { StartSessionDto } from './dto/start-session.dto';
 import { ChangeExecutionModeDto } from './dto/change-execution-mode.dto';
 import { UpdateAdvancedAiControlsDto } from './dto/update-advanced-ai-controls.dto';
@@ -64,6 +66,7 @@ export class TradingController {
   constructor(
     private readonly tradingService: TradingService,
     private readonly configService: ConfigService,
+    @Optional() private readonly managedManualClose?: ManagedManualCloseService,
   ) {}
 
   @Get('advanced-controls')
@@ -197,6 +200,11 @@ export class TradingController {
     @CurrentUserId() userId: string,
     @Param('id', ParseUUIDPipe) sessionId: string,
   ): Promise<StopTradingSessionResult> {
+    const managed = this.managedManualClose;
+    if (managed?.enabled)
+      return this.tradingService.stopTradingSession(userId, sessionId, (tradeId, owner) =>
+        managed.closeOwnedTrade(owner, tradeId, true),
+      );
     return this.tradingService.stopTradingSession(userId, sessionId);
   }
 

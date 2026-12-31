@@ -22,7 +22,7 @@ import { Repository } from 'typeorm';
 import { BrokerService } from '../broker/broker.service';
 import { RiskService } from '../risk/risk.service';
 import { RiskRejectionCode } from '../risk/interfaces/risk.interface';
-import { ExecutionService } from '../execution/execution.service';
+import { ExecutionService, type AiPositionCloseRouter } from '../execution/execution.service';
 import { AllocationService } from '../execution/services/allocation.service';
 import { DailyRiskPeriodService } from '../execution/services/daily-risk-period.service';
 import { AuditService } from '../audit/audit.service';
@@ -821,7 +821,11 @@ export class TradingService implements OnModuleInit, OnModuleDestroy {
    * A close failure never reactivates the session. New exposure stays disabled
    * while unresolved broker truth remains visible for reconciliation.
    */
-  async stopTradingSession(userId: string, sessionId: string): Promise<StopTradingSessionResult> {
+  async stopTradingSession(
+    userId: string,
+    sessionId: string,
+    routeClose?: AiPositionCloseRouter,
+  ): Promise<StopTradingSessionResult> {
     // CONCURRENT ACCOUNT AUTHORITY: resolve the EXACT session being stopped.
     // Stopping DEMO must never close LIVE positions, and vice versa.
     const session = await this.executionService.getSessionByIdForUser(userId, sessionId);
@@ -854,6 +858,7 @@ export class TradingService implements OnModuleInit, OnModuleDestroy {
           brokerConnectionId: session.brokerConnectionId,
           sessionId: session.id,
         },
+        ...(routeClose ? [routeClose] : []),
       );
       targetCount = closeResults.length;
       closedCount = closeResults.filter((result) => result.closed).length;

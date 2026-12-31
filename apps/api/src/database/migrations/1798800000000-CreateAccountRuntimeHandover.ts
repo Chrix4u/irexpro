@@ -298,6 +298,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         user_id uuid NOT NULL,
         broker_connection_id uuid NOT NULL REFERENCES trading.account_runtime_ownership(broker_connection_id),
         trade_id uuid NOT NULL REFERENCES trading.trades(id),
+        ai_only boolean NOT NULL DEFAULT false,
         status text NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','CLAIMED','COMPLETED','UNKNOWN')),
         created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
         expires_at timestamptz NOT NULL DEFAULT clock_timestamp()+interval '15 seconds',
@@ -319,7 +320,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
     await q.query(`
       CREATE FUNCTION trading.enqueue_runtime_manual_close(
         request uuid, sender uuid, sender_sha text, recipient uuid, recipient_sha text, expected_generation bigint,
-        account_user uuid, account uuid, trade_ref uuid
+        account_user uuid, account uuid, trade_ref uuid, require_ai boolean DEFAULT false
       ) RETURNS boolean LANGUAGE plpgsql AS $$
       BEGIN
         -- The existing private application database is the transport, not a
@@ -336,11 +337,12 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           JOIN trading.trades t ON t.broker_connection_id=b.id AND t.user_id=b.user_id
           WHERE o.broker_connection_id=account AND o.owner_instance=recipient AND o.owner_source_sha=recipient_sha
             AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED')
-            AND t.id=trade_ref AND t.status::text='OPEN' FOR SHARE OF o,b,t;
+            AND t.id=trade_ref AND t.status::text='OPEN'
+            AND (require_ai IS FALSE OR (require_ai IS TRUE AND (t.trading_session_id IS NOT NULL OR t.trade_intent_id IS NOT NULL OR t.signal_id IS NOT NULL))) FOR SHARE OF o,b,t;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command route refused' USING ERRCODE='PHO01'; END IF;
         INSERT INTO trading.account_runtime_manual_close_commands
-          (request_id,sender_instance,sender_source_sha,recipient_instance,recipient_source_sha,generation,user_id,broker_connection_id,trade_id)
-          VALUES(request,sender,sender_sha,recipient,recipient_sha,expected_generation,account_user,account,trade_ref)
+          (request_id,sender_instance,sender_source_sha,recipient_instance,recipient_source_sha,generation,user_id,broker_connection_id,trade_id,ai_only)
+          VALUES(request,sender,sender_sha,recipient,recipient_sha,expected_generation,account_user,account,trade_ref,require_ai)
           ON CONFLICT(request_id) DO NOTHING;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command replay refused' USING ERRCODE='PHO01'; END IF;
         RETURN true;
@@ -366,7 +368,8 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           JOIN trading.trades t ON t.broker_connection_id=b.id AND t.user_id=b.user_id
           WHERE o.broker_connection_id=c.broker_connection_id AND o.owner_instance=worker AND o.owner_source_sha=source
             AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED')
-            AND t.id=c.trade_id AND t.status::text='OPEN' FOR UPDATE OF o;
+            AND t.id=c.trade_id AND t.status::text='OPEN'
+            AND (c.ai_only IS FALSE OR (t.trading_session_id IS NOT NULL OR t.trade_intent_id IS NOT NULL OR t.signal_id IS NOT NULL)) FOR UPDATE OF o;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command ownership changed' USING ERRCODE='PHO01'; END IF;
         -- Atomically pin the same generation before the recipient can act.
         -- An uncertain claim is never replayed; its durable work receipt

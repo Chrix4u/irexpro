@@ -126,7 +126,7 @@ describe('account runtime handover — real PostgreSQL', () => {
       otherUser,
     ]);
     await query(
-      'CREATE TABLE trading.trades (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,lot_size numeric NOT NULL,order_id uuid,external_position_id text,external_order_id text,dispatch_certainty text,fill_price numeric,exit_price numeric, instrument text, stop_loss numeric, take_profit numeric, realised_pnl numeric, commission numeric, swap numeric)',
+      'CREATE TABLE trading.trades (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,lot_size numeric NOT NULL,order_id uuid,external_position_id text,external_order_id text,dispatch_certainty text,fill_price numeric,exit_price numeric, instrument text, stop_loss numeric, take_profit numeric, realised_pnl numeric, commission numeric, swap numeric, trading_session_id uuid, trade_intent_id uuid, signal_id uuid)',
     );
     await query(
       'CREATE TABLE trading.orders (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,trade_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,requested_quantity numeric NOT NULL,filled_quantity numeric NOT NULL DEFAULT 0,avg_fill_price numeric,provider_order_id text,provider_position_id text,provider_deal_id text,finalized_at timestamptz)',
@@ -2517,6 +2517,47 @@ describe('account runtime handover — real PostgreSQL', () => {
     await freshCandidateProof();
     await expect(transfer()).resolves.toEqual([{ result: '2' }]);
     await expect(claim()).rejects.toMatchObject({ code: 'PHO01' });
+  });
+  it('refuses a bulk close of a manual trade and rechecks AI provenance before recipient admission', async () => {
+    const f = await orderFixture('CLOSE');
+    const id = randomUUID();
+    const enqueue = () =>
+      fn(b, 'enqueue_runtime_manual_close', [
+        id,
+        candidate,
+        newSha,
+        owner,
+        oldSha,
+        1,
+        fixtureUser,
+        account,
+        f.trade,
+        true,
+      ]);
+    await expect(enqueue()).rejects.toMatchObject({ code: 'PHO01' });
+    await query('UPDATE trading.trades SET signal_id=$2 WHERE id=$1', [f.trade, randomUUID()]);
+    await expect(enqueue()).resolves.toEqual([{ result: true }]);
+    expect(
+      await query(
+        'SELECT ai_only FROM trading.account_runtime_manual_close_commands WHERE request_id=$1',
+        [id],
+      ),
+    ).toEqual([{ ai_only: true }]);
+    await query('UPDATE trading.trades SET signal_id=NULL WHERE id=$1', [f.trade]);
+    await expect(fn(a, 'claim_runtime_manual_close', [id, owner, oldSha, 1])).rejects.toMatchObject(
+      { code: 'PHO01' },
+    );
+    expect(
+      await query(
+        'SELECT active_work_count::int AS count FROM trading.account_runtime_ownership WHERE broker_connection_id=$1',
+        [account],
+      ),
+    ).toEqual([{ count: 0 }]);
+    await query('UPDATE trading.trades SET signal_id=$2 WHERE id=$1', [f.trade, randomUUID()]);
+    await expect(fn(a, 'claim_runtime_manual_close', [id, owner, oldSha, 1])).resolves.toEqual([
+      { result: true },
+    ]);
+    await fn(a, 'finish_runtime_manual_close', [id, owner, oldSha, 1, 'UNKNOWN', null]);
   });
   it('rehearses two independent process owners with shared fake broker, partial account handover, routed protection and lost ACK', async () => {
     await query(

@@ -28,7 +28,7 @@ export class ManagedManualCloseService {
   private readonly transport?: ManagedManualCloseTransport<TradeExecutionResponseDto>;
   constructor(
     db: DataSource,
-    execution: ExecutionService,
+    private readonly execution: ExecutionService,
     @Optional() directory?: AccountRuntimeWorkerDirectory,
     @Optional() @Inject(ORDER_RUNTIME_OPERATIONS) operations?: OrderRuntimeOperationService,
   ) {
@@ -53,10 +53,14 @@ export class ManagedManualCloseService {
   get enabled(): boolean {
     return Boolean(this.router);
   }
-  async closeOwnedTrade(userId: string, tradeId: string): Promise<TradeExecutionResponseDto> {
+  async closeOwnedTrade(
+    userId: string,
+    tradeId: string,
+    aiOnly = false,
+  ): Promise<TradeExecutionResponseDto> {
     if (!this.router) throw new RuntimeOrderAdmissionError();
     try {
-      return await this.router.closeOwnedTrade(userId, tradeId);
+      return await this.router.closeOwnedTrade(userId, tradeId, aiOnly);
     } catch (error) {
       if (error instanceof RuntimeManualCloseOutcomeUnknown)
         throw new ServiceUnavailableException({
@@ -71,6 +75,15 @@ export class ManagedManualCloseService {
         });
       throw error;
     }
+  }
+  closeAllAiOpenPositions(userId: string) {
+    if (!this.router) throw new RuntimeOrderAdmissionError();
+    return this.execution.closeAllAiOpenPositions(
+      userId,
+      TradeCloseReason.MANUAL_CLOSE,
+      undefined,
+      (tradeId, owner) => this.closeOwnedTrade(owner, tradeId, true),
+    );
   }
   getManagedCycle() {
     const router = this.router,

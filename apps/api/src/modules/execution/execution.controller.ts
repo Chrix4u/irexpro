@@ -167,6 +167,8 @@ export class ExecutionController {
   @Post('positions/close-all')
   @ApiOperation({ summary: 'Close all AI-opened positions for the authenticated user' })
   async closeAllAiPositions(@CurrentUserId() userId: string) {
+    if (this.managedManualClose?.enabled)
+      return this.managedManualClose.closeAllAiOpenPositions(userId);
     return this.executionService.closeAllAiOpenPositions(userId, TradeCloseReason.MANUAL_CLOSE);
   }
 
