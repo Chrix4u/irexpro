@@ -9,7 +9,6 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ModuleRef } from '@nestjs/core';
 import { IsNull, Repository } from 'typeorm';
 import { BrokerConnection } from './entities/broker-connection.entity';
 import { BrokerAccount } from './entities/broker-account.entity';
@@ -27,7 +26,10 @@ import {
   AccountRuntimeWorkerDirectory,
   type RuntimeWorkerIdentity,
 } from '../execution/runtime-handover/account-runtime-worker-directory';
-import { ManagedOwnerCommandService } from '../execution/runtime-handover/managed-owner-command.service';
+import {
+  MANAGED_CREDENTIAL_ROTATION_PORT,
+  type ManagedCredentialRotationPort,
+} from '../execution/runtime-handover/managed-credential-rotation-port';
 import { openRuntimeCredentialEnvelope } from '../execution/runtime-handover/runtime-credential-envelope';
 import type { EncryptedCredentialBundle } from './services/credential-encryption.service';
 import type { BrokerBoundExposureProof } from '../execution/runtime-handover/native-exposure-proof';
@@ -181,7 +183,9 @@ export class BrokerService {
     @Inject(ORDER_RUNTIME_OPERATIONS)
     private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
     @Optional() private readonly runtimeDirectory?: AccountRuntimeWorkerDirectory,
-    @Optional() private readonly runtimeModule?: ModuleRef,
+    @Optional()
+    @Inject(MANAGED_CREDENTIAL_ROTATION_PORT)
+    private readonly managedCredentialRotation?: ManagedCredentialRotationPort,
   ) {}
 
   // ─── Read operations ──────────────────────────────────────────────────────
@@ -1547,12 +1551,16 @@ export class BrokerService {
     ipAddress?: string,
   ): Promise<void> {
     if (this.runtimeOrderOperations) {
-      if (!this.runtimeModule || !this.runtimeDirectory)
+      if (!this.managedCredentialRotation || !this.runtimeDirectory)
         throw new ConflictException('Broker runtime routing unavailable');
       const current = await this.findConnectionById(connectionId, userId);
-      const service = this.runtimeModule.get(ManagedOwnerCommandService, { strict: false });
-      if (!service.enabled) throw new ConflictException('Broker runtime routing unavailable');
-      await service.rotate(userId, connectionId, current.credentialGeneration, dto, ipAddress);
+      await this.managedCredentialRotation.rotate(
+        userId,
+        connectionId,
+        current.credentialGeneration,
+        dto,
+        ipAddress,
+      );
       return;
     }
     return this.rotateCredentialsUnderAuthority(connectionId, dto, userId, ipAddress);

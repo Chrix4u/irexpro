@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { BrokerService } from './broker.service';
@@ -15,6 +15,15 @@ import { BrokerMode } from './interfaces/broker-adapter.interface';
 import { AuditService } from '../audit/audit.service';
 import { DomainEventBus } from '../events/event-bus.service';
 import { TradingAuthorityService } from '../execution-authority/trading-authority.service';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../execution/runtime-handover/order-runtime-operation.service';
+import { AccountRuntimeWorkerDirectory } from '../execution/runtime-handover/account-runtime-worker-directory';
+import {
+  MANAGED_CREDENTIAL_ROTATION_PORT,
+  type ManagedCredentialRotationPort,
+} from '../execution/runtime-handover/managed-credential-rotation-port';
 import { GrantInvalidationService } from '../execution-authority/grant-invalidation.service';
 
 /**
@@ -43,6 +52,13 @@ export class ExecutionAwareBrokerService extends BrokerService {
     tradingAuthorityService: TradingAuthorityService,
     grantInvalidation: GrantInvalidationService,
     snapshotService: BrokerAccountSnapshotService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    runtimeOrderOperations?: OrderRuntimeOperationService,
+    @Optional() runtimeDirectory?: AccountRuntimeWorkerDirectory,
+    @Optional()
+    @Inject(MANAGED_CREDENTIAL_ROTATION_PORT)
+    managedCredentialRotation?: ManagedCredentialRotationPort,
   ) {
     super(
       connectionRepo,
@@ -57,6 +73,9 @@ export class ExecutionAwareBrokerService extends BrokerService {
       tradingAuthorityService,
       grantInvalidation,
       snapshotService,
+      runtimeOrderOperations,
+      runtimeDirectory,
+      managedCredentialRotation,
     );
   }
 

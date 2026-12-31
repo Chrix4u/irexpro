@@ -368,6 +368,41 @@ describe('managed application root shape', () => {
       const runtime = m.get(ManagedRuntimeComposition);
       expect(m.get(ORDER_RUNTIME_OPERATIONS)).toBe(runtime.operations);
       expect(m.get(RUNTIME_MUTATION_GUARD)).toBe(runtime.operations.guard);
+      const { MANAGED_CREDENTIAL_ROTATION_PORT, MANAGED_OWNER_COMMAND_PORT } =
+        await import('./modules/execution/runtime-handover/managed-credential-rotation-port');
+      const { ManagedOwnerCommandService } =
+        await import('./modules/execution/runtime-handover/managed-owner-command.service');
+      const { BrokerMode } = await import('./modules/broker/interfaces/broker-adapter.interface');
+      const owner = m.get(ManagedOwnerCommandService);
+      expect(m.get(MANAGED_OWNER_COMMAND_PORT)).toBe(owner);
+      const broker = m.get(BrokerService);
+      expect(
+        (broker as unknown as { runtimeOrderOperations: unknown }).runtimeOrderOperations,
+      ).toBe(runtime.operations);
+      expect((broker as unknown as { runtimeDirectory: unknown }).runtimeDirectory).toBe(
+        runtime.directory,
+      );
+      expect(
+        (broker as unknown as { managedCredentialRotation: unknown }).managedCredentialRotation,
+      ).toBe(m.get(MANAGED_CREDENTIAL_ROTATION_PORT));
+      const user = randomUUID(),
+        account = randomUUID();
+      jest
+        .spyOn(broker, 'findConnectionById')
+        .mockResolvedValue({ credentialGeneration: 3 } as never);
+      const rotation = jest.spyOn(owner, 'rotate').mockResolvedValue({
+        brokerConnectionId: account,
+        status: 'ROTATED',
+        credentialGeneration: 4,
+      });
+      const dto = {
+        brokerId: 'pepperstone-ctrader',
+        accountId: '123456',
+        accountType: BrokerMode.LIVE,
+        apiKey: 'fixture-only',
+      };
+      await broker.rotateCredentials(account, dto, user);
+      expect(rotation).toHaveBeenCalledWith(user, account, 3, dto, undefined);
       const registry = m.get(BrokerAdapterRegistry);
       expect((registry as unknown as { mutationGuard: unknown }).mutationGuard).toBe(
         runtime.operations.guard,

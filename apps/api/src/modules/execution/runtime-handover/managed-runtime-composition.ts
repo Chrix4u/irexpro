@@ -1,5 +1,11 @@
 import { DynamicModule, Logger, Module } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { ModuleRef } from '@nestjs/core';
+import {
+  MANAGED_CREDENTIAL_ROTATION_PORT,
+  MANAGED_OWNER_COMMAND_PORT,
+  type ManagedCredentialRotationPort,
+} from './managed-credential-rotation-port';
 import {
   AccountRuntimeWorkerDirectory,
   type RuntimeWorkerIdentity,
@@ -249,6 +255,21 @@ export class ManagedRuntimeComposition {
   }
 }
 
+const credentialRotationPortProvider = {
+  provide: MANAGED_CREDENTIAL_ROTATION_PORT,
+  inject: [ModuleRef],
+  useFactory: (module: ModuleRef): ManagedCredentialRotationPort => ({
+    rotate: (...args) => {
+      const owner = module.get<ManagedCredentialRotationPort & { enabled: boolean }>(
+        MANAGED_OWNER_COMMAND_PORT,
+        { strict: false },
+      );
+      if (!owner.enabled) throw Error('Managed broker runtime unavailable');
+      return owner.rotate(...args);
+    },
+  }),
+};
+
 @Module({})
 export class ManagedRuntimeBindingsModule {
   /** Actual managed Nest root resolves the existing TypeORM DataSource, not
@@ -257,6 +278,7 @@ export class ManagedRuntimeBindingsModule {
   static forIdentity(identity: RuntimeWorkerIdentity): DynamicModule {
     const immutableIdentity = Object.freeze({ ...identity });
     const providers = [
+      credentialRotationPortProvider,
       {
         provide: ManagedRuntimeComposition,
         inject: [DataSource],
@@ -306,6 +328,7 @@ export class ManagedRuntimeBindingsModule {
    * imports this module; no environment variable silently switches modes. */
   static bind(runtime: ManagedRuntimeComposition): DynamicModule {
     const providers = [
+      credentialRotationPortProvider,
       { provide: ManagedRuntimeComposition, useValue: runtime },
       {
         provide: ManagedResearchFence,
