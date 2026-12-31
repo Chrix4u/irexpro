@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
   lstatSync,
+  readFileSync,
   cpSync,
   mkdtempSync,
   mkdirSync,
@@ -48,7 +49,11 @@ import { AccountRuntimeWorkerDirectory } from '../../src/modules/execution/runti
 import { AccountHandoverCoordinator } from '../../src/modules/execution/runtime-handover/account-handover-coordinator';
 import { PostgresHandoverStore } from '../../src/modules/execution/runtime-handover/postgres-handover-store';
 import { ManagedRollingAccountHandover } from '../../src/modules/execution/runtime-handover/managed-rolling-account-handover';
+import { ManagedRolloutBatch } from '../../src/modules/execution/runtime-handover/managed-rollout-batch';
+import { FileManagedRolloutJournal } from '../../src/modules/execution/runtime-handover/managed-rollout-journal';
+import { PostgresManagedRolloutLock } from '../../src/modules/execution/runtime-handover/managed-rollout-lock';
 import { CredentialEncryptionService } from '../../src/modules/broker/services/credential-encryption.service';
+import { DeterministicPaperClock } from '../../src/modules/broker/adapters/paper-broker.adapter';
 
 const sha = process.env.CANDIDATE_SHA;
 if (
@@ -443,6 +448,14 @@ async function run() {
     const openedAt = new Date(Date.now() - 1000).toISOString(),
       positionId = 'paper-order-1';
     for (const account of accounts) {
+      // Account zero uses deterministic simulator time, while account one
+      // uses the configured live PAPER stream and real lifecycle timestamps.
+      // A wall-clock fixture opened in 2026 cannot close on the simulator's
+      // 2024 epoch and MUST be rejected by the exact durable receipt check.
+      const paperOpenedAt =
+        account.id === accounts[0].id
+          ? new DeterministicPaperClock().now().toISOString()
+          : openedAt;
       // Seed a protected simulated position as a pre-existing fixture, not an
       // order placement. All durable economics match the simulator snapshot.
       await db.query(
@@ -461,7 +474,7 @@ async function run() {
           logicalKey,
           account.key,
           positionId,
-          openedAt,
+          paperOpenedAt,
         ],
       );
       const pos = {
@@ -475,7 +488,7 @@ async function run() {
         entryPrice: '1.1',
         stopLoss: '0.9',
         takeProfit: '1.5',
-        openedAt,
+        openedAt: paperOpenedAt,
       };
       const order = {
         providerOrderId: positionId,
@@ -490,15 +503,15 @@ async function run() {
         limitPrice: null,
         stopPrice: null,
         timeInForce: 'GTC',
-        placedAt: openedAt,
-        updatedAt: openedAt,
+        placedAt: paperOpenedAt,
+        updatedAt: paperOpenedAt,
       };
       const fill = {
         success: true,
         externalOrderId: positionId,
         filledPrice: '1.1',
         filledQuantity: '0.05',
-        filledAt: openedAt,
+        filledAt: paperOpenedAt,
         status: 'FILLED',
         brokerMessage: 'synthetic recovered fixture',
       };
@@ -572,17 +585,66 @@ async function run() {
       await supervisor.transfer(accounts[1].id, accounts[1].user, 1, clients[0], clients[1]),
       { status: 'DEFERRED', reason: 'OPERATION_IN_FLIGHT' },
     );
-    const moved = await supervisor.transferPaperStream(
-      accounts[1].id,
-      accounts[1].user,
-      1,
-      clients[0],
-      clients[1],
+    const journalDir = join(root, 'journal');
+    mkdirSync(journalDir, { mode: 0o700 });
+    const rolloutLock = new PostgresManagedRolloutLock(
+      () =>
+        new Client({
+          host: '127.0.0.1',
+          port: Number(fixtureEnv.DB_PORT),
+          database: fixtureEnv.DB_NAME,
+          user: 'postgres',
+          password: 'ci_disposable_password',
+        }),
     );
+    const rolloutId = randomUUID();
+    const rollout = new ManagedRolloutBatch(
+      rolloutLock,
+      new FileManagedRolloutJournal(journalDir),
+      async () => rolloutLock.assertHeld(),
+      async (_plan, account) =>
+        account.paperStream
+          ? supervisor.transferPaperStream(
+              account.connectionId,
+              account.userId,
+              account.generation,
+              clients[0],
+              clients[1],
+            )
+          : supervisor.transfer(
+              account.connectionId,
+              account.userId,
+              account.generation,
+              clients[0],
+              clients[1],
+            ),
+    );
+    assert.deepEqual(
+      await rollout.run({
+        rolloutId,
+        predecessor: identities[0],
+        candidate: identities[1],
+        accounts: accounts.map((account, index) => ({
+          connectionId: account.id,
+          userId: account.user,
+          generation: 1,
+          paperStream: index === 1,
+        })),
+      }),
+      { status: 'PARTIAL', verified: 1, deferred: 1 },
+    );
+    const moved = JSON.parse(
+      readFileSync(join(journalDir, rolloutId + '-' + accounts[1].id + '.outcome.json'), 'utf8'),
+    ).result;
     assert.equal(moved.status, 'OWNERSHIP_TRANSFERRED', 'Protected PAPER handover unverified');
     assert.equal(moved.generation, 2);
     assert.equal(moved.proof.positionCount, 1);
     assert.equal(moved.proof.digest, snapshots[1].digest);
+    const deferredReceipt = JSON.parse(
+      readFileSync(join(journalDir, rolloutId + '-' + accounts[0].id + '.outcome.json'), 'utf8'),
+    ).result;
+    assert.deepEqual(deferredReceipt, { status: 'DEFERRED', reason: 'OPERATION_IN_FLIGHT' });
+    console.log('MANAGED_FULL_NEST_OPERATOR_BATCH_DURABLE_PARTIAL_TRANSFER_OK');
     console.log('MANAGED_FULL_NEST_PAPER_PARTIAL_TRANSFER_OK');
     // Lose the supervisor transport while candidate owns a protected
     // open PAPER position and an active session. A new connection to
