@@ -75,6 +75,33 @@ describe('supervisor private IPC client', () => {
     });
     expect(await next).toMatchObject({ positionCount: 1 });
   });
+  it('serializes one child command lane and allows the next account after completion', async () => {
+    const f = fixture();
+    const ready = f.client.waitReadReady();
+    f.child.emit('message', { event: 'READ_READY', ...identity });
+    await ready;
+    const first = f.client.readExposure(randomUUID(), randomUUID());
+    await expect(f.client.readExposure(randomUUID(), randomUUID())).rejects.toThrow(
+      'CONTROL_OUTCOME_UNKNOWN',
+    );
+    expect(f.child.send).toHaveBeenCalledTimes(1);
+    const answer = (requestId: string) => ({
+      ...identity,
+      requestId,
+      ok: true,
+      result: {
+        digest: 'b'.repeat(64),
+        positionCount: 1,
+        credentialGeneration: 0,
+        observedAt: new Date().toISOString(),
+      },
+    });
+    f.child.emit('message', answer(f.child.send.mock.calls[0][0].requestId));
+    await first;
+    const next = f.client.readExposure(randomUUID(), randomUUID());
+    f.child.emit('message', answer(f.child.send.mock.calls[1][0].requestId));
+    await expect(next).resolves.toMatchObject({ positionCount: 1 });
+  });
   it('never kills or retries when a critical response is lost', async () => {
     const f = fixture();
     const ready = f.client.waitReadReady();

@@ -1,7 +1,7 @@
-/** Exact compiled Nest worker boot against disposable, fully migrated CI
- * PostgreSQL and Redis. Deliberately no users, broker credentials, external
- * provider requests or trading actions. This proves real initial readiness
- * and clean retirement, not open-position acceptance. */
+/** Exact compiled Nest workers against disposable, fully migrated CI
+ * PostgreSQL and Redis. PAPER and native fake-provider protected exposure,
+ * account-local handoff, forward-generation rollback and retirement.
+ * No real broker accounts, network provider calls or trading actions. */
 import 'reflect-metadata';
 import { strict as assert } from 'node:assert';
 import { fork, type ChildProcess } from 'node:child_process';
@@ -47,6 +47,9 @@ const fixtureEnv: NodeJS.ProcessEnv = {
   HOME: process.env.HOME,
   NODE_ENV: 'test',
   APP_HOST: '127.0.0.1',
+  IREXPRO_SYNTHETIC_NATIVE_TRANSPORT: 'ci-disposable-only',
+  CTRADER_CLIENT_ID: 'fixture-app-id',
+  CTRADER_CLIENT_SECRET: 'fixture-app-secret',
   DB_HOST: '127.0.0.1',
   DB_PORT: process.env.DB_PORT ?? '5432',
   DB_NAME: process.env.DB_NAME,
@@ -117,6 +120,13 @@ async function run() {
     await db.query(
       'INSERT INTO platform.execution_control_revision_state(id,current_revision) VALUES(1,1)',
     );
+    await db.query(`CREATE TABLE trading.fixture_native_provider_accounts (
+      account_id bigint PRIMARY KEY,mode text NOT NULL CHECK(mode IN ('LIVE','DEMO')),
+      synthetic_token text UNIQUE NOT NULL,positions jsonb NOT NULL,working_orders jsonb NOT NULL
+    ); CREATE TABLE trading.fixture_native_provider_observations(
+      id bigserial PRIMARY KEY,pid integer NOT NULL,transport_id uuid NOT NULL,mode text NOT NULL,
+      payload_type integer NOT NULL,account_id bigint,accepted boolean NOT NULL
+    )`);
     mkdirSync(join(root, 'api'), { recursive: true });
     cpSync(resolve('dist'), join(root, 'api', 'dist'), { recursive: true });
     // Test fixture uses the installed CI dependencies, not an authenticated
@@ -135,7 +145,7 @@ async function run() {
       const child = fork(entry, args, {
         cwd: join(root, 'api'),
         env: fixtureEnv,
-        execArgv: [],
+        execArgv: ['--require', resolve('test/fixtures/managed-native-transport.fixture.cjs')],
         stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
       });
       children.push(child);
@@ -275,6 +285,7 @@ async function run() {
       ),
       3,
     );
+    console.log('MANAGED_FULL_NEST_PAPER_FLAT_BOOTSTRAP_OK');
     const openedAt = new Date(Date.now() - 1000).toISOString(),
       positionId = 'paper-order-1';
     for (const account of accounts) {
@@ -349,9 +360,14 @@ async function run() {
         JSON.stringify(state),
       ]);
     }
-    const snapshots = await Promise.all(
-      accounts.map((account) => clients[0].readOwnedExposure(account.id, account.user, 1)),
-    );
+    // A worker has one explicit private IPC lane. Independent account
+    // transfers may be scheduled separately but requests to one child must
+    // not overlap. The prior fixture incorrectly issued two simultaneous
+    // proof requests to the same worker.
+    const snapshots = [];
+    for (const account of accounts)
+      snapshots.push(await clients[0].readOwnedExposure(account.id, account.user, 1));
+    console.log('MANAGED_FULL_NEST_PAPER_OWNED_PROOFS_OK');
     assert.ok(snapshots.every((p) => p.positionCount === 1));
     // Persist a busy orchestration claim on the first account; this must
     // never prevent another customer's independent protected handover.
@@ -381,6 +397,7 @@ async function run() {
     assert.equal(moved.generation, 2);
     assert.equal(moved.proof.positionCount, 1);
     assert.equal(moved.proof.digest, snapshots[1].digest);
+    console.log('MANAGED_FULL_NEST_PAPER_PARTIAL_TRANSFER_OK');
     await assert.rejects(
       clients[0].readOwnedExposure(accounts[1].id, accounts[1].user, 1),
       /CONTROL_READ_UNAVAILABLE/,
@@ -460,12 +477,266 @@ async function run() {
         /still assigned/,
       );
     console.log('MANAGED_FULL_NEST_PROTECTED_PAPER_HANDOVER_AND_FORWARD_ROLLBACK_OK');
+    // Native fake transport speaks the exact cTrader protocol through the
+    // real client/session implementation and raw adapter proof generator.
+    const nativeAccounts = (['LIVE', 'DEMO'] as const).map((mode, index) => ({
+      id: randomUUID(),
+      user: randomUUID(),
+      trade: randomUUID(),
+      session: randomUUID(),
+      key: randomUUID(),
+      mode,
+      nativeId: 88001 + index,
+      positionId: 99001 + index,
+      syntheticToken: 'fixture-' + randomUUID(),
+    }));
+    const nativeFenceToken = randomUUID();
+    const nativeFence = Number(
+      (
+        await db.query(
+          "SELECT trading.acquire_maintenance_admission(3,$1,'managed-native-fixture-no-legacy-worker') AS revision",
+          [nativeFenceToken],
+        )
+      ).rows[0].revision,
+    );
+    assert.equal(nativeFence, 4);
+    for (const account of nativeAccounts) {
+      const nativeKey = 'ctrader|pepperstone|' + account.nativeId;
+      const credentials = encryption.encrypt({
+        accountId: String(account.nativeId),
+        apiKey: account.syntheticToken,
+      });
+      await db.query(
+        "INSERT INTO identity.users(id,email,password_hash,status) VALUES($1,$2,'synthetic-fixture-no-login','ACTIVE')",
+        [account.user, account.user + '@example.invalid'],
+      );
+      await db.query(
+        `INSERT INTO broker.broker_connections (id,user_id,broker_id,broker_name,account_id,account_type,account_currency,status,credential_status,authorization_status,logical_account_key,provider_broker_identity,encrypted_credentials,credential_iv,credential_tag,encryption_key_id)
+        VALUES($1,$2,'pepperstone-ctrader','Synthetic Pepperstone',$3,$4,'USD','CONNECTED','VERIFIED','ACTIVE',$5,'pepperstone',$6,$7,$8,$9)`,
+        [
+          account.id,
+          account.user,
+          String(account.nativeId),
+          account.mode,
+          nativeKey,
+          credentials.ciphertext,
+          credentials.iv,
+          credentials.tag,
+          credentials.keyId,
+        ],
+      );
+      await db.query(
+        "INSERT INTO trading.fixture_native_provider_accounts VALUES($1,$2,$3,'[]','[]')",
+        [account.nativeId, account.mode, account.syntheticToken],
+      );
+      const flat = await clients[0].readExposure(account.id, account.user);
+      assert.equal(flat.positionCount, 0);
+      await directory.bootstrapFlatAccount(
+        account.id,
+        { revision: nativeFence, token: nativeFenceToken },
+        () => clients[0].readExposure(account.id, account.user),
+      );
+    }
+    assert.equal(
+      Number(
+        (
+          await db.query('SELECT trading.release_maintenance_admission($1,$2) AS revision', [
+            nativeFence,
+            nativeFenceToken,
+          ])
+        ).rows[0].revision,
+      ),
+      5,
+    );
+    for (const account of nativeAccounts) {
+      const nativeKey = 'ctrader|pepperstone|' + account.nativeId;
+      await db.query(
+        `INSERT INTO trading.trading_sessions(id,user_id,broker_connection_id,logical_account_key,status,execution_mode,opening_balance,peak_equity,account_currency)
+        VALUES($1,$2,$3,$4,'ACTIVE','FULL_AUTO',10000,10000,'USD')`,
+        [account.session, account.user, account.id, nativeKey],
+      );
+      await db.query(
+        `INSERT INTO trading.trades(id,user_id,broker_connection_id,trading_session_id,logical_account_key,account_currency,idempotency_key,instrument,direction,lot_size,fill_price,stop_loss,take_profit,status,external_order_id,external_position_id,opened_at)
+        VALUES($1,$2,$3,$4,$5,'USD',$6,'EURUSD','BUY',0.05,1.1,0.9,1.5,'OPEN',$7,$7,$8)`,
+        [
+          account.trade,
+          account.user,
+          account.id,
+          account.session,
+          nativeKey,
+          account.key,
+          String(account.positionId),
+          openedAt,
+        ],
+      );
+      const position = {
+        positionId: account.positionId,
+        tradeData: {
+          symbolId: 1,
+          volume: 500000,
+          tradeSide: 1,
+          openTimestamp: Date.parse(openedAt),
+        },
+        positionStatus: 1,
+        swap: 0,
+        price: 1.1,
+        stopLoss: 0.9,
+        takeProfit: 1.5,
+        usedMargin: 0,
+        moneyDigits: 2,
+        trailingStopLoss: false,
+        guaranteedStopLoss: false,
+      };
+      await db.query(
+        'UPDATE trading.fixture_native_provider_accounts SET positions=$2 WHERE account_id=$1',
+        [account.nativeId, JSON.stringify([position])],
+      );
+    }
+    console.log('MANAGED_FULL_NEST_NATIVE_PROTECTED_FIXTURES_READY');
+    const [nativeLive, nativeDemo] = nativeAccounts;
+    const nativeProofs = await Promise.all([
+      clients[0].readOwnedExposure(nativeLive.id, nativeLive.user, 1),
+      clients[1].readExposure(nativeLive.id, nativeLive.user),
+    ]);
+    assert.equal(nativeProofs[0].positionCount, 1);
+    assert.equal(nativeProofs[0].digest, nativeProofs[1].digest);
+    // A pending order in a distinct DEMO account is intentionally uncertified;
+    // it must remain safely on its predecessor, not delay LIVE migration.
+    await db.query(
+      'UPDATE trading.fixture_native_provider_accounts SET working_orders=$2 WHERE account_id=$1',
+      [nativeDemo.nativeId, JSON.stringify([{ orderId: 77701 }])],
+    );
+    const deferred = await supervisor.transfer(
+      nativeDemo.id,
+      nativeDemo.user,
+      1,
+      clients[0],
+      clients[1],
+    );
+    assert.equal(deferred.status, 'DEFERRED');
+    assert.equal(
+      (await directory.route(nativeDemo.user, nativeDemo.id))?.instanceId,
+      identities[0].instanceId,
+    );
+    const liveMoved = await supervisor.transfer(
+      nativeLive.id,
+      nativeLive.user,
+      1,
+      clients[0],
+      clients[1],
+    );
+    assert.equal(liveMoved.status, 'OWNERSHIP_TRANSFERRED');
+    assert.equal(liveMoved.proof.digest, nativeProofs[0].digest);
+    assert.equal(liveMoved.proof.positionCount, 1);
+    await assert.rejects(
+      clients[0].readOwnedExposure(nativeLive.id, nativeLive.user, 1),
+      /CONTROL_READ_UNAVAILABLE/,
+    );
+    await db.query(
+      "UPDATE trading.fixture_native_provider_accounts SET working_orders='[]' WHERE account_id=$1",
+      [nativeDemo.nativeId],
+    );
+    const demoProof = await clients[0].readOwnedExposure(nativeDemo.id, nativeDemo.user, 1);
+    const demoMoved = await supervisor.transfer(
+      nativeDemo.id,
+      nativeDemo.user,
+      1,
+      clients[0],
+      clients[1],
+    );
+    assert.equal(demoMoved.status, 'OWNERSHIP_TRANSFERRED');
+    assert.equal(demoMoved.proof.digest, demoProof.digest);
+    const liveBack = await supervisor.transfer(
+      nativeLive.id,
+      nativeLive.user,
+      2,
+      clients[1],
+      clients[0],
+    );
+    assert.equal(liveBack.status, 'OWNERSHIP_TRANSFERRED');
+    assert.equal(liveBack.generation, 3);
+    assert.equal(liveBack.proof.digest, nativeProofs[0].digest);
+    // Provider proof must be independently authenticated through distinct
+    // transport identities on both real application PIDs, not a cached read.
+    for (const account of nativeAccounts) {
+      const observations = (
+        await db.query(
+          `SELECT pid,mode,count(DISTINCT transport_id)::int AS transports
+        FROM trading.fixture_native_provider_observations WHERE account_id=$1 AND payload_type=2124 AND accepted GROUP BY pid,mode`,
+          [account.nativeId],
+        )
+      ).rows;
+      assert.equal(observations.length, 2);
+      assert.ok(
+        observations.every(
+          (row) =>
+            row.mode === account.mode &&
+            row.transports >= 2 &&
+            children.some((child) => child.pid === row.pid),
+        ),
+      );
+    }
+    assert.equal(
+      (
+        await db.query(`SELECT count(*)::int n FROM trading.fixture_native_provider_observations p
+      WHERE p.payload_type=2124 AND p.accepted AND (
+        NOT EXISTS(SELECT 1 FROM trading.fixture_native_provider_observations a WHERE a.transport_id=p.transport_id AND a.pid=p.pid AND a.payload_type=2100 AND a.accepted AND a.id<p.id)
+        OR NOT EXISTS(SELECT 1 FROM trading.fixture_native_provider_observations a WHERE a.transport_id=p.transport_id AND a.pid=p.pid AND a.account_id=p.account_id AND a.payload_type=2102 AND a.accepted AND a.id<p.id))`)
+      ).rows[0].n,
+      0,
+    );
+    assert.equal(
+      (
+        await db.query(`SELECT count(*)::int n FROM trading.fixture_native_provider_accounts
+      WHERE jsonb_array_length(positions)=1 AND positions->0->>'stopLoss'='0.9'
+      AND positions->0->>'takeProfit'='1.5' AND jsonb_array_length(working_orders)=0`)
+      ).rows[0].n,
+      2,
+    );
+    assert.equal(
+      (
+        await db.query(
+          'SELECT count(*)::int n FROM trading.fixture_native_provider_observations WHERE payload_type IN (2106,2108,2109,2110,2111)',
+        )
+      ).rows[0].n,
+      0,
+    );
+    assert.equal(
+      (
+        await db.query(
+          "SELECT count(*)::int n FROM trading.trading_sessions WHERE status='ACTIVE' AND authority_generation=1",
+        )
+      ).rows[0].n,
+      4,
+    );
+    assert.equal(
+      (
+        await db.query(
+          "SELECT count(*)::int n FROM trading.trades WHERE status='OPEN' AND stop_loss=0.9 AND take_profit=1.5",
+        )
+      ).rows[0].n,
+      4,
+    );
+    assert.equal(
+      (
+        await db.query(
+          "SELECT count(*)::int n FROM trading.account_runtime_work_claims WHERE status='OPEN'",
+        )
+      ).rows[0].n,
+      0,
+    );
+    assert.equal(
+      (await db.query('SELECT count(*)::int n FROM trading.account_runtime_operation_receipts'))
+        .rows[0].n,
+      0,
+    );
+    console.log('MANAGED_FULL_NEST_PROTECTED_CTRADER_LIVE_DEMO_FAKE_TRANSPORT_HANDOVER_OK');
     // Disposable fixture teardown ONLY. No production runtime may mark an
     // account retired this way. All protected position evidence is verified
     // before discarding the synthetic ownership, allowing safe worker exit.
     await db.query(
       "UPDATE trading.account_runtime_ownership SET phase='RETIRED' WHERE broker_connection_id=ANY($1::uuid[])",
-      [accounts.map((account) => account.id)],
+      [[...accounts, ...nativeAccounts].map((account) => account.id)],
     );
     await Promise.all(clients.map((client) => client.retire()));
     await Promise.all(children.map(exited));
