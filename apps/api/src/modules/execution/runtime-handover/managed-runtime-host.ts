@@ -13,6 +13,7 @@ import {
   BROKER_HEALTH_CHECK_INTERVAL_MS,
 } from '../../broker/jobs/broker-health-check.job';
 import { ExecutionService } from '../execution.service';
+import { ManagedManualCloseService } from './managed-manual-close.service';
 import { TradeCloseReason } from '../entities/trade.entity';
 
 /** Explicit lifecycle for the actual injected service instances. No auto
@@ -33,11 +34,13 @@ export class ManagedRuntimeHost {
     private readonly paper: PaperPositionMarkBridgeService,
     private readonly brokerParity: BrokerParityV7Service,
     private readonly drawdown: PostEntryDemoDrawdownGuardService,
+    private readonly manualClose: ManagedManualCloseService,
   ) {}
 
   async startReadReady(): Promise<void> {
     const paper = this.paper.getManagedCycles();
     await this.runtime.startReadReady({
+      manualClose: this.manualClose.getManagedCycle(),
       reconcile: () => this.reconciliation.runManagedCycle(),
       scan: this.scanner.getManagedCycle(),
       vpsScanner: this.vpsScanner.getManagedCycle(),

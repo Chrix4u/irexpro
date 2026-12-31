@@ -135,6 +135,51 @@ describe('ExecutionController frontend-safe responses', () => {
     );
   });
 
+  it('routes an authenticated close to the managed owner without local fallback on ambiguous response', async () => {
+    const legacy = { closeTrade: jest.fn().mockResolvedValue(makeTrade()) };
+    const closed = { id: makeTrade().id, status: TradeStatus.CLOSED };
+    const managed = {
+      enabled: true,
+      closeOwnedTrade: jest
+        .fn()
+        .mockResolvedValueOnce(closed)
+        .mockRejectedValueOnce(Error('RUNTIME_MANUAL_CLOSE_OUTCOME_UNKNOWN')),
+    };
+    const instance = new ExecutionController(
+      readService as never,
+      {} as never,
+      legacy as never,
+      paperStateService as never,
+      managed as never,
+    );
+    expect(await instance.closePosition(USER_ID, closed.id)).toEqual(closed);
+    expect(managed.closeOwnedTrade).toHaveBeenCalledWith(USER_ID, closed.id);
+    await expect(instance.closePosition(USER_ID, closed.id)).rejects.toThrow(
+      'RUNTIME_MANUAL_CLOSE_OUTCOME_UNKNOWN',
+    );
+    expect(legacy.closeTrade).not.toHaveBeenCalled();
+  });
+  it('keeps legacy direct close behavior when managed mode is inactive', async () => {
+    const trade = makeTrade({ status: TradeStatus.CLOSED });
+    const legacy = { closeTrade: jest.fn().mockResolvedValue(trade) };
+    const managed = { enabled: false, closeOwnedTrade: jest.fn() };
+    const instance = new ExecutionController(
+      readService as never,
+      {} as never,
+      legacy as never,
+      paperStateService as never,
+      managed as never,
+    );
+    const result = await instance.closePosition(USER_ID, trade.id);
+    expect(result).toMatchObject({ id: trade.id, status: TradeStatus.CLOSED });
+    expect(result).not.toHaveProperty('externalOrderId');
+    expect(legacy.closeTrade).toHaveBeenCalledWith(
+      trade.id,
+      USER_ID,
+      TradeCloseReason.MANUAL_CLOSE,
+    );
+    expect(managed.closeOwnedTrade).not.toHaveBeenCalled();
+  });
   it('passes only the authenticated user UUID into unscoped open-position reads', async () => {
     await controller.listOpenPositions(USER_ID);
     expect(readService.listOpenPositions).toHaveBeenCalledWith(USER_ID, undefined);

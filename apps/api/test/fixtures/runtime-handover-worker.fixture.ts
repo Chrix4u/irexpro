@@ -11,6 +11,8 @@ import {
   NativeExposureIdentity,
   NativeProtectionPosition,
 } from '../../src/modules/execution/runtime-handover/native-exposure-proof';
+import { ManagedManualCloseRouter } from '../../src/modules/execution/runtime-handover/managed-manual-close-router';
+import { ManagedManualCloseTransport } from '../../src/modules/execution/runtime-handover/managed-manual-close-transport';
 import { BrokerAdapterRegistry } from '../../src/modules/broker/adapters/broker-adapter.registry';
 import type {
   IBrokerAdapter,
@@ -213,6 +215,53 @@ async function command(m: any): Promise<unknown> {
           adapter,
         ),
       );
+    }
+    case 'manual-close-forward': {
+      const transport = new ManagedManualCloseTransport<{ id: string; pid: number }>(
+        db,
+        identity,
+        20,
+        5000,
+      );
+      const router = new ManagedManualCloseRouter(
+        db,
+        directory,
+        ops,
+        async () => {
+          throw Error('FIXTURE_WRONG_LOCAL_OWNER');
+        },
+        (route, command) => transport.forward(route, command),
+      );
+      return router.closeOwnedTrade(m.userId, m.tradeId);
+    }
+    case 'manual-close-poll': {
+      const transport = new ManagedManualCloseTransport<{ id: string; pid: number }>(
+        db,
+        identity,
+        20,
+        5000,
+      );
+      const router = new ManagedManualCloseRouter(
+        db,
+        directory,
+        ops,
+        async (tradeId, userId) => {
+          const row = await db.query(
+            "UPDATE trading.trades SET status='CLOSED' WHERE id=$1 AND user_id=$2 AND status='OPEN' RETURNING id",
+            [tradeId, userId],
+          );
+          if (row.length !== 1) throw Error('FIXTURE_CLOSE_REFUSED');
+          await db.query('INSERT INTO trading.fixture_manual_close VALUES($1,$2,$3)', [
+            tradeId,
+            identity.instanceId,
+            process.pid,
+          ]);
+          if (m.lostAck) throw Error('FIXTURE_LOST_CLOSE_ACK');
+          return { id: tradeId, pid: process.pid };
+        },
+        (route, command) => transport.forward(route, command),
+      );
+      return transport.runOwnedCycle((command) => router.acceptTrusted(command));
     }
     case 'retire':
       await directory.retire();

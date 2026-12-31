@@ -6,6 +6,7 @@ describe('managed runtime host exact service composition', () => {
     const runtime = {
       startReadReady: jest.fn().mockImplementation(async (cycles) => {
         await cycles.reconcile();
+        await cycles.manualClose.run();
         await cycles.scan.run();
         await cycles.vpsScanner.run();
         await cycles.paperMark.run();
@@ -47,6 +48,9 @@ describe('managed runtime host exact service composition', () => {
     const drawdown = {
       getManagedCycle: jest.fn().mockReturnValue({ intervalMs: 15000, run: jest.fn() }),
     };
+    const manual = {
+      getManagedCycle: jest.fn().mockReturnValue({ intervalMs: 200, run: jest.fn() }),
+    };
     const host = new ManagedRuntimeHost(
       runtime as never,
       reconcile as never,
@@ -59,10 +63,12 @@ describe('managed runtime host exact service composition', () => {
       paper as never,
       parity as never,
       drawdown as never,
+      manual as never,
     );
     expect(runtime.startReadReady).not.toHaveBeenCalled();
     await host.startReadReady();
     expect(reconcile.runManagedCycle).toHaveBeenCalledTimes(1);
+    expect(manual.getManagedCycle().run).toHaveBeenCalledTimes(1);
     expect(scan.getManagedCycle().run).toHaveBeenCalledTimes(1);
     expect(vpsScanner.getManagedCycle().run).toHaveBeenCalledTimes(1);
     expect(paperCycles.mark.run).toHaveBeenCalledTimes(1);

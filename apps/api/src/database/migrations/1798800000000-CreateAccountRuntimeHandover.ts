@@ -288,6 +288,119 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       END $$
     `);
     await q.query(`
+      CREATE TABLE trading.account_runtime_manual_close_commands (
+        request_id uuid PRIMARY KEY,
+        sender_instance uuid NOT NULL,
+        sender_source_sha text NOT NULL,
+        recipient_instance uuid NOT NULL,
+        recipient_source_sha text NOT NULL,
+        generation bigint NOT NULL CHECK(generation>=1),
+        user_id uuid NOT NULL,
+        broker_connection_id uuid NOT NULL REFERENCES trading.account_runtime_ownership(broker_connection_id),
+        trade_id uuid NOT NULL REFERENCES trading.trades(id),
+        status text NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','CLAIMED','COMPLETED','UNKNOWN')),
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        expires_at timestamptz NOT NULL DEFAULT clock_timestamp()+interval '15 seconds',
+        claimed_at timestamptz,
+        completed_at timestamptz,
+        result jsonb,
+        CHECK(sender_instance<>recipient_instance),
+        CHECK((status='PENDING')=(claimed_at IS NULL)),
+        CHECK((status IN ('COMPLETED','UNKNOWN'))=(completed_at IS NOT NULL)),
+        CHECK((status='COMPLETED')=(result IS NOT NULL)),
+        FOREIGN KEY(sender_instance,sender_source_sha) REFERENCES trading.account_runtime_workers(instance_id,source_sha),
+        FOREIGN KEY(recipient_instance,recipient_source_sha) REFERENCES trading.account_runtime_workers(instance_id,source_sha)
+      )
+    `);
+    await q.query(`
+      CREATE INDEX runtime_manual_close_pending_idx ON trading.account_runtime_manual_close_commands(recipient_instance,created_at)
+        WHERE status='PENDING'
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.enqueue_runtime_manual_close(
+        request uuid, sender uuid, sender_sha text, recipient uuid, recipient_sha text, expected_generation bigint,
+        account_user uuid, account uuid, trade_ref uuid
+      ) RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        -- The existing private application database is the transport, not a
+        -- new network endpoint. Both process identities must be registered
+        -- and fresh. Authenticated user is derived by the ingress controller.
+        PERFORM 1 FROM trading.account_runtime_workers w WHERE w.instance_id=sender AND w.source_sha=sender_sha
+          AND w.state='READ_READY' AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
+        IF NOT FOUND OR sender=recipient THEN RAISE EXCEPTION 'Runtime command sender refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_workers w WHERE w.instance_id=recipient AND w.source_sha=recipient_sha
+          AND w.state='READ_READY' AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command recipient refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_ownership o
+          JOIN broker.broker_connections b ON b.id=o.broker_connection_id AND b.user_id=account_user AND b.deleted_at IS NULL
+          JOIN trading.trades t ON t.broker_connection_id=b.id AND t.user_id=b.user_id
+          WHERE o.broker_connection_id=account AND o.owner_instance=recipient AND o.owner_source_sha=recipient_sha
+            AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED')
+            AND t.id=trade_ref AND t.status::text='OPEN' FOR SHARE OF o,b,t;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command route refused' USING ERRCODE='PHO01'; END IF;
+        INSERT INTO trading.account_runtime_manual_close_commands
+          (request_id,sender_instance,sender_source_sha,recipient_instance,recipient_source_sha,generation,user_id,broker_connection_id,trade_id)
+          VALUES(request,sender,sender_sha,recipient,recipient_sha,expected_generation,account_user,account,trade_ref)
+          ON CONFLICT(request_id) DO NOTHING;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command replay refused' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.claim_runtime_manual_close(request uuid, worker uuid, source text, expected_generation bigint)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE c trading.account_runtime_manual_close_commands%ROWTYPE;
+      BEGIN
+        SELECT * INTO c FROM trading.account_runtime_manual_close_commands WHERE request_id=request
+          AND recipient_instance=worker AND recipient_source_sha=source AND generation=expected_generation
+          AND status='PENDING' AND expires_at>=clock_timestamp();
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command claim unavailable' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_workers w WHERE w.instance_id=c.sender_instance AND w.source_sha=c.sender_source_sha
+          AND w.state='READ_READY' AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command sender no longer ready' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_workers w WHERE w.instance_id=worker AND w.source_sha=source
+          AND w.state='READ_READY' AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command claimant not ready' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_ownership o JOIN broker.broker_connections b
+          ON b.id=o.broker_connection_id AND b.user_id=c.user_id AND b.deleted_at IS NULL
+          JOIN trading.trades t ON t.broker_connection_id=b.id AND t.user_id=b.user_id
+          WHERE o.broker_connection_id=c.broker_connection_id AND o.owner_instance=worker AND o.owner_source_sha=source
+            AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED')
+            AND t.id=c.trade_id AND t.status::text='OPEN' FOR UPDATE OF o;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command ownership changed' USING ERRCODE='PHO01'; END IF;
+        -- Atomically pin the same generation before the recipient can act.
+        -- An uncertain claim is never replayed; its durable work receipt
+        -- prevents transfer until completion/reconciliation.
+        PERFORM trading.begin_account_runtime_work(c.broker_connection_id,worker,expected_generation,request);
+        UPDATE trading.account_runtime_manual_close_commands SET status='CLAIMED',claimed_at=clock_timestamp()
+          WHERE request_id=request AND recipient_instance=worker AND recipient_source_sha=source AND generation=expected_generation
+            AND status='PENDING' AND expires_at>=clock_timestamp();
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command already claimed or expired' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.finish_runtime_manual_close(request uuid, worker uuid, source text, expected_generation bigint, outcome text, response jsonb)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE c trading.account_runtime_manual_close_commands%ROWTYPE;
+      BEGIN
+        SELECT * INTO c FROM trading.account_runtime_manual_close_commands WHERE request_id=request
+          AND recipient_instance=worker AND recipient_source_sha=source AND generation=expected_generation AND status='CLAIMED';
+        IF NOT FOUND OR (outcome='COMPLETED' AND (jsonb_typeof(response) IS DISTINCT FROM 'object'
+            OR response->>'id' IS DISTINCT FROM c.trade_id::text OR octet_length(response::text)>32768))
+          OR (outcome='UNKNOWN' AND response IS NOT NULL) OR (outcome IN ('COMPLETED','UNKNOWN')) IS NOT TRUE THEN
+          RAISE EXCEPTION 'Runtime command completion refused' USING ERRCODE='PHO01';
+        END IF;
+        -- Release the exact outer work only after terminal response is
+        -- durable, in the same transaction. No provider receipt is released.
+        PERFORM trading.finish_account_runtime_work(c.broker_connection_id,worker,expected_generation,request);
+        UPDATE trading.account_runtime_manual_close_commands SET status=outcome,result=response,completed_at=clock_timestamp()
+          WHERE request_id=request AND recipient_instance=worker AND recipient_source_sha=source AND generation=expected_generation AND status='CLAIMED';
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command completion changed' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
       CREATE TABLE trading.account_runtime_operation_receipts (
         broker_connection_id uuid NOT NULL REFERENCES trading.account_runtime_ownership(broker_connection_id),
         operation_id uuid NOT NULL,
@@ -1201,6 +1314,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
             AND generation = expected_generation AND phase = 'PREPARED' AND candidate_instance = candidate
             AND active_work_count = 0 AND NOT EXISTS (SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.status='OPEN')
             AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_emergency_targets e WHERE e.broker_connection_id=account AND e.status<>'SETTLED')
+            AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_manual_close_commands c WHERE c.broker_connection_id=account AND c.status='PENDING' AND c.expires_at>=clock_timestamp())
             AND candidate_observed_at BETWEEN clock_timestamp() - interval '15 seconds' AND clock_timestamp();
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime drain refused' USING ERRCODE = 'PHO01'; END IF;
         RETURN true;

@@ -2455,6 +2455,69 @@ describe('account runtime handover — real PostgreSQL', () => {
     await oldEmergency.runOwnedCycle(closeA);
     expect(closeA).toHaveBeenCalledTimes(1);
   });
+  it('routes a durable local manual-close command between independent PostgreSQL sessions, claims once and pins handover', async () => {
+    const f = await orderFixture('CLOSE');
+    const id = randomUUID();
+    const enqueue = (request = id, user = fixtureUser, source = oldSha, generation = 1) =>
+      fn(b, 'enqueue_runtime_manual_close', [
+        request,
+        candidate,
+        newSha,
+        owner,
+        source,
+        generation,
+        user,
+        account,
+        f.trade,
+      ]);
+    await expect(enqueue(id, otherUser)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(enqueue(id, fixtureUser, newSha)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(enqueue(id, fixtureUser, oldSha, 2)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(enqueue()).resolves.toEqual([{ result: true }]);
+    await expect(enqueue()).rejects.toMatchObject({ code: 'PHO01' });
+    await prepare();
+    await expect(drain()).rejects.toMatchObject({ code: 'PHO01' });
+    const claim = (worker = owner, generation = 1) =>
+      fn(a, 'claim_runtime_manual_close', [id, worker, oldSha, generation]);
+    await expect(claim(candidate)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(claim(owner, 2)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(claim()).resolves.toEqual([{ result: true }]);
+    await expect(claim()).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(drain()).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      fn(b, 'finish_runtime_manual_close', [
+        id,
+        candidate,
+        newSha,
+        1,
+        'COMPLETED',
+        JSON.stringify({ id: f.trade }),
+      ]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      fn(a, 'finish_runtime_manual_close', [id, owner, oldSha, 1, 'UNKNOWN', null]),
+    ).resolves.toEqual([{ result: true }]);
+    await expect(
+      fn(a, 'finish_runtime_manual_close', [
+        id,
+        owner,
+        oldSha,
+        1,
+        'COMPLETED',
+        JSON.stringify({ id: f.trade }),
+      ]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    expect(
+      await query(
+        'SELECT status FROM trading.account_runtime_manual_close_commands WHERE request_id=$1',
+        [id],
+      ),
+    ).toEqual([{ status: 'UNKNOWN' }]);
+    await drain();
+    await freshCandidateProof();
+    await expect(transfer()).resolves.toEqual([{ result: '2' }]);
+    await expect(claim()).rejects.toMatchObject({ code: 'PHO01' });
+  });
   it('rehearses two independent process owners with shared fake broker, partial account handover, routed protection and lost ACK', async () => {
     await query(
       'CREATE TABLE trading.fixture_broker_positions (account uuid PRIMARY KEY,position_id text,instrument text,direction text,lot_size numeric,open_price numeric,stop_value numeric,target_value numeric)',
@@ -2609,6 +2672,50 @@ describe('account runtime handover — real PostgreSQL', () => {
           'SELECT count(*)::int AS count FROM trading.fixture_broker_positions WHERE stop_value=1.09 AND target_value=1.12',
         ),
       ).toEqual([{ count: 2 }]);
+      await query(
+        'CREATE TABLE trading.fixture_manual_close(trade_id uuid PRIMARY KEY,worker uuid,pid integer)',
+      );
+      const waitForCommand = async (trade: string) => {
+        for (let i = 0; i < 100; i++) {
+          if (
+            (
+              await query(
+                "SELECT request_id FROM trading.account_runtime_manual_close_commands WHERE trade_id=$1 AND status='PENDING'",
+                [trade],
+              )
+            ).length === 1
+          )
+            return;
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        throw Error('fixture close not enqueued');
+      };
+      // The ingress is on the old process, but the new owner alone receives
+      // the actual database-routed command. Both processes are still real OS
+      // processes; the close callback is synthetic and touches no provider.
+      const routed = old.call('manual-close-forward', { userId: fixtureUser, tradeId: trades[0] });
+      await waitForCommand(trades[0]);
+      expect(await next.call('manual-close-poll')).toBe(1);
+      expect(await routed).toEqual({ id: trades[0], pid: pids[1] });
+      const uncertain = old.call('manual-close-forward', {
+        userId: fixtureUser,
+        tradeId: trades[1],
+      });
+      const uncertainty = expect(uncertain).rejects.toThrow('RUNTIME_MANUAL_CLOSE_OUTCOME_UNKNOWN');
+      await waitForCommand(trades[1]);
+      expect(await next.call('manual-close-poll', { lostAck: true })).toBe(1);
+      await uncertainty;
+      expect(await next.call('manual-close-poll')).toBe(0);
+      expect(await query('SELECT trade_id,worker,pid FROM trading.fixture_manual_close')).toEqual(
+        expect.arrayContaining(
+          trades.map((trade) => ({ trade_id: trade, worker: newId, pid: pids[1] })),
+        ),
+      );
+      expect(
+        await query(
+          'SELECT status FROM trading.account_runtime_manual_close_commands ORDER BY status',
+        ),
+      ).toEqual([{ status: 'COMPLETED' }, { status: 'UNKNOWN' }]);
       await old.call('retire');
       expect(
         await query('SELECT state FROM trading.account_runtime_workers WHERE instance_id=$1', [
