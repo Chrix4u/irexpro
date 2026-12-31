@@ -1,3 +1,5 @@
+import { useNativeTheme, useThemedStyles } from "../lib/use-native-theme";
+import { themeColor } from "../lib/native-theme";
 /**
  * BrokerScreen — mobile broker catalog + connection flow (Sprint 51 PR-8,
  * Directive §AE/§AF/§AU — mobile phases M5/M6).
@@ -69,12 +71,20 @@ import {
 const ENVIRONMENT_OPTIONS: ReadonlyArray<"DEMO" | "LIVE"> = ["DEMO", "LIVE"];
 
 export default function BrokerScreen() {
+  const styles = useThemedStyles(baseStyles);
+  const theme = useNativeTheme();
+
   const [registry, setRegistry] = useState<BrokerRegistryEntry[]>([]);
   const [connections, setConnections] = useState<BrokerConnectionView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [selectedNewBrokerId, setSelectedNewBrokerId] = useState<string | null>(null);
+  // Re-resolve against the current catalog and fail closed on a failed refresh.
+  const newBrokerChoices = error ? [] : registry.filter(entry => showInNewBrokerCatalog(entry) && isConnectableEntry(entry));
+  const selectedNewBroker = newBrokerChoices.find(({ id }) => id === selectedNewBrokerId);
 
   const [connectTarget, setConnectTarget] =
     useState<BrokerRegistryEntry | null>(null);
@@ -261,7 +271,7 @@ export default function BrokerScreen() {
   if (loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator color="#14b8a6" />
+        <ActivityIndicator color={themeColor("#14b8a6", "text", theme)} />
         <Text style={styles.muted}>Loading broker catalog…</Text>
       </View>
     );
@@ -279,7 +289,7 @@ export default function BrokerScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor="#14b8a6"
+            tintColor={themeColor("#14b8a6", "text", theme)}
           />
         }
       >
@@ -316,6 +326,54 @@ export default function BrokerScreen() {
             <Text style={styles.primaryButtonText}>Find a cTrader broker</Text>
           </Pressable>
         </View>
+
+        <View style={styles.card}>
+          <Text accessibilityRole="header" style={styles.cardTitle}>Connect a new broker account</Text>
+          {newBrokerChoices.some(entry => entry.id === "paper-broker") && (
+            <Text style={styles.muted}>Paper Broker is simulated and a good starting point.</Text>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={selectedNewBroker ? `Selected broker: ${selectedNewBroker.name}. Change broker` : "Select a broker"}
+            accessibilityState={{ expanded: pickerOpen, disabled: newBrokerChoices.length === 0 }}
+            disabled={newBrokerChoices.length === 0}
+            style={[styles.secondaryButton, newBrokerChoices.length === 0 && styles.buttonDisabled]}
+            onPress={() => setPickerOpen(!pickerOpen)}
+          >
+            <Text style={styles.secondaryButtonText}>
+              {selectedNewBroker?.name ?? "Select a broker"} {pickerOpen ? "▴" : "▾"}
+            </Text>
+          </Pressable>
+          {pickerOpen && newBrokerChoices.map((entry) => (
+            <Pressable
+              key={entry.id}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selectedNewBroker?.id === entry.id }}
+              onPress={() => {
+                setSelectedNewBrokerId(entry.id);
+                setPickerOpen(false);
+              }}
+              style={styles.secondaryButton}
+            >
+              <Text style={styles.secondaryButtonText}>{entry.name}</Text>
+            </Pressable>
+          ))}
+          {newBrokerChoices.length === 0 && (
+            <Text style={styles.mutedSmall}>No broker is currently available to connect. Refresh to check again.</Text>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !selectedNewBroker }}
+            disabled={!selectedNewBroker}
+            style={[styles.primaryButton, !selectedNewBroker && styles.buttonDisabled]}
+            onPress={() => {
+              if (selectedNewBroker) setConnectTarget(selectedNewBroker);
+            }}
+          >
+            <Text style={styles.primaryButtonText}>Continue to connect</Text>
+          </Pressable>
+        </View>
+
         <Text style={styles.sectionTitle}>Your connections</Text>
         {connections.length === 0 ? (
           <View style={styles.card}>
@@ -363,7 +421,7 @@ export default function BrokerScreen() {
               <Text
                 style={[
                   styles.verificationLabel,
-                  { color: verificationLabelColor(verificationLabel) },
+                  { color: themeColor(verificationLabelColor(verificationLabel), "text", theme) },
                 ]}
               >
                 {verificationLabel}
@@ -489,8 +547,8 @@ export default function BrokerScreen() {
                     style={[
                       styles.statusBadge,
                       {
-                        color: presentation.color,
-                        borderColor: presentation.color,
+                        color: themeColor(presentation.color, "text", theme),
+                        borderColor: themeColor(presentation.color, "border", theme),
                       },
                     ]}
                     numberOfLines={2}
@@ -506,7 +564,7 @@ export default function BrokerScreen() {
               <Text
                 style={[
                   styles.verificationLabel,
-                  { color: verificationLabelColor(verificationLabel) },
+                  { color: themeColor(verificationLabelColor(verificationLabel), "text", theme) },
                 ]}
               >
                 {verificationLabel}
@@ -624,6 +682,9 @@ const BROKER_DIRECTORY = [
   {name:"FxPro", href:"https://ctrader.com/brokers/FxPro", icon:require("../../assets/brokers/fxpro.png")},
 ] as const;
 function MobileBrokerDirectory({onClose}:{onClose:()=>void}) {
+  const styles = useThemedStyles(baseStyles);
+  const theme = useNativeTheme();
+
   const [query,setQuery] = useState("");
   const [error,setError] = useState<string|null>(null);
   async function open(url:string) {
@@ -638,7 +699,7 @@ function MobileBrokerDirectory({onClose}:{onClose:()=>void}) {
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{paddingBottom:36,gap:12}}>
         <Text style={styles.muted}>Check your country eligibility, fees and broker terms. This list is informational; cTrader compatibility does not establish iRexPro LIVE certification.</Text>
-        <TextInput accessibilityLabel="Search brokers" placeholder="Search brokers" placeholderTextColor={palette.muted} value={query} onChangeText={setQuery} style={styles.input} />
+        <TextInput accessibilityLabel="Search brokers" placeholder="Search brokers" placeholderTextColor={themeColor(palette.muted, "text", theme)} value={query} onChangeText={setQuery} style={styles.input} />
         {error ? <Banner variant="error">{error}</Banner> : null}
         {BROKER_DIRECTORY.filter(b => b.name.toLowerCase().includes(query.trim().toLowerCase())).map(b => <View key={b.name} style={styles.card}>
           <View style={{flexDirection:"row",gap:12,alignItems:"center"}}><Image source={b.icon} style={{width:52,height:52,borderRadius:10}} accessible={false}/><Text style={[styles.cardTitle,{flex:1}]}>{b.name}</Text></View>
@@ -669,6 +730,9 @@ function ConnectFlowModal({
   onClose: () => void;
   onConnected: () => Promise<void>;
 }) {
+  const styles = useThemedStyles(baseStyles);
+  const theme = useNativeTheme();
+
   const isOAuthBroker = entry.authenticationType === "OAUTH";
   const mobileReadiness = mobileConnectionReadiness(entry);
   const runtimeReady = mobileReadiness?.ready !== false;
@@ -980,7 +1044,7 @@ function ConnectFlowModal({
                     onPress={() => void startOAuth()}
                   >
                     {oauthBusy === "start" ? (
-                      <ActivityIndicator color="#ffffff" />
+                      <ActivityIndicator color={themeColor("#ffffff", "text", theme)} />
                     ) : (
                       <Text style={styles.primaryButtonText}>
                         Authorize with cTrader ID
@@ -1034,7 +1098,7 @@ function ConnectFlowModal({
                       >
                         {oauthBusy === "link" &&
                         option.selectable ? (
-                          <ActivityIndicator size="small" color="#ffffff" />
+                          <ActivityIndicator size="small" color={themeColor("#ffffff", "text", theme)} />
                         ) : (
                           <Text style={styles.primaryButtonText}>
                             {option.selectable ? "Link" : "N/A"}
@@ -1158,7 +1222,7 @@ function ConnectFlowModal({
                 onPress={() => void submit()}
               >
                 {busy ? (
-                  <ActivityIndicator color="#ffffff" />
+                  <ActivityIndicator color={themeColor("#ffffff", "text", theme)} />
                 ) : (
                   <Text style={styles.primaryButtonText}>Test & connect</Text>
                 )}
@@ -1181,7 +1245,7 @@ function ConnectFlowModal({
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: palette.bg },
   scrollContent: { paddingHorizontal: 18, paddingTop: 14, paddingBottom: 64 },
   eyebrow: { color: palette.accent, fontSize: 9, fontWeight: "900", letterSpacing: 1.15, marginBottom: 6 },

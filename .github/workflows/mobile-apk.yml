@@ -138,6 +138,16 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
 
+      - name: Verify bundled workspace parity
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          apk='apps/mobile/android/app/build/outputs/apk/release/app-release.apk'
+          bundle="$(mktemp)"
+          trap 'rm -f "$bundle"' EXIT
+          unzip -p "$apk" assets/index.android.bundle > "$bundle"
+          node apps/mobile/scripts/verify-native-workspace-bundle.cjs "$bundle"
+
       - name: Prepare preview artifact
         id: artifact
         shell: bash

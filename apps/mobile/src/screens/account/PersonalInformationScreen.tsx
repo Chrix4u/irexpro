@@ -1,3 +1,4 @@
+import { useThemedStyles } from "../../lib/use-native-theme";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -59,6 +60,8 @@ export default function PersonalInformationScreen({
   onBack: () => void;
   refreshIdentity: () => Promise<void>;
 }) {
+  const styles = useThemedStyles(baseStyles);
+
   const [view, setView] = useState<MyProfileView | null>(null);
   const [values, setValues] = useState<ProfileFieldValues | null>(null);
   const [phase, setPhase] = useState<LoadPhase>('loading');
@@ -409,7 +412,7 @@ export default function PersonalInformationScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: palette.bg },
   scrollView: { flex: 1 },
   content: { padding: 20, paddingBottom: 40 },
