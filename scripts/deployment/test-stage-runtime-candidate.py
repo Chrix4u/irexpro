@@ -65,8 +65,7 @@ class CandidateLayoutTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already exists"):
             installer.stage("a" * 40, self.root, self.root, self.archive, self.root)
 
-    def test_bound_install_complete_layout(self):
-        sha = "a" * 40
+    def make_bound_layout(self, sha, missing=()):
         node, ai = self.root / "node", self.root / "ai"
         roots = {"node": node, "ai": ai}
         for kind, root in roots.items():
@@ -93,6 +92,8 @@ class CandidateLayoutTests(unittest.TestCase):
                 # bundle (hosted layout integration contract).
                 if name == "api.tar.gz":
                     for path in installer.API_MAINTENANCE:
+                        if path in missing:
+                            continue
                         item = tarfile.TarInfo(path)
                         item.size = 2
                         archive.addfile(item, io.BytesIO(b"ok"))
@@ -105,6 +106,11 @@ class CandidateLayoutTests(unittest.TestCase):
                 for name in sorted(installer.binder.COMPONENTS[kind])))
         manifest = self.root / "manifest.json"
         manifest.write_text(json.dumps(installer.binder.bind(sha, node, ai)))
+        return node, ai, manifest
+
+    def test_bound_install_complete_layout(self):
+        sha = "a" * 40
+        node, ai, manifest = self.make_bound_layout(sha)
         release = self.root / "release"
         plan = installer.stage(sha, node, ai, manifest, release)
         self.assertEqual(set(plan["services"]), set(installer.LAYOUT))
@@ -112,6 +118,33 @@ class CandidateLayoutTests(unittest.TestCase):
         self.assertEqual(plan["status"], "CANDIDATE_ONLY_NOT_DEPLOYABLE")
         for relative in installer.API_MAINTENANCE:
             self.assertTrue((release / "api" / relative).is_file(), relative)
+
+    def test_pinned_predecessor_only_relaxes_new_renderer_in_rehearsal(self):
+        sha = "df44dc922f579d441f277c91c878a3c72a79659b"
+        renderer = "maintenance/managed-proxy-render.py"
+        node, ai, manifest = self.make_bound_layout(sha, (renderer,))
+        with self.assertRaisesRegex(ValueError, "maintenance bundle incomplete: " + renderer):
+            installer.stage(sha, node, ai, manifest, self.root / "strict")
+        plan = installer.stage(sha, node, ai, manifest, self.root / "predecessor",
+                               rehearsal_predecessor=True)
+        self.assertEqual(plan["status"], "CANDIDATE_ONLY_NOT_DEPLOYABLE")
+        self.assertFalse((self.root / "predecessor/api" / renderer).exists())
+
+    def test_rehearsal_cannot_relax_other_revision(self):
+        sha = "a" * 40
+        node, ai, manifest = self.make_bound_layout(sha, ("maintenance/managed-proxy-render.py",))
+        with self.assertRaisesRegex(ValueError, "pinned predecessor"):
+            installer.stage(sha, node, ai, manifest, self.root / "unapproved",
+                            rehearsal_predecessor=True)
+
+    def test_pinned_predecessor_still_requires_existing_maintenance(self):
+        sha = "df44dc922f579d441f277c91c878a3c72a79659b"
+        missing = "maintenance/maintenance-verify.cjs"
+        node, ai, manifest = self.make_bound_layout(
+            sha, ("maintenance/managed-proxy-render.py", missing))
+        with self.assertRaisesRegex(ValueError, "maintenance bundle incomplete: " + missing):
+            installer.stage(sha, node, ai, manifest, self.root / "incomplete",
+                            rehearsal_predecessor=True)
 
     def test_api_component_without_maintenance_bundle_refused(self):
         sha = "b" * 40
