@@ -35,6 +35,9 @@ API_MAINTENANCE = ("maintenance/production-maintenance-orchestrator.cjs",
                    "maintenance/verify-hosted-maintenance-layout.py",
                    "maintenance/managed-proxy-render.py",
                    "maintenance/MAINTENANCE_RUNTIME.json")
+# This exact signed predecessor predates the managed renderer. Its historic
+# layout contract is accepted solely by disposable rollback rehearsal.
+PINNED_REHEARSAL_PREDECESSOR = "df44dc922f579d441f277c91c878a3c72a79659b"
 BLOCKED = {".git", ".env", ".env.local", ".env.production",
            ".env.production.local", ".npmrc", ".venv"}
 
@@ -71,9 +74,11 @@ def extract_component(archive, destination):
                 raise ValueError("unexpected extracted file type")
 
 
-def stage(sha, node, ai, manifest, release):
+def stage(sha, node, ai, manifest, release, *, rehearsal_predecessor=False):
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("full source revision required")
+    if rehearsal_predecessor and sha != PINNED_REHEARSAL_PREDECESSOR:
+        raise ValueError("exact pinned predecessor required for rehearsal compatibility")
     release = Path(release)
     if release.exists() or release.is_symlink():
         raise ValueError("release destination already exists")
@@ -89,6 +94,8 @@ def stage(sha, node, ai, manifest, release):
         if not (target / entrypoint).is_file() or not (target / required).exists():
             raise ValueError("incomplete installed component: " + component)
     for relative in API_MAINTENANCE:
+        if rehearsal_predecessor and relative == "maintenance/managed-proxy-render.py":
+            continue
         if not (release / "api" / relative).is_file():
             raise ValueError("authenticated maintenance bundle incomplete: " + relative)
     # Mark completion only after every component has passed validation.
@@ -122,13 +129,17 @@ def main():
     parser.add_argument("--ai", required=True, type=Path)
     parser.add_argument("--manifest", required=True, type=Path)
     parser.add_argument("--release", required=True, type=Path)
+    parser.add_argument("--rehearsal-predecessor", action="store_true")
     args = parser.parse_args()
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     parent = args.release.parent.resolve(strict=True)
     if (parent.parent != root or not parent.name.startswith("irexpro-schema.")
             or args.release.name != args.sha):
         raise SystemExit("unexpected candidate staging location")
-    stage(args.sha, args.node, args.ai, args.manifest, args.release)
+    if args.rehearsal_predecessor and os.environ.get("PRIOR_SHA") != args.sha:
+        raise SystemExit("exact rehearsal predecessor environment required")
+    stage(args.sha, args.node, args.ai, args.manifest, args.release,
+          rehearsal_predecessor=args.rehearsal_predecessor)
     print("Clean candidate layout PASS (not a production installation)")
 
 
