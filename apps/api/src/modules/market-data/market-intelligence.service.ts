@@ -1,8 +1,9 @@
-import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException, Optional } from '@nestjs/common';
 import { AuditAction } from '../../common/enums/audit-action.enum';
 import { BrokerService } from '../broker/broker.service';
 import { BrokerConnectionStatus } from '../broker/interfaces/broker-adapter.interface';
 import { CredentialEncryptionService } from '../broker/services/credential-encryption.service';
+import { ManagedBrokerReadRelay } from '../broker/services/managed-broker-read-relay';
 import { LivePaperMarketDataService } from '../broker/services/live-paper-market-data.service';
 import { BrokerCredentialLifecycle } from '../broker/authorization/broker-credential-status';
 import { CTRADER_FAMILY_BROKER_IDS } from '../broker/registry/broker-catalog';
@@ -69,6 +70,7 @@ export class MarketIntelligenceService {
     private readonly auditService: AuditService,
     private readonly livePaperMarket: LivePaperMarketDataService,
     private readonly providerQuoteStore: ProviderQuoteCandleStoreService,
+    @Optional() private readonly managedReadRelay?: ManagedBrokerReadRelay,
   ) {}
 
   async getSnapshot(
@@ -117,6 +119,23 @@ export class MarketIntelligenceService {
       const scannerOwned = this.livePaperMarket.isLiveConnection(connection.id);
       try {
         if (scannerOwned) {
+          if (this.managedReadRelay?.enabled) {
+            const view = await this.managedReadRelay.scannerView(
+              connection,
+              instrument,
+              timeframe,
+              query.limit,
+            );
+            return await this.buildSnapshot(
+              userId,
+              connection.id,
+              instrument,
+              timeframe,
+              query.limit,
+              view.quote,
+              view.candles,
+            );
+          }
           // Trader charts are read-only. Use the fast Deriv mark + causal M1-derived
           // candles directly from the exact scanner-owned cache. Never route this
           // view through getCurrentPriceForConnection(), which is deliberately the

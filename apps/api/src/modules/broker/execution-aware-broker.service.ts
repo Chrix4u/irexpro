@@ -24,6 +24,7 @@ import {
   MANAGED_CREDENTIAL_ROTATION_PORT,
   type ManagedCredentialRotationPort,
 } from '../execution/runtime-handover/managed-credential-rotation-port';
+import { ManagedBrokerReadRelay } from './services/managed-broker-read-relay';
 import { GrantInvalidationService } from '../execution-authority/grant-invalidation.service';
 
 /**
@@ -59,6 +60,7 @@ export class ExecutionAwareBrokerService extends BrokerService {
     @Optional()
     @Inject(MANAGED_CREDENTIAL_ROTATION_PORT)
     managedCredentialRotation?: ManagedCredentialRotationPort,
+    @Optional() managedReadRelay?: ManagedBrokerReadRelay,
   ) {
     super(
       connectionRepo,
@@ -76,6 +78,7 @@ export class ExecutionAwareBrokerService extends BrokerService {
       runtimeOrderOperations,
       runtimeDirectory,
       managedCredentialRotation,
+      managedReadRelay,
     );
   }
 

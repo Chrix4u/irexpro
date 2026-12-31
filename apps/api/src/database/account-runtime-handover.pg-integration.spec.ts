@@ -1,3 +1,4 @@
+import { ManagedBrokerReadRelay } from '../modules/broker/services/managed-broker-read-relay';
 import { AccountRuntimeWorkerDirectory } from '../modules/execution/runtime-handover/account-runtime-worker-directory';
 import { CreateDemoProfitStopAmendmentIntents1795082400000 } from './migrations/1795082400000-CreateDemoProfitStopAmendmentIntents';
 import { randomUUID } from 'crypto';
@@ -183,6 +184,87 @@ describe('account runtime handover — real PostgreSQL', () => {
   });
   afterAll(async () => {
     if (db?.isInitialized) await db.destroy();
+  });
+
+  it('relays a typed broker read through real owner generation work and removes the transient row', async () => {
+    const sourceDir = new AccountRuntimeWorkerDirectory(
+      { query },
+      { instanceId: candidate, sourceSha: newSha },
+    );
+    const ownerDir = new AccountRuntimeWorkerDirectory(
+      { query },
+      { instanceId: owner, sourceSha: oldSha },
+    );
+    const sourceOps = new OrderRuntimeOperationService(candidate, { query });
+    const ownerOps = new OrderRuntimeOperationService(owner, { query });
+    const conn = { id: account, userId: fixtureUser, credentialGeneration: 0, status: 'CONNECTED' };
+    const route = await sourceDir.route(fixtureUser, account);
+    expect(route).toEqual({ instanceId: owner, sourceSha: oldSha, generation: 1 });
+    const spec = {
+      symbol: 'EURUSD',
+      description: 'Synthetic FX',
+      digits: 5,
+      minLot: '0.01',
+      maxLot: '1',
+      lotStep: '0.01',
+      contractSize: '100000',
+    };
+    const read = jest.fn(async () => {
+      expect(ownerOps.hasCurrentAccountWork(account)).toBe(true);
+      return [{ ...spec, apiKey: 'must-not-cross' }];
+    });
+    const module = {
+      get: () => ({
+        findConnectionById: async () => conn,
+        getSupportedInstrumentsForConnection: read,
+      }),
+    };
+    const sender = new ManagedBrokerReadRelay(
+      { query } as never,
+      module as never,
+      sourceDir,
+      sourceOps,
+    );
+    const receiver = new ManagedBrokerReadRelay(
+      { query } as never,
+      module as never,
+      ownerDir,
+      ownerOps,
+    );
+    const pending = sender.request(conn as never, route!, { kind: 'INSTRUMENTS' });
+    const observed = pending.then(
+      (v) => ({ v }),
+      (e) => ({ e }),
+    );
+    let queued = false;
+    for (let i = 0; i < 100; i++) {
+      if (
+        (await query('SELECT count(*)::int n FROM trading.account_runtime_broker_reads'))[0].n === 1
+      ) {
+        queued = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(queued).toBe(true);
+    await receiver.run();
+    expect(await observed).toEqual({ v: [spec] });
+    expect(read).toHaveBeenCalledWith(fixtureUser, account);
+    expect(
+      (await query('SELECT count(*)::int n FROM trading.account_runtime_broker_reads'))[0].n,
+    ).toBe(0);
+    expect(
+      (
+        await query(
+          "SELECT count(*)::int n FROM trading.account_runtime_work_claims WHERE broker_connection_id=$1 AND status='FINISHED'",
+          [account],
+        )
+      )[0].n,
+    ).toBe(1);
+    await expect(
+      sender.request({ ...conn, userId: otherUser } as never, route!, { kind: 'INSTRUMENTS' }),
+    ).rejects.toThrow();
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it('fences flat-only broker lifecycle work, refuses exposure and verifies terminal deletion', async () => {

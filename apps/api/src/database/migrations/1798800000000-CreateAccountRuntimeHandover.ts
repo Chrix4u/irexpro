@@ -2439,6 +2439,29 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
             AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account))
       $$
     `);
+    await q.query(`
+      CREATE TABLE trading.account_runtime_broker_reads (
+        id uuid PRIMARY KEY,
+        connection_id uuid NOT NULL REFERENCES broker.broker_connections(id),
+        user_id uuid NOT NULL,
+        generation bigint NOT NULL CHECK(generation>0),
+        credential_generation integer NOT NULL CHECK(credential_generation>=0),
+        sender_instance uuid NOT NULL,
+        sender_source text NOT NULL,
+        owner_instance uuid NOT NULL,
+        owner_source text NOT NULL,
+        request jsonb NOT NULL CHECK(octet_length(request::text)<=4096),
+        state text NOT NULL DEFAULT 'PENDING' CHECK(state IN ('PENDING','CLAIMED','DONE','FAILED')),
+        result jsonb CHECK(octet_length(result::text)<=524288),
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        expires_at timestamptz NOT NULL DEFAULT clock_timestamp()+interval '20 seconds',
+        FOREIGN KEY(sender_instance,sender_source) REFERENCES trading.account_runtime_workers(instance_id,source_sha),
+        FOREIGN KEY(owner_instance,owner_source) REFERENCES trading.account_runtime_workers(instance_id,source_sha),
+        CHECK(sender_instance<>owner_instance)
+      );
+      CREATE INDEX idx_runtime_broker_reads_pending ON trading.account_runtime_broker_reads(owner_instance,state,created_at);
+      CREATE INDEX idx_runtime_broker_reads_expiry ON trading.account_runtime_broker_reads(expires_at);
+    `);
   }
 
   async down(_q: QueryRunner): Promise<void> {

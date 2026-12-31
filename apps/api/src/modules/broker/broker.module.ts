@@ -28,6 +28,7 @@ import { DirectMt5Adapter } from './adapters/direct-mt5/direct-mt5.adapter';
 import { CTraderClientService } from './adapters/ctrader/ctrader-client.service';
 import { CredentialEncryptionService } from './services/credential-encryption.service';
 import { MetaApiClientService } from './services/metaapi-client.service';
+import { ManagedBrokerReadRelay } from './services/managed-broker-read-relay';
 import { PortfolioReadService } from './services/portfolio-read.service';
 import { BrokerDemoValidationService } from './services/broker-demo-validation.service';
 import { BrokerOAuthTokenLifecycleService } from './services/broker-oauth-token-lifecycle.service';
@@ -121,6 +122,7 @@ import { HostedMt5Controller, HostedMt5WorkerController } from './direct-mt5/hos
     HostedMt5WorkerPresenceService,
     HostedMt5Service,
     PortfolioReadService,
+    ManagedBrokerReadRelay,
     // Sprint 56 / Task 48-D — evidence-based write path for
     // BrokerConnection.demoValidated
     // (POST /broker/connections/:connectionId/validate-demo).
@@ -163,6 +165,7 @@ import { HostedMt5Controller, HostedMt5WorkerController } from './direct-mt5/hos
   ],
   exports: [
     BrokerService,
+    ManagedBrokerReadRelay,
     BrokerHealthCheckCycle,
     BrokerLinkOutboxService,
     // Round 6: exported so RiskModule (and the trading session start path)

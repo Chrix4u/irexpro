@@ -45,6 +45,7 @@ interface ManagedRuntimeCycles {
   health: ManagedScheduledCycle;
   manualClose: ManagedScheduledCycle;
   ownerCommands: ManagedScheduledCycle;
+  brokerReads?: ManagedScheduledCycle;
   ctraderQuoteHistory: ManagedScheduledCycle;
   ctraderLiveQuotes: ManagedScheduledCycle;
   ctraderMinute: ManagedScheduledCycle;
@@ -67,6 +68,7 @@ type RuntimeCycle =
   | 'health'
   | 'manualClose'
   | 'ownerCommands'
+  | 'brokerReads'
   | 'ctraderQuoteHistory'
   | 'ctraderLiveQuotes'
   | 'ctraderMinute'
@@ -176,6 +178,15 @@ export class ManagedRuntimeComposition {
       new ManagedReconciliationLoop(cycles.ownerCommands.run.bind(cycles.ownerCommands), 200, () =>
         this.report('ownerCommands'),
       ),
+      ...(cycles.brokerReads
+        ? [
+            new ManagedReconciliationLoop(
+              cycles.brokerReads.run.bind(cycles.brokerReads),
+              200,
+              () => this.report('brokerReads'),
+            ),
+          ]
+        : []),
       new ManagedReconciliationLoop(cycles.manualClose.run.bind(cycles.manualClose), 200, () =>
         this.report('manualClose'),
       ),

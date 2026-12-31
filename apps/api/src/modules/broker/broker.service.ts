@@ -38,6 +38,8 @@ import {
 import { openRuntimeCredentialEnvelope } from '../execution/runtime-handover/runtime-credential-envelope';
 import type { EncryptedCredentialBundle } from './services/credential-encryption.service';
 import type { BrokerBoundExposureProof } from '../execution/runtime-handover/native-exposure-proof';
+import { ManagedBrokerReadRelay } from './services/managed-broker-read-relay';
+import type { BrokerReadRequest } from './services/managed-broker-read-contract';
 import { PaperDurableExposureProofService } from '../execution/runtime-handover/paper-durable-exposure-proof.service';
 import { CredentialEncryptionService } from './services/credential-encryption.service';
 import {
@@ -195,6 +197,7 @@ export class BrokerService {
     @Optional()
     @Inject(MANAGED_CREDENTIAL_ROTATION_PORT)
     private readonly managedCredentialRotation?: ManagedCredentialRotationPort,
+    @Optional() private readonly managedReadRelay?: ManagedBrokerReadRelay,
   ) {}
 
   // ─── Read operations ──────────────────────────────────────────────────────
@@ -2309,6 +2312,17 @@ export class BrokerService {
             limit,
             before,
           ),
+        false,
+        {
+          query: {
+            kind: 'OHLCV',
+            instrument,
+            timeframe,
+            limit,
+            ...(before ? { before: before.toISOString() } : {}),
+          },
+          project: (value) => value as OHLCV[],
+        },
       );
     }
     const adapter = this.adapterRegistry.getAdapterForConnection(
@@ -2365,8 +2379,11 @@ export class BrokerService {
     connectionId: string,
     userId: string,
   ): Promise<{ connection: BrokerConnection; positions: BrokerPosition[] }> {
-    return this.readConnectionPositions(connectionId, userId, (adapter) =>
-      adapter.getOpenPositions(),
+    return this.readConnectionPositions(
+      connectionId,
+      userId,
+      (adapter) => adapter.getOpenPositions(),
+      'POSITIONS',
     );
   }
 
@@ -2375,10 +2392,14 @@ export class BrokerService {
     connectionId: string,
     userId: string,
   ): Promise<{ connection: BrokerConnection; positions: BrokerPositionDisplay[] }> {
-    return this.readConnectionPositions<BrokerPositionDisplay>(connectionId, userId, (adapter) =>
-      adapter.getOpenPositionDisplay
-        ? adapter.getOpenPositionDisplay()
-        : adapter.getOpenPositions(),
+    return this.readConnectionPositions<BrokerPositionDisplay>(
+      connectionId,
+      userId,
+      (adapter) =>
+        adapter.getOpenPositionDisplay
+          ? adapter.getOpenPositionDisplay()
+          : adapter.getOpenPositions(),
+      'DISPLAY',
     );
   }
 
@@ -2488,6 +2509,13 @@ export class BrokerService {
         },
         () => this.readLivePolicyNativeExposure(connectionId, userId, true),
         true,
+        {
+          query: { kind: 'LIVE_POLICY_SNAPSHOT' },
+          project: (value) => ({
+            connection,
+            ...(value as { positionCount: number; pendingOrderCount: number }),
+          }),
+        },
       );
     }
     const beganAt = Date.now();
@@ -2543,6 +2571,7 @@ export class BrokerService {
     read: (adapter: Readonly<CTraderReadCapability>) => Promise<T>,
     owned: () => Promise<T>,
     requireOwner = false,
+    remote?: { query: BrokerReadRequest; project: (value: unknown) => T },
   ): Promise<T> {
     if (!this.runtimeOrderOperations || !this.runtimeDirectory)
       throw new ForbiddenException('Runtime read routing unavailable');
@@ -2554,6 +2583,14 @@ export class BrokerService {
         route.generation,
         owned,
       );
+    if (
+      route &&
+      remote &&
+      this.managedReadRelay &&
+      (requireOwner || !CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId))
+    ) {
+      return remote.project(await this.managedReadRelay.request(connection, route, remote.query));
+    }
     if (
       requireOwner ||
       !CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId) ||
@@ -2626,8 +2663,9 @@ export class BrokerService {
     read: (
       adapter: Pick<IBrokerAdapter, 'getOpenPositions' | 'getOpenPositionDisplay'>,
     ) => Promise<T[]>,
+    kind: 'POSITIONS' | 'DISPLAY',
   ): Promise<{ connection: BrokerConnection; positions: T[] }> {
-    const result = await this.readConnectionData(connectionId, userId, read);
+    const result = await this.readConnectionData(connectionId, userId, read, false, kind);
     return { connection: result.connection, positions: result.data };
   }
 
@@ -2642,6 +2680,7 @@ export class BrokerService {
         Partial<Pick<CTraderReadCapability, 'readNativeExposureCounts'>>,
     ) => Promise<T>,
     strictLivePolicyProof = false,
+    remoteKind?: 'POSITIONS' | 'DISPLAY',
   ): Promise<{ connection: BrokerConnection; data: T }> {
     const connection = await this.findConnectionById(connectionId, userId);
     if (connection.status !== BrokerConnectionStatus.CONNECTED) {
@@ -2670,7 +2709,12 @@ export class BrokerService {
       return this.readOutsideManagedWork(
         connection,
         async (capability) => ({ connection, data: await read(capability) }),
-        () => this.readConnectionData(connectionId, userId, read, strictLivePolicyProof),
+        () =>
+          this.readConnectionData(connectionId, userId, read, strictLivePolicyProof, remoteKind),
+        false,
+        remoteKind
+          ? { query: { kind: remoteKind }, project: (value) => ({ connection, data: value as T }) }
+          : undefined,
       );
     }
     const adapter = this.adapterRegistry.getAdapterForConnection(
@@ -3113,6 +3157,14 @@ export class BrokerService {
         connection,
         async (cap) => ({ connection, trades: await cap.getClosedTrades(from, to) }),
         () => this.getClosedTradesForConnection(connectionId, userId, from, to),
+        false,
+        {
+          query: { kind: 'CLOSED', from: from.toISOString(), to: to.toISOString() },
+          project: (value) => ({
+            connection,
+            trades: value as Awaited<ReturnType<IBrokerAdapter['getClosedTrades']>>,
+          }),
+        },
       );
     }
     const adapter = this.adapterRegistry.getAdapterForConnection(
@@ -3328,6 +3380,8 @@ export class BrokerService {
           return Array.isArray(result) ? result : [];
         },
         () => this.getSupportedInstrumentsForConnection(userId, brokerConnectionId),
+        false,
+        { query: { kind: 'INSTRUMENTS' }, project: (value) => value as BrokerInstrument[] },
       );
     }
     const adapter = this.adapterRegistry.getAdapterForConnection(
@@ -3421,6 +3475,11 @@ export class BrokerService {
           );
         },
         () => this.getInstrumentSpecForConnection(userId, brokerConnectionId, instrument),
+        false,
+        {
+          query: { kind: 'SPEC', instrument },
+          project: (value) => value as BrokerInstrument | null,
+        },
       );
     }
     const adapter = this.adapterRegistry.getAdapterForConnection(
@@ -3519,6 +3578,11 @@ export class BrokerService {
             : null;
         },
         () => this.getCurrentPriceForConnection(userId, brokerConnectionId, instrument, options),
+        false,
+        {
+          query: { kind: 'PRICE', instrument, ...(options ? { options } : {}) },
+          project: (value) => value as BrokerPrice | null,
+        },
       );
     }
     const adapter = this.adapterRegistry.getAdapterForConnection(
@@ -3608,6 +3672,8 @@ export class BrokerService {
               connectionReference: connection.accountId ?? undefined,
             }),
           () => this.getRequiredMargin(connectionId, params),
+          false,
+          { query: { kind: 'MARGIN', ...params }, project: (value) => value as string | null },
         );
       } catch {
         return null;

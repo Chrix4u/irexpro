@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ManagedRuntimeComposition } from './managed-runtime-composition';
 import { TradeReconciliationCycle } from '../jobs/trade-reconciliation.job';
 import { M1TacticalSchedulerService } from '../../ai/m1-tactical-scheduler.service';
@@ -20,6 +20,7 @@ import { ManagedOwnerCommandService } from './managed-owner-command.service';
 import { TwelveDataFastMarkStreamService } from '../../broker/services/twelve-data-fast-mark-stream.service';
 import { DerivPublicFxStreamService } from '../../broker/services/deriv-public-fx-stream.service';
 import { BrokerService } from '../../broker/broker.service';
+import { ManagedBrokerReadRelay } from '../../broker/services/managed-broker-read-relay';
 import { TradeCloseReason } from '../entities/trade.entity';
 
 /** Explicit lifecycle for the actual injected service instances. No auto
@@ -48,6 +49,7 @@ export class ManagedRuntimeHost {
     private readonly twelveDataStream: TwelveDataFastMarkStreamService,
     private readonly derivStream: DerivPublicFxStreamService,
     private readonly broker: BrokerService,
+    @Optional() private readonly brokerReadRelay?: ManagedBrokerReadRelay,
   ) {}
 
   readExposureProof(connectionId: string, userId: string) {
@@ -88,6 +90,7 @@ export class ManagedRuntimeHost {
     await this.runtime.startReadReady({
       manualClose: this.manualClose.getManagedCycle(),
       ownerCommands: this.ownerCommands.getManagedCycle(),
+      brokerReads: this.brokerReadRelay?.getManagedCycle(),
       ctraderQuoteHistory: quotes.history,
       ctraderLiveQuotes: quotes.quotes,
       ctraderMinute: quotes.minute,

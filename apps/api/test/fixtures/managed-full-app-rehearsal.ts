@@ -544,6 +544,45 @@ async function run() {
     const nextIngress = await clients[1].openIngress(0);
     assert.equal(nextIngress.host, '127.0.0.1');
     assert.notEqual(nextIngress.port, oldIngress.port);
+    // Account zero remains on the predecessor while the next HTTP ingress
+    // is already available. A genuine internal AI candles request must be
+    // served by the exact owner (not a new synthetic state on the candidate).
+    const readPaperCandles = async (port: number, userId: string) => {
+      const query = new URLSearchParams({
+        userId,
+        brokerConnectionId: accounts[0].id,
+        instrument: 'EURUSD',
+        timeframe: 'M5',
+        limit: '10',
+        advanceSimulation: 'false',
+      });
+      const response = await fetch(
+        'http://127.0.0.1:' + port + '/api/v1/market-data/internal/ohlcv?' + query,
+        {
+          headers: { 'x-irexpro-internal-api-key': fixtureEnv.NESTJS_INTERNAL_API_KEY! },
+          signal: AbortSignal.timeout(10000),
+        },
+      );
+      return { status: response.status, body: await response.json() };
+    };
+    const ownCandles = await readPaperCandles(oldIngress.port, accounts[0].user);
+    const relayedCandles = await readPaperCandles(nextIngress.port, accounts[0].user);
+    assert.equal(ownCandles.status, 200);
+    assert.equal(relayedCandles.status, 200);
+    assert.equal(relayedCandles.body.count, 10);
+    assert.equal(relayedCandles.body.source, 'paper-broker');
+    assert.deepEqual(
+      relayedCandles.body.candles.map((c: { open: string; close: string }) => [c.open, c.close]),
+      ownCandles.body.candles.map((c: { open: string; close: string }) => [c.open, c.close]),
+    );
+    assert.notEqual((await readPaperCandles(nextIngress.port, accounts[1].user)).status, 200);
+    assert.equal(
+      (await db.query('SELECT count(*)::int n FROM trading.account_runtime_broker_reads')).rows[0]
+        .n,
+      0,
+    );
+    console.log('MANAGED_FULL_NEST_OWNER_ROUTED_PAPER_MARKET_READ_OK');
+
     await Promise.all([
       assertUserViews(oldIngress.port, accounts[1]),
       assertUserViews(nextIngress.port, accounts[1]),
