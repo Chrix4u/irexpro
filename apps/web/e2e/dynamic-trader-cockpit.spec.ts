@@ -601,7 +601,7 @@ test("opens LIVE policy as a scrollable native modal without changing Trade page
   await expect(daily).toBeFocused();
   await expect(group.getByRole("status", { name: "Saved protection mode" })).toHaveText("Automatic Protection");
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByLabel("Preferred lot size")).toHaveCount(0);
+  await expect(page.getByLabel("Preferred lot size", { exact: true })).toHaveCount(0);
   // The first execution/positions refresh can change KPI and performance
   // card height independently of the modal. Measure only after the mocked
   // closed-trade data and all four financial cards have settled.
@@ -612,10 +612,12 @@ test("opens LIVE policy as a scrollable native modal without changing Trade page
   await trigger.click();
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
-  await expect(dialog.getByLabel("Preferred lot size")).toBeHidden();
+  await expect(dialog.getByLabel("Preferred lot size", { exact: true })).toBeHidden();
+  await expect(dialog.getByRole("button", { name: "Explain Preferred lot size", exact: true })).toBeHidden();
   await dialog.getByText("Advanced settings", { exact: true }).click();
-  await expect(dialog.getByLabel("Preferred lot size")).toBeVisible();
-  await expect(dialog.getByLabel("Preferred lot size")).toHaveValue("0.04");
+  await expect(dialog.getByLabel("Preferred lot size", { exact: true })).toBeVisible();
+  await expect(dialog.getByLabel("Preferred lot size", { exact: true })).toHaveValue("0.04");
+  await expect(dialog.getByRole("button", { name: "Explain Preferred lot size", exact: true })).toBeVisible();
   expect(await dialog.evaluate(element => element.matches(":modal"))).toBe(true);
   expect(await trade.evaluate(element => element.scrollHeight)).toBe(height);
   const close = dialog.getByRole("button", { name: "Close" });

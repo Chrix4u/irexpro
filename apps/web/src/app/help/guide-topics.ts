@@ -40,10 +40,10 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
         'LIVE uses real funds at a broker. Losses are possible. A real broker connection alone does not authorize trading; all account eligibility, model, broker and risk checks still apply.',
       ]},
       {title:'Connect your practice or existing broker account',numbered:true,items:[
-        'Open Broker Account and locate Connect a new broker. Choose an available provider from the Broker dropdown. Providers marked Beta or Setup required may not support LIVE execution.',
+        'Open Broker Account. If you already have a cTrader account, select Connect existing account. Otherwise select Find a cTrader broker to browse official broker pages and open an account. Spotware develops cTrader; the broker holds your account.',
         'For Paper Broker, supply the simulated account ID requested by the form and create the connection. No broker password or API key is required.',
         'For a supported cTrader provider, use the authorization button, read the official cTrader consent page and select the correct account. Return to iRexPro, review the discovered accounts, and link the intended DEMO or LIVE account. Never paste a cTrader password into iRexPro.',
-        'For MetaTrader 5, if offered, follow the Hosted or passwordless Direct Connector instructions and the displayed readiness status. Direct Connector pairing codes are sensitive. These setup steps may require the web app and a compatible terminal.',
+        'If you are new, compare the broker’s country eligibility, legal entity and fees, register on its official page, and choose cTrader as the platform. Start with a DEMO account. Return to iRexPro and choose your broker or Other cTrader broker; only use the official consent page. A broker’s cTrader support is not proof of iRexPro LIVE certification.',
         'In Existing connections, check the account name, type, connection status and trading authorization. Use the offered connection test/reconnect controls for that account. Do not delete an account as a way to clear exposure or settle trades.',
       ]},
     ],

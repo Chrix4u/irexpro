@@ -114,7 +114,13 @@ const legacyMetaApiRegistryEntry = {
 };
 
 describe('MetaTrader 5 onboarding', () => {
+  const previousLegacySetting = process.env.NEXT_PUBLIC_ENABLE_LEGACY_MT5_ONBOARDING;
+  afterEach(() => {
+    if (previousLegacySetting === undefined) delete process.env.NEXT_PUBLIC_ENABLE_LEGACY_MT5_ONBOARDING;
+    else process.env.NEXT_PUBLIC_ENABLE_LEGACY_MT5_ONBOARDING = previousLegacySetting;
+  });
   beforeEach(() => {
+    process.env.NEXT_PUBLIC_ENABLE_LEGACY_MT5_ONBOARDING = 'true';
     listSupportedBrokers.mockReset().mockResolvedValue([
       { brokerId: 'direct-mt5', brokerName: 'MetaTrader 5', supportsDemo: true, supportsLive: true },
     ]);
@@ -140,6 +146,26 @@ describe('MetaTrader 5 onboarding', () => {
       reason: 'HEARTBEAT_MISSING',
     });
     revokeDirectMt5Connector.mockReset();
+  });
+
+  it('hides new MT5 onboarding by default and offers broker registration', async () => {
+    const old = process.env.NEXT_PUBLIC_ENABLE_LEGACY_MT5_ONBOARDING;
+    delete process.env.NEXT_PUBLIC_ENABLE_LEGACY_MT5_ONBOARDING;
+    try {
+      render(<OnboardingBrokerPage />);
+      await screen.findByRole('button', { name: /Find a cTrader broker/i });
+      expect(screen.queryByRole('option', { name: /MetaTrader 5/i })).toBeNull();
+      expect(screen.queryByText('MT5 trading password')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /Find a cTrader broker/i }));
+      expect(screen.getByRole('dialog', { name: /Choose a cTrader broker/i })).toBeTruthy();
+      expect(screen.getByRole('link', { name: /Pepperstone/i }).getAttribute('href')).toMatch(/^https:\/\//);
+      expect(screen.getByRole('link', { name: /All cTrader brokers/i }).getAttribute('href')).toBe('https://ctrader.com/en/brokers');
+      fireEvent.click(screen.getByRole('button', { name: /Close broker directory/i }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(createBrokerConnection).not.toHaveBeenCalled();
+    } finally {
+      if (old !== undefined) process.env.NEXT_PUBLIC_ENABLE_LEGACY_MT5_ONBOARDING = old;
+    }
   });
 
   it('defaults MT5 to iRexPro Hosted and makes clear the customer computer can be off', async () => {
