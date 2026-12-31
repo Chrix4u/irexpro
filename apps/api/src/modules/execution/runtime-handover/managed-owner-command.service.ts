@@ -1,0 +1,212 @@
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  Optional,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { DataSource } from 'typeorm';
+import { TradingService } from '../../trading/trading.service';
+import {
+  toTradingSessionResponse,
+  type TradingSessionResponseDto,
+} from '../../trading/dto/trading-session-response.dto';
+import {
+  ExecutionConfirmationService,
+  ReconfirmationRequiredException,
+  type ExecutionConfirmationResult,
+} from '../execution-confirmation.service';
+import { TradingNotReadyException } from '../../../common/exceptions/trading-not-ready.exception';
+import { ExecutionMode } from '../interfaces/execution-authority';
+import { AccountRuntimeWorkerDirectory } from './account-runtime-worker-directory';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+  RuntimeOrderAdmissionError,
+} from './order-runtime-operation.service';
+import {
+  ManagedOwnerCommandTransport,
+  RuntimeOwnerCommandUnknown,
+  RuntimeOwnerCommandRejected,
+  validOwnerCommand,
+  type TrustedOwnerCommand,
+  type OwnerCommandResult,
+} from './managed-owner-command-transport';
+
+@Injectable()
+export class ManagedOwnerCommandService {
+  private readonly transport?: ManagedOwnerCommandTransport;
+  constructor(
+    private readonly db: DataSource,
+    private readonly module: ModuleRef,
+    @Optional() private readonly directory?: AccountRuntimeWorkerDirectory,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly operations?: OrderRuntimeOperationService,
+  ) {
+    if (!directory && !operations) return;
+    if (!directory || !operations) throw Error('Managed owner command composition incomplete');
+    this.transport = new ManagedOwnerCommandTransport(db, directory.identity);
+  }
+  get enabled(): boolean {
+    return Boolean(this.transport);
+  }
+  private async confirmationAccount(userId: string, id: string): Promise<string> {
+    const rows = await this.db.query(
+      `SELECT broker_connection_id FROM trading.execution_confirmations
+      WHERE id=$1 AND user_id=$2 AND status='PENDING' AND expires_at>clock_timestamp()`,
+      [id, userId],
+    );
+    if (
+      !Array.isArray(rows) ||
+      rows.length !== 1 ||
+      typeof rows[0].broker_connection_id !== 'string'
+    )
+      throw new ConflictException('No current pending confirmation for this user.');
+    return rows[0].broker_connection_id;
+  }
+  async start(
+    userId: string,
+    account: string,
+    mode: ExecutionMode,
+  ): Promise<TradingSessionResponseDto> {
+    const route = await this.directory?.route(userId, account);
+    if (!route)
+      throw new ServiceUnavailableException('Broker account owner temporarily unavailable.');
+    return this.route({
+      action: 'START_SESSION',
+      subjectId: account,
+      connectionId: account,
+      userId,
+      mode,
+      destination: route,
+    }) as Promise<TradingSessionResponseDto>;
+  }
+  async confirm(userId: string, id: string): Promise<ExecutionConfirmationResult> {
+    const account = await this.confirmationAccount(userId, id);
+    const route = await this.directory?.route(userId, account);
+    if (!route)
+      throw new ServiceUnavailableException('Broker account owner temporarily unavailable.');
+    return this.route({
+      action: 'CONFIRM_EXECUTION',
+      subjectId: id,
+      connectionId: account,
+      userId,
+      mode: null,
+      destination: route,
+    }) as Promise<ExecutionConfirmationResult>;
+  }
+  private async route(command: TrustedOwnerCommand): Promise<OwnerCommandResult> {
+    if (!this.transport || !this.directory || !validOwnerCommand(command))
+      throw new RuntimeOrderAdmissionError();
+    try {
+      if (command.destination.instanceId === this.directory.identity.instanceId)
+        return await this.accept(command);
+      return await this.transport.forward(command);
+    } catch (error) {
+      if (error instanceof RuntimeOwnerCommandRejected) {
+        const reason = error.rejection;
+        if (reason.code === 'TRADING_NOT_READY')
+          throw new TradingNotReadyException(reason.missingSteps);
+        throw new ConflictException({
+          code: reason.code,
+          message:
+            reason.code === 'RECONFIRMATION_REQUIRED'
+              ? 'Order facts changed. Refresh and confirm the new proposal.'
+              : reason.code === 'CURRENT_RISK_REJECTED'
+                ? 'Current risk evaluation rejected this order.'
+                : 'No current pending confirmation for this user.',
+        });
+      }
+      if (error instanceof RuntimeOwnerCommandUnknown)
+        throw new ServiceUnavailableException({
+          code: 'RUNTIME_OWNER_COMMAND_OUTCOME_UNKNOWN',
+          message:
+            'Request result not confirmed. Refresh the account and confirmation status before retrying.',
+        });
+      throw error;
+    }
+  }
+  private async accept(c: TrustedOwnerCommand): Promise<OwnerCommandResult> {
+    if (
+      !this.directory ||
+      !this.operations ||
+      !validOwnerCommand(c) ||
+      c.destination.instanceId !== this.directory.identity.instanceId ||
+      c.destination.sourceSha !== this.directory.identity.sourceSha
+    )
+      throw new RuntimeOrderAdmissionError();
+    const route = await this.directory.route(c.userId, c.connectionId);
+    if (
+      !route ||
+      route.instanceId !== c.destination.instanceId ||
+      route.sourceSha !== c.destination.sourceSha ||
+      route.generation !== c.destination.generation
+    )
+      throw new RuntimeOrderAdmissionError();
+    return this.operations.withRoutedAccountWork(
+      c.connectionId,
+      c.destination.generation,
+      async () => {
+        try {
+          if (c.action === 'START_SESSION')
+            return toTradingSessionResponse(
+              await this.module
+                .get(TradingService, { strict: false })
+                .startTradingSession(c.userId, c.connectionId, c.mode),
+            );
+          if ((await this.confirmationAccount(c.userId, c.subjectId)) !== c.connectionId)
+            throw new RuntimeOrderAdmissionError();
+          return await this.module
+            .get(ExecutionConfirmationService, { strict: false })
+            .confirm(c.userId, c.subjectId);
+        } catch (error) {
+          if (c.action === 'START_SESSION' && error instanceof TradingNotReadyException) {
+            const payload = error.getResponse() as { missingSteps?: unknown[] };
+            if (
+              Array.isArray(payload.missingSteps) &&
+              payload.missingSteps.length <= 3 &&
+              payload.missingSteps.every((x) =>
+                ['PROFILE', 'ELIGIBILITY', 'BROKER_CONNECTION'].includes(String(x)),
+              )
+            )
+              throw new RuntimeOwnerCommandRejected({
+                code: 'TRADING_NOT_READY',
+                missingSteps: payload.missingSteps as (
+                  | 'PROFILE'
+                  | 'ELIGIBILITY'
+                  | 'BROKER_CONNECTION'
+                )[],
+              });
+          }
+          if (c.action === 'CONFIRM_EXECUTION') {
+            if (error instanceof ReconfirmationRequiredException)
+              throw new RuntimeOwnerCommandRejected({ code: 'RECONFIRMATION_REQUIRED' });
+            if (error instanceof ConflictException) {
+              if (error.message.startsWith('Current risk evaluation rejected this order'))
+                throw new RuntimeOwnerCommandRejected({ code: 'CURRENT_RISK_REJECTED' });
+              if (
+                [
+                  'No current pending confirmation for this user.',
+                  'No PENDING confirmation found',
+                  'This confirmation window has expired',
+                ].some((prefix) => error.message.startsWith(prefix))
+              )
+                throw new RuntimeOwnerCommandRejected({ code: 'CONFIRMATION_UNAVAILABLE' });
+            }
+          }
+          throw error;
+        }
+      },
+    );
+  }
+  getManagedCycle() {
+    const transport = this.transport;
+    if (!transport) throw new RuntimeOrderAdmissionError();
+    return {
+      intervalMs: 200,
+      run: () => transport.runOwnedCycle((command) => this.accept(command)),
+    };
+  }
+}

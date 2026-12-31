@@ -961,6 +961,10 @@ async function main() {
              to_regprocedure('trading.enqueue_runtime_manual_close(uuid,uuid,text,uuid,text,bigint,uuid,uuid,uuid,boolean)') IS NOT NULL AS manual_close_enqueue,
              to_regprocedure('trading.claim_runtime_manual_close(uuid,uuid,text,bigint)') IS NOT NULL AS manual_close_claim,
              to_regprocedure('trading.finish_runtime_manual_close(uuid,uuid,text,bigint,text,jsonb)') IS NOT NULL AS manual_close_finish,
+             (SELECT count(*)::int FROM trading.account_runtime_owner_commands) AS owner_command_rows,
+             to_regprocedure('trading.enqueue_runtime_owner_command(uuid,uuid,text,uuid,text,bigint,uuid,uuid,text,uuid,text)') IS NOT NULL AS owner_command_enqueue,
+             to_regprocedure('trading.claim_runtime_owner_command(uuid,uuid,text,bigint)') IS NOT NULL AS owner_command_claim,
+             to_regprocedure('trading.finish_runtime_owner_command(uuid,uuid,text,bigint,text,jsonb)') IS NOT NULL AS owner_command_finish,
              EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='trading' AND table_name='account_runtime_ownership' AND column_name='provider_kind' AND is_nullable='NO') AS provider_kind_present,
              (SELECT count(*)::int FROM trading.account_runtime_protection_repairs) AS repair_rows,
              to_regprocedure('trading.reserve_protection_runtime_repair(uuid,uuid,bigint,uuid,uuid,numeric,numeric,jsonb)') IS NOT NULL AS repair_reserve_present,
@@ -1003,6 +1007,10 @@ async function main() {
         runtimeHandover.rows[0].manual_close_enqueue === true &&
         runtimeHandover.rows[0].manual_close_claim === true &&
         runtimeHandover.rows[0].manual_close_finish === true &&
+        runtimeHandover.rows[0].owner_command_rows === 0 &&
+        runtimeHandover.rows[0].owner_command_enqueue === true &&
+        runtimeHandover.rows[0].owner_command_claim === true &&
+        runtimeHandover.rows[0].owner_command_finish === true &&
         runtimeHandover.rows[0].provider_kind_present === true &&
         runtimeHandover.rows[0].repair_rows === 0 &&
         runtimeHandover.rows[0].repair_reserve_present === true &&

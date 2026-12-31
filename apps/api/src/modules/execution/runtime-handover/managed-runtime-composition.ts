@@ -36,6 +36,7 @@ interface ManagedRuntimeCycles {
   schedulerRecovery: ManagedScheduledCycle;
   health: ManagedScheduledCycle;
   manualClose: ManagedScheduledCycle;
+  ownerCommands: ManagedScheduledCycle;
   /** Must be the established ExecutionService.closeTrade kill-switch path. */
   close(tradeId: string, userId: string): Promise<unknown>;
 }
@@ -52,7 +53,8 @@ type RuntimeCycle =
   | 'profit'
   | 'schedulerRecovery'
   | 'health'
-  | 'manualClose';
+  | 'manualClose'
+  | 'ownerCommands';
 
 /** Explicit, process-local managed component composition. Merely binding these
  * providers does not register a worker, seed owners, start jobs, or enable
@@ -112,6 +114,8 @@ export class ManagedRuntimeComposition {
       typeof cycles?.health?.run !== 'function' ||
       typeof cycles?.manualClose?.run !== 'function' ||
       cycles.manualClose.intervalMs !== 200 ||
+      typeof cycles?.ownerCommands?.run !== 'function' ||
+      cycles.ownerCommands.intervalMs !== 200 ||
       cycles.health.intervalMs !== 60_000 ||
       cycles.schedulerRecovery.intervalMs !== 30_000 ||
       !Number.isSafeInteger(cycles.scan.intervalMs) ||
@@ -137,6 +141,9 @@ export class ManagedRuntimeComposition {
         () => this.emergencyTargets.runOwnedCycle(close),
         1_000,
         () => this.report('emergency'),
+      ),
+      new ManagedReconciliationLoop(cycles.ownerCommands.run.bind(cycles.ownerCommands), 200, () =>
+        this.report('ownerCommands'),
       ),
       new ManagedReconciliationLoop(cycles.manualClose.run.bind(cycles.manualClose), 200, () =>
         this.report('manualClose'),

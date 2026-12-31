@@ -126,7 +126,7 @@ describe('account runtime handover — real PostgreSQL', () => {
       otherUser,
     ]);
     await query(
-      'CREATE TABLE trading.trades (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,lot_size numeric NOT NULL,order_id uuid,external_position_id text,external_order_id text,dispatch_certainty text,fill_price numeric,exit_price numeric, instrument text, stop_loss numeric, take_profit numeric, realised_pnl numeric, commission numeric, swap numeric, trading_session_id uuid, trade_intent_id uuid, signal_id uuid)',
+      'CREATE TABLE trading.trades (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,lot_size numeric NOT NULL,order_id uuid,external_position_id text,external_order_id text,dispatch_certainty text,fill_price numeric,exit_price numeric, instrument text, stop_loss numeric, take_profit numeric, realised_pnl numeric, commission numeric, swap numeric, trading_session_id uuid, trade_intent_id uuid, signal_id uuid, risk_grant_id uuid)',
     );
     await query(
       'CREATE TABLE trading.orders (id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,trade_id uuid NOT NULL,direction text NOT NULL,status text NOT NULL,requested_quantity numeric NOT NULL,filled_quantity numeric NOT NULL DEFAULT 0,avg_fill_price numeric,provider_order_id text,provider_position_id text,provider_deal_id text,finalized_at timestamptz)',
@@ -2559,6 +2559,140 @@ describe('account runtime handover — real PostgreSQL', () => {
     ]);
     await fn(a, 'finish_runtime_manual_close', [id, owner, oldSha, 1, 'UNKNOWN', null]);
   });
+  it('pins owner-routed start/confirmation commands to exact account and unconsumed confirmation, never replays', async () => {
+    await query(
+      'CREATE TABLE trading.execution_confirmations(id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,status text NOT NULL,expires_at timestamptz NOT NULL,session_id uuid,risk_grant_id uuid)',
+    );
+    await query(
+      'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,execution_mode text NOT NULL)',
+    );
+    const start = randomUUID(),
+      confirmation = randomUUID(),
+      confirm = randomUUID();
+    await query(
+      "INSERT INTO trading.execution_confirmations(id,user_id,broker_connection_id,status,expires_at) VALUES($1,$2,$3,'PENDING',now()+interval '1 minute')",
+      [confirmation, fixtureUser, account],
+    );
+    const enqueue = (
+      id: string,
+      action: string,
+      subject: string,
+      mode: string | null,
+      user = fixtureUser,
+      accountId = account,
+    ) =>
+      fn(b, 'enqueue_runtime_owner_command', [
+        id,
+        candidate,
+        newSha,
+        owner,
+        oldSha,
+        1,
+        user,
+        accountId,
+        action,
+        subject,
+        mode,
+      ]);
+    await expect(enqueue(start, 'START_SESSION', account, 'UNSUPPORTED')).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await expect(enqueue(start, 'START_SESSION', otherAccount, 'FULL_AUTO')).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await expect(
+      enqueue(start, 'START_SESSION', account, 'FULL_AUTO', otherUser),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(enqueue(start, 'START_SESSION', account, 'FULL_AUTO')).resolves.toEqual([
+      { result: true },
+    ]);
+    await expect(enqueue(start, 'START_SESSION', account, 'FULL_AUTO')).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await prepare();
+    await expect(drain()).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(fn(a, 'claim_runtime_owner_command', [start, owner, oldSha, 1])).resolves.toEqual([
+      { result: true },
+    ]);
+    await expect(
+      fn(a, 'claim_runtime_owner_command', [start, owner, oldSha, 1]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(drain()).rejects.toMatchObject({ code: 'PHO01' });
+    const session = randomUUID();
+    const startResult = JSON.stringify({
+      id: session,
+      brokerConnectionId: account,
+      executionMode: 'FULL_AUTO',
+    });
+    await expect(
+      fn(a, 'finish_runtime_owner_command', [start, owner, oldSha, 1, 'COMPLETED', startResult]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await query("INSERT INTO trading.trading_sessions VALUES($1,$2,$3,'FULL_AUTO')", [
+      session,
+      fixtureUser,
+      account,
+    ]);
+    await expect(
+      fn(a, 'finish_runtime_owner_command', [start, owner, oldSha, 1, 'COMPLETED', startResult]),
+    ).resolves.toEqual([{ result: true }]);
+    await expect(
+      enqueue(confirm, 'CONFIRM_EXECUTION', confirmation, 'FULL_AUTO'),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      enqueue(confirm, 'CONFIRM_EXECUTION', confirmation, null, otherUser),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(enqueue(confirm, 'CONFIRM_EXECUTION', confirmation, null)).resolves.toEqual([
+      { result: true },
+    ]);
+    await query("UPDATE trading.execution_confirmations SET status='REVOKED' WHERE id=$1", [
+      confirmation,
+    ]);
+    await expect(
+      fn(a, 'claim_runtime_owner_command', [confirm, owner, oldSha, 1]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await query("UPDATE trading.execution_confirmations SET status='PENDING' WHERE id=$1", [
+      confirmation,
+    ]);
+    await expect(
+      fn(a, 'claim_runtime_owner_command', [confirm, owner, oldSha, 1]),
+    ).resolves.toEqual([{ result: true }]);
+    await expect(
+      fn(a, 'claim_runtime_owner_command', [confirm, owner, oldSha, 1]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      fn(a, 'finish_runtime_owner_command', [
+        confirm,
+        owner,
+        oldSha,
+        1,
+        'REJECTED',
+        JSON.stringify({ code: 'TRADING_NOT_READY', missingSteps: ['PROFILE'] }),
+      ]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      fn(a, 'finish_runtime_owner_command', [
+        confirm,
+        owner,
+        oldSha,
+        1,
+        'REJECTED',
+        JSON.stringify({ code: 'CURRENT_RISK_REJECTED', extra: 'not allowed' }),
+      ]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      fn(a, 'finish_runtime_owner_command', [
+        confirm,
+        owner,
+        oldSha,
+        1,
+        'REJECTED',
+        JSON.stringify({ code: 'CURRENT_RISK_REJECTED' }),
+      ]),
+    ).resolves.toEqual([{ result: true }]);
+    await drain();
+    await freshCandidateProof();
+    expect(await transfer()).toEqual([{ result: '2' }]);
+  });
   it('rehearses two independent process owners with shared fake broker, partial account handover, routed protection and lost ACK', async () => {
     await query(
       'CREATE TABLE trading.fixture_broker_positions (account uuid PRIMARY KEY,position_id text,instrument text,direction text,lot_size numeric,open_price numeric,stop_value numeric,target_value numeric)',
@@ -2757,6 +2891,74 @@ describe('account runtime handover — real PostgreSQL', () => {
           'SELECT status FROM trading.account_runtime_manual_close_commands ORDER BY status',
         ),
       ).toEqual([{ status: 'COMPLETED' }, { status: 'UNKNOWN' }]);
+      await query(
+        'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,execution_mode text NOT NULL)',
+      );
+      await query(
+        'CREATE TABLE trading.execution_confirmations(id uuid PRIMARY KEY,user_id uuid NOT NULL,broker_connection_id uuid NOT NULL,status text NOT NULL,expires_at timestamptz NOT NULL,session_id uuid,risk_grant_id uuid)',
+      );
+      const startedSession = randomUUID(),
+        confirmationId = randomUUID();
+      await query(
+        "INSERT INTO trading.execution_confirmations(id,user_id,broker_connection_id,status,expires_at) VALUES($1,$2,$3,'PENDING',now()+interval '1 minute')",
+        [confirmationId, fixtureUser, ids[1]],
+      );
+      const waitOwnerCommand = async (subject: string) => {
+        for (let i = 0; i < 100; i++) {
+          if (
+            (
+              await query(
+                "SELECT request_id FROM trading.account_runtime_owner_commands WHERE subject_id=$1 AND status='PENDING'",
+                [subject],
+              )
+            ).length === 1
+          )
+            return;
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        throw Error('fixture owner command not enqueued');
+      };
+      const startRequest = old.call('owner-command-forward', {
+        userId: fixtureUser,
+        account: ids[0],
+        commandAction: 'START_SESSION',
+        subjectId: ids[0],
+        mode: 'FULL_AUTO',
+      });
+      await waitOwnerCommand(ids[0]);
+      expect(await next.call('owner-command-poll', { sessionId: startedSession })).toBe(1);
+      expect(await startRequest).toEqual({
+        id: startedSession,
+        brokerConnectionId: ids[0],
+        executionMode: 'FULL_AUTO',
+      });
+      const confirmSession = randomUUID(),
+        confirmGrant = randomUUID();
+      await query(
+        'UPDATE trading.execution_confirmations SET session_id=$2,risk_grant_id=$3 WHERE id=$1',
+        [confirmationId, confirmSession, confirmGrant],
+      );
+      await query('UPDATE trading.trades SET trading_session_id=$2,risk_grant_id=$3 WHERE id=$1', [
+        trades[1],
+        confirmSession,
+        confirmGrant,
+      ]);
+      const confirmationRequest = old.call('owner-command-forward', {
+        userId: fixtureUser,
+        account: ids[1],
+        commandAction: 'CONFIRM_EXECUTION',
+        subjectId: confirmationId,
+        mode: null,
+      });
+      await waitOwnerCommand(confirmationId);
+      expect(await next.call('owner-command-poll', { tradeId: trades[1] })).toBe(1);
+      expect(await confirmationRequest).toEqual({
+        confirmationId,
+        status: 'CONSUMED',
+        tradeId: trades[1],
+        tradeStatus: 'CLOSED',
+      });
+      expect(await next.call('owner-command-poll')).toBe(0);
       await old.call('retire');
       expect(
         await query('SELECT state FROM trading.account_runtime_workers WHERE instance_id=$1', [

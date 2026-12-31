@@ -14,6 +14,7 @@ import {
 } from '../../broker/jobs/broker-health-check.job';
 import { ExecutionService } from '../execution.service';
 import { ManagedManualCloseService } from './managed-manual-close.service';
+import { ManagedOwnerCommandService } from './managed-owner-command.service';
 import { TradeCloseReason } from '../entities/trade.entity';
 
 /** Explicit lifecycle for the actual injected service instances. No auto
@@ -35,12 +36,14 @@ export class ManagedRuntimeHost {
     private readonly brokerParity: BrokerParityV7Service,
     private readonly drawdown: PostEntryDemoDrawdownGuardService,
     private readonly manualClose: ManagedManualCloseService,
+    private readonly ownerCommands: ManagedOwnerCommandService,
   ) {}
 
   async startReadReady(): Promise<void> {
     const paper = this.paper.getManagedCycles();
     await this.runtime.startReadReady({
       manualClose: this.manualClose.getManagedCycle(),
+      ownerCommands: this.ownerCommands.getManagedCycle(),
       reconcile: () => this.reconciliation.runManagedCycle(),
       scan: this.scanner.getManagedCycle(),
       vpsScanner: this.vpsScanner.getManagedCycle(),

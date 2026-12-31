@@ -12,6 +12,7 @@ import {
   NativeProtectionPosition,
 } from '../../src/modules/execution/runtime-handover/native-exposure-proof';
 import { ManagedManualCloseRouter } from '../../src/modules/execution/runtime-handover/managed-manual-close-router';
+import { ManagedOwnerCommandTransport } from '../../src/modules/execution/runtime-handover/managed-owner-command-transport';
 import { ManagedManualCloseTransport } from '../../src/modules/execution/runtime-handover/managed-manual-close-transport';
 import { BrokerAdapterRegistry } from '../../src/modules/broker/adapters/broker-adapter.registry';
 import type {
@@ -262,6 +263,50 @@ async function command(m: any): Promise<unknown> {
         (route, command) => transport.forward(route, command),
       );
       return transport.runOwnedCycle((command) => router.acceptTrusted(command));
+    }
+    case 'owner-command-forward': {
+      const transport = new ManagedOwnerCommandTransport(db, identity, 20, 5000);
+      const route = await directory.route(m.userId, m.account);
+      if (!route) throw Error('FIXTURE_NO_ROUTE');
+      return transport.forward({
+        userId: m.userId,
+        connectionId: m.account,
+        destination: route,
+        action: m.commandAction,
+        subjectId: m.subjectId,
+        mode: m.mode,
+      });
+    }
+    case 'owner-command-poll': {
+      const transport = new ManagedOwnerCommandTransport(db, identity, 20, 5000);
+      return transport.runOwnedCycle((c) =>
+        ops.withRoutedAccountWork(c.connectionId, c.destination.generation, async () => {
+          if (c.action === 'START_SESSION') {
+            await db.query('INSERT INTO trading.trading_sessions VALUES($1,$2,$3,$4)', [
+              m.sessionId,
+              c.userId,
+              c.connectionId,
+              c.mode,
+            ]);
+            return {
+              id: m.sessionId,
+              brokerConnectionId: c.connectionId,
+              executionMode: c.mode,
+            } as never;
+          }
+          if (m.lostAck) throw Error('FIXTURE_CONFIRMATION_OUTCOME_UNKNOWN');
+          await db.query(
+            "UPDATE trading.execution_confirmations SET status='CONSUMED' WHERE id=$1 AND user_id=$2 AND broker_connection_id=$3 AND status='PENDING'",
+            [c.subjectId, c.userId, c.connectionId],
+          );
+          return {
+            confirmationId: c.subjectId,
+            status: 'CONSUMED',
+            tradeId: m.tradeId,
+            tradeStatus: 'CLOSED',
+          };
+        }),
+      );
     }
     case 'retire':
       await directory.retire();

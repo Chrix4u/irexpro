@@ -7,6 +7,7 @@ import { ExecutionConfirmationService } from './execution-confirmation.service';
 import { ExecutionReadService } from './execution-read.service';
 import { ExecutionService } from './execution.service';
 import { ManagedManualCloseService } from './runtime-handover/managed-manual-close.service';
+import { ManagedOwnerCommandService } from './runtime-handover/managed-owner-command.service';
 import { ExecutionSessionResolutionService } from './execution-session.resolution';
 import { ExecutionOrchestrator } from './orchestration/execution-orchestrator.service';
 import { FinalDispatchBoundary } from './orchestration/final-dispatch-boundary';
@@ -161,6 +162,7 @@ import { DemoProtectedProfitRunnerOrchestrator } from './reconciliation/demo-pro
   providers: [
     ExecutionService,
     ManagedManualCloseService,
+    ManagedOwnerCommandService,
     // Round 6 live-execution completion (§2): the durable normalized
     // TradeIntent layer — idempotent per (user, intentKey), full decision
     // provenance, authority generations at creation.
@@ -232,6 +234,7 @@ import { DemoProtectedProfitRunnerOrchestrator } from './reconciliation/demo-pro
   exports: [
     ExecutionService,
     ManagedManualCloseService,
+    ManagedOwnerCommandService,
     TradeReconciliationCycle,
     LiveDemoProfitProtectionService,
     ExecutionExpiryCycle,

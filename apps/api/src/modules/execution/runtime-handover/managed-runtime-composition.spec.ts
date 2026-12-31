@@ -12,6 +12,7 @@ import { MANAGED_EMERGENCY_TARGETS } from './managed-emergency-target.service';
 import { AccountRuntimeWorkerDirectory } from './account-runtime-worker-directory';
 
 const safetyCycles = () => ({
+  ownerCommands: { intervalMs: 200, run: jest.fn().mockResolvedValue(undefined) },
   manualClose: { intervalMs: 200, run: jest.fn().mockResolvedValue(undefined) },
   paperMark: { intervalMs: 5000, run: jest.fn().mockResolvedValue(undefined) },
   paperProtection: { intervalMs: 1000, run: jest.fn().mockResolvedValue(undefined) },
