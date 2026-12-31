@@ -1,4 +1,11 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+  Inject,
+} from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -11,6 +18,10 @@ import { BrokerConnectionStatus } from '../../broker/interfaces/broker-adapter.i
 import { CTRADER_FAMILY_BROKER_IDS } from '../../broker/registry/broker-catalog';
 import { DEMO_SIX_PAIR_ENTRY_INSTRUMENTS_V2 } from '../../ai/demo-focused-instruments';
 import { isFxWeeklySessionOpen } from '../utils/fx-weekly-session';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../../execution/runtime-handover/order-runtime-operation.service';
 import { ProviderQuoteCandleStoreService } from './provider-quote-candle-store.service';
 
 const DEFAULT_INTERVAL_MS = 15_000;
@@ -136,6 +147,7 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
   /** Read-only provenance: a successful request can still return old candles. */
   private readonly latestBrokerClosedBarAt = new Map<string, string>();
   private readonly staleHistoricalResponses = new Map<string, number>();
+  private readonly managedMinuteByAccount = new Map<string, number>();
   private sourceResolution: { connectionId: string; resolvedAtMs: number } | null = null;
   private contextWarmupQueue: Array<{
     instrument: string;
@@ -202,10 +214,13 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
     private readonly brokerService: BrokerService,
     private readonly store: ProviderQuoteCandleStoreService,
     @Optional() @InjectDataSource() private readonly dataSource?: DataSource,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly operations?: OrderRuntimeOperationService,
   ) {}
 
   onModuleInit(): void {
-    if (process.env.NODE_ENV === 'test' || !this.enabled()) return;
+    if (this.operations || process.env.NODE_ENV === 'test' || !this.enabled()) return;
     const intervalMs = this.intervalMs();
     const liveQuoteIntervalMs = this.liveQuoteIntervalMs();
     this.stopping = false;
@@ -229,6 +244,30 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
     this.minuteTimer = null;
   }
 
+  getManagedCycles() {
+    if (!this.operations) throw Error('Managed cTrader collection unavailable');
+    return {
+      history: {
+        intervalMs: this.intervalMs(),
+        minimumDelayMs: 1000,
+        run: () => this.collectOnce(),
+      },
+      quotes: {
+        intervalMs: this.liveQuoteIntervalMs(),
+        minimumDelayMs: 100,
+        run: () => this.collectLiveQuotesOnce(),
+      },
+      minute: { intervalMs: 1000, run: () => this.collectMinuteBoundaryOnce(new Date()) },
+    };
+  }
+  private async runOwnedCollection(connectionId: string, run: () => Promise<void>): Promise<void> {
+    if (!this.operations) {
+      await run();
+      return;
+    }
+    if (!(await this.operations.canRunAccount(connectionId))) return;
+    await this.operations.withAccountWork(connectionId, run);
+  }
   async collectOnce(now = new Date()): Promise<void> {
     if (this.running || !this.enabled() || !isFxWeeklySessionOpen(now)) return;
     const userId = this.userId();
@@ -241,33 +280,35 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
       return;
     }
     try {
-      const connection = await this.brokerService.findConnectionById(connectionId, userId);
-      if (!CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId)) {
-        this.warnThrottled(
-          `${connectionId}:wrong-provider`,
-          `Configured M1 source ${connectionId} is ${connection.brokerId}, not a cTrader-family broker; collection is fail-closed.`,
-        );
-        return;
-      }
-      if (connection.status !== BrokerConnectionStatus.CONNECTED) {
-        this.warnThrottled(
-          `${connectionId}:not-connected`,
-          `Configured cTrader M1 source ${connectionId} is ${connection.status}; collection is paused.`,
-        );
-        return;
-      }
+      await this.runOwnedCollection(connectionId, async () => {
+        const connection = await this.brokerService.findConnectionById(connectionId, userId);
+        if (!CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId)) {
+          this.warnThrottled(
+            `${connectionId}:wrong-provider`,
+            `Configured M1 source ${connectionId} is ${connection.brokerId}, not a cTrader-family broker; collection is fail-closed.`,
+          );
+          return;
+        }
+        if (connection.status !== BrokerConnectionStatus.CONNECTED) {
+          this.warnThrottled(
+            `${connectionId}:not-connected`,
+            `Configured cTrader M1 source ${connectionId} is ${connection.status}; collection is paused.`,
+          );
+          return;
+        }
 
-      if (!this.liveSourceIsAllowed(connection)) return;
+        if (!this.liveSourceIsAllowed(connection)) return;
 
-      // Execution-grade bid/ask evidence has priority over historical backfill.
-      // A slow/rate-limited OHLCV request must never starve fresh quote samples
-      // used by M1 readiness, cross-currency sizing and final risk validation.
-      // Quote and history lanes must not block each other's progress. The
-      // dedicated live-quote loop remains independently active as well.
-      await Promise.all([
-        this.sampleLiveSpreads(userId, connectionId),
-        this.refreshHistoricalSlice(userId, connectionId, now),
-      ]);
+        // Execution-grade bid/ask evidence has priority over historical backfill.
+        // A slow/rate-limited OHLCV request must never starve fresh quote samples
+        // used by M1 readiness, cross-currency sizing and final risk validation.
+        // Quote and history lanes must not block each other's progress. The
+        // dedicated live-quote loop remains independently active as well.
+        await Promise.all([
+          this.sampleLiveSpreads(userId, connectionId),
+          this.refreshHistoricalSlice(userId, connectionId, now),
+        ]);
+      });
     } catch (error) {
       this.warnThrottled(
         `${connectionId}:binding`,
@@ -290,11 +331,13 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
       return;
     }
     try {
-      const connection = await this.brokerService.findConnectionById(connectionId, userId);
-      if (!CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId)) return;
-      if (connection.status !== BrokerConnectionStatus.CONNECTED) return;
-      if (!this.liveSourceIsAllowed(connection)) return;
-      await this.sampleLiveSpreads(userId, connectionId);
+      await this.runOwnedCollection(connectionId, async () => {
+        const connection = await this.brokerService.findConnectionById(connectionId, userId);
+        if (!CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId)) return;
+        if (connection.status !== BrokerConnectionStatus.CONNECTED) return;
+        if (!this.liveSourceIsAllowed(connection)) return;
+        await this.sampleLiveSpreads(userId, connectionId);
+      });
     } catch (error) {
       this.warnThrottled(
         `${connectionId}:live-quote`,
@@ -331,6 +374,8 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
    */
   async collectMinuteBoundaryOnce(now: Date): Promise<void> {
     if (this.minuteRunning || !this.enabled() || !isFxWeeklySessionOpen(now)) return;
+    const bucket = Math.floor(now.getTime() / 60000);
+    if (this.operations && now.getTime() % 60000 < MINUTE_ALIGNED_M1_LAG_MS) return;
     const userId = this.userId();
     if (!userId) return;
     this.minuteRunning = true;
@@ -341,42 +386,50 @@ export class CTraderQuoteCollectorService implements OnModuleInit, OnModuleDestr
       const justClosedBucket = new Date(Math.floor(now.getTime() / 60_000) * 60_000 - 60_000);
       for (const connectionId of connections) {
         try {
-          const connection = await this.brokerService.findConnectionById(connectionId, userId);
-          if (!CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId)) continue;
-          if (connection.status !== BrokerConnectionStatus.CONNECTED) continue;
-          if (!this.liveSourceIsAllowed(connection)) continue;
-          const instruments = await this.observedPositionInstruments(userId, connectionId);
-          for (const instrument of instruments) {
-            // The durable store — not an in-memory cursor — decides whether a
-            // prior fetch already FINALIZED the just-closed bucket (restart
-            // correct, and concurrent with the 15s rotation without double
-            // fetches). Provenance is the explicit historical_finalized_at
-            // column set only by upsertHistoricalCandles: a provisional
-            // quote-sampled row written during the minute shares the SAME
-            // 'ctrader-broker-native' source string but is NOT a finalized
-            // broker trendbar, so it must never suppress the native refresh
-            // (architect review of PR #1105, P0 finding 2).
-            const stored = await this.store.getStoredCandles(
-              connectionId,
-              instrument,
-              'M1',
-              1,
-              now,
-            );
-            const newest = stored[stored.length - 1];
-            if (
-              newest &&
-              new Date(newest.timestamp).getTime() >= justClosedBucket.getTime() &&
-              newest.historicalFinalizedAt != null
-            ) {
-              continue;
+          if (this.operations && this.managedMinuteByAccount.get(connectionId) === bucket) continue;
+          await this.runOwnedCollection(connectionId, async () => {
+            if (this.operations) {
+              for (const [key, value] of this.managedMinuteByAccount)
+                if (value < bucket - 1) this.managedMinuteByAccount.delete(key);
+              this.managedMinuteByAccount.set(connectionId, bucket);
             }
-            // Sequential on purpose: pace the extra requests within the
-            // per-connection cTrader OpenAPI historical budget shared with
-            // the legacy 15-second rotation. Failures are contained per
-            // instrument and never abort the remaining connections.
-            await this.refreshM1(userId, connectionId, instrument, now);
-          }
+            const connection = await this.brokerService.findConnectionById(connectionId, userId);
+            if (!CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId)) return;
+            if (connection.status !== BrokerConnectionStatus.CONNECTED) return;
+            if (!this.liveSourceIsAllowed(connection)) return;
+            const instruments = await this.observedPositionInstruments(userId, connectionId);
+            for (const instrument of instruments) {
+              // The durable store — not an in-memory cursor — decides whether a
+              // prior fetch already FINALIZED the just-closed bucket (restart
+              // correct, and concurrent with the 15s rotation without double
+              // fetches). Provenance is the explicit historical_finalized_at
+              // column set only by upsertHistoricalCandles: a provisional
+              // quote-sampled row written during the minute shares the SAME
+              // 'ctrader-broker-native' source string but is NOT a finalized
+              // broker trendbar, so it must never suppress the native refresh
+              // (architect review of PR #1105, P0 finding 2).
+              const stored = await this.store.getStoredCandles(
+                connectionId,
+                instrument,
+                'M1',
+                1,
+                now,
+              );
+              const newest = stored[stored.length - 1];
+              if (
+                newest &&
+                new Date(newest.timestamp).getTime() >= justClosedBucket.getTime() &&
+                newest.historicalFinalizedAt != null
+              ) {
+                continue;
+              }
+              // Sequential on purpose: pace the extra requests within the
+              // per-connection cTrader OpenAPI historical budget shared with
+              // the legacy 15-second rotation. Failures are contained per
+              // instrument and never abort the remaining connections.
+              await this.refreshM1(userId, connectionId, instrument, now);
+            }
+          });
         } catch (error) {
           this.warnThrottled(
             `minute-aligned-m1:${connectionId}`,

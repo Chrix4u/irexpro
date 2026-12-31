@@ -12,8 +12,17 @@ export class ManagedReconciliationLoop {
     private readonly cycle: () => Promise<unknown>,
     private readonly intervalMs: number,
     private readonly onError: () => void = () => {},
+    private readonly minimumDelayMs?: number,
   ) {
-    if (!Number.isSafeInteger(intervalMs) || intervalMs < 1 || intervalMs > 2_147_483_647)
+    if (
+      !Number.isSafeInteger(intervalMs) ||
+      intervalMs < 1 ||
+      intervalMs > 2_147_483_647 ||
+      (minimumDelayMs !== undefined &&
+        (!Number.isSafeInteger(minimumDelayMs) ||
+          minimumDelayMs < 1 ||
+          minimumDelayMs > intervalMs))
+    )
       throw new Error('Invalid managed reconciliation interval');
   }
 
@@ -38,6 +47,7 @@ export class ManagedReconciliationLoop {
     this.timer = setTimeout(() => {
       this.timer = undefined;
       if (this.state !== 'RUNNING') return;
+      const startedAt = Date.now();
       const execution = Promise.resolve().then(() => this.cycle());
       this.inFlight = execution
         .then(
@@ -52,7 +62,11 @@ export class ManagedReconciliationLoop {
         )
         .finally(() => {
           this.inFlight = undefined;
-          this.schedule(this.intervalMs);
+          this.schedule(
+            this.minimumDelayMs === undefined
+              ? this.intervalMs
+              : Math.max(this.minimumDelayMs, this.intervalMs - (Date.now() - startedAt)),
+          );
         });
     }, delay);
   }

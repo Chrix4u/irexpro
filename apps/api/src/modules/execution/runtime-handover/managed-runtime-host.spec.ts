@@ -8,6 +8,10 @@ describe('managed runtime host exact service composition', () => {
         await cycles.reconcile();
         await cycles.manualClose.run();
         await cycles.ownerCommands.run();
+        await cycles.ctraderQuoteHistory.run();
+        await cycles.ctraderLiveQuotes.run();
+        await cycles.ctraderMinute.run();
+        await cycles.metaApiQuotes.run();
         await cycles.scan.run();
         await cycles.vpsScanner.run();
         await cycles.paperMark.run();
@@ -52,6 +56,11 @@ describe('managed runtime host exact service composition', () => {
     const manual = {
       getManagedCycle: jest.fn().mockReturnValue({ intervalMs: 200, run: jest.fn() }),
     };
+    const quotes = {
+      history: { intervalMs: 15000, run: jest.fn() },
+      quotes: { intervalMs: 1000, run: jest.fn() },
+      minute: { intervalMs: 1000, run: jest.fn() },
+    };
     const host = new ManagedRuntimeHost(
       runtime as never,
       reconcile as never,
@@ -66,11 +75,16 @@ describe('managed runtime host exact service composition', () => {
       drawdown as never,
       manual as never,
       manual as never,
+      { getManagedCycles: () => quotes } as never,
+      { getManagedCycle: () => ({ intervalMs: 30000, run: jest.fn() }) } as never,
     );
     expect(runtime.startReadReady).not.toHaveBeenCalled();
     await host.startReadReady();
     expect(reconcile.runManagedCycle).toHaveBeenCalledTimes(1);
     expect(manual.getManagedCycle().run).toHaveBeenCalledTimes(2);
+    expect(quotes.history.run).toHaveBeenCalledTimes(1);
+    expect(quotes.quotes.run).toHaveBeenCalledTimes(1);
+    expect(quotes.minute.run).toHaveBeenCalledTimes(1);
     expect(scan.getManagedCycle().run).toHaveBeenCalledTimes(1);
     expect(vpsScanner.getManagedCycle().run).toHaveBeenCalledTimes(1);
     expect(paperCycles.mark.run).toHaveBeenCalledTimes(1);

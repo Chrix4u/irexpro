@@ -3,6 +3,8 @@ import { ManagedRuntimeComposition } from './managed-runtime-composition';
 import { TradeReconciliationCycle } from '../jobs/trade-reconciliation.job';
 import { M1TacticalSchedulerService } from '../../ai/m1-tactical-scheduler.service';
 import { VpsForexSignalCollectorService } from '../../ai/vps-forex-signal-collector.service';
+import { MetaApiQuoteCollectorService } from '../../market-data/services/metaapi-quote-collector.service';
+import { CTraderQuoteCollectorService } from '../../market-data/services/ctrader-quote-collector.service';
 import { PaperPositionMarkBridgeService } from '../../market-data/services/paper-position-mark-bridge.service';
 import { BrokerParityV7Service } from '../../ai/broker-parity-v7.service';
 import { PostEntryDemoDrawdownGuardService } from '../../ai/post-entry-demo-drawdown-guard.service';
@@ -37,13 +39,20 @@ export class ManagedRuntimeHost {
     private readonly drawdown: PostEntryDemoDrawdownGuardService,
     private readonly manualClose: ManagedManualCloseService,
     private readonly ownerCommands: ManagedOwnerCommandService,
+    private readonly ctraderQuotes: CTraderQuoteCollectorService,
+    private readonly metaApiQuotes: MetaApiQuoteCollectorService,
   ) {}
 
   async startReadReady(): Promise<void> {
     const paper = this.paper.getManagedCycles();
+    const quotes = this.ctraderQuotes.getManagedCycles();
     await this.runtime.startReadReady({
       manualClose: this.manualClose.getManagedCycle(),
       ownerCommands: this.ownerCommands.getManagedCycle(),
+      ctraderQuoteHistory: quotes.history,
+      ctraderLiveQuotes: quotes.quotes,
+      ctraderMinute: quotes.minute,
+      metaApiQuotes: this.metaApiQuotes.getManagedCycle(),
       reconcile: () => this.reconciliation.runManagedCycle(),
       scan: this.scanner.getManagedCycle(),
       vpsScanner: this.vpsScanner.getManagedCycle(),

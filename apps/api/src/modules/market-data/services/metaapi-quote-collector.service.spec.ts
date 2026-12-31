@@ -15,6 +15,43 @@ function config(values: Record<string, string> = {}) {
 }
 
 describe('MetaApiQuoteCollectorService', () => {
+  it('does not collect unowned accounts in managed mode, and scopes every exact provider read', async () => {
+    let active = false;
+    const operations = {
+      canRunAccount: jest.fn(async (id) => id === 'live-1'),
+      withAccountWork: jest.fn(async (id, run) => {
+        expect(id).toBe('live-1');
+        active = true;
+        try {
+          return await run();
+        } finally {
+          active = false;
+        }
+      }),
+    };
+    const query = jest.fn().mockResolvedValue([
+      { id: 'demo-1', user_id: 'demo-user' },
+      { id: 'live-1', user_id: 'live-user' },
+    ]);
+    const read = jest.fn(async () => {
+      expect(active).toBe(true);
+      return { instrument: 'EURUSD', bid: '1', ask: '2', timestamp: new Date() };
+    });
+    const write = jest.fn();
+    const service = new MetaApiQuoteCollectorService(
+      config(),
+      { query } as never,
+      { getCurrentPriceForConnection: read } as never,
+      { upsertM1Sample: write } as never,
+      operations as never,
+    );
+    await service.collectOnce(new Date('2026-10-05T10:00:00Z'));
+    expect(read).toHaveBeenCalledTimes(6);
+    expect(read).toHaveBeenCalledWith('live-user', 'live-1', 'EURUSD', {
+      propagateProviderError: true,
+    });
+    expect(operations.withAccountWork).toHaveBeenCalledTimes(1);
+  });
   it('collects all six major pairs from connected DEMO and LIVE MetaTrader accounts', async () => {
     const query = jest.fn().mockResolvedValue([
       { id: 'demo-1', user_id: 'user-demo' },

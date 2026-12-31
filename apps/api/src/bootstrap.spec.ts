@@ -345,6 +345,8 @@ describe('managed application root shape', () => {
     const { ManagedAppModule } = await import('./app.module');
     const { ManagedRuntimeHost } =
       await import('./modules/execution/runtime-handover/managed-runtime-host');
+    const { ManagedControlPlaneHost } =
+      await import('./modules/execution/runtime-handover/managed-control-plane-host');
     const { ManagedRuntimeComposition } =
       await import('./modules/execution/runtime-handover/managed-runtime-composition');
     const { RUNTIME_MUTATION_GUARD } =
@@ -362,6 +364,7 @@ describe('managed application root shape', () => {
         expect.objectContaining({ extraOptions: { manualRegistration: true } }),
       );
       expect(m.get(ManagedRuntimeHost)).toBeDefined();
+      expect(m.get(ManagedControlPlaneHost)).toBeDefined();
       const runtime = m.get(ManagedRuntimeComposition);
       expect(m.get(ORDER_RUNTIME_OPERATIONS)).toBe(runtime.operations);
       expect(m.get(RUNTIME_MUTATION_GUARD)).toBe(runtime.operations.guard);

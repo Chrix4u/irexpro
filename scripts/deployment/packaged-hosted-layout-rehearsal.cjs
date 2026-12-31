@@ -946,6 +946,9 @@ async function main() {
              to_regprocedure('trading.finish_runtime_emergency_target(uuid,uuid,bigint,uuid,uuid)') IS NOT NULL AS emergency_finish_present,
              to_regprocedure('trading.settle_terminal_runtime_emergency_target(uuid,uuid,bigint,uuid)') IS NOT NULL AS emergency_settle_present,
              to_regprocedure('trading.register_account_runtime_worker(uuid,text)') IS NOT NULL AS worker_register_present,
+             (SELECT count(*)::int FROM trading.account_runtime_control_plane) AS control_plane_rows,
+             to_regprocedure('trading.enable_managed_control_plane(uuid,text,bigint,uuid)') IS NOT NULL AS control_plane_enable,
+             to_regprocedure('trading.transfer_managed_control_plane(uuid,bigint,uuid,text)') IS NOT NULL AS control_plane_transfer,
              to_regprocedure('trading.heartbeat_account_runtime_worker(uuid,text)') IS NOT NULL AS worker_heartbeat_present,
              to_regprocedure('trading.retire_account_runtime_worker(uuid,text)') IS NOT NULL AS worker_retire_present,
              to_regprocedure('trading.route_account_runtime_owner(uuid,uuid)') IS NOT NULL AS worker_route_present,
@@ -992,6 +995,9 @@ async function main() {
         runtimeHandover.rows[0].emergency_finish_present === true &&
         runtimeHandover.rows[0].emergency_settle_present === true &&
         runtimeHandover.rows[0].worker_register_present === true &&
+        runtimeHandover.rows[0].control_plane_rows === 0 &&
+        runtimeHandover.rows[0].control_plane_enable === true &&
+        runtimeHandover.rows[0].control_plane_transfer === true &&
         runtimeHandover.rows[0].worker_heartbeat_present === true &&
         runtimeHandover.rows[0].worker_retire_present === true &&
         runtimeHandover.rows[0].worker_route_present === true &&

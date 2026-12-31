@@ -89,6 +89,56 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       )
     `);
     await q.query(`
+      CREATE TABLE trading.account_runtime_control_plane (
+        id smallint PRIMARY KEY CHECK(id=1),
+        owner_instance uuid NOT NULL,
+        owner_source_sha text NOT NULL CHECK(owner_source_sha~'^[a-f0-9]{40}$'),
+        generation bigint NOT NULL CHECK(generation>=1),
+        initial_fence_revision bigint NOT NULL CHECK(initial_fence_revision>=1),
+        changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        FOREIGN KEY(owner_instance,owner_source_sha) REFERENCES trading.account_runtime_workers(instance_id,source_sha)
+      )
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.enable_managed_control_plane(worker uuid, source text, expected_fence_revision bigint, fence_token uuid)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        -- The operator must independently prove the legacy queue/ingress
+        -- producers and consumers drained under this exact held fence.
+        PERFORM 1 FROM trading.maintenance_admission WHERE id=1 AND revision=expected_fence_revision
+          AND operator_token=fence_token AND fence_token IS NOT NULL FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Managed global maintenance fence refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_workers w WHERE w.instance_id=worker AND w.source_sha=source
+          AND w.state='READ_READY' AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Managed global maintenance worker refused' USING ERRCODE='PHO01'; END IF;
+        INSERT INTO trading.account_runtime_control_plane(id,owner_instance,owner_source_sha,generation,initial_fence_revision)
+          VALUES(1,worker,source,1,expected_fence_revision) ON CONFLICT(id) DO NOTHING;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Managed global maintenance already enabled' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.transfer_managed_control_plane(predecessor uuid, expected_generation bigint,candidate uuid,source text)
+      RETURNS bigint LANGUAGE plpgsql AS $$
+      DECLARE next_generation bigint;
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_workers w WHERE w.instance_id=candidate AND w.source_sha=source
+          AND w.state='READ_READY' AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
+        IF NOT FOUND OR candidate=predecessor THEN RAISE EXCEPTION 'Managed global maintenance candidate refused' USING ERRCODE='PHO01'; END IF;
+        -- Match the exact independent session locks used by each actual
+        -- maintenance cycle. No healthy job can straddle owner transfer.
+        IF NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:broker-link-outbox:v1',0))
+          OR NOT pg_try_advisory_xact_lock(hashtextextended('irexpro:managed-control-plane:execution-expiry:v1',0)) THEN
+          RAISE EXCEPTION 'Managed global maintenance job still running' USING ERRCODE='PHO01';
+        END IF;
+        UPDATE trading.account_runtime_control_plane SET owner_instance=candidate,owner_source_sha=source,
+          generation=generation+1,changed_at=clock_timestamp()
+          WHERE id=1 AND owner_instance=predecessor AND generation=expected_generation RETURNING generation INTO next_generation;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Managed global maintenance owner changed' USING ERRCODE='PHO01'; END IF;
+        RETURN next_generation;
+      END $$
+    `);
+    await q.query(`
       CREATE FUNCTION trading.retire_account_runtime_worker(worker uuid, source text)
       RETURNS boolean LANGUAGE plpgsql AS $$
       BEGIN
@@ -97,7 +147,8 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         PERFORM 1 FROM trading.account_runtime_workers
           WHERE instance_id=worker AND source_sha=source AND state='READ_READY' FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime worker retirement refused' USING ERRCODE='PHO01'; END IF;
-        IF EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.owner_instance=worker OR o.candidate_instance=worker) THEN
+        IF EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.owner_instance=worker OR o.candidate_instance=worker)
+          OR EXISTS(SELECT 1 FROM trading.account_runtime_control_plane c WHERE c.owner_instance=worker) THEN
           RAISE EXCEPTION 'Runtime worker still assigned' USING ERRCODE='PHO01';
         END IF;
         UPDATE trading.account_runtime_workers SET state='RETIRED',retired_at=clock_timestamp()

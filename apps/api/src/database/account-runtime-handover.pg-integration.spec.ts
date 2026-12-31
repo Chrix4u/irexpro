@@ -7,6 +7,7 @@ import { ManagedEmergencyTargetService } from '../modules/execution/runtime-hand
 import { Order } from '../modules/execution/orders/order.entity';
 import { OrderKind, OrderTimeInForce } from '../modules/execution/orders/order.enums';
 import { Client } from 'pg';
+import { createDedicatedRuntimePgSession } from '../modules/execution/runtime-handover/managed-control-plane-host';
 import { ManagedControlPlaneCycle } from '../modules/execution/runtime-handover/managed-control-plane-cycle';
 import { PaperDurableExposureProofService } from '../modules/execution/runtime-handover/paper-durable-exposure-proof.service';
 import { PaperBrokerStateService } from '../modules/broker/services/paper-broker-state.service';
@@ -775,6 +776,81 @@ describe('account runtime handover — real PostgreSQL', () => {
     expect(await lock().tryRun('broker-link-outbox', async () => undefined)).toBe(true);
   });
 
+  it('activates the global maintenance owner only under the protected fence, transfers only after both job locks drain', async () => {
+    const activate = (token = bootstrapToken) =>
+      fn(a, 'enable_managed_control_plane', [owner, oldSha, 2, token]);
+    await expect(activate(randomUUID())).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(activate()).resolves.toEqual([{ result: true }]);
+    await expect(activate()).rejects.toMatchObject({ code: 'PHO01' });
+    const move = () => fn(b, 'transfer_managed_control_plane', [owner, 1, candidate, newSha]);
+    const gate = (worker: string, sourceSha: string, generation: number) =>
+      new ManagedControlPlaneCycle(
+        () => {
+          const client = new Client({
+            host: process.env.DB_HOST ?? 'localhost',
+            port: Number(process.env.DB_PORT ?? 5432),
+            user: process.env.DB_USER,
+            password: process.env.DB_PASSWORD,
+            database: process.env.DB_NAME,
+          });
+          return {
+            connect: () => client.connect(),
+            end: () => client.end(),
+            query: (sql: string, params?: unknown[]) =>
+              client.query(sql.replace(/(?:trading|broker)\./g, schema + '.'), params),
+          };
+        },
+        { instanceId: worker, sourceSha, generation },
+      );
+    const old = gate(owner, oldSha, 1),
+      next = gate(candidate, newSha, 2);
+    const unexpected = jest.fn();
+    expect(await next.tryRun('execution-expiry', unexpected)).toBe(false);
+    let started!: () => void, release!: () => void;
+    const ready = new Promise<void>((r) => (started = r));
+    const block = new Promise<void>((r) => (release = r));
+    const held = old.tryRun('broker-link-outbox', async () => {
+      started();
+      await block;
+    });
+    await ready;
+    try {
+      await expect(move()).rejects.toMatchObject({ code: 'PHO01' });
+      expect(await old.tryRun('execution-expiry', async () => undefined)).toBe(true);
+    } finally {
+      release();
+      await held;
+    }
+    expect(await move()).toEqual([{ result: '2' }]);
+    expect(await old.tryRun('execution-expiry', unexpected)).toBe(false);
+    expect(await next.tryRun('execution-expiry', async () => undefined)).toBe(true);
+    expect(unexpected).not.toHaveBeenCalled();
+    await expect(move()).rejects.toMatchObject({ code: 'PHO01' });
+  });
+  it('constructs a real dedicated PostgreSQL session from the exact application DataSource and prevents retiring the global owner', async () => {
+    const client = createDedicatedRuntimePgSession(db);
+    await client.connect();
+    try {
+      const actual = await client.query(
+        'SELECT current_database() AS name,pg_backend_pid() AS pid',
+      );
+      const pool = await query('SELECT current_database() AS name,pg_backend_pid() AS pid');
+      expect(actual.rows[0].name).toBe('irexpro_risk_concurrency');
+      expect(actual.rows[0].name).toBe(pool[0].name);
+      expect(actual.rows[0].pid).not.toBe(pool[0].pid);
+    } finally {
+      await client.end();
+    }
+    await fn(a, 'enable_managed_control_plane', [owner, oldSha, 2, bootstrapToken]);
+    await query('DELETE FROM trading.account_runtime_ownership WHERE owner_instance=$1', [owner]);
+    await expect(fn(a, 'retire_account_runtime_worker', [owner, oldSha])).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await fn(a, 'transfer_managed_control_plane', [owner, 1, candidate, newSha]);
+    await expect(fn(a, 'retire_account_runtime_worker', [owner, oldSha])).resolves.toEqual([
+      { result: true },
+    ]);
+  });
   it('uses a dedicated database supervisor lock and releases it when the callback returns', async () => {
     let release!: () => void;
     const block = new Promise<void>((r) => (release = r));

@@ -31,6 +31,23 @@ describe('managed reconciliation loop', () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 
+  it('preserves start-to-start quote cadence without overlapping slow provider reads', async () => {
+    let finish!: () => void;
+    const run = jest
+      .fn()
+      .mockImplementationOnce(() => new Promise<void>((r) => (finish = r)))
+      .mockResolvedValue(undefined);
+    const loop = new ManagedReconciliationLoop(run, 15000, () => {}, 1000);
+    loop.start();
+    await jest.advanceTimersByTimeAsync(10000);
+    expect(run).toHaveBeenCalledTimes(1);
+    finish();
+    await jest.advanceTimersByTimeAsync(4999);
+    expect(run).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledTimes(2);
+    await loop.stop();
+  });
   it('shutdown waits for in-flight work; duplicate start cannot restart during drain', async () => {
     let finish!: () => void;
     const run = jest.fn(
