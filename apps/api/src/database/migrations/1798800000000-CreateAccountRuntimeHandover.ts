@@ -724,19 +724,19 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         generation bigint NOT NULL CHECK(generation>=1),
         user_id uuid NOT NULL,
         broker_connection_id uuid NOT NULL REFERENCES trading.account_runtime_ownership(broker_connection_id),
-        action text NOT NULL CHECK(action IN ('START_SESSION','CONFIRM_EXECUTION','CONNECT_BROKER','DISCONNECT_BROKER','DELETE_BROKER')),
+        action text NOT NULL CHECK(action IN ('START_SESSION','CONFIRM_EXECUTION','CONNECT_BROKER','DISCONNECT_BROKER','DELETE_BROKER','ROTATE_CREDENTIALS')),
         subject_id uuid NOT NULL,
         execution_mode text,
         CHECK((action='START_SESSION' AND subject_id=broker_connection_id AND execution_mode IS NOT NULL AND execution_mode IN ('PAPER_ONLY','SEMI_AUTO','FULL_AUTO'))
           OR (action='CONFIRM_EXECUTION' AND execution_mode IS NULL)
-          OR (action IN ('CONNECT_BROKER','DISCONNECT_BROKER','DELETE_BROKER') AND subject_id=broker_connection_id AND execution_mode IS NULL)),
+          OR (action IN ('CONNECT_BROKER','DISCONNECT_BROKER','DELETE_BROKER','ROTATE_CREDENTIALS') AND subject_id=broker_connection_id AND execution_mode IS NULL)),
         status text NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','CLAIMED','COMPLETED','UNKNOWN','REJECTED')),
         created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
         expires_at timestamptz NOT NULL DEFAULT clock_timestamp()+interval '15 seconds',
         claimed_at timestamptz,
         completed_at timestamptz,
         result jsonb,
-        CHECK(sender_instance<>recipient_instance),
+        CHECK(sender_instance<>recipient_instance OR action='ROTATE_CREDENTIALS'),
         CHECK((status='PENDING')=(claimed_at IS NULL)),
         CHECK((status IN ('COMPLETED','UNKNOWN','REJECTED'))=(completed_at IS NOT NULL)),
         CHECK((status IN ('COMPLETED','REJECTED'))=(result IS NOT NULL)),
@@ -759,7 +759,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         -- and fresh. Authenticated user is derived by the ingress controller.
         PERFORM 1 FROM trading.account_runtime_workers w WHERE w.instance_id=sender AND w.source_sha=sender_sha
           AND w.state='READ_READY' AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
-        IF NOT FOUND OR sender=recipient THEN RAISE EXCEPTION 'Runtime command sender refused' USING ERRCODE='PHO01'; END IF;
+        IF NOT FOUND OR (sender=recipient AND command_action IS DISTINCT FROM 'ROTATE_CREDENTIALS') THEN RAISE EXCEPTION 'Runtime command sender refused' USING ERRCODE='PHO01'; END IF;
         PERFORM 1 FROM trading.account_runtime_workers w WHERE w.instance_id=recipient AND w.source_sha=recipient_sha
           AND w.state='READ_READY' AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command recipient refused' USING ERRCODE='PHO01'; END IF;
@@ -768,7 +768,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           WHERE o.broker_connection_id=account AND o.owner_instance=recipient AND o.owner_source_sha=recipient_sha
             AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED') AND o.lifecycle_work_id IS NULL
             AND ((command_action='START_SESSION' AND subject=account AND mode IN ('PAPER_ONLY','SEMI_AUTO','FULL_AUTO'))
-              OR (command_action IN ('CONNECT_BROKER','DISCONNECT_BROKER','DELETE_BROKER') AND subject=account AND mode IS NULL)
+              OR (command_action IN ('CONNECT_BROKER','DISCONNECT_BROKER','DELETE_BROKER','ROTATE_CREDENTIALS') AND subject=account AND mode IS NULL)
               OR (command_action='CONFIRM_EXECUTION' AND mode IS NULL AND EXISTS(SELECT 1 FROM trading.execution_confirmations f
                 WHERE f.id=subject AND f.user_id=account_user AND f.broker_connection_id=account AND f.status::text='PENDING' AND f.expires_at>clock_timestamp()))) FOR SHARE OF o,b;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command route refused' USING ERRCODE='PHO01'; END IF;
@@ -801,6 +801,9 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
             AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED') AND o.lifecycle_work_id IS NULL
             AND ((c.action='START_SESSION' AND c.subject_id=c.broker_connection_id AND c.execution_mode IN ('PAPER_ONLY','SEMI_AUTO','FULL_AUTO'))
               OR (c.action IN ('CONNECT_BROKER','DISCONNECT_BROKER','DELETE_BROKER') AND c.subject_id=c.broker_connection_id AND c.execution_mode IS NULL)
+              OR (c.action='ROTATE_CREDENTIALS' AND c.subject_id=c.broker_connection_id AND c.execution_mode IS NULL
+                AND EXISTS(SELECT 1 FROM trading.account_runtime_credential_rotations r WHERE r.request_id=c.request_id AND r.status='SEALED'
+                  AND r.credential_generation=b.credential_generation AND r.broker_id=b.broker_id AND r.account_id=b.account_id AND r.account_mode=b.account_type::text AND r.ciphertext IS NOT NULL))
               OR (c.action='CONFIRM_EXECUTION' AND c.execution_mode IS NULL AND EXISTS(SELECT 1 FROM trading.execution_confirmations f
                 WHERE f.id=c.subject_id AND f.user_id=c.user_id AND f.broker_connection_id=c.broker_connection_id AND f.status::text='PENDING' AND f.expires_at>clock_timestamp()))) FOR UPDATE OF o;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command ownership changed' USING ERRCODE='PHO01'; END IF;
@@ -838,6 +841,11 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
                   WHERE l.broker_connection_id=c.broker_connection_id AND l.user_id=c.user_id AND l.outer_work_id=c.request_id AND l.owner_instance=worker
                   AND l.generation=expected_generation AND l.action=c.action AND l.status='COMPLETED' AND b.status::text='DISCONNECTED'
                   AND ((c.action='DELETE_BROKER')=(b.deleted_at IS NOT NULL))))
+              OR (c.action='ROTATE_CREDENTIALS' AND response->>'brokerConnectionId'=c.broker_connection_id::text AND response->>'status'='ROTATED'
+                AND response - 'brokerConnectionId' - 'status' - 'credentialGeneration'='{}'::jsonb
+                AND EXISTS(SELECT 1 FROM trading.account_runtime_credential_rotations r JOIN broker.broker_connections b ON b.id=c.broker_connection_id AND b.user_id=c.user_id AND b.deleted_at IS NULL
+                  WHERE r.request_id=c.request_id AND r.status='COMMITTED' AND b.credential_generation=r.credential_generation+1
+                    AND b.credential_status::text='ROTATED' AND b.broker_id=r.broker_id AND b.account_id=r.account_id AND b.account_type::text=r.account_mode AND response->'credentialGeneration'=to_jsonb(b.credential_generation)))
               OR (c.action='CONFIRM_EXECUTION' AND response->>'confirmationId'=c.subject_id::text AND response->>'status'='CONSUMED'
                 AND EXISTS(SELECT 1 FROM trading.execution_confirmations f WHERE f.id=c.subject_id AND f.user_id=c.user_id
                   AND f.broker_connection_id=c.broker_connection_id AND f.status::text='CONSUMED'
@@ -851,6 +859,8 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
               OR (c.action IN ('DISCONNECT_BROKER','DELETE_BROKER') AND response->>'code'='BROKER_LIFECYCLE_BLOCKED'
                 AND response - 'code'='{}'::jsonb
                 AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_lifecycle_receipts l WHERE l.outer_work_id=c.request_id AND l.status<>'ABORTED'))
+              OR (c.action='ROTATE_CREDENTIALS' AND response->>'code'='BROKER_ROTATION_REFUSED' AND response - 'code'='{}'::jsonb
+                AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_credential_rotations r WHERE r.request_id=c.request_id AND r.status='COMMITTED'))
               OR (c.action='CONFIRM_EXECUTION' AND response->>'code' IN ('RECONFIRMATION_REQUIRED','CONFIRMATION_UNAVAILABLE','CURRENT_RISK_REJECTED')
                 AND response - 'code'='{}'::jsonb))) IS NOT TRUE))
           OR (outcome='UNKNOWN' AND response IS NOT NULL) OR (outcome IN ('COMPLETED','UNKNOWN','REJECTED')) IS NOT TRUE THEN
@@ -858,6 +868,10 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         END IF;
         -- Release the exact outer work only after terminal response is
         -- durable, in the same transaction. No provider receipt is released.
+        IF c.action='ROTATE_CREDENTIALS' THEN
+          UPDATE trading.account_runtime_credential_rotations SET ciphertext=NULL,iv=NULL,tag=NULL,key_id=NULL,
+            status=CASE WHEN status='COMMITTED' THEN status ELSE 'ERASED' END WHERE request_id=request;
+        END IF;
         PERFORM trading.finish_account_runtime_work(c.broker_connection_id,worker,expected_generation,request);
         UPDATE trading.account_runtime_owner_commands SET status=outcome,result=response,completed_at=clock_timestamp()
           WHERE request_id=request AND recipient_instance=worker AND recipient_source_sha=source AND generation=expected_generation AND status='CLAIMED';
@@ -1954,6 +1968,112 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           UPDATE trading.account_runtime_ownership SET lifecycle_work_id=NULL,changed_at=clock_timestamp() WHERE broker_connection_id=account;
         END IF;
         RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE TABLE trading.account_runtime_credential_rotations (
+        request_id uuid PRIMARY KEY REFERENCES trading.account_runtime_owner_commands(request_id),
+        credential_generation integer NOT NULL CHECK(credential_generation>=0 AND credential_generation<2147483647),
+        broker_id text NOT NULL CHECK(broker_id IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader')),
+        account_id text NOT NULL CHECK(length(account_id)>0),
+        account_mode text NOT NULL CHECK(account_mode IN ('LIVE','DEMO')),
+        ciphertext text,
+        iv text,
+        tag text,
+        key_id text,
+        status text NOT NULL DEFAULT 'SEALED' CHECK(status IN ('SEALED','CONSUMED','COMMITTED','ERASED')),
+        inner_work_id uuid,
+        consumed_at timestamptz,
+        committed_at timestamptz,
+        CHECK ((status='SEALED' AND ciphertext IS NOT NULL AND iv IS NOT NULL AND tag IS NOT NULL AND key_id IS NOT NULL)
+          OR (status<>'SEALED' AND ciphertext IS NULL AND iv IS NULL AND tag IS NULL AND key_id IS NULL)),
+        CHECK(status<>'COMMITTED' OR (inner_work_id IS NOT NULL AND consumed_at IS NOT NULL AND committed_at IS NOT NULL)),
+        CHECK(ciphertext IS NULL OR (length(ciphertext) BETWEEN 2 AND 131072 AND length(ciphertext)%2=0 AND ciphertext~'^[a-f0-9]+$')),
+        CHECK(iv IS NULL OR iv~'^[a-f0-9]{24}$'),
+        CHECK(tag IS NULL OR tag~'^[a-f0-9]{32}$'),
+        CHECK(key_id IS NULL OR key_id='env-key-v1')
+      )
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.enqueue_runtime_credential_rotation(request uuid,sender uuid,sender_sha text,recipient uuid,recipient_sha text,expected_generation bigint,account_user uuid,account uuid,cred integer,sealed text,sealed_iv text,sealed_tag text,sealed_key text)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      BEGIN
+        IF cred IS NULL OR cred<0 OR cred>=2147483647 OR sealed IS NULL OR length(sealed) NOT BETWEEN 2 AND 131072 OR length(sealed)%2<>0 OR sealed!~'^[a-f0-9]+$'
+          OR sealed_iv IS NULL OR sealed_iv!~'^[a-f0-9]{24}$' OR sealed_tag IS NULL OR sealed_tag!~'^[a-f0-9]{32}$' OR sealed_key IS DISTINCT FROM 'env-key-v1'
+        THEN RAISE EXCEPTION 'Credential rotation sealed envelope refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM trading.enqueue_runtime_owner_command(request,sender,sender_sha,recipient,recipient_sha,expected_generation,account_user,account,'ROTATE_CREDENTIALS',account,NULL);
+        PERFORM 1 FROM broker.broker_connections b JOIN trading.account_runtime_ownership o ON o.broker_connection_id=b.id
+          WHERE b.id=account AND b.user_id=account_user AND b.deleted_at IS NULL AND b.credential_generation=cred
+            AND b.broker_id IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader') AND o.provider_kind='CTRADER' FOR SHARE OF b,o;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Credential rotation current identity refused' USING ERRCODE='PHO01'; END IF;
+        INSERT INTO trading.account_runtime_credential_rotations(request_id,credential_generation,broker_id,account_id,account_mode,ciphertext,iv,tag,key_id)
+          SELECT request,cred,b.broker_id,b.account_id,b.account_type::text,sealed,sealed_iv,sealed_tag,sealed_key FROM broker.broker_connections b
+          WHERE b.id=account AND b.user_id=account_user AND b.credential_generation=cred;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.consume_runtime_credential_rotation(request uuid,worker uuid,source text,expected_generation bigint,work uuid)
+      RETURNS jsonb LANGUAGE plpgsql AS $$
+      DECLARE c trading.account_runtime_owner_commands%ROWTYPE;
+      DECLARE r trading.account_runtime_credential_rotations%ROWTYPE;
+      BEGIN
+        SELECT * INTO c FROM trading.account_runtime_owner_commands WHERE request_id=request AND action='ROTATE_CREDENTIALS'
+          AND recipient_instance=worker AND recipient_source_sha=source AND generation=expected_generation AND status='CLAIMED' AND expires_at>=clock_timestamp();
+        IF NOT FOUND OR work IS NULL OR work=request THEN RAISE EXCEPTION 'Credential rotation claim refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=c.broker_connection_id AND o.owner_instance=worker AND o.owner_source_sha=source
+          AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED') AND o.lifecycle_work_id IS NULL FOR UPDATE;
+        IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=c.broker_connection_id AND w.owner_instance=worker
+          AND w.generation=expected_generation AND w.work_id=work AND w.status='OPEN') THEN RAISE EXCEPTION 'Credential rotation inner pin refused' USING ERRCODE='PHO01'; END IF;
+        SELECT * INTO r FROM trading.account_runtime_credential_rotations p WHERE p.request_id=request AND p.status='SEALED' FOR UPDATE;
+        IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM broker.broker_connections b WHERE b.id=c.broker_connection_id AND b.user_id=c.user_id AND b.deleted_at IS NULL
+          AND b.credential_generation=r.credential_generation AND b.broker_id=r.broker_id AND b.account_id=r.account_id AND b.account_type::text=r.account_mode) THEN RAISE EXCEPTION 'Credential rotation envelope expired or changed' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_credential_rotations SET status='CONSUMED',inner_work_id=work,consumed_at=clock_timestamp(),
+          ciphertext=NULL,iv=NULL,tag=NULL,key_id=NULL WHERE request_id=request;
+        RETURN jsonb_build_object('ciphertext',r.ciphertext,'iv',r.iv,'tag',r.tag,'keyId',r.key_id,'credentialGeneration',r.credential_generation);
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.commit_runtime_credential_rotation(request uuid,worker uuid,source text,expected_generation bigint,work uuid,cred integer,sealed text,sealed_iv text,sealed_tag text,sealed_key text)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE c trading.account_runtime_owner_commands%ROWTYPE;
+      DECLARE r trading.account_runtime_credential_rotations%ROWTYPE;
+      BEGIN
+        SELECT * INTO c FROM trading.account_runtime_owner_commands WHERE request_id=request AND action='ROTATE_CREDENTIALS'
+          AND recipient_instance=worker AND recipient_source_sha=source AND generation=expected_generation AND status='CLAIMED' AND created_at>=clock_timestamp()-interval '45 seconds';
+        IF NOT FOUND OR cred IS NULL OR cred<0 OR cred>=2147483647 OR sealed IS NULL OR length(sealed) NOT BETWEEN 2 AND 131072 OR length(sealed)%2<>0 OR sealed!~'^[a-f0-9]+$'
+          OR sealed_iv IS NULL OR sealed_iv!~'^[a-f0-9]{24}$' OR sealed_tag IS NULL OR sealed_tag!~'^[a-f0-9]{32}$' OR sealed_key IS DISTINCT FROM 'env-key-v1'
+        THEN RAISE EXCEPTION 'Credential rotation commit envelope refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=c.broker_connection_id AND o.owner_instance=worker AND o.owner_source_sha=source
+          AND o.generation=expected_generation AND o.provider_kind='CTRADER' AND o.phase IN ('ACTIVE','PREPARED') AND o.lifecycle_work_id IS NULL AND o.operation_id IS NULL AND o.active_work_count=2 FOR UPDATE;
+        IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=c.broker_connection_id AND w.owner_instance=worker AND w.generation=expected_generation AND w.work_id=work AND w.status='OPEN')
+          OR NOT EXISTS(SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=c.broker_connection_id AND w.owner_instance=worker AND w.generation=expected_generation AND w.work_id=request AND w.status='OPEN')
+          OR EXISTS(SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=c.broker_connection_id AND w.status='OPEN' AND w.work_id NOT IN (request,work))
+          OR EXISTS(SELECT 1 FROM trading.account_runtime_operation_receipts op WHERE op.broker_connection_id=c.broker_connection_id AND op.status<>'SETTLED')
+        THEN RAISE EXCEPTION 'Credential rotation competing runtime work' USING ERRCODE='PHO01'; END IF;
+        SELECT p.* INTO r FROM trading.account_runtime_credential_rotations p WHERE p.request_id=request AND p.inner_work_id=work AND p.credential_generation=cred AND p.status='CONSUMED' FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Credential rotation consumed receipt unavailable' USING ERRCODE='PHO01'; END IF;
+        UPDATE broker.broker_connections SET encrypted_credentials=sealed,credential_iv=sealed_iv,credential_tag=sealed_tag,encryption_key_id=sealed_key,credential_status='ROTATED',
+          credential_generation=cred+1,credential_refresh_lease_owner=NULL,credential_refresh_lease_expires_at=NULL,updated_at=clock_timestamp()
+          WHERE id=c.broker_connection_id AND user_id=c.user_id AND deleted_at IS NULL AND credential_generation=cred
+            AND broker_id=r.broker_id AND account_id=r.account_id AND account_type::text=r.account_mode AND credential_refresh_lease_owner IS NULL AND credential_refresh_lease_expires_at IS NULL;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Credential rotation concurrent generation or refresh' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_credential_rotations SET status='COMMITTED',committed_at=clock_timestamp() WHERE request_id=request;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.purge_expired_runtime_credential_rotations(worker uuid,source text)
+      RETURNS integer LANGUAGE plpgsql AS $$
+      DECLARE erased integer;
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_workers w WHERE w.instance_id=worker AND w.source_sha=source AND w.state='READ_READY'
+          AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp() FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Credential rotation cleanup worker unavailable' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_credential_rotations r SET ciphertext=NULL,iv=NULL,tag=NULL,key_id=NULL,status='ERASED'
+          FROM trading.account_runtime_owner_commands c WHERE c.request_id=r.request_id AND r.status='SEALED' AND c.status IN ('PENDING','CLAIMED') AND c.expires_at<clock_timestamp();
+        GET DIAGNOSTICS erased=ROW_COUNT;
+        RETURN erased;
       END $$
     `);
   }

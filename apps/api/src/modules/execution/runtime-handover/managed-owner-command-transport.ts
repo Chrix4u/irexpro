@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import type { EncryptedCredentialBundle } from '../../broker/services/credential-encryption.service';
+import type { RuntimeCredentialBinding } from './runtime-credential-envelope';
 import type {
   RuntimeAccountRoute,
   RuntimeWorkerIdentity,
@@ -12,6 +14,7 @@ type OwnerSubject =
   | { readonly action: 'START_SESSION'; readonly subjectId: string; readonly mode: ExecutionMode }
   | { readonly action: 'CONFIRM_EXECUTION'; readonly subjectId: string; readonly mode: null }
   | { readonly action: 'CONNECT_BROKER'; readonly subjectId: string; readonly mode: null }
+  | { readonly action: 'ROTATE_CREDENTIALS'; readonly subjectId: string; readonly mode: null }
   | {
       readonly action: 'DISCONNECT_BROKER' | 'DELETE_BROKER';
       readonly subjectId: string;
@@ -30,11 +33,21 @@ export interface BrokerLifecycleReceipt {
   readonly brokerConnectionId: string;
   readonly status: 'DISCONNECTED' | 'DELETED';
 }
+export interface BrokerRotatedReceipt {
+  readonly brokerConnectionId: string;
+  readonly status: 'ROTATED';
+  readonly credentialGeneration: number;
+}
+export interface CredentialRotationDispatch {
+  credentialGeneration: number;
+  seal(binding: RuntimeCredentialBinding): EncryptedCredentialBundle;
+}
 export type OwnerCommandResult =
   | TradingSessionResponseDto
   | ExecutionConfirmationResult
   | BrokerConnectedReceipt
-  | BrokerLifecycleReceipt;
+  | BrokerLifecycleReceipt
+  | BrokerRotatedReceipt;
 interface RuntimeDatabase {
   query(sql: string, params: unknown[]): Promise<unknown>;
 }
@@ -54,7 +67,7 @@ export class RuntimeOwnerCommandUnknown extends Error {
 }
 export type OwnerRejection =
   | { code: 'TRADING_NOT_READY'; missingSteps: ('PROFILE' | 'ELIGIBILITY' | 'BROKER_CONNECTION')[] }
-  | { code: 'BROKER_LIFECYCLE_BLOCKED' }
+  | { code: 'BROKER_LIFECYCLE_BLOCKED' | 'BROKER_ROTATION_REFUSED' }
   | { code: 'RECONFIRMATION_REQUIRED' | 'CONFIRMATION_UNAVAILABLE' | 'CURRENT_RISK_REJECTED' };
 export class RuntimeOwnerCommandRejected extends Error {
   constructor(readonly rejection: OwnerRejection) {
@@ -74,6 +87,8 @@ function validRejection(c: TrustedOwnerCommand, result: unknown): result is Owne
       r.missingSteps.every((x) => ['PROFILE', 'ELIGIBILITY', 'BROKER_CONNECTION'].includes(x))
     );
   if (c.action === 'CONNECT_BROKER') return false;
+  if (c.action === 'ROTATE_CREDENTIALS')
+    return Object.keys(r).length === 1 && r.code === 'BROKER_ROTATION_REFUSED';
   if (c.action === 'DISCONNECT_BROKER' || c.action === 'DELETE_BROKER')
     return Object.keys(r).length === 1 && r.code === 'BROKER_LIFECYCLE_BLOCKED';
   return (
@@ -100,7 +115,8 @@ export function validOwnerCommand(c: TrustedOwnerCommand): boolean {
       (c.action === 'CONFIRM_EXECUTION' && c.mode === null) ||
       ((c.action === 'CONNECT_BROKER' ||
         c.action === 'DISCONNECT_BROKER' ||
-        c.action === 'DELETE_BROKER') &&
+        c.action === 'DELETE_BROKER' ||
+        c.action === 'ROTATE_CREDENTIALS') &&
         c.subjectId === c.connectionId &&
         c.mode === null))
   );
@@ -120,6 +136,14 @@ function matchesResult(c: TrustedOwnerCommand, result: unknown): result is Owner
       r.brokerConnectionId === c.connectionId &&
       r.status === (c.action === 'DELETE_BROKER' ? 'DELETED' : 'DISCONNECTED')
     );
+  if (c.action === 'ROTATE_CREDENTIALS')
+    return (
+      Object.keys(r).length === 3 &&
+      r.brokerConnectionId === c.connectionId &&
+      r.status === 'ROTATED' &&
+      Number.isSafeInteger(r.credentialGeneration) &&
+      Number(r.credentialGeneration) > 0
+    );
   return c.action === 'START_SESSION'
     ? typeof r.id === 'string' &&
         UUID.test(r.id) &&
@@ -137,6 +161,7 @@ function matchesResult(c: TrustedOwnerCommand, result: unknown): result is Owner
 export class ManagedOwnerCommandTransport {
   private readonly local: Readonly<RuntimeWorkerIdentity>;
   private running = false;
+  private nextPurgeAt = 0;
   constructor(
     private readonly db: RuntimeDatabase,
     identity: RuntimeWorkerIdentity,
@@ -155,8 +180,15 @@ export class ManagedOwnerCommandTransport {
       ref();
     this.local = Object.freeze({ ...identity });
   }
-  async forward(command: TrustedOwnerCommand): Promise<OwnerCommandResult> {
-    if (!validOwnerCommand(command) || command.destination.instanceId === this.local.instanceId)
+  async forward(
+    command: TrustedOwnerCommand,
+    rotation?: CredentialRotationDispatch,
+  ): Promise<OwnerCommandResult> {
+    if (
+      !validOwnerCommand(command) ||
+      (rotation !== undefined) !== (command.action === 'ROTATE_CREDENTIALS') ||
+      (command.destination.instanceId === this.local.instanceId && !rotation)
+    )
       ref();
     const c = Object.freeze({ ...command, destination: Object.freeze({ ...command.destination }) });
     const params = [
@@ -173,7 +205,35 @@ export class ManagedOwnerCommandTransport {
       c.mode,
     ];
     try {
-      if (
+      if (rotation) {
+        const sealed = rotation.seal({
+          requestId: String(params[0]),
+          senderInstance: this.local.instanceId,
+          senderSha: this.local.sourceSha,
+          recipientInstance: c.destination.instanceId,
+          recipientSha: c.destination.sourceSha,
+          generation: c.destination.generation,
+          userId: c.userId,
+          connectionId: c.connectionId,
+          credentialGeneration: rotation.credentialGeneration,
+        });
+        if (
+          !confirmed(
+            await this.db.query(
+              'SELECT trading.enqueue_runtime_credential_rotation($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) AS result',
+              [
+                ...params.slice(0, 8),
+                rotation.credentialGeneration,
+                sealed.ciphertext,
+                sealed.iv,
+                sealed.tag,
+                sealed.keyId,
+              ],
+            ),
+          )
+        )
+          ref();
+      } else if (
         !confirmed(
           await this.db.query(
             'SELECT trading.enqueue_runtime_owner_command($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) AS result',
@@ -201,7 +261,11 @@ export class ManagedOwnerCommandTransport {
       if (!Array.isArray(rows) || rows.length !== 1) throw new RuntimeOwnerCommandUnknown();
       const row = rows[0];
       if (row.status === 'COMPLETED') {
-        if (!matchesResult(c, row.result)) throw new RuntimeOwnerCommandUnknown();
+        if (
+          !matchesResult(c, row.result) ||
+          (rotation && row.result.credentialGeneration !== rotation.credentialGeneration + 1)
+        )
+          throw new RuntimeOwnerCommandUnknown();
         return row.result;
       }
       if (row.status === 'REJECTED' && validRejection(c, row.result))
@@ -215,14 +279,29 @@ export class ManagedOwnerCommandTransport {
     throw new RuntimeOwnerCommandUnknown();
   }
   async runOwnedCycle(
-    accept: (command: TrustedOwnerCommand, outerWorkId: string) => Promise<OwnerCommandResult>,
+    accept: (
+      command: TrustedOwnerCommand,
+      outerWorkId: string,
+      sender: RuntimeWorkerIdentity,
+    ) => Promise<OwnerCommandResult>,
   ): Promise<number> {
     if (this.running) return 0;
     this.running = true;
     try {
+      if (Date.now() >= this.nextPurgeAt) {
+        this.nextPurgeAt = Date.now() + 30000;
+        try {
+          await this.db.query('SELECT trading.purge_expired_runtime_credential_rotations($1,$2)', [
+            this.local.instanceId,
+            this.local.sourceSha,
+          ]);
+        } catch {
+          /* cleanup retry later; do not block owned work */
+        }
+      }
       const found = await this.db.query(
         `SELECT DISTINCT ON (broker_connection_id)
-        request_id,user_id,broker_connection_id,generation::text,action,subject_id,execution_mode
+        request_id,user_id,broker_connection_id,generation::text,action,subject_id,execution_mode,sender_instance,sender_source_sha
         FROM trading.account_runtime_owner_commands WHERE recipient_instance=$1 AND recipient_source_sha=$2 AND status='PENDING'
           AND expires_at>=clock_timestamp() ORDER BY broker_connection_id,created_at LIMIT 8`,
         [this.local.instanceId, this.local.sourceSha],
@@ -238,7 +317,13 @@ export class ManagedOwnerCommandTransport {
             mode: row.execution_mode,
             destination: { ...this.local, generation: Number(row.generation) },
           } as TrustedOwnerCommand;
-          if (!UUID.test(row.request_id) || !validOwnerCommand(command)) return 0;
+          if (
+            !UUID.test(row.request_id) ||
+            !validOwnerCommand(command) ||
+            !UUID.test(row.sender_instance) ||
+            !SHA.test(row.sender_source_sha)
+          )
+            return 0;
           const params = [
             row.request_id,
             this.local.instanceId,
@@ -261,7 +346,10 @@ export class ManagedOwnerCommandTransport {
           let outcome: 'COMPLETED' | 'UNKNOWN' | 'REJECTED' = 'UNKNOWN',
             response: string | null = null;
           try {
-            const value = await accept(command, row.request_id);
+            const value = await accept(command, row.request_id, {
+              instanceId: row.sender_instance,
+              sourceSha: row.sender_source_sha,
+            });
             if (matchesResult(command, value)) {
               const json = JSON.stringify(value);
               if (Buffer.byteLength(json) <= 31744) {

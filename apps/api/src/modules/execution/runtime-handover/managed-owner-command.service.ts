@@ -21,7 +21,13 @@ import {
 } from '../execution-confirmation.service';
 import { TradingNotReadyException } from '../../../common/exceptions/trading-not-ready.exception';
 import { ExecutionMode } from '../interfaces/execution-authority';
-import { AccountRuntimeWorkerDirectory } from './account-runtime-worker-directory';
+import type { ConnectBrokerDto } from '../../broker/dto/connect-broker.dto';
+import { CredentialEncryptionService } from '../../broker/services/credential-encryption.service';
+import { sealRuntimeCredentialEnvelope } from './runtime-credential-envelope';
+import {
+  AccountRuntimeWorkerDirectory,
+  type RuntimeWorkerIdentity,
+} from './account-runtime-worker-directory';
 import {
   ORDER_RUNTIME_OPERATIONS,
   OrderRuntimeOperationService,
@@ -36,6 +42,8 @@ import {
   type OwnerCommandResult,
   type BrokerConnectedReceipt,
   type BrokerLifecycleReceipt,
+  type BrokerRotatedReceipt,
+  type CredentialRotationDispatch,
 } from './managed-owner-command-transport';
 
 @Injectable()
@@ -176,6 +184,32 @@ export class ManagedOwnerCommandService {
       destination: route,
     }) as Promise<BrokerLifecycleReceipt>;
   }
+  async rotate(
+    userId: string,
+    account: string,
+    credentialGeneration: number,
+    dto: ConnectBrokerDto,
+    ipAddress?: string,
+  ): Promise<BrokerRotatedReceipt> {
+    const route = await this.directory?.route(userId, account);
+    if (!route)
+      throw new ServiceUnavailableException('Broker account owner temporarily unavailable.');
+    const encryption = this.module.get(CredentialEncryptionService, { strict: false });
+    return this.route(
+      {
+        action: 'ROTATE_CREDENTIALS',
+        subjectId: account,
+        connectionId: account,
+        userId,
+        mode: null,
+        destination: route,
+      },
+      {
+        credentialGeneration,
+        seal: (binding) => sealRuntimeCredentialEnvelope(encryption, binding, dto, ipAddress),
+      },
+    ) as Promise<BrokerRotatedReceipt>;
+  }
   async confirm(userId: string, id: string): Promise<ExecutionConfirmationResult> {
     const account = await this.confirmationAccount(userId, id);
     const route = await this.directory?.route(userId, account);
@@ -190,13 +224,16 @@ export class ManagedOwnerCommandService {
       destination: route,
     }) as Promise<ExecutionConfirmationResult>;
   }
-  private async route(command: TrustedOwnerCommand): Promise<OwnerCommandResult> {
+  private async route(
+    command: TrustedOwnerCommand,
+    rotation?: CredentialRotationDispatch,
+  ): Promise<OwnerCommandResult> {
     if (!this.transport || !this.directory || !validOwnerCommand(command))
       throw new RuntimeOrderAdmissionError();
     try {
-      if (command.destination.instanceId === this.directory.identity.instanceId)
+      if (!rotation && command.destination.instanceId === this.directory.identity.instanceId)
         return await this.accept(command);
-      return await this.transport.forward(command);
+      return await this.transport.forward(command, rotation);
     } catch (error) {
       if (error instanceof RuntimeOwnerCommandRejected) {
         const reason = error.rejection;
@@ -205,13 +242,15 @@ export class ManagedOwnerCommandService {
         throw new ConflictException({
           code: reason.code,
           message:
-            reason.code === 'BROKER_LIFECYCLE_BLOCKED'
-              ? 'End the account session and settle exposure before disconnecting or deleting.'
-              : reason.code === 'RECONFIRMATION_REQUIRED'
-                ? 'Order facts changed. Refresh and confirm the new proposal.'
-                : reason.code === 'CURRENT_RISK_REJECTED'
-                  ? 'Current risk evaluation rejected this order.'
-                  : 'No current pending confirmation for this user.',
+            reason.code === 'BROKER_ROTATION_REFUSED'
+              ? 'Credential validation or current account state refused the rotation. Refresh and retry.'
+              : reason.code === 'BROKER_LIFECYCLE_BLOCKED'
+                ? 'End the account session and settle exposure before disconnecting or deleting.'
+                : reason.code === 'RECONFIRMATION_REQUIRED'
+                  ? 'Order facts changed. Refresh and confirm the new proposal.'
+                  : reason.code === 'CURRENT_RISK_REJECTED'
+                    ? 'Current risk evaluation rejected this order.'
+                    : 'No current pending confirmation for this user.',
         });
       }
       if (error instanceof RuntimeOwnerCommandUnknown)
@@ -222,7 +261,11 @@ export class ManagedOwnerCommandService {
       throw error;
     }
   }
-  private async accept(c: TrustedOwnerCommand, outerWorkId?: string): Promise<OwnerCommandResult> {
+  private async accept(
+    c: TrustedOwnerCommand,
+    outerWorkId?: string,
+    sender?: RuntimeWorkerIdentity,
+  ): Promise<OwnerCommandResult> {
     if (
       !this.directory ||
       !this.operations ||
@@ -244,6 +287,13 @@ export class ManagedOwnerCommandService {
       c.destination.generation,
       async () => {
         try {
+          if (c.action === 'ROTATE_CREDENTIALS') {
+            if (!outerWorkId || !sender) throw new RuntimeOrderAdmissionError();
+            const credentialGeneration = await this.module
+              .get(BrokerService, { strict: false })
+              .rotateManagedCredentials(c.connectionId, c.userId, outerWorkId, sender);
+            return { brokerConnectionId: c.connectionId, status: 'ROTATED', credentialGeneration };
+          }
           if (c.action === 'CONNECT_BROKER') {
             const result = await this.module
               .get(BrokerService, { strict: false })
@@ -323,7 +373,9 @@ export class ManagedOwnerCommandService {
     return {
       intervalMs: 200,
       run: () =>
-        transport.runOwnedCycle((command, outerWorkId) => this.accept(command, outerWorkId)),
+        transport.runOwnedCycle((command, outerWorkId, sender) =>
+          this.accept(command, outerWorkId, sender),
+        ),
     };
   }
 }

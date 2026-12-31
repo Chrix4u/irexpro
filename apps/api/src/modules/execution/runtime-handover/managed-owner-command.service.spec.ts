@@ -1,3 +1,6 @@
+import { ConfigService } from '@nestjs/config';
+import { CredentialEncryptionService } from '../../broker/services/credential-encryption.service';
+import { BrokerMode } from '../../broker/interfaces/broker-adapter.interface';
 import { randomUUID } from 'node:crypto';
 import { ManagedOwnerCommandService } from './managed-owner-command.service';
 import { ExecutionMode } from '../interfaces/execution-authority';
@@ -124,6 +127,47 @@ describe('managed typed owner commands', () => {
     expect(legacy.disconnectBroker).not.toHaveBeenCalled();
     expect(legacy.deleteConnection).not.toHaveBeenCalled();
     expect(managed.remove).toHaveBeenCalledWith(user, account);
+  });
+  it('queues even same-process credential rotation sealed, awaits exact generation, and never calls legacy rotation', async () => {
+    const directory = { identity, route: jest.fn().mockResolvedValue(route) };
+    const encryption = new CredentialEncryptionService(
+      new ConfigService({
+        BROKER_ENCRYPTION_KEY: 'fixture-only-secret-key-material-for-test-123456',
+      }),
+    );
+    const dto = {
+      brokerId: 'pepperstone-ctrader',
+      accountId: '123456',
+      accountType: BrokerMode.LIVE,
+      apiKey: 'fixture-secret-credential',
+    };
+    const result = { brokerConnectionId: account, status: 'ROTATED', credentialGeneration: 4 };
+    const query = jest
+      .fn()
+      .mockResolvedValueOnce([{ result: true }])
+      .mockResolvedValueOnce([{ status: 'COMPLETED', result }]);
+    const moduleRef = { get: jest.fn().mockReturnValue(encryption) };
+    const service = new ManagedOwnerCommandService(
+      { query } as never,
+      moduleRef as never,
+      directory as never,
+      {} as never,
+    );
+    await expect(service.rotate(user, account, 3, dto)).resolves.toEqual(result);
+    expect(query.mock.calls[0][0]).toContain('enqueue_runtime_credential_rotation');
+    expect(query.mock.calls[0][1].slice(1, 9)).toEqual([
+      identity.instanceId,
+      identity.sourceSha,
+      identity.instanceId,
+      identity.sourceSha,
+      2,
+      user,
+      account,
+      3,
+    ]);
+    expect(JSON.stringify(query.mock.calls)).not.toContain('fixture-secret-credential');
+    expect(moduleRef.get).toHaveBeenCalledTimes(1);
+    expect(moduleRef.get).toHaveBeenCalledWith(CredentialEncryptionService, { strict: false });
   });
   it('requests initial connection only through the durable authenticated enrollment path and waits for exact assigned owner', async () => {
     const directory = {

@@ -9,6 +9,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { ModuleRef } from '@nestjs/core';
 import { IsNull, Repository } from 'typeorm';
 import { BrokerConnection } from './entities/broker-connection.entity';
 import { BrokerAccount } from './entities/broker-account.entity';
@@ -22,7 +23,13 @@ import {
   RuntimeOwnerCommandRejected,
   RuntimeOwnerCommandUnknown,
 } from '../execution/runtime-handover/managed-owner-command-transport';
-import { AccountRuntimeWorkerDirectory } from '../execution/runtime-handover/account-runtime-worker-directory';
+import {
+  AccountRuntimeWorkerDirectory,
+  type RuntimeWorkerIdentity,
+} from '../execution/runtime-handover/account-runtime-worker-directory';
+import { ManagedOwnerCommandService } from '../execution/runtime-handover/managed-owner-command.service';
+import { openRuntimeCredentialEnvelope } from '../execution/runtime-handover/runtime-credential-envelope';
+import type { EncryptedCredentialBundle } from './services/credential-encryption.service';
 import type { BrokerBoundExposureProof } from '../execution/runtime-handover/native-exposure-proof';
 import { PaperDurableExposureProofService } from '../execution/runtime-handover/paper-durable-exposure-proof.service';
 import { CredentialEncryptionService } from './services/credential-encryption.service';
@@ -174,6 +181,7 @@ export class BrokerService {
     @Inject(ORDER_RUNTIME_OPERATIONS)
     private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
     @Optional() private readonly runtimeDirectory?: AccountRuntimeWorkerDirectory,
+    @Optional() private readonly runtimeModule?: ModuleRef,
   ) {}
 
   // ─── Read operations ──────────────────────────────────────────────────────
@@ -1538,7 +1546,139 @@ export class BrokerService {
     userId: string,
     ipAddress?: string,
   ): Promise<void> {
+    if (this.runtimeOrderOperations) {
+      if (!this.runtimeModule || !this.runtimeDirectory)
+        throw new ConflictException('Broker runtime routing unavailable');
+      const current = await this.findConnectionById(connectionId, userId);
+      const service = this.runtimeModule.get(ManagedOwnerCommandService, { strict: false });
+      if (!service.enabled) throw new ConflictException('Broker runtime routing unavailable');
+      await service.rotate(userId, connectionId, current.credentialGeneration, dto, ipAddress);
+      return;
+    }
+    return this.rotateCredentialsUnderAuthority(connectionId, dto, userId, ipAddress);
+  }
+
+  /** Owner-only, one-shot consumption of the authenticated sealed request.
+   * No provider validation or persistence is performed by an ingress replica. */
+  async rotateManagedCredentials(
+    connectionId: string,
+    userId: string,
+    requestId: string,
+    sender: RuntimeWorkerIdentity,
+  ): Promise<number> {
+    if (!this.runtimeOrderOperations || !this.runtimeDirectory)
+      throw new RuntimeOwnerCommandUnknown();
+    const { ownerInstance, generation, workId } =
+      this.runtimeOrderOperations.requireCurrentAccountWork(connectionId);
+    const source = this.runtimeDirectory.identity.sourceSha;
+    const params = [requestId, ownerInstance, source, generation, workId];
+    let decrypted: { dto: ConnectBrokerDto; ipAddress?: string } | undefined;
+    let commitStarted = false;
+    let committed = false;
+    try {
+      const rows = await this.connectionRepo.manager.query(
+        'SELECT trading.consume_runtime_credential_rotation($1,$2,$3,$4,$5) AS result',
+        params,
+      );
+      if (!Array.isArray(rows) || rows.length !== 1 || !rows[0]?.result)
+        throw new RuntimeOwnerCommandUnknown();
+      const sealed = rows[0].result;
+      const cred = sealed.credentialGeneration;
+      decrypted = openRuntimeCredentialEnvelope(
+        this.encryptionService,
+        {
+          requestId,
+          senderInstance: sender.instanceId,
+          senderSha: sender.sourceSha,
+          recipientInstance: ownerInstance,
+          recipientSha: source,
+          generation,
+          userId,
+          connectionId,
+          credentialGeneration: cred,
+        },
+        sealed,
+      );
+      await this.rotateCredentialsUnderAuthority(
+        connectionId,
+        decrypted.dto,
+        userId,
+        decrypted.ipAddress,
+        {
+          expectedCredentialGeneration: cred,
+          commit: async (encrypted) => {
+            commitStarted = true;
+            await this.connectionRepo.manager.transaction(async (manager) => {
+              const result = await manager.query(
+                'SELECT trading.commit_runtime_credential_rotation($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS result',
+                [
+                  ...params,
+                  cred,
+                  encrypted.ciphertext,
+                  encrypted.iv,
+                  encrypted.tag,
+                  encrypted.keyId,
+                ],
+              );
+              if (!Array.isArray(result) || result.length !== 1 || result[0]?.result !== true)
+                throw new RuntimeOwnerCommandUnknown();
+              // Keep the same canonical authority invalidation, but commit it
+              // atomically with the credential generation and rotation receipt.
+              await this.tradingAuthorityService.bumpGeneration(
+                userId,
+                'BROKER_CREDENTIAL_ROTATED',
+                manager,
+              );
+              await this.grantInvalidation.invalidateUserNewExposureAuthority(
+                userId,
+                'BROKER_CREDENTIAL_ROTATED',
+                manager,
+              );
+            });
+            committed = true;
+          },
+        },
+      );
+      return cred + 1;
+    } catch (error) {
+      // A known provider/input refusal prior to persistence (or an explicit
+      // SQL CAS refusal) is terminal. Never infer failure from a lost ACK.
+      if (
+        (!commitStarted && error instanceof BadRequestException) ||
+        (!committed && (error as { code?: string })?.code === 'PHO01')
+      )
+        throw new RuntimeOwnerCommandRejected({ code: 'BROKER_ROTATION_REFUSED' });
+      throw new RuntimeOwnerCommandUnknown();
+    } finally {
+      if (decrypted) {
+        if (decrypted.dto.additionalParams)
+          for (const key of Object.keys(decrypted.dto.additionalParams))
+            delete decrypted.dto.additionalParams[key];
+        decrypted.dto.apiKey = undefined;
+        decrypted.dto.apiSecret = undefined;
+        decrypted.dto.serverUrl = undefined;
+        decrypted.dto.additionalParams = undefined;
+      }
+    }
+  }
+
+  private async rotateCredentialsUnderAuthority(
+    connectionId: string,
+    dto: ConnectBrokerDto,
+    userId: string,
+    ipAddress?: string,
+    managed?: {
+      expectedCredentialGeneration: number;
+      commit: (encrypted: EncryptedCredentialBundle) => Promise<void>;
+    },
+  ): Promise<void> {
     const connection = await this.findConnectionById(connectionId, userId);
+    if (
+      managed &&
+      (connection.credentialGeneration !== managed.expectedCredentialGeneration ||
+        !CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId))
+    )
+      throw new BadRequestException('Current broker credential identity changed');
 
     if (dto.brokerId !== connection.brokerId) {
       throw new BadRequestException(
@@ -1586,8 +1726,18 @@ export class BrokerService {
       testOk = false;
       testError = 'Provider validated credentials for a different trading account';
     }
+    if (
+      managed &&
+      testOk &&
+      (testResult?.accountId !== connection.accountId ||
+        testResult?.accountType !== connection.accountType)
+    ) {
+      testOk = false;
+      testError = 'Provider did not prove the exact account and environment';
+    }
 
     if (!testOk) {
+      if (managed) testError = 'Credential provider validation failed';
       await this.auditService.log({
         actorUserId: userId,
         action: AuditAction.BROKER_CREDENTIAL_ROTATION_FAILED,
@@ -1647,31 +1797,33 @@ export class BrokerService {
     // previous token pair. Never overwrite a concurrent credential winner.
     const isCtraderRotation = CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId);
     const observedGeneration = connection.credentialGeneration ?? 0;
-    const rotation = await this.connectionRepo.update(
-      isCtraderRotation
-        ? {
-            id: connectionId,
-            userId,
-            deletedAt: IsNull(),
-            credentialGeneration: observedGeneration,
-          }
-        : connectionId,
-      {
-        encryptedCredentials: encrypted.ciphertext,
-        credentialIv: encrypted.iv,
-        credentialTag: encrypted.tag,
-        encryptionKeyId: encrypted.keyId,
-        accountId: dto.accountId,
-        credentialStatus: BrokerCredentialStatus.ROTATED,
-        ...(isCtraderRotation
-          ? {
-              credentialGeneration: observedGeneration + 1,
-              credentialRefreshLeaseExpiresAt: null,
-              credentialRefreshLeaseOwner: null,
-            }
-          : {}),
-      },
-    );
+    const rotation = managed
+      ? (await managed.commit(encrypted), { affected: 1 })
+      : await this.connectionRepo.update(
+          isCtraderRotation
+            ? {
+                id: connectionId,
+                userId,
+                deletedAt: IsNull(),
+                credentialGeneration: observedGeneration,
+              }
+            : connectionId,
+          {
+            encryptedCredentials: encrypted.ciphertext,
+            credentialIv: encrypted.iv,
+            credentialTag: encrypted.tag,
+            encryptionKeyId: encrypted.keyId,
+            accountId: dto.accountId,
+            credentialStatus: BrokerCredentialStatus.ROTATED,
+            ...(isCtraderRotation
+              ? {
+                  credentialGeneration: observedGeneration + 1,
+                  credentialRefreshLeaseExpiresAt: null,
+                  credentialRefreshLeaseOwner: null,
+                }
+              : {}),
+          },
+        );
     if (isCtraderRotation && rotation.affected !== 1) {
       throw new ConflictException('Credentials changed concurrently; retry authorization.');
     }
@@ -1680,11 +1832,12 @@ export class BrokerService {
     // changed (manual rotation) — prior NEW-exposure authority bound to the
     // old credential set is invalid; in-flight grants/confirmations are
     // invalidated (the final dispatch boundary also fences on the generation).
-    await this.invalidateBrokerAuthority(
-      userId,
-      'BROKER_CREDENTIAL_ROTATED',
-      `credentials manually rotated for connection ${connectionId}`,
-    );
+    if (!managed)
+      await this.invalidateBrokerAuthority(
+        userId,
+        'BROKER_CREDENTIAL_ROTATED',
+        `credentials manually rotated for connection ${connectionId}`,
+      );
 
     // A rejected/disconnected cTrader context can retain a stale provider
     // session lease. Release only this connection's context after persistence;

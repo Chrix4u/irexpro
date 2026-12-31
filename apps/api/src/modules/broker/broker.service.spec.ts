@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { ConfigService } from '@nestjs/config';
+import { sealRuntimeCredentialEnvelope } from '../execution/runtime-handover/runtime-credential-envelope';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Logger } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -2295,6 +2298,98 @@ describe('BrokerService', () => {
           .fn()
           .mockResolvedValue({ positionCount: 0, pendingOrderCount: 1 }),
       });
+    it('rotates the exact sealed owner credential using a transactionally coupled authority update, never direct repository CAS', async () => {
+      const connectionId = randomUUID(),
+        userId = randomUUID(),
+        requestId = randomUUID(),
+        worker = randomUUID(),
+        workId = randomUUID(),
+        sender = { instanceId: randomUUID(), sourceSha: 'a'.repeat(40) };
+      const sourceSha = 'b'.repeat(40);
+      const realEncryption = new CredentialEncryptionService(
+        new ConfigService({
+          BROKER_ENCRYPTION_KEY: 'fixture-only-secret-key-material-for-test-123456',
+        }),
+      );
+      Object.defineProperty(service, 'encryptionService', { value: realEncryption });
+      Object.defineProperty(service, 'runtimeOrderOperations', {
+        value: {
+          requireCurrentAccountWork: jest
+            .fn()
+            .mockReturnValue({ ownerInstance: worker, generation: 3, workId }),
+        },
+      });
+      Object.defineProperty(service, 'runtimeDirectory', {
+        value: { identity: { instanceId: worker, sourceSha } },
+      });
+      const dto = {
+        brokerId: 'pepperstone-ctrader',
+        accountType: BrokerMode.LIVE,
+        accountId: '123456',
+        apiKey: 'fixture-credential-secret',
+      };
+      const sealed = sealRuntimeCredentialEnvelope(
+        realEncryption,
+        {
+          requestId,
+          senderInstance: sender.instanceId,
+          senderSha: sender.sourceSha,
+          recipientInstance: worker,
+          recipientSha: sourceSha,
+          generation: 3,
+          userId,
+          connectionId,
+          credentialGeneration: 0,
+        },
+        dto,
+      );
+      const query = jest
+        .fn()
+        .mockResolvedValue([{ result: { ...sealed, credentialGeneration: 0 } }]);
+      const tx = { query: jest.fn().mockResolvedValue([{ result: true }]) };
+      const transaction = jest.fn(async (fn: (manager: unknown) => Promise<void>) => fn(tx));
+      Object.assign((connectionRepo as unknown as { manager: object }).manager, {
+        query,
+        transaction,
+      });
+      connectionRepo.findOne.mockResolvedValue({
+        ...liveConnection(),
+        id: connectionId,
+        userId,
+        credentialGeneration: 0,
+      });
+      const validation = {
+        setMode: jest.fn(),
+        testConnection: jest
+          .fn()
+          .mockResolvedValue({ success: true, accountId: '123456', accountType: BrokerMode.LIVE }),
+      };
+      registry.createEphemeralAdapter.mockReturnValue(validation);
+      expect(await service.rotateManagedCredentials(connectionId, userId, requestId, sender)).toBe(
+        1,
+      );
+      expect(query.mock.calls[0][1]).toEqual([requestId, worker, sourceSha, 3, workId]);
+      expect(transaction).toHaveBeenCalledTimes(1);
+      expect(tx.query.mock.calls[0][1].slice(0, 6)).toEqual([
+        requestId,
+        worker,
+        sourceSha,
+        3,
+        workId,
+        0,
+      ]);
+      expect(JSON.stringify(tx.query.mock.calls)).not.toContain('fixture-credential-secret');
+      expect(module.get(TradingAuthorityService).bumpGeneration).toHaveBeenCalledWith(
+        userId,
+        'BROKER_CREDENTIAL_ROTATED',
+        tx,
+      );
+      expect(
+        module.get(GrantInvalidationService).invalidateUserNewExposureAuthority,
+      ).toHaveBeenCalledWith(userId, 'BROKER_CREDENTIAL_ROTATED', tx);
+      expect(connectionRepo.update).not.toHaveBeenCalled();
+    });
+
     it('managed disconnect requires an exclusive fence and fresh flat proof; aborts before teardown', async () => {
       const claim = { ownerInstance: 'worker', generation: 3, workId: 'work' };
       Object.defineProperty(service, 'runtimeOrderOperations', {

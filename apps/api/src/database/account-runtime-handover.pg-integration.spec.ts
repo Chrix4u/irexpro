@@ -128,7 +128,7 @@ describe('account runtime handover — real PostgreSQL', () => {
     account = randomUUID();
     otherAccount = randomUUID();
     await query(
-      "CREATE TABLE broker.broker_connections (id uuid PRIMARY KEY,user_id uuid NOT NULL,deleted_at timestamptz,account_id text NOT NULL DEFAULT 'native-account',account_type text NOT NULL DEFAULT 'LIVE',broker_id text NOT NULL DEFAULT 'pepperstone-ctrader',credential_generation integer NOT NULL DEFAULT 0,status text NOT NULL DEFAULT 'CONNECTED',credential_status text NOT NULL DEFAULT 'VERIFIED')",
+      "CREATE TABLE broker.broker_connections (id uuid PRIMARY KEY,user_id uuid NOT NULL,deleted_at timestamptz,account_id text NOT NULL DEFAULT 'native-account',account_type text NOT NULL DEFAULT 'LIVE',broker_id text NOT NULL DEFAULT 'pepperstone-ctrader',credential_generation integer NOT NULL DEFAULT 0,status text NOT NULL DEFAULT 'CONNECTED',credential_status text NOT NULL DEFAULT 'VERIFIED',encrypted_credentials text,credential_iv text,credential_tag text,encryption_key_id text,credential_refresh_lease_expires_at timestamptz,credential_refresh_lease_owner text,updated_at timestamptz)",
     );
     await query('INSERT INTO broker.broker_connections (id,user_id) VALUES ($1,$2),($3,$4)', [
       account,
@@ -3433,6 +3433,164 @@ describe('account runtime handover — real PostgreSQL', () => {
       ]),
     ).toEqual([{ result: receipt }]);
     await drain();
+  });
+  it('pins encrypted credential rotation requests to owner, user and old credential generation and erases queued ciphertext', async () => {
+    await query(
+      'CREATE TABLE trading.execution_confirmations(id uuid PRIMARY KEY,user_id uuid,broker_connection_id uuid,status text,expires_at timestamptz,session_id uuid,risk_grant_id uuid)',
+    );
+    await query(
+      'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,user_id uuid,broker_connection_id uuid,execution_mode text,status text)',
+    );
+    const id = randomUUID(),
+      work = randomUUID();
+    const enqueue = (request = id, user = fixtureUser, cred = 0, cipher = 'ab'.repeat(40)) =>
+      fn(b, 'enqueue_runtime_credential_rotation', [
+        request,
+        candidate,
+        newSha,
+        owner,
+        oldSha,
+        1,
+        user,
+        account,
+        cred,
+        cipher,
+        'bc'.repeat(12),
+        'cd'.repeat(16),
+        'env-key-v1',
+      ]);
+    await expect(enqueue(id, otherUser)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(enqueue(id, fixtureUser, 1)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(enqueue(id, fixtureUser, 0, 'plain fixture secret')).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await enqueue();
+    await expect(
+      fn(a, 'claim_runtime_owner_command', [id, owner, oldSha, 2]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'claim_runtime_owner_command', [id, owner, oldSha, 1]);
+    const consume = () =>
+      fn(a, 'consume_runtime_credential_rotation', [id, owner, oldSha, 1, work]);
+    await expect(consume()).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, work]);
+    await query("UPDATE broker.broker_connections SET account_id='drifted' WHERE id=$1", [account]);
+    await expect(consume()).rejects.toMatchObject({ code: 'PHO01' });
+    await query("UPDATE broker.broker_connections SET account_id='native-account' WHERE id=$1", [
+      account,
+    ]);
+    const payload = (await consume())[0].result;
+    expect(payload).toMatchObject({ ciphertext: 'ab'.repeat(40), credentialGeneration: 0 });
+    await expect(consume()).rejects.toMatchObject({ code: 'PHO01' });
+    expect(
+      await query(
+        'SELECT ciphertext,iv,tag FROM trading.account_runtime_credential_rotations WHERE request_id=$1',
+        [id],
+      ),
+    ).toEqual([{ ciphertext: null, iv: null, tag: null }]);
+    const finish = (result: object) =>
+      fn(a, 'finish_runtime_owner_command', [
+        id,
+        owner,
+        oldSha,
+        1,
+        'COMPLETED',
+        JSON.stringify(result),
+      ]);
+    const receipt = { brokerConnectionId: account, status: 'ROTATED', credentialGeneration: 1 };
+    await expect(finish(receipt)).rejects.toMatchObject({ code: 'PHO01' });
+    const commit = (generation = 0) =>
+      fn(a, 'commit_runtime_credential_rotation', [
+        id,
+        owner,
+        oldSha,
+        1,
+        work,
+        generation,
+        'fa'.repeat(40),
+        'fb'.repeat(12),
+        'fc'.repeat(16),
+        'env-key-v1',
+      ]);
+    await expect(commit(1)).rejects.toMatchObject({ code: 'PHO01' });
+    const otherWork = randomUUID();
+    await fn(b, 'begin_account_runtime_work', [account, owner, 1, otherWork]);
+    await expect(commit()).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(b, 'finish_account_runtime_work', [account, owner, 1, otherWork]);
+    await query(
+      "UPDATE broker.broker_connections SET credential_refresh_lease_owner='fixture-lease',credential_refresh_lease_expires_at=clock_timestamp()+interval '10 seconds' WHERE id=$1",
+      [account],
+    );
+    await expect(commit()).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      'UPDATE broker.broker_connections SET credential_refresh_lease_owner=NULL,credential_refresh_lease_expires_at=NULL WHERE id=$1',
+      [account],
+    );
+    await a.startTransaction();
+    await commit();
+    await a.rollbackTransaction(); // simulated failure of coupled authority update
+    expect(
+      await query('SELECT credential_generation FROM broker.broker_connections WHERE id=$1', [
+        account,
+      ]),
+    ).toEqual([{ credential_generation: 0 }]);
+    await commit();
+    await expect(commit()).rejects.toMatchObject({ code: 'PHO01' });
+    expect(
+      await query(
+        'SELECT credential_generation,credential_status,encrypted_credentials FROM broker.broker_connections WHERE id=$1',
+        [account],
+      ),
+    ).toEqual([
+      {
+        credential_generation: 1,
+        credential_status: 'ROTATED',
+        encrypted_credentials: 'fa'.repeat(40),
+      },
+    ]);
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
+    await expect(finish({ ...receipt, token: 'fixture' })).rejects.toMatchObject({ code: 'PHO01' });
+    await finish(receipt);
+    const expired = randomUUID();
+    await enqueue(expired, fixtureUser, 1);
+    await query(
+      "UPDATE trading.account_runtime_owner_commands SET expires_at=clock_timestamp()-interval '1 second' WHERE request_id=$1",
+      [expired],
+    );
+    await fn(a, 'purge_expired_runtime_credential_rotations', [owner, oldSha]);
+    expect(
+      await query(
+        'SELECT ciphertext,iv,tag FROM trading.account_runtime_credential_rotations WHERE request_id=$1',
+        [expired],
+      ),
+    ).toEqual([{ ciphertext: null, iv: null, tag: null }]);
+    const local = randomUUID();
+    await fn(a, 'enqueue_runtime_credential_rotation', [
+      local,
+      owner,
+      oldSha,
+      owner,
+      oldSha,
+      1,
+      fixtureUser,
+      account,
+      1,
+      'ab'.repeat(40),
+      'bc'.repeat(12),
+      'cd'.repeat(16),
+      'env-key-v1',
+    ]);
+    await fn(a, 'claim_runtime_owner_command', [local, owner, oldSha, 1]);
+    await query(
+      "UPDATE trading.account_runtime_owner_commands SET expires_at=clock_timestamp()-interval '1 second' WHERE request_id=$1",
+      [local],
+    );
+    await fn(b, 'purge_expired_runtime_credential_rotations', [candidate, newSha]);
+    expect(
+      await query(
+        'SELECT status,ciphertext FROM trading.account_runtime_credential_rotations WHERE request_id=$1',
+        [local],
+      ),
+    ).toEqual([{ status: 'ERASED', ciphertext: null }]);
   });
   it('routes remote deletion with the exact claimed outer work and retires only after a verified terminal response', async () => {
     await query(
