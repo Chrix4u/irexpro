@@ -24,6 +24,7 @@ export interface RuntimeOperationPermit {
   generation: number;
   operationId: string;
   providerKind?: 'PAPER';
+  positiveStop?: true;
 }
 interface RuntimeQuery {
   query(sql: string, parameters: unknown[]): Promise<unknown>;
@@ -88,6 +89,11 @@ export class RuntimeMutationGuard implements RuntimeMutationAuthorizer {
   ): Promise<void> {
     const scope = this.scopes.getStore();
     if (!scope?.active || !connectionId || connectionId !== scope.permit.connectionId)
+      throw denied();
+    if (
+      scope.permit.positiveStop &&
+      (method !== 'modifyOrder' || paperWork || scope.permit.providerKind)
+    )
       throw denied();
     if (
       paperWork &&
@@ -225,8 +231,9 @@ export class RuntimeMutationGuard implements RuntimeMutationAuthorizer {
         guaranteedStop: false,
         observedAt: native.observedAt.toISOString(),
       };
-      query =
-        'SELECT trading.claim_protection_runtime_repair($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS result';
+      query = scope.permit.positiveStop
+        ? 'SELECT trading.claim_demo_positive_stop_runtime($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS result'
+        : 'SELECT trading.claim_protection_runtime_repair($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS result';
       parameters = [
         ...common,
         args[0],

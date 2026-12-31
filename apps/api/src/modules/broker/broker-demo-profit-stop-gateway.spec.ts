@@ -153,6 +153,61 @@ describe('internal owner-DEMO broker stop amendment with one-shot durable dispat
       connectionId: CONNECTION,
       ledgerId: LEDGER,
     });
+  it('routes a managed stop through the exact native receipt instead of the legacy dispatch CAS', async () => {
+    const h = fixture({ connection: { accountId: '123', credentialGeneration: 2 } });
+    const observation = { positionId: POSITION };
+    const runtime = {
+      requireCurrentAccountWork: jest
+        .fn()
+        .mockReturnValue({ generation: 1, workId: 'fixture-work' }),
+      withDemoPositiveStopOperation: jest.fn(async (req, adapter, complete) =>
+        complete(() =>
+          adapter.modifyOrder(
+            req.positionId,
+            { newStopLoss: req.desiredStop, newTakeProfit: req.desiredTarget },
+            observation,
+          ),
+        ),
+      ),
+      settleDemoPositiveStop: jest.fn().mockResolvedValue(true),
+    };
+    Object.assign(h.srv, { runtimeOrderOperations: runtime });
+    const done = await call(h);
+    expect(done.brokerReadbackStop).toBe('159.060');
+    expect(runtime.requireCurrentAccountWork).toHaveBeenCalledWith(CONNECTION);
+    expect(runtime.withDemoPositiveStopOperation.mock.calls[0][0]).toEqual({
+      identity: { connectionId: CONNECTION, providerAccountId: '123', accountMode: 'DEMO' },
+      ledgerId: LEDGER,
+      credentialGeneration: 2,
+      positionId: POSITION,
+      desiredStop: '159.060',
+      desiredTarget: '158.989',
+    });
+    expect(h.modifyOrder).toHaveBeenCalledWith(
+      POSITION,
+      { newStopLoss: '159.060', newTakeProfit: '158.989' },
+      observation,
+    );
+    expect(
+      h.query.mock.calls.some(([sql]) =>
+        sql.includes("SET last_error_code='STOP_AMEND_IO_COMMITTED'"),
+      ),
+    ).toBe(false);
+    expect(
+      await h.srv.settleVerifiedOwnerDemoProfitStop({
+        userId: USER,
+        connectionId: CONNECTION,
+        ledgerId: LEDGER,
+        positionId: POSITION,
+      }),
+    ).toBe(true);
+    expect(runtime.settleDemoPositiveStop).toHaveBeenCalledWith(
+      { connectionId: CONNECTION, providerAccountId: '123', accountMode: 'DEMO' },
+      LEDGER,
+      POSITION,
+      h.adapter,
+    );
+  });
   it('fails with the executor flag off before opening credentials or calling broker', async () => {
     delete process.env.IREXPRO_PEPPERSTONE_DEMO_PROTECTED_RUNNER_AMEND;
     const h = fixture();

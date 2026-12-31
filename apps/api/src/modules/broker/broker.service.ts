@@ -51,6 +51,7 @@ import {
   BrokerConnectionTestResult,
   BrokerInstrument,
   BrokerMode,
+  BrokerOrderResult,
   BrokerPrice,
   BrokerPosition,
   BrokerPositionDisplay,
@@ -2589,6 +2590,8 @@ export class BrokerService {
     ) {
       throw new ForbiddenException('Pepperstone DEMO protected-runner amendment is disabled.');
     }
+    if (this.runtimeOrderOperations)
+      this.runtimeOrderOperations.requireCurrentAccountWork(input.connectionId);
     const connection = await this.findConnectionById(input.connectionId, input.userId);
     if (
       connection.userId !== input.userId ||
@@ -2753,6 +2756,109 @@ export class BrokerService {
       ) {
         throw new ConflictException('Broker-native tick/min-stop/quote preflight is unproved.');
       }
+      const commitEvidence = async (send: () => Promise<BrokerOrderResult>) => {
+        try {
+          // The ONLY provider WRITE. Preserve the original TP exactly.
+          // The adapter's generic execution event is NOT sufficient without
+          // the provider readback and durable ACK CAS below.
+          const ack = await send();
+          const brokerAcceptedAt = new Date();
+          if (
+            !ack.success ||
+            ack.status !== 'FILLED' ||
+            ack.externalOrderId !== l.broker_position_id
+          ) {
+            throw new ConflictException('Provider amendment was not acknowledged.');
+          }
+          const after = await adapter.getOpenPositions();
+          const final = after.filter((x) => x.externalOrderId === l.broker_position_id);
+          const brokerVerifiedAt = new Date();
+          if (
+            final.length !== 1 ||
+            final[0].instrument !== l.instrument ||
+            final[0].direction !== l.direction ||
+            !equal(final[0].lotSize, l.trade_lots) ||
+            !equal(final[0].stopLoss, l.proposed_positive_stop) ||
+            !equal(final[0].takeProfit, l.original_take_profit) ||
+            !equal(final[0].openPrice, l.entry_price)
+          ) {
+            throw new ConflictException('Provider ACK received, but stop readback is not proven.');
+          }
+          const updated: Array<{ id: string }> = await this.connectionRepo.manager.query(
+            `UPDATE trading.demo_profit_stop_amendment_intents
+              SET state='ACKNOWLEDGED',broker_ack_at=$4::timestamptz,
+                  broker_readback_stop=$5::numeric,
+                  broker_verified_at=$6::timestamptz,
+                  last_error_code=NULL,updated_at=clock_timestamp()
+            WHERE id=$1 AND user_id=$2 AND broker_connection_id=$3
+              AND state='DISPATCHING' AND last_error_code='STOP_AMEND_IO_COMMITTED'
+              AND expires_at>$6::timestamptz RETURNING id`,
+            [
+              input.ledgerId,
+              input.userId,
+              input.connectionId,
+              brokerAcceptedAt.toISOString(),
+              final[0].stopLoss,
+              brokerVerifiedAt.toISOString(),
+            ],
+          );
+          if (updated.length !== 1)
+            throw new ConflictException(
+              'Broker amendment verified, but durable ACK CAS failed; manual recovery required.',
+            );
+          return {
+            brokerAcceptedAt,
+            brokerVerifiedAt,
+            brokerPositionId: l.broker_position_id,
+            brokerReadbackStop: final[0].stopLoss,
+            brokerReadbackTakeProfit: final[0].takeProfit,
+            executionAuthorityGranted: false as const,
+            liveTradingEnabled: false as const,
+          };
+        } catch (err) {
+          // An UNKNOWN after broker I/O cannot be retried automatically.
+          // Quarantine only this exact claimed intent. Never roll back a
+          // potentially stronger broker SL or invent an ACK.
+          await this.connectionRepo.manager
+            .query(
+              `UPDATE trading.demo_profit_stop_amendment_intents
+              SET state='NEEDS_MANUAL_RECONCILIATION',
+                  last_error_code='PROVIDER_STOP_AMEND_UNCERTAIN',
+                  updated_at=clock_timestamp()
+            WHERE id=$1 AND user_id=$2 AND broker_connection_id=$3
+              AND state='DISPATCHING' AND last_error_code='STOP_AMEND_IO_COMMITTED'`,
+              [input.ledgerId, input.userId, input.connectionId],
+            )
+            .catch(() => {});
+          throw err;
+        }
+      };
+      const desiredStop = price(l.proposed_positive_stop).toFixed(spec.digits),
+        desiredTarget = price(l.original_take_profit).toFixed(spec.digits);
+      if (this.runtimeOrderOperations) {
+        if (
+          !connection.accountId ||
+          !Number.isSafeInteger(connection.credentialGeneration) ||
+          connection.credentialGeneration < 0
+        )
+          throw new ConflictException('Managed positive stop broker identity unavailable');
+        return await this.runtimeOrderOperations.withDemoPositiveStopOperation(
+          {
+            identity: {
+              connectionId: connection.id,
+              providerAccountId: connection.accountId,
+              accountMode: 'DEMO',
+            },
+            ledgerId: input.ledgerId,
+            credentialGeneration: connection.credentialGeneration,
+            positionId: l.broker_position_id,
+            desiredStop,
+            desiredTarget,
+          },
+          adapter,
+          commitEvidence,
+        );
+      }
       // Commit a one-shot durable broker-dispatch fence before sending 2110.
       // A process crash or timeout cannot retry an uncertain stop amendment.
       const dispatch: Array<{ id: string }> = await this.connectionRepo.manager.query(
@@ -2771,89 +2877,45 @@ export class BrokerService {
         throw new ConflictException(
           'Durable stop-amendment dispatch fence is unavailable or already claimed.',
         );
-      try {
-        // The ONLY provider WRITE. Preserve the original TP exactly.
-        // The adapter's generic execution event is NOT sufficient without
-        // the provider readback and durable ACK CAS below.
-        const ack = await adapter.modifyOrder(l.broker_position_id, {
-          newStopLoss: price(l.proposed_positive_stop).toFixed(spec.digits),
-          newTakeProfit: price(l.original_take_profit).toFixed(spec.digits),
-        });
-        const brokerAcceptedAt = new Date();
-        if (
-          !ack.success ||
-          ack.status !== 'FILLED' ||
-          ack.externalOrderId !== l.broker_position_id
-        ) {
-          throw new ConflictException('Provider amendment was not acknowledged.');
-        }
-        const after = await adapter.getOpenPositions();
-        const final = after.filter((x) => x.externalOrderId === l.broker_position_id);
-        const brokerVerifiedAt = new Date();
-        if (
-          final.length !== 1 ||
-          final[0].instrument !== l.instrument ||
-          final[0].direction !== l.direction ||
-          !equal(final[0].lotSize, l.trade_lots) ||
-          !equal(final[0].stopLoss, l.proposed_positive_stop) ||
-          !equal(final[0].takeProfit, l.original_take_profit) ||
-          !equal(final[0].openPrice, l.entry_price)
-        ) {
-          throw new ConflictException('Provider ACK received, but stop readback is not proven.');
-        }
-        const updated: Array<{ id: string }> = await this.connectionRepo.manager.query(
-          `UPDATE trading.demo_profit_stop_amendment_intents
-              SET state='ACKNOWLEDGED',broker_ack_at=$4::timestamptz,
-                  broker_readback_stop=$5::numeric,
-                  broker_verified_at=$6::timestamptz,
-                  last_error_code=NULL,updated_at=clock_timestamp()
-            WHERE id=$1 AND user_id=$2 AND broker_connection_id=$3
-              AND state='DISPATCHING' AND last_error_code='STOP_AMEND_IO_COMMITTED'
-              AND expires_at>$6::timestamptz RETURNING id`,
-          [
-            input.ledgerId,
-            input.userId,
-            input.connectionId,
-            brokerAcceptedAt.toISOString(),
-            final[0].stopLoss,
-            brokerVerifiedAt.toISOString(),
-          ],
-        );
-        if (updated.length !== 1)
-          throw new ConflictException(
-            'Broker amendment verified, but durable ACK CAS failed; manual recovery required.',
-          );
-        return {
-          brokerAcceptedAt,
-          brokerVerifiedAt,
-          brokerPositionId: l.broker_position_id,
-          brokerReadbackStop: final[0].stopLoss,
-          brokerReadbackTakeProfit: final[0].takeProfit,
-          executionAuthorityGranted: false,
-          liveTradingEnabled: false,
-        };
-      } catch (err) {
-        // An UNKNOWN after broker I/O cannot be retried automatically.
-        // Quarantine only this exact claimed intent. Never roll back a
-        // potentially stronger broker SL or invent an ACK.
-        await this.connectionRepo.manager
-          .query(
-            `UPDATE trading.demo_profit_stop_amendment_intents
-              SET state='NEEDS_MANUAL_RECONCILIATION',
-                  last_error_code='PROVIDER_STOP_AMEND_UNCERTAIN',
-                  updated_at=clock_timestamp()
-            WHERE id=$1 AND user_id=$2 AND broker_connection_id=$3
-              AND state='DISPATCHING' AND last_error_code='STOP_AMEND_IO_COMMITTED'`,
-            [input.ledgerId, input.userId, input.connectionId],
-          )
-          .catch(() => {});
-        throw err;
-      }
+      return await commitEvidence(() =>
+        adapter.modifyOrder(l.broker_position_id, {
+          newStopLoss: desiredStop,
+          newTakeProfit: desiredTarget,
+        }),
+      );
     } finally {
       Object.keys(credentials).forEach((k) => {
         (credentials as unknown as Record<string, unknown>)[k] = null;
       });
     }
+  }
+
+  async settleVerifiedOwnerDemoProfitStop(input: {
+    userId: string;
+    connectionId: string;
+    ledgerId: string;
+    positionId: string;
+  }): Promise<boolean> {
+    if (!this.runtimeOrderOperations) return true;
+    this.runtimeOrderOperations.requireCurrentAccountWork(input.connectionId);
+    const connection = await this.findConnectionById(input.connectionId, input.userId);
+    if (
+      connection.brokerId !== 'pepperstone-ctrader' ||
+      connection.accountType !== BrokerMode.DEMO ||
+      !connection.accountId ||
+      connection.status !== BrokerConnectionStatus.CONNECTED
+    )
+      return false;
+    const adapter = this.adapterRegistry.getAdapterForConnection(
+      connection.id,
+      connection.brokerId,
+    );
+    return this.runtimeOrderOperations.settleDemoPositiveStop(
+      { connectionId: connection.id, providerAccountId: connection.accountId, accountMode: 'DEMO' },
+      input.ledgerId,
+      input.positionId,
+      adapter,
+    );
   }
 
   /**

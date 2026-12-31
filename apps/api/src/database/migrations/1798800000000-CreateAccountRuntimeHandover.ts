@@ -885,14 +885,14 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         operation_id uuid NOT NULL,
         owner_instance uuid NOT NULL,
         generation bigint NOT NULL CHECK (generation >= 1),
-        resource_kind text NOT NULL DEFAULT 'UNBOUND' CHECK (resource_kind IN ('UNBOUND','ORDER_ENTRY','ORDER_CLOSE','PAPER_ENTRY','PAPER_CLOSE','PROTECTION_REPAIR')),
+        resource_kind text NOT NULL DEFAULT 'UNBOUND' CHECK (resource_kind IN ('UNBOUND','ORDER_ENTRY','ORDER_CLOSE','PAPER_ENTRY','PAPER_CLOSE','PROTECTION_REPAIR','DEMO_POSITIVE_STOP')),
         bound_order_id uuid REFERENCES trading.orders(id),
         status text NOT NULL DEFAULT 'RESERVED' CHECK (status IN ('RESERVED','DISPATCHING','UNRESOLVED','SETTLED')),
         reserved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
         dispatch_claimed_at timestamptz,
         settled_at timestamptz,
         PRIMARY KEY (broker_connection_id, operation_id),
-        CHECK ((resource_kind IN ('UNBOUND','PROTECTION_REPAIR') AND bound_order_id IS NULL) OR (resource_kind IN ('ORDER_ENTRY','ORDER_CLOSE','PAPER_ENTRY','PAPER_CLOSE') AND bound_order_id IS NOT NULL AND bound_order_id = operation_id)),
+        CHECK ((resource_kind IN ('UNBOUND','PROTECTION_REPAIR','DEMO_POSITIVE_STOP') AND bound_order_id IS NULL) OR (resource_kind IN ('ORDER_ENTRY','ORDER_CLOSE','PAPER_ENTRY','PAPER_CLOSE') AND bound_order_id IS NOT NULL AND bound_order_id = operation_id)),
         CHECK ((status = 'SETTLED') = (settled_at IS NOT NULL)),
         CHECK (status <> 'RESERVED' OR dispatch_claimed_at IS NULL),
         CHECK (status <> 'DISPATCHING' OR dispatch_claimed_at IS NOT NULL)
@@ -1379,6 +1379,9 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         desired_target numeric NOT NULL CHECK (desired_target>0),
         native_before_at timestamptz NOT NULL,
         native_verified_at timestamptz,
+        positive_stop_work_id uuid,
+        positive_stop_credential_generation integer CHECK(positive_stop_credential_generation>=0),
+        CHECK((positive_stop_work_id IS NULL)=(positive_stop_credential_generation IS NULL)),
         PRIMARY KEY (broker_connection_id,operation_id),
         FOREIGN KEY (broker_connection_id,operation_id) REFERENCES trading.account_runtime_operation_receipts(broker_connection_id,operation_id),
         CHECK (native_verified_at IS NULL OR native_verified_at>native_before_at)
@@ -1464,6 +1467,101 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         RETURN true;
       END $$
     `);
+
+    await q.query(`
+      CREATE FUNCTION trading.require_demo_positive_stop_runtime_authority(account uuid,worker uuid,expected_generation bigint,work uuid,ledger uuid,cred integer,observation jsonb)
+      RETURNS uuid LANGUAGE plpgsql AS $$
+      DECLARE trade_ref uuid;
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.work_id=work
+          AND w.owner_instance=worker AND w.generation=expected_generation AND w.status='OPEN' FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Positive stop owner work unavailable' USING ERRCODE='PHO01'; END IF;
+        SELECT t.id INTO trade_ref FROM trading.demo_profit_stop_amendment_intents l
+          JOIN trading.trades t ON t.id=l.trade_id AND t.user_id=l.user_id AND t.broker_connection_id=l.broker_connection_id
+          JOIN broker.broker_connections b ON b.id=t.broker_connection_id AND b.user_id=t.user_id AND b.deleted_at IS NULL
+          JOIN trading.trading_sessions s ON s.id=t.trading_session_id AND s.user_id=t.user_id AND s.broker_connection_id=t.broker_connection_id
+          JOIN trading.trade_intents ti ON ti.id=t.trade_intent_id AND ti.user_id=t.user_id
+          WHERE l.id=ledger AND l.broker_connection_id=account AND l.state='DISPATCHING' AND l.last_error_code IS NULL
+            AND l.broker_id='pepperstone-ctrader' AND l.account_type='DEMO' AND l.account_currency='USD'
+            AND l.strategy_route IN ('EARLY_TRANSITION','CONFIRMED_REVERSAL') AND ti.metadata->>'multimodel_plan_b_route'=l.strategy_route
+            AND l.broker_quote_at BETWEEN clock_timestamp()-interval '5 seconds' AND clock_timestamp() AND l.expires_at>clock_timestamp()
+            AND l.estimated_net_floor_after_reserve>0 AND l.estimated_exit_cost_reserve>0
+            AND b.broker_id=l.broker_id AND b.account_type::text=l.account_type AND b.account_currency=l.account_currency
+            AND b.status::text='CONNECTED' AND b.credential_status::text IN ('CREATED','VERIFIED','ROTATED') AND b.credential_generation=cred AND cred>=0
+            AND s.status::text='ACTIVE' AND t.status::text='OPEN' AND t.account_currency=l.account_currency
+            AND t.instrument=l.instrument AND t.direction::text=l.direction AND t.lot_size=l.trade_lots AND t.fill_price=l.entry_price
+            AND t.stop_loss=l.original_stop AND t.take_profit=l.original_take_profit AND COALESCE(t.external_position_id,t.external_order_id)=l.broker_position_id
+            AND t.logical_account_key IS NOT NULL AND t.logical_account_key=b.logical_account_key
+            AND ((l.direction='BUY' AND l.original_stop<l.entry_price AND l.entry_price<l.proposed_positive_stop AND l.proposed_positive_stop<l.original_take_profit AND l.proposed_positive_stop<l.broker_quote_bid)
+              OR (l.direction='SELL' AND l.original_take_profit<l.proposed_positive_stop AND l.proposed_positive_stop<l.entry_price AND l.entry_price<l.original_stop AND l.proposed_positive_stop>l.broker_quote_ask))
+            AND NOT EXISTS(SELECT 1 FROM trading.orders o WHERE o.trade_id=t.id AND o.status::text IN ('CREATED','SUBMITTED','DISPATCH_COMMITTED','ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING'))
+            AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_emergency_targets e WHERE e.trade_id=t.id AND e.status<>'SETTLED')
+            AND observation->>'connectionId'=account::text AND observation->>'providerAccountId'=b.account_id AND observation->>'accountMode'='DEMO'
+            AND observation->>'positionId'=l.broker_position_id AND observation->>'instrument'=l.instrument AND observation->>'direction'=l.direction
+            AND (observation->>'nativeSymbolId')::bigint>0 AND (observation->>'nativeVolume')::bigint>0
+            AND (observation->>'lotSize')::numeric=l.trade_lots AND (observation->>'openPrice')::numeric=l.entry_price
+            AND (observation->>'stopLoss')::numeric=l.original_stop AND (observation->>'takeProfit')::numeric=l.original_take_profit
+            AND observation->'trailingStop'='false'::jsonb AND observation->'guaranteedStop'='false'::jsonb
+            AND (observation->>'observedAt')::timestamptz BETWEEN clock_timestamp()-interval '5 seconds' AND clock_timestamp()
+          FOR SHARE OF l,t,b,s,ti;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Positive stop native or ledger authority unavailable' USING ERRCODE='PHO01'; END IF;
+        RETURN trade_ref;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.reserve_demo_positive_stop_runtime(account uuid,worker uuid,expected_generation bigint,work uuid,ledger uuid,cred integer,observation jsonb)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE trade_ref uuid;
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.owner_instance=worker AND o.generation=expected_generation
+          AND o.phase IN ('ACTIVE','PREPARED') AND o.lifecycle_work_id IS NULL AND o.provider_kind='CTRADER' AND o.operation_id IS NULL FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Positive stop ownership refused' USING ERRCODE='PHO01'; END IF;
+        trade_ref=trading.require_demo_positive_stop_runtime_authority(account,worker,expected_generation,work,ledger,cred,observation);
+        IF EXISTS(SELECT 1 FROM trading.account_runtime_protection_repairs p JOIN trading.account_runtime_operation_receipts r USING(broker_connection_id,operation_id)
+            WHERE p.broker_connection_id=account AND p.position_id=observation->>'positionId' AND r.status<>'SETTLED')
+        THEN RAISE EXCEPTION 'Positive stop preceding protection unresolved' USING ERRCODE='PHO01'; END IF;
+        PERFORM trading.reserve_account_runtime_operation(account,worker,expected_generation,ledger);
+        UPDATE trading.account_runtime_operation_receipts SET resource_kind='DEMO_POSITIVE_STOP'
+          WHERE broker_connection_id=account AND operation_id=ledger AND owner_instance=worker AND generation=expected_generation AND resource_kind='UNBOUND';
+        IF NOT FOUND THEN RAISE EXCEPTION 'Positive stop receipt binding refused' USING ERRCODE='PHO01'; END IF;
+        INSERT INTO trading.account_runtime_protection_repairs(broker_connection_id,operation_id,trade_id,provider_account_id,account_mode,position_id,instrument,native_symbol_id,native_volume,direction,lot_size,open_price,previous_stop,previous_target,desired_stop,desired_target,native_before_at,positive_stop_work_id,positive_stop_credential_generation)
+          SELECT account,ledger,trade_ref,observation->>'providerAccountId','DEMO',l.broker_position_id,l.instrument,(observation->>'nativeSymbolId')::bigint,
+            (observation->>'nativeVolume')::bigint,l.direction,l.trade_lots,l.entry_price,l.original_stop,l.original_take_profit,l.proposed_positive_stop,l.original_take_profit,
+            (observation->>'observedAt')::timestamptz,work,cred FROM trading.demo_profit_stop_amendment_intents l WHERE l.id=ledger;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.claim_demo_positive_stop_runtime(account uuid,worker uuid,expected_generation bigint,ledger uuid,position_ref text,stop_value numeric,target_value numeric,observation jsonb)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE p trading.account_runtime_protection_repairs%ROWTYPE;
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.owner_instance=worker AND o.generation=expected_generation
+          AND o.operation_id=ledger AND o.phase IN ('ACTIVE','PREPARED') AND o.provider_kind='CTRADER' FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Positive stop dispatch ownership refused' USING ERRCODE='PHO01'; END IF;
+        SELECT a.* INTO p FROM trading.account_runtime_protection_repairs a JOIN trading.account_runtime_operation_receipts r USING(broker_connection_id,operation_id)
+          WHERE a.broker_connection_id=account AND a.operation_id=ledger AND r.owner_instance=worker AND r.generation=expected_generation
+            AND r.resource_kind='DEMO_POSITIVE_STOP' AND r.status='RESERVED' AND a.positive_stop_work_id IS NOT NULL
+            AND a.position_id=position_ref AND a.desired_stop=stop_value AND a.desired_target=target_value
+            AND observation->>'connectionId'=account::text AND observation->>'accountMode'=a.account_mode AND observation->>'providerAccountId'=a.provider_account_id
+            AND observation->>'positionId'=a.position_id AND observation->>'instrument'=a.instrument AND observation->>'direction'=a.direction
+            AND (observation->>'nativeSymbolId')::bigint=a.native_symbol_id AND (observation->>'nativeVolume')::bigint=a.native_volume
+            AND (observation->>'lotSize')::numeric=a.lot_size AND (observation->>'openPrice')::numeric=a.open_price
+            AND (observation->>'stopLoss')::numeric=a.previous_stop AND (observation->>'takeProfit')::numeric=a.previous_target
+            AND observation->'trailingStop'='false'::jsonb AND observation->'guaranteedStop'='false'::jsonb
+            AND (observation->>'observedAt')::timestamptz=a.native_before_at FOR UPDATE OF r;
+        IF NOT FOUND OR trading.require_demo_positive_stop_runtime_authority(account,worker,expected_generation,p.positive_stop_work_id,ledger,p.positive_stop_credential_generation,observation) IS DISTINCT FROM p.trade_id
+        THEN RAISE EXCEPTION 'Positive stop exact dispatch binding refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.demo_profit_stop_amendment_intents l SET last_error_code='STOP_AMEND_IO_COMMITTED',updated_at=clock_timestamp()
+          WHERE l.id=ledger AND l.broker_connection_id=account AND l.trade_id=p.trade_id AND l.state='DISPATCHING' AND l.last_error_code IS NULL AND l.expires_at>clock_timestamp()
+            AND l.original_stop=p.previous_stop AND l.original_take_profit=p.previous_target AND l.proposed_positive_stop=p.desired_stop;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Positive stop intent dispatch replay refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_operation_receipts SET status='DISPATCHING',dispatch_claimed_at=clock_timestamp()
+          WHERE broker_connection_id=account AND operation_id=ledger AND owner_instance=worker AND generation=expected_generation AND status='RESERVED' AND resource_kind='DEMO_POSITIVE_STOP';
+        IF NOT FOUND THEN RAISE EXCEPTION 'Positive stop dispatch already claimed' USING ERRCODE='PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
     await q.query(`
       CREATE FUNCTION trading.defer_protection_runtime_repair(
         account uuid, worker uuid, expected_generation bigint, operation uuid
@@ -1475,11 +1573,17 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         -- An unclaimed call cannot have crossed the guarded provider boundary.
         -- A claimed call is ambiguous until native readback, never a retry
         -- authorization. Release only the dispatch slot; the receipt remains.
+        IF EXISTS(SELECT 1 FROM trading.account_runtime_operation_receipts r WHERE r.broker_connection_id=account AND r.operation_id=operation AND r.owner_instance=worker AND r.generation=expected_generation AND r.resource_kind='DEMO_POSITIVE_STOP' AND r.status IN ('RESERVED','DISPATCHING')) THEN
+          UPDATE trading.demo_profit_stop_amendment_intents l SET state=CASE WHEN r.status='RESERVED' THEN 'FAILED' ELSE 'NEEDS_MANUAL_RECONCILIATION' END,
+            last_error_code=CASE WHEN r.status='RESERVED' THEN 'MANAGED_STOP_NOT_DISPATCHED' ELSE 'PROVIDER_STOP_AMEND_UNCERTAIN' END,updated_at=clock_timestamp()
+            FROM trading.account_runtime_operation_receipts r WHERE r.broker_connection_id=account AND r.operation_id=operation AND l.id=operation AND l.broker_connection_id=account
+              AND l.state='DISPATCHING' AND ((r.status='RESERVED' AND l.last_error_code IS NULL) OR (r.status='DISPATCHING' AND l.last_error_code='STOP_AMEND_IO_COMMITTED'));
+        END IF;
         UPDATE trading.account_runtime_operation_receipts SET
           status=CASE WHEN status='RESERVED' THEN 'SETTLED' ELSE 'UNRESOLVED' END,
           settled_at=CASE WHEN status='RESERVED' THEN clock_timestamp() ELSE NULL END
           WHERE broker_connection_id=account AND operation_id=operation AND owner_instance=worker AND generation=expected_generation
-            AND resource_kind='PROTECTION_REPAIR' AND status IN ('RESERVED','DISPATCHING');
+            AND resource_kind IN ('PROTECTION_REPAIR','DEMO_POSITIVE_STOP') AND status IN ('RESERVED','DISPATCHING');
         IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair defer receipt refused' USING ERRCODE='PHO01'; END IF;
         UPDATE trading.account_runtime_ownership SET operation_id=NULL,changed_at=clock_timestamp()
           WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation AND operation_id=operation;
@@ -1496,11 +1600,28 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         SELECT operation_id INTO current_operation FROM trading.account_runtime_ownership
           WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair settlement ownership refused' USING ERRCODE='PHO01'; END IF;
+        IF EXISTS(SELECT 1 FROM trading.account_runtime_operation_receipts r WHERE r.broker_connection_id=account AND r.operation_id=operation AND r.resource_kind='DEMO_POSITIVE_STOP') THEN
+          PERFORM 1 FROM trading.account_runtime_protection_repairs p
+            JOIN trading.account_runtime_operation_receipts r USING(broker_connection_id,operation_id)
+            JOIN trading.demo_profit_stop_amendment_intents l ON l.id=p.operation_id AND l.trade_id=p.trade_id AND l.broker_connection_id=p.broker_connection_id
+            JOIN trading.trades t ON t.id=l.trade_id AND t.user_id=l.user_id AND t.broker_connection_id=l.broker_connection_id
+            JOIN broker.broker_connections b ON b.id=t.broker_connection_id AND b.user_id=t.user_id AND b.deleted_at IS NULL
+            WHERE p.broker_connection_id=account AND p.operation_id=operation AND b.credential_generation=p.positive_stop_credential_generation
+              AND b.broker_id='pepperstone-ctrader' AND b.account_type::text='DEMO' AND b.account_currency='USD'
+              AND l.state='AUTHORITY_COMMITTED' AND r.dispatch_claimed_at IS NOT NULL
+              AND l.broker_ack_at>=date_trunc('milliseconds',r.dispatch_claimed_at)
+              AND l.broker_verified_at>=l.broker_ack_at AND l.authority_committed_at>=l.broker_verified_at
+              AND l.broker_readback_stop=p.desired_stop AND l.proposed_positive_stop=p.desired_stop AND l.original_take_profit=p.desired_target
+              AND t.status::text='OPEN' AND t.stop_loss=p.desired_stop AND t.take_profit=p.desired_target AND COALESCE(t.external_position_id,t.external_order_id)=p.position_id AND t.logical_account_key IS NOT NULL AND t.logical_account_key=b.logical_account_key
+              AND t.lot_size=p.lot_size AND t.fill_price=p.open_price AND t.instrument=p.instrument AND t.direction::text=p.direction
+              AND (observation->>'observedAt')::timestamptz>=date_trunc('milliseconds',l.authority_committed_at) FOR SHARE OF l,t,b;
+          IF NOT FOUND THEN RAISE EXCEPTION 'Positive stop authoritative settlement unavailable' USING ERRCODE='PHO01'; END IF;
+        END IF;
         PERFORM 1 FROM trading.account_runtime_protection_repairs p
           JOIN trading.account_runtime_operation_receipts r USING(broker_connection_id,operation_id)
           JOIN broker.broker_connections b ON b.id=account AND b.deleted_at IS NULL
           WHERE p.broker_connection_id=account AND p.operation_id=operation
-            AND r.owner_instance=worker AND r.generation=expected_generation AND r.resource_kind='PROTECTION_REPAIR'
+            AND r.owner_instance=worker AND r.generation=expected_generation AND r.resource_kind IN ('PROTECTION_REPAIR','DEMO_POSITIVE_STOP')
             AND ((r.status='DISPATCHING' AND current_operation=operation) OR r.status='UNRESOLVED')
             AND r.dispatch_claimed_at IS NOT NULL
             AND (observation->>'observedAt')::timestamptz>r.dispatch_claimed_at

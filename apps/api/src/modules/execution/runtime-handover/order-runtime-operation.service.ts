@@ -421,6 +421,112 @@ export class OrderRuntimeOperationService {
     });
   }
 
+  /** Existing positive-stop ledger is the operation identity. The outer
+   * owner-scoped profit cycle remains pinned through ACK and authority sync.
+   * Release the dispatch slot only after the gateway callback completes,
+   * retaining the receipt until separate authority + native readback proof. */
+  async withDemoPositiveStopOperation<T>(
+    request: {
+      identity: NativeExposureIdentity;
+      ledgerId: string;
+      credentialGeneration: number;
+      positionId: string;
+      desiredStop: string;
+      desiredTarget: string;
+    },
+    adapter: IBrokerAdapter,
+    complete: (send: () => Promise<BrokerOrderResult>) => Promise<T>,
+  ): Promise<T> {
+    const { identity, ledgerId, credentialGeneration, positionId, desiredStop, desiredTarget } =
+      request;
+    const scope = this.requireCurrentAccountWork(identity.connectionId);
+    const read = adapter.readNativeProtectionPosition?.bind(adapter);
+    if (
+      !read ||
+      identity.accountMode !== 'DEMO' ||
+      !UUID.test(ledgerId) ||
+      !Number.isSafeInteger(credentialGeneration) ||
+      credentialGeneration < 0
+    )
+      throw new RuntimeOrderAdmissionError();
+    const before = await read(identity, positionId);
+    if (!before) throw new RuntimeOrderAdmissionError();
+    try {
+      if (
+        !confirmed(
+          await this.db.query(
+            'SELECT trading.reserve_demo_positive_stop_runtime($1,$2,$3,$4,$5,$6,$7::jsonb) AS result',
+            [
+              identity.connectionId,
+              this.worker,
+              scope.generation,
+              scope.workId,
+              ledgerId,
+              credentialGeneration,
+              JSON.stringify(before),
+            ],
+          ),
+        )
+      )
+        throw new RuntimeOrderAdmissionError();
+    } catch {
+      this.notifyHold();
+      throw new RuntimeOrderAdmissionError();
+    }
+    try {
+      return await this.guard.withPermit(
+        {
+          connectionId: identity.connectionId,
+          generation: scope.generation,
+          operationId: ledgerId,
+          positiveStop: true,
+        },
+        () =>
+          complete(() =>
+            adapter.modifyOrder(
+              positionId,
+              { newStopLoss: desiredStop, newTakeProfit: desiredTarget },
+              before,
+            ),
+          ),
+      );
+    } finally {
+      try {
+        if (
+          !confirmed(
+            await this.db.query(
+              'SELECT trading.defer_protection_runtime_repair($1,$2,$3,$4) AS result',
+              [identity.connectionId, this.worker, scope.generation, ledgerId],
+            ),
+          )
+        )
+          this.notifyHold();
+      } catch {
+        this.notifyHold();
+      }
+    }
+  }
+
+  /** Only the exact intent, now independently authority-committed, can settle. */
+  async settleDemoPositiveStop(
+    identity: NativeExposureIdentity,
+    ledgerId: string,
+    positionId: string,
+    adapter: IBrokerAdapter,
+  ): Promise<boolean> {
+    const scope = this.requireCurrentAccountWork(identity.connectionId);
+    const read = adapter.readNativeProtectionPosition?.bind(adapter);
+    if (!read || identity.accountMode !== 'DEMO' || !UUID.test(ledgerId)) return false;
+    try {
+      const after = await read(identity, positionId);
+      if (!after) return false;
+      return this.trySettleProtection(identity.connectionId, ledgerId, scope.generation, after);
+    } catch {
+      this.notifyHold();
+      return false;
+    }
+  }
+
   private async trySettleProtection(
     connectionId: string,
     operationId: string,

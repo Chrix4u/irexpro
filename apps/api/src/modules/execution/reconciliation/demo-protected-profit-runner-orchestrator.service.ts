@@ -1,7 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { BrokerService } from '../../broker/broker.service';
 import { evaluateCtraderStopDistanceProof } from './ctrader-native-min-stop-distance-shadow';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../runtime-handover/order-runtime-operation.service';
 import { DemoProfitStopAuthoritySyncService } from './demo-profit-stop-authority-sync.service';
 
 /**
@@ -49,9 +53,21 @@ export class DemoProtectedProfitRunnerOrchestrator {
     private readonly dataSource: DataSource,
     private readonly brokerService: BrokerService,
     private readonly authoritySync: DemoProfitStopAuthoritySyncService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOperations?: OrderRuntimeOperationService,
   ) {}
 
   async prepareAndCommitVerifiedPositiveStop(
+    candidate: OwnerDemoStopCandidate,
+  ): Promise<ProtectedStopActivationResult> {
+    if (this.runtimeOperations)
+      return this.runtimeOperations.withAccountWork(candidate.brokerConnectionId, () =>
+        this.prepareAndCommitUnderAuthority(candidate),
+      );
+    return this.prepareAndCommitUnderAuthority(candidate);
+  }
+  private async prepareAndCommitUnderAuthority(
     candidate: OwnerDemoStopCandidate,
   ): Promise<ProtectedStopActivationResult> {
     const result = (
@@ -265,6 +281,16 @@ export class DemoProtectedProfitRunnerOrchestrator {
       if (commit.state !== 'AUTHORITY_COMMITTED') {
         return result('UNRESOLVED', 'BROKER_STOP_AUTHORITY_NOT_COMMITTED', ledgerId);
       }
+      if (
+        this.runtimeOperations &&
+        !(await this.brokerService.settleVerifiedOwnerDemoProfitStop({
+          userId: candidate.userId,
+          connectionId: candidate.brokerConnectionId,
+          ledgerId,
+          positionId: candidate.brokerPositionId,
+        }))
+      )
+        return result('UNRESOLVED', 'MANAGED_STOP_RECEIPT_NOT_SETTLED', ledgerId);
       // This function only installs protective authority, not a hold.
       // Separate as-of M1/M5 and broker-readback exit governor owns the choice.
       return result(

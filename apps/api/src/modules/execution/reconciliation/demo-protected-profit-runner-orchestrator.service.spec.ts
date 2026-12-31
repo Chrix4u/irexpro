@@ -228,6 +228,33 @@ describe('owner Pepperstone DEMO protected stop orchestration before any hold', 
     expect(h.brokerService.amendVerifiedOwnerDemoProfitStop).toHaveBeenCalledTimes(1);
     expect(h.authoritySync.commitVerifiedStop).toHaveBeenCalledWith('owner-1', 'new-ledger');
   });
+  it('does not grant a managed positive-stop result until the exact runtime receipt settles after authority commit', async () => {
+    const h = mk();
+    const withAccountWork = jest.fn(async (_id, run) => run());
+    Object.assign(h.service, { runtimeOperations: { withAccountWork } });
+    const settle = jest.fn(async () => {
+      expect(h.authoritySync.commitVerifiedStop).toHaveBeenCalledTimes(1);
+      return false;
+    });
+    Object.assign(h.brokerService, { settleVerifiedOwnerDemoProfitStop: settle });
+    const result = await h.service.prepareAndCommitVerifiedPositiveStop(candidate);
+    expect(result).toMatchObject({
+      status: 'UNRESOLVED',
+      reason: 'MANAGED_STOP_RECEIPT_NOT_SETTLED',
+      permitsProfitCloseDeferral: false,
+      permitsLiveOrders: false,
+    });
+    expect(withAccountWork).toHaveBeenCalledWith(
+      candidate.brokerConnectionId,
+      expect.any(Function),
+    );
+    expect(settle).toHaveBeenCalledWith({
+      userId: candidate.userId,
+      connectionId: candidate.brokerConnectionId,
+      ledgerId: 'new-ledger',
+      positionId: candidate.brokerPositionId,
+    });
+  });
   it('returns UNRESOLVED rather than holding on an ambiguous provider amendment', async () => {
     const h = mk({ callThrows: true });
     expect((await h.service.prepareAndCommitVerifiedPositiveStop(candidate)).status).toBe(

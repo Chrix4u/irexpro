@@ -367,6 +367,13 @@ describe('managed application root shape', () => {
       expect(m.get(ManagedControlPlaneHost)).toBeDefined();
       const runtime = m.get(ManagedRuntimeComposition);
       expect(m.get(ORDER_RUNTIME_OPERATIONS)).toBe(runtime.operations);
+      const { DemoProtectedProfitRunnerOrchestrator } =
+        await import('./modules/execution/reconciliation/demo-protected-profit-runner-orchestrator.service');
+      expect(
+        (m.get(DemoProtectedProfitRunnerOrchestrator) as unknown as { runtimeOperations: unknown })
+          .runtimeOperations,
+      ).toBe(runtime.operations);
+
       expect(m.get(RUNTIME_MUTATION_GUARD)).toBe(runtime.operations.guard);
       const { MANAGED_CREDENTIAL_ROTATION_PORT, MANAGED_OWNER_COMMAND_PORT } =
         await import('./modules/execution/runtime-handover/managed-credential-rotation-port');

@@ -1,3 +1,4 @@
+import { CreateDemoProfitStopAmendmentIntents1795082400000 } from './migrations/1795082400000-CreateDemoProfitStopAmendmentIntents';
 import { randomUUID } from 'crypto';
 import { fork, ChildProcess } from 'node:child_process';
 import { resolve } from 'node:path';
@@ -2436,6 +2437,280 @@ describe('account runtime handover — real PostgreSQL', () => {
     await new Promise((r) => setTimeout(r, 10));
     return nativeRepairObservation({ stopLoss: '1.09', ...changes });
   };
+  const positiveStopFixture = async () => {
+    const f = await orderFixture('CLOSE'),
+      ledger = randomUUID(),
+      session = randomUUID(),
+      intent = randomUUID();
+    await query(
+      'ALTER TABLE broker.broker_connections ADD COLUMN account_currency text, ADD COLUMN logical_account_key text',
+    );
+    await query(
+      'ALTER TABLE trading.trades ADD COLUMN account_currency text, ADD COLUMN logical_account_key text',
+    );
+    await query(
+      "UPDATE broker.broker_connections SET account_type='DEMO',account_currency='USD',logical_account_key='fixture-identity' WHERE id=$1",
+      [account],
+    );
+    await query("UPDATE trading.orders SET status='CANCELLED' WHERE id=$1", [f.order]);
+    await query(
+      'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,user_id uuid,broker_connection_id uuid,status text)',
+    );
+    await query(
+      'CREATE TABLE trading.trade_intents(id uuid PRIMARY KEY,user_id uuid,metadata jsonb)',
+    );
+    await query("INSERT INTO trading.trading_sessions VALUES($1,$2,$3,'ACTIVE')", [
+      session,
+      fixtureUser,
+      account,
+    ]);
+    await query('INSERT INTO trading.trade_intents VALUES($1,$2,$3::jsonb)', [
+      intent,
+      fixtureUser,
+      JSON.stringify({ multimodel_plan_b_route: 'EARLY_TRANSITION' }),
+    ]);
+    await query(
+      "UPDATE trading.trades SET trading_session_id=$2,trade_intent_id=$3,account_currency='USD',logical_account_key='fixture-identity' WHERE id=$1",
+      [f.trade, session, intent],
+    );
+    await new CreateDemoProfitStopAmendmentIntents1795082400000().up({
+      query,
+    } as unknown as QueryRunner);
+    await query(
+      `INSERT INTO trading.demo_profit_stop_amendment_intents(id,user_id,trade_id,broker_connection_id,strategy_route,broker_position_id,client_request_id,instrument,direction,trade_lots,entry_price,original_stop,original_take_profit,proposed_positive_stop,broker_quote_bid,broker_quote_ask,broker_quote_at,estimated_exit_cost_reserve,estimated_net_floor_after_reserve,state,expires_at)
+      VALUES($1,$2,$3,$4,'EARLY_TRANSITION','native-position','fixture-stop','EURUSD','BUY',0.05,1.1,1.09,1.12,1.105,1.11,1.1101,clock_timestamp(),1,2,'DISPATCHING',clock_timestamp()+interval '30 seconds')`,
+      [ledger, fixtureUser, f.trade, account],
+    );
+    return { f, ledger };
+  };
+  it('binds positive DEMO stop dispatch to exact existing ledger and settles only after authoritative stop commit', async () => {
+    const { f, ledger } = await positiveStopFixture();
+    const work = randomUUID();
+    const obs = nativeRepairObservation({ accountMode: 'DEMO', stopLoss: '1.09' });
+    const reserveStop = (observation = obs, cred = 0) =>
+      fn(a, 'reserve_demo_positive_stop_runtime', [
+        account,
+        owner,
+        1,
+        work,
+        ledger,
+        cred,
+        JSON.stringify(observation),
+      ]);
+    const claimStop = (stop = '1.105', observation = obs) =>
+      fn(a, 'claim_demo_positive_stop_runtime', [
+        account,
+        owner,
+        1,
+        ledger,
+        'native-position',
+        stop,
+        '1.12',
+        JSON.stringify(observation),
+      ]);
+    await expect(reserveStop()).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, work]);
+    await expect(reserveStop({ ...obs, accountMode: 'LIVE' })).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await expect(reserveStop({ ...obs, stopLoss: '1.106' })).rejects.toMatchObject({
+      code: 'PHO01',
+    });
+    await expect(reserveStop(obs, 1)).rejects.toMatchObject({ code: 'PHO01' });
+    await query("UPDATE trading.orders SET status='SUBMITTED' WHERE id=$1", [f.order]);
+    await expect(reserveStop()).rejects.toMatchObject({ code: 'PHO01' });
+    await query("UPDATE trading.orders SET status='CANCELLED' WHERE id=$1", [f.order]);
+    await query("UPDATE trading.trades SET logical_account_key='foreign' WHERE id=$1", [f.trade]);
+    await expect(reserveStop()).rejects.toMatchObject({ code: 'PHO01' });
+    // Historical DEMO rows keep native POSITION ID in external_order_id.
+    // Strict coalesce may only use it if explicit external_position_id is absent.
+    await query(
+      "UPDATE trading.trades SET logical_account_key='fixture-identity', external_position_id=NULL, external_order_id='native-position' WHERE id=$1",
+      [f.trade],
+    );
+    await reserveStop();
+    await expect(
+      claimRepair(ledger, 'native-position', '1.105', '1.12', obs),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(claimStop('1.106')).rejects.toMatchObject({ code: 'PHO01' });
+    await query('UPDATE broker.broker_connections SET credential_generation=1 WHERE id=$1', [
+      account,
+    ]);
+    await expect(claimStop()).rejects.toMatchObject({ code: 'PHO01' });
+    await query('UPDATE broker.broker_connections SET credential_generation=0 WHERE id=$1', [
+      account,
+    ]);
+    await claimStop();
+    expect(
+      await query(
+        'SELECT last_error_code FROM trading.demo_profit_stop_amendment_intents WHERE id=$1',
+        [ledger],
+      ),
+    ).toEqual([{ last_error_code: 'STOP_AMEND_IO_COMMITTED' }]);
+    await expect(claimStop()).rejects.toMatchObject({ code: 'PHO01' });
+    const after = () => laterRepairObservation({ accountMode: 'DEMO', stopLoss: '1.105' });
+    await expect(finishRepair(ledger, await after())).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'defer_protection_runtime_repair', [account, owner, 1, ledger]);
+    expect(
+      await query('SELECT state FROM trading.demo_profit_stop_amendment_intents WHERE id=$1', [
+        ledger,
+      ]),
+    ).toEqual([{ state: 'NEEDS_MANUAL_RECONCILIATION' }]);
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
+    await prepare();
+    await drain();
+    await freshCandidateProof();
+    await expect(transfer()).rejects.toMatchObject({ code: 'PHO01' });
+    await abort();
+    // Stand in for the existing independently verified authority-sync transaction.
+    await query(
+      "UPDATE trading.demo_profit_stop_amendment_intents SET state='AUTHORITY_COMMITTED',broker_ack_at=clock_timestamp(),broker_verified_at=clock_timestamp(),broker_readback_stop=proposed_positive_stop,authority_committed_at=clock_timestamp() WHERE id=$1",
+      [ledger],
+    );
+    await expect(finishRepair(ledger, await after())).rejects.toMatchObject({ code: 'PHO01' });
+    await query('UPDATE trading.trades SET stop_loss=1.105 WHERE id=$1', [f.trade]);
+    await finishRepair(ledger, await after());
+    expect(
+      await query(
+        'SELECT status FROM trading.account_runtime_operation_receipts WHERE operation_id=$1',
+        [ledger],
+      ),
+    ).toEqual([{ status: 'SETTLED' }]);
+  });
+
+  it('runs the actual managed positive-stop adapter guard, pins the intent and requires both native and internal settlement', async () => {
+    const { f, ledger } = await positiveStopFixture();
+    const service = new OrderRuntimeOperationService(owner, { query });
+    const identity = {
+      connectionId: account,
+      providerAccountId: 'native-account',
+      accountMode: 'DEMO' as const,
+    };
+    let observedStop = '1.09',
+      sendCount = 0;
+    const createAdapter = () =>
+      ({
+        brokerId: 'fixture',
+        brokerName: 'Synthetic',
+        supportsDemo: true,
+        readNativeProtectionPosition: async () => {
+          await new Promise((r) => setTimeout(r, 10));
+          return {
+            ...nativeRepairObservation({ accountMode: 'DEMO', stopLoss: observedStop }),
+            observedAt: new Date(),
+          };
+        },
+        modifyOrder: async (_id: string, changes: { newStopLoss: string }) => {
+          sendCount++;
+          observedStop = changes.newStopLoss;
+          return { success: true, status: 'FILLED', externalOrderId: 'native-position' };
+        },
+      }) as unknown as IBrokerAdapter;
+    const registry = new BrokerAdapterRegistry(service.guard);
+    registry.register(createAdapter(), createAdapter);
+    const adapter = registry.getAdapterForConnection(account, 'fixture');
+    const request = {
+      identity,
+      ledgerId: ledger,
+      credentialGeneration: 0,
+      positionId: 'native-position',
+      desiredStop: '1.105',
+      desiredTarget: '1.12',
+    };
+    await expect(
+      service.withDemoPositiveStopOperation(request, adapter, async (send) => send()),
+    ).rejects.toThrow();
+    await service.withAccountWork(account, async () => {
+      await service.withDemoPositiveStopOperation(request, adapter, async (send) => {
+        const ack = await send();
+        expect(ack.success).toBe(true);
+        expect(
+          await query(
+            'SELECT last_error_code FROM trading.demo_profit_stop_amendment_intents WHERE id=$1',
+            [ledger],
+          ),
+        ).toEqual([{ last_error_code: 'STOP_AMEND_IO_COMMITTED' }]);
+        await query(
+          "UPDATE trading.demo_profit_stop_amendment_intents SET state='ACKNOWLEDGED',broker_ack_at=clock_timestamp(),broker_verified_at=clock_timestamp(),broker_readback_stop=proposed_positive_stop,last_error_code=NULL WHERE id=$1",
+          [ledger],
+        );
+        return ack;
+      });
+      expect(sendCount).toBe(1);
+      expect(
+        await query(
+          'SELECT status FROM trading.account_runtime_operation_receipts WHERE operation_id=$1',
+          [ledger],
+        ),
+      ).toEqual([{ status: 'UNRESOLVED' }]);
+      expect(
+        await service.settleDemoPositiveStop(identity, ledger, 'native-position', adapter),
+      ).toBe(false);
+      await query(
+        "UPDATE trading.demo_profit_stop_amendment_intents SET state='AUTHORITY_COMMITTED',authority_committed_at=clock_timestamp() WHERE id=$1",
+        [ledger],
+      );
+      await query('UPDATE trading.trades SET stop_loss=1.105 WHERE id=$1', [f.trade]);
+      expect(
+        await service.settleDemoPositiveStop(identity, ledger, 'native-position', adapter),
+      ).toBe(true);
+      await expect(
+        service.withDemoPositiveStopOperation(request, adapter, async (send) => send()),
+      ).rejects.toThrow();
+      expect(sendCount).toBe(1);
+    });
+  });
+  it('only settles a never-dispatched positive-stop receipt as no-send and leaves the original stop unchanged', async () => {
+    const { f, ledger } = await positiveStopFixture();
+    const service = new OrderRuntimeOperationService(owner, { query });
+    const identity = {
+      connectionId: account,
+      providerAccountId: 'native-account',
+      accountMode: 'DEMO' as const,
+    };
+    const adapter = {
+      readNativeProtectionPosition: async () => ({
+        ...nativeRepairObservation({ accountMode: 'DEMO', stopLoss: '1.09' }),
+        observedAt: new Date(),
+      }),
+      modifyOrder: jest.fn(),
+    } as unknown as IBrokerAdapter;
+    await service.withAccountWork(account, async () => {
+      await expect(
+        service.withDemoPositiveStopOperation(
+          {
+            identity,
+            ledgerId: ledger,
+            credentialGeneration: 0,
+            positionId: 'native-position',
+            desiredStop: '1.105',
+            desiredTarget: '1.12',
+          },
+          adapter,
+          async () => {
+            throw Error('fixture predispatch refusal');
+          },
+        ),
+      ).rejects.toThrow('fixture predispatch refusal');
+    });
+    expect(adapter.modifyOrder).not.toHaveBeenCalled();
+    expect(
+      await query(
+        'SELECT status,dispatch_claimed_at FROM trading.account_runtime_operation_receipts WHERE operation_id=$1',
+        [ledger],
+      ),
+    ).toEqual([{ status: 'SETTLED', dispatch_claimed_at: null }]);
+    expect(
+      await query(
+        'SELECT state,last_error_code FROM trading.demo_profit_stop_amendment_intents WHERE id=$1',
+        [ledger],
+      ),
+    ).toEqual([{ state: 'FAILED', last_error_code: 'MANAGED_STOP_NOT_DISPATCHED' }]);
+    expect(await query('SELECT stop_loss FROM trading.trades WHERE id=$1', [f.trade])).toEqual([
+      { stop_loss: '1.09' },
+    ]);
+  });
+
   it('binds a protection repair to fresh native account/position and authoritative trade terms without loosening a stronger stop', async () => {
     const f = await orderFixture('CLOSE');
     const op = randomUUID();
