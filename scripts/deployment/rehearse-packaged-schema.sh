@@ -424,9 +424,13 @@ if [[ -n "$prior_sha" ]]; then
   [[ "$prior_sha" =~ ^[0-9a-f]{40}$ && "$prior_sha" != "$sha" ]]
   candidate_release="$release"
   prior_release="$scratch/$prior_sha"
+  prior_layout=()
+  if [[ "$prior_sha" == df44dc922f579d441f277c91c878a3c72a79659b ]]; then
+    prior_layout+=(--rehearsal-predecessor)
+  fi
   python3 scripts/deployment/stage-runtime-candidate.py \
     --sha "$prior_sha" --node "$RUNNER_TEMP/prior-node" --ai "$RUNNER_TEMP/prior-ai" \
-    --manifest "$RUNNER_TEMP/prior-manifest/runtime-manifest.json" --release "$prior_release"
+    --manifest "$RUNNER_TEMP/prior-manifest/runtime-manifest.json" --release "$prior_release" "${prior_layout[@]}"
   # Every predecessor migration must exist byte-for-byte in timestamp order;
   # only a strictly later, append-only suffix is permitted.
   python3 scripts/deployment/verify-packaged-migration-prefix.py "$prior_release" "$candidate_release"
