@@ -20,7 +20,13 @@ function facts(overrides: Partial<MicroPositionFacts> = {}): MicroPositionFacts 
 }
 
 function market(overrides: Partial<MicroMarketFeatures> = {}): MicroMarketFeatures {
-  return { momentum: 0.5, acceleration: 0.1, spreadRatio: 1.0, adverseRejection: false, ...overrides };
+  return {
+    momentum: 0.5,
+    acceleration: 0.1,
+    spreadRatio: 1.0,
+    adverseRejection: false,
+    ...overrides,
+  };
 }
 
 describe('micro-horizon APG candidate (tick-based, pre-registered thresholds)', () => {

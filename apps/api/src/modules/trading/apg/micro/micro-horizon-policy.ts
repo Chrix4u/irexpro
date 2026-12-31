@@ -118,9 +118,7 @@ export function evaluateMicroApg(
   if (peak.gt(zero) && current.gt(zero)) {
     const surrenderFraction = peak.sub(current).div(peak, { scale: 6 });
     const surrender = Number(surrenderFraction.toString());
-    const costFloor = costs.mul(
-      ExactDecimal.parse(String(1 + config.minNetCostMarginFraction)),
-    );
+    const costFloor = costs.mul(ExactDecimal.parse(String(1 + config.minNetCostMarginFraction)));
     if (surrender >= config.harvestGivebackFraction) {
       return {
         action: 'MICRO_HARVEST_NOW',

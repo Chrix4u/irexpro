@@ -821,6 +821,10 @@ async function main() {
       "CreateRseEvidence1799000003000",
       "CreateSmartRecoveryStates1799000004000",
       "CreateEseEvidence1799000005000",
+      // Micro-horizon APG research candidate (PR #1116): append-only,
+      // SHADOW-only evidence ledger (operating_mode CHECK-constrained to
+      // SHADOW; append-only trigger). Research line, no execution surface.
+      "CreateApgMicroShadowEvidence1799000006000",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),
