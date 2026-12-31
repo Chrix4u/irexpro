@@ -175,3 +175,24 @@ globalThis.WebSocket=SyntheticPaperSocket;
 // The disposable transport always represents an open market; CI must not
 // depend on the calendar day. Real production session policy is untouched.
 stagedRequire(resolve('dist/modules/market-data/utils/fx-weekly-session.js')).isFxWeeklySessionOpen = () => true;
+
+// Diagnostic boundary for the exact disposable full Nest rehearsal: show
+// only an allowlisted SQL rejection label, never SQL parameters or snapshots.
+const { PostgresQueryRunner } = stagedRequire('typeorm/driver/postgres/PostgresQueryRunner');
+const originalQuery = PostgresQueryRunner.prototype.query;
+PostgresQueryRunner.prototype.query = async function (sql, params, structured) {
+  try {
+    return await originalQuery.call(this, sql, params, structured);
+  } catch (error) {
+    if (typeof sql === 'string' && sql.includes('trading.commit_paper_runtime_outcome')) {
+      const code = typeof error.code === 'string' && /^[0-9A-Z]{5}$/.test(error.code) ? error.code : 'UNKNOWN';
+      const reasons = ['PAPER outcome ownership refused', 'PAPER outcome work scope refused',
+        'PAPER outcome dispatch unavailable', 'PAPER outcome snapshot changed or invalid',
+        'PAPER entry outcome mismatch', 'PAPER close position unavailable',
+        'PAPER full-close outcome mismatch', 'PAPER snapshot update refused'];
+      const reason = reasons.find(label => error.message === label) ?? 'OTHER';
+      console.error('MANAGED_FIXTURE_PAPER_WRITE_REFUSED', code, reason);
+    }
+    throw error;
+  }
+};
