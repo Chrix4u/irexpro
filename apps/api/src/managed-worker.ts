@@ -10,6 +10,10 @@ import {
 } from './modules/execution/runtime-handover/managed-http-ingress';
 import { DataSource } from 'typeorm';
 import { ManagedWorkerControl } from './modules/execution/runtime-handover/managed-worker-control';
+import {
+  ManagedWorkerSocket,
+  validateManagedControlDirectory,
+} from './modules/execution/runtime-handover/managed-worker-socket';
 import { verifyManagedWorkerLaunch } from './modules/execution/runtime-handover/managed-worker-launch';
 import type { RuntimeWorkerIdentity } from './modules/execution/runtime-handover/account-runtime-worker-directory';
 
@@ -30,7 +34,7 @@ function send(message: unknown, done?: () => void) {
 /** Explicit candidate-only process. Intentionally NO public listener and
  * NO automatic activation/initial admission. Parent receives readiness only
  * after actual Nest init and persisted runtime registration succeed. */
-async function bootstrap(identity: Readonly<RuntimeWorkerIdentity>) {
+async function bootstrap(identity: Readonly<RuntimeWorkerIdentity>, socketDirectory?: string) {
   const { ManagedAppModule } = await import('./app.module');
   const { ManagedRuntimeHost } =
     await import('./modules/execution/runtime-handover/managed-runtime-host');
@@ -84,22 +88,29 @@ async function bootstrap(identity: Readonly<RuntimeWorkerIdentity>) {
     },
     ingress,
   );
-  process.on('message', (message: unknown) => {
-    void control
-      .handle(message)
-      .then((reply) => {
-        send(reply, () => {
-          if (reply.ok && reply.result.retired === true && process.connected)
-            process.disconnect?.();
-        });
-      })
-      .catch(() => logger.error('Managed worker control response unavailable'));
-  });
+  if (!socketDirectory) {
+    process.on('message', (message: unknown) => {
+      void control
+        .handle(message)
+        .then((reply) => {
+          send(reply, () => {
+            if (reply.ok && reply.result.retired === true && process.connected)
+              process.disconnect?.();
+          });
+        })
+        .catch(() => logger.error('Managed worker control response unavailable'));
+    });
+  }
   // An uncertain registration is never retried under this identity. Keep the
   // process available for inspection; no ready acknowledgement on failure.
   try {
     await control.start();
-    send({ event: 'READ_READY', ...identity });
+    if (socketDirectory) {
+      const endpoint = new ManagedWorkerSocket(socketDirectory, identity, (message) =>
+        control.handle(message),
+      );
+      await endpoint.listen();
+    } else send({ event: 'READ_READY', ...identity });
   } catch {
     logger.error('Managed worker registration held');
     send({ event: 'REGISTRATION_HELD', ...identity });
@@ -107,12 +118,19 @@ async function bootstrap(identity: Readonly<RuntimeWorkerIdentity>) {
 }
 if (require.main === module) {
   try {
+    const argv = process.argv.slice(2);
+    const socketDirectory =
+      argv[0] === '--managed-worker-socket' && argv.length === 4
+        ? validateManagedControlDirectory(argv[3])
+        : undefined;
+    if (socketDirectory && process.connected) throw Error('Mixed managed control channels refused');
     const identity = verifyManagedWorkerLaunch(
-      process.argv.slice(2),
+      socketDirectory ? ['--managed-worker', argv[1], argv[2]] : argv,
       __filename,
-      process.connected === true && typeof process.send === 'function',
+      Boolean(socketDirectory) ||
+        (process.connected === true && typeof process.send === 'function'),
     );
-    void bootstrap(identity).catch(() => {
+    void bootstrap(identity, socketDirectory).catch(() => {
       logger.error('Managed worker bootstrap failed before readiness');
       process.exitCode = 1;
     });

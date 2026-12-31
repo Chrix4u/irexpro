@@ -4,9 +4,11 @@
  * No real broker accounts, network provider calls or trading actions. */
 import 'reflect-metadata';
 import { strict as assert } from 'node:assert';
-import { fork, type ChildProcess } from 'node:child_process';
+import { fork, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
+  chmodSync,
+  lstatSync,
   cpSync,
   mkdtempSync,
   mkdirSync,
@@ -40,6 +42,7 @@ const { io } = createRequire(__filename)('socket.io-client') as {
 import { EligibilityService } from '../../src/modules/users/eligibility.service';
 import { computeProviderCatalogFingerprint } from '../../src/modules/execution-authority/shared-control-plane.bootstrap';
 import { ManagedWorkerClient } from '../../src/modules/execution/runtime-handover/managed-worker-client';
+import { connectManagedWorkerSocket } from '../../src/modules/execution/runtime-handover/managed-worker-socket';
 import { verifyManagedWorkerLaunch } from '../../src/modules/execution/runtime-handover/managed-worker-launch';
 import { AccountRuntimeWorkerDirectory } from '../../src/modules/execution/runtime-handover/account-runtime-worker-directory';
 import { AccountHandoverCoordinator } from '../../src/modules/execution/runtime-handover/account-handover-coordinator';
@@ -88,9 +91,13 @@ const fixtureEnv: NodeJS.ProcessEnv = {
 };
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const jwt = new JwtService({ secret: fixtureEnv.JWT_SECRET });
-function accessTokenFor(userId: string, tokenType: 'access' | 'refresh' = 'access') {
+function accessTokenFor(
+  userId: string,
+  tokenType: 'access' | 'refresh' = 'access',
+  sessionVersion = 1,
+) {
   return jwt.sign(
-    { sub: userId, roles: [], tokenType, sessionVersion: 1 },
+    { sub: userId, roles: [], tokenType, sessionVersion },
     { algorithm: 'HS256', expiresIn: '5m' },
   );
 }
@@ -252,25 +259,61 @@ async function run() {
       session: randomUUID(),
       key: randomUUID(),
     }));
-    const clients = identities.map((identity) => {
-      const args = ['--managed-worker', identity.sourceSha, identity.instanceId];
-      verifyManagedWorkerLaunch(args, entry, true);
-      const child = fork(entry, args, {
-        cwd: join(root, 'api'),
-        env: {
-          ...fixtureEnv,
-          VPS_FOREX_SCANNER_BROKER_CONNECTION_ID: accounts[1].id,
-          VPS_FOREX_SCANNER_USER_ID: accounts[1].user,
-        },
-        execArgv: ['--require', resolve('test/fixtures/managed-native-transport.fixture.cjs')],
-        stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-      });
-      children.push(child);
-      return new ManagedWorkerClient(identity, child, 60000);
+    const execArgv = ['--require', resolve('test/fixtures/managed-native-transport.fixture.cjs')];
+    const childEnv = {
+      ...fixtureEnv,
+      VPS_FOREX_SCANNER_BROKER_CONNECTION_ID: accounts[1].id,
+      VPS_FOREX_SCANNER_USER_ID: accounts[1].user,
+    };
+    const oldArgs = ['--managed-worker', identities[0].sourceSha, identities[0].instanceId];
+    verifyManagedWorkerLaunch(oldArgs, entry, true);
+    const oldChild = fork(entry, oldArgs, {
+      cwd: join(root, 'api'),
+      env: childEnv,
+      execArgv,
+      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     });
+    children.push(oldChild);
+    // A short canonical private directory is required by Linux Unix sockets.
+    const controlDir = join(root, 'control');
+    mkdirSync(controlDir, { mode: 0o700 });
+    chmodSync(controlDir, 0o700);
+    const nextChild = spawn(
+      process.execPath,
+      [
+        ...execArgv,
+        entry,
+        '--managed-worker-socket',
+        identities[1].sourceSha,
+        identities[1].instanceId,
+        controlDir,
+      ],
+      {
+        cwd: join(root, 'api'),
+        env: childEnv,
+        stdio: ['ignore', 'inherit', 'inherit'],
+      },
+    );
+    children.push(nextChild);
+    const oldClient = new ManagedWorkerClient(identities[0], oldChild, 60000);
+    const deadline = Date.now() + 60000;
+    const socketPath = join(controlDir, identities[1].instanceId + '.sock');
+    for (;;) {
+      assert.ok(nextChild.exitCode === null && nextChild.signalCode === null);
+      assert.ok(Date.now() < deadline, 'Managed Unix socket readiness timed out');
+      try {
+        const stat = lstatSync(socketPath);
+        if (stat.isSocket() && (stat.mode & 0o777) === 0o600) break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+      await delay(50);
+    }
+    let nextControl = connectManagedWorkerSocket(controlDir, identities[1]);
+    const clients = [oldClient, nextControl.client];
     await Promise.all(clients.map((client) => client.waitReadReady()));
-    assert.notEqual(clients[0].pid, clients[1].pid);
-    assert.notEqual(clients[0].pid, process.pid);
+    assert.notEqual(children[0].pid, children[1].pid);
+    assert.notEqual(children[0].pid, process.pid);
     const rows = (
       await db.query(
         'SELECT instance_id,source_sha,state,heartbeat_at FROM trading.account_runtime_workers ORDER BY instance_id',
@@ -541,6 +584,19 @@ async function run() {
     assert.equal(moved.proof.positionCount, 1);
     assert.equal(moved.proof.digest, snapshots[1].digest);
     console.log('MANAGED_FULL_NEST_PAPER_PARTIAL_TRANSFER_OK');
+    // Lose the supervisor transport while candidate owns a protected
+    // open PAPER position and an active session. A new connection to
+    // the same process must recover read access without changing authority.
+    nextControl.disconnect();
+    nextControl = connectManagedWorkerSocket(controlDir, identities[1]);
+    clients[1] = nextControl.client;
+    await clients[1].waitReadReady();
+    assert.equal(
+      (await clients[1].readOwnedExposure(accounts[1].id, accounts[1].user, 2)).digest,
+      snapshots[1].digest,
+    );
+    assert.equal(nextChild.exitCode, null);
+    console.log('MANAGED_FULL_NEST_PRIVATE_CONTROL_RECONNECT_PROTECTION_OK');
     const nextIngress = await clients[1].openIngress(0);
     assert.equal(nextIngress.host, '127.0.0.1');
     assert.notEqual(nextIngress.port, oldIngress.port);
@@ -705,12 +761,12 @@ async function run() {
     assert.deepEqual(
       streamEvents.map((e) => [e.pid, e.event]),
       [
-        [clients[0].pid, 'OPEN'],
-        [clients[0].pid, 'CLOSED'],
-        [clients[1].pid, 'OPEN'],
-        [clients[1].pid, 'CLOSED'],
-        [clients[0].pid, 'OPEN'],
-        [clients[0].pid, 'CLOSED'],
+        [children[0].pid, 'OPEN'],
+        [children[0].pid, 'CLOSED'],
+        [children[1].pid, 'OPEN'],
+        [children[1].pid, 'CLOSED'],
+        [children[0].pid, 'OPEN'],
+        [children[0].pid, 'CLOSED'],
       ],
     );
     assert.equal(
@@ -1028,7 +1084,7 @@ async function run() {
     // An authenticated request arriving at the predecessor must close only
     // the intended PAPER position through its new owner. Nothing in the
     // cTrader fake transport permits a provider mutation.
-    const closePaper = async (user: string) => {
+    const closePaper = async (user: string, sessionVersion = 1) => {
       const response = await fetch(
         'http://127.0.0.1:' +
           oldIngress.port +
@@ -1037,14 +1093,17 @@ async function run() {
           '/close',
         {
           method: 'POST',
-          headers: { Authorization: 'Bearer ' + accessTokenFor(user) },
+          headers: { Authorization: 'Bearer ' + accessTokenFor(user, 'access', sessionVersion) },
           signal: AbortSignal.timeout(20000),
         },
       );
       return { status: response.status, body: await response.json() };
     };
     assert.ok((await closePaper(accounts[1].user)).status >= 400);
-    const manual = await closePaper(accounts[0].user);
+    // The notification test revoked this user's old JWT earlier. A freshly
+    // authenticated token with the actual incremented version is mandatory.
+    assert.equal((await closePaper(accounts[0].user)).status, 401);
+    const manual = await closePaper(accounts[0].user, 2);
     assert.ok(
       [200, 201].includes(manual.status),
       'Managed PAPER manual close HTTP status ' + manual.status,
@@ -1093,7 +1152,7 @@ async function run() {
         },
       ],
     );
-    assert.ok((await closePaper(accounts[0].user)).status >= 400);
+    assert.ok((await closePaper(accounts[0].user, 2)).status >= 400);
     assert.deepEqual((await closeReceipt()).rows, expectedReceipt);
     console.log('MANAGED_FULL_NEST_OWNER_ROUTED_PAPER_MANUAL_CLOSE_OK');
     // Explicit HTTP/realtime drain is separate from owner retirement.

@@ -1,11 +1,17 @@
-import { fork, type ChildProcess } from 'node:child_process';
+import { fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import type { RuntimeWorkerIdentity } from './account-runtime-worker-directory';
 import type { BrokerBoundExposureProof } from './native-exposure-proof';
 import { verifyManagedWorkerLaunch } from './managed-worker-launch';
 
-type PrivateChild = Pick<ChildProcess, 'connected' | 'pid' | 'on' | 'send'>;
+type PrivateChild = {
+  readonly connected: boolean;
+  readonly pid?: number;
+  on(event: 'message', listener: (message: unknown) => void): unknown;
+  on(event: 'exit' | 'disconnect' | 'error', listener: () => void): unknown;
+  send(message: object, callback: (error: Error | null) => void): unknown;
+};
 const unknown = () => new Error('CONTROL_OUTCOME_UNKNOWN');
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
