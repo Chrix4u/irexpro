@@ -102,6 +102,43 @@ describe('supervisor private IPC client', () => {
     f.child.emit('message', answer(f.child.send.mock.calls[1][0].requestId));
     await expect(next).resolves.toMatchObject({ positionCount: 1 });
   });
+  it('checks actual loopback listener identity and refuses forged host receipts', async () => {
+    const f = fixture();
+    const ready = f.client.waitReadReady();
+    f.child.emit('message', { event: 'READ_READY', ...identity });
+    await ready;
+    const open = f.client.openIngress(0);
+    const first = f.child.send.mock.calls[0][0];
+    f.child.emit('message', {
+      requestId: first.requestId,
+      ...identity,
+      ok: true,
+      result: { host: '127.0.0.1', port: 43210 },
+    });
+    expect(await open).toEqual({ host: '127.0.0.1', port: 43210 });
+    const drain = f.client.drainIngress();
+    const second = f.child.send.mock.calls[1][0];
+    f.child.emit('message', {
+      requestId: second.requestId,
+      ...identity,
+      ok: true,
+      result: { drained: true },
+    });
+    await drain;
+    const bad = fixture();
+    const badReady = bad.client.waitReadReady();
+    bad.child.emit('message', { event: 'READ_READY', ...identity });
+    await badReady;
+    const refused = bad.client.openIngress(0);
+    const third = bad.child.send.mock.calls[0][0];
+    bad.child.emit('message', {
+      requestId: third.requestId,
+      ...identity,
+      ok: true,
+      result: { host: '0.0.0.0', port: 43210 },
+    });
+    await expect(refused).rejects.toThrow('CONTROL_OUTCOME_UNKNOWN');
+  });
   it('never kills or retries when a critical response is lost', async () => {
     const f = fixture();
     const ready = f.client.waitReadReady();

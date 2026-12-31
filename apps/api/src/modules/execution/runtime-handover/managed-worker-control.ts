@@ -29,6 +29,11 @@ type GlobalPort = {
   startOwned(): Promise<void>;
   transferTo(candidate: RuntimeWorkerIdentity): Promise<number>;
 };
+type IngressPort = {
+  open(port: number): Promise<{ host: string; port: number }>;
+  drain(): Promise<void>;
+  assertRetirable(): void;
+};
 type RefusalCode =
   | 'CONTROL_HELD'
   | 'CONTROL_BUSY'
@@ -54,6 +59,8 @@ const actionKeys: Readonly<Record<string, readonly string[]>> = Object.freeze({
   TRANSFER_GLOBAL: ['candidateInstanceId', 'candidateSourceSha'],
   START_PAPER: ['connectionId', 'generation'],
   STOP_PAPER: [],
+  OPEN_INGRESS: ['port'],
+  DRAIN_INGRESS: [],
   RETIRE: [],
 });
 function exactCommand(input: unknown, identity: RuntimeWorkerIdentity): input is Command {
@@ -110,6 +117,7 @@ export class ManagedWorkerControl {
     private readonly runtime: RuntimePort,
     private readonly global: GlobalPort,
     private readonly close: () => Promise<void>,
+    private readonly ingress?: IngressPort,
   ) {
     if (!uuid(identity.instanceId) || !sha(identity.sourceSha))
       throw Error('Invalid worker identity');
@@ -194,7 +202,23 @@ export class ManagedWorkerControl {
         case 'STOP_PAPER':
           await this.runtime.stopPaperStreams();
           return success({ stopped: true });
+        case 'OPEN_INGRESS':
+          if (
+            !this.ingress ||
+            typeof cmd.port !== 'number' ||
+            !Number.isSafeInteger(cmd.port) ||
+            cmd.port < 0 ||
+            cmd.port > 65535 ||
+            (cmd.port > 0 && cmd.port < 1024)
+          )
+            return failed('CONTROL_INVALID');
+          return success(await this.ingress.open(cmd.port));
+        case 'DRAIN_INGRESS':
+          if (!this.ingress) return failed('CONTROL_INVALID');
+          await this.ingress.drain();
+          return success({ drained: true });
         case 'RETIRE':
+          this.ingress?.assertRetirable();
           // DB CAS refuses assigned/candidate/global owners. Never close app on refusal.
           await this.runtime.retireAndStop();
           this.state = 'RETIRED';

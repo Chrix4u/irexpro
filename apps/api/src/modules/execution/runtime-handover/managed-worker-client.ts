@@ -226,6 +226,27 @@ export class ManagedWorkerClient {
   stopPaper() {
     return this.exactFlag('STOP_PAPER', 'stopped');
   }
+  async openIngress(port: number): Promise<{ host: '127.0.0.1'; port: number }> {
+    if (!Number.isSafeInteger(port) || port < 0 || port > 65535 || (port > 0 && port < 1024))
+      throw unknown();
+    const result = await this.command({ action: 'OPEN_INGRESS', port });
+    if (
+      !keys(result, ['host', 'port']) ||
+      result.host !== '127.0.0.1' ||
+      typeof result.port !== 'number' ||
+      !Number.isSafeInteger(result.port) ||
+      result.port < 1024 ||
+      result.port > 65535 ||
+      (port !== 0 && port !== result.port)
+    ) {
+      this.hold();
+      throw unknown();
+    }
+    return { host: '127.0.0.1', port: result.port };
+  }
+  drainIngress() {
+    return this.exactFlag('DRAIN_INGRESS', 'drained');
+  }
   async retire() {
     await this.exactFlag('RETIRE', 'retired');
     this.state = 'RETIRED';

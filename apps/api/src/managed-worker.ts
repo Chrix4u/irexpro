@@ -3,6 +3,12 @@ import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { getBootstrapLogLevels } from './config/bootstrap-diagnostics';
+import { configureApiApplication } from './config/configure-api-application';
+import {
+  ManagedHttpIngress,
+  hasManagedIngressAuthority,
+} from './modules/execution/runtime-handover/managed-http-ingress';
+import { DataSource } from 'typeorm';
 import { ManagedWorkerControl } from './modules/execution/runtime-handover/managed-worker-control';
 import { verifyManagedWorkerLaunch } from './modules/execution/runtime-handover/managed-worker-launch';
 import type { RuntimeWorkerIdentity } from './modules/execution/runtime-handover/account-runtime-worker-directory';
@@ -39,9 +45,21 @@ async function bootstrap(identity: Readonly<RuntimeWorkerIdentity>) {
     },
   );
   let initialized = false;
+  let realtimeDrain: (() => Promise<void>) | undefined;
+  const ingress = new ManagedHttpIngress(
+    app,
+    () => hasManagedIngressAuthority(app.get(DataSource), identity),
+    async () => {
+      if (!realtimeDrain) throw Error('Managed realtime drain unavailable');
+      await realtimeDrain();
+    },
+  );
   try {
-    app.useBodyParser('json', { limit: '100kb' });
-    app.useBodyParser('urlencoded', { limit: '100kb' });
+    const configured = configureApiApplication(app, {
+      beforeRequest: ingress.middleware,
+      realtimeAdmission: () => ingress.accepting,
+    });
+    realtimeDrain = () => configured.realtimeAdapter.drainLocalConnections();
     await app.init();
     initialized = true;
   } finally {
@@ -64,6 +82,7 @@ async function bootstrap(identity: Readonly<RuntimeWorkerIdentity>) {
       process.removeListener('SIGINT', held);
       process.removeListener('SIGTERM', held);
     },
+    ingress,
   );
   process.on('message', (message: unknown) => {
     void control

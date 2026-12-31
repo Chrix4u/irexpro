@@ -76,6 +76,34 @@ describe('private managed worker control', () => {
       await f.c.handle(command({ action: 'READ_EXPOSURE', connectionId, userId })),
     ).toMatchObject({ ok: true });
   });
+  it('explicitly controls private HTTP ingress and refuses retiring an undrained listener', async () => {
+    const f = fixture();
+    const ingress = {
+      open: jest.fn().mockResolvedValue({ host: '127.0.0.1', port: 43210 }),
+      drain: jest.fn().mockResolvedValue(undefined),
+      assertRetirable: jest.fn(),
+    };
+    const control = new ManagedWorkerControl(identity, f.runtime, f.control, f.close, ingress);
+    await control.start();
+    expect(ingress.open).not.toHaveBeenCalled();
+    expect(
+      await control.handle(command({ action: 'OPEN_INGRESS', port: 0, host: '0.0.0.0' })),
+    ).toMatchObject({ ok: false });
+    expect(await control.handle(command({ action: 'OPEN_INGRESS', port: 0 }))).toMatchObject({
+      ok: true,
+      result: { host: '127.0.0.1', port: 43210 },
+    });
+    ingress.assertRetirable.mockImplementationOnce(() => {
+      throw Error('ingress held');
+    });
+    expect(await control.handle(command({ action: 'RETIRE' }))).toMatchObject({ ok: false });
+    expect(f.runtime.retireAndStop).not.toHaveBeenCalled();
+    expect(await control.handle(command({ action: 'DRAIN_INGRESS' }))).toMatchObject({
+      ok: true,
+      result: { drained: true },
+    });
+    expect(await control.handle(command({ action: 'RETIRE' }))).toMatchObject({ ok: true });
+  });
   it('keeps the worker alive on retirement refusal, then closes only after DB-backed retirement', async () => {
     const f = fixture();
     await f.c.start();

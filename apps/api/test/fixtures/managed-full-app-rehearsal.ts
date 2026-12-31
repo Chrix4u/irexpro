@@ -19,6 +19,23 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from 'pg';
 import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
+import { createRequire } from 'node:module';
+// Runtime is Socket.IO client v4; avoid the repository's older ambient
+// @types/socket.io-client v1 declarations in this exact test fixture.
+interface Socket {
+  once(event: 'connect', handler: () => void): void;
+  once(event: 'connect_error', handler: (error: Error) => void): void;
+  once(event: 'disconnect', handler: (reason: string) => void): void;
+  timeout(ms: number): {
+    emitWithAck(event: string, payload: unknown): Promise<Record<string, unknown>>;
+  };
+  disconnect(): void;
+}
+const { io } = createRequire(__filename)('socket.io-client') as {
+  io: (uri: string, options: Record<string, unknown>) => Socket;
+};
+
 import { EligibilityService } from '../../src/modules/users/eligibility.service';
 import { computeProviderCatalogFingerprint } from '../../src/modules/execution-authority/shared-control-plane.bootstrap';
 import { ManagedWorkerClient } from '../../src/modules/execution/runtime-handover/managed-worker-client';
@@ -69,6 +86,93 @@ const fixtureEnv: NodeJS.ProcessEnv = {
   TRADINGVIEW_WEBHOOK_ENABLED: 'false',
 };
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const jwt = new JwtService({ secret: fixtureEnv.JWT_SECRET });
+function accessTokenFor(userId: string, tokenType: 'access' | 'refresh' = 'access') {
+  return jwt.sign(
+    { sub: userId, roles: [], tokenType, sessionVersion: 1 },
+    { algorithm: 'HS256', expiresIn: '5m' },
+  );
+}
+async function request(port: number, path: string, bearer?: string) {
+  const response = await fetch('http://127.0.0.1:' + port + '/api/v1/' + path, {
+    headers: {
+      ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}),
+      'X-Correlation-Id': 'caller-controlled',
+    },
+    signal: AbortSignal.timeout(5000),
+  });
+  return { response, body: await response.json() };
+}
+async function assertUserViews(
+  port: number,
+  account: { id: string; user: string; session: string; trade: string },
+) {
+  const access = accessTokenFor(account.user);
+  const open = await request(
+    port,
+    'execution/positions/open?brokerConnectionId=' + account.id,
+    access,
+  );
+  assert.equal(open.response.status, 200);
+  assert.equal(open.body.length, 1);
+  assert.equal(open.body[0].id, account.trade);
+  assert.equal(open.body[0].status, 'OPEN');
+  assert.equal(Number(open.body[0].stopLoss), 0.9);
+  assert.equal(Number(open.body[0].takeProfit), 1.5);
+  assert.notEqual(open.response.headers.get('x-correlation-id'), 'caller-controlled');
+  assert.ok(open.response.headers.get('x-content-type-options'));
+  const active = await request(port, 'trading/sessions/active', access);
+  assert.equal(active.response.status, 200);
+  assert.equal(active.body.session.id, account.session);
+  assert.equal(active.body.session.status, 'ACTIVE');
+  assert.equal(active.body.session.authorityGeneration, 1);
+  assert.match(active.response.headers.get('cache-control') ?? '', /no-store/);
+  const report = await request(
+    port,
+    'execution/trades/closed/report?brokerConnectionId=' + account.id,
+    access,
+  );
+  assert.equal(report.response.status, 200);
+  assert.ok(Array.isArray(report.body.trades));
+}
+async function connectRealtime(
+  port: number,
+  account: { user: string; session: string },
+): Promise<Socket> {
+  const socket = io('http://127.0.0.1:' + port + '/realtime', {
+    transports: ['websocket'],
+    auth: { token: accessTokenFor(account.user) },
+    timeout: 5000,
+    reconnection: false,
+    forceNew: true,
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', () => resolve());
+      socket.once('connect_error', reject);
+    });
+    const authenticated = await socket.timeout(5000).emitWithAck('authenticate', {});
+    assert.equal(authenticated.status, 'authenticated');
+    assert.equal(authenticated.userId, account.user);
+    const joined = await socket
+      .timeout(5000)
+      .emitWithAck('join-session', { sessionId: account.session });
+    assert.equal(joined.status, 'joined');
+    return socket;
+  } catch (error) {
+    socket.disconnect();
+    throw error;
+  }
+}
+function waitDisconnected(socket: Socket): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error('Managed fixture socket drain timed out')), 10000);
+    socket.once('disconnect', (reason) => {
+      clearTimeout(timer);
+      resolve(reason);
+    });
+  });
+}
 async function exited(child: ChildProcess) {
   for (let i = 0; i < 100; i++) {
     if (child.exitCode !== null) {
@@ -89,6 +193,7 @@ async function run() {
   });
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'irex-managed-app-')));
   const children: ChildProcess[] = [];
+  const sockets: Socket[] = [];
   await db.connect();
   try {
     // No hidden activation path. Seed the same fingerprint values that the
@@ -368,6 +473,33 @@ async function run() {
     for (const account of accounts)
       snapshots.push(await clients[0].readOwnedExposure(account.id, account.user, 1));
     console.log('MANAGED_FULL_NEST_PAPER_OWNED_PROOFS_OK');
+    const oldIngress = await clients[0].openIngress(0);
+    assert.equal(oldIngress.host, '127.0.0.1');
+    await assertUserViews(oldIngress.port, accounts[1]);
+    assert.equal((await request(oldIngress.port, 'execution/positions/open')).response.status, 401);
+    assert.equal(
+      (
+        await request(
+          oldIngress.port,
+          'execution/positions/open',
+          accessTokenFor(accounts[1].user, 'refresh'),
+        )
+      ).response.status,
+      401,
+    );
+    assert.equal(
+      (
+        await request(
+          oldIngress.port,
+          'trading/sessions/' + accounts[1].session,
+          accessTokenFor(accounts[0].user),
+        )
+      ).response.status,
+      404,
+    );
+    const oldSocket = await connectRealtime(oldIngress.port, accounts[1]);
+    sockets.push(oldSocket);
+
     assert.ok(snapshots.every((p) => p.positionCount === 1));
     // Persist a busy orchestration claim on the first account; this must
     // never prevent another customer's independent protected handover.
@@ -398,6 +530,25 @@ async function run() {
     assert.equal(moved.proof.positionCount, 1);
     assert.equal(moved.proof.digest, snapshots[1].digest);
     console.log('MANAGED_FULL_NEST_PAPER_PARTIAL_TRANSFER_OK');
+    const nextIngress = await clients[1].openIngress(0);
+    assert.equal(nextIngress.host, '127.0.0.1');
+    assert.notEqual(nextIngress.port, oldIngress.port);
+    await Promise.all([
+      assertUserViews(oldIngress.port, accounts[1]),
+      assertUserViews(nextIngress.port, accounts[1]),
+      assertUserViews(oldIngress.port, accounts[0]),
+    ]);
+    const wrongUser = await request(
+      nextIngress.port,
+      'execution/positions/open?brokerConnectionId=' + accounts[1].id,
+      accessTokenFor(accounts[0].user),
+    );
+    assert.equal(wrongUser.response.status, 200);
+    assert.deepEqual(wrongUser.body, []);
+    const nextSocket = await connectRealtime(nextIngress.port, accounts[1]);
+    sockets.push(nextSocket);
+    console.log('MANAGED_FULL_NEST_AUTHENTICATED_HTTP_AND_REALTIME_ON_BOTH_WORKERS_OK');
+
     await assert.rejects(
       clients[0].readOwnedExposure(accounts[1].id, accounts[1].user, 1),
       /CONTROL_READ_UNAVAILABLE/,
@@ -731,6 +882,28 @@ async function run() {
       0,
     );
     console.log('MANAGED_FULL_NEST_PROTECTED_CTRADER_LIVE_DEMO_FAKE_TRANSPORT_HANDOVER_OK');
+    // Explicit HTTP/realtime drain is separate from owner retirement.
+    // Transport closes without terminating protection, and the next worker
+    // can still serve the same persisted records using the same JWT.
+    const oldDisconnected = waitDisconnected(oldSocket);
+    const [oldReason] = await Promise.all([oldDisconnected, clients[0].drainIngress()]);
+    assert.equal(oldReason, 'transport close');
+    assert.equal(
+      (await clients[0].readOwnedExposure(accounts[1].id, accounts[1].user, 3)).positionCount,
+      1,
+    );
+    await assertUserViews(nextIngress.port, accounts[1]);
+    await assert.rejects(
+      request(oldIngress.port, 'trading/sessions/active', accessTokenFor(accounts[1].user)),
+    );
+    const nextDisconnected = waitDisconnected(nextSocket);
+    const [nextReason] = await Promise.all([nextDisconnected, clients[1].drainIngress()]);
+    assert.equal(nextReason, 'transport close');
+    assert.equal(
+      (await clients[1].readOwnedExposure(accounts[0].id, accounts[0].user, 2)).positionCount,
+      1,
+    );
+    console.log('MANAGED_FULL_NEST_PRIVATE_INGRESS_DRAIN_PROTECTION_RETAINED_OK');
     // Disposable fixture teardown ONLY. No production runtime may mark an
     // account retired this way. All protected position evidence is verified
     // before discarding the synthetic ownership, allowing safe worker exit.
@@ -750,6 +923,7 @@ async function run() {
     );
     console.log('MANAGED_FULL_NEST_READ_READY_AND_RETIREMENT_OK');
   } finally {
+    for (const socket of sockets) socket.disconnect();
     // Synthetic CI children only; never terminate a production runtime.
     for (const child of children)
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
