@@ -62,12 +62,15 @@ const USAGE_EXIT = 64;
 // The only additive schema exception to the preserved-session cutover is
 // the independently reviewed, initially inactive managed authority migration.
 const MANAGED_INITIAL_MIGRATION = "CreateAccountRuntimeHandover1798800000000";
+const MANAGED_BOOTSTRAP_HISTORY_MIGRATION = "PreserveLegacyDemoBootstrapExceptions1798800001000";
 const isUuid = (v) => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
 const managedInitialPlanAllowed = (ctx) =>
   ctx.managedInitialCommissioning === true &&
   ctx.preserveSessions === true && ctx.subsequentRelease === true &&
   isUuid(ctx.runtime?.managedInstanceId) &&
-  JSON.stringify(ctx.migration?.expectedPending) === JSON.stringify([MANAGED_INITIAL_MIGRATION]);
+  [[MANAGED_INITIAL_MIGRATION, MANAGED_BOOTSTRAP_HISTORY_MIGRATION],
+   [MANAGED_BOOTSTRAP_HISTORY_MIGRATION]].some((expected) =>
+    JSON.stringify(ctx.migration?.expectedPending) === JSON.stringify(expected));
 
 
 // ---------------------------------------------------------------------------
@@ -802,7 +805,7 @@ async function runFenceAcquire(ctx, roots) {
     try {
       const inventory = loadCompiledMigrationInventory(roots.distRoot);
       if (managedInitialPlanAllowed(ctx)) {
-        if (JSON.stringify(planUpgrade(inventory, ledger).map(m => m.name)) !== JSON.stringify([MANAGED_INITIAL_MIGRATION]))
+        if (JSON.stringify(planUpgrade(inventory, ledger).map(m => m.name)) !== JSON.stringify(ctx.migration.expectedPending))
           throw new Error("MANAGED_INITIAL_MIGRATION_PREFIX_MISMATCH");
       } else assertLedger(inventory, ledger);
     }
@@ -2038,14 +2041,16 @@ function selfTest() {
   assert.deepEqual(validateContext(subsequentCtx), []);
   const managedCtx = {...structuredClone(subsequentCtx), preserveSessions:true,
     managedInitialCommissioning:true,
-    migration:{expectedPending:[MANAGED_INITIAL_MIGRATION]},
+    migration:{expectedPending:[MANAGED_INITIAL_MIGRATION,MANAGED_BOOTSTRAP_HISTORY_MIGRATION]},
     runtime:{...subsequentCtx.runtime,managedInstanceId:"12345678-1234-4234-8234-123456789abc"}};
   assert.deepEqual(validateContext(managedCtx),[]);
   assert.equal(managedInitialPlanAllowed(managedCtx),true);
+  assert.deepEqual(validateContext({...managedCtx,migration:{expectedPending:[MANAGED_BOOTSTRAP_HISTORY_MIGRATION]}}),[]);
   for (const bad of [
     {...managedCtx,managedInitialCommissioning:false},
     {...managedCtx,preserveSessions:false},
     {...managedCtx,migration:{expectedPending:["OtherMigration1798800000001"]}},
+    {...managedCtx,migration:{expectedPending:[MANAGED_INITIAL_MIGRATION]}},
     {...managedCtx,migration:{expectedPending:[]}},
     {...managedCtx,runtime:{...managedCtx.runtime,managedInstanceId:"invalid"}},
   ]) {
