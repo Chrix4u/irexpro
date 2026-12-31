@@ -14,6 +14,11 @@
  * See: docs/architecture/09-broker-integration-architecture.md
  */
 import type { OrderCapabilityDeclaration } from './order-capability';
+import type {
+  NativeExposureIdentity,
+  NativeFullCloseIdentity,
+  NativeProtectionPosition,
+} from '../../execution/runtime-handover/native-exposure-proof';
 
 export interface IBrokerAdapter {
   readonly brokerId: string;
@@ -94,16 +99,31 @@ export interface IBrokerAdapter {
    * Place a new order. idempotencyKey MUST be included in the broker comment
    * field to allow deduplication on the broker side.
    */
-  placeOrder(order: BrokerOrderRequest): Promise<BrokerOrderResult>;
+  placeOrder(
+    order: BrokerOrderRequest,
+    nativeIdentity?: NativeExposureIdentity,
+  ): Promise<BrokerOrderResult>;
+
+  /** Optional independently authenticated, raw provider protection observation.
+   * Missing capability is not permission to amend in managed mode. */
+  readNativeProtectionPosition?(
+    identity: NativeExposureIdentity,
+    positionId: string,
+  ): Promise<NativeProtectionPosition | null>;
 
   /** Modify SL/TP/trailing stop of an existing open order. */
   modifyOrder(
     externalOrderId: string,
     modifications: BrokerOrderModification,
+    nativeBefore?: NativeProtectionPosition,
   ): Promise<BrokerOrderResult>;
 
   /** Close an open position (fully or partially by lot size). */
-  closeOrder(externalOrderId: string, lotSize?: string): Promise<BrokerOrderResult>;
+  closeOrder(
+    externalOrderId: string,
+    lotSize?: string,
+    nativeIdentity?: NativeFullCloseIdentity,
+  ): Promise<BrokerOrderResult>;
 
   /** Emergency close of ALL open positions. Used by kill switch. */
   closeAllOrders(): Promise<BrokerCloseAllResult>;

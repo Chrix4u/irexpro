@@ -1,4 +1,8 @@
 import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../execution/runtime-handover/order-runtime-operation.service';
+import {
   DEMO_FOCUSED_ENTRY_INSTRUMENTS_V1,
   DEMO_SIX_PAIR_ENTRY_INSTRUMENTS_V2,
   DEMO_FOCUSED_ENTRY_INSTRUMENTS_V3,
@@ -817,12 +821,18 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
     @Optional() private readonly highConvictionBrokerExpert?: HighConvictionBrokerExpertService,
     @Optional() private readonly demoPortfolioBrakeConsent?: DemoPortfolioBrakeConsentService,
     @Optional() private readonly demoStrategyBrakeOwner?: DemoStrategyBrakeOwnerService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {
     this.rolloutPolicy = rolloutPolicy ?? M1_TACTICAL_ROLLOUT_POLICY_V1;
   }
 
   onModuleInit(): void {
     this.destroyed = false;
+    // Managed processes have explicit, independently drained scheduler cycles.
+    // The warm candidate must never start a second legacy timer at Nest boot.
+    if (this.runtimeOrderOperations) return;
     if (!this.enabled()) {
       this.logger.log(
         'M1 tactical scheduler disabled because the VPS PAPER scanner binding is unavailable',
@@ -840,6 +850,11 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
     );
     this.timer = setInterval(() => void this.runOnce(), this.rolloutPolicy.cadenceMs);
     this.timer.unref?.();
+  }
+
+  getManagedCycle() {
+    if (!this.runtimeOrderOperations) throw new Error('Managed M1 scheduler unavailable');
+    return Object.freeze({ intervalMs: this.rolloutPolicy.cadenceMs, run: () => this.runOnce() });
   }
 
   onModuleDestroy(): void {
@@ -1027,10 +1042,16 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       // phase moves behind all six pairs.
       const deferredShadow: Array<{
         instrument: string;
+        brokerConnectionId: string;
         trace: M1TacticalScanTiming;
         settle: () => Promise<void>;
       }> = [];
       for (const { brokerConnectionId, requireExecutionBrokerSource } of targets) {
+        if (
+          this.runtimeOrderOperations &&
+          !(await this.runtimeOrderOperations.canRunAccount(brokerConnectionId))
+        )
+          continue;
         for (const instrument of scanOrder) {
           const startedAt = Date.now();
           const trace: M1TacticalScanTiming = {
@@ -1045,15 +1066,19 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
             state: 'ERROR',
           };
           try {
-            const settle = await this.processInstrument(
-              userId,
-              brokerConnectionId,
-              instrument,
-              decisionTime,
-              trace,
-              requireExecutionBrokerSource,
-            );
-            if (settle) deferredShadow.push({ instrument, trace, settle });
+            const run = () =>
+              this.processInstrument(
+                userId,
+                brokerConnectionId,
+                instrument,
+                decisionTime,
+                trace,
+                requireExecutionBrokerSource,
+              );
+            const settle = this.runtimeOrderOperations
+              ? await this.runtimeOrderOperations.withAccountWork(brokerConnectionId, run)
+              : await run();
+            if (settle) deferredShadow.push({ instrument, brokerConnectionId, trace, settle });
             if (trace.state === 'ERROR') trace.state = 'COMPLETED';
           } catch (error) {
             this.logger.warn(
@@ -1105,7 +1130,9 @@ export class M1TacticalSchedulerService implements OnModuleInit, OnModuleDestroy
       // but no longer obstructs this minute's later entry evaluations.
       for (const task of deferredShadow) {
         try {
-          await task.settle();
+          if (this.runtimeOrderOperations)
+            await this.runtimeOrderOperations.withAccountWork(task.brokerConnectionId, task.settle);
+          else await task.settle();
         } catch (error) {
           this.logger.warn(
             'M1 shadow settlement deferred instrument=' +

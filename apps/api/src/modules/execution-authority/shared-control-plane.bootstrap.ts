@@ -1,8 +1,12 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { SharedControlRevisionService } from './shared-control-revision.service';
 import { EligibilityService } from '../users/eligibility.service';
 import { BROKER_CATALOG, BROKER_CATALOG_VERSION } from '../broker/registry/broker-catalog';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../execution/runtime-handover/order-runtime-operation.service';
 
 /**
  * Round 6 (#363): canonical SHA-256 fingerprint of the EMBEDDED provider
@@ -53,10 +57,21 @@ export class SharedControlPlaneBootstrap implements OnModuleInit {
   constructor(
     private readonly sharedControlRevisions: SharedControlRevisionService,
     private readonly eligibility: EligibilityService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {}
 
   async onModuleInit(): Promise<void> {
     const policy = this.eligibility.getActivePolicyFingerprint();
+    if (this.runtimeOrderOperations) {
+      await this.sharedControlRevisions.assertRollingCompatibility(
+        policy.fingerprint,
+        computeProviderCatalogFingerprint(),
+      );
+      this.logger.log('Managed runtime verified existing shared control plane without changes');
+      return;
+    }
     const policyRevision = await this.sharedControlRevisions.syncTradingPolicy(
       policy.fingerprint,
       `embedded trading policy v${policy.version} deployed`,

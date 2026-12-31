@@ -28,13 +28,18 @@ import { DirectMt5Adapter } from './adapters/direct-mt5/direct-mt5.adapter';
 import { CTraderClientService } from './adapters/ctrader/ctrader-client.service';
 import { CredentialEncryptionService } from './services/credential-encryption.service';
 import { MetaApiClientService } from './services/metaapi-client.service';
+import { ManagedBrokerReadRelay } from './services/managed-broker-read-relay';
 import { PortfolioReadService } from './services/portfolio-read.service';
 import { BrokerDemoValidationService } from './services/broker-demo-validation.service';
 import { BrokerOAuthTokenLifecycleService } from './services/broker-oauth-token-lifecycle.service';
 import { BrokerOAuthService } from './services/broker-oauth.service';
 import { BrokerLinkOutboxService } from './services/broker-link-outbox.service';
 import { BrokerProviderRegistryService } from './registry/broker-provider-registry.service';
-import { BrokerHealthCheckJob, BROKER_HEALTH_QUEUE } from './jobs/broker-health-check.job';
+import {
+  BrokerHealthCheckJob,
+  BrokerHealthCheckCycle,
+  BROKER_HEALTH_QUEUE,
+} from './jobs/broker-health-check.job';
 import { BrokerHealthCheckProducer } from './jobs/broker-health-check.producer';
 import { AuditModule } from '../audit/audit.module';
 import { ExecutionAuthorityModule } from '../execution-authority/execution-authority.module';
@@ -117,6 +122,7 @@ import { HostedMt5Controller, HostedMt5WorkerController } from './direct-mt5/hos
     HostedMt5WorkerPresenceService,
     HostedMt5Service,
     PortfolioReadService,
+    ManagedBrokerReadRelay,
     // Sprint 56 / Task 48-D — evidence-based write path for
     // BrokerConnection.demoValidated
     // (POST /broker/connections/:connectionId/validate-demo).
@@ -153,17 +159,22 @@ import { HostedMt5Controller, HostedMt5WorkerController } from './direct-mt5/hos
     OandaAdapter,
     CTraderAdapter,
     DirectMt5Adapter,
+    BrokerHealthCheckCycle,
     BrokerHealthCheckJob,
     BrokerHealthCheckProducer,
   ],
   exports: [
     BrokerService,
+    ManagedBrokerReadRelay,
+    BrokerHealthCheckCycle,
+    BrokerLinkOutboxService,
     // Round 6: exported so RiskModule (and the trading session start path)
     // can resolve fresh exact-connection snapshots for NEW-exposure authority.
     BrokerAccountSnapshotService,
     PaperBrokerStateService,
     LivePaperMarketDataService,
     TwelveDataFastMarkStreamService,
+    DerivPublicFxStreamService,
     PortfolioReadService,
     BrokerAdapterRegistry,
     BrokerProviderRegistryService,
@@ -235,14 +246,17 @@ export class BrokerModule implements OnModuleInit {
     // brokerTitleShort) can fail closed on brand mismatch.
     this.registry.register(
       this.cTraderAdapter,
-      (requestedBrokerId: string, connectionId?: string) =>
+      (requestedBrokerId: string, connectionId?: string, isolation?: 'HANDOVER_READ_ONLY') =>
         new CTraderAdapter(
           // Credential validation must authenticate on a fresh transport. A
           // cached 2102 authorization from an existing account lease does not
           // prove the newly supplied OAuth token can authorize that account.
           // Persisted connection adapters retain the shared transport pool.
-          connectionId ? this.cTraderClient : new CTraderClientService(this.configService),
+          connectionId && isolation !== 'HANDOVER_READ_ONLY'
+            ? this.cTraderClient
+            : new CTraderClientService(this.configService),
           requestedBrokerId,
+          connectionId,
         ),
     );
     this.registry.registerBrokerAlias('pepperstone-ctrader', this.cTraderAdapter);

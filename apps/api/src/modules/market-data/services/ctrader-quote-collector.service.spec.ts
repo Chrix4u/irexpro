@@ -38,6 +38,7 @@ function harness(
     liveTradingEnabled?: boolean;
     liveAuthorizationStatus?: BrokerAuthorizationStatus;
     providerBrokerIdentity?: string;
+    operations?: { canRunAccount: jest.Mock; withAccountWork: jest.Mock };
   } = {},
 ) {
   const findConnectionById = jest.fn().mockResolvedValue({
@@ -107,6 +108,7 @@ function harness(
       broker,
       store,
       dataSource,
+      options.operations as never,
     ),
     query,
     findConnectionById,
@@ -130,6 +132,40 @@ describe('CTraderQuoteCollectorService', () => {
     jest.restoreAllMocks();
   });
 
+  it('only samples provider quotes and history under the exact account owner work', async () => {
+    let owned = false,
+      active = false;
+    const operations = {
+      canRunAccount: jest.fn(async () => owned),
+      withAccountWork: jest.fn(async (id, run) => {
+        expect(id).toBe('ctrader-1');
+        active = true;
+        try {
+          return await run();
+        } finally {
+          active = false;
+        }
+      }),
+    };
+    const h = harness({ operations });
+    await h.service.collectOnce(OPEN_NOW);
+    await h.service.collectLiveQuotesOnce(OPEN_NOW);
+    expect(h.findConnectionById).not.toHaveBeenCalled();
+    expect(h.getCurrentPriceForConnection).not.toHaveBeenCalled();
+    expect(h.getOhlcvForConnection).not.toHaveBeenCalled();
+    owned = true;
+    const existing = h.getCurrentPriceForConnection.getMockImplementation()!;
+    h.getCurrentPriceForConnection.mockImplementation(async (u, c, instrument) => {
+      expect(active).toBe(true);
+      return existing(u, c, instrument);
+    });
+    await h.service.collectOnce(OPEN_NOW);
+    await h.service.collectLiveQuotesOnce(OPEN_NOW);
+    expect(operations.withAccountWork).toHaveBeenCalledTimes(2);
+    expect(h.getOhlcvForConnection).toHaveBeenCalledTimes(4);
+    expect(h.getCurrentPriceForConnection).toHaveBeenCalledTimes(12);
+    expect(active).toBe(false);
+  });
   it('warms a bounded broker-native history slice and samples live spreads for all six majors', async () => {
     const h = harness();
 

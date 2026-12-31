@@ -300,3 +300,66 @@ describe('DerivPublicFxStreamService', () => {
     service.onModuleDestroy();
   });
 });
+
+describe('managed Deriv stream', () => {
+  it('does not auto-start candidates, pins exact generation until the actual close event, and ignores late ticks', async () => {
+    const previous = globalThis.WebSocket;
+    jest.useFakeTimers().setSystemTime(new Date('2026-10-19T12:00:30Z'));
+    (globalThis as unknown as { WebSocket?: unknown }).WebSocket = FakeWebSocket;
+    FakeWebSocket.last = null;
+    const market = new LivePaperMarketDataService();
+    market.registerLiveConnection('paper-1');
+    const mark = jest.spyOn(market, 'updateStreamingMidQuote');
+    const claim = { connectionId: 'paper-1', generation: 4, workId: 'work' };
+    const runtime = {
+      beginAccountWork: jest.fn().mockResolvedValue(claim),
+      requirePaperStreamBinding: jest.fn().mockResolvedValue(undefined),
+      finishAccountWork: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new DerivPublicFxStreamService(
+      configWith({ 'vpsForexScanner.userId': 'user-1' }),
+      market,
+      runtime as never,
+    );
+    try {
+      service.onModuleInit();
+      expect(FakeWebSocket.last).toBeNull();
+      runtime.beginAccountWork.mockRejectedValueOnce(new Error('not owner'));
+      await expect(service.startManaged('paper-1', 4)).rejects.toThrow('not owner');
+      expect(FakeWebSocket.last).toBeNull();
+      await service.startManaged('paper-1', 4);
+      expect(runtime.beginAccountWork).toHaveBeenCalledWith('paper-1', 4);
+      expect(runtime.requirePaperStreamBinding).toHaveBeenCalledWith(claim, 'user-1');
+      const socket = FakeWebSocket.last!;
+      socket.emit('open');
+      const tick = {
+        data: JSON.stringify({
+          msg_type: 'tick',
+          tick: { symbol: 'frxEURUSD', quote: 1.1, epoch: Date.now() / 1000 },
+        }),
+      };
+      socket.emit('message', tick);
+      expect(mark).toHaveBeenCalledTimes(1);
+      jest.spyOn(socket, 'close').mockImplementation(() => {
+        socket.readyState = 2;
+      });
+      const stop = service.stopManaged();
+      socket.emit('message', tick);
+      expect(mark).toHaveBeenCalledTimes(1);
+      await Promise.resolve();
+      expect(runtime.finishAccountWork).not.toHaveBeenCalled();
+      socket.readyState = 3;
+      socket.emit('close');
+      await stop;
+      expect(runtime.finishAccountWork).toHaveBeenCalledTimes(1);
+      socket.emit('open');
+      socket.emit('message', tick);
+      expect(mark).toHaveBeenCalledTimes(1);
+    } finally {
+      await service.stopManaged();
+      globalThis.WebSocket = previous;
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    }
+  });
+});

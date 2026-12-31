@@ -30,6 +30,7 @@ const ENTRIES = [
   "plan-historical-settlement-repair.cjs",
   "measure-service-probes.cjs",
   "verify-hosted-maintenance-layout.py",
+  "managed-proxy-render.py",
 ];
 const FILE = /^[a-z0-9][a-z0-9-]*\.(cjs|py)$/;
 // External packages the maintenance code resolves from the packaged api

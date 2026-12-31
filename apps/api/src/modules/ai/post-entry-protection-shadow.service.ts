@@ -1,6 +1,7 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Optional, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
+import { ManagedResearchFence } from '../execution/runtime-handover/managed-research-fence';
 import {
   AiEngineClient,
   PlanBV85BrokerCheckpointResponse,
@@ -96,9 +97,13 @@ export class PostEntryProtectionShadowService implements OnModuleInit, OnModuleD
     private readonly config: ConfigService,
     private readonly dataSource: DataSource,
     private readonly aiEngineClient: AiEngineClient,
+    @Optional() private readonly managedResearch?: ManagedResearchFence,
   ) {}
 
-  async onModuleInit(): Promise<void> {
+  private managedArtifactGeneration?: number;
+
+  private async initializeArtifact(): Promise<boolean> {
+    this.artifactReady = false;
     try {
       const status = await this.aiEngineClient.getPlanBV85PostEntryStatus();
       this.artifactReady = status.loaded && status.execution_authority === 'NONE';
@@ -106,14 +111,19 @@ export class PostEntryProtectionShadowService implements OnModuleInit, OnModuleD
         this.logger.warn(
           `v8.5 post-entry shadow watcher disabled: artifact not ready (${status.load_error ?? 'unknown'})`,
         );
-        return;
+        return false;
       }
     } catch (error) {
       this.lastError = (error as Error).message;
       this.logger.warn(`v8.5 post-entry shadow watcher disabled: ${this.lastError}`);
-      return;
+      return false;
     }
 
+    return true;
+  }
+
+  async onModuleInit(): Promise<void> {
+    if (this.managedResearch || !(await this.initializeArtifact())) return;
     this.logger.log(
       'v8.5 post-entry shadow watcher enabled cadence=60s authority=NONE modifiesExecution=false',
     );
@@ -146,7 +156,22 @@ export class PostEntryProtectionShadowService implements OnModuleInit, OnModuleD
     };
   }
 
+  private writeEvidence(sql: string, params: unknown[]): Promise<unknown> {
+    return this.managedResearch
+      ? this.managedResearch.write(this.dataSource, 'post-entry-protection-shadow', sql, params)
+      : this.dataSource.query(sql, params);
+  }
+
   async runOnce(now = new Date()): Promise<void> {
+    if (this.managedResearch) {
+      const generation = this.managedResearch.generation('post-entry-protection-shadow');
+      if (generation === undefined) return;
+      if (this.running) return;
+      if (this.managedArtifactGeneration !== generation) {
+        this.managedArtifactGeneration = generation;
+        await this.initializeArtifact();
+      }
+    }
     if (!this.artifactReady || this.running) return;
     this.running = true;
     this.lastScored = 0;
@@ -279,7 +304,7 @@ export class PostEntryProtectionShadowService implements OnModuleInit, OnModuleD
     response: PlanBV85BrokerCheckpointResponse,
   ): Promise<void> {
     const score = response.score ?? null;
-    await this.dataSource.query(
+    await this.writeEvidence(
       `
         INSERT INTO trading.post_entry_shadow_observations (
           user_id,

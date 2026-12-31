@@ -1,5 +1,6 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Optional, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { ManagedResearchFence } from '../execution/runtime-handover/managed-research-fence';
 import {
   evaluateM1ProbationMissedOpportunity,
   M1_PROBATION_MISSED_HORIZON,
@@ -29,9 +30,13 @@ export class M1ProbationMissedOpportunityShadowService implements OnModuleInit, 
   private timer: NodeJS.Timeout | null = null;
   private running = false;
 
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    @Optional() private readonly managedResearch?: ManagedResearchFence,
+  ) {}
 
   onModuleInit(): void {
+    if (this.managedResearch) return;
     if (process.env.NODE_ENV === 'test') return;
     setTimeout(() => void this.runOnce(), 50_000).unref?.();
     this.timer = setInterval(() => void this.runOnce(), INTERVAL_MS);
@@ -44,7 +49,22 @@ export class M1ProbationMissedOpportunityShadowService implements OnModuleInit, 
     this.timer = null;
   }
 
+  private writeEvidence(sql: string, params: unknown[]): Promise<unknown> {
+    return this.managedResearch
+      ? this.managedResearch.write(
+          this.dataSource,
+          'm1-probation-missed-opportunity-shadow',
+          sql,
+          params,
+        )
+      : this.dataSource.query(sql, params);
+  }
+
   async runOnce(now = new Date()): Promise<void> {
+    if (this.managedResearch) {
+      const generation = this.managedResearch.generation('m1-probation-missed-opportunity-shadow');
+      if (generation === undefined) return;
+    }
     if (this.running) return;
     this.running = true;
     try {
@@ -171,7 +191,7 @@ export class M1ProbationMissedOpportunityShadowService implements OnModuleInit, 
       modifiesExecution: false,
       executionAuthority: 'NONE',
     };
-    await this.dataSource.query(
+    await this.writeEvidence(
       `
         UPDATE trading.m1_tactical_decisions
         SET governance=jsonb_set(

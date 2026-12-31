@@ -33,6 +33,7 @@ API_MAINTENANCE = ("maintenance/production-maintenance-orchestrator.cjs",
                    "maintenance/plan-historical-settlement-repair.cjs",
                    "maintenance/measure-service-probes.cjs",
                    "maintenance/verify-hosted-maintenance-layout.py",
+                   "maintenance/managed-proxy-render.py",
                    "maintenance/MAINTENANCE_RUNTIME.json")
 BLOCKED = {".git", ".env", ".env.local", ".env.production",
            ".env.production.local", ".npmrc", ".venv"}

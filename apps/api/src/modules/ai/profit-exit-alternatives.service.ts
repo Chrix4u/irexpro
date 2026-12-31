@@ -1,6 +1,7 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Optional, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { resolveAdverseExitProvenance } from './adverse-exit-provenance';
 import { DataSource } from 'typeorm';
+import { ManagedResearchFence } from '../execution/runtime-handover/managed-research-fence';
 import {
   compareExitAlternatives,
   compareAdverseExitCounterfactual,
@@ -64,9 +65,13 @@ export class ProfitExitAlternativesService implements OnModuleInit, OnModuleDest
   private timer: NodeJS.Timeout | null = null;
   private running = false;
 
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    @Optional() private readonly managedResearch?: ManagedResearchFence,
+  ) {}
 
   onModuleInit(): void {
+    if (this.managedResearch) return;
     if (process.env.NODE_ENV === 'test') return;
     const initial = setTimeout(() => void this.runOnce(), 25_000);
     initial.unref?.();
@@ -79,7 +84,17 @@ export class ProfitExitAlternativesService implements OnModuleInit, OnModuleDest
     this.timer = null;
   }
 
+  private writeEvidence(sql: string, params: unknown[]): Promise<unknown> {
+    return this.managedResearch
+      ? this.managedResearch.write(this.dataSource, 'profit-exit-alternatives', sql, params)
+      : this.dataSource.query(sql, params);
+  }
+
   async runOnce(now = new Date()): Promise<void> {
+    if (this.managedResearch) {
+      const generation = this.managedResearch.generation('profit-exit-alternatives');
+      if (generation === undefined) return;
+    }
     if (this.running) return;
     this.running = true;
     try {
@@ -325,7 +340,7 @@ export class ProfitExitAlternativesService implements OnModuleInit, OnModuleDest
       limitations:
         'HOLD_HORIZONS_ARE_COMPLETED_M1_BUCKET_COUNTS;MIDPOINT_SPREAD_PADDED_TOUCH_NOT_BROKER_FILL;ACTUAL_FX_CONVERSION_SLIPPAGE_AND_FUTURE_FEES_UNKNOWN',
     };
-    await this.dataSource.query(
+    await this.writeEvidence(
       `
         INSERT INTO trading.post_entry_shadow_observations (
           user_id, trade_id, trade_intent_id, execution_broker_connection_id,
@@ -369,7 +384,7 @@ export class ProfitExitAlternativesService implements OnModuleInit, OnModuleDest
       partialCloseAccountingCertified: false,
       quoteProvenance: 'CTRADER_POSITIVE_LIVE_QUOTES_WITHIN_M1_BUCKET',
     };
-    await this.dataSource.query(
+    await this.writeEvidence(
       `
         INSERT INTO trading.post_entry_shadow_observations (
           user_id, trade_id, trade_intent_id, execution_broker_connection_id,

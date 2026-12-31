@@ -1,5 +1,17 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../../execution/runtime-handover/order-runtime-operation.service';
+import { ManagedPaperStreamLifetime } from './managed-paper-stream-lifetime';
 import { LivePaperMarketDataService } from './live-paper-market-data.service';
 import { PaperBrokerStateService } from './paper-broker-state.service';
 import { isFxWeeklySessionOpen } from '../../market-data/utils/fx-weekly-session';
@@ -29,6 +41,8 @@ const M1_GAP_REPAIR_MAX_ATTEMPTS = M1_GAP_REPAIR_DELAYS_MS.length;
 export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(TwelveDataFastMarkStreamService.name);
   private socket: NativeWebSocketLike | null = null;
+  private readonly managed?: ManagedPaperStreamLifetime;
+  private managedConnectionId?: string;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private preferenceTimer: NodeJS.Timeout | null = null;
@@ -45,19 +59,74 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
     private readonly config: ConfigService,
     private readonly market: LivePaperMarketDataService,
     private readonly paperState: PaperBrokerStateService,
-  ) {}
+    @Optional() @Inject(ORDER_RUNTIME_OPERATIONS) runtime?: OrderRuntimeOperationService,
+  ) {
+    if (runtime) this.managed = new ManagedPaperStreamLifetime(runtime);
+  }
 
   async onModuleInit(): Promise<void> {
-    if (process.env.NODE_ENV === 'test' || !this.enabled()) return;
+    if (this.managed || process.env.NODE_ENV === 'test' || !this.enabled()) return;
+    await this.startProvider();
+  }
+
+  private async startProvider(): Promise<void> {
     await this.refreshPreferredSymbol(false);
+    if (!this.acceptsCallbacks()) return;
     this.reconcileMarketSession();
     this.preferenceTimer = setInterval(() => {
-      void this.refreshPreferredSymbol(true).finally(() => this.reconcileMarketSession());
+      if (!this.acceptsCallbacks()) return;
+      const task = this.refreshPreferredSymbol(true).finally(() => this.reconcileMarketSession());
+      if (this.managed) this.managed.trackTask(task);
+      void task;
     }, 30_000);
     this.preferenceTimer.unref?.();
   }
 
-  onModuleDestroy(): void {
+  async startManaged(connectionId: string, generation: number): Promise<void> {
+    if (!this.managed) throw new Error('Managed PAPER stream unavailable');
+    const configured = this.config.get<string>('vpsForexScanner.brokerConnectionId', '').trim();
+    const user = this.config.get<string>('vpsForexScanner.userId', '').trim();
+    if (!configured || configured !== connectionId || !user) {
+      throw new Error('Managed PAPER stream binding unavailable');
+    }
+    if (!this.enabled()) return;
+    if (!this.market.isLiveConnection(connectionId))
+      throw new Error('Managed PAPER market is not bound');
+    await this.managed.start(
+      connectionId,
+      user,
+      generation,
+      async () => {
+        this.market.prepareManagedGeneration(connectionId, generation);
+        this.managedConnectionId = connectionId;
+        this.destroyed = false;
+        this.marketSessionPaused = false;
+        this.reconnectDelayMs = 5000;
+        this.m1BootstrapCompletedAt.clear();
+        await this.startProvider();
+      },
+      () => this.stopProvider(),
+    );
+  }
+
+  async stopManaged(): Promise<void> {
+    if (!this.managed) throw new Error('Managed PAPER stream unavailable');
+    await this.managed.stop();
+  }
+
+  private acceptsCallbacks(socket?: NativeWebSocketLike): boolean {
+    return (
+      !this.destroyed &&
+      (!this.managed || (this.managed.acceptsCallbacks && (!socket || this.socket === socket)))
+    );
+  }
+
+  onModuleDestroy(): void | Promise<void> {
+    if (this.managed) return this.stopManaged();
+    this.stopProvider();
+  }
+
+  private stopProvider(): void {
     this.destroyed = true;
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
@@ -96,7 +165,7 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
   }
 
   private reconcileMarketSession(): void {
-    if (this.destroyed || !this.enabled()) return;
+    if (!this.acceptsCallbacks() || !this.enabled()) return;
     const marketOpen = isFxWeeklySessionOpen(new Date());
     if (!marketOpen) {
       if (!this.marketSessionPaused) {
@@ -133,8 +202,17 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
   }
 
   private connect(): void {
-    if (this.destroyed || !this.enabled() || this.socket || !isFxWeeklySessionOpen(new Date()))
+    if (
+      !this.acceptsCallbacks() ||
+      !this.enabled() ||
+      this.socket ||
+      !isFxWeeklySessionOpen(new Date())
+    )
       return;
+    if (this.managed?.hasPendingSockets) {
+      this.scheduleReconnect();
+      return;
+    }
     const Ctor = (globalThis as unknown as { WebSocket?: NativeWebSocketCtor }).WebSocket;
     if (!Ctor) {
       this.logger.warn('Node WebSocket client unavailable; fast PAPER marks disabled');
@@ -145,8 +223,10 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
       `wss://ws.twelvedata.com/v1/quotes/price?apikey=${encodeURIComponent(key)}`,
     );
     this.socket = socket;
+    this.managed?.trackSocket(socket);
 
     socket.addEventListener('open', () => {
+      if (!this.acceptsCallbacks(socket)) return;
       this.reconnectDelayMs = 5_000;
       // Basic currently exposes eight trial WebSocket credits. The six PAPER
       // FX pairs consume six credits, so request the complete real-time universe
@@ -163,11 +243,18 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
         `Twelve Data fast-mark WebSocket connected; six-pair subscription requested symbols=${PROVIDER_SYMBOLS.join(',')}`,
       );
     });
-    socket.addEventListener('message', (event) => void this.onMessage(event.data));
+    socket.addEventListener('message', (event) => {
+      if (!this.acceptsCallbacks(socket)) return;
+      const task = this.onMessage(event.data);
+      if (this.managed) this.managed.trackTask(task);
+      void task;
+    });
     socket.addEventListener('error', () => {
+      if (!this.acceptsCallbacks(socket)) return;
       this.logger.warn('Twelve Data fast-mark WebSocket reported an error');
     });
     socket.addEventListener('close', () => {
+      if (this.managed && this.socket !== socket) return;
       if (this.socket === socket) this.socket = null;
       if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
@@ -210,6 +297,7 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
         );
       }
       for (const providerSymbol of success) {
+        if (!this.acceptsCallbacks()) break;
         await this.ensureM1Bootstrap(providerSymbol);
       }
       return;
@@ -220,12 +308,16 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
     const price = Number(message.price);
     if (!instrument || !Number.isFinite(price) || price <= 0) return;
     const epochSeconds = Number(message.timestamp);
+    // Managed handover never turns an undated provider observation into a fresh mark.
+    if (this.managed && (!Number.isFinite(epochSeconds) || epochSeconds <= 0)) return;
     const observedAt =
       Number.isFinite(epochSeconds) && epochSeconds > 0
         ? new Date(epochSeconds * 1000)
         : new Date();
     try {
-      const connectionId = this.config.get<string>('vpsForexScanner.brokerConnectionId', '').trim();
+      const connectionId =
+        this.managedConnectionId ??
+        this.config.get<string>('vpsForexScanner.brokerConnectionId', '').trim();
       this.market.updateStreamingMidQuote(
         instrument,
         price,
@@ -245,6 +337,7 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
   }
 
   private ensureM1Bootstrap(providerSymbol: string, force = false): Promise<void> {
+    if (!this.acceptsCallbacks()) return Promise.resolve();
     const now = Date.now();
     const completedAt = this.m1BootstrapCompletedAt.get(providerSymbol);
     if (!force && completedAt != null && now - completedAt < 60_000) return Promise.resolve();
@@ -268,6 +361,7 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
         }
       });
     this.m1BootstrapTasks.set(providerSymbol, task);
+    this.managed?.trackTask(task);
     return task;
   }
 
@@ -276,7 +370,9 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
     if (!instrument) return;
     const apiKey = this.config.get<string>('vpsForexScanner.apiKey', '').trim();
     if (!apiKey) throw new Error('Twelve Data API key is unavailable');
-    const connectionId = this.config.get<string>('vpsForexScanner.brokerConnectionId', '').trim();
+    const connectionId =
+      this.managedConnectionId ??
+      this.config.get<string>('vpsForexScanner.brokerConnectionId', '').trim();
     if (!connectionId) throw new Error('PAPER broker connection binding is unavailable');
 
     const currentMinuteStart = Math.floor(Date.now() / 60_000) * 60_000;
@@ -329,6 +425,7 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
     if (rows.length < 60) {
       throw new Error(`Twelve Data returned only ${rows.length} completed M1 candles`);
     }
+    if (!this.acceptsCallbacks()) return;
     this.market.updateClosedM1Candles(instrument, rows.slice(-100), connectionId);
     this.logger.log(
       `M1 PAPER history bootstrapped instrument=${instrument} candles=${Math.min(rows.length, 100)} source=TWELVE_DATA_REST`,
@@ -350,7 +447,7 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
   }
 
   private scheduleM1GapRepair(providerSymbol: string): void {
-    if (this.destroyed || this.m1GapRepairTimers.has(providerSymbol)) return;
+    if (!this.acceptsCallbacks() || this.m1GapRepairTimers.has(providerSymbol)) return;
     const attempts = this.m1GapRepairAttempts.get(providerSymbol) ?? 0;
     if (attempts >= M1_GAP_REPAIR_MAX_ATTEMPTS) {
       this.logger.warn(
@@ -364,7 +461,7 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
     );
     const timer = setTimeout(() => {
       this.m1GapRepairTimers.delete(providerSymbol);
-      if (this.destroyed) return;
+      if (!this.acceptsCallbacks()) return;
       this.m1GapRepairAttempts.set(providerSymbol, attempts + 1);
       void this.ensureM1Bootstrap(providerSymbol, true);
     }, delayMs);
@@ -386,7 +483,9 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
   }
 
   private async refreshPreferredSymbol(_reconnectOnChange: boolean): Promise<void> {
-    const connectionId = this.config.get<string>('vpsForexScanner.brokerConnectionId', '').trim();
+    const connectionId =
+      this.managedConnectionId ??
+      this.config.get<string>('vpsForexScanner.brokerConnectionId', '').trim();
     if (!connectionId) return;
     let state: Record<string, unknown> | null = null;
     try {
@@ -427,7 +526,7 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
   private startHeartbeat(): void {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = setInterval(() => {
-      if (this.socket?.readyState === 1) {
+      if (this.acceptsCallbacks() && this.socket?.readyState === 1) {
         try {
           this.socket.send(JSON.stringify({ action: 'heartbeat' }));
         } catch {
@@ -440,7 +539,7 @@ export class TwelveDataFastMarkStreamService implements OnModuleInit, OnModuleDe
 
   private scheduleReconnect(): void {
     if (
-      this.destroyed ||
+      !this.acceptsCallbacks() ||
       !this.enabled() ||
       this.reconnectTimer ||
       !isFxWeeklySessionOpen(new Date())

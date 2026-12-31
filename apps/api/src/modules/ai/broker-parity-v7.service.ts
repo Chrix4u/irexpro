@@ -1,9 +1,20 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { v5 as uuidv5 } from 'uuid';
 import { AiSignalService } from './ai-signal.service';
 import { BrokerService } from '../broker/broker.service';
 import { ExecutionService } from '../execution/execution.service';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../execution/runtime-handover/order-runtime-operation.service';
 import { ExecutionMode } from '../execution/interfaces/execution-authority';
 import {
   LivePaperCandleInput,
@@ -47,9 +58,13 @@ export class BrokerParityV7Service implements OnModuleInit, OnModuleDestroy {
     private readonly executionService: ExecutionService,
     private readonly aiSignalService: AiSignalService,
     private readonly paperMarket: LivePaperMarketDataService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {}
 
   onModuleInit(): void {
+    if (this.runtimeOrderOperations) return;
     if (!this.enabled()) {
       this.logger.log('Broker-Parity v7 collector disabled (fail-closed default)');
       return;
@@ -60,6 +75,11 @@ export class BrokerParityV7Service implements OnModuleInit, OnModuleDestroy {
     this.timer = setInterval(() => void this.maybeCollect(), 15_000);
     this.timer.unref?.();
     setTimeout(() => void this.maybeCollect(), 2_000).unref?.();
+  }
+
+  getManagedCycle() {
+    if (!this.runtimeOrderOperations) throw new Error('Managed broker parity unavailable');
+    return Object.freeze({ intervalMs: 15_000, run: () => this.maybeCollect() });
   }
 
   onModuleDestroy(): void {
@@ -125,17 +145,46 @@ export class BrokerParityV7Service implements OnModuleInit, OnModuleDestroy {
     if (day === 0 || day === 6 || now.getUTCHours() >= 21 || now.getUTCMinutes() % 10 !== 0) return;
     const slot = now.toISOString().slice(0, 16);
     if (this.lastSlot === slot) return;
+    const operations = this.runtimeOrderOperations;
+    if (operations) {
+      const target = this.paperConnectionId();
+      if (!target || !(await operations.canRunAccount(target))) return;
+      try {
+        await operations.withAccountWork(target, async () => {
+          if (this.running || this.lastSlot === slot) return;
+          this.lastSlot = slot;
+          await this.collectUnderWork(now, target);
+        });
+      } catch {
+        this.logger.debug('Managed broker parity slot deferred');
+      }
+      return;
+    }
     this.lastSlot = slot;
     await this.collectOnce(now);
   }
 
   async collectOnce(now = new Date()): Promise<void> {
+    const operations = this.runtimeOrderOperations;
+    const target = this.paperConnectionId();
+    if (operations) {
+      if (!this.enabled() || !target || !(await operations.canRunAccount(target))) return;
+      try {
+        await operations.withAccountWork(target, () => this.collectUnderWork(now, target));
+      } catch {
+        this.logger.debug('Managed broker parity collection deferred');
+      }
+      return;
+    }
+    return this.collectUnderWork(now, target);
+  }
+
+  private async collectUnderWork(now: Date, paperConnectionId: string): Promise<void> {
     if (this.running) return;
     this.running = true;
     try {
       const userId = this.userId();
       const sourceConnectionId = this.sourceConnectionId();
-      const paperConnectionId = this.paperConnectionId();
       if (!userId || !sourceConnectionId || !paperConnectionId) {
         throw new Error(
           'Broker-Parity user, source broker connection and PAPER connection are required',
@@ -153,6 +202,11 @@ export class BrokerParityV7Service implements OnModuleInit, OnModuleDestroy {
         throw new Error('Broker-Parity target must be a dedicated PAPER broker connection');
       }
 
+      if (this.runtimeOrderOperations)
+        this.paperMarket.prepareManagedGeneration(
+          paperConnectionId,
+          this.runtimeOrderOperations.requireCurrentAccountWork(paperConnectionId).generation,
+        );
       const series = new Map<string, LivePaperCandleInput[]>();
       for (const instrument of PAIRS) {
         const raw = await this.brokerService.getOhlcvForConnection(

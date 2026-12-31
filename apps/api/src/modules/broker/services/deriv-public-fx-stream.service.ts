@@ -1,5 +1,17 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../../execution/runtime-handover/order-runtime-operation.service';
+import { ManagedPaperStreamLifetime } from './managed-paper-stream-lifetime';
 import { isFxWeeklySessionOpen } from '../../market-data/utils/fx-weekly-session';
 import { LivePaperMarketDataService } from './live-paper-market-data.service';
 
@@ -34,6 +46,8 @@ const SILENT_STREAM_WATCHDOG_INTERVAL_MS = 5_000;
 export class DerivPublicFxStreamService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DerivPublicFxStreamService.name);
   private socket: NativeWebSocketLike | null = null;
+  private readonly managed?: ManagedPaperStreamLifetime;
+  private managedConnectionId?: string;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private watchdogTimer: NodeJS.Timeout | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
@@ -49,16 +63,66 @@ export class DerivPublicFxStreamService implements OnModuleInit, OnModuleDestroy
   constructor(
     private readonly config: ConfigService,
     private readonly market: LivePaperMarketDataService,
-  ) {}
+    @Optional() @Inject(ORDER_RUNTIME_OPERATIONS) runtime?: OrderRuntimeOperationService,
+  ) {
+    if (runtime) this.managed = new ManagedPaperStreamLifetime(runtime);
+  }
 
   onModuleInit(): void {
-    if (process.env.NODE_ENV === 'test' || !this.enabled()) return;
+    if (this.managed || process.env.NODE_ENV === 'test' || !this.enabled()) return;
+    this.startProvider();
+  }
+
+  private startProvider(): void {
     this.reconcileMarketSession();
     this.sessionTimer = setInterval(() => this.reconcileMarketSession(), 30_000);
     this.sessionTimer.unref?.();
   }
 
-  onModuleDestroy(): void {
+  async startManaged(connectionId: string, generation: number): Promise<void> {
+    if (!this.managed) throw new Error('Managed PAPER stream unavailable');
+    const configured = this.config.get<string>('vpsForexScanner.brokerConnectionId', '').trim();
+    const user = this.config.get<string>('vpsForexScanner.userId', '').trim();
+    if (!configured || configured !== connectionId || !user) {
+      throw new Error('Managed PAPER stream binding unavailable');
+    }
+    if (!this.enabled()) return;
+    if (!this.market.isLiveConnection(connectionId))
+      throw new Error('Managed PAPER market is not bound');
+    await this.managed.start(
+      connectionId,
+      user,
+      generation,
+      async () => {
+        this.market.prepareManagedGeneration(connectionId, generation);
+        this.managedConnectionId = connectionId;
+        this.destroyed = false;
+        this.marketSessionPaused = false;
+        this.reconnectDelayMs = 5000;
+        await this.startProvider();
+      },
+      () => this.stopProvider(),
+    );
+  }
+
+  async stopManaged(): Promise<void> {
+    if (!this.managed) throw new Error('Managed PAPER stream unavailable');
+    await this.managed.stop();
+  }
+
+  private acceptsCallbacks(socket?: NativeWebSocketLike): boolean {
+    return (
+      !this.destroyed &&
+      (!this.managed || (this.managed.acceptsCallbacks && (!socket || this.socket === socket)))
+    );
+  }
+
+  onModuleDestroy(): void | Promise<void> {
+    if (this.managed) return this.stopManaged();
+    this.stopProvider();
+  }
+
+  private stopProvider(): void {
     this.destroyed = true;
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.watchdogTimer) clearInterval(this.watchdogTimer);
@@ -93,12 +157,14 @@ export class DerivPublicFxStreamService implements OnModuleInit, OnModuleDestroy
   }
 
   private connectionId(): string | undefined {
-    const value = this.config.get<string>('vpsForexScanner.brokerConnectionId', '').trim();
+    const value =
+      this.managedConnectionId ??
+      this.config.get<string>('vpsForexScanner.brokerConnectionId', '').trim();
     return value || undefined;
   }
 
   private reconcileMarketSession(): void {
-    if (this.destroyed || !this.enabled()) return;
+    if (!this.acceptsCallbacks() || !this.enabled()) return;
     if (!isFxWeeklySessionOpen(new Date())) {
       if (!this.marketSessionPaused) {
         this.marketSessionPaused = true;
@@ -132,8 +198,17 @@ export class DerivPublicFxStreamService implements OnModuleInit, OnModuleDestroy
   }
 
   private connect(): void {
-    if (this.destroyed || !this.enabled() || this.socket || !isFxWeeklySessionOpen(new Date()))
+    if (
+      !this.acceptsCallbacks() ||
+      !this.enabled() ||
+      this.socket ||
+      !isFxWeeklySessionOpen(new Date())
+    )
       return;
+    if (this.managed?.hasPendingSockets) {
+      this.scheduleReconnect();
+      return;
+    }
     const Ctor = (globalThis as unknown as { WebSocket?: NativeWebSocketCtor }).WebSocket;
     if (!Ctor) {
       this.logger.warn('Node WebSocket client unavailable; Deriv fast PAPER marks disabled');
@@ -142,7 +217,9 @@ export class DerivPublicFxStreamService implements OnModuleInit, OnModuleDestroy
 
     const socket = new Ctor(DERIV_PUBLIC_WS);
     this.socket = socket;
+    this.managed?.trackSocket(socket);
     socket.addEventListener('open', () => {
+      if (!this.acceptsCallbacks(socket)) return;
       this.reconnectDelayMs = 5_000;
       this.connectedAtMs = Date.now();
       this.lastTickReceivedAtByInstrument.clear();
@@ -171,8 +248,14 @@ export class DerivPublicFxStreamService implements OnModuleInit, OnModuleDestroy
       this.startWatchdog();
       this.logger.log('Deriv public FX WebSocket connected; six-pair stream requested');
     });
-    socket.addEventListener('message', (event) => void this.onMessage(event.data));
+    socket.addEventListener('message', (event) => {
+      if (!this.acceptsCallbacks(socket)) return;
+      const task = this.onMessage(event.data);
+      if (this.managed) this.managed.trackTask(task);
+      void task;
+    });
     socket.addEventListener('error', () => {
+      if (!this.acceptsCallbacks(socket)) return;
       this.logger.warn('Deriv public FX WebSocket reported an error');
     });
     socket.addEventListener('close', () => {
@@ -333,7 +416,7 @@ export class DerivPublicFxStreamService implements OnModuleInit, OnModuleDestroy
   private startHeartbeat(): void {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = setInterval(() => {
-      if (this.socket?.readyState === 1) {
+      if (this.acceptsCallbacks() && this.socket?.readyState === 1) {
         try {
           this.socket.send(JSON.stringify({ ping: 1 }));
         } catch {
@@ -347,7 +430,11 @@ export class DerivPublicFxStreamService implements OnModuleInit, OnModuleDestroy
   private startWatchdog(): void {
     if (this.watchdogTimer) clearInterval(this.watchdogTimer);
     this.watchdogTimer = setInterval(() => {
-      if (this.destroyed || this.socket?.readyState !== 1 || !isFxWeeklySessionOpen(new Date())) {
+      if (
+        !this.acceptsCallbacks() ||
+        this.socket?.readyState !== 1 ||
+        !isFxWeeklySessionOpen(new Date())
+      ) {
         return;
       }
       if (this.connectedAtMs == null) return;
@@ -380,7 +467,7 @@ export class DerivPublicFxStreamService implements OnModuleInit, OnModuleDestroy
 
   private scheduleReconnect(): void {
     if (
-      this.destroyed ||
+      !this.acceptsCallbacks() ||
       !this.enabled() ||
       this.reconnectTimer ||
       !isFxWeeklySessionOpen(new Date())

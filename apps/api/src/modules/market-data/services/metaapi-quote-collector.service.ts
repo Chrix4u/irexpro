@@ -1,7 +1,18 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+  Inject,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { BrokerService } from '../../broker/broker.service';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../../execution/runtime-handover/order-runtime-operation.service';
 import { ProviderQuoteCandleStoreService } from './provider-quote-candle-store.service';
 import { isFxWeeklySessionOpen } from '../utils/fx-weekly-session';
 import {
@@ -40,9 +51,13 @@ export class MetaApiQuoteCollectorService implements OnModuleInit, OnModuleDestr
     private readonly dataSource: DataSource,
     private readonly brokerService: BrokerService,
     private readonly store: ProviderQuoteCandleStoreService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly operations?: OrderRuntimeOperationService,
   ) {}
 
   onModuleInit(): void {
+    if (this.operations) return;
     if (this.config.get<string>('METAAPI_QUOTE_COLLECTION_ENABLED', 'false') !== 'true') {
       this.logger.log('MetaApi quote collection disabled');
       return;
@@ -105,6 +120,41 @@ export class MetaApiQuoteCollectorService implements OnModuleInit, OnModuleDestr
     this.timer.unref?.();
   }
 
+  getManagedCycle() {
+    if (!this.operations) throw Error('Managed MetaApi collection unavailable');
+    const raw = Number(
+      this.config.get<string>(
+        'METAAPI_QUOTE_COLLECTION_INTERVAL_MS',
+        String(DEFAULT_COLLECTION_INTERVAL_MS),
+      ),
+    );
+    const intervalMs = Number.isFinite(raw)
+      ? Math.min(2147483647, Math.max(MIN_COLLECTION_INTERVAL_MS, Math.floor(raw)))
+      : DEFAULT_COLLECTION_INTERVAL_MS;
+    return {
+      intervalMs,
+      minimumDelayMs: 1000,
+      run: async () => {
+        if (this.config.get<string>('METAAPI_QUOTE_COLLECTION_ENABLED', 'false') === 'true')
+          await this.collectOnce();
+      },
+    };
+  }
+  private async runOwnedCollection(connectionId: string, run: () => Promise<void>): Promise<void> {
+    if (!this.operations) {
+      await run();
+      return;
+    }
+    if (!(await this.operations.canRunAccount(connectionId))) return;
+    try {
+      await this.operations.withAccountWork(connectionId, run);
+    } catch (error) {
+      this.warnThrottled(
+        connectionId + ':managed-owner',
+        'MetaApi account quote cycle held: ' + (error as Error).message,
+      );
+    }
+  }
   async collectOnce(now = new Date()): Promise<void> {
     if (this.busy || !isMetaApiQuoteCollectionWindow(now)) return;
     this.busy = true;
@@ -121,64 +171,66 @@ export class MetaApiQuoteCollectorService implements OnModuleInit, OnModuleDestr
 
       const currentTime = now.getTime();
       for (const connection of connections) {
-        const cooldownUntil = this.cooldownUntilByConnection.get(connection.id) ?? 0;
-        if (cooldownUntil > currentTime) continue;
-        if (cooldownUntil) this.cooldownUntilByConnection.delete(connection.id);
+        await this.runOwnedCollection(connection.id, async () => {
+          const cooldownUntil = this.cooldownUntilByConnection.get(connection.id) ?? 0;
+          if (cooldownUntil > currentTime) return;
+          if (cooldownUntil) this.cooldownUntilByConnection.delete(connection.id);
 
-        const instruments = this.instruments();
-        const concurrency = this.collectionConcurrency();
-        for (let offset = 0; offset < instruments.length; offset += concurrency) {
-          const batch = instruments.slice(offset, offset + concurrency);
-          const results = await Promise.all(
-            batch.map(async (instrument) => {
-              try {
-                const quote = await this.withTimeout(
-                  this.brokerService.getCurrentPriceForConnection(
-                    connection.user_id,
-                    connection.id,
+          const instruments = this.instruments();
+          const concurrency = this.collectionConcurrency();
+          for (let offset = 0; offset < instruments.length; offset += concurrency) {
+            const batch = instruments.slice(offset, offset + concurrency);
+            const results = await Promise.all(
+              batch.map(async (instrument) => {
+                try {
+                  const quote = await this.withTimeout(
+                    this.brokerService.getCurrentPriceForConnection(
+                      connection.user_id,
+                      connection.id,
+                      instrument,
+                      { propagateProviderError: true },
+                    ),
+                    this.requestTimeoutMs(),
                     instrument,
-                    { propagateProviderError: true },
-                  ),
-                  this.requestTimeoutMs(),
-                  instrument,
-                );
-                if (quote) {
-                  await this.store.upsertM1Sample(connection.id, instrument, quote);
-                }
-                return null;
-              } catch (error) {
-                if (!isMetaApiQuotaError(error)) {
-                  this.warnThrottled(
-                    connection.id + ':' + instrument,
-                    'Quote collection failed connection=' +
-                      connection.id +
-                      ' instrument=' +
-                      instrument +
-                      ': ' +
-                      (error as Error).message,
                   );
+                  if (quote) {
+                    await this.store.upsertM1Sample(connection.id, instrument, quote);
+                  }
+                  return null;
+                } catch (error) {
+                  if (!isMetaApiQuotaError(error)) {
+                    this.warnThrottled(
+                      connection.id + ':' + instrument,
+                      'Quote collection failed connection=' +
+                        connection.id +
+                        ' instrument=' +
+                        instrument +
+                        ': ' +
+                        (error as Error).message,
+                    );
+                  }
+                  return error;
                 }
-                return error;
-              }
-            }),
-          );
-
-          const quotaError = results.find((error) => error && isMetaApiQuotaError(error));
-          if (quotaError) {
-            const nextAttempt = currentTime + METAAPI_PROVIDER_QUOTA_COOLDOWN_MS;
-            this.cooldownUntilByConnection.set(connection.id, nextAttempt);
-            this.warnThrottled(
-              connection.id + ':quota',
-              'MetaApi quote collection cooling down connection=' +
-                connection.id +
-                ' until=' +
-                new Date(nextAttempt).toISOString() +
-                ' reason=' +
-                (quotaError as Error).message,
+              }),
             );
-            break;
+
+            const quotaError = results.find((error) => error && isMetaApiQuotaError(error));
+            if (quotaError) {
+              const nextAttempt = currentTime + METAAPI_PROVIDER_QUOTA_COOLDOWN_MS;
+              this.cooldownUntilByConnection.set(connection.id, nextAttempt);
+              this.warnThrottled(
+                connection.id + ':quota',
+                'MetaApi quote collection cooling down connection=' +
+                  connection.id +
+                  ' until=' +
+                  new Date(nextAttempt).toISOString() +
+                  ' reason=' +
+                  (quotaError as Error).message,
+              );
+              break;
+            }
           }
-        }
+        });
       }
     } finally {
       this.busy = false;
@@ -223,6 +275,9 @@ export class MetaApiQuoteCollectorService implements OnModuleInit, OnModuleDestr
       ]);
     } finally {
       if (timer) clearTimeout(timer);
+      // A timed-out transport may still be active; do not release managed
+      // work or admit another owner until it really settles.
+      if (this.operations) await promise.catch(() => undefined);
     }
   }
 

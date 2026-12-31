@@ -1,6 +1,7 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Optional, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
+import { ManagedResearchFence } from '../execution/runtime-handover/managed-research-fence';
 import { parseV85EntryFeatures } from './post-entry-protection-shadow.service';
 
 export const PLAN_B_V88_MINUTE1_TELEMETRY_ARTIFACT = 'plan-b-v88-minute1-prospective-telemetry-v1';
@@ -66,9 +67,11 @@ export class PostEntryMinute1TelemetryService implements OnModuleInit, OnModuleD
   constructor(
     private readonly config: ConfigService,
     private readonly dataSource: DataSource,
+    @Optional() private readonly managedResearch?: ManagedResearchFence,
   ) {}
 
   onModuleInit(): void {
+    if (this.managedResearch) return;
     if (process.env.NODE_ENV === 'test') return;
     this.logger.log(
       'minute-1 post-entry prospective telemetry enabled cadence=60s authority=NONE modifiesExecution=false',
@@ -97,7 +100,17 @@ export class PostEntryMinute1TelemetryService implements OnModuleInit, OnModuleD
     };
   }
 
+  private writeEvidence(sql: string, params: unknown[]): Promise<unknown> {
+    return this.managedResearch
+      ? this.managedResearch.write(this.dataSource, 'post-entry-minute1-telemetry', sql, params)
+      : this.dataSource.query(sql, params);
+  }
+
   async runOnce(now = new Date()): Promise<void> {
+    if (this.managedResearch) {
+      const generation = this.managedResearch.generation('post-entry-minute1-telemetry');
+      if (generation === undefined) return;
+    }
     if (this.running) return;
     this.running = true;
     this.lastCaptured = 0;
@@ -328,7 +341,7 @@ export class PostEntryMinute1TelemetryService implements OnModuleInit, OnModuleD
     currentR: number | null,
     response: Record<string, unknown> | null,
   ): Promise<void> {
-    await this.dataSource.query(
+    await this.writeEvidence(
       `
         INSERT INTO trading.post_entry_shadow_observations (
           user_id, trade_id, trade_intent_id,

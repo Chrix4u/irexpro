@@ -361,6 +361,90 @@ describe('BrokerOAuthTokenLifecycleService (Sprint 56 correction — audit point
 
   // ─── Refresh + ATOMIC generation-CAS persistence ────────────────────────────
 
+  it('never acquires a managed refresh lease from a nonowner or lost owner scope', async () => {
+    const directory = { identity: { instanceId: 'fixture-worker', sourceSha: 'a'.repeat(40) } };
+    const requireCurrentAccountWork = jest.fn().mockImplementation(() => {
+      throw Error('not owner');
+    });
+    Object.assign(service, {
+      runtimeOperations: { requireCurrentAccountWork },
+      runtimeDirectory: directory,
+    });
+    await expect(
+      service.ensureFreshTokens(ctraderConnection(), credentialsWithTokens()),
+    ).rejects.toThrow('Managed credential refresh authority unavailable');
+    expect(repo.ops).toHaveLength(0);
+    expect(ctraderClient.refreshAccessToken).not.toHaveBeenCalled();
+    requireCurrentAccountWork
+      .mockReturnValueOnce({
+        ownerInstance: 'fixture-worker',
+        generation: 2,
+        workId: 'fixture-work',
+      })
+      .mockReturnValue({ ownerInstance: 'fixture-worker', generation: 2, workId: 'fixture-work' });
+    const query = jest
+      .fn()
+      .mockResolvedValueOnce([{ result: true }])
+      .mockResolvedValueOnce([{ result: false }]);
+    Object.assign(repo, { manager: { query } });
+    await expect(
+      service.ensureFreshTokens(ctraderConnection(), credentialsWithTokens()),
+    ).rejects.toThrow('Managed credential refresh authority unavailable');
+    expect(ctraderClient.refreshAccessToken).not.toHaveBeenCalled();
+    expect(repo.ops).toHaveLength(2); // acquired then released exact lease, no provider call
+    expect(repo.findOne({ where: { id: CONN_ID } })?.credentialRefreshLeaseOwner).toBeNull();
+    expect(query.mock.calls[0][1]).toEqual([
+      CONN_ID,
+      'user-1',
+      'fixture-worker',
+      directory.identity.sourceSha,
+      2,
+      'fixture-work',
+      0,
+    ]);
+  });
+  it('requires the exact already-dispatched global intake proof before managed initial refresh', async () => {
+    const requireCurrentAccountWork = jest.fn();
+    const directory = { identity: { instanceId: 'global-worker', sourceSha: 'b'.repeat(40) } };
+    Object.assign(service, {
+      runtimeOperations: { requireCurrentAccountWork },
+      runtimeDirectory: directory,
+    });
+    const query = jest
+      .fn()
+      .mockResolvedValueOnce([{ result: false }])
+      .mockResolvedValue([{ result: true }]);
+    Object.assign(repo, { manager: { query } });
+    const initial = { requestId: 'fixture-request', globalGeneration: 3 };
+    await expect(
+      service.ensureFreshTokens(ctraderConnection(), credentialsWithTokens(), initial),
+    ).rejects.toThrow('Managed credential refresh authority unavailable');
+    expect(repo.ops).toHaveLength(0);
+    ctraderClient.refreshAccessToken.mockResolvedValue({
+      accessToken: NEW_ACCESS_TOKEN,
+      refreshToken: NEW_REFRESH_TOKEN,
+      expiresIn: 2628000,
+    });
+    const result = await service.ensureFreshTokens(
+      ctraderConnection(),
+      credentialsWithTokens(),
+      initial,
+    );
+    expect(result.apiKey).toBe(NEW_ACCESS_TOKEN);
+    expect(ctraderClient.refreshAccessToken).toHaveBeenCalledTimes(1);
+    expect(requireCurrentAccountWork).not.toHaveBeenCalled();
+    expect(query.mock.calls[1][0]).toContain('authorize_managed_initial_credential_refresh');
+    expect(query.mock.calls[1][1]).toEqual([
+      CONN_ID,
+      'user-1',
+      'global-worker',
+      directory.identity.sourceSha,
+      3,
+      'fixture-request',
+      0,
+    ]);
+  });
+
   it('refreshes an EXPIRED token and persists the new pair ATOMICALLY before returning it', async () => {
     ctraderClient.refreshAccessToken.mockResolvedValue({
       accessToken: NEW_ACCESS_TOKEN,

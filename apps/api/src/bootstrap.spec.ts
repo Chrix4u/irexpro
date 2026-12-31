@@ -149,8 +149,9 @@ jest.mock('@nestjs/typeorm', () => {
     }));
     static forRootAsync = jest.fn(() => ({
       module: TypeOrmModuleMock,
-      providers: [],
-      exports: [],
+      global: true,
+      providers: [{ provide: DataSource, useValue: mockDataSource }],
+      exports: [DataSource],
     }));
     static forFeature = jest.fn((entities: Array<new (...args: unknown[]) => unknown>) => ({
       module: TypeOrmModuleMock,
@@ -327,4 +328,104 @@ describe('Runtime bootstrap smoke test (Sprint 20)', () => {
     ).not.toThrow();
     expect(() => registry.getAdapter(new PaperBrokerAdapter().brokerId)).not.toThrow();
   });
+});
+
+describe('managed application root shape', () => {
+  it('compiles the actual complete feature graph with explicit owner runtime and Bull consumption disabled', async () => {
+    // Set fixture env before importing AppModule (ConfigModule validates at import time).
+    process.env.NODE_ENV = 'test';
+    process.env.JWT_SECRET = 'test_jwt_secret_at_least_32_characters_long!!';
+    process.env.COOKIE_SECRET = 'test_cookie_secret_16+';
+    process.env.BROKER_ENCRYPTION_KEY = 'test_broker_encryption_key_32_chars!!';
+    process.env.DB_HOST = 'localhost';
+    process.env.DB_NAME = 'irexpro_test';
+    process.env.DB_USER = 'irexpro';
+    process.env.DB_PASSWORD = 'test_db_password';
+    process.env.NESTJS_INTERNAL_API_KEY = 'test_internal_api_key';
+    const { ManagedAppModule } = await import('./app.module');
+    const { ManagedRuntimeHost } =
+      await import('./modules/execution/runtime-handover/managed-runtime-host');
+    const { ManagedControlPlaneHost } =
+      await import('./modules/execution/runtime-handover/managed-control-plane-host');
+    const { ManagedRuntimeComposition } =
+      await import('./modules/execution/runtime-handover/managed-runtime-composition');
+    const { RUNTIME_MUTATION_GUARD } =
+      await import('./modules/execution/runtime-handover/runtime-mutation-guard');
+    const { ORDER_RUNTIME_OPERATIONS } =
+      await import('./modules/execution/runtime-handover/order-runtime-operation.service');
+    const { randomUUID } = await import('node:crypto');
+    const m = await Test.createTestingModule({
+      imports: [
+        ManagedAppModule.forIdentity({ instanceId: randomUUID(), sourceSha: 'c'.repeat(40) }),
+      ],
+    }).compile();
+    try {
+      expect(BullModule.forRootAsync).toHaveBeenLastCalledWith(
+        expect.objectContaining({ extraOptions: { manualRegistration: true } }),
+      );
+      expect(m.get(ManagedRuntimeHost)).toBeDefined();
+      expect(m.get(ManagedControlPlaneHost)).toBeDefined();
+      const runtime = m.get(ManagedRuntimeComposition);
+      expect(m.get(ORDER_RUNTIME_OPERATIONS)).toBe(runtime.operations);
+      const { BrokerOAuthTokenLifecycleService } =
+        await import('./modules/broker/services/broker-oauth-token-lifecycle.service');
+      expect(
+        (m.get(BrokerOAuthTokenLifecycleService) as unknown as { runtimeOperations: unknown })
+          .runtimeOperations,
+      ).toBe(runtime.operations);
+
+      const { DemoProtectedProfitRunnerOrchestrator } =
+        await import('./modules/execution/reconciliation/demo-protected-profit-runner-orchestrator.service');
+      expect(
+        (m.get(DemoProtectedProfitRunnerOrchestrator) as unknown as { runtimeOperations: unknown })
+          .runtimeOperations,
+      ).toBe(runtime.operations);
+
+      expect(m.get(RUNTIME_MUTATION_GUARD)).toBe(runtime.operations.guard);
+      const { MANAGED_CREDENTIAL_ROTATION_PORT, MANAGED_OWNER_COMMAND_PORT } =
+        await import('./modules/execution/runtime-handover/managed-credential-rotation-port');
+      const { ManagedOwnerCommandService } =
+        await import('./modules/execution/runtime-handover/managed-owner-command.service');
+      const { BrokerMode } = await import('./modules/broker/interfaces/broker-adapter.interface');
+      const owner = m.get(ManagedOwnerCommandService);
+      expect(m.get(MANAGED_OWNER_COMMAND_PORT)).toBe(owner);
+      const broker = m.get(BrokerService);
+      expect(
+        (broker as unknown as { runtimeOrderOperations: unknown }).runtimeOrderOperations,
+      ).toBe(runtime.operations);
+      expect((broker as unknown as { runtimeDirectory: unknown }).runtimeDirectory).toBe(
+        runtime.directory,
+      );
+      expect(
+        (broker as unknown as { managedCredentialRotation: unknown }).managedCredentialRotation,
+      ).toBe(m.get(MANAGED_CREDENTIAL_ROTATION_PORT));
+      const user = randomUUID(),
+        account = randomUUID();
+      jest
+        .spyOn(broker, 'findConnectionById')
+        .mockResolvedValue({ credentialGeneration: 3 } as never);
+      jest
+        .spyOn(runtime.directory, 'route')
+        .mockResolvedValue({ ...runtime.directory.identity, generation: 1 });
+      const rotation = jest.spyOn(owner, 'rotate').mockResolvedValue({
+        brokerConnectionId: account,
+        status: 'ROTATED',
+        credentialGeneration: 4,
+      });
+      const dto = {
+        brokerId: 'pepperstone-ctrader',
+        accountId: '123456',
+        accountType: BrokerMode.LIVE,
+        apiKey: 'fixture-only',
+      };
+      await broker.rotateCredentials(account, dto, user);
+      expect(rotation).toHaveBeenCalledWith(user, account, 3, dto, undefined);
+      const registry = m.get(BrokerAdapterRegistry);
+      expect((registry as unknown as { mutationGuard: unknown }).mutationGuard).toBe(
+        runtime.operations.guard,
+      );
+    } finally {
+      await m.close();
+    }
+  }, 60000);
 });

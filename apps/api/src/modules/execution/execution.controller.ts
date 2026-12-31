@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Optional,
 } from '@nestjs/common';
 import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUserId } from '../../common/decorators/current-user.decorator';
@@ -18,6 +19,7 @@ import {
 } from '../broker/services/paper-broker-state.service';
 import { ExecutionReadService } from './execution-read.service';
 import { ExecutionService } from './execution.service';
+import { ManagedManualCloseService } from './runtime-handover/managed-manual-close.service';
 import { TradeCloseReason } from './entities/trade.entity';
 import {
   AllocationError,
@@ -46,6 +48,7 @@ export class ExecutionController {
     private readonly allocationService: AllocationService,
     private readonly executionService: ExecutionService,
     private readonly paperBrokerStateService: PaperBrokerStateService,
+    @Optional() private readonly managedManualClose?: ManagedManualCloseService,
   ) {}
 
   @Get('capital-allocation')
@@ -164,6 +167,8 @@ export class ExecutionController {
   @Post('positions/close-all')
   @ApiOperation({ summary: 'Close all AI-opened positions for the authenticated user' })
   async closeAllAiPositions(@CurrentUserId() userId: string) {
+    if (this.managedManualClose?.enabled)
+      return this.managedManualClose.closeAllAiOpenPositions(userId);
     return this.executionService.closeAllAiOpenPositions(userId, TradeCloseReason.MANUAL_CLOSE);
   }
 
@@ -174,6 +179,8 @@ export class ExecutionController {
     @CurrentUserId() userId: string,
     @Param('tradeId') tradeId: string,
   ): Promise<TradeExecutionResponseDto> {
+    if (this.managedManualClose?.enabled)
+      return this.managedManualClose.closeOwnedTrade(userId, tradeId);
     const trade = await this.executionService.closeTrade(
       tradeId,
       userId,

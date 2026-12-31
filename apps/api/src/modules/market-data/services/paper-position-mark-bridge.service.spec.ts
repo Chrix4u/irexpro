@@ -44,8 +44,82 @@ describe('PaperPositionMarkBridgeService', () => {
     return {
       instruments: ['EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF'],
       updateProviderQuote,
+      prepareManagedGeneration: jest.fn(),
     } as unknown as LivePaperMarketDataService;
   }
+
+  it('managed boot starts neither PAPER timer; nonowner cannot trigger side-effecting adapter reads or marks', async () => {
+    const state = { load: jest.fn().mockResolvedValue({ positions: [{ instrument: 'EURUSD' }] }) };
+    const store = { getLatestPositiveSpreadQuote: jest.fn().mockResolvedValue(null) };
+    const getPositions = jest.fn().mockResolvedValue([]);
+    const adapters = brokerAdapters(getPositions);
+    const runtime = {
+      canRunAccount: jest.fn().mockResolvedValue(false),
+      requireCurrentAccountWork: jest.fn().mockReturnValue({ generation: 1 }),
+      withAccountWork: jest.fn().mockRejectedValue(new Error('not owner')),
+    };
+    const service = new PaperPositionMarkBridgeService(
+      config(),
+      state as never,
+      store as never,
+      livePaper(),
+      adapters,
+      runtime as never,
+    );
+    const timers = jest.spyOn(global, 'setInterval');
+    try {
+      service.onModuleInit();
+      expect(timers).not.toHaveBeenCalled();
+      await service.collectOnce();
+      await service.protectOnce();
+      expect(state.load).not.toHaveBeenCalled();
+      expect(getPositions).not.toHaveBeenCalled();
+      const cycles = service.getManagedCycles();
+      expect(cycles.mark.intervalMs).toBe(5000);
+      expect(cycles.protection.intervalMs).toBe(1000);
+      runtime.canRunAccount.mockResolvedValue(true);
+      runtime.withAccountWork.mockImplementation(async (_id, run) => run());
+      await cycles.mark.run();
+      await cycles.protection.run();
+      expect(runtime.withAccountWork).toHaveBeenCalledWith('paper-1', expect.any(Function));
+      expect(state.load).toHaveBeenCalledTimes(1);
+      expect(getPositions).toHaveBeenCalledTimes(2);
+    } finally {
+      timers.mockRestore();
+      service.onModuleDestroy();
+    }
+  });
+
+  it('reapplies only fresh durable provider marks when the account returns at a new generation', async () => {
+    const now = new Date('2026-10-05T10:55:30.000Z');
+    const paperState = { load: jest.fn().mockResolvedValue({ positions: [] }) };
+    const market = livePaper();
+    const store = {
+      getLatestPositiveSpreadQuote: jest
+        .fn()
+        .mockImplementation(async (_id, instrument) => executionQuote(instrument)),
+    };
+    const runtime = {
+      canRunAccount: jest.fn().mockResolvedValue(true),
+      withAccountWork: jest.fn(async (_id, run) => run()),
+      requireCurrentAccountWork: jest.fn().mockReturnValue({ generation: 1 }),
+    };
+    const service = new PaperPositionMarkBridgeService(
+      config(),
+      paperState as never,
+      store as never,
+      market,
+      brokerAdapters(),
+      runtime as never,
+    );
+    await service.collectOnce(now);
+    await service.collectOnce(now);
+    expect(market.updateProviderQuote).toHaveBeenCalledTimes(6);
+    runtime.requireCurrentAccountWork.mockReturnValue({ generation: 3 });
+    await service.collectOnce(now);
+    expect(market.updateProviderQuote).toHaveBeenCalledTimes(12);
+    expect(market.prepareManagedGeneration).toHaveBeenLastCalledWith('paper-1', 3);
+  });
 
   it('primes executable provider quotes for all six PAPER instruments even with no open positions', async () => {
     const now = new Date('2026-10-05T10:55:30.000Z');

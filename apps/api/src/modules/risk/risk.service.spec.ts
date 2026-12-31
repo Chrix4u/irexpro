@@ -1896,6 +1896,37 @@ describe('RiskService', () => {
       );
     });
 
+    it('managed activation captures the exact durable targets in the authority transaction and does not enqueue the fleet-wide job', async () => {
+      const managed = {
+        captureWithinTransaction: jest.fn().mockResolvedValue(2),
+        runOwnedCycle: jest.fn().mockResolvedValue(undefined),
+      };
+      Object.assign(service, { managedEmergencyTargets: managed });
+      await service.toggleKillSwitch('user-1', true);
+      expect(managed.captureWithinTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({ getRepository: expect.any(Function) }),
+        'user-1',
+      );
+      expect(managed.runOwnedCycle).toHaveBeenCalledWith(expect.any(Function));
+      expect(managed.captureWithinTransaction.mock.invocationCallOrder[0]).toBeLessThan(
+        managed.runOwnedCycle.mock.invocationCallOrder[0],
+      );
+      expect(executionService.requestDurableEmergencyFlatten).not.toHaveBeenCalled();
+      await service.toggleKillSwitch('user-1', false);
+      expect(managed.captureWithinTransaction).toHaveBeenCalledTimes(1);
+      expect(managed.runOwnedCycle).toHaveBeenCalledTimes(1);
+    });
+
+    it('managed emergency callback failure leaves committed protection authority intact and never falls through to a global queue', async () => {
+      const managed = {
+        captureWithinTransaction: jest.fn().mockResolvedValue(1),
+        runOwnedCycle: jest.fn().mockRejectedValue(new Error('fixture provider unavailable')),
+      };
+      Object.assign(service, { managedEmergencyTargets: managed });
+      const profile = await service.toggleKillSwitch('user-1', true);
+      expect(profile.killSwitchActive).toBe(true);
+      expect(executionService.requestDurableEmergencyFlatten).not.toHaveBeenCalled();
+    });
     it('DEACTIVATION never re-opens positions (no flatten call)', async () => {
       await service.toggleKillSwitch('user-1', false);
       expect(executionService.requestDurableEmergencyFlatten).not.toHaveBeenCalled();

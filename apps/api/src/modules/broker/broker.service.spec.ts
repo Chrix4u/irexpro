@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { ConfigService } from '@nestjs/config';
+import { sealRuntimeCredentialEnvelope } from '../execution/runtime-handover/runtime-credential-envelope';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Logger } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -80,6 +83,8 @@ const mockRegistry = () => {
       getAdapter(brokerId),
     ),
     createEphemeralAdapter: jest.fn((brokerId: string) => getAdapter(brokerId)),
+    readCTraderHandoverProof: jest.fn(),
+    readIsolatedCTrader: jest.fn(),
     releaseAdapterForConnection: jest.fn(),
     getSupportedBrokers: jest
       .fn()
@@ -2294,6 +2299,373 @@ describe('BrokerService', () => {
           .fn()
           .mockResolvedValue({ positionCount: 0, pendingOrderCount: 1 }),
       });
+    it('allows only a marked never-admitted native account to rotate locally; no mutable adapter or legacy fallback', async () => {
+      const connectionId = randomUUID(),
+        userId = randomUUID(),
+        worker = randomUUID(),
+        sourceSha = 'c'.repeat(40);
+      const rotate = jest.fn();
+      Object.defineProperty(service, 'runtimeOrderOperations', { value: {} });
+      Object.defineProperty(service, 'runtimeDirectory', {
+        value: {
+          identity: { instanceId: worker, sourceSha },
+          route: jest.fn().mockResolvedValue(null),
+        },
+      });
+      Object.defineProperty(service, 'managedCredentialRotation', { value: { rotate } });
+      connectionRepo.findOne.mockResolvedValue({
+        ...liveConnection(),
+        id: connectionId,
+        userId,
+        credentialGeneration: 0,
+        status: BrokerConnectionStatus.DISCONNECTED,
+      });
+      const query = jest
+        .fn()
+        .mockResolvedValueOnce([{ result: false }])
+        .mockResolvedValueOnce([{ result: true }]);
+      const tx = { query: jest.fn().mockResolvedValue([{ result: true }]) };
+      const transaction = jest.fn(async (fn: (manager: unknown) => Promise<void>) => fn(tx));
+      Object.assign((connectionRepo as unknown as { manager: object }).manager, {
+        query,
+        transaction,
+      });
+      registry.createEphemeralAdapter.mockReturnValue({
+        setMode: jest.fn(),
+        testConnection: jest
+          .fn()
+          .mockResolvedValue({ success: true, accountId: '123456', accountType: BrokerMode.LIVE }),
+      });
+      const dto = {
+        brokerId: 'pepperstone-ctrader',
+        accountId: '123456',
+        accountType: BrokerMode.LIVE,
+        apiKey: 'fixture-new-secret',
+      };
+      await expect(service.rotateCredentials(connectionId, dto, userId)).rejects.toThrow(
+        'Broker account runtime owner unavailable',
+      );
+      expect(registry.createEphemeralAdapter).not.toHaveBeenCalled();
+      expect(transaction).not.toHaveBeenCalled();
+      await service.rotateCredentials(connectionId, dto, userId);
+      expect(query.mock.calls[1][1]).toEqual([connectionId, userId, worker, sourceSha, 0]);
+      expect(tx.query.mock.calls[0][0]).toContain('commit_managed_unassigned_credential_rotation');
+      expect(tx.query.mock.calls[0][1].slice(1, 6)).toEqual([
+        connectionId,
+        userId,
+        worker,
+        sourceSha,
+        0,
+      ]);
+      expect(JSON.stringify(tx.query.mock.calls)).not.toContain('fixture-new-secret');
+      expect(module.get(TradingAuthorityService).bumpGeneration).toHaveBeenCalledWith(
+        userId,
+        'BROKER_CREDENTIAL_ROTATED',
+        tx,
+      );
+      expect(
+        module.get(GrantInvalidationService).invalidateUserNewExposureAuthority,
+      ).toHaveBeenCalledWith(userId, 'BROKER_CREDENTIAL_ROTATED', tx);
+      expect(registry.getAdapterForConnection).not.toHaveBeenCalled();
+      expect(registry.releaseAdapterForConnection).not.toHaveBeenCalled();
+      expect(connectionRepo.update).not.toHaveBeenCalled();
+      expect(rotate).not.toHaveBeenCalled();
+    });
+
+    it('rotates the exact sealed owner credential using a transactionally coupled authority update, never direct repository CAS', async () => {
+      const connectionId = randomUUID(),
+        userId = randomUUID(),
+        requestId = randomUUID(),
+        worker = randomUUID(),
+        workId = randomUUID(),
+        sender = { instanceId: randomUUID(), sourceSha: 'a'.repeat(40) };
+      const sourceSha = 'b'.repeat(40);
+      const realEncryption = new CredentialEncryptionService(
+        new ConfigService({
+          BROKER_ENCRYPTION_KEY: 'fixture-only-secret-key-material-for-test-123456',
+        }),
+      );
+      Object.defineProperty(service, 'encryptionService', { value: realEncryption });
+      Object.defineProperty(service, 'runtimeOrderOperations', {
+        value: {
+          requireCurrentAccountWork: jest
+            .fn()
+            .mockReturnValue({ ownerInstance: worker, generation: 3, workId }),
+        },
+      });
+      Object.defineProperty(service, 'runtimeDirectory', {
+        value: { identity: { instanceId: worker, sourceSha } },
+      });
+      const dto = {
+        brokerId: 'pepperstone-ctrader',
+        accountType: BrokerMode.LIVE,
+        accountId: '123456',
+        apiKey: 'fixture-credential-secret',
+      };
+      const sealed = sealRuntimeCredentialEnvelope(
+        realEncryption,
+        {
+          requestId,
+          senderInstance: sender.instanceId,
+          senderSha: sender.sourceSha,
+          recipientInstance: worker,
+          recipientSha: sourceSha,
+          generation: 3,
+          userId,
+          connectionId,
+          credentialGeneration: 0,
+        },
+        dto,
+      );
+      const query = jest
+        .fn()
+        .mockResolvedValue([{ result: { ...sealed, credentialGeneration: 0 } }]);
+      const tx = { query: jest.fn().mockResolvedValue([{ result: true }]) };
+      const transaction = jest.fn(async (fn: (manager: unknown) => Promise<void>) => fn(tx));
+      Object.assign((connectionRepo as unknown as { manager: object }).manager, {
+        query,
+        transaction,
+      });
+      connectionRepo.findOne.mockResolvedValue({
+        ...liveConnection(),
+        id: connectionId,
+        userId,
+        credentialGeneration: 0,
+      });
+      const validation = {
+        setMode: jest.fn(),
+        testConnection: jest
+          .fn()
+          .mockResolvedValue({ success: true, accountId: '123456', accountType: BrokerMode.LIVE }),
+      };
+      registry.createEphemeralAdapter.mockReturnValue(validation);
+      expect(await service.rotateManagedCredentials(connectionId, userId, requestId, sender)).toBe(
+        1,
+      );
+      expect(query.mock.calls[0][1]).toEqual([requestId, worker, sourceSha, 3, workId]);
+      expect(transaction).toHaveBeenCalledTimes(1);
+      expect(tx.query.mock.calls[0][1].slice(0, 6)).toEqual([
+        requestId,
+        worker,
+        sourceSha,
+        3,
+        workId,
+        0,
+      ]);
+      expect(JSON.stringify(tx.query.mock.calls)).not.toContain('fixture-credential-secret');
+      expect(module.get(TradingAuthorityService).bumpGeneration).toHaveBeenCalledWith(
+        userId,
+        'BROKER_CREDENTIAL_ROTATED',
+        tx,
+      );
+      expect(
+        module.get(GrantInvalidationService).invalidateUserNewExposureAuthority,
+      ).toHaveBeenCalledWith(userId, 'BROKER_CREDENTIAL_ROTATED', tx);
+      expect(connectionRepo.update).not.toHaveBeenCalled();
+    });
+
+    it('managed disconnect requires an exclusive fence and fresh flat proof; aborts before teardown', async () => {
+      const claim = { ownerInstance: 'worker', generation: 3, workId: 'work' };
+      Object.defineProperty(service, 'runtimeOrderOperations', {
+        value: { requireCurrentAccountWork: jest.fn().mockReturnValue(claim) },
+      });
+      const query = jest.fn().mockResolvedValue([{ result: true }]);
+      Object.assign((connectionRepo as unknown as { manager: object }).manager, { query });
+      const raw = jest.spyOn(service, 'readRuntimeHandoverProof').mockResolvedValue({
+        digest: 'a'.repeat(64),
+        positionCount: 1,
+        observedAt: new Date(),
+        credentialGeneration: 0,
+      });
+      await expect(
+        service.disconnectBroker('conn-1', 'user-1', undefined, 'outer'),
+      ).rejects.toMatchObject({ rejection: { code: 'BROKER_LIFECYCLE_BLOCKED' } });
+      expect(query.mock.calls[0][1]).toEqual([
+        'conn-1',
+        'user-1',
+        'worker',
+        3,
+        'work',
+        'outer',
+        'DISCONNECT_BROKER',
+      ]);
+      expect(query.mock.calls[1][1]).toEqual(['conn-1', 'worker', 3, 'work', 'ABORTED']);
+      expect(connectionRepo.update).not.toHaveBeenCalled();
+      expect(registry.releaseAdapterForConnection).not.toHaveBeenCalled();
+      raw.mockResolvedValue({
+        digest: 'a'.repeat(64),
+        positionCount: 0,
+        observedAt: new Date(),
+        credentialGeneration: 0,
+      });
+      connectionRepo.findOne.mockResolvedValue({
+        ...liveConnection(),
+        status: BrokerConnectionStatus.DISCONNECTED,
+      });
+      connectionRepo.softDelete.mockResolvedValue({ affected: 1 });
+      await service.deleteConnection('conn-1', 'user-1');
+      expect(connectionRepo.softDelete).toHaveBeenCalledWith('conn-1');
+      expect(query.mock.calls[4][1]).toEqual(['conn-1', 'worker', 3, 'work', 'COMPLETED']);
+      const calls = query.mock.calls.length;
+      connectionRepo.softDelete.mockRejectedValueOnce(Error('unknown'));
+      await expect(service.deleteConnection('conn-1', 'user-1')).rejects.toThrow(
+        'RUNTIME_OWNER_COMMAND_OUTCOME_UNKNOWN',
+      );
+      expect(query.mock.calls.length).toBe(calls + 2);
+    });
+
+    it('isolates managed nonowner position reads and refuses results if the stored credentials change', async () => {
+      const connection = { ...liveConnection(), credentialGeneration: 0 };
+      Object.defineProperty(service, 'runtimeOrderOperations', {
+        value: { hasCurrentAccountWork: jest.fn().mockReturnValue(false) },
+      });
+      Object.defineProperty(service, 'runtimeDirectory', {
+        value: {
+          identity: { instanceId: 'self', sourceSha: 'a'.repeat(40) },
+          route: jest
+            .fn()
+            .mockResolvedValue({ instanceId: 'other', sourceSha: 'b'.repeat(40), generation: 2 }),
+        },
+      });
+      connectionRepo.findOne.mockResolvedValue(connection);
+      registry.readIsolatedCTrader.mockImplementation(
+        async (_broker, _identity, _currency, _credentials, run) =>
+          run({ getOpenPositions: async () => [{ externalOrderId: 'fixture' }] }),
+      );
+      await expect(
+        service.getOpenPositionsForConnection('conn-1', 'user-1'),
+      ).resolves.toMatchObject({ positions: [{ externalOrderId: 'fixture' }] });
+      expect(registry.getAdapterForConnection).not.toHaveBeenCalled();
+      expect(registry.readIsolatedCTrader).toHaveBeenCalledTimes(1);
+      connectionRepo.findOne
+        .mockResolvedValueOnce(connection)
+        .mockResolvedValueOnce({ ...connection, credentialGeneration: 1 });
+      await expect(service.getOpenPositionsForConnection('conn-1', 'user-1')).rejects.toThrow();
+      expect(registry.getAdapterForConnection).not.toHaveBeenCalled();
+      connectionRepo.findOne.mockResolvedValue({
+        ...connection,
+        credentialRefreshLeaseOwner: 'busy',
+      });
+      await expect(service.getOpenPositionsForConnection('conn-1', 'user-1')).rejects.toThrow();
+      expect(registry.readIsolatedCTrader).toHaveBeenCalledTimes(2);
+    });
+
+    it('takes the exact local owner generation before using a cached simulator read, and never falls back on refusal', async () => {
+      const connection = connectedConnection({
+        brokerId: 'paper-broker',
+        accountType: BrokerMode.DEMO,
+        credentialGeneration: 0,
+      });
+      let inside = false;
+      const ops = {
+        hasCurrentAccountWork: jest.fn(() => inside),
+        withRoutedAccountWork: jest.fn(async (_id, _gen, run) => {
+          inside = true;
+          try {
+            return await run();
+          } finally {
+            inside = false;
+          }
+        }),
+      };
+      Object.defineProperty(service, 'runtimeOrderOperations', { value: ops });
+      const route = jest
+        .fn()
+        .mockResolvedValue({ instanceId: 'self', sourceSha: 'a'.repeat(40), generation: 7 });
+      Object.defineProperty(service, 'runtimeDirectory', {
+        value: { identity: { instanceId: 'self', sourceSha: 'a'.repeat(40) }, route },
+      });
+      connectionRepo.findOne.mockResolvedValue(connection);
+      registry.getAdapterForConnection.mockImplementation(() => {
+        expect(inside).toBe(true);
+        return {
+          setMode: jest.fn(),
+          connect: jest.fn().mockResolvedValue({ success: true }),
+          getOpenPositions: jest.fn().mockResolvedValue([]),
+        };
+      });
+      await expect(
+        service.getOpenPositionsForConnection('conn-1', 'user-1'),
+      ).resolves.toMatchObject({ positions: [] });
+      expect(ops.withRoutedAccountWork).toHaveBeenCalledWith('conn-1', 7, expect.any(Function));
+      expect(registry.getAdapterForConnection).toHaveBeenCalledTimes(1);
+      ops.withRoutedAccountWork.mockRejectedValueOnce(Error('generation changed'));
+      await expect(service.getOpenPositionsForConnection('conn-1', 'user-1')).rejects.toThrow(
+        'generation changed',
+      );
+      route.mockResolvedValue({ instanceId: 'other', sourceSha: 'b'.repeat(40), generation: 8 });
+      await expect(service.getOpenPositionsForConnection('conn-1', 'user-1')).rejects.toThrow();
+      expect(registry.getAdapterForConnection).toHaveBeenCalledTimes(1);
+      expect(registry.readIsolatedCTrader).not.toHaveBeenCalled();
+    });
+
+    it('reads exact account handover proof independently of cached adapters and rejects credential drift', async () => {
+      const connection = { ...liveConnection(), credentialGeneration: 0 };
+      const proof = { digest: 'a'.repeat(64), positionCount: 2, observedAt: new Date() };
+      connectionRepo.findOne.mockResolvedValue(connection);
+      registry.readCTraderHandoverProof.mockResolvedValue(proof);
+      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).resolves.toEqual({
+        ...proof,
+        credentialGeneration: 0,
+      });
+      expect(registry.readCTraderHandoverProof).toHaveBeenCalledWith(
+        'pepperstone-ctrader',
+        { connectionId: 'conn-1', providerAccountId: '123456', accountMode: 'LIVE' },
+        'USD',
+        expect.anything(),
+      );
+      expect(registry.getAdapterForConnection).not.toHaveBeenCalled();
+      expect(connectionRepo.update).not.toHaveBeenCalled();
+      connectionRepo.findOne
+        .mockResolvedValueOnce(connection)
+        .mockResolvedValueOnce({ ...connection, credentialGeneration: 8 });
+      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).rejects.toThrow();
+      connectionRepo.findOne.mockResolvedValue({ ...connection, brokerId: 'oanda' });
+      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).rejects.toThrow();
+      expect(registry.readCTraderHandoverProof).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not authenticate a handover candidate during a credential refresh and discards a racing proof', async () => {
+      const connection = { ...liveConnection(), credentialGeneration: 0 };
+      const leased = {
+        ...connection,
+        credentialRefreshLeaseOwner: 'fixture',
+        credentialRefreshLeaseExpiresAt: new Date(Date.now() - 1000),
+      };
+      connectionRepo.findOne.mockResolvedValue(leased);
+      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).rejects.toThrow();
+      expect(registry.readCTraderHandoverProof).not.toHaveBeenCalled();
+      connectionRepo.findOne.mockResolvedValueOnce(connection).mockResolvedValueOnce(leased);
+      registry.readCTraderHandoverProof.mockResolvedValue({
+        digest: 'a'.repeat(64),
+        positionCount: 2,
+        observedAt: new Date(),
+      });
+      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).rejects.toThrow(
+        'Runtime native identity changed during proof',
+      );
+      expect(registry.readCTraderHandoverProof).toHaveBeenCalledTimes(1);
+    });
+
+    it('permits a disconnected native account to supply read-only flat handover evidence but not exposure', async () => {
+      const connection = {
+        ...liveConnection(),
+        credentialGeneration: 0,
+        status: BrokerConnectionStatus.DISCONNECTED,
+      };
+      connectionRepo.findOne.mockResolvedValue(connection);
+      const proof = { digest: 'a'.repeat(64), positionCount: 0, observedAt: new Date() };
+      registry.readCTraderHandoverProof.mockResolvedValue(proof);
+      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).resolves.toEqual({
+        ...proof,
+        credentialGeneration: 0,
+      });
+      registry.readCTraderHandoverProof.mockResolvedValue({ ...proof, positionCount: 1 });
+      await expect(service.readRuntimeHandoverProof('conn-1', 'user-1')).rejects.toThrow();
+      expect(registry.getAdapterForConnection).not.toHaveBeenCalled();
+      expect(connectionRepo.update).not.toHaveBeenCalled();
+    });
+
     it('refreshes complete financial evidence only after a flat exact native account read', async () => {
       connectionRepo.findOne.mockResolvedValue(liveConnection());
       const adapter = adapterFixture();

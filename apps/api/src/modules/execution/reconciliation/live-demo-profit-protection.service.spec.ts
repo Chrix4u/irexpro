@@ -1,3 +1,4 @@
+import type { OrderRuntimeOperationService } from '../runtime-handover/order-runtime-operation.service';
 import { DataSource } from 'typeorm';
 import {
   LiveDemoProfitProtectionService,
@@ -55,6 +56,7 @@ describe('LiveDemoProfitProtectionService', () => {
     existingRescueAuditRows: Array<Record<string, unknown>> = [],
     fxFamilyFeeRows: Array<Record<string, unknown>> = [],
     positionOverrides: Record<string, unknown> = {},
+    runtime?: OrderRuntimeOperationService,
   ) {
     const query = jest.fn().mockImplementation(async (sql: string) => {
       if (sql.includes('fx_family_fees')) return fxFamilyFeeRows;
@@ -103,12 +105,160 @@ describe('LiveDemoProfitProtectionService', () => {
         brokerService,
         executionService,
         auditService,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        runtime,
       ),
       query,
       brokerService: brokerService as any,
       executionService: executionService as any,
     };
   }
+
+  it('does not auto-start candidate profit protection and retains explicit five-second cadence', async () => {
+    jest.useFakeTimers();
+    const prior = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const h = harness(
+        [candidate()],
+        '7.00',
+        'DEMO',
+        [],
+        '1.11340',
+        [],
+        undefined,
+        [],
+        [],
+        [],
+        'ctrader',
+        [],
+        [],
+        {},
+        {} as OrderRuntimeOperationService,
+      );
+      const run = jest.spyOn(h.service, 'runOnce').mockResolvedValue(undefined);
+      h.service.onModuleInit();
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(run).not.toHaveBeenCalled();
+      const cycle = h.service.getManagedCycle();
+      expect(cycle.intervalMs).toBe(5000);
+      await cycle.run();
+      expect(run).toHaveBeenCalledTimes(1);
+      h.service.onModuleDestroy();
+      expect(() => harness().service.getManagedCycle()).toThrow();
+    } finally {
+      process.env.NODE_ENV = prior;
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not read or mutate positions whose protection worker is owned elsewhere', async () => {
+    const runtime = {
+      canRunAccount: jest.fn().mockResolvedValue(false),
+      beginAccountWork: jest.fn(),
+      finishAccountWork: jest.fn(),
+    };
+    const h = harness(
+      [candidate()],
+      '7.00',
+      'DEMO',
+      [],
+      '1.11340',
+      [],
+      undefined,
+      [],
+      [],
+      [],
+      'ctrader',
+      [],
+      [],
+      {},
+      runtime as unknown as OrderRuntimeOperationService,
+    );
+    await h.service.runOnce();
+    expect(runtime.canRunAccount).toHaveBeenCalledWith('conn-1');
+    expect(h.brokerService.getOpenPositionsForConnection).not.toHaveBeenCalled();
+    expect(h.executionService.closeTrade).not.toHaveBeenCalled();
+  });
+  it('pins protection ownership until the broker read and all group operations finish, even on failure', async () => {
+    const claim = { connectionId: 'conn-1', generation: 1, workId: 'fixture-work' };
+    const runtime = {
+      canRunAccount: jest.fn().mockResolvedValue(true),
+      beginAccountWork: jest.fn().mockResolvedValue(claim),
+      runClaimedAccountWork: jest.fn(async (_claim, run) => run()),
+      finishAccountWork: jest.fn().mockResolvedValue(undefined),
+    };
+    const h = harness(
+      [candidate()],
+      '7.00',
+      'DEMO',
+      [],
+      '1.11340',
+      [],
+      undefined,
+      [],
+      [],
+      [],
+      'ctrader',
+      [],
+      [],
+      {},
+      runtime as unknown as OrderRuntimeOperationService,
+    );
+    h.brokerService.getOpenPositionsForConnection.mockImplementationOnce(async () => {
+      expect(runtime.beginAccountWork).toHaveBeenCalledWith('conn-1');
+      expect(runtime.runClaimedAccountWork).toHaveBeenCalledWith(claim, expect.any(Function));
+      expect(runtime.finishAccountWork).not.toHaveBeenCalled();
+      throw Error('native read failed');
+    });
+    await h.service.runOnce();
+    expect(h.brokerService.getOpenPositionsForConnection).toHaveBeenCalledTimes(1);
+    expect(runtime.finishAccountWork).toHaveBeenCalledWith(claim);
+  });
+  it('keeps the exact managed group claim during pending shadow observer work', async () => {
+    const claim = { connectionId: 'conn-1', generation: 1, workId: 'fixture-work' };
+    const runtime = {
+      canRunAccount: jest.fn().mockResolvedValue(true),
+      beginAccountWork: jest.fn().mockResolvedValue(claim),
+      runClaimedAccountWork: jest.fn(async (_claim, run) => run()),
+      finishAccountWork: jest.fn().mockResolvedValue(undefined),
+    };
+    const h = harness(
+      [candidate()],
+      '7.00',
+      'LIVE',
+      [],
+      '1.11340',
+      [],
+      undefined,
+      [],
+      [],
+      [],
+      'ctrader',
+      [],
+      [],
+      {},
+      runtime as unknown as OrderRuntimeOperationService,
+    );
+    let complete!: () => void;
+    let entered!: () => void;
+    const ready = new Promise<void>((resolve) => (entered = resolve));
+    const pending = new Promise<void>((resolve) => (complete = resolve));
+    const observePosition = jest.fn(async () => {
+      entered();
+      await pending;
+    });
+    Object.defineProperty(h.service, 'apgIntegration', { value: { observePosition } });
+    const run = h.service.runOnce();
+    await ready;
+    expect(runtime.finishAccountWork).not.toHaveBeenCalled();
+    complete();
+    await run;
+    expect(runtime.finishAccountWork).toHaveBeenCalledWith(claim);
+  });
 
   it('rescues only a verified owner DEMO Confirmed Reversal loss after a 0.34R peak', async () => {
     const previousOwner = process.env.VPS_FOREX_SCANNER_USER_ID;

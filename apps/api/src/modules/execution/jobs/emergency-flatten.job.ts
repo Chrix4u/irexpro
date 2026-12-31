@@ -1,5 +1,9 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  MANAGED_EMERGENCY_TARGETS,
+  ManagedEmergencyTargetService,
+} from '../runtime-handover/managed-emergency-target.service';
 import type { Job } from 'bullmq';
 import { ExecutionService } from '../execution.service';
 
@@ -28,13 +32,20 @@ export { EMERGENCY_FLATTEN_JOB, EMERGENCY_FLATTEN_QUEUE };
 export class EmergencyFlattenJob extends WorkerHost {
   private readonly logger = new Logger(EmergencyFlattenJob.name);
 
-  constructor(private readonly executionService: ExecutionService) {
+  constructor(
+    private readonly executionService: ExecutionService,
+    @Optional()
+    @Inject(MANAGED_EMERGENCY_TARGETS)
+    private readonly managedEmergencyTargets?: ManagedEmergencyTargetService,
+  ) {
     super();
   }
 
   async process(
     job: Job<{ userId: string; reason: string }>,
   ): Promise<{ closed: number; failed: number; total: number }> {
+    if (this.managedEmergencyTargets)
+      throw new Error('Managed emergency targets cannot consume the legacy fleet-wide queue');
     const { userId, reason } = job.data;
     this.logger.warn(
       `Durable emergency flatten for user ${userId} (attempt ${job.attemptsMade + 1}, ` +

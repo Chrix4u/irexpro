@@ -803,6 +803,9 @@ async function main() {
       "CreateAtiStores1796400000000",
       "CreateF6bShadowEvidence1798500000000",
       "AddProviderQuoteHistoricalFinalization1798700000000",
+      // Additive, deliberately unseeded handover foundation. No existing
+      // account is authorized for overlapping workers by this migration.
+      "CreateAccountRuntimeHandover1798800000000",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),
@@ -930,6 +933,165 @@ async function main() {
       JSON.stringify(f6bTrigger.rows.map((row) => row.tgname)) ===
         JSON.stringify(["trg_f6b_shadow_append_only"]),
       "F6B SHADOW append-only trigger must be enabled",
+    );
+    const runtimeHandover = await migratedSnapshot.query(`
+      SELECT (SELECT count(*)::int FROM trading.account_runtime_ownership) AS ownership_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_operation_receipts) AS operation_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_work_claims) AS work_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_lifecycle_receipts) AS lifecycle_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_demo_stop_resolutions) AS stop_resolution_rows,
+             to_regprocedure('trading.has_unresolved_runtime_demo_stop(uuid)') IS NOT NULL AS stop_obligation_present,
+             to_regprocedure('trading.runtime_demo_stop_obligation_ids(uuid)') IS NOT NULL AS stop_obligation_ids_present,
+             to_regprocedure('trading.reconcile_runtime_demo_stop_obligation(uuid,uuid,text,bigint,uuid,uuid,bigint,uuid)') IS NOT NULL AS stop_resolution_present,
+             to_regprocedure('trading.authorize_managed_owner_credential_refresh(uuid,uuid,uuid,text,bigint,uuid,integer)') IS NOT NULL AS owner_refresh_authority_present,
+             to_regprocedure('trading.authorize_managed_initial_credential_refresh(uuid,uuid,uuid,text,bigint,uuid,integer)') IS NOT NULL AS initial_refresh_authority_present,
+             (SELECT count(*)::int FROM trading.account_runtime_credential_rotations) AS rotation_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_unassigned_credential_rotations) AS unassigned_rotation_rows,
+             to_regprocedure('trading.eligible_managed_unassigned_credential_rotation(uuid,uuid,uuid,text,integer)') IS NOT NULL AS unassigned_rotation_eligible,
+             to_regprocedure('trading.commit_managed_unassigned_credential_rotation(uuid,uuid,uuid,uuid,text,integer,text,text,text,text)') IS NOT NULL AS unassigned_rotation_commit,
+             to_regprocedure('trading.enqueue_runtime_credential_rotation(uuid,uuid,text,uuid,text,bigint,uuid,uuid,integer,text,text,text,text)') IS NOT NULL AS rotation_enqueue_present,
+             to_regprocedure('trading.consume_runtime_credential_rotation(uuid,uuid,text,bigint,uuid)') IS NOT NULL AS rotation_consume_present,
+             to_regprocedure('trading.commit_runtime_credential_rotation(uuid,uuid,text,bigint,uuid,integer,text,text,text,text)') IS NOT NULL AS rotation_commit_present,
+             to_regprocedure('trading.purge_expired_runtime_credential_rotations(uuid,text)') IS NOT NULL AS rotation_purge_present,
+             to_regprocedure('trading.begin_account_runtime_lifecycle(uuid,uuid,uuid,bigint,uuid,uuid,text)') IS NOT NULL AS lifecycle_begin_present,
+             to_regprocedure('trading.confirm_account_runtime_lifecycle_flat(uuid,uuid,bigint,uuid,text,timestamp with time zone,integer,integer)') IS NOT NULL AS lifecycle_confirm_present,
+             to_regprocedure('trading.finish_account_runtime_lifecycle(uuid,uuid,bigint,uuid,text)') IS NOT NULL AS lifecycle_finish_present,
+             (SELECT count(*)::int FROM trading.account_runtime_workers) AS worker_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_bootstrap_receipts) AS bootstrap_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_emergency_targets) AS emergency_target_rows,
+             to_regprocedure('trading.capture_runtime_emergency_targets(uuid,bigint)') IS NOT NULL AS emergency_capture_present,
+             to_regprocedure('trading.claim_runtime_emergency_target(uuid,uuid,bigint,uuid,uuid)') IS NOT NULL AS emergency_claim_present,
+             to_regprocedure('trading.finish_runtime_emergency_target(uuid,uuid,bigint,uuid,uuid)') IS NOT NULL AS emergency_finish_present,
+             to_regprocedure('trading.settle_terminal_runtime_emergency_target(uuid,uuid,bigint,uuid)') IS NOT NULL AS emergency_settle_present,
+             to_regprocedure('trading.register_account_runtime_worker(uuid,text)') IS NOT NULL AS worker_register_present,
+             (SELECT count(*)::int FROM trading.account_runtime_control_plane) AS control_plane_rows,
+             to_regprocedure('trading.enable_managed_control_plane(uuid,text,bigint,uuid)') IS NOT NULL AS control_plane_enable,
+             to_regprocedure('trading.transfer_managed_control_plane(uuid,bigint,uuid,text)') IS NOT NULL AS control_plane_transfer,
+             to_regprocedure('trading.heartbeat_account_runtime_worker(uuid,text)') IS NOT NULL AS worker_heartbeat_present,
+             to_regprocedure('trading.retire_account_runtime_worker(uuid,text)') IS NOT NULL AS worker_retire_present,
+             to_regprocedure('trading.route_account_runtime_owner(uuid,uuid)') IS NOT NULL AS worker_route_present,
+             to_regprocedure('trading.bootstrap_flat_account_runtime(uuid,uuid,text,bigint,uuid,text,timestamp with time zone,integer,integer)') IS NOT NULL AS worker_bootstrap_present,
+             to_regprocedure('trading.prepare_account_runtime_handover(uuid,uuid,bigint,uuid,text,text,timestamp with time zone,integer)') IS NOT NULL AS credential_prepare_present,
+             EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='trading' AND table_name='account_runtime_ownership' AND column_name='candidate_credential_generation' AND data_type='integer') AS credential_binding_present,
+             (SELECT count(*)::int FROM trading.account_runtime_new_accounts) AS new_account_rows,
+             to_regprocedure('trading.claim_managed_new_accounts(uuid,text,bigint)') IS NOT NULL AS new_account_claim_present,
+             to_regprocedure('trading.request_managed_new_account_connect(uuid,uuid,uuid,text,uuid)') IS NOT NULL AS new_account_connect_request_present,
+             to_regprocedure('trading.begin_managed_new_account_connect_dispatch(uuid,uuid,uuid,text,bigint,uuid)') IS NOT NULL AS new_account_connect_dispatch_present,
+             to_regprocedure('trading.finish_managed_new_account_connect(uuid,uuid,uuid,text,bigint,uuid,text)') IS NOT NULL AS new_account_connect_finish_present,
+             to_regprocedure('trading.admit_managed_new_account(uuid,uuid,uuid,text,bigint,integer,text,timestamp with time zone,integer)') IS NOT NULL AS new_account_admit_present,
+             to_regprocedure('trading.is_uninitialized_new_paper_account(uuid)') IS NOT NULL AS paper_init_proof_present,
+             EXISTS(SELECT 1 FROM information_schema.triggers WHERE event_object_schema='broker' AND event_object_table='broker_connections' AND trigger_name='stage_managed_new_account' AND event_manipulation='INSERT') AS new_account_stage_present,
+             to_regprocedure('trading.lock_paper_runtime_proof(uuid)') IS NOT NULL AS paper_proof_present,
+             (SELECT count(*)::int FROM trading.account_runtime_paper_dispatches) AS paper_dispatch_rows,
+             to_regprocedure('trading.reserve_paper_order_runtime_operation(uuid,uuid,bigint,uuid,text)') IS NOT NULL AS paper_reserve_present,
+             to_regprocedure('trading.claim_paper_order_runtime_dispatch(uuid,uuid,bigint,uuid,uuid,text,jsonb)') IS NOT NULL AS paper_claim_present,
+             (SELECT count(*)::int FROM trading.account_runtime_paper_outcomes) AS paper_outcome_rows,
+             to_regprocedure('trading.commit_paper_runtime_outcome(uuid,uuid,bigint,uuid,uuid,jsonb)') IS NOT NULL AS paper_commit_present,
+             to_regprocedure('trading.settle_paper_order_runtime_operation(uuid,uuid,bigint,uuid)') IS NOT NULL AS paper_settle_present,
+             (SELECT count(*)::int FROM trading.account_runtime_manual_close_commands) AS manual_close_rows,
+             to_regprocedure('trading.enqueue_runtime_manual_close(uuid,uuid,text,uuid,text,bigint,uuid,uuid,uuid,boolean)') IS NOT NULL AS manual_close_enqueue,
+             to_regprocedure('trading.claim_runtime_manual_close(uuid,uuid,text,bigint)') IS NOT NULL AS manual_close_claim,
+             to_regprocedure('trading.finish_runtime_manual_close(uuid,uuid,text,bigint,text,jsonb)') IS NOT NULL AS manual_close_finish,
+             (SELECT count(*)::int FROM trading.account_runtime_owner_commands) AS owner_command_rows,
+             to_regprocedure('trading.enqueue_runtime_owner_command(uuid,uuid,text,uuid,text,bigint,uuid,uuid,text,uuid,text)') IS NOT NULL AS owner_command_enqueue,
+             to_regprocedure('trading.claim_runtime_owner_command(uuid,uuid,text,bigint)') IS NOT NULL AS owner_command_claim,
+             to_regprocedure('trading.finish_runtime_owner_command(uuid,uuid,text,bigint,text,jsonb)') IS NOT NULL AS owner_command_finish,
+             EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='trading' AND table_name='account_runtime_ownership' AND column_name='provider_kind' AND is_nullable='NO') AS provider_kind_present,
+             (SELECT count(*)::int FROM trading.account_runtime_protection_repairs) AS repair_rows,
+             to_regprocedure('trading.reserve_protection_runtime_repair(uuid,uuid,bigint,uuid,uuid,numeric,numeric,jsonb)') IS NOT NULL AS repair_reserve_present,
+             to_regprocedure('trading.reserve_demo_positive_stop_runtime(uuid,uuid,bigint,uuid,uuid,integer,jsonb)') IS NOT NULL AS positive_stop_reserve_present,
+             to_regprocedure('trading.claim_demo_positive_stop_runtime(uuid,uuid,bigint,uuid,text,numeric,numeric,jsonb)') IS NOT NULL AS positive_stop_claim_present,
+             to_regprocedure('trading.claim_protection_runtime_repair(uuid,uuid,bigint,uuid,text,numeric,numeric,jsonb)') IS NOT NULL AS repair_claim_present,
+             to_regprocedure('trading.defer_protection_runtime_repair(uuid,uuid,bigint,uuid)') IS NOT NULL AS repair_defer_present,
+             to_regprocedure('trading.settle_protection_runtime_repair(uuid,uuid,bigint,uuid,jsonb)') IS NOT NULL AS repair_settle_present,
+             to_regprocedure('trading.begin_account_runtime_work(uuid,uuid,bigint,uuid)') IS NOT NULL AS begin_work_present,
+             to_regprocedure('trading.finish_account_runtime_work(uuid,uuid,bigint,uuid)') IS NOT NULL AS finish_work_present,
+             to_regprocedure('trading.reserve_order_runtime_operation(uuid,uuid,bigint,uuid,text)') IS NOT NULL AS reserve_order_present,
+             to_regprocedure('trading.defer_order_runtime_settlement(uuid,uuid,bigint,uuid)') IS NOT NULL AS defer_order_present,
+             to_regprocedure('trading.settle_order_runtime_operation(uuid,uuid,bigint,uuid)') IS NOT NULL AS settle_order_present,
+             to_regprocedure('trading.claim_account_runtime_operation_dispatch(uuid,uuid,bigint,uuid)') IS NOT NULL AS dispatch_claim_present,
+             to_regprocedure('trading.claim_bound_order_runtime_dispatch(uuid,uuid,bigint,uuid,text,jsonb)') IS NOT NULL AS bound_claim_present,
+             to_regprocedure('trading.transfer_account_runtime_handover(uuid,uuid,bigint,uuid,text,timestamp with time zone,integer)') IS NOT NULL AS transfer_present
+    `);
+    assert(
+      runtimeHandover.rows[0].ownership_rows === 0 &&
+        runtimeHandover.rows[0].operation_rows === 0 &&
+        runtimeHandover.rows[0].work_rows === 0 &&
+        runtimeHandover.rows[0].lifecycle_rows === 0 &&
+        runtimeHandover.rows[0].stop_resolution_rows === 0 &&
+        runtimeHandover.rows[0].stop_obligation_present === true &&
+        runtimeHandover.rows[0].stop_obligation_ids_present === true &&
+        runtimeHandover.rows[0].stop_resolution_present === true &&
+        runtimeHandover.rows[0].owner_refresh_authority_present === true &&
+        runtimeHandover.rows[0].initial_refresh_authority_present === true &&
+        runtimeHandover.rows[0].rotation_rows === 0 &&
+        runtimeHandover.rows[0].unassigned_rotation_rows === 0 &&
+        runtimeHandover.rows[0].unassigned_rotation_eligible === true &&
+        runtimeHandover.rows[0].unassigned_rotation_commit === true &&
+        runtimeHandover.rows[0].rotation_enqueue_present === true &&
+        runtimeHandover.rows[0].rotation_consume_present === true &&
+        runtimeHandover.rows[0].rotation_commit_present === true &&
+        runtimeHandover.rows[0].rotation_purge_present === true &&
+        runtimeHandover.rows[0].lifecycle_begin_present === true &&
+        runtimeHandover.rows[0].lifecycle_confirm_present === true &&
+        runtimeHandover.rows[0].lifecycle_finish_present === true &&
+        runtimeHandover.rows[0].worker_rows === 0 &&
+        runtimeHandover.rows[0].bootstrap_rows === 0 &&
+        runtimeHandover.rows[0].emergency_target_rows === 0 &&
+        runtimeHandover.rows[0].emergency_capture_present === true &&
+        runtimeHandover.rows[0].emergency_claim_present === true &&
+        runtimeHandover.rows[0].emergency_finish_present === true &&
+        runtimeHandover.rows[0].emergency_settle_present === true &&
+        runtimeHandover.rows[0].worker_register_present === true &&
+        runtimeHandover.rows[0].control_plane_rows === 0 &&
+        runtimeHandover.rows[0].control_plane_enable === true &&
+        runtimeHandover.rows[0].control_plane_transfer === true &&
+        runtimeHandover.rows[0].worker_heartbeat_present === true &&
+        runtimeHandover.rows[0].worker_retire_present === true &&
+        runtimeHandover.rows[0].worker_route_present === true &&
+        runtimeHandover.rows[0].worker_bootstrap_present === true &&
+        runtimeHandover.rows[0].credential_prepare_present === true &&
+        runtimeHandover.rows[0].credential_binding_present === true &&
+        runtimeHandover.rows[0].new_account_rows === 0 &&
+        runtimeHandover.rows[0].new_account_claim_present === true &&
+        runtimeHandover.rows[0].new_account_connect_request_present === true &&
+        runtimeHandover.rows[0].new_account_connect_dispatch_present === true &&
+        runtimeHandover.rows[0].new_account_connect_finish_present === true &&
+        runtimeHandover.rows[0].new_account_admit_present === true &&
+        runtimeHandover.rows[0].paper_init_proof_present === true &&
+        runtimeHandover.rows[0].new_account_stage_present === true &&
+        runtimeHandover.rows[0].paper_proof_present === true &&
+        runtimeHandover.rows[0].paper_dispatch_rows === 0 &&
+        runtimeHandover.rows[0].paper_reserve_present === true &&
+        runtimeHandover.rows[0].paper_claim_present === true &&
+        runtimeHandover.rows[0].paper_outcome_rows === 0 &&
+        runtimeHandover.rows[0].paper_commit_present === true &&
+        runtimeHandover.rows[0].paper_settle_present === true &&
+        runtimeHandover.rows[0].manual_close_rows === 0 &&
+        runtimeHandover.rows[0].manual_close_enqueue === true &&
+        runtimeHandover.rows[0].manual_close_claim === true &&
+        runtimeHandover.rows[0].manual_close_finish === true &&
+        runtimeHandover.rows[0].owner_command_rows === 0 &&
+        runtimeHandover.rows[0].owner_command_enqueue === true &&
+        runtimeHandover.rows[0].owner_command_claim === true &&
+        runtimeHandover.rows[0].owner_command_finish === true &&
+        runtimeHandover.rows[0].provider_kind_present === true &&
+        runtimeHandover.rows[0].repair_rows === 0 &&
+        runtimeHandover.rows[0].repair_reserve_present === true &&
+        runtimeHandover.rows[0].positive_stop_reserve_present === true &&
+        runtimeHandover.rows[0].positive_stop_claim_present === true &&
+        runtimeHandover.rows[0].repair_claim_present === true &&
+        runtimeHandover.rows[0].repair_defer_present === true &&
+        runtimeHandover.rows[0].repair_settle_present === true &&
+        runtimeHandover.rows[0].begin_work_present === true &&
+        runtimeHandover.rows[0].finish_work_present === true &&
+        runtimeHandover.rows[0].reserve_order_present === true &&
+        runtimeHandover.rows[0].defer_order_present === true &&
+        runtimeHandover.rows[0].settle_order_present === true &&
+        runtimeHandover.rows[0].dispatch_claim_present === true &&
+        runtimeHandover.rows[0].bound_claim_present === true &&
+        runtimeHandover.rows[0].transfer_present === true,
+      "runtime handover additive migration must remain unseeded with exact guarded functions",
     );
     await migratedSnapshot.end();
     assert(

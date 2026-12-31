@@ -59,6 +59,73 @@ describe('BrokerAdapterRegistry', () => {
     registry = new BrokerAdapterRegistry();
   });
 
+  it('requires the installed mutation guard for all connection-scoped writes, but not native reads', async () => {
+    const raw = makeAdapter('ctrader', 'cTrader session');
+    const authorize = jest.fn().mockRejectedValue(new Error('not owner'));
+    const guarded = new BrokerAdapterRegistry({ authorize });
+    guarded.register(makeAdapter('ctrader', 'cTrader'), () => raw);
+    const adapter = guarded.getAdapterForConnection('fixture-connection', 'ctrader');
+    await adapter.getOpenPositions();
+    expect(raw.getOpenPositions).toHaveBeenCalledTimes(1);
+    const calls = [
+      () => adapter.placeOrder({} as never),
+      () => adapter.modifyOrder('p', {}),
+      () => adapter.closeOrder('p'),
+      () => adapter.closeAllOrders(),
+    ];
+    for (const call of calls) await expect(call()).rejects.toThrow('not owner');
+    expect(authorize.mock.calls).toEqual([
+      ['fixture-connection', 'placeOrder', [{}]],
+      ['fixture-connection', 'modifyOrder', ['p', {}]],
+      ['fixture-connection', 'closeOrder', ['p']],
+      ['fixture-connection', 'closeAllOrders', []],
+    ]);
+    for (const method of [raw.placeOrder, raw.modifyOrder, raw.closeOrder, raw.closeAllOrders])
+      expect(method).not.toHaveBeenCalled();
+    authorize.mockResolvedValue(undefined);
+    await adapter.closeOrder('p');
+    expect(raw.closeOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not pass changed order terms to the broker after the asynchronous guard check', async () => {
+    const raw = makeAdapter('ctrader', 'cTrader session');
+    let release!: () => void;
+    const authorize = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const guarded = new BrokerAdapterRegistry({ authorize });
+    guarded.register(makeAdapter('ctrader', 'cTrader'), () => raw);
+    const adapter = guarded.getAdapterForConnection('fixture-connection', 'ctrader');
+    const request = { lotSize: '0.05' } as never as { lotSize: string };
+    const result = adapter.placeOrder(request as never);
+    request.lotSize = '5.00';
+    release();
+    await result;
+    expect(authorize.mock.calls).toHaveLength(1);
+    expect(raw.placeOrder).toHaveBeenCalledWith({ lotSize: '0.05' });
+  });
+
+  it('denies unscoped mutation on root and ephemeral adapters when a guard is installed', async () => {
+    const root = makeAdapter('ctrader', 'cTrader');
+    const raw = makeAdapter('ctrader', 'ephemeral');
+    const authorize = jest.fn().mockRejectedValue(new Error('unscoped'));
+    const guarded = new BrokerAdapterRegistry({ authorize });
+    guarded.register(root, () => raw);
+    await expect(guarded.getAdapter('ctrader').closeAllOrders()).rejects.toThrow('unscoped');
+    await expect(guarded.createEphemeralAdapter('ctrader').closeOrder('p')).rejects.toThrow(
+      'unscoped',
+    );
+    expect(authorize.mock.calls).toEqual([
+      [null, 'closeAllOrders', []],
+      [null, 'closeOrder', ['p']],
+    ]);
+    expect(root.closeAllOrders).not.toHaveBeenCalled();
+    expect(raw.closeOrder).not.toHaveBeenCalled();
+  });
+
   it('registers and retrieves an adapter by brokerId', () => {
     const adapter = makeAdapter('metatrader5', 'MetaTrader 5');
     registry.register(adapter);
@@ -427,6 +494,143 @@ describe('BrokerModule — connection-scoped cTrader adapter factory wiring', ()
     }
   });
 
+  it('isolates ordinary native reads, never exposes adapter mutation or a live escaped callback', async () => {
+    const identity = {
+      connectionId: 'conn-read',
+      providerAccountId: '123456',
+      accountMode: 'LIVE' as const,
+    };
+    const connect = jest.spyOn(CTraderAdapter.prototype, 'connect').mockResolvedValue({
+      success: true,
+      accountId: '123456',
+      accountType: BrokerMode.LIVE,
+      currency: 'USD',
+      serverTime: new Date(),
+    });
+    const read = jest.spyOn(CTraderAdapter.prototype, 'getOpenPositions').mockResolvedValue([]);
+    const dispose = jest.spyOn(CTraderAdapter.prototype, 'disconnect').mockResolvedValue(undefined);
+    const cached = registry.getAdapterForConnection('conn-read', 'pepperstone-ctrader');
+    let escaped: (() => Promise<unknown>) | undefined;
+    try {
+      await expect(
+        registry.readIsolatedCTrader(
+          'pepperstone-ctrader',
+          identity,
+          'USD',
+          { accountId: '123456' },
+          async (capability) => {
+            expect(Object.isFrozen(capability)).toBe(true);
+            expect('placeOrder' in capability).toBe(false);
+            expect('connect' in capability).toBe(false);
+            expect('disconnect' in capability).toBe(false);
+            escaped = capability.getOpenPositions;
+            return capability.getOpenPositions();
+          },
+        ),
+      ).resolves.toEqual([]);
+      expect(registry.getAdapterForConnection('conn-read', 'pepperstone-ctrader')).toBe(cached);
+      expect(dispose).toHaveBeenCalledTimes(1);
+      await expect(escaped!()).rejects.toThrow();
+      expect(read).toHaveBeenCalledTimes(1);
+      connect.mockResolvedValueOnce({
+        success: true,
+        accountId: 'other',
+        accountType: BrokerMode.LIVE,
+        currency: 'USD',
+        serverTime: new Date(),
+      });
+      await expect(
+        registry.readIsolatedCTrader(
+          'pepperstone-ctrader',
+          identity,
+          'USD',
+          { accountId: '123456' },
+          (capability) => capability.getOpenPositions(),
+        ),
+      ).rejects.toThrow();
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(dispose).toHaveBeenCalledTimes(2);
+    } finally {
+      connect.mockRestore();
+      read.mockRestore();
+      dispose.mockRestore();
+    }
+  });
+
+  it('native handover proof uses a new transport per read, preserves cached execution session and always disposes', async () => {
+    const identity = {
+      connectionId: 'conn-proof',
+      providerAccountId: '123456',
+      accountMode: 'LIVE' as const,
+    };
+    const contextClients: unknown[] = [];
+    const connect = jest
+      .spyOn(CTraderAdapter.prototype, 'connect')
+      .mockImplementation(async function (this: CTraderAdapter) {
+        contextClients.push((this as unknown as { client: unknown }).client);
+        return {
+          success: true,
+          accountId: '123456',
+          accountType: BrokerMode.LIVE,
+          currency: 'USD',
+          serverTime: new Date(),
+        };
+      });
+    const proof = { digest: 'a'.repeat(64), positionCount: 1, observedAt: new Date() };
+    const read = jest
+      .spyOn(CTraderAdapter.prototype, 'readNativeHandoverProof')
+      .mockResolvedValue(proof);
+    const dispose = jest.spyOn(CTraderAdapter.prototype, 'disconnect').mockResolvedValue(undefined);
+    const cached = registry.getAdapterForConnection('conn-proof', 'pepperstone-ctrader');
+    try {
+      await expect(
+        registry.readCTraderHandoverProof('pepperstone-ctrader', identity, 'USD', {
+          accountId: '123456',
+          apiKey: 'synthetic',
+        }),
+      ).resolves.toEqual(proof);
+      await expect(
+        registry.readCTraderHandoverProof('pepperstone-ctrader', identity, 'USD', {
+          accountId: '123456',
+          apiKey: 'synthetic',
+        }),
+      ).resolves.toEqual(proof);
+      expect(contextClients).toHaveLength(2);
+      expect(contextClients[0]).not.toBe(ctraderClientStub);
+      expect(contextClients[1]).not.toBe(contextClients[0]);
+      expect(registry.getAdapterForConnection('conn-proof', 'pepperstone-ctrader')).toBe(cached);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(dispose).toHaveBeenCalledTimes(2);
+      connect.mockResolvedValueOnce({
+        success: true,
+        accountId: 'wrong',
+        accountType: BrokerMode.LIVE,
+        currency: 'USD',
+        serverTime: new Date(),
+      });
+      await expect(
+        registry.readCTraderHandoverProof('pepperstone-ctrader', identity, 'USD', {
+          accountId: '123456',
+          apiKey: 'synthetic',
+        }),
+      ).rejects.toThrow();
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(dispose).toHaveBeenCalledTimes(3);
+      read.mockRejectedValueOnce(new Error('synthetic proof unavailable'));
+      await expect(
+        registry.readCTraderHandoverProof('pepperstone-ctrader', identity, 'USD', {
+          accountId: '123456',
+          apiKey: 'synthetic',
+        }),
+      ).rejects.toThrow();
+      expect(dispose).toHaveBeenCalledTimes(4);
+    } finally {
+      connect.mockRestore();
+      read.mockRestore();
+      dispose.mockRestore();
+    }
+  });
+
   it('cTrader family aliases share the canonical factory, NEVER a mutable adapter object', () => {
     const root = registry.getAdapter('ctrader');
     expect(root).toBeInstanceOf(CTraderAdapter);
@@ -516,5 +720,55 @@ describe('BrokerModule — connection-scoped cTrader adapter factory wiring', ()
         .map((b) => b.brokerId)
         .sort(),
     ).toEqual(['ctrader', 'direct-mt5', 'metatrader5', 'oanda', 'paper-broker']);
+  });
+});
+
+describe('managed PAPER adapter cache generation', () => {
+  it('blocks unowned and stale cached reads before simulator mutation, creates a fresh cache on generation advance', async () => {
+    let generation: number | null = null;
+    const guard = { authorize: jest.fn() };
+    const operation = {
+      guard,
+      requireCurrentAccountWork: jest.fn((id: string) => {
+        if (generation === null || id !== 'paper-connection') throw new Error('not owner');
+        return { connectionId: id, generation };
+      }),
+    };
+    const registry = new BrokerAdapterRegistry(guard as never, operation as never);
+    const readA = jest.fn().mockResolvedValue([]);
+    const readB = jest.fn().mockResolvedValue([]);
+    const make = jest
+      .fn()
+      .mockImplementationOnce(() => ({
+        ...makeAdapter('paper-broker', 'PAPER'),
+        getOpenPositions: readA,
+      }))
+      .mockImplementationOnce(() => ({
+        ...makeAdapter('paper-broker', 'PAPER'),
+        getOpenPositions: readB,
+      }));
+    registry.register(makeAdapter('paper-broker', 'PAPER'), make);
+    expect(() => registry.getAdapterForConnection('paper-connection', 'paper-broker')).toThrow();
+    expect(make).not.toHaveBeenCalled();
+    generation = 1;
+    const wrongGuard = new BrokerAdapterRegistry(
+      { authorize: jest.fn() } as never,
+      operation as never,
+    );
+    wrongGuard.register(makeAdapter('paper-broker', 'PAPER'), make);
+    expect(() => wrongGuard.getAdapterForConnection('paper-connection', 'paper-broker')).toThrow();
+    expect(make).not.toHaveBeenCalled();
+    const first = registry.getAdapterForConnection('paper-connection', 'paper-broker');
+    await first.getOpenPositions();
+    expect(readA).toHaveBeenCalledTimes(1);
+    generation = null;
+    expect(() => first.getOpenPositions()).toThrow();
+    generation = 2;
+    const second = registry.getAdapterForConnection('paper-connection', 'paper-broker');
+    expect(second).not.toBe(first);
+    expect(() => first.getOpenPositions()).toThrow();
+    await second.getOpenPositions();
+    expect(readA).toHaveBeenCalledTimes(1);
+    expect(readB).toHaveBeenCalledTimes(1);
   });
 });

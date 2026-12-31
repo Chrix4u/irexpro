@@ -47,7 +47,8 @@ jest.mock('@nestjs/bullmq', () => {
 import { Test, TestingModule } from '@nestjs/testing';
 import { Logger } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { BrokerHealthCheckJob } from './broker-health-check.job';
+import { BrokerHealthCheckJob, BrokerHealthCheckCycle } from './broker-health-check.job';
+import type { OrderRuntimeOperationService } from '../../execution/runtime-handover/order-runtime-operation.service';
 import { BrokerService } from '../broker.service';
 import { BrokerLinkOutboxService } from '../services/broker-link-outbox.service';
 import { BrokerConnection } from '../entities/broker-connection.entity';
@@ -74,6 +75,7 @@ describe('BrokerHealthCheckJob', () => {
     module = await Test.createTestingModule({
       providers: [
         BrokerHealthCheckJob,
+        BrokerHealthCheckCycle,
         { provide: BrokerService, useFactory: mockBrokerService },
         {
           provide: getRepositoryToken(BrokerConnection),
@@ -95,6 +97,60 @@ describe('BrokerHealthCheckJob', () => {
 
   afterEach(async () => {
     await module.close();
+  });
+
+  it('managed health checks only owned accounts under durable work and never sweeps global outbox', async () => {
+    const outbox = { sweep: jest.fn() };
+    const runtime = {
+      canRunAccount: jest.fn().mockImplementation(async (id) => id === 'conn-1'),
+      withAccountWork: jest.fn().mockImplementation(async (_id, run) => run()),
+    };
+    connectionRepo.find
+      .mockResolvedValueOnce([
+        { id: 'conn-1', brokerId: 'ctrader', accountId: 'fixture-1' },
+        { id: 'conn-2', brokerId: 'ctrader', accountId: 'fixture-2' },
+      ])
+      .mockResolvedValueOnce([]);
+    brokerService.healthCheck.mockResolvedValue(true);
+    const cycle = new BrokerHealthCheckCycle(
+      brokerService as never,
+      connectionRepo as never,
+      outbox as never,
+      runtime as unknown as OrderRuntimeOperationService,
+    );
+    await expect(
+      new BrokerHealthCheckJob(cycle).process({ id: 'legacy' } as never),
+    ).rejects.toThrow();
+    expect(await cycle.runManagedCycle()).toEqual({ checked: 1, failed: 0 });
+    expect(runtime.withAccountWork).toHaveBeenCalledWith('conn-1', expect.any(Function));
+    expect(brokerService.healthCheck).toHaveBeenCalledTimes(1);
+    expect(brokerService.healthCheck).toHaveBeenCalledWith('conn-1');
+    expect(outbox.sweep).not.toHaveBeenCalled();
+  });
+  it('managed recovery never reconnects after ownership admission races', async () => {
+    const runtime = {
+      canRunAccount: jest.fn().mockResolvedValue(true),
+      withAccountWork: jest.fn().mockRejectedValue(new Error('generation changed')),
+    };
+    connectionRepo.find.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      {
+        id: 'conn-1',
+        userId: 'user-1',
+        authorizationStatus: 'SUSPENDED',
+        consecutiveFailureCount: 3,
+        lastErrorMessage: 'fixture timeout',
+        updatedAt: new Date(Date.now() - 600000),
+      },
+    ]);
+    const cycle = new BrokerHealthCheckCycle(
+      brokerService as never,
+      connectionRepo as never,
+      { sweep: jest.fn() } as never,
+      runtime as unknown as OrderRuntimeOperationService,
+    );
+    await cycle.runManagedCycle();
+    expect(runtime.withAccountWork).toHaveBeenCalledWith('conn-1', expect.any(Function));
+    expect(brokerService.connectBroker).not.toHaveBeenCalled();
   });
 
   it('returns zero counts when no active connections exist', async () => {

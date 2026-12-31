@@ -7,6 +7,8 @@ import {
   HttpCode,
   HttpStatus,
   Logger,
+  Optional,
+  ServiceUnavailableException,
   Param,
   ParseUUIDPipe,
   Post,
@@ -14,6 +16,9 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ModuleRef } from '@nestjs/core';
+import { AccountRuntimeWorkerDirectory } from '../execution/runtime-handover/account-runtime-worker-directory';
+import { ManagedOwnerCommandService } from '../execution/runtime-handover/managed-owner-command.service';
 import { BrokerService } from './broker.service';
 import { ConnectBrokerDto } from './dto/connect-broker.dto';
 import { BrokerConnectionResponseDto } from './dto/broker-connection-response.dto';
@@ -43,6 +48,8 @@ export class BrokerController {
   constructor(
     private readonly brokerService: BrokerService,
     private readonly demoValidationService: BrokerDemoValidationService,
+    @Optional() private readonly managedDirectory?: AccountRuntimeWorkerDirectory,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
 
   // ─── Supported brokers ────────────────────────────────────────────────────
@@ -128,6 +135,18 @@ export class BrokerController {
     @Param('connectionId', ParseUUIDPipe) connectionId: string,
     @CurrentUserId() userId: string,
   ): Promise<BrokerConnectionResponseDto> {
+    if (this.managedDirectory) {
+      if (!this.moduleRef)
+        throw new ServiceUnavailableException('Broker runtime routing unavailable.');
+      const service = this.moduleRef.get(ManagedOwnerCommandService, { strict: false });
+      if (!service.enabled)
+        throw new ServiceUnavailableException('Broker runtime routing unavailable.');
+      await service.connect(userId, connectionId);
+      const current = await this.brokerService.findConnectionById(connectionId, userId);
+      if (current.status !== 'CONNECTED')
+        throw new ServiceUnavailableException('Broker connection changed; refresh account status.');
+      return Object.assign(new BrokerConnectionResponseDto(), current);
+    }
     const connection = await this.brokerService.connectBroker(connectionId, userId);
     return Object.assign(new BrokerConnectionResponseDto(), connection);
   }
@@ -141,6 +160,15 @@ export class BrokerController {
     @Param('connectionId', ParseUUIDPipe) connectionId: string,
     @CurrentUserId() userId: string,
   ): Promise<void> {
+    if (this.managedDirectory) {
+      if (!this.moduleRef)
+        throw new ServiceUnavailableException('Broker runtime routing unavailable.');
+      const service = this.moduleRef.get(ManagedOwnerCommandService, { strict: false });
+      if (!service.enabled)
+        throw new ServiceUnavailableException('Broker runtime routing unavailable.');
+      await service.disconnect(userId, connectionId);
+      return;
+    }
     await this.brokerService.disconnectBroker(connectionId, userId);
   }
 
@@ -155,6 +183,15 @@ export class BrokerController {
     @Param('connectionId', ParseUUIDPipe) connectionId: string,
     @CurrentUserId() userId: string,
   ): Promise<void> {
+    if (this.managedDirectory) {
+      if (!this.moduleRef)
+        throw new ServiceUnavailableException('Broker runtime routing unavailable.');
+      const service = this.moduleRef.get(ManagedOwnerCommandService, { strict: false });
+      if (!service.enabled)
+        throw new ServiceUnavailableException('Broker runtime routing unavailable.');
+      await service.remove(userId, connectionId);
+      return;
+    }
     await this.brokerService.deleteConnection(connectionId, userId);
   }
 

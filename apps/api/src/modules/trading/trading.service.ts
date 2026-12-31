@@ -14,6 +14,7 @@ import {
   NotFoundException,
   OnModuleInit,
   OnModuleDestroy,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -21,7 +22,7 @@ import { Repository } from 'typeorm';
 import { BrokerService } from '../broker/broker.service';
 import { RiskService } from '../risk/risk.service';
 import { RiskRejectionCode } from '../risk/interfaces/risk.interface';
-import { ExecutionService } from '../execution/execution.service';
+import { ExecutionService, type AiPositionCloseRouter } from '../execution/execution.service';
 import { AllocationService } from '../execution/services/allocation.service';
 import { DailyRiskPeriodService } from '../execution/services/daily-risk-period.service';
 import { AuditService } from '../audit/audit.service';
@@ -47,6 +48,10 @@ import { ExactDecimal } from '../../common/utils/exact-decimal';
 import { TradeCloseReason } from '../execution/entities/trade.entity';
 import { AuthService } from '../auth/auth.service';
 import { AiRuntimePreference } from './entities/ai-runtime-preference.entity';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../execution/runtime-handover/order-runtime-operation.service';
 
 export type AiStopPositionCloseState = 'COMPLETE' | 'PARTIAL' | 'UNKNOWN';
 
@@ -129,6 +134,9 @@ export class TradingService implements OnModuleInit, OnModuleDestroy {
     private readonly authService: AuthService,
     @InjectRepository(AiRuntimePreference)
     private readonly aiRuntimePreferenceRepo: Repository<AiRuntimePreference>,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {}
 
   private schedulerRecoveryTimer?: ReturnType<typeof setInterval>;
@@ -136,7 +144,7 @@ export class TradingService implements OnModuleInit, OnModuleDestroy {
   private schedulerRecoveryCursor: string | null = null;
 
   onModuleInit(): void {
-    if (!this.aiEngineClient.isSchedulerIntegrationEnabled()) return;
+    if (this.runtimeOrderOperations || !this.aiEngineClient.isSchedulerIntegrationEnabled()) return;
     // No scheduler registration is coupled to a page visit. Recover already
     // ACTIVE DEMO jobs after restarts; LIVE remains native-engine-only.
     this.schedulerRecoveryTimer = setInterval(() => {
@@ -147,6 +155,11 @@ export class TradingService implements OnModuleInit, OnModuleDestroy {
 
   onModuleDestroy(): void {
     if (this.schedulerRecoveryTimer) clearInterval(this.schedulerRecoveryTimer);
+  }
+
+  getManagedSchedulerRecoveryCycle() {
+    if (!this.runtimeOrderOperations) throw new Error('Managed DEMO recovery unavailable');
+    return Object.freeze({ intervalMs: 30_000, run: () => this.recoverActiveDemoSchedulerJobs() });
   }
 
   private async recoverActiveDemoSchedulerJobs(): Promise<void> {
@@ -161,8 +174,9 @@ export class TradingService implements OnModuleInit, OnModuleDestroy {
         'SELECT operator_token IS NULL AS open FROM trading.maintenance_admission WHERE id=1',
       );
       if (admission.length !== 1 || admission[0].open !== true) return;
-      const rows: { id: string; user_id: string }[] = await manager.query(
-        `SELECT s.id, s.user_id
+      const rows: { id: string; user_id: string; broker_connection_id: string }[] =
+        await manager.query(
+          `SELECT s.id, s.user_id, s.broker_connection_id
           FROM trading.trading_sessions s
           JOIN broker.broker_connections c ON c.id=s.broker_connection_id AND c.user_id=s.user_id
           WHERE s.status='ACTIVE' AND c.account_type='DEMO'
@@ -171,8 +185,8 @@ export class TradingService implements OnModuleInit, OnModuleDestroy {
               (c.credential_status='VERIFIED' AND c.authorization_status='ACTIVE'))
             AND ($1::uuid IS NULL OR s.id > $1::uuid)
           ORDER BY s.id LIMIT 25`,
-        [this.schedulerRecoveryCursor],
-      );
+          [this.schedulerRecoveryCursor],
+        );
       this.schedulerRecoveryCursor = rows.length === 25 ? rows[rows.length - 1].id : null;
       // Reuse the existing identity-bound recovery path, at bounded concurrency.
       // This neither creates nor resumes a persisted session, nor admits LIVE.
@@ -184,8 +198,22 @@ export class TradingService implements OnModuleInit, OnModuleDestroy {
         await Promise.allSettled(
           rows
             .slice(i, i + 5)
-            .filter((row) => !this.isVpsForexScannerUser(row.user_id))
-            .map((row) => this.getAutomationRuntimeStatus(row.user_id, row.id)),
+            .filter(
+              (row) => this.runtimeOrderOperations || !this.isVpsForexScannerUser(row.user_id),
+            )
+            .map(async (row) => {
+              const operations = this.runtimeOrderOperations;
+              if (!operations) return this.getAutomationRuntimeStatus(row.user_id, row.id);
+              if (!(await operations.canRunAccount(row.broker_connection_id))) return;
+              return operations.withAccountWork(row.broker_connection_id, () =>
+                this.readAutomationRuntimeStatus(
+                  row.user_id,
+                  row.id,
+                  true,
+                  row.broker_connection_id,
+                ),
+              );
+            }),
         );
       }
     } catch {
@@ -793,7 +821,11 @@ export class TradingService implements OnModuleInit, OnModuleDestroy {
    * A close failure never reactivates the session. New exposure stays disabled
    * while unresolved broker truth remains visible for reconciliation.
    */
-  async stopTradingSession(userId: string, sessionId: string): Promise<StopTradingSessionResult> {
+  async stopTradingSession(
+    userId: string,
+    sessionId: string,
+    routeClose?: AiPositionCloseRouter,
+  ): Promise<StopTradingSessionResult> {
     // CONCURRENT ACCOUNT AUTHORITY: resolve the EXACT session being stopped.
     // Stopping DEMO must never close LIVE positions, and vice versa.
     const session = await this.executionService.getSessionByIdForUser(userId, sessionId);
@@ -826,6 +858,7 @@ export class TradingService implements OnModuleInit, OnModuleDestroy {
           brokerConnectionId: session.brokerConnectionId,
           sessionId: session.id,
         },
+        ...(routeClose ? [routeClose] : []),
       );
       targetCount = closeResults.length;
       closedCount = closeResults.filter((result) => result.closed).length;
@@ -949,8 +982,23 @@ export class TradingService implements OnModuleInit, OnModuleDestroy {
   }
 
   async getAutomationRuntimeStatus(userId: string, sessionId: string) {
+    // Managed HTTP status reads are purely observational. Only the explicit
+    // owner-scoped recovery loop may repair or stop the remote scheduler.
+    return this.readAutomationRuntimeStatus(userId, sessionId, !this.runtimeOrderOperations);
+  }
+
+  private async readAutomationRuntimeStatus(
+    userId: string,
+    sessionId: string,
+    allowSchedulerMutation: boolean,
+    expectedConnectionId?: string,
+  ) {
     const session = await this.executionService.findSessionById(sessionId);
-    if (!session || session.userId !== userId) {
+    if (
+      !session ||
+      session.userId !== userId ||
+      (expectedConnectionId !== undefined && session.brokerConnectionId !== expectedConnectionId)
+    ) {
       throw new NotFoundException(`Trading session ${sessionId} not found`);
     }
 
@@ -1027,7 +1075,7 @@ export class TradingService implements OnModuleInit, OnModuleDestroy {
       );
       try {
         const legacyRuntime = await this.aiEngineClient.getSessionStatus(sessionId);
-        if (legacyRuntime.registered) {
+        if (legacyRuntime.registered && allowSchedulerMutation) {
           await this.aiEngineClient.notifySessionStopped({ tradingSessionId: sessionId });
         }
       } catch (error) {
@@ -1079,7 +1127,12 @@ export class TradingService implements OnModuleInit, OnModuleDestroy {
     // restarted while this trading session remained ACTIVE, heal the missing
     // registration from the durable session authority instead of requiring the
     // user to Stop/Start manually.
-    if (runtime.enabled && !runtime.registered && session.status === TradingSessionStatus.ACTIVE) {
+    if (
+      allowSchedulerMutation &&
+      runtime.enabled &&
+      !runtime.registered &&
+      session.status === TradingSessionStatus.ACTIVE
+    ) {
       const instruments = await this.resolveAiSchedulerInstruments(
         userId,
         session.brokerConnectionId,

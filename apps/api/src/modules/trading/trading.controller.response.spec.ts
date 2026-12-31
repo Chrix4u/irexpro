@@ -87,6 +87,63 @@ describe('TradingController frontend-safe session response', () => {
     expect(response).not.toHaveProperty('riskProfileSnapshot');
   }
 
+  it('keeps stop in the durable control plane and forwards only the authenticated AI close callback', async () => {
+    const trading = {
+      stopTradingSession: jest.fn(async (_user, _session, route) => {
+        await route('trade-id', USER_ID);
+        return { sessionId: SESSION_ID };
+      }),
+    };
+    const managed = {
+      enabled: true,
+      closeOwnedTrade: jest.fn().mockResolvedValue({ status: 'CLOSED' }),
+    };
+    const controller = new TradingController(
+      trading as never,
+      disabledScannerConfig(),
+      managed as never,
+    );
+    expect(await controller.stopSession(USER_ID, SESSION_ID)).toEqual({ sessionId: SESSION_ID });
+    expect(trading.stopTradingSession).toHaveBeenCalledWith(
+      USER_ID,
+      SESSION_ID,
+      expect.any(Function),
+    );
+    expect(managed.closeOwnedTrade).toHaveBeenCalledWith(USER_ID, 'trade-id', true);
+  });
+  it('routes authenticated start to exact account owner without local fallback', async () => {
+    const { tradingService } = buildController();
+    const response = {
+      id: SESSION_ID,
+      brokerConnectionId: BROKER_CONNECTION_ID,
+      executionMode: ExecutionMode.SEMI_AUTO,
+    };
+    const managed = {
+      enabled: true,
+      start: jest.fn().mockResolvedValueOnce(response).mockRejectedValueOnce(Error('unknown')),
+    };
+    const controller = new TradingController(
+      tradingService as never,
+      disabledScannerConfig(),
+      undefined,
+      managed as never,
+    );
+    await expect(
+      controller.startSession(USER_ID, {
+        brokerConnectionId: BROKER_CONNECTION_ID,
+        executionMode: ExecutionMode.SEMI_AUTO,
+      }),
+    ).resolves.toEqual(response);
+    expect(managed.start).toHaveBeenCalledWith(
+      USER_ID,
+      BROKER_CONNECTION_ID,
+      ExecutionMode.SEMI_AUTO,
+    );
+    await expect(
+      controller.startSession(USER_ID, { brokerConnectionId: BROKER_CONNECTION_ID }),
+    ).rejects.toThrow('unknown');
+    expect(tradingService.startTradingSession).not.toHaveBeenCalled();
+  });
   it('sanitizes the session returned by start', async () => {
     const { controller } = buildController();
     const response = await controller.startSession(USER_ID, {});

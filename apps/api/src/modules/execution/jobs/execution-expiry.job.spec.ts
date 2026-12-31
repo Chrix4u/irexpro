@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import type { Job } from 'bullmq';
-import { ExecutionExpiryJob } from './execution-expiry.job';
+import { ExecutionExpiryJob, ExecutionExpiryCycle } from './execution-expiry.job';
 import { EmergencyFlattenJob } from './emergency-flatten.job';
 import type { TradeIntentService } from '../services/trade-intent.service';
 import type { AllocationService } from '../services/allocation.service';
@@ -37,17 +37,36 @@ describe('ExecutionExpiryJob (Round 7 P1 expiry hygiene)', () => {
     riskGrantService = { expireStalePendingConfirmations: jest.fn().mockResolvedValue(3) };
 
     job = new ExecutionExpiryJob(
-      tradeIntents as unknown as TradeIntentService,
-      allocationService as unknown as AllocationService,
-      riskGrantService as unknown as RiskGrantService,
-      // Round 7 (P1 metrics): the lazy MetricsService ModuleRef seam — the
-      // stub's get() returns undefined, so every metrics call site no-ops.
-      { get: jest.fn() } as unknown as ModuleRef,
+      new ExecutionExpiryCycle(
+        tradeIntents as unknown as TradeIntentService,
+        allocationService as unknown as AllocationService,
+        riskGrantService as unknown as RiskGrantService,
+        // Round 7 (P1 metrics): the lazy MetricsService ModuleRef seam — the
+        // stub's get() returns undefined, so every metrics call site no-ops.
+        { get: jest.fn() } as unknown as ModuleRef,
+      ),
     );
   });
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('managed expiry refuses legacy queue processing and runs only explicit sweep', async () => {
+    const cycle = new ExecutionExpiryCycle(
+      tradeIntents as unknown as TradeIntentService,
+      allocationService as unknown as AllocationService,
+      riskGrantService as unknown as RiskGrantService,
+      { get: jest.fn() } as unknown as ModuleRef,
+      {} as never,
+    );
+    await expect(new ExecutionExpiryJob(cycle).process(fakeJob)).rejects.toThrow();
+    expect(tradeIntents.expireStaleCreatedIntents).not.toHaveBeenCalled();
+    expect(await cycle.runManagedCycle()).toEqual({
+      expiredIntents: 2,
+      releasedAllocations: 2,
+      expiredConfirmations: 3,
+    });
   });
 
   it('expires stale intents, releases EACH capital reservation, and expires stale confirmations', async () => {

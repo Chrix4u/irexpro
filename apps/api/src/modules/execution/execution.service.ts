@@ -1,10 +1,16 @@
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from './runtime-handover/order-runtime-operation.service';
 import * as crypto from 'crypto';
 import {
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -55,6 +61,11 @@ import { finalizeFreshUnsentEntry } from './reconciliation/proven-unsent-entry';
 /** Invalidation reason stamped on RiskGrants when the session authority
  *  generation advances (mode change / end / suspension — issue #298). */
 export const SESSION_AUTHORITY_GENERATION_CHANGED = 'SESSION_AUTHORITY_GENERATION_CHANGED';
+
+export type AiPositionCloseRouter = (
+  tradeId: string,
+  userId: string,
+) => Promise<{ status: TradeStatus }>;
 
 export interface AiPositionCloseResult {
   tradeId: string;
@@ -139,6 +150,9 @@ export class ExecutionService {
     private readonly finalDispatchBoundary: FinalDispatchBoundary,
     private readonly tradeCas: TradeLifecycleCasService,
     private readonly tradeIntents: TradeIntentService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {}
 
   // ─── Main entry point ────────────────────────────────────────────────────
@@ -185,7 +199,6 @@ export class ExecutionService {
       );
     }
 
-    const order = riskDecision.validatedOrder;
     const signalId = riskDecision.signalId;
 
     // ── Step 1b (PRE-COMMITMENT, read-only): the exact execution authority ─
@@ -233,6 +246,26 @@ export class ExecutionService {
           `(${preCommitmentGrant?.status ?? 'NOT_FOUND'}) — a fresh risk evaluation is required.`,
       );
     }
+
+    // In managed mode pin the account's current worker before touching any
+    // durable signal intent or reserving a trade slot. A handover cannot
+    // drain this account while the high-level work scope is in flight.
+    const run = () =>
+      this.executeApprovedTradeUnderWork(userId, riskDecision, preCommitmentGrant, confirmationId);
+    return this.runtimeOrderOperations
+      ? this.runtimeOrderOperations.withAccountWork(preCommitmentGrant.brokerConnectionId, run)
+      : run();
+  }
+
+  private async executeApprovedTradeUnderWork(
+    userId: string,
+    riskDecision: RiskDecision & { decision: 'APPROVED' },
+    preCommitmentGrant: RiskGrant,
+    confirmationId?: string,
+  ): Promise<Trade> {
+    const order = riskDecision.validatedOrder;
+    const signalId = riskDecision.signalId;
+    const grantId = preCommitmentGrant.id;
 
     // ── Step 1c (Round 6 §2): durable TradeIntent guard ───────────────────
     // The AI decision's normalized intent must exist (recorded at signal
@@ -286,6 +319,8 @@ export class ExecutionService {
       origin: confirmationId ? 'USER_CONFIRMATION' : 'PIPELINE',
     });
     const connection = authorization.connection;
+    if (this.runtimeOrderOperations && connection.id !== preCommitmentGrant.brokerConnectionId)
+      throw new ForbiddenException('Managed runtime account authority changed');
 
     // ── Step 3: Pre-dispatch gates (fail-closed; BEFORE the trade-slot
     // reservation so blocked attempts never persist a PENDING trade).
@@ -860,6 +895,8 @@ export class ExecutionService {
       }
     }
 
+    if (this.runtimeOrderOperations && dispatch.orderId)
+      await this.runtimeOrderOperations.settleAfterBooking(connection.id, dispatch.orderId);
     return trade;
   }
 
@@ -882,6 +919,7 @@ export class ExecutionService {
     userId: string,
     reason: TradeCloseReason = TradeCloseReason.MANUAL_CLOSE,
     scope?: { brokerConnectionId?: string; sessionId?: string },
+    routeClose?: AiPositionCloseRouter,
   ): Promise<AiPositionCloseResult[]> {
     // CONCURRENT ACCOUNT AUTHORITY: a Stop request for one account must never
     // close the other account's positions. When a scope is supplied, only
@@ -919,7 +957,7 @@ export class ExecutionService {
       ),
     );
 
-    return this.closeAiTrades(userId, aiOpenTrades, reason, 'AI-stop flatten');
+    return this.closeAiTrades(userId, aiOpenTrades, reason, 'AI-stop flatten', routeClose);
   }
 
   /**
@@ -975,6 +1013,7 @@ export class ExecutionService {
     trades: Trade[],
     reason: TradeCloseReason,
     logPrefix: string,
+    routeClose?: AiPositionCloseRouter,
   ): Promise<AiPositionCloseResult[]> {
     if (trades.length === 0) {
       this.logger.log(logPrefix + ' for user ' + userId + ': no OPEN positions');
@@ -993,7 +1032,9 @@ export class ExecutionService {
     const results: AiPositionCloseResult[] = [];
     for (const trade of trades) {
       try {
-        const closed = await this.closeTrade(trade.id, userId, reason);
+        const closed = routeClose
+          ? await routeClose(trade.id, userId)
+          : await this.closeTrade(trade.id, userId, reason);
         results.push({
           tradeId: trade.id,
           closed: closed.status === TradeStatus.CLOSED,
@@ -1187,6 +1228,20 @@ export class ExecutionService {
       );
     }
 
+    const run = () =>
+      this.closeTradeUnderWork(trade, userId, reason, providerReferenceId, aiCloseTrigger);
+    return this.runtimeOrderOperations
+      ? this.runtimeOrderOperations.withAccountWork(trade.brokerConnectionId, run)
+      : run();
+  }
+
+  private async closeTradeUnderWork(
+    trade: Trade,
+    userId: string,
+    reason: TradeCloseReason,
+    providerReferenceId: string,
+    aiCloseTrigger?: AiCloseTrigger,
+  ): Promise<Trade> {
     // findConnectionById requires userId for ownership check
     const connection = await this.brokerService.findConnectionById(
       trade.brokerConnectionId,
@@ -1330,6 +1385,8 @@ export class ExecutionService {
       this.logger.log(
         `Trade CLOSED: id=${trade.id} reason=${reason} exitPrice=${dispatch.avgFillPrice}`,
       );
+      if (this.runtimeOrderOperations && dispatch.orderId)
+        await this.runtimeOrderOperations.settleAfterBooking(connection.id, dispatch.orderId);
 
       return trade;
     }

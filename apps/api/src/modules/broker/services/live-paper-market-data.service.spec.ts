@@ -599,3 +599,19 @@ describe('LivePaperMarketDataService', () => {
     );
   });
 });
+
+describe('managed PAPER market generations', () => {
+  it('clears earlier-generation data, preserves live binding, and refuses rollback of the local cache generation', () => {
+    const market = new LivePaperMarketDataService();
+    market.registerLiveConnection('paper-1');
+    market.prepareManagedGeneration('paper-1', 1);
+    market.updateStreamingMidQuote('EURUSD', 1.1, new Date(), 'paper-1', 'DERIV');
+    expect(market.getMarkQuote('EURUSD', 60_000, 60_000, 'paper-1').source).toBe('STREAM');
+    market.prepareManagedGeneration('paper-1', 1);
+    expect(market.getMarkQuote('EURUSD', 60_000, 60_000, 'paper-1').source).toBe('STREAM');
+    market.prepareManagedGeneration('paper-1', 2);
+    expect(market.isLiveConnection('paper-1')).toBe(true);
+    expect(() => market.getMarkQuote('EURUSD', 60_000, 60_000, 'paper-1')).toThrow();
+    expect(() => market.prepareManagedGeneration('paper-1', 1)).toThrow();
+  });
+});

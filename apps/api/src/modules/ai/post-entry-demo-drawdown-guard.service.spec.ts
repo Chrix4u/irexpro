@@ -97,6 +97,43 @@ function harness(score: unknown, closeResult: unknown = { status: TradeStatus.CL
 describe('PostEntryDemoDrawdownGuardService', () => {
   const now = new Date('2026-10-30T10:05:30.000Z');
 
+  it('managed candidate initialization does not start timers or score another owner trade', async () => {
+    const { service, query, aiEngine, execution } = harness(readyScore(-0.55));
+    const runtime = {
+      canRunAccount: jest.fn().mockResolvedValue(false),
+      withAccountWork: jest.fn(),
+    };
+    Object.defineProperty(service, 'runtimeOrderOperations', { value: runtime });
+    const timer = jest.spyOn(global, 'setInterval');
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      await service.onModuleInit();
+      expect(timer).not.toHaveBeenCalled();
+      expect(aiEngine.getPlanBV85PostEntryStatus).not.toHaveBeenCalled();
+      const cycle = service.getManagedCycle();
+      expect(cycle.intervalMs).toBe(15000);
+      await service.runOnce(now);
+      expect(runtime.canRunAccount).toHaveBeenCalledWith(candidate.execution_broker_connection_id);
+      expect(aiEngine.scorePlanBV85PostEntryBrokerCheckpoint).not.toHaveBeenCalled();
+      expect(execution.closeTrade).not.toHaveBeenCalled();
+      expect(query).toHaveBeenCalledTimes(1);
+      query.mockResolvedValueOnce([candidate]);
+      runtime.canRunAccount.mockResolvedValue(true);
+      runtime.withAccountWork.mockImplementation(async (_id, run) => run());
+      await service.runOnce(now);
+      expect(runtime.withAccountWork).toHaveBeenCalledWith(
+        candidate.execution_broker_connection_id,
+        expect.any(Function),
+      );
+      expect(execution.closeTrade).toHaveBeenCalledTimes(1);
+    } finally {
+      process.env.NODE_ENV = previous;
+      timer.mockRestore();
+      service.onModuleDestroy();
+    }
+  });
+
   it('loads only OPEN cTrader DEMO multimodel trades inside the 5-to-7 minute window', async () => {
     const { service, query } = harness(readyScore(-0.39));
     await service.runOnce(now);

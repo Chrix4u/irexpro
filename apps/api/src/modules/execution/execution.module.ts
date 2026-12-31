@@ -6,6 +6,9 @@ import { ExecutionConfirmationController } from './execution-confirmation.contro
 import { ExecutionConfirmationService } from './execution-confirmation.service';
 import { ExecutionReadService } from './execution-read.service';
 import { ExecutionService } from './execution.service';
+import { ManagedManualCloseService } from './runtime-handover/managed-manual-close.service';
+import { MANAGED_OWNER_COMMAND_PORT } from './runtime-handover/managed-credential-rotation-port';
+import { ManagedOwnerCommandService } from './runtime-handover/managed-owner-command.service';
 import { ExecutionSessionResolutionService } from './execution-session.resolution';
 import { ExecutionOrchestrator } from './orchestration/execution-orchestrator.service';
 import { FinalDispatchBoundary } from './orchestration/final-dispatch-boundary';
@@ -25,11 +28,16 @@ import { OrderService } from './orders/order.service';
 import { RiskProfile } from '../risk/entities/risk-profile.entity';
 import {
   TradeReconciliationJob,
+  TradeReconciliationCycle,
   TRADE_RECONCILIATION_QUEUE,
 } from './jobs/trade-reconciliation.job';
 import { TradeReconciliationProducer } from './jobs/trade-reconciliation.producer';
 // Round 7 (P1): the expiry-hygiene sweeper + the durable emergency flatten.
-import { ExecutionExpiryJob, EXECUTION_EXPIRY_QUEUE } from './jobs/execution-expiry.job';
+import {
+  ExecutionExpiryJob,
+  ExecutionExpiryCycle,
+  EXECUTION_EXPIRY_QUEUE,
+} from './jobs/execution-expiry.job';
 import { ExecutionExpiryProducer } from './jobs/execution-expiry.producer';
 import { EMERGENCY_FLATTEN_QUEUE } from './jobs/emergency-flatten.constants';
 import { EmergencyFlattenJob } from './jobs/emergency-flatten.job';
@@ -154,6 +162,9 @@ import { DemoProtectedProfitRunnerOrchestrator } from './reconciliation/demo-pro
   controllers: [ExecutionController, ExecutionConfirmationController],
   providers: [
     ExecutionService,
+    ManagedManualCloseService,
+    ManagedOwnerCommandService,
+    { provide: MANAGED_OWNER_COMMAND_PORT, useExisting: ManagedOwnerCommandService },
     // Round 6 live-execution completion (§2): the durable normalized
     // TradeIntent layer — idempotent per (user, intentKey), full decision
     // provenance, authority generations at creation.
@@ -209,12 +220,14 @@ import { DemoProtectedProfitRunnerOrchestrator } from './reconciliation/demo-pro
     // Internal, triple-flag-disabled broker-verified DEMO protection setup.
     // Does not subscribe to the profit loop or grant an executable HOLD.
     DemoProtectedProfitRunnerOrchestrator,
+    TradeReconciliationCycle,
     TradeReconciliationJob,
     TradeReconciliationProducer,
     // Round 7 (P1): the expiry-hygiene sweeper (stale intents/confirmations
     // expire proactively; their capital reservations are released) + the
     // durable emergency-flatten worker/producer (the kill-switch flatten
     // survives a process crash between the authority write and the close).
+    ExecutionExpiryCycle,
     ExecutionExpiryJob,
     ExecutionExpiryProducer,
     EmergencyFlattenJob,
@@ -222,6 +235,12 @@ import { DemoProtectedProfitRunnerOrchestrator } from './reconciliation/demo-pro
   ],
   exports: [
     ExecutionService,
+    ManagedManualCloseService,
+    ManagedOwnerCommandService,
+    MANAGED_OWNER_COMMAND_PORT,
+    TradeReconciliationCycle,
+    LiveDemoProfitProtectionService,
+    ExecutionExpiryCycle,
     TradeIntentService,
     AllocationService,
     PositionSizingService,

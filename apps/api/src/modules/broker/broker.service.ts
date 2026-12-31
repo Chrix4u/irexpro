@@ -1,19 +1,51 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
+  Inject,
+  Optional,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { BrokerConnection } from './entities/broker-connection.entity';
 import { BrokerAccount } from './entities/broker-account.entity';
-import { BrokerAdapterRegistry } from './adapters/broker-adapter.registry';
+import {
+  BrokerAdapterRegistry,
+  type CTraderReadCapability,
+} from './adapters/broker-adapter.registry';
 import { CTraderAdapter } from './adapters/ctrader/ctrader.adapter';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../execution/runtime-handover/order-runtime-operation.service';
+import {
+  RuntimeOwnerCommandRejected,
+  RuntimeOwnerCommandUnknown,
+} from '../execution/runtime-handover/managed-owner-command-transport';
+import {
+  AccountRuntimeWorkerDirectory,
+  type RuntimeWorkerIdentity,
+} from '../execution/runtime-handover/account-runtime-worker-directory';
+import {
+  MANAGED_CREDENTIAL_ROTATION_PORT,
+  type ManagedCredentialRotationPort,
+} from '../execution/runtime-handover/managed-credential-rotation-port';
+import { openRuntimeCredentialEnvelope } from '../execution/runtime-handover/runtime-credential-envelope';
+import type { EncryptedCredentialBundle } from './services/credential-encryption.service';
+import type { BrokerBoundExposureProof } from '../execution/runtime-handover/native-exposure-proof';
+import { ManagedBrokerReadRelay } from './services/managed-broker-read-relay';
+import type { BrokerReadRequest } from './services/managed-broker-read-contract';
+import { PaperDurableExposureProofService } from '../execution/runtime-handover/paper-durable-exposure-proof.service';
 import { CredentialEncryptionService } from './services/credential-encryption.service';
-import { BrokerOAuthTokenLifecycleService } from './services/broker-oauth-token-lifecycle.service';
+import {
+  BrokerOAuthTokenLifecycleService,
+  type ManagedInitialRefreshAuthority,
+} from './services/broker-oauth-token-lifecycle.service';
 import { BrokerLinkOutboxService } from './services/broker-link-outbox.service';
 import { TradingAuthorityService } from '../execution-authority/trading-authority.service';
 import { GrantInvalidationService } from '../execution-authority/grant-invalidation.service';
@@ -27,6 +59,7 @@ import {
   BrokerConnectionTestResult,
   BrokerInstrument,
   BrokerMode,
+  BrokerOrderResult,
   BrokerPrice,
   BrokerPosition,
   BrokerPositionDisplay,
@@ -157,6 +190,14 @@ export class BrokerService {
     // observation is accepted as a monotonic snapshot and the legacy
     // broker.broker_accounts row becomes a projection of it.
     private readonly snapshotService: BrokerAccountSnapshotService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
+    @Optional() private readonly runtimeDirectory?: AccountRuntimeWorkerDirectory,
+    @Optional()
+    @Inject(MANAGED_CREDENTIAL_ROTATION_PORT)
+    private readonly managedCredentialRotation?: ManagedCredentialRotationPort,
+    @Optional() private readonly managedReadRelay?: ManagedBrokerReadRelay,
   ) {}
 
   // ─── Read operations ──────────────────────────────────────────────────────
@@ -552,6 +593,45 @@ export class BrokerService {
     ipAddress?: string,
     options: { preserveSuspendedOnFailure?: boolean } = {},
   ): Promise<BrokerConnection> {
+    if (this.runtimeOrderOperations)
+      this.runtimeOrderOperations.requireCurrentAccountWork(connectionId);
+    return this.connectBrokerUnderAuthority(connectionId, userId, ipAddress, options);
+  }
+
+  /** Only an exact durable initial connection request claimed by this
+   * global worker authorizes a new native broker handshake before ownership.
+   * A claimed request pins global transfer; no arbitrary account adoption. */
+  async connectInitialManagedBroker(
+    connectionId: string,
+    userId: string,
+    requestId: string,
+    globalGeneration: number,
+  ): Promise<BrokerConnection> {
+    if (!this.runtimeOrderOperations || !this.runtimeDirectory)
+      throw new ForbiddenException('Managed initial connection unavailable');
+    const { instanceId, sourceSha } = this.runtimeDirectory.identity;
+    const rows = await this.connectionRepo.manager.query(
+      'SELECT trading.begin_managed_new_account_connect_dispatch($1,$2,$3,$4,$5,$6) AS result',
+      [connectionId, userId, instanceId, sourceSha, globalGeneration, requestId],
+    );
+    if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.result !== true)
+      throw new ForbiddenException('Managed initial connection claim unavailable');
+    return this.connectBrokerUnderAuthority(
+      connectionId,
+      userId,
+      undefined,
+      {},
+      { requestId, globalGeneration },
+    );
+  }
+
+  private async connectBrokerUnderAuthority(
+    connectionId: string,
+    userId: string,
+    ipAddress?: string,
+    options: { preserveSuspendedOnFailure?: boolean } = {},
+    initialAuthority?: ManagedInitialRefreshAuthority,
+  ): Promise<BrokerConnection> {
     const connection = await this.findConnectionById(connectionId, userId);
     const preserveSuspendedOnFailure =
       options.preserveSuspendedOnFailure === true &&
@@ -630,7 +710,9 @@ export class BrokerService {
     // the current token; a rejected refresh fails closed (INVALID).
     let connectCredentials = credentials;
     try {
-      connectCredentials = await this.tokenLifecycle.ensureFreshTokens(connection, credentials);
+      connectCredentials = initialAuthority
+        ? await this.tokenLifecycle.ensureFreshTokens(connection, credentials, initialAuthority)
+        : await this.tokenLifecycle.ensureFreshTokens(connection, credentials);
       const result = await adapter.connect(connectCredentials);
 
       // Round 7 (P0 — declared-vs-observed environment enforcement): the
@@ -928,10 +1010,113 @@ export class BrokerService {
     return this.findConnectionById(connectionId, userId);
   }
 
+  /** Lifecycle actions may remove a provider connection, so unlike a normal
+   * work claim they require exclusive flat exposure and durable evidence.
+   * A lost response after proof/dispatch does not reopen account admission. */
+  private async withManagedBrokerLifecycle(
+    connectionId: string,
+    userId: string,
+    action: 'DISCONNECT_BROKER' | 'DELETE_BROKER',
+    outerWorkId: string | undefined,
+    run: () => Promise<void>,
+  ): Promise<void> {
+    if (!this.runtimeOrderOperations) return run();
+    const { ownerInstance, generation, workId } =
+      this.runtimeOrderOperations.requireCurrentAccountWork(connectionId);
+    const db = this.connectionRepo.manager;
+    const confirmed = (rows: unknown): boolean =>
+      Array.isArray(rows) && rows.length === 1 && rows[0]?.result === true;
+    const fence = [connectionId, ownerInstance, generation, workId];
+    const blocked = () => new RuntimeOwnerCommandRejected({ code: 'BROKER_LIFECYCLE_BLOCKED' });
+    try {
+      if (
+        !confirmed(
+          await db.query(
+            'SELECT trading.begin_account_runtime_lifecycle($1,$2,$3,$4,$5,$6,$7) AS result',
+            [connectionId, userId, ownerInstance, generation, workId, outerWorkId ?? null, action],
+          ),
+        )
+      )
+        throw new RuntimeOwnerCommandUnknown();
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'PHO01') throw blocked();
+      throw new RuntimeOwnerCommandUnknown();
+    }
+    try {
+      const proof = await this.readRuntimeHandoverProof(connectionId, userId);
+      if (proof.positionCount !== 0) throw blocked();
+      if (
+        !confirmed(
+          await db.query(
+            'SELECT trading.confirm_account_runtime_lifecycle_flat($1,$2,$3,$4,$5,$6,$7,$8) AS result',
+            [
+              ...fence,
+              proof.digest,
+              proof.observedAt,
+              proof.positionCount,
+              proof.credentialGeneration,
+            ],
+          ),
+        )
+      )
+        throw new RuntimeOwnerCommandUnknown();
+    } catch {
+      // Abort is permitted only in PREPARING, never if a confirm may have
+      // committed. A failed abort leaves the durable fence held.
+      try {
+        if (
+          !confirmed(
+            await db.query(
+              'SELECT trading.finish_account_runtime_lifecycle($1,$2,$3,$4,$5) AS result',
+              [...fence, 'ABORTED'],
+            ),
+          )
+        )
+          throw new RuntimeOwnerCommandUnknown();
+      } catch {
+        throw new RuntimeOwnerCommandUnknown();
+      }
+      throw blocked();
+    }
+    try {
+      await run();
+      if (
+        !confirmed(
+          await db.query(
+            'SELECT trading.finish_account_runtime_lifecycle($1,$2,$3,$4,$5) AS result',
+            [...fence, 'COMPLETED'],
+          ),
+        )
+      )
+        throw new RuntimeOwnerCommandUnknown();
+    } catch {
+      // Cannot infer teardown or soft-delete from a failed response.
+      throw new RuntimeOwnerCommandUnknown();
+    }
+  }
+
   /**
    * Disconnect a broker connection. Suspends trading if active.
    */
-  async disconnectBroker(connectionId: string, userId: string, ipAddress?: string): Promise<void> {
+  async disconnectBroker(
+    connectionId: string,
+    userId: string,
+    ipAddress?: string,
+    outerWorkId?: string,
+  ): Promise<void> {
+    return this.withManagedBrokerLifecycle(
+      connectionId,
+      userId,
+      'DISCONNECT_BROKER',
+      outerWorkId,
+      () => this.disconnectBrokerUnderAuthority(connectionId, userId, ipAddress),
+    );
+  }
+  private async disconnectBrokerUnderAuthority(
+    connectionId: string,
+    userId: string,
+    ipAddress?: string,
+  ): Promise<void> {
     const connection = await this.findConnectionById(connectionId, userId);
 
     // #291 race finding (a) / correction round 3: the guarded persisted-state
@@ -1004,11 +1189,25 @@ export class BrokerService {
    * Soft-delete a broker connection.
    * Disconnects first if connected.
    */
-  async deleteConnection(connectionId: string, userId: string, ipAddress?: string): Promise<void> {
+  async deleteConnection(
+    connectionId: string,
+    userId: string,
+    ipAddress?: string,
+    outerWorkId?: string,
+  ): Promise<void> {
+    return this.withManagedBrokerLifecycle(connectionId, userId, 'DELETE_BROKER', outerWorkId, () =>
+      this.deleteConnectionUnderAuthority(connectionId, userId, ipAddress),
+    );
+  }
+  private async deleteConnectionUnderAuthority(
+    connectionId: string,
+    userId: string,
+    ipAddress?: string,
+  ): Promise<void> {
     const connection = await this.findConnectionById(connectionId, userId);
 
     if (connection.status === BrokerConnectionStatus.CONNECTED) {
-      await this.disconnectBroker(connectionId, userId, ipAddress);
+      await this.disconnectBrokerUnderAuthority(connectionId, userId, ipAddress);
     }
 
     await this.connectionRepo.softDelete(connectionId);
@@ -1372,7 +1571,188 @@ export class BrokerService {
     userId: string,
     ipAddress?: string,
   ): Promise<void> {
+    if (this.runtimeOrderOperations) {
+      if (!this.managedCredentialRotation || !this.runtimeDirectory)
+        throw new ConflictException('Broker runtime routing unavailable');
+      const current = await this.findConnectionById(connectionId, userId);
+      const route = await this.runtimeDirectory.route(userId, connectionId);
+      if (route) {
+        await this.managedCredentialRotation.rotate(
+          userId,
+          connectionId,
+          current.credentialGeneration,
+          dto,
+          ipAddress,
+        );
+        return;
+      }
+      // Only a genuine never-admitted account may rotate here. An unavailable
+      // current owner, legacy account, held fence or active initial connect
+      // cannot fall through to ingress-side credentials or provider sessions.
+      const { instanceId, sourceSha } = this.runtimeDirectory.identity;
+      const preflight = [connectionId, userId, instanceId, sourceSha, current.credentialGeneration];
+      const eligible = await this.connectionRepo.manager.query(
+        'SELECT trading.eligible_managed_unassigned_credential_rotation($1,$2,$3,$4,$5) AS result',
+        preflight,
+      );
+      if (!Array.isArray(eligible) || eligible.length !== 1 || eligible[0]?.result !== true)
+        throw new ConflictException('Broker account runtime owner unavailable');
+      const request = randomUUID();
+      await this.rotateCredentialsUnderAuthority(connectionId, dto, userId, ipAddress, {
+        expectedCredentialGeneration: current.credentialGeneration,
+        unassigned: true,
+        commit: async (encrypted) => {
+          try {
+            await this.commitManagedCredentialAuthority(
+              userId,
+              'SELECT trading.commit_managed_unassigned_credential_rotation($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS result',
+              [
+                request,
+                ...preflight,
+                encrypted.ciphertext,
+                encrypted.iv,
+                encrypted.tag,
+                encrypted.keyId,
+              ],
+            );
+          } catch (error) {
+            if ((error as { code?: string })?.code === 'PHO01')
+              throw new ConflictException('New broker account changed; refresh before retrying.');
+            throw new ServiceUnavailableException(
+              'Credential rotation result not confirmed. Refresh before retrying.',
+            );
+          }
+        },
+      });
+      return;
+    }
+    return this.rotateCredentialsUnderAuthority(connectionId, dto, userId, ipAddress);
+  }
+
+  private async commitManagedCredentialAuthority(
+    userId: string,
+    sql: string,
+    params: unknown[],
+  ): Promise<void> {
+    await this.connectionRepo.manager.transaction(async (manager) => {
+      const result = await manager.query(sql, params);
+      if (!Array.isArray(result) || result.length !== 1 || result[0]?.result !== true)
+        throw new RuntimeOwnerCommandUnknown();
+      // Commit the same canonical invalidation atomically with the new
+      // credential generation; a failed authority update rolls it back.
+      await this.tradingAuthorityService.bumpGeneration(
+        userId,
+        'BROKER_CREDENTIAL_ROTATED',
+        manager,
+      );
+      await this.grantInvalidation.invalidateUserNewExposureAuthority(
+        userId,
+        'BROKER_CREDENTIAL_ROTATED',
+        manager,
+      );
+    });
+  }
+
+  /** Owner-only, one-shot consumption of the authenticated sealed request.
+   * No provider validation or persistence is performed by an ingress replica. */
+  async rotateManagedCredentials(
+    connectionId: string,
+    userId: string,
+    requestId: string,
+    sender: RuntimeWorkerIdentity,
+  ): Promise<number> {
+    if (!this.runtimeOrderOperations || !this.runtimeDirectory)
+      throw new RuntimeOwnerCommandUnknown();
+    const { ownerInstance, generation, workId } =
+      this.runtimeOrderOperations.requireCurrentAccountWork(connectionId);
+    const source = this.runtimeDirectory.identity.sourceSha;
+    const params = [requestId, ownerInstance, source, generation, workId];
+    let decrypted: { dto: ConnectBrokerDto; ipAddress?: string } | undefined;
+    let commitStarted = false;
+    let committed = false;
+    try {
+      const rows = await this.connectionRepo.manager.query(
+        'SELECT trading.consume_runtime_credential_rotation($1,$2,$3,$4,$5) AS result',
+        params,
+      );
+      if (!Array.isArray(rows) || rows.length !== 1 || !rows[0]?.result)
+        throw new RuntimeOwnerCommandUnknown();
+      const sealed = rows[0].result;
+      const cred = sealed.credentialGeneration;
+      decrypted = openRuntimeCredentialEnvelope(
+        this.encryptionService,
+        {
+          requestId,
+          senderInstance: sender.instanceId,
+          senderSha: sender.sourceSha,
+          recipientInstance: ownerInstance,
+          recipientSha: source,
+          generation,
+          userId,
+          connectionId,
+          credentialGeneration: cred,
+        },
+        sealed,
+      );
+      await this.rotateCredentialsUnderAuthority(
+        connectionId,
+        decrypted.dto,
+        userId,
+        decrypted.ipAddress,
+        {
+          expectedCredentialGeneration: cred,
+          commit: async (encrypted) => {
+            commitStarted = true;
+            await this.commitManagedCredentialAuthority(
+              userId,
+              'SELECT trading.commit_runtime_credential_rotation($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS result',
+              [...params, cred, encrypted.ciphertext, encrypted.iv, encrypted.tag, encrypted.keyId],
+            );
+            committed = true;
+          },
+        },
+      );
+      return cred + 1;
+    } catch (error) {
+      // A known provider/input refusal prior to persistence (or an explicit
+      // SQL CAS refusal) is terminal. Never infer failure from a lost ACK.
+      if (
+        (!commitStarted && error instanceof BadRequestException) ||
+        (!committed && (error as { code?: string })?.code === 'PHO01')
+      )
+        throw new RuntimeOwnerCommandRejected({ code: 'BROKER_ROTATION_REFUSED' });
+      throw new RuntimeOwnerCommandUnknown();
+    } finally {
+      if (decrypted) {
+        if (decrypted.dto.additionalParams)
+          for (const key of Object.keys(decrypted.dto.additionalParams))
+            delete decrypted.dto.additionalParams[key];
+        decrypted.dto.apiKey = undefined;
+        decrypted.dto.apiSecret = undefined;
+        decrypted.dto.serverUrl = undefined;
+        decrypted.dto.additionalParams = undefined;
+      }
+    }
+  }
+
+  private async rotateCredentialsUnderAuthority(
+    connectionId: string,
+    dto: ConnectBrokerDto,
+    userId: string,
+    ipAddress?: string,
+    managed?: {
+      expectedCredentialGeneration: number;
+      unassigned?: boolean;
+      commit: (encrypted: EncryptedCredentialBundle) => Promise<void>;
+    },
+  ): Promise<void> {
     const connection = await this.findConnectionById(connectionId, userId);
+    if (
+      managed &&
+      (connection.credentialGeneration !== managed.expectedCredentialGeneration ||
+        !CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId))
+    )
+      throw new BadRequestException('Current broker credential identity changed');
 
     if (dto.brokerId !== connection.brokerId) {
       throw new BadRequestException(
@@ -1420,8 +1800,18 @@ export class BrokerService {
       testOk = false;
       testError = 'Provider validated credentials for a different trading account';
     }
+    if (
+      managed &&
+      testOk &&
+      (testResult?.accountId !== connection.accountId ||
+        testResult?.accountType !== connection.accountType)
+    ) {
+      testOk = false;
+      testError = 'Provider did not prove the exact account and environment';
+    }
 
     if (!testOk) {
+      if (managed) testError = 'Credential provider validation failed';
       await this.auditService.log({
         actorUserId: userId,
         action: AuditAction.BROKER_CREDENTIAL_ROTATION_FAILED,
@@ -1481,31 +1871,33 @@ export class BrokerService {
     // previous token pair. Never overwrite a concurrent credential winner.
     const isCtraderRotation = CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId);
     const observedGeneration = connection.credentialGeneration ?? 0;
-    const rotation = await this.connectionRepo.update(
-      isCtraderRotation
-        ? {
-            id: connectionId,
-            userId,
-            deletedAt: IsNull(),
-            credentialGeneration: observedGeneration,
-          }
-        : connectionId,
-      {
-        encryptedCredentials: encrypted.ciphertext,
-        credentialIv: encrypted.iv,
-        credentialTag: encrypted.tag,
-        encryptionKeyId: encrypted.keyId,
-        accountId: dto.accountId,
-        credentialStatus: BrokerCredentialStatus.ROTATED,
-        ...(isCtraderRotation
-          ? {
-              credentialGeneration: observedGeneration + 1,
-              credentialRefreshLeaseExpiresAt: null,
-              credentialRefreshLeaseOwner: null,
-            }
-          : {}),
-      },
-    );
+    const rotation = managed
+      ? (await managed.commit(encrypted), { affected: 1 })
+      : await this.connectionRepo.update(
+          isCtraderRotation
+            ? {
+                id: connectionId,
+                userId,
+                deletedAt: IsNull(),
+                credentialGeneration: observedGeneration,
+              }
+            : connectionId,
+          {
+            encryptedCredentials: encrypted.ciphertext,
+            credentialIv: encrypted.iv,
+            credentialTag: encrypted.tag,
+            encryptionKeyId: encrypted.keyId,
+            accountId: dto.accountId,
+            credentialStatus: BrokerCredentialStatus.ROTATED,
+            ...(isCtraderRotation
+              ? {
+                  credentialGeneration: observedGeneration + 1,
+                  credentialRefreshLeaseExpiresAt: null,
+                  credentialRefreshLeaseOwner: null,
+                }
+              : {}),
+          },
+        );
     if (isCtraderRotation && rotation.affected !== 1) {
       throw new ConflictException('Credentials changed concurrently; retry authorization.');
     }
@@ -1514,16 +1906,18 @@ export class BrokerService {
     // changed (manual rotation) — prior NEW-exposure authority bound to the
     // old credential set is invalid; in-flight grants/confirmations are
     // invalidated (the final dispatch boundary also fences on the generation).
-    await this.invalidateBrokerAuthority(
-      userId,
-      'BROKER_CREDENTIAL_ROTATED',
-      `credentials manually rotated for connection ${connectionId}`,
-    );
+    if (!managed)
+      await this.invalidateBrokerAuthority(
+        userId,
+        'BROKER_CREDENTIAL_ROTATED',
+        `credentials manually rotated for connection ${connectionId}`,
+      );
 
     // A rejected/disconnected cTrader context can retain a stale provider
     // session lease. Release only this connection's context after persistence;
     // do not tear down healthy connections or change suspension/authorization.
     if (
+      !managed?.unassigned &&
       isCtraderRotation &&
       [
         BrokerConnectionStatus.ERROR,
@@ -1593,6 +1987,8 @@ export class BrokerService {
    * Called by BrokerHealthCheckJob (every 60s) and on-demand from admin panel.
    */
   async healthCheck(connectionId: string): Promise<boolean> {
+    if (this.runtimeOrderOperations)
+      this.runtimeOrderOperations.requireCurrentAccountWork(connectionId);
     const connection = await this.connectionRepo.findOne({ where: { id: connectionId } });
     if (!connection || connection.status !== BrokerConnectionStatus.CONNECTED) return false;
 
@@ -1900,6 +2296,35 @@ export class BrokerService {
       throw new ForbiddenException('Broker connection is not active');
     }
 
+    if (
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connection.id)
+    ) {
+      return this.readOutsideManagedWork(
+        connection,
+        (cap) => cap.getOHLCV(instrument, timeframe, limit),
+        () =>
+          this.getOhlcvForConnection(
+            userId,
+            brokerConnectionId,
+            instrument,
+            timeframe,
+            limit,
+            before,
+          ),
+        false,
+        {
+          query: {
+            kind: 'OHLCV',
+            instrument,
+            timeframe,
+            limit,
+            ...(before ? { before: before.toISOString() } : {}),
+          },
+          project: (value) => value as OHLCV[],
+        },
+      );
+    }
     const adapter = this.adapterRegistry.getAdapterForConnection(
       connection.id,
       connection.brokerId,
@@ -1954,8 +2379,11 @@ export class BrokerService {
     connectionId: string,
     userId: string,
   ): Promise<{ connection: BrokerConnection; positions: BrokerPosition[] }> {
-    return this.readConnectionPositions(connectionId, userId, (adapter) =>
-      adapter.getOpenPositions(),
+    return this.readConnectionPositions(
+      connectionId,
+      userId,
+      (adapter) => adapter.getOpenPositions(),
+      'POSITIONS',
     );
   }
 
@@ -1964,11 +2392,102 @@ export class BrokerService {
     connectionId: string,
     userId: string,
   ): Promise<{ connection: BrokerConnection; positions: BrokerPositionDisplay[] }> {
-    return this.readConnectionPositions<BrokerPositionDisplay>(connectionId, userId, (adapter) =>
-      adapter.getOpenPositionDisplay
-        ? adapter.getOpenPositionDisplay()
-        : adapter.getOpenPositions(),
+    return this.readConnectionPositions<BrokerPositionDisplay>(
+      connectionId,
+      userId,
+      (adapter) =>
+        adapter.getOpenPositionDisplay
+          ? adapter.getOpenPositionDisplay()
+          : adapter.getOpenPositions(),
+      'DISPLAY',
     );
+  }
+
+  /** Private runtime supervisor evidence, not a new user/HTTP route.
+   * Works for the exact owned native cTrader identity and durable PAPER
+   * simulator. No snapshot persistence, credential refresh, execution or
+   * permission change. The candidate must authenticate independently. */
+  async readRuntimeHandoverProof(
+    connectionId: string,
+    userId: string,
+  ): Promise<BrokerBoundExposureProof> {
+    const connection = await this.findConnectionById(connectionId, userId);
+    if (connection.brokerId === 'paper-broker') {
+      return new PaperDurableExposureProofService(this.connectionRepo.manager).read(
+        connectionId,
+        userId,
+      );
+    }
+    if (
+      !CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId) ||
+      ![BrokerConnectionStatus.CONNECTED, BrokerConnectionStatus.DISCONNECTED].includes(
+        connection.status,
+      ) ||
+      !connection.accountId ||
+      !/^[1-9][0-9]*$/.test(connection.accountId) ||
+      !connection.accountCurrency ||
+      !connection.logicalAccountKey ||
+      !Number.isSafeInteger(connection.credentialGeneration) ||
+      connection.credentialGeneration < 0 ||
+      (connection.credentialRefreshLeaseOwner !== null &&
+        connection.credentialRefreshLeaseOwner !== undefined) ||
+      (connection.credentialRefreshLeaseExpiresAt !== null &&
+        connection.credentialRefreshLeaseExpiresAt !== undefined) ||
+      ![BrokerMode.LIVE, BrokerMode.DEMO].includes(connection.accountType) ||
+      !connection.encryptedCredentials ||
+      !connection.credentialIv ||
+      !connection.credentialTag
+    )
+      throw new ForbiddenException('Runtime native exposure evidence unavailable');
+    this.assertCredentialsUsable(connection, 'readRuntimeHandoverProof');
+    const credentials = this.encryptionService.decrypt({
+      ciphertext: connection.encryptedCredentials,
+      iv: connection.credentialIv,
+      tag: connection.credentialTag,
+      keyId: connection.encryptionKeyId ?? 'env-key-v1',
+    });
+    try {
+      const proof = await this.adapterRegistry.readCTraderHandoverProof(
+        connection.brokerId,
+        {
+          connectionId,
+          providerAccountId: connection.accountId,
+          accountMode: connection.accountType === BrokerMode.LIVE ? 'LIVE' : 'DEMO',
+        },
+        connection.accountCurrency,
+        credentials,
+      );
+      const current = await this.findConnectionById(connectionId, userId);
+      if (
+        current.accountId !== connection.accountId ||
+        current.brokerId !== connection.brokerId ||
+        current.accountType !== connection.accountType ||
+        current.accountCurrency !== connection.accountCurrency ||
+        current.providerBrokerIdentity !== connection.providerBrokerIdentity ||
+        current.logicalAccountKey !== connection.logicalAccountKey ||
+        current.credentialGeneration !== connection.credentialGeneration ||
+        (current.credentialRefreshLeaseOwner !== null &&
+          current.credentialRefreshLeaseOwner !== undefined) ||
+        (current.credentialRefreshLeaseExpiresAt !== null &&
+          current.credentialRefreshLeaseExpiresAt !== undefined) ||
+        current.encryptedCredentials !== connection.encryptedCredentials ||
+        current.credentialIv !== connection.credentialIv ||
+        current.credentialTag !== connection.credentialTag ||
+        current.encryptionKeyId !== connection.encryptionKeyId ||
+        current.status !== connection.status ||
+        (current.status === BrokerConnectionStatus.DISCONNECTED && proof.positionCount !== 0) ||
+        !BrokerCredentialLifecycle.isUsable(current.credentialStatus) ||
+        !Number.isFinite(proof.observedAt.getTime()) ||
+        Date.now() - proof.observedAt.getTime() > 15000 ||
+        proof.observedAt.getTime() > Date.now()
+      )
+        throw new ConflictException('Runtime native identity changed during proof');
+      return { ...proof, credentialGeneration: connection.credentialGeneration };
+    } finally {
+      Object.keys(credentials).forEach((key) => {
+        (credentials as unknown as Record<string, unknown>)[key] = null;
+      });
+    }
   }
 
   /** Native read-only exposure proof for the exact Pepperstone LIVE account. */
@@ -1976,13 +2495,35 @@ export class BrokerService {
     connectionId: string,
     userId: string,
     refreshSnapshot = false,
-  ) {
+  ): Promise<{ connection: BrokerConnection; positionCount: number; pendingOrderCount: number }> {
+    if (
+      refreshSnapshot &&
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connectionId)
+    ) {
+      const connection = await this.findConnectionById(connectionId, userId);
+      return this.readOutsideManagedWork(
+        connection,
+        async () => {
+          throw new ForbiddenException('Owner runtime required for snapshot recording');
+        },
+        () => this.readLivePolicyNativeExposure(connectionId, userId, true),
+        true,
+        {
+          query: { kind: 'LIVE_POLICY_SNAPSHOT' },
+          project: (value) => ({
+            connection,
+            ...(value as { positionCount: number; pendingOrderCount: number }),
+          }),
+        },
+      );
+    }
     const beganAt = Date.now();
     const { connection, data } = await this.readConnectionData(
       connectionId,
       userId,
       async (adapter) => {
-        if (!(adapter instanceof CTraderAdapter)) {
+        if (!adapter.readNativeExposureCounts) {
           throw new ForbiddenException('Native cTrader exposure evidence unavailable');
         }
         const account = refreshSnapshot ? await adapter.getAccountInfo() : null;
@@ -2025,20 +2566,121 @@ export class BrokerService {
     return { connection, ...counts };
   }
 
+  private async readOutsideManagedWork<T>(
+    connection: BrokerConnection,
+    read: (adapter: Readonly<CTraderReadCapability>) => Promise<T>,
+    owned: () => Promise<T>,
+    requireOwner = false,
+    remote?: { query: BrokerReadRequest; project: (value: unknown) => T },
+  ): Promise<T> {
+    if (!this.runtimeOrderOperations || !this.runtimeDirectory)
+      throw new ForbiddenException('Runtime read routing unavailable');
+    const route = await this.runtimeDirectory.route(connection.userId, connection.id);
+    const self = this.runtimeDirectory.identity;
+    if (route?.instanceId === self.instanceId && route.sourceSha === self.sourceSha)
+      return this.runtimeOrderOperations.withRoutedAccountWork(
+        connection.id,
+        route.generation,
+        owned,
+      );
+    if (
+      route &&
+      remote &&
+      this.managedReadRelay &&
+      (requireOwner || !CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId))
+    ) {
+      return remote.project(await this.managedReadRelay.request(connection, route, remote.query));
+    }
+    if (
+      requireOwner ||
+      !CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId) ||
+      connection.status !== BrokerConnectionStatus.CONNECTED ||
+      !connection.accountId ||
+      !/^[1-9][0-9]*$/.test(connection.accountId) ||
+      !connection.accountCurrency ||
+      !connection.logicalAccountKey ||
+      !Number.isSafeInteger(connection.credentialGeneration) ||
+      connection.credentialGeneration < 0 ||
+      connection.credentialRefreshLeaseOwner != null ||
+      connection.credentialRefreshLeaseExpiresAt != null ||
+      ![BrokerMode.LIVE, BrokerMode.DEMO].includes(connection.accountType) ||
+      !connection.encryptedCredentials ||
+      !connection.credentialIv ||
+      !connection.credentialTag
+    )
+      throw new ForbiddenException(
+        'Runtime read requires current owner or isolated native evidence',
+      );
+    this.assertCredentialsUsable(connection, 'readOutsideManagedWork');
+    const credentials = this.encryptionService.decrypt({
+      ciphertext: connection.encryptedCredentials,
+      iv: connection.credentialIv,
+      tag: connection.credentialTag,
+      keyId: connection.encryptionKeyId ?? 'env-key-v1',
+    });
+    try {
+      const data = await this.adapterRegistry.readIsolatedCTrader(
+        connection.brokerId,
+        {
+          connectionId: connection.id,
+          providerAccountId: connection.accountId,
+          accountMode: connection.accountType === BrokerMode.LIVE ? 'LIVE' : 'DEMO',
+        },
+        connection.accountCurrency,
+        credentials,
+        read,
+      );
+      const current = await this.findConnectionById(connection.id, connection.userId);
+      if (
+        current.accountId !== connection.accountId ||
+        current.brokerId !== connection.brokerId ||
+        current.accountType !== connection.accountType ||
+        current.accountCurrency !== connection.accountCurrency ||
+        current.providerBrokerIdentity !== connection.providerBrokerIdentity ||
+        current.logicalAccountKey !== connection.logicalAccountKey ||
+        current.credentialGeneration !== connection.credentialGeneration ||
+        current.credentialRefreshLeaseOwner != null ||
+        current.credentialRefreshLeaseExpiresAt != null ||
+        current.encryptedCredentials !== connection.encryptedCredentials ||
+        current.credentialIv !== connection.credentialIv ||
+        current.credentialTag !== connection.credentialTag ||
+        current.encryptionKeyId !== connection.encryptionKeyId ||
+        current.status !== connection.status ||
+        !BrokerCredentialLifecycle.isUsable(current.credentialStatus)
+      )
+        throw new ConflictException('Runtime native identity changed during read');
+      return data;
+    } finally {
+      Object.keys(credentials).forEach((key) => {
+        (credentials as unknown as Record<string, unknown>)[key] = null;
+      });
+    }
+  }
+
   private async readConnectionPositions<T extends BrokerPositionDisplay>(
     connectionId: string,
     userId: string,
-    read: (adapter: IBrokerAdapter) => Promise<T[]>,
+    read: (
+      adapter: Pick<IBrokerAdapter, 'getOpenPositions' | 'getOpenPositionDisplay'>,
+    ) => Promise<T[]>,
+    kind: 'POSITIONS' | 'DISPLAY',
   ): Promise<{ connection: BrokerConnection; positions: T[] }> {
-    const result = await this.readConnectionData(connectionId, userId, read);
+    const result = await this.readConnectionData(connectionId, userId, read, false, kind);
     return { connection: result.connection, positions: result.data };
   }
 
   private async readConnectionData<T>(
     connectionId: string,
     userId: string,
-    read: (adapter: IBrokerAdapter) => Promise<T>,
+    read: (
+      adapter: Pick<
+        IBrokerAdapter,
+        'getOpenPositions' | 'getOpenPositionDisplay' | 'getAccountInfo'
+      > &
+        Partial<Pick<CTraderReadCapability, 'readNativeExposureCounts'>>,
+    ) => Promise<T>,
     strictLivePolicyProof = false,
+    remoteKind?: 'POSITIONS' | 'DISPLAY',
   ): Promise<{ connection: BrokerConnection; data: T }> {
     const connection = await this.findConnectionById(connectionId, userId);
     if (connection.status !== BrokerConnectionStatus.CONNECTED) {
@@ -2058,6 +2700,21 @@ export class BrokerService {
     ) {
       throw new ForbiddenException(
         'Native exposure proof requires an exact Pepperstone LIVE USD account',
+      );
+    }
+    if (
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connection.id)
+    ) {
+      return this.readOutsideManagedWork(
+        connection,
+        async (capability) => ({ connection, data: await read(capability) }),
+        () =>
+          this.readConnectionData(connectionId, userId, read, strictLivePolicyProof, remoteKind),
+        false,
+        remoteKind
+          ? { query: { kind: remoteKind }, project: (value) => ({ connection, data: value as T }) }
+          : undefined,
       );
     }
     const adapter = this.adapterRegistry.getAdapterForConnection(
@@ -2094,6 +2751,8 @@ export class BrokerService {
       ) {
         throw new ForbiddenException('Native exposure proof account identity mismatch');
       }
+      if (strictLivePolicyProof && !(adapter instanceof CTraderAdapter))
+        throw new ForbiddenException('Native cTrader exposure evidence unavailable');
       const data = await read(adapter);
       return { connection, data };
     } catch (err) {
@@ -2135,6 +2794,8 @@ export class BrokerService {
     ) {
       throw new ForbiddenException('Pepperstone DEMO protected-runner amendment is disabled.');
     }
+    if (this.runtimeOrderOperations)
+      this.runtimeOrderOperations.requireCurrentAccountWork(input.connectionId);
     const connection = await this.findConnectionById(input.connectionId, input.userId);
     if (
       connection.userId !== input.userId ||
@@ -2299,6 +2960,109 @@ export class BrokerService {
       ) {
         throw new ConflictException('Broker-native tick/min-stop/quote preflight is unproved.');
       }
+      const commitEvidence = async (send: () => Promise<BrokerOrderResult>) => {
+        try {
+          // The ONLY provider WRITE. Preserve the original TP exactly.
+          // The adapter's generic execution event is NOT sufficient without
+          // the provider readback and durable ACK CAS below.
+          const ack = await send();
+          const brokerAcceptedAt = new Date();
+          if (
+            !ack.success ||
+            ack.status !== 'FILLED' ||
+            ack.externalOrderId !== l.broker_position_id
+          ) {
+            throw new ConflictException('Provider amendment was not acknowledged.');
+          }
+          const after = await adapter.getOpenPositions();
+          const final = after.filter((x) => x.externalOrderId === l.broker_position_id);
+          const brokerVerifiedAt = new Date();
+          if (
+            final.length !== 1 ||
+            final[0].instrument !== l.instrument ||
+            final[0].direction !== l.direction ||
+            !equal(final[0].lotSize, l.trade_lots) ||
+            !equal(final[0].stopLoss, l.proposed_positive_stop) ||
+            !equal(final[0].takeProfit, l.original_take_profit) ||
+            !equal(final[0].openPrice, l.entry_price)
+          ) {
+            throw new ConflictException('Provider ACK received, but stop readback is not proven.');
+          }
+          const updated: Array<{ id: string }> = await this.connectionRepo.manager.query(
+            `UPDATE trading.demo_profit_stop_amendment_intents
+              SET state='ACKNOWLEDGED',broker_ack_at=$4::timestamptz,
+                  broker_readback_stop=$5::numeric,
+                  broker_verified_at=$6::timestamptz,
+                  last_error_code=NULL,updated_at=clock_timestamp()
+            WHERE id=$1 AND user_id=$2 AND broker_connection_id=$3
+              AND state='DISPATCHING' AND last_error_code='STOP_AMEND_IO_COMMITTED'
+              AND expires_at>$6::timestamptz RETURNING id`,
+            [
+              input.ledgerId,
+              input.userId,
+              input.connectionId,
+              brokerAcceptedAt.toISOString(),
+              final[0].stopLoss,
+              brokerVerifiedAt.toISOString(),
+            ],
+          );
+          if (updated.length !== 1)
+            throw new ConflictException(
+              'Broker amendment verified, but durable ACK CAS failed; manual recovery required.',
+            );
+          return {
+            brokerAcceptedAt,
+            brokerVerifiedAt,
+            brokerPositionId: l.broker_position_id,
+            brokerReadbackStop: final[0].stopLoss,
+            brokerReadbackTakeProfit: final[0].takeProfit,
+            executionAuthorityGranted: false as const,
+            liveTradingEnabled: false as const,
+          };
+        } catch (err) {
+          // An UNKNOWN after broker I/O cannot be retried automatically.
+          // Quarantine only this exact claimed intent. Never roll back a
+          // potentially stronger broker SL or invent an ACK.
+          await this.connectionRepo.manager
+            .query(
+              `UPDATE trading.demo_profit_stop_amendment_intents
+              SET state='NEEDS_MANUAL_RECONCILIATION',
+                  last_error_code='PROVIDER_STOP_AMEND_UNCERTAIN',
+                  updated_at=clock_timestamp()
+            WHERE id=$1 AND user_id=$2 AND broker_connection_id=$3
+              AND state='DISPATCHING' AND last_error_code='STOP_AMEND_IO_COMMITTED'`,
+              [input.ledgerId, input.userId, input.connectionId],
+            )
+            .catch(() => {});
+          throw err;
+        }
+      };
+      const desiredStop = price(l.proposed_positive_stop).toFixed(spec.digits),
+        desiredTarget = price(l.original_take_profit).toFixed(spec.digits);
+      if (this.runtimeOrderOperations) {
+        if (
+          !connection.accountId ||
+          !Number.isSafeInteger(connection.credentialGeneration) ||
+          connection.credentialGeneration < 0
+        )
+          throw new ConflictException('Managed positive stop broker identity unavailable');
+        return await this.runtimeOrderOperations.withDemoPositiveStopOperation(
+          {
+            identity: {
+              connectionId: connection.id,
+              providerAccountId: connection.accountId,
+              accountMode: 'DEMO',
+            },
+            ledgerId: input.ledgerId,
+            credentialGeneration: connection.credentialGeneration,
+            positionId: l.broker_position_id,
+            desiredStop,
+            desiredTarget,
+          },
+          adapter,
+          commitEvidence,
+        );
+      }
       // Commit a one-shot durable broker-dispatch fence before sending 2110.
       // A process crash or timeout cannot retry an uncertain stop amendment.
       const dispatch: Array<{ id: string }> = await this.connectionRepo.manager.query(
@@ -2317,89 +3081,45 @@ export class BrokerService {
         throw new ConflictException(
           'Durable stop-amendment dispatch fence is unavailable or already claimed.',
         );
-      try {
-        // The ONLY provider WRITE. Preserve the original TP exactly.
-        // The adapter's generic execution event is NOT sufficient without
-        // the provider readback and durable ACK CAS below.
-        const ack = await adapter.modifyOrder(l.broker_position_id, {
-          newStopLoss: price(l.proposed_positive_stop).toFixed(spec.digits),
-          newTakeProfit: price(l.original_take_profit).toFixed(spec.digits),
-        });
-        const brokerAcceptedAt = new Date();
-        if (
-          !ack.success ||
-          ack.status !== 'FILLED' ||
-          ack.externalOrderId !== l.broker_position_id
-        ) {
-          throw new ConflictException('Provider amendment was not acknowledged.');
-        }
-        const after = await adapter.getOpenPositions();
-        const final = after.filter((x) => x.externalOrderId === l.broker_position_id);
-        const brokerVerifiedAt = new Date();
-        if (
-          final.length !== 1 ||
-          final[0].instrument !== l.instrument ||
-          final[0].direction !== l.direction ||
-          !equal(final[0].lotSize, l.trade_lots) ||
-          !equal(final[0].stopLoss, l.proposed_positive_stop) ||
-          !equal(final[0].takeProfit, l.original_take_profit) ||
-          !equal(final[0].openPrice, l.entry_price)
-        ) {
-          throw new ConflictException('Provider ACK received, but stop readback is not proven.');
-        }
-        const updated: Array<{ id: string }> = await this.connectionRepo.manager.query(
-          `UPDATE trading.demo_profit_stop_amendment_intents
-              SET state='ACKNOWLEDGED',broker_ack_at=$4::timestamptz,
-                  broker_readback_stop=$5::numeric,
-                  broker_verified_at=$6::timestamptz,
-                  last_error_code=NULL,updated_at=clock_timestamp()
-            WHERE id=$1 AND user_id=$2 AND broker_connection_id=$3
-              AND state='DISPATCHING' AND last_error_code='STOP_AMEND_IO_COMMITTED'
-              AND expires_at>$6::timestamptz RETURNING id`,
-          [
-            input.ledgerId,
-            input.userId,
-            input.connectionId,
-            brokerAcceptedAt.toISOString(),
-            final[0].stopLoss,
-            brokerVerifiedAt.toISOString(),
-          ],
-        );
-        if (updated.length !== 1)
-          throw new ConflictException(
-            'Broker amendment verified, but durable ACK CAS failed; manual recovery required.',
-          );
-        return {
-          brokerAcceptedAt,
-          brokerVerifiedAt,
-          brokerPositionId: l.broker_position_id,
-          brokerReadbackStop: final[0].stopLoss,
-          brokerReadbackTakeProfit: final[0].takeProfit,
-          executionAuthorityGranted: false,
-          liveTradingEnabled: false,
-        };
-      } catch (err) {
-        // An UNKNOWN after broker I/O cannot be retried automatically.
-        // Quarantine only this exact claimed intent. Never roll back a
-        // potentially stronger broker SL or invent an ACK.
-        await this.connectionRepo.manager
-          .query(
-            `UPDATE trading.demo_profit_stop_amendment_intents
-              SET state='NEEDS_MANUAL_RECONCILIATION',
-                  last_error_code='PROVIDER_STOP_AMEND_UNCERTAIN',
-                  updated_at=clock_timestamp()
-            WHERE id=$1 AND user_id=$2 AND broker_connection_id=$3
-              AND state='DISPATCHING' AND last_error_code='STOP_AMEND_IO_COMMITTED'`,
-            [input.ledgerId, input.userId, input.connectionId],
-          )
-          .catch(() => {});
-        throw err;
-      }
+      return await commitEvidence(() =>
+        adapter.modifyOrder(l.broker_position_id, {
+          newStopLoss: desiredStop,
+          newTakeProfit: desiredTarget,
+        }),
+      );
     } finally {
       Object.keys(credentials).forEach((k) => {
         (credentials as unknown as Record<string, unknown>)[k] = null;
       });
     }
+  }
+
+  async settleVerifiedOwnerDemoProfitStop(input: {
+    userId: string;
+    connectionId: string;
+    ledgerId: string;
+    positionId: string;
+  }): Promise<boolean> {
+    if (!this.runtimeOrderOperations) return true;
+    this.runtimeOrderOperations.requireCurrentAccountWork(input.connectionId);
+    const connection = await this.findConnectionById(input.connectionId, input.userId);
+    if (
+      connection.brokerId !== 'pepperstone-ctrader' ||
+      connection.accountType !== BrokerMode.DEMO ||
+      !connection.accountId ||
+      connection.status !== BrokerConnectionStatus.CONNECTED
+    )
+      return false;
+    const adapter = this.adapterRegistry.getAdapterForConnection(
+      connection.id,
+      connection.brokerId,
+    );
+    return this.runtimeOrderOperations.settleDemoPositiveStop(
+      { connectionId: connection.id, providerAccountId: connection.accountId, accountMode: 'DEMO' },
+      input.ledgerId,
+      input.positionId,
+      adapter,
+    );
   }
 
   /**
@@ -2429,6 +3149,24 @@ export class BrokerService {
       );
     }
 
+    if (
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connection.id)
+    ) {
+      return this.readOutsideManagedWork(
+        connection,
+        async (cap) => ({ connection, trades: await cap.getClosedTrades(from, to) }),
+        () => this.getClosedTradesForConnection(connectionId, userId, from, to),
+        false,
+        {
+          query: { kind: 'CLOSED', from: from.toISOString(), to: to.toISOString() },
+          project: (value) => ({
+            connection,
+            trades: value as Awaited<ReturnType<IBrokerAdapter['getClosedTrades']>>,
+          }),
+        },
+      );
+    }
     const adapter = this.adapterRegistry.getAdapterForConnection(
       connection.id,
       connection.brokerId,
@@ -2631,6 +3369,21 @@ export class BrokerService {
     if (!directMt5)
       this.assertCredentialsUsable(connection, 'getSupportedInstrumentsForConnection');
 
+    if (
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connection.id)
+    ) {
+      return this.readOutsideManagedWork(
+        connection,
+        async (cap) => {
+          const result = await cap.getInstrumentList();
+          return Array.isArray(result) ? result : [];
+        },
+        () => this.getSupportedInstrumentsForConnection(userId, brokerConnectionId),
+        false,
+        { query: { kind: 'INSTRUMENTS' }, project: (value) => value as BrokerInstrument[] },
+      );
+    }
     const adapter = this.adapterRegistry.getAdapterForConnection(
       connection.id,
       connection.brokerId,
@@ -2685,7 +3438,7 @@ export class BrokerService {
   ): Promise<BrokerInstrument | null> {
     const cacheKey = `${brokerConnectionId}:${instrument}`;
     const cached = this.instrumentSpecCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
+    if (!this.runtimeOrderOperations && cached && cached.expiresAt > Date.now()) {
       return cached.spec;
     }
 
@@ -2707,6 +3460,28 @@ export class BrokerService {
     // cloud providers retain the encrypted credential lifecycle below.
     if (!directMt5) this.assertCredentialsUsable(connection, 'getInstrumentSpecForConnection');
 
+    if (
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connection.id)
+    ) {
+      return this.readOutsideManagedWork(
+        connection,
+        async (cap) => {
+          const instruments = await cap.getInstrumentList();
+          return (
+            instruments.find((i) => i.symbol === instrument) ??
+            instruments.find((i) => i.symbol.toLowerCase() === instrument.toLowerCase()) ??
+            null
+          );
+        },
+        () => this.getInstrumentSpecForConnection(userId, brokerConnectionId, instrument),
+        false,
+        {
+          query: { kind: 'SPEC', instrument },
+          project: (value) => value as BrokerInstrument | null,
+        },
+      );
+    }
     const adapter = this.adapterRegistry.getAdapterForConnection(
       connection.id,
       connection.brokerId,
@@ -2787,6 +3562,29 @@ export class BrokerService {
 
     if (!directMt5) this.assertCredentialsUsable(connection, 'getCurrentPriceForConnection');
 
+    if (
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connection.id)
+    ) {
+      return this.readOutsideManagedWork(
+        connection,
+        async (cap) => {
+          const price = await cap.getCurrentPrice(instrument);
+          return price?.bid &&
+            price.ask &&
+            price.timestamp &&
+            Number.isFinite(new Date(price.timestamp).getTime())
+            ? price
+            : null;
+        },
+        () => this.getCurrentPriceForConnection(userId, brokerConnectionId, instrument, options),
+        false,
+        {
+          query: { kind: 'PRICE', instrument, ...(options ? { options } : {}) },
+          project: (value) => value as BrokerPrice | null,
+        },
+      );
+    }
     const adapter = this.adapterRegistry.getAdapterForConnection(
       connection.id,
       connection.brokerId,
@@ -2861,6 +3659,26 @@ export class BrokerService {
     const directMt5 = connection.brokerId === 'direct-mt5';
     if (!directMt5 && !BrokerCredentialLifecycle.isUsable(connection.credentialStatus)) return null;
 
+    if (
+      this.runtimeOrderOperations &&
+      !this.runtimeOrderOperations.hasCurrentAccountWork(connection.id)
+    ) {
+      try {
+        return await this.readOutsideManagedWork(
+          connection,
+          (cap) =>
+            cap.getRequiredMargin({
+              ...params,
+              connectionReference: connection.accountId ?? undefined,
+            }),
+          () => this.getRequiredMargin(connectionId, params),
+          false,
+          { query: { kind: 'MARGIN', ...params }, project: (value) => value as string | null },
+        );
+      } catch {
+        return null;
+      }
+    }
     const adapter = this.adapterRegistry.getAdapterForConnection(
       connection.id,
       connection.brokerId,
@@ -3223,6 +4041,8 @@ export class BrokerService {
    * an observation, not a health check).
    */
   async observeAccountSnapshotNow(userId: string, connectionId: string): Promise<void> {
+    if (this.runtimeOrderOperations)
+      this.runtimeOrderOperations.requireCurrentAccountWork(connectionId);
     const connection = await this.findConnectionById(connectionId, userId);
     if (!connection || connection.status !== BrokerConnectionStatus.CONNECTED) {
       throw new Error(`connection ${connectionId} is not CONNECTED — cannot observe`);

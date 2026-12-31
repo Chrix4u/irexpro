@@ -1555,6 +1555,217 @@ describe('CTraderAdapter', () => {
     });
   });
 
+  describe('native read-only open-position handover proof', () => {
+    const connectionId = '9a2d306e-1e7c-45ef-859a-ff7ee3180300';
+    const expected = { connectionId, providerAccountId: ACCOUNT_ID, accountMode: 'DEMO' as const };
+    beforeEach(() => {
+      adapter = new CTraderAdapter(client, 'ctrader', connectionId);
+    });
+    it('reads a real-shaped native protected position without sending a provider mutation', async () => {
+      scriptReconcile([SAMPLE_POSITION], []);
+      await connectDemo();
+      const first = await adapter.readNativeHandoverProof(expected);
+      expect(first).toMatchObject({
+        positionCount: 1,
+        digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      });
+      expect(
+        server.requests.filter(
+          (r) =>
+            r.payloadType === CTRADER_PAYLOAD_TYPE.NEW_ORDER_REQ ||
+            r.payloadType === CTRADER_PAYLOAD_TYPE.AMEND_POSITION_SLTP_REQ ||
+            r.payloadType === CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ,
+        ),
+      ).toHaveLength(0);
+      scriptReconcile([{ ...SAMPLE_POSITION, trailingStopLoss: true }], []);
+      expect((await adapter.readNativeHandoverProof(expected)).digest).not.toBe(first.digest);
+    });
+    it('reads fresh exact protection from raw native reconcile, including missing stop and independent readback', async () => {
+      await connectDemo();
+      scriptReconcile([{ ...SAMPLE_POSITION, stopLoss: undefined }], []);
+      const first = await adapter.readNativeProtectionPosition(expected, '7654321');
+      expect(first).toMatchObject({
+        ...expected,
+        positionId: '7654321',
+        instrument: 'EUR/USD',
+        nativeSymbolId: '101',
+        nativeVolume: '1000000',
+        direction: 'BUY',
+        lotSize: '0.1',
+        openPrice: '1.0865',
+        stopLoss: '0',
+        takeProfit: '1.1',
+        trailingStop: false,
+        guaranteedStop: false,
+        observedAt: expect.any(Date),
+      });
+      scriptReconcile([SAMPLE_POSITION], []);
+      const after = await adapter.readNativeProtectionPosition(expected, '7654321');
+      expect(after?.stopLoss).toBe('1.08');
+      expect(
+        server.requests.filter(
+          (r) => r.payloadType === CTRADER_PAYLOAD_TYPE.AMEND_POSITION_SLTP_REQ,
+        ),
+      ).toHaveLength(0);
+    });
+    it('refuses wrong native identity and malformed target; absent position is not proof of amendment', async () => {
+      await connectDemo();
+      scriptReconcile([SAMPLE_POSITION], []);
+      await expect(
+        adapter.readNativeProtectionPosition(
+          { ...expected, providerAccountId: SECOND_ACCOUNT_ID },
+          '7654321',
+        ),
+      ).rejects.toThrow();
+      await expect(
+        adapter.readNativeProtectionPosition({ ...expected, accountMode: 'LIVE' }, '7654321'),
+      ).rejects.toThrow();
+      expect(await adapter.readNativeProtectionPosition(expected, '123')).toBeNull();
+      for (const bad of [
+        { ...SAMPLE_POSITION, stopLoss: -1 },
+        { ...SAMPLE_POSITION, tradeData: { ...SAMPLE_POSITION.tradeData, volume: 0 } },
+        { ...SAMPLE_POSITION, tradeData: { ...SAMPLE_POSITION.tradeData, tradeSide: 999 } },
+      ]) {
+        scriptReconcile([bad], []);
+        await expect(adapter.readNativeProtectionPosition(expected, '7654321')).rejects.toThrow();
+      }
+    });
+    it('managed repair refuses a changed native stop or a same-ID pending order instead of amending it', async () => {
+      await connectDemo();
+      scriptReconcile([SAMPLE_POSITION], []);
+      const before = (await adapter.readNativeProtectionPosition(expected, '7654321'))!;
+      const changes = { newStopLoss: '1.081', newTakeProfit: '1.1' };
+      scriptReconcile([{ ...SAMPLE_POSITION, stopLoss: 1.082 }], []);
+      await expect(adapter.modifyOrder('7654321', changes, before)).rejects.toThrow();
+      scriptReconcile(
+        [],
+        [
+          {
+            orderId: 7654321,
+            orderType: 2,
+            orderStatus: 1,
+            tradeData: SAMPLE_POSITION.tradeData,
+            limitPrice: 1.08,
+          },
+        ],
+      );
+      await expect(adapter.modifyOrder('7654321', changes, before)).rejects.toThrow();
+      expect(
+        server.requests.filter(
+          (r) =>
+            r.payloadType === CTRADER_PAYLOAD_TYPE.AMEND_POSITION_SLTP_REQ ||
+            r.payloadType === CTRADER_PAYLOAD_TYPE.AMEND_ORDER_REQ,
+        ),
+      ).toHaveLength(0);
+    });
+    it('managed repair emits exactly one native position amendment only for unchanged exact proof and prices', async () => {
+      await connectDemo();
+      scriptReconcile([SAMPLE_POSITION], []);
+      const before = (await adapter.readNativeProtectionPosition(expected, '7654321'))!;
+      await expect(
+        adapter.modifyOrder('7654321', { newStopLoss: '1.0810001', newTakeProfit: '1.1' }, before),
+      ).rejects.toThrow();
+      const result = await adapter.modifyOrder(
+        '7654321',
+        { newStopLoss: '1.081', newTakeProfit: '1.1' },
+        before,
+      );
+      expect(result.success).toBe(true);
+      const writes = server.requests.filter(
+        (r) => r.payloadType === CTRADER_PAYLOAD_TYPE.AMEND_POSITION_SLTP_REQ,
+      );
+      expect(writes).toHaveLength(1);
+      expect(writes[0].payload).toMatchObject({
+        ctidTraderAccountId: Number(ACCOUNT_ID),
+        positionId: 7654321,
+        stopLoss: 1.081,
+        takeProfit: 1.1,
+      });
+    });
+    it('managed entry refuses a different provider account or environment before sending', async () => {
+      await connectDemo();
+      const order = {
+        idempotencyKey: 'fixture',
+        instrument: 'EUR/USD',
+        direction: 'BUY' as const,
+        lotSize: '0.1',
+        stopLoss: '1.08',
+        takeProfit: '1.1',
+        connectionReference: ACCOUNT_ID,
+      };
+      await expect(
+        adapter.placeOrder(order, { ...expected, providerAccountId: SECOND_ACCOUNT_ID }),
+      ).rejects.toThrow();
+      await expect(
+        adapter.placeOrder(order, { ...expected, accountMode: 'LIVE' }),
+      ).rejects.toThrow();
+      expect(findRequest(server, CTRADER_PAYLOAD_TYPE.NEW_ORDER_REQ)).toBeUndefined();
+    });
+    it('managed close rejects partial sized or wrong native account/side/symbol and submits exact full volume only', async () => {
+      await connectDemo();
+      scriptReconcile([SAMPLE_POSITION], []);
+      const close = {
+        ...expected,
+        positionId: '7654321',
+        instrument: 'EUR/USD',
+        direction: 'BUY' as const,
+        lotSize: '0.1',
+      };
+      await expect(
+        adapter.closeOrder('7654321', '0.01', { ...close, lotSize: '0.01' }),
+      ).rejects.toThrow();
+      await expect(
+        adapter.closeOrder('7654321', '0.1', { ...close, providerAccountId: SECOND_ACCOUNT_ID }),
+      ).rejects.toThrow();
+      await expect(
+        adapter.closeOrder('7654321', '0.1', { ...close, direction: 'SELL' }),
+      ).rejects.toThrow();
+      await expect(
+        adapter.closeOrder('7654321', '0.1', { ...close, instrument: 'GBPUSD' }),
+      ).rejects.toThrow();
+      expect(findRequest(server, CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ)).toBeUndefined();
+      await adapter.closeOrder('7654321', '0.1', close);
+      expect(findRequest(server, CTRADER_PAYLOAD_TYPE.CLOSE_POSITION_REQ)?.payload).toMatchObject({
+        positionId: 7654321,
+        volume: 1000000,
+        ctidTraderAccountId: Number(ACCOUNT_ID),
+      });
+    });
+    it('rejects raw working orders, even those omitted by normalized listOrders', async () => {
+      scriptReconcile([SAMPLE_POSITION], [{ orderId: 999, orderType: 999, orderStatus: 999 }]);
+      await connectDemo();
+      await expect(adapter.readNativeHandoverProof(expected)).rejects.toThrow(
+        'PENDING_ORDER_HANDOVER_UNCERTIFIED',
+      );
+    });
+    it('rejects raw incomplete position fields, unprotected positions, and unknown position shells', async () => {
+      await connectDemo();
+      for (const row of [
+        { ...SAMPLE_POSITION, stopLoss: undefined },
+        {
+          ...SAMPLE_POSITION,
+          tradeData: { ...SAMPLE_POSITION.tradeData, openTimestamp: undefined },
+        },
+        { ...SAMPLE_POSITION, tradeData: { ...SAMPLE_POSITION.tradeData, volume: 0 } },
+        { ...SAMPLE_POSITION, tradeData: { ...SAMPLE_POSITION.tradeData, tradeSide: 99 } },
+        { ...SAMPLE_POSITION, positionStatus: 2 },
+      ]) {
+        scriptReconcile([row], []);
+        await expect(adapter.readNativeHandoverProof(expected)).rejects.toThrow();
+      }
+    });
+    it('rejects cross-connection, native account and environment mismatches', async () => {
+      scriptReconcile([SAMPLE_POSITION], []);
+      await connectDemo();
+      for (const input of [
+        { ...expected, connectionId: 'wrong' },
+        { ...expected, providerAccountId: SECOND_ACCOUNT_ID },
+        { ...expected, accountMode: 'LIVE' as const },
+      ])
+        await expect(adapter.readNativeHandoverProof(input)).rejects.toThrow();
+    });
+  });
+
   describe('getOrderById (2181 — including completed orders)', () => {
     it('maps a ProtoOAOrderDetailsRes into BrokerOrderState', async () => {
       server.on(CTRADER_PAYLOAD_TYPE.ORDER_DETAILS_REQ, (payload, envelope) =>

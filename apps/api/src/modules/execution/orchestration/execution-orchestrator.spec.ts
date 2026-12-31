@@ -1,6 +1,10 @@
 import { ForbiddenException, Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { ExecutionOrchestrator } from './execution-orchestrator.service';
+import {
+  OrderRuntimeOperationService,
+  RuntimeOrderAdmissionError,
+} from '../runtime-handover/order-runtime-operation.service';
 import { FinalDispatchBoundary, FinalDispatchBlockedException } from './final-dispatch-boundary';
 import type { MarketSafetyGateService } from './market-safety-gate.service';
 import { ProviderOperationClass } from '../interfaces/execution-authority';
@@ -78,6 +82,7 @@ const intent: ExecutionIntent = {
 
 describe('ExecutionOrchestrator', () => {
   let orchestrator: ExecutionOrchestrator;
+  let buildOrchestrator: (runtime?: OrderRuntimeOperationService) => ExecutionOrchestrator;
   let orderService: {
     submitOrder: jest.Mock;
     markSubmitted: jest.Mock;
@@ -192,32 +197,35 @@ describe('ExecutionOrchestrator', () => {
       }),
     };
 
-    orchestrator = new ExecutionOrchestrator(
-      orderService as unknown as OrderService,
-      brokerService as unknown as BrokerService,
-      controlService as unknown as ExecutionControlService,
-      {
-        getAdapterForConnection: jest.fn().mockReturnValue(adapter as unknown as IBrokerAdapter),
-      } as unknown as BrokerAdapterRegistry,
-      encryptionService as unknown as CredentialEncryptionService,
-      auditService as unknown as AuditService,
-      eventBus as unknown as DomainEventBus,
-      // Round 6 (#365): the provider-dispatch commitment seam — suites that
-      // drive dispatchOrder WITHOUT a commitment payload never invoke it.
-      boundaryMock as unknown as FinalDispatchBoundary,
-      // Round 6 §5/§18: the market-safety gate is exercised at the SEAM
-      // (its own matrix lives in market-safety-gate.spec.ts) — passes by
-      // default; per-test overrides make it fail closed.
-      {
-        assertMarketSafeForDispatch: jest.fn().mockResolvedValue(undefined),
-      } as unknown as MarketSafetyGateService,
-      // Round 6 §14: the per-account dispatch lease (real implementation —
-      // its own matrix lives in account-dispatch-lease.spec.ts).
-      new AccountDispatchLeaseService(),
-      // Round 7 (P1 metrics): the lazy MetricsService ModuleRef seam — the
-      // stub's get() returns undefined, so every metrics call site no-ops.
-      { get: jest.fn() } as unknown as ModuleRef,
-    );
+    buildOrchestrator = (runtime) =>
+      new ExecutionOrchestrator(
+        orderService as unknown as OrderService,
+        brokerService as unknown as BrokerService,
+        controlService as unknown as ExecutionControlService,
+        {
+          getAdapterForConnection: jest.fn().mockReturnValue(adapter as unknown as IBrokerAdapter),
+        } as unknown as BrokerAdapterRegistry,
+        encryptionService as unknown as CredentialEncryptionService,
+        auditService as unknown as AuditService,
+        eventBus as unknown as DomainEventBus,
+        // Round 6 (#365): the provider-dispatch commitment seam — suites that
+        // drive dispatchOrder WITHOUT a commitment payload never invoke it.
+        boundaryMock as unknown as FinalDispatchBoundary,
+        // Round 6 §5/§18: the market-safety gate is exercised at the SEAM
+        // (its own matrix lives in market-safety-gate.spec.ts) — passes by
+        // default; per-test overrides make it fail closed.
+        {
+          assertMarketSafeForDispatch: jest.fn().mockResolvedValue(undefined),
+        } as unknown as MarketSafetyGateService,
+        // Round 6 §14: the per-account dispatch lease (real implementation —
+        // its own matrix lives in account-dispatch-lease.spec.ts).
+        new AccountDispatchLeaseService(),
+        // Round 7 (P1 metrics): the lazy MetricsService ModuleRef seam — the
+        // stub's get() returns undefined, so every metrics call site no-ops.
+        { get: jest.fn() } as unknown as ModuleRef,
+        runtime,
+      );
+    orchestrator = buildOrchestrator();
   });
 
   afterEach(() => {
@@ -514,6 +522,142 @@ describe('ExecutionOrchestrator', () => {
   });
 
   // ─── Idempotency: duplicates never re-dispatch ────────────────────────────
+
+  describe('managed runtime order reservation', () => {
+    const permit = { connectionId: connection.id, operationId: baseOrder.id, generation: 7 };
+    const managedConnection = {
+      ...connection,
+      brokerId: 'ctrader',
+      accountId: 'acc-1',
+    } as BrokerConnection;
+    function managed() {
+      const runtime = {
+        reserveWithinTransaction: jest.fn().mockResolvedValue(permit),
+        runReservedOperation: jest.fn(async (_permit, run) => run()),
+      };
+      orchestrator = buildOrchestrator(runtime as unknown as OrderRuntimeOperationService);
+      return runtime;
+    }
+    it('reserves atomically at new order insertion before commitment and runs provider inside that scope', async () => {
+      const runtime = managed();
+      const manager = { query: jest.fn() };
+      orderService.submitOrder.mockImplementationOnce(async (_input, reserve) => {
+        await reserve(manager, baseOrder);
+        return { status: 'RESERVED_NEW', order: baseOrder };
+      });
+      runtime.runReservedOperation.mockImplementationOnce(async (_permit, run) => {
+        expect(boundaryMock.commitProviderDispatch).not.toHaveBeenCalled();
+        expect(adapter.placeOrder).not.toHaveBeenCalled();
+        return run();
+      });
+      expect(
+        (await orchestrator.dispatchOrder(intent, managedConnection, { grantId: 'grant-1' }))
+          .outcome,
+      ).toBe('FILLED');
+      expect(runtime.reserveWithinTransaction).toHaveBeenCalledWith(manager, {
+        connectionId: connection.id,
+        orderId: baseOrder.id,
+        action: 'ENTRY',
+      });
+      expect(runtime.runReservedOperation).toHaveBeenCalledWith(permit, expect.any(Function));
+      expect(adapter.placeOrder).toHaveBeenCalledTimes(1);
+      expect(adapter.placeOrder).toHaveBeenCalledWith(
+        expect.objectContaining({ connectionReference: 'acc-1' }),
+        { connectionId: connection.id, providerAccountId: 'acc-1', accountMode: 'DEMO' },
+      );
+    });
+    it('refuses stale managed ownership before consuming a grant or contacting the provider', async () => {
+      const runtime = managed();
+      runtime.reserveWithinTransaction.mockRejectedValueOnce(new RuntimeOrderAdmissionError());
+      orderService.submitOrder.mockImplementationOnce(async (_input, reserve) => {
+        await reserve({ query: jest.fn() }, baseOrder);
+        return { status: 'RESERVED_NEW', order: baseOrder };
+      });
+      await expect(
+        orchestrator.dispatchOrder(intent, managedConnection, { grantId: 'grant-1' }),
+      ).rejects.toMatchObject({ code: 'MAINTENANCE_ADMISSION_CLOSED' });
+      expect(boundaryMock.commitProviderDispatch).not.toHaveBeenCalled();
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
+      expect(orderService.markSubmitted).not.toHaveBeenCalled();
+    });
+    it('never redispatches a duplicate or reserves a second managed permit', async () => {
+      const runtime = managed();
+      orderService.submitOrder.mockResolvedValueOnce({
+        status: 'DUPLICATE_EXISTING',
+        order: baseOrder,
+      });
+      expect((await orchestrator.dispatchOrder(intent, managedConnection)).outcome).toBe(
+        'DUPLICATE',
+      );
+      expect(runtime.reserveWithinTransaction).not.toHaveBeenCalled();
+      expect(runtime.runReservedOperation).not.toHaveBeenCalled();
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
+    });
+    it('binds an existing position close as CLOSE rather than entry', async () => {
+      const runtime = managed();
+      const manager = { query: jest.fn() };
+      orderService.submitOrder.mockImplementationOnce(async (_input, reserve) => {
+        await reserve(manager, baseOrder);
+        return { status: 'RESERVED_NEW', order: baseOrder };
+      });
+      await orchestrator.dispatchOrder(
+        { ...intent, providerAction: 'CLOSE_POSITION', providerReferenceId: 'pos-1' },
+        managedConnection,
+      );
+      expect(runtime.reserveWithinTransaction).toHaveBeenCalledWith(manager, {
+        connectionId: connection.id,
+        orderId: baseOrder.id,
+        action: 'CLOSE',
+      });
+      expect(adapter.closeOrder).toHaveBeenCalledWith('pos-1', intent.requestedQuantity, {
+        connectionId: connection.id,
+        providerAccountId: 'acc-1',
+        accountMode: 'DEMO',
+        positionId: 'pos-1',
+        instrument: intent.instrument,
+        direction: 'SELL',
+        lotSize: intent.requestedQuantity,
+      });
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
+    });
+    it('routes only the exact managed PAPER DEMO identity through the existing provider scope', async () => {
+      const runtime = managed();
+      const paper = { ...connection, accountId: 'paper-account-001' } as BrokerConnection;
+      encryptionService.decrypt.mockReturnValueOnce({ accountId: 'paper-account-001' });
+      orderService.submitOrder.mockImplementationOnce(async (_input, reserve) => {
+        await reserve({ query: jest.fn() }, baseOrder);
+        return { status: 'RESERVED_NEW', order: baseOrder };
+      });
+      expect(
+        (await orchestrator.dispatchOrder(intent, paper, { grantId: 'grant-1' })).outcome,
+      ).toBe('FILLED');
+      expect(runtime.reserveWithinTransaction).toHaveBeenCalledWith(expect.anything(), {
+        connectionId: paper.id,
+        orderId: baseOrder.id,
+        action: 'ENTRY',
+      });
+      expect(adapter.placeOrder).toHaveBeenCalledWith(
+        expect.objectContaining({ connectionReference: 'paper-account-001' }),
+        { connectionId: paper.id, providerAccountId: 'paper-account-001', accountMode: 'DEMO' },
+      );
+      await expect(
+        orchestrator.dispatchOrder(intent, {
+          ...paper,
+          accountType: BrokerMode.LIVE,
+        } as BrokerConnection),
+      ).rejects.toMatchObject({ code: 'MAINTENANCE_ADMISSION_CLOSED' });
+      expect(adapter.placeOrder).toHaveBeenCalledTimes(1);
+    });
+    it('does not reserve managed dispatch for a legacy unsupported broker', async () => {
+      const runtime = managed();
+      await expect(
+        orchestrator.dispatchOrder(intent, connection, { grantId: 'grant-1' }),
+      ).rejects.toMatchObject({ code: 'MAINTENANCE_ADMISSION_CLOSED' });
+      expect(runtime.reserveWithinTransaction).not.toHaveBeenCalled();
+      expect(boundaryMock.commitProviderDispatch).not.toHaveBeenCalled();
+      expect(adapter.placeOrder).not.toHaveBeenCalled();
+    });
+  });
 
   describe('dispatchOrder() — Round 7 P1: commitment-block outcome separation', () => {
     it('a FINAL-DISPATCH-BOUNDARY block terminally REJECTS the order, makes ZERO provider calls, and propagates the typed exception', async () => {

@@ -1,10 +1,21 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import {
   AiEngineClient,
   PlanBV85BrokerCheckpointResponse,
 } from '../ai-engine-client/ai-engine-client.service';
 import { ExecutionService } from '../execution/execution.service';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../execution/runtime-handover/order-runtime-operation.service';
 import { TradeCloseReason, TradeStatus } from '../execution/entities/trade.entity';
 import { parseV85EntryFeatures, PLAN_B_V85_ARTIFACT } from './post-entry-protection-shadow.service';
 
@@ -70,26 +81,14 @@ export class PostEntryDemoDrawdownGuardService implements OnModuleInit, OnModule
     private readonly dataSource: DataSource,
     private readonly aiEngineClient: AiEngineClient,
     private readonly executionService: ExecutionService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {}
 
   async onModuleInit(): Promise<void> {
-    if (process.env.NODE_ENV === 'test') return;
-    try {
-      const status = await this.aiEngineClient.getPlanBV85PostEntryStatus();
-      this.artifactReady = status.loaded && status.execution_authority === 'NONE';
-      if (!this.artifactReady) {
-        this.logger.warn(
-          'v8.9 DEMO drawdown guard disabled: v8.5 broker checkpoint artifact unavailable',
-        );
-        return;
-      }
-    } catch (error) {
-      this.artifactReady = false;
-      this.lastError = (error as Error).message;
-      this.logger.warn('v8.9 DEMO drawdown guard disabled: broker checkpoint status unavailable');
-      return;
-    }
-
+    if (process.env.NODE_ENV === 'test' || this.runtimeOrderOperations) return;
+    if (!(await this.checkArtifact())) return;
     this.logger.log(
       `v8.9 DEMO drawdown guard enabled cadence=${PLAN_B_V89_DEMO_DRAWDOWN_INTERVAL_MS / 1000}s ` +
         `checkpoint=${PLAN_B_V89_DEMO_DRAWDOWN_CHECKPOINT_MINUTES}m deadline=${PLAN_B_V89_DEMO_DRAWDOWN_DEADLINE_MINUTES}m ` +
@@ -98,6 +97,34 @@ export class PostEntryDemoDrawdownGuardService implements OnModuleInit, OnModule
     this.timer = setInterval(() => void this.runOnce(), PLAN_B_V89_DEMO_DRAWDOWN_INTERVAL_MS);
     this.timer.unref?.();
     setTimeout(() => void this.runOnce(), 13_000).unref?.();
+  }
+
+  getManagedCycle() {
+    if (!this.runtimeOrderOperations) throw new Error('Managed DEMO drawdown guard unavailable');
+    return Object.freeze({
+      intervalMs: PLAN_B_V89_DEMO_DRAWDOWN_INTERVAL_MS,
+      run: () => this.runOnce(),
+    });
+  }
+
+  private async checkArtifact(): Promise<boolean> {
+    try {
+      const status = await this.aiEngineClient.getPlanBV85PostEntryStatus();
+      this.artifactReady = status.loaded && status.execution_authority === 'NONE';
+      if (!this.artifactReady) {
+        this.logger.warn(
+          'v8.9 DEMO drawdown guard disabled: v8.5 broker checkpoint artifact unavailable',
+        );
+        return false;
+      }
+    } catch (error) {
+      this.artifactReady = false;
+      this.lastError = (error as Error).message;
+      this.logger.warn('v8.9 DEMO drawdown guard disabled: broker checkpoint status unavailable');
+      return false;
+    }
+
+    return true;
   }
 
   onModuleDestroy(): void {
@@ -129,9 +156,30 @@ export class PostEntryDemoDrawdownGuardService implements OnModuleInit, OnModule
     this.lastEvaluated = 0;
     this.lastCloseAttempts = 0;
     try {
+      // Managed candidate has no automatic artifact bootstrap; validate the
+      // existing artifact before any managed execution evidence/mutation.
+      if (
+        this.runtimeOrderOperations &&
+        this.artifactReady !== true &&
+        !(await this.checkArtifact())
+      )
+        return;
       const candidates = await this.loadCandidates(now);
       for (const row of candidates) {
-        await this.processTrade(row, now);
+        const operations = this.runtimeOrderOperations;
+        if (!operations) {
+          await this.processTrade(row, now);
+          continue;
+        }
+        if (!(await operations.canRunAccount(row.execution_broker_connection_id))) continue;
+        try {
+          await operations.withAccountWork(row.execution_broker_connection_id, () =>
+            this.processTrade(row, now),
+          );
+        } catch {
+          // Raced admission/owned-work failure does not starve other accounts.
+          this.logger.debug('Managed DEMO drawdown guard account deferred');
+        }
       }
       this.lastRunAt = now;
       this.lastError = null;

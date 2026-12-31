@@ -50,6 +50,15 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7.4-bookworm@sha256:16dbff7a6f4845d2c1f0efefff624e5812cf076539fc3208ac4fa8d701e5c80c # Docker Official Image
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - name: Checkout exact candidate
@@ -150,6 +159,26 @@ jobs:
           DB_PASSWORD: ci_disposable_password
           DB_NAME: irexpro_historical_settlement_missing_position_fixture
         run: pnpm exec jest --config ./test/jest-pg.json --runInBand --runTestsByPath src/modules/broker/adapters/ctrader/ctrader-historical-settlement-repair.missing-position-id.pg-integration.spec.ts
+
+      - name: Build and rehearse exact full Nest managed worker startup
+        working-directory: apps/api
+        env:
+          NODE_ENV: test
+          DB_HOST: 127.0.0.1
+          DB_PORT: '5432'
+          DB_USER: postgres
+          DB_PASSWORD: ci_disposable_password
+          DB_NAME: irexpro_managed_boot_fixture
+          PGPASSWORD: ci_disposable_password
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: '6379'
+        run: |
+          set -Eeuo pipefail
+          createdb -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" "$DB_NAME"
+          psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS pgcrypto;'
+          pnpm migration:run
+          pnpm build
+          pnpm exec ts-node --transpile-only test/fixtures/managed-full-app-rehearsal.ts
 
       - name: Verify patch whitespace
         run: git diff --check origin/main...HEAD

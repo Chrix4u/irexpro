@@ -918,6 +918,7 @@ export class PaperBrokerAdapter implements IBrokerAdapter {
   private readonly _stateStore?: PaperBrokerStateService;
   private readonly _connectionId?: string;
   private _stateLoaded = false;
+  private _durableStateFaulted = false;
   private _persistQueue: Promise<void> = Promise.resolve();
 
   /**
@@ -1193,11 +1194,18 @@ export class PaperBrokerAdapter implements IBrokerAdapter {
   // ─── Connection lifecycle ──────────────────────────────────────────────────
 
   async connect(_credentials: DecryptedBrokerCredentials): Promise<BrokerConnectionResult> {
+    if (this._durableStateFaulted)
+      throw new Error('Managed PAPER adapter requires fresh durable reconciliation');
     // Credentials intentionally ignored — paper broker needs none.
     // Preserve the historical synchronous-connect seam for isolated test/
     // ephemeral adapters. Persisted connection adapters restore before use.
     if (this._stateStore && this._connectionId) {
-      await this.restoreDurableState();
+      try {
+        await this.restoreDurableState();
+      } catch (error) {
+        this.poisonManagedDurableState();
+        throw error;
+      }
     }
     this._connected = true;
     if (this._stateStore && this._connectionId) {
@@ -1929,7 +1937,7 @@ export class PaperBrokerAdapter implements IBrokerAdapter {
       }
 
       this._resultsByDedupeKey.set(dedupeKey, result);
-      await this.persistDurableState();
+      await this.persistDurableState('placeOrder');
       this.logger.log(
         `PaperBrokerAdapter: simulated order placed id=${orderId} ` +
           `instrument=${instrument} dir=${order.direction} lot=${order.lotSize} ` +
@@ -2185,7 +2193,7 @@ export class PaperBrokerAdapter implements IBrokerAdapter {
         closePrice,
         'MANUAL',
       );
-      await this.persistDurableState();
+      await this.persistDurableState('closeOrder');
       return {
         success: true,
         externalOrderId,
@@ -2295,6 +2303,18 @@ export class PaperBrokerAdapter implements IBrokerAdapter {
    * is classified DEFINITELY_NOT_SENT (retrying later is always safe).
    */
   private toLocalWriteError(err: unknown): BrokerAdapterError {
+    if (this._durableStateFaulted) {
+      // In managed PAPER a connection loss at durable commit may have
+      // persisted the simulated write. Treat that outcome as ambiguous;
+      // only exact committed state readback can settle it, never retry.
+      return new BrokerAdapterError(
+        BrokerErrorCode.UNKNOWN,
+        'Managed PAPER durable write outcome unresolved',
+        undefined,
+        false,
+        ProviderDispatchCertainty.MAY_HAVE_REACHED_PROVIDER,
+      );
+    }
     if (err instanceof BrokerAdapterError) {
       if (err.dispatchCertainty) return err;
       return new BrokerAdapterError(
@@ -3047,12 +3067,30 @@ export class PaperBrokerAdapter implements IBrokerAdapter {
     );
   }
 
-  private async persistDurableState(): Promise<void> {
+  private poisonManagedDurableState(): void {
+    if (this._stateStore?.isManagedRuntime?.()) {
+      // A failed save may leave an uncertain in-process simulator snapshot.
+      // Never retry stale state under a later claim or reconnect this cache.
+      this._durableStateFaulted = true;
+      this._connected = false;
+    }
+  }
+
+  private async persistDurableState(orderMutation?: 'placeOrder' | 'closeOrder'): Promise<void> {
     if (!this._stateStore || !this._connectionId) return;
     const snapshot = this.durableSnapshot() as unknown as Record<string, unknown>;
-    const write = this._persistQueue.then(() =>
-      this._stateStore!.save(this._connectionId!, snapshot),
-    );
+    const write = this._persistQueue.then(async () => {
+      if (this._durableStateFaulted)
+        throw new Error('Managed PAPER adapter requires fresh durable reconciliation');
+      try {
+        if (orderMutation && this._stateStore!.isManagedRuntime?.())
+          await this._stateStore!.saveOrderOutcome(this._connectionId!, snapshot, orderMutation);
+        else await this._stateStore!.save(this._connectionId!, snapshot);
+      } catch (error) {
+        this.poisonManagedDurableState();
+        throw error;
+      }
+    });
     this._persistQueue = write.catch(() => undefined);
     await write;
   }

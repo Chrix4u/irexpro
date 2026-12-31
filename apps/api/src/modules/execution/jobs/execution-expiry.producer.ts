@@ -1,6 +1,10 @@
 import { InjectQueue } from '@nestjs/bullmq';
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { Queue } from 'bullmq';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+} from '../runtime-handover/order-runtime-operation.service';
 import {
   EXECUTION_EXPIRY_INTERVAL_MS,
   EXECUTION_EXPIRY_JOB,
@@ -19,9 +23,14 @@ export class ExecutionExpiryProducer implements OnModuleInit {
   constructor(
     @InjectQueue(EXECUTION_EXPIRY_QUEUE)
     private expiryQueue: Queue,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {}
 
   async onModuleInit(): Promise<void> {
+    // Managed root disables BullMQ registration; local owned/global cycles replace this producer.
+    if (this.runtimeOrderOperations) return;
     try {
       const existing = await this.expiryQueue.getRepeatableJobs();
       await Promise.all(existing.map((job) => this.expiryQueue.removeRepeatableByKey(job.key)));

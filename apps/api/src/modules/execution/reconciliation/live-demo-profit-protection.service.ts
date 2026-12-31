@@ -1,4 +1,16 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import {
+  ORDER_RUNTIME_OPERATIONS,
+  OrderRuntimeOperationService,
+  type RuntimeWorkClaim,
+} from '../runtime-handover/order-runtime-operation.service';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { AuditAction } from '../../../common/enums/audit-action.enum';
 import { AuditService } from '../../audit/audit.service';
 import { DataSource } from 'typeorm';
@@ -567,6 +579,9 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
     @Optional() apgIntegration?: ApgIntegrationService,
     @Optional() atiOrchestrator?: AtiOrchestratorService,
     @Optional() f6bShadow?: F6bShadowObserverService,
+    @Optional()
+    @Inject(ORDER_RUNTIME_OPERATIONS)
+    private readonly runtimeOrderOperations?: OrderRuntimeOperationService,
   ) {
     this.apgIntegration = apgIntegration ?? undefined;
     this.atiOrchestrator = atiOrchestrator ?? undefined;
@@ -574,7 +589,7 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
   }
 
   onModuleInit(): void {
-    if (process.env.NODE_ENV === 'test') return;
+    if (process.env.NODE_ENV === 'test' || this.runtimeOrderOperations) return;
     const initial = setTimeout(() => void this.runOnce(), 2_000);
     initial.unref?.();
     this.timer = setInterval(() => void this.runOnce(), LIVE_DEMO_PROFIT_PROTECTION_INTERVAL_MS);
@@ -642,6 +657,14 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
     );
   }
 
+  getManagedCycle() {
+    if (!this.runtimeOrderOperations) throw new Error('Managed profit protection unavailable');
+    return Object.freeze({
+      intervalMs: LIVE_DEMO_PROFIT_PROTECTION_INTERVAL_MS,
+      run: () => this.runOnce(),
+    });
+  }
+
   onModuleDestroy(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
@@ -664,542 +687,387 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
       for (const trades of groups.values()) {
         const first = trades[0];
         if (!first) continue;
+        let runtimeClaim: RuntimeWorkClaim | undefined;
         try {
-          const snapshot = await this.brokerService.getOpenPositionsForConnection(
-            first.broker_connection_id,
-            first.user_id,
-          );
-          // Receipt time of the asynchronous broker snapshot: captured AFTER
-          // the snapshot resolves. Passed to the F6B SHADOW observer so its
-          // decision clock uses receipt semantics — a mark observed inside
-          // this snapshot is never incorrectly rejected as future-dated just
-          // because the snapshot completed after the loop tick started
-          // (architect review of PR #1105, P0 finding 3).
-          const snapshotReceivedAt = new Date();
-          const accountMode = String(snapshot.connection.accountType).toUpperCase();
-          if (
-            !CTRADER_FAMILY_BROKER_IDS.includes(snapshot.connection.brokerId) ||
-            snapshot.connection.id !== first.broker_connection_id ||
-            !['DEMO', 'LIVE'].includes(accountMode)
-          ) {
-            continue;
-          }
-          for (const trade of trades) {
-            const verifiedStoredPositionId = trade.verified_stored_position_id;
-            const telemetryOnlyPositionResolution =
-              !trade.external_position_id &&
-              !!verifiedStoredPositionId &&
-              verifiedStoredPositionId !== trade.external_order_id;
-            const providerPositionId =
-              trade.external_position_id ?? verifiedStoredPositionId ?? trade.external_order_id;
-            if (!providerPositionId) continue;
-            const matchingPositions = snapshot.positions.filter(
-              (position) => position.externalOrderId === providerPositionId,
+          if (this.runtimeOrderOperations) {
+            if (!(await this.runtimeOrderOperations.canRunAccount(first.broker_connection_id)))
+              continue;
+            runtimeClaim = await this.runtimeOrderOperations.beginAccountWork(
+              first.broker_connection_id,
             );
-            if (matchingPositions.length !== 1) continue;
-            const position = matchingPositions[0];
-            if (!position || position.markIsStale === true) continue;
-            // The recovered stored identity may restore telemetry only after
-            // the live broker snapshot independently agrees with the trade's
-            // instrument, side, filled size and opening price.
-            if (
-              telemetryOnlyPositionResolution &&
-              (!sameLiveFxInstrument(position.instrument, trade.instrument) ||
-                position.direction !== trade.direction ||
-                finite(position.lotSize) === null ||
-                finite(trade.lot_size) === null ||
-                finite(position.lotSize) !== finite(trade.lot_size) ||
-                finite(position.openPrice) === null ||
-                finite(trade.fill_price) === null ||
-                finite(position.openPrice) !== finite(trade.fill_price))
-            )
-              continue;
-            // LIVE observations require a fresh, matching provider position.
-            // This cannot confer exit authority or change provider orders.
-            if (
-              accountMode === 'LIVE' &&
-              (!isFreshLiveProtectionMark(position, Date.now()) ||
-                snapshot.positions.filter((p) => p.externalOrderId === providerPositionId)
-                  .length !== 1 ||
-                !sameLiveFxInstrument(position.instrument, trade.instrument) ||
-                position.direction !== trade.direction)
-            )
-              continue;
-            const currentPnl = finite(position.unrealisedPnl);
-            // Broker-native price-path evidence has value even if the capital
-            // allocation's R-at-stop proof is absent. Risk-less observations
-            // must never activate an automated exit.
-            if (currentPnl === null) continue;
-
-            const previousPeak = finite(trade.max_favorable_pnl) ?? 0;
-            const previousAdverse = finite(trade.max_adverse_pnl) ?? 0;
-            const maxFavorablePnl = Math.max(0, previousPeak, currentPnl);
-            const maxAdversePnl = Math.min(0, previousAdverse, currentPnl);
-            const profitGiveback = Math.max(0, maxFavorablePnl - currentPnl);
-            const observationCount = Math.max(0, Number(trade.path_observation_count) || 0) + 1;
-            const isNewPeak = currentPnl > previousPeak;
-            const markTime = accountMode === 'LIVE' ? position.markObservedAt! : observedAt;
-            const peakObservedAt = isNewPeak
-              ? markTime
-              : trade.path_peak_observed_at
-                ? new Date(trade.path_peak_observed_at)
-                : markTime;
-
-            await this.persistTelemetry({
-              tradeId: trade.trade_id,
-              maxFavorablePnl,
-              maxAdversePnl,
-              profitGiveback,
-              observationCount,
-              peakObservedAt,
-              observedAt: markTime,
-            });
-
-            // IREX-APG-001: SHADOW-default lifecycle observation for this
-            // verified position. Fully contained: DISABLED returns in O(1);
-            // any APG failure is caught inside and never affects this loop.
-            if (this.apgIntegration) {
-              void this.apgIntegration
-                .observePosition({
-                  tradeId: trade.trade_id,
-                  userId: trade.user_id,
-                  brokerConnectionId: trade.broker_connection_id,
-                  accountType: accountMode as 'DEMO' | 'LIVE',
-                  accountCurrency: trade.account_currency ?? 'USD',
-                  brokerId: snapshot.connection.brokerId,
-                  instrument: trade.instrument,
-                  direction: trade.direction,
-                  lotSize: finite(trade.lot_size) ?? 0,
-                  entryPrice: finite(trade.fill_price) ?? 0,
-                  originalStopLoss: position.stopLoss ? Number(position.stopLoss) : 0,
-                  originalTakeProfit: position.takeProfit ? Number(position.takeProfit) : 0,
-                  openedAt: trade.opened_at ? new Date(trade.opened_at) : observedAt,
-                  initialRiskPnl: finite(trade.initial_risk_pnl),
-                  strategyRoute:
-                    trade.strategy_route === 'TREND_CONTINUATION' ||
-                    trade.strategy_route === 'CONFIRMED_REVERSAL' ||
-                    trade.strategy_route === 'EARLY_TRANSITION'
-                      ? trade.strategy_route
-                      : null,
-                  isM1Strategy: trade.is_m1_strategy,
-                  positionId: providerPositionId,
-                  mark: {
-                    observedAt: markTime,
-                    netPnl: currentPnl,
-                    currentPrice: finite(position.currentPrice) ?? 0,
-                    stopLoss: position.stopLoss ? Number(position.stopLoss) : null,
-                    takeProfit: position.takeProfit ? Number(position.takeProfit) : null,
-                    markIsStale: position.markIsStale ?? false,
-                    markObservedAt: position.markObservedAt ?? null,
-                    commission: finite(position.commission) ?? 0,
-                    swap: finite(position.swap) ?? 0,
-                  },
-                  telemetry: {
-                    maxFavorablePnl,
-                    maxAdversePnl,
-                    profitGiveback,
-                    observationCount,
-                    peakObservedAt,
-                    lastObservedAt: markTime,
-                  },
-                  observedAt,
-                })
-                .catch(() => undefined);
-            }
-
-            // IREX-ATI-001: SHADOW-default adaptive trading intelligence
-            // observation for this verified position. Fully contained: DISABLED
-            // returns in O(1); any ATI failure is caught inside and never
-            // affects this loop (same containment contract as the APG call).
-            if (this.atiOrchestrator) {
-              void this.atiOrchestrator
-                .observePosition({
-                  tradeId: trade.trade_id,
-                  userId: trade.user_id,
-                  brokerConnectionId: trade.broker_connection_id,
-                  accountType: accountMode as 'DEMO' | 'LIVE',
-                  accountCurrency: trade.account_currency ?? 'USD',
-                  brokerId: snapshot.connection.brokerId,
-                  instrument: trade.instrument,
-                  direction: trade.direction,
-                  lotSize: finite(trade.lot_size) ?? 0,
-                  entryPrice: finite(trade.fill_price) ?? 0,
-                  originalStopLoss: position.stopLoss ? Number(position.stopLoss) : 0,
-                  originalTakeProfit: position.takeProfit ? Number(position.takeProfit) : 0,
-                  openedAt: trade.opened_at ? new Date(trade.opened_at) : observedAt,
-                  initialRiskPnl: finite(trade.initial_risk_pnl),
-                  strategyRoute:
-                    trade.strategy_route === 'TREND_CONTINUATION' ||
-                    trade.strategy_route === 'CONFIRMED_REVERSAL' ||
-                    trade.strategy_route === 'EARLY_TRANSITION'
-                      ? trade.strategy_route
-                      : null,
-                  isM1Strategy: trade.is_m1_strategy,
-                  positionId: providerPositionId,
-                  mark: {
-                    observedAt: markTime,
-                    netPnl: currentPnl,
-                    currentPrice: finite(position.currentPrice) ?? 0,
-                    stopLoss: position.stopLoss ? Number(position.stopLoss) : null,
-                    takeProfit: position.takeProfit ? Number(position.takeProfit) : null,
-                    markIsStale: position.markIsStale ?? false,
-                    markObservedAt: position.markObservedAt ?? null,
-                    commission: finite(position.commission) ?? 0,
-                    swap: finite(position.swap) ?? 0,
-                  },
-                  telemetry: {
-                    maxFavorablePnl,
-                    maxAdversePnl,
-                    profitGiveback,
-                    observationCount,
-                    peakObservedAt,
-                    lastObservedAt: markTime,
-                  },
-                  observedAt,
-                })
-                .catch(() => undefined);
-            }
-
-            // Standalone F6B uses the authoritative admission prices, NOT the
-            // broker's mutable protective orders. Research only, independently
-            // contained and never awaited by the trading/protection loop.
-            if (
-              this.f6bShadow &&
-              trade.opened_at &&
-              trade.account_currency &&
-              sameLiveFxInstrument(position.instrument, trade.instrument) &&
-              position.direction === trade.direction &&
-              finite(position.lotSize) === finite(trade.lot_size) &&
-              finite(position.openPrice) === finite(trade.fill_price)
-            ) {
-              void this.f6bShadow
-                .observePosition({
-                  tradeId: trade.trade_id,
-                  userId: trade.user_id,
-                  brokerConnectionId: trade.broker_connection_id,
-                  accountType: accountMode as 'DEMO' | 'LIVE',
-                  admission: {
-                    openedAtMs: new Date(trade.opened_at).getTime(),
-                    direction: trade.direction,
-                    entry: finite(trade.fill_price) ?? 0,
-                    originalStop: finite(trade.stop_loss) ?? 0,
-                    originalTarget: finite(trade.take_profit) ?? 0,
-                    riskPnl: finite(trade.initial_risk_pnl) ?? 0,
-                    lotSize: finite(trade.lot_size) ?? 0,
-                    instrument: trade.instrument.toUpperCase(),
-                    currency: trade.account_currency,
-                  },
-                  observedAt,
-                  receivedAt: snapshotReceivedAt,
-                  mark: {
-                    observedAtMs: position.markObservedAt?.getTime() ?? null,
-                    stale: position.markIsStale ?? false,
-                    price: finite(position.currentPrice),
-                    netPnl: currentPnl,
-                  },
-                })
-                .catch(() => undefined);
-            }
-
-            // A stored order-to-position proof may restore telemetry identity,
-            // but it must never widen the existing trade/exit authority. Keep
-            // every LIVE/DEMO exit and amendment path on the trade's own
-            // external_position_id/external_order_id identity.
-            if (telemetryOnlyPositionResolution) continue;
-
-            // Observation is shared; existing DEMO-only execution pilots stay fenced.
-            if (accountMode === 'LIVE') {
-              await this.protectApprovedLivePosition(
-                trade,
-                position,
-                snapshot.connection,
-                snapshot.positions,
-                maxFavorablePnl,
-                currentPnl,
-                peakObservedAt,
+          }
+          const pending: Promise<unknown>[] = [];
+          const track = (task: Promise<unknown>) => {
+            if (runtimeClaim) pending.push(task);
+            // Individual observers retain their existing error handling.
+            void task.catch(() => undefined);
+          };
+          const run = async () => {
+            try {
+              const snapshot = await this.brokerService.getOpenPositionsForConnection(
+                first.broker_connection_id,
+                first.user_id,
               );
-              continue;
-            }
-            if (accountMode !== 'DEMO') continue;
+              // Receipt time of the asynchronous broker snapshot: captured AFTER
+              // the snapshot resolves. Passed to the F6B SHADOW observer so its
+              // decision clock uses receipt semantics — a mark observed inside
+              // this snapshot is never incorrectly rejected as future-dated just
+              // because the snapshot completed after the loop tick started
+              // (architect review of PR #1105, P0 finding 3).
+              const snapshotReceivedAt = new Date();
+              const accountMode = String(snapshot.connection.accountType).toUpperCase();
+              if (
+                !CTRADER_FAMILY_BROKER_IDS.includes(snapshot.connection.brokerId) ||
+                snapshot.connection.id !== first.broker_connection_id ||
+                !['DEMO', 'LIVE'].includes(accountMode)
+              ) {
+                return;
+              }
+              for (const trade of trades) {
+                const verifiedStoredPositionId = trade.verified_stored_position_id;
+                const telemetryOnlyPositionResolution =
+                  !trade.external_position_id &&
+                  !!verifiedStoredPositionId &&
+                  verifiedStoredPositionId !== trade.external_order_id;
+                const providerPositionId =
+                  trade.external_position_id ?? verifiedStoredPositionId ?? trade.external_order_id;
+                if (!providerPositionId) continue;
+                const matchingPositions = snapshot.positions.filter(
+                  (position) => position.externalOrderId === providerPositionId,
+                );
+                if (matchingPositions.length !== 1) continue;
+                const position = matchingPositions[0];
+                if (!position || position.markIsStale === true) continue;
+                // The recovered stored identity may restore telemetry only after
+                // the live broker snapshot independently agrees with the trade's
+                // instrument, side, filled size and opening price.
+                if (
+                  telemetryOnlyPositionResolution &&
+                  (!sameLiveFxInstrument(position.instrument, trade.instrument) ||
+                    position.direction !== trade.direction ||
+                    finite(position.lotSize) === null ||
+                    finite(trade.lot_size) === null ||
+                    finite(position.lotSize) !== finite(trade.lot_size) ||
+                    finite(position.openPrice) === null ||
+                    finite(trade.fill_price) === null ||
+                    finite(position.openPrice) !== finite(trade.fill_price))
+                )
+                  continue;
+                // LIVE observations require a fresh, matching provider position.
+                // This cannot confer exit authority or change provider orders.
+                if (
+                  accountMode === 'LIVE' &&
+                  (!isFreshLiveProtectionMark(position, Date.now()) ||
+                    snapshot.positions.filter((p) => p.externalOrderId === providerPositionId)
+                      .length !== 1 ||
+                    !sameLiveFxInstrument(position.instrument, trade.instrument) ||
+                    position.direction !== trade.direction)
+                )
+                  continue;
+                const currentPnl = finite(position.unrealisedPnl);
+                // Broker-native price-path evidence has value even if the capital
+                // allocation's R-at-stop proof is absent. Risk-less observations
+                // must never activate an automated exit.
+                if (currentPnl === null) continue;
 
-            // Owner Pepperstone USD DEMO: analyze ongoing profitable positions
-            // independently of whether a NEW order has broker authority.
-            // Purely observational; never delays profit-lock evaluation,
-            // changes the live exit, or reuses an as-of snapshot after closure.
-            const monitorRisk = finite(trade.initial_risk_pnl);
-            if (
-              this.auditService &&
-              process.env.IREXPRO_PEPPERSTONE_DEMO_EXIT_MONITOR === 'enabled' &&
-              snapshot.connection.brokerId === 'pepperstone-ctrader' &&
-              !!process.env.VPS_FOREX_SCANNER_USER_ID &&
-              trade.user_id === process.env.VPS_FOREX_SCANNER_USER_ID &&
-              trade.account_currency === 'USD' &&
-              trade.is_m1_strategy &&
-              monitorRisk !== null &&
-              monitorRisk > 0
-            ) {
-              const minuteKey = Math.floor(observedAt.getTime() / 60_000);
-              if (this.exitIntelligenceObservedMinute.get(trade.trade_id) !== minuteKey) {
-                this.exitIntelligenceObservedMinute.set(trade.trade_id, minuteKey);
-                // Bound in-process keys without resetting execution or broker
-                // evidence. The per-trade timestamp is advisory only.
-                if (this.exitIntelligenceObservedMinute.size > 250)
-                  this.exitIntelligenceObservedMinute.clear();
-                void this.recordPepperstoneDemoExitMonitor(
-                  trade,
-                  observedAt,
-                  currentPnl,
+                const previousPeak = finite(trade.max_favorable_pnl) ?? 0;
+                const previousAdverse = finite(trade.max_adverse_pnl) ?? 0;
+                const maxFavorablePnl = Math.max(0, previousPeak, currentPnl);
+                const maxAdversePnl = Math.min(0, previousAdverse, currentPnl);
+                const profitGiveback = Math.max(0, maxFavorablePnl - currentPnl);
+                const observationCount = Math.max(0, Number(trade.path_observation_count) || 0) + 1;
+                const isNewPeak = currentPnl > previousPeak;
+                const markTime = accountMode === 'LIVE' ? position.markObservedAt! : observedAt;
+                const peakObservedAt = isNewPeak
+                  ? markTime
+                  : trade.path_peak_observed_at
+                    ? new Date(trade.path_peak_observed_at)
+                    : markTime;
+
+                await this.persistTelemetry({
+                  tradeId: trade.trade_id,
                   maxFavorablePnl,
-                  {
-                    instrument: position.instrument,
-                    direction: position.direction,
-                    lotSize: finite(position.lotSize),
-                    entry: finite(position.openPrice),
-                    mark: finite(position.currentPrice),
-                    stop: finite(position.stopLoss),
-                    takeProfit: finite(position.takeProfit),
-                  },
-                ).catch((error) =>
-                  this.logger.warn(
-                    'Owner DEMO exit-intelligence observation skipped: ' + (error as Error).message,
-                  ),
-                );
-              }
-            }
-
-            // A rollover-exposure audit NEVER waits ahead of an active SL,
-            // profit-lock or adverse-thesis exit. Run it in a separate,
-            // explicitly read-only/audit-only path after snapshot validation.
-            // Only near actual NY 17:00 rollover and only cTrader Pepperstone
-            // DEMO. This cannot close, extend, reopen or resize anything.
-            if (
-              this.auditService &&
-              snapshot.connection.brokerId === 'pepperstone-ctrader' &&
-              isForexFinalTenMinutesBeforeRollover(observedAt)
-            ) {
-              const minuteKey = Math.floor(observedAt.getTime() / 60_000);
-              if (this.rolloverShadowObservedMinute.get(trade.trade_id) !== minuteKey) {
-                this.rolloverShadowObservedMinute.set(trade.trade_id, minuteKey);
-                void this.recordPepperstoneRolloverExposureShadow({
-                  trade,
-                  observedAt,
-                  currentPnl,
-                  brokerDirection: position.direction,
-                  brokerInstrument: position.instrument,
-                  brokerLots: finite(position.lotSize),
-                  brokerEntry: finite(position.openPrice),
-                  brokerStop: finite(position.stopLoss),
-                }).catch((error) => {
-                  this.logger.warn(
-                    `Pepperstone rollover SHADOW observation skipped: ${(error as Error).message}`,
-                  );
+                  maxAdversePnl,
+                  profitGiveback,
+                  observationCount,
+                  peakObservedAt,
+                  observedAt: markTime,
                 });
-              }
-            }
 
-            // Every ALREADY installed positive-stop runner has a separate,
-            // five-second stop/TP/ledger/candle/expert inspection, even when
-            // the original peak giveback gate is not crossed again. An expired
-            // or unprovable runner CLOSES rather than becoming an indefinite
-            // hold. All flags default off; LIVE is never enrolled.
-            if (
-              this.isOwnerDemoProtectedRunnerScope(
-                trade,
-                snapshot.connection.brokerId,
-                String(snapshot.connection.accountType).toUpperCase(),
-              )
-            ) {
-              const managed = await this.manageExistingBrokerProtectedRunner(
-                trade,
-                position,
-                observedAt,
-                currentPnl,
-                maxFavorablePnl,
-              );
-              if (managed === 'HOLD') continue;
-              if (managed === 'CLOSE') {
-                await this.executionService.closeTrade(
-                  trade.trade_id,
-                  trade.user_id,
-                  TradeCloseReason.PROFIT_PROTECTION,
-                );
-                continue;
-              }
-            }
+                // IREX-APG-001: SHADOW-default lifecycle observation for this
+                // verified position. Fully contained: DISABLED returns in O(1);
+                // any APG failure is caught inside and never affects this loop.
+                if (this.apgIntegration) {
+                  track(
+                    this.apgIntegration
+                      .observePosition({
+                        tradeId: trade.trade_id,
+                        userId: trade.user_id,
+                        brokerConnectionId: trade.broker_connection_id,
+                        accountType: accountMode as 'DEMO' | 'LIVE',
+                        accountCurrency: trade.account_currency ?? 'USD',
+                        brokerId: snapshot.connection.brokerId,
+                        instrument: trade.instrument,
+                        direction: trade.direction,
+                        lotSize: finite(trade.lot_size) ?? 0,
+                        entryPrice: finite(trade.fill_price) ?? 0,
+                        originalStopLoss: position.stopLoss ? Number(position.stopLoss) : 0,
+                        originalTakeProfit: position.takeProfit ? Number(position.takeProfit) : 0,
+                        openedAt: trade.opened_at ? new Date(trade.opened_at) : observedAt,
+                        initialRiskPnl: finite(trade.initial_risk_pnl),
+                        strategyRoute:
+                          trade.strategy_route === 'TREND_CONTINUATION' ||
+                          trade.strategy_route === 'CONFIRMED_REVERSAL' ||
+                          trade.strategy_route === 'EARLY_TRANSITION'
+                            ? trade.strategy_route
+                            : null,
+                        isM1Strategy: trade.is_m1_strategy,
+                        positionId: providerPositionId,
+                        mark: {
+                          observedAt: markTime,
+                          netPnl: currentPnl,
+                          currentPrice: finite(position.currentPrice) ?? 0,
+                          stopLoss: position.stopLoss ? Number(position.stopLoss) : null,
+                          takeProfit: position.takeProfit ? Number(position.takeProfit) : null,
+                          markIsStale: position.markIsStale ?? false,
+                          markObservedAt: position.markObservedAt ?? null,
+                          commission: finite(position.commission) ?? 0,
+                          swap: finite(position.swap) ?? 0,
+                        },
+                        telemetry: {
+                          maxFavorablePnl,
+                          maxAdversePnl,
+                          profitGiveback,
+                          observationCount,
+                          peakObservedAt,
+                          lastObservedAt: markTime,
+                        },
+                        observedAt,
+                      })
+                      .catch(() => undefined),
+                  );
+                }
 
-            // Optional, deliberately scoped net-positive giveback protection
-            // over cTrader's ALREADY-net-unrealized P&L. Historical round-trip
-            // fees are held as an EXTRA conservative close-cost reserve.
-            // for verified existing Pepperstone DEMO M1 positions only.
-            // The independent alternate-route switch is explicitly opt-in
-            // on Pepperstone DEMO only. Never silently widen continuation,
-            // LIVE-account or other-broker closing authority.
-            if (
-              snapshot.connection.brokerId === 'pepperstone-ctrader' &&
-              process.env.IREXPRO_PEPPERSTONE_DEMO_NET_PROFIT_LOCK === 'enabled'
-            ) {
-              const risk = finite(trade.initial_risk_pnl);
-              const previousCurrentPnl = previousPeak - (finite(trade.profit_giveback) ?? 0);
-              const candidate =
-                risk !== null &&
-                risk > 0 &&
-                trade.is_m1_strategy &&
-                (trade.strategy_route === 'TREND_CONTINUATION'
-                  ? (maxFavorablePnl >= risk * 0.2 && maxFavorablePnl < risk * 0.5) ||
-                    (trade.guarded_pullback_continuation === true &&
-                      !!process.env.VPS_FOREX_SCANNER_USER_ID &&
-                      trade.user_id === process.env.VPS_FOREX_SCANNER_USER_ID &&
-                      trade.account_currency === 'USD' &&
-                      maxFavorablePnl >= risk * 0.5)
-                  : process.env.IREXPRO_PEPPERSTONE_DEMO_ALTERNATE_NET_PROFIT_LOCK === 'enabled' &&
-                    // The pilot is owner-scoped to the known USD DEMO account.
-                    // An unset owner ID cannot broaden an exit to other tenants.
-                    !!process.env.VPS_FOREX_SCANNER_USER_ID &&
-                    trade.user_id === process.env.VPS_FOREX_SCANNER_USER_ID &&
-                    trade.account_currency === 'USD' &&
-                    (trade.strategy_route === 'EARLY_TRANSITION' ||
-                      trade.strategy_route === 'CONFIRMED_REVERSAL') &&
-                    maxFavorablePnl >= risk * 0.5) &&
-                currentPnl > 0 &&
-                previousPeak > 0 &&
-                previousCurrentPnl > currentPnl &&
-                Number(trade.path_observation_count) >= 3;
-              if (candidate) {
-                try {
-                  const fees = await this.loadCausalPepperstoneDemoCostEstimate(trade, observedAt);
-                  const bookedCommission = finite(position.commission);
-                  const bookedSwap = finite(position.swap);
-                  const knownBookedCost =
-                    Math.max(0, -(bookedCommission ?? 0)) + Math.max(0, -(bookedSwap ?? 0));
-                  const conservativeExitReserve = fees
-                    ? Math.max(fees.estimatedCost, knownBookedCost)
-                    : null;
-                  const lockInput: Parameters<typeof evaluatePepperstoneDemoNetProfitLock>[0] = {
-                    brokerId: snapshot.connection.brokerId,
-                    accountType: String(snapshot.connection.accountType).toUpperCase(),
-                    tradeInstrument: trade.instrument,
-                    brokerInstrument: position.instrument,
-                    tradeDirection: trade.direction,
-                    brokerDirection: position.direction,
-                    tradeLotSize: finite(trade.lot_size) ?? Number.NaN,
-                    brokerLotSize: finite(position.lotSize) ?? Number.NaN,
-                    isM1Strategy: trade.is_m1_strategy,
-                    strategyRoute: trade.strategy_route,
-                    guardedPullbackContinuation: trade.guarded_pullback_continuation === true,
-                    tieredRetentionEnabled:
-                      process.env.IREXPRO_PEPPERSTONE_DEMO_TIERED_RETENTION === 'enabled' &&
-                      process.env.IREXPRO_PEPPERSTONE_DEMO_ALTERNATE_NET_PROFIT_LOCK ===
-                        'enabled' &&
-                      !!process.env.VPS_FOREX_SCANNER_USER_ID &&
-                      trade.user_id === process.env.VPS_FOREX_SCANNER_USER_ID &&
-                      trade.account_currency === 'USD',
-                    progressiveTpRetentionEnabled:
-                      process.env.IREXPRO_PEPPERSTONE_DEMO_PROGRESSIVE_TP_RETENTION === 'enabled' &&
-                      process.env.IREXPRO_PEPPERSTONE_DEMO_TIERED_RETENTION === 'enabled' &&
-                      !!process.env.VPS_FOREX_SCANNER_USER_ID &&
-                      trade.user_id === process.env.VPS_FOREX_SCANNER_USER_ID &&
-                      trade.account_currency === 'USD',
-                    initialRiskPnl: risk,
-                    brokerEntryPrice: finite(position.openPrice),
-                    currentPrice: finite(position.currentPrice),
-                    authoritativeStop: finite(trade.stop_loss),
-                    brokerStop: finite(position.stopLoss),
-                    authoritativeTakeProfit: finite(trade.take_profit),
-                    brokerTakeProfit: finite(position.takeProfit),
-                    openedAt: trade.opened_at ? new Date(trade.opened_at) : null,
-                    previousObservationAt: trade.path_last_observed_at
-                      ? new Date(trade.path_last_observed_at)
-                      : null,
-                    observedAt,
-                    previousObservationCount: Number(trade.path_observation_count),
-                    previousObservedBrokerNetPnl: previousCurrentPnl,
-                    maxFavorableBrokerNetPnl: maxFavorablePnl,
-                    currentBrokerNetPnl: currentPnl,
-                    conservativeExitReserve,
-                    feeSampleCount: fees?.sampleCount ?? 0,
-                    feeEvidenceSource: fees?.source ?? null,
-                  };
-                  const decision = evaluatePepperstoneDemoNetProfitLock(lockInput);
-                  if (decision.shouldClose) {
-                    // A broker-protected continuation can be considered only
-                    // after a fresh, causally eligible candle + trained
-                    // expert decision and an acknowledged, persisted positive
-                    // stop. Otherwise the existing close remains mandatory.
-                    // This deliberately cannot execute without FOUR flags.
-                    if (
-                      await this.maybeStartBrokerProtectedProfitRunner({
+                // IREX-ATI-001: SHADOW-default adaptive trading intelligence
+                // observation for this verified position. Fully contained: DISABLED
+                // returns in O(1); any ATI failure is caught inside and never
+                // affects this loop (same containment contract as the APG call).
+                if (this.atiOrchestrator) {
+                  track(
+                    this.atiOrchestrator
+                      .observePosition({
+                        tradeId: trade.trade_id,
+                        userId: trade.user_id,
+                        brokerConnectionId: trade.broker_connection_id,
+                        accountType: accountMode as 'DEMO' | 'LIVE',
+                        accountCurrency: trade.account_currency ?? 'USD',
+                        brokerId: snapshot.connection.brokerId,
+                        instrument: trade.instrument,
+                        direction: trade.direction,
+                        lotSize: finite(trade.lot_size) ?? 0,
+                        entryPrice: finite(trade.fill_price) ?? 0,
+                        originalStopLoss: position.stopLoss ? Number(position.stopLoss) : 0,
+                        originalTakeProfit: position.takeProfit ? Number(position.takeProfit) : 0,
+                        openedAt: trade.opened_at ? new Date(trade.opened_at) : observedAt,
+                        initialRiskPnl: finite(trade.initial_risk_pnl),
+                        strategyRoute:
+                          trade.strategy_route === 'TREND_CONTINUATION' ||
+                          trade.strategy_route === 'CONFIRMED_REVERSAL' ||
+                          trade.strategy_route === 'EARLY_TRANSITION'
+                            ? trade.strategy_route
+                            : null,
+                        isM1Strategy: trade.is_m1_strategy,
+                        positionId: providerPositionId,
+                        mark: {
+                          observedAt: markTime,
+                          netPnl: currentPnl,
+                          currentPrice: finite(position.currentPrice) ?? 0,
+                          stopLoss: position.stopLoss ? Number(position.stopLoss) : null,
+                          takeProfit: position.takeProfit ? Number(position.takeProfit) : null,
+                          markIsStale: position.markIsStale ?? false,
+                          markObservedAt: position.markObservedAt ?? null,
+                          commission: finite(position.commission) ?? 0,
+                          swap: finite(position.swap) ?? 0,
+                        },
+                        telemetry: {
+                          maxFavorablePnl,
+                          maxAdversePnl,
+                          profitGiveback,
+                          observationCount,
+                          peakObservedAt,
+                          lastObservedAt: markTime,
+                        },
+                        observedAt,
+                      })
+                      .catch(() => undefined),
+                  );
+                }
+
+                // Standalone F6B uses the authoritative admission prices, NOT the
+                // broker's mutable protective orders. Research only, independently
+                // contained and never awaited by the trading/protection loop.
+                if (
+                  this.f6bShadow &&
+                  trade.opened_at &&
+                  trade.account_currency &&
+                  sameLiveFxInstrument(position.instrument, trade.instrument) &&
+                  position.direction === trade.direction &&
+                  finite(position.lotSize) === finite(trade.lot_size) &&
+                  finite(position.openPrice) === finite(trade.fill_price)
+                ) {
+                  track(
+                    this.f6bShadow
+                      .observePosition({
+                        tradeId: trade.trade_id,
+                        userId: trade.user_id,
+                        brokerConnectionId: trade.broker_connection_id,
+                        accountType: accountMode as 'DEMO' | 'LIVE',
+                        admission: {
+                          openedAtMs: new Date(trade.opened_at).getTime(),
+                          direction: trade.direction,
+                          entry: finite(trade.fill_price) ?? 0,
+                          originalStop: finite(trade.stop_loss) ?? 0,
+                          originalTarget: finite(trade.take_profit) ?? 0,
+                          riskPnl: finite(trade.initial_risk_pnl) ?? 0,
+                          lotSize: finite(trade.lot_size) ?? 0,
+                          instrument: trade.instrument.toUpperCase(),
+                          currency: trade.account_currency,
+                        },
+                        observedAt,
+                        receivedAt: snapshotReceivedAt,
+                        mark: {
+                          observedAtMs: position.markObservedAt?.getTime() ?? null,
+                          stale: position.markIsStale ?? false,
+                          price: finite(position.currentPrice),
+                          netPnl: currentPnl,
+                        },
+                      })
+                      .catch(() => undefined),
+                  );
+                }
+
+                // A stored order-to-position proof may restore telemetry identity,
+                // but it must never widen the existing trade/exit authority. Keep
+                // every LIVE/DEMO exit and amendment path on the trade's own
+                // external_position_id/external_order_id identity.
+                if (telemetryOnlyPositionResolution) continue;
+
+                // Observation is shared; existing DEMO-only execution pilots stay fenced.
+                if (accountMode === 'LIVE') {
+                  await this.protectApprovedLivePosition(
+                    trade,
+                    position,
+                    snapshot.connection,
+                    snapshot.positions,
+                    maxFavorablePnl,
+                    currentPnl,
+                    peakObservedAt,
+                  );
+                  continue;
+                }
+                if (accountMode !== 'DEMO') continue;
+
+                // Owner Pepperstone USD DEMO: analyze ongoing profitable positions
+                // independently of whether a NEW order has broker authority.
+                // Purely observational; never delays profit-lock evaluation,
+                // changes the live exit, or reuses an as-of snapshot after closure.
+                const monitorRisk = finite(trade.initial_risk_pnl);
+                if (
+                  this.auditService &&
+                  process.env.IREXPRO_PEPPERSTONE_DEMO_EXIT_MONITOR === 'enabled' &&
+                  snapshot.connection.brokerId === 'pepperstone-ctrader' &&
+                  !!process.env.VPS_FOREX_SCANNER_USER_ID &&
+                  trade.user_id === process.env.VPS_FOREX_SCANNER_USER_ID &&
+                  trade.account_currency === 'USD' &&
+                  trade.is_m1_strategy &&
+                  monitorRisk !== null &&
+                  monitorRisk > 0
+                ) {
+                  const minuteKey = Math.floor(observedAt.getTime() / 60_000);
+                  if (this.exitIntelligenceObservedMinute.get(trade.trade_id) !== minuteKey) {
+                    this.exitIntelligenceObservedMinute.set(trade.trade_id, minuteKey);
+                    // Bound in-process keys without resetting execution or broker
+                    // evidence. The per-trade timestamp is advisory only.
+                    if (this.exitIntelligenceObservedMinute.size > 250)
+                      this.exitIntelligenceObservedMinute.clear();
+                    track(
+                      this.recordPepperstoneDemoExitMonitor(
                         trade,
-                        position,
                         observedAt,
                         currentPnl,
                         maxFavorablePnl,
-                        risk: risk!,
-                        conservativeExitReserve,
-                        historicalFeeSamples: fees?.sampleCount ?? 0,
-                      })
-                    ) {
-                      continue;
-                    }
-                    // Decision-time counterfactual only, NOT a simulated fill.
-                    // If legacy would've held, the new exit was advanced by
-                    // the 65/75/80% policy. Keep this observable in server logs.
-                    const legacyDecision = decision.tieredRetentionActive
-                      ? evaluatePepperstoneDemoNetProfitLock({
-                          ...lockInput,
-                          tieredRetentionEnabled: false,
-                        })
-                      : null;
-                    // This is a decision comparison, not a counterfactual fill:
-                    // the old tiered rule may have closed later or differently.
-                    const tierOnlyDecision = decision.progressiveTpRetentionActive
-                      ? evaluatePepperstoneDemoNetProfitLock({
-                          ...lockInput,
-                          progressiveTpRetentionEnabled: false,
-                        })
-                      : null;
-                    this.logger.warn(
-                      `Pepperstone DEMO NET_PROFIT_PROTECTION trade=${trade.trade_id} ${trade.instrument} ${trade.direction} ` +
-                        `peakBrokerNet=${money(maxFavorablePnl)} nowBrokerNet=${money(currentPnl)} ` +
-                        `extraExitReserve=${money(conservativeExitReserve!)} feeSource=${fees!.source} ` +
-                        `netAfterExtraReserve=${money(decision.estimatedNetAfterReserve!)} protectedBrokerNetFloor=${money(decision.protectedBrokerNetFloor!)} ` +
-                        `tiered=${decision.tieredRetentionActive} progressiveTP=${decision.progressiveTpRetentionActive} ` +
-                        `tpPotential=${decision.projectedTpAmount ?? 'n/a'} peakFractionTP=${decision.tpPeakFraction ?? 'n/a'} peakRetention=${decision.retentionFraction ?? 'n/a'} ` +
-                        `legacy55WouldClose=${legacyDecision?.shouldClose ?? 'n/a'} legacy55Floor=${legacyDecision?.protectedBrokerNetFloor ?? 'n/a'} ` +
-                        `oldTierWouldClose=${tierOnlyDecision?.shouldClose ?? 'n/a'} oldTierFloor=${tierOnlyDecision?.protectedBrokerNetFloor ?? 'n/a'} ` +
-                        `brokerStop=VERIFIED live=false`,
+                        {
+                          instrument: position.instrument,
+                          direction: position.direction,
+                          lotSize: finite(position.lotSize),
+                          entry: finite(position.openPrice),
+                          mark: finite(position.currentPrice),
+                          stop: finite(position.stopLoss),
+                          takeProfit: finite(position.takeProfit),
+                        },
+                      ).catch((error) =>
+                        this.logger.warn(
+                          'Owner DEMO exit-intelligence observation skipped: ' +
+                            (error as Error).message,
+                        ),
+                      ),
                     );
-                    // An owned CLOSE_POSITION only. ExecutionService performs
-                    // broker dispatch, durable close-attempt idempotence and
-                    // trade reconciliation. Neither TP nor SL is amended.
-                    // Ask the latest independent expert/M1 trend thesis what
-                    // it expects next, using only decision-time evidence.
-                    // The as-of consultation is deliberately non-blocking:
-                    // until a positive broker-side protective stop is
-                    // independently installed and confirmed, a bullish
-                    // forecast must NOT override an already-due profit close.
-                    if (
-                      this.auditService &&
-                      (trade.strategy_route === 'EARLY_TRANSITION' ||
-                        trade.strategy_route === 'CONFIRMED_REVERSAL' ||
-                        trade.guarded_pullback_continuation === true)
-                    ) {
-                      void this.recordProfitLockTrendRecheck(
+                  }
+                }
+
+                // A rollover-exposure audit NEVER waits ahead of an active SL,
+                // profit-lock or adverse-thesis exit. Run it in a separate,
+                // explicitly read-only/audit-only path after snapshot validation.
+                // Only near actual NY 17:00 rollover and only cTrader Pepperstone
+                // DEMO. This cannot close, extend, reopen or resize anything.
+                if (
+                  this.auditService &&
+                  snapshot.connection.brokerId === 'pepperstone-ctrader' &&
+                  isForexFinalTenMinutesBeforeRollover(observedAt)
+                ) {
+                  const minuteKey = Math.floor(observedAt.getTime() / 60_000);
+                  if (this.rolloverShadowObservedMinute.get(trade.trade_id) !== minuteKey) {
+                    this.rolloverShadowObservedMinute.set(trade.trade_id, minuteKey);
+                    track(
+                      this.recordPepperstoneRolloverExposureShadow({
                         trade,
                         observedAt,
                         currentPnl,
-                        risk!,
-                        {
-                          entryPrice: position.openPrice,
-                          currentPrice: position.currentPrice,
-                          takeProfitPrice: position.takeProfit,
-                          stopLossPrice: position.stopLoss,
-                          brokerInstrument: position.instrument,
-                          brokerDirection: position.direction,
-                          brokerLots: position.lotSize,
-                        },
-                        snapshot.connection.brokerId,
-                      );
-                    }
+                        brokerDirection: position.direction,
+                        brokerInstrument: position.instrument,
+                        brokerLots: finite(position.lotSize),
+                        brokerEntry: finite(position.openPrice),
+                        brokerStop: finite(position.stopLoss),
+                      }).catch((error) => {
+                        this.logger.warn(
+                          `Pepperstone rollover SHADOW observation skipped: ${(error as Error).message}`,
+                        );
+                      }),
+                    );
+                  }
+                }
+
+                // Every ALREADY installed positive-stop runner has a separate,
+                // five-second stop/TP/ledger/candle/expert inspection, even when
+                // the original peak giveback gate is not crossed again. An expired
+                // or unprovable runner CLOSES rather than becoming an indefinite
+                // hold. All flags default off; LIVE is never enrolled.
+                if (
+                  this.isOwnerDemoProtectedRunnerScope(
+                    trade,
+                    snapshot.connection.brokerId,
+                    String(snapshot.connection.accountType).toUpperCase(),
+                  )
+                ) {
+                  const managed = await this.manageExistingBrokerProtectedRunner(
+                    trade,
+                    position,
+                    observedAt,
+                    currentPnl,
+                    maxFavorablePnl,
+                  );
+                  if (managed === 'HOLD') continue;
+                  if (managed === 'CLOSE') {
                     await this.executionService.closeTrade(
                       trade.trade_id,
                       trade.user_id,
@@ -1207,671 +1075,881 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
                     );
                     continue;
                   }
-                } catch (error) {
-                  // Do not claim a profit close on an unverified or failed
-                  // provider dispatch. The original broker SL/TP stays live.
-                  this.logger.warn(
-                    `Pepperstone DEMO net-profit close unavailable trade=${trade.trade_id}: ` +
-                      (error as Error).message,
-                  );
                 }
-              }
-            }
 
-            // Alternative cTrader-family DEMO accounts retain their original
-            // broker TP/SL. A first-crossing observation shows exactly where
-            // the existing cTrader lock WOULD have exited, without sacrificing
-            // a potential full-TP winner or affecting the entry scanner.
-            if (snapshot.connection.brokerId !== 'ctrader') {
-              const risk = finite(trade.initial_risk_pnl);
-              const strategyRoute =
-                trade.strategy_route === 'TREND_CONTINUATION' ||
-                trade.strategy_route === 'CONFIRMED_REVERSAL' ||
-                trade.strategy_route === 'EARLY_TRANSITION'
-                  ? trade.strategy_route
-                  : null;
-              const shadow = evaluateAlternativeDemoProfitLockShadow({
-                previousObservationCount: Math.max(0, Number(trade.path_observation_count) || 0),
-                previousMaxFavorablePnl: previousPeak,
-                previousProfitGiveback: finite(trade.profit_giveback) ?? 0,
-                maxFavorablePnl,
-                currentPnl,
-                initialRiskPnl: risk,
-                isM1Strategy: trade.is_m1_strategy,
-                strategyRoute,
-              });
-              if (shadow.firstCrossing && this.auditService) {
-                try {
-                  const fees = await this.loadCausalRunnerCostEstimate(trade, observedAt);
-                  const protectedGrossFloor = Number(shadow.protectedFloorPnl);
-                  await this.auditService.log({
-                    actorUserId: trade.user_id,
-                    action: AuditAction.DEMO_ALTERNATIVE_PROFIT_LOCK_SHADOW,
-                    resourceType: 'Trade',
-                    resourceId: trade.trade_id,
-                    metadata: {
-                      mode: 'SHADOW_ONLY',
-                      observedAt: observedAt.toISOString(),
-                      brokerId: snapshot.connection.brokerId,
-                      instrument: trade.instrument,
-                      direction: trade.direction,
-                      strategyRoute,
-                      peakGrossPnl: money(maxFavorablePnl),
-                      currentGrossPnl: money(currentPnl),
-                      grossGiveback: money(profitGiveback),
-                      initialRiskPnl: money(risk!),
-                      retentionFraction: shadow.retentionFraction,
-                      hypotheticalGrossFloor: shadow.protectedFloorPnl,
-                      hypotheticalNetFloor:
-                        fees && Number.isFinite(protectedGrossFloor)
-                          ? money(protectedGrossFloor - fees.estimatedCost)
-                          : null,
-                      estimatedBrokerCosts: fees?.estimatedCost ?? null,
-                      feeSampleCount: fees?.sampleCount ?? 0,
-                      feeEvidence: fees ? 'CAUSAL_ACCOUNT_SYMBOL_FEES' : 'INSUFFICIENT',
-                      hypotheticalAction: 'WOULD_CLOSE',
-                      actualAction: 'HOLD_BROKER_TP_SL',
-                      noTradeAuthority: true,
-                      modifiesExecution: false,
-                    },
-                  });
-                } catch (error) {
-                  this.logger.warn(
-                    'Alternative DEMO profit-lock shadow observation deferred; broker TP/SL unchanged: ' +
-                      (error as Error).message,
-                  );
+                // Optional, deliberately scoped net-positive giveback protection
+                // over cTrader's ALREADY-net-unrealized P&L. Historical round-trip
+                // fees are held as an EXTRA conservative close-cost reserve.
+                // for verified existing Pepperstone DEMO M1 positions only.
+                // The independent alternate-route switch is explicitly opt-in
+                // on Pepperstone DEMO only. Never silently widen continuation,
+                // LIVE-account or other-broker closing authority.
+                if (
+                  snapshot.connection.brokerId === 'pepperstone-ctrader' &&
+                  process.env.IREXPRO_PEPPERSTONE_DEMO_NET_PROFIT_LOCK === 'enabled'
+                ) {
+                  const risk = finite(trade.initial_risk_pnl);
+                  const previousCurrentPnl = previousPeak - (finite(trade.profit_giveback) ?? 0);
+                  const candidate =
+                    risk !== null &&
+                    risk > 0 &&
+                    trade.is_m1_strategy &&
+                    (trade.strategy_route === 'TREND_CONTINUATION'
+                      ? (maxFavorablePnl >= risk * 0.2 && maxFavorablePnl < risk * 0.5) ||
+                        (trade.guarded_pullback_continuation === true &&
+                          !!process.env.VPS_FOREX_SCANNER_USER_ID &&
+                          trade.user_id === process.env.VPS_FOREX_SCANNER_USER_ID &&
+                          trade.account_currency === 'USD' &&
+                          maxFavorablePnl >= risk * 0.5)
+                      : process.env.IREXPRO_PEPPERSTONE_DEMO_ALTERNATE_NET_PROFIT_LOCK ===
+                          'enabled' &&
+                        // The pilot is owner-scoped to the known USD DEMO account.
+                        // An unset owner ID cannot broaden an exit to other tenants.
+                        !!process.env.VPS_FOREX_SCANNER_USER_ID &&
+                        trade.user_id === process.env.VPS_FOREX_SCANNER_USER_ID &&
+                        trade.account_currency === 'USD' &&
+                        (trade.strategy_route === 'EARLY_TRANSITION' ||
+                          trade.strategy_route === 'CONFIRMED_REVERSAL') &&
+                        maxFavorablePnl >= risk * 0.5) &&
+                    currentPnl > 0 &&
+                    previousPeak > 0 &&
+                    previousCurrentPnl > currentPnl &&
+                    Number(trade.path_observation_count) >= 3;
+                  if (candidate) {
+                    try {
+                      const fees = await this.loadCausalPepperstoneDemoCostEstimate(
+                        trade,
+                        observedAt,
+                      );
+                      const bookedCommission = finite(position.commission);
+                      const bookedSwap = finite(position.swap);
+                      const knownBookedCost =
+                        Math.max(0, -(bookedCommission ?? 0)) + Math.max(0, -(bookedSwap ?? 0));
+                      const conservativeExitReserve = fees
+                        ? Math.max(fees.estimatedCost, knownBookedCost)
+                        : null;
+                      const lockInput: Parameters<typeof evaluatePepperstoneDemoNetProfitLock>[0] =
+                        {
+                          brokerId: snapshot.connection.brokerId,
+                          accountType: String(snapshot.connection.accountType).toUpperCase(),
+                          tradeInstrument: trade.instrument,
+                          brokerInstrument: position.instrument,
+                          tradeDirection: trade.direction,
+                          brokerDirection: position.direction,
+                          tradeLotSize: finite(trade.lot_size) ?? Number.NaN,
+                          brokerLotSize: finite(position.lotSize) ?? Number.NaN,
+                          isM1Strategy: trade.is_m1_strategy,
+                          strategyRoute: trade.strategy_route,
+                          guardedPullbackContinuation: trade.guarded_pullback_continuation === true,
+                          tieredRetentionEnabled:
+                            process.env.IREXPRO_PEPPERSTONE_DEMO_TIERED_RETENTION === 'enabled' &&
+                            process.env.IREXPRO_PEPPERSTONE_DEMO_ALTERNATE_NET_PROFIT_LOCK ===
+                              'enabled' &&
+                            !!process.env.VPS_FOREX_SCANNER_USER_ID &&
+                            trade.user_id === process.env.VPS_FOREX_SCANNER_USER_ID &&
+                            trade.account_currency === 'USD',
+                          progressiveTpRetentionEnabled:
+                            process.env.IREXPRO_PEPPERSTONE_DEMO_PROGRESSIVE_TP_RETENTION ===
+                              'enabled' &&
+                            process.env.IREXPRO_PEPPERSTONE_DEMO_TIERED_RETENTION === 'enabled' &&
+                            !!process.env.VPS_FOREX_SCANNER_USER_ID &&
+                            trade.user_id === process.env.VPS_FOREX_SCANNER_USER_ID &&
+                            trade.account_currency === 'USD',
+                          initialRiskPnl: risk,
+                          brokerEntryPrice: finite(position.openPrice),
+                          currentPrice: finite(position.currentPrice),
+                          authoritativeStop: finite(trade.stop_loss),
+                          brokerStop: finite(position.stopLoss),
+                          authoritativeTakeProfit: finite(trade.take_profit),
+                          brokerTakeProfit: finite(position.takeProfit),
+                          openedAt: trade.opened_at ? new Date(trade.opened_at) : null,
+                          previousObservationAt: trade.path_last_observed_at
+                            ? new Date(trade.path_last_observed_at)
+                            : null,
+                          observedAt,
+                          previousObservationCount: Number(trade.path_observation_count),
+                          previousObservedBrokerNetPnl: previousCurrentPnl,
+                          maxFavorableBrokerNetPnl: maxFavorablePnl,
+                          currentBrokerNetPnl: currentPnl,
+                          conservativeExitReserve,
+                          feeSampleCount: fees?.sampleCount ?? 0,
+                          feeEvidenceSource: fees?.source ?? null,
+                        };
+                      const decision = evaluatePepperstoneDemoNetProfitLock(lockInput);
+                      if (decision.shouldClose) {
+                        // A broker-protected continuation can be considered only
+                        // after a fresh, causally eligible candle + trained
+                        // expert decision and an acknowledged, persisted positive
+                        // stop. Otherwise the existing close remains mandatory.
+                        // This deliberately cannot execute without FOUR flags.
+                        if (
+                          await this.maybeStartBrokerProtectedProfitRunner({
+                            trade,
+                            position,
+                            observedAt,
+                            currentPnl,
+                            maxFavorablePnl,
+                            risk: risk!,
+                            conservativeExitReserve,
+                            historicalFeeSamples: fees?.sampleCount ?? 0,
+                          })
+                        ) {
+                          continue;
+                        }
+                        // Decision-time counterfactual only, NOT a simulated fill.
+                        // If legacy would've held, the new exit was advanced by
+                        // the 65/75/80% policy. Keep this observable in server logs.
+                        const legacyDecision = decision.tieredRetentionActive
+                          ? evaluatePepperstoneDemoNetProfitLock({
+                              ...lockInput,
+                              tieredRetentionEnabled: false,
+                            })
+                          : null;
+                        // This is a decision comparison, not a counterfactual fill:
+                        // the old tiered rule may have closed later or differently.
+                        const tierOnlyDecision = decision.progressiveTpRetentionActive
+                          ? evaluatePepperstoneDemoNetProfitLock({
+                              ...lockInput,
+                              progressiveTpRetentionEnabled: false,
+                            })
+                          : null;
+                        this.logger.warn(
+                          `Pepperstone DEMO NET_PROFIT_PROTECTION trade=${trade.trade_id} ${trade.instrument} ${trade.direction} ` +
+                            `peakBrokerNet=${money(maxFavorablePnl)} nowBrokerNet=${money(currentPnl)} ` +
+                            `extraExitReserve=${money(conservativeExitReserve!)} feeSource=${fees!.source} ` +
+                            `netAfterExtraReserve=${money(decision.estimatedNetAfterReserve!)} protectedBrokerNetFloor=${money(decision.protectedBrokerNetFloor!)} ` +
+                            `tiered=${decision.tieredRetentionActive} progressiveTP=${decision.progressiveTpRetentionActive} ` +
+                            `tpPotential=${decision.projectedTpAmount ?? 'n/a'} peakFractionTP=${decision.tpPeakFraction ?? 'n/a'} peakRetention=${decision.retentionFraction ?? 'n/a'} ` +
+                            `legacy55WouldClose=${legacyDecision?.shouldClose ?? 'n/a'} legacy55Floor=${legacyDecision?.protectedBrokerNetFloor ?? 'n/a'} ` +
+                            `oldTierWouldClose=${tierOnlyDecision?.shouldClose ?? 'n/a'} oldTierFloor=${tierOnlyDecision?.protectedBrokerNetFloor ?? 'n/a'} ` +
+                            `brokerStop=VERIFIED live=false`,
+                        );
+                        // An owned CLOSE_POSITION only. ExecutionService performs
+                        // broker dispatch, durable close-attempt idempotence and
+                        // trade reconciliation. Neither TP nor SL is amended.
+                        // Ask the latest independent expert/M1 trend thesis what
+                        // it expects next, using only decision-time evidence.
+                        // The as-of consultation is deliberately non-blocking:
+                        // until a positive broker-side protective stop is
+                        // independently installed and confirmed, a bullish
+                        // forecast must NOT override an already-due profit close.
+                        if (
+                          this.auditService &&
+                          (trade.strategy_route === 'EARLY_TRANSITION' ||
+                            trade.strategy_route === 'CONFIRMED_REVERSAL' ||
+                            trade.guarded_pullback_continuation === true)
+                        ) {
+                          track(
+                            this.recordProfitLockTrendRecheck(
+                              trade,
+                              observedAt,
+                              currentPnl,
+                              risk!,
+                              {
+                                entryPrice: position.openPrice,
+                                currentPrice: position.currentPrice,
+                                takeProfitPrice: position.takeProfit,
+                                stopLossPrice: position.stopLoss,
+                                brokerInstrument: position.instrument,
+                                brokerDirection: position.direction,
+                                brokerLots: position.lotSize,
+                              },
+                              snapshot.connection.brokerId,
+                            ),
+                          );
+                        }
+                        await this.executionService.closeTrade(
+                          trade.trade_id,
+                          trade.user_id,
+                          TradeCloseReason.PROFIT_PROTECTION,
+                        );
+                        continue;
+                      }
+                    } catch (error) {
+                      // Do not claim a profit close on an unverified or failed
+                      // provider dispatch. The original broker SL/TP stays live.
+                      this.logger.warn(
+                        `Pepperstone DEMO net-profit close unavailable trade=${trade.trade_id}: ` +
+                          (error as Error).message,
+                      );
+                    }
+                  }
                 }
-              }
-              // Distinguish a late, confirmed peak-to-loss reversal from the
-              // much earlier ordinary 0.395R profit lock. The latter would
-              // harvest some Pepperstone trades that ultimately reach TP.
-              // This narrower rescue is RESEARCH ONLY: no feature flag,
-              // execution path or broker-side stop mutation can promote it.
-              if (snapshot.connection.brokerId === 'pepperstone-ctrader') {
-                const observedAtPeak = finite(trade.max_favorable_pnl) ?? 0;
-                // The active early-net-profit lock intentionally stops at
-                // 0.50R. Capture the separate >1R-to-positive-deep-giveback
-                // research case so TP runners are NOT prematurely harvested
-                // by an unvalidated broad trailing stop. All broker actions
-                // remain owned by the original active DEMO policy.
-                const highPeakPositiveGivebackWindow =
-                  risk !== null &&
-                  risk > 0 &&
-                  observedAtPeak >= risk &&
-                  currentPnl > 0 &&
-                  currentPnl <= Math.min(risk * 0.4, observedAtPeak * 0.35) &&
-                  Number(trade.path_observation_count) >= 12;
-                if (highPeakPositiveGivebackWindow) {
-                  try {
-                    const [causalCost, m1] = await Promise.all([
-                      this.loadCausalPepperstoneDemoCostEstimate(trade, observedAt),
-                      this.loadCausalM1Evidence(trade, observedAt),
-                    ]);
-                    const highPeak = evaluatePepperstoneHighPeakGivebackShadow({
-                      brokerId: snapshot.connection.brokerId,
-                      accountType: String(snapshot.connection.accountType),
-                      accountCurrency: trade.account_currency,
-                      tradeInstrument: trade.instrument,
-                      brokerInstrument: position.instrument,
-                      tradeDirection: trade.direction,
-                      brokerDirection: position.direction,
-                      tradeLotSize: finite(trade.lot_size) ?? Number.NaN,
-                      brokerLotSize: finite(position.lotSize) ?? Number.NaN,
-                      strategyRoute,
-                      isM1Strategy: trade.is_m1_strategy,
-                      initialRiskPnl: risk,
-                      previousPeakPnl: observedAtPeak,
-                      previousObservedPnl: observedAtPeak - (finite(trade.profit_giveback) ?? 0),
-                      currentBrokerNetPnl: currentPnl,
-                      previousObservationCount: Math.max(
-                        0,
-                        Number(trade.path_observation_count) || 0,
-                      ),
-                      elapsedMinutes: trade.opened_at
-                        ? (observedAt.getTime() - new Date(trade.opened_at).getTime()) / 60_000
-                        : Number.NaN,
-                      openedAt: trade.opened_at ? new Date(trade.opened_at) : null,
-                      observedAt,
-                      previousObservationAt: trade.path_last_observed_at
-                        ? new Date(trade.path_last_observed_at)
-                        : null,
-                      brokerEntryPrice: finite(position.openPrice),
-                      currentPrice: finite(position.currentPrice),
-                      authoritativeStop: finite(trade.stop_loss),
-                      brokerStop: finite(position.stopLoss),
-                      authoritativeTakeProfit: finite(trade.take_profit),
-                      brokerTakeProfit: finite(position.takeProfit),
-                      conservativeExtraExitCost: causalCost?.estimatedCost ?? null,
-                      causalFeeSampleCount: causalCost?.sampleCount ?? 0,
-                      m1: m1
-                        ? {
-                            completedBars: m1.completedBars,
-                            adverseBars: m1.adverseBars,
-                            liveQuoteBars: m1.liveQuoteBars ?? 0,
-                            consecutiveLiveQuoteBars: m1.consecutiveLiveQuoteBars ?? 0,
-                            alignedLatestBodyPressure: m1.alignedLatestBodyPressure,
-                            alignedMomentum3: m1.alignedMomentum3,
-                            latestAgeSeconds: m1.latestAgeSeconds,
-                          }
-                        : null,
-                    });
-                    if (highPeak.wouldProtectIfIndependentlyQualified && this.auditService) {
-                      const existing = (await this.dataSource.query(
-                        `
+
+                // Alternative cTrader-family DEMO accounts retain their original
+                // broker TP/SL. A first-crossing observation shows exactly where
+                // the existing cTrader lock WOULD have exited, without sacrificing
+                // a potential full-TP winner or affecting the entry scanner.
+                if (snapshot.connection.brokerId !== 'ctrader') {
+                  const risk = finite(trade.initial_risk_pnl);
+                  const strategyRoute =
+                    trade.strategy_route === 'TREND_CONTINUATION' ||
+                    trade.strategy_route === 'CONFIRMED_REVERSAL' ||
+                    trade.strategy_route === 'EARLY_TRANSITION'
+                      ? trade.strategy_route
+                      : null;
+                  const shadow = evaluateAlternativeDemoProfitLockShadow({
+                    previousObservationCount: Math.max(
+                      0,
+                      Number(trade.path_observation_count) || 0,
+                    ),
+                    previousMaxFavorablePnl: previousPeak,
+                    previousProfitGiveback: finite(trade.profit_giveback) ?? 0,
+                    maxFavorablePnl,
+                    currentPnl,
+                    initialRiskPnl: risk,
+                    isM1Strategy: trade.is_m1_strategy,
+                    strategyRoute,
+                  });
+                  if (shadow.firstCrossing && this.auditService) {
+                    try {
+                      const fees = await this.loadCausalRunnerCostEstimate(trade, observedAt);
+                      const protectedGrossFloor = Number(shadow.protectedFloorPnl);
+                      await this.auditService.log({
+                        actorUserId: trade.user_id,
+                        action: AuditAction.DEMO_ALTERNATIVE_PROFIT_LOCK_SHADOW,
+                        resourceType: 'Trade',
+                        resourceId: trade.trade_id,
+                        metadata: {
+                          mode: 'SHADOW_ONLY',
+                          observedAt: observedAt.toISOString(),
+                          brokerId: snapshot.connection.brokerId,
+                          instrument: trade.instrument,
+                          direction: trade.direction,
+                          strategyRoute,
+                          peakGrossPnl: money(maxFavorablePnl),
+                          currentGrossPnl: money(currentPnl),
+                          grossGiveback: money(profitGiveback),
+                          initialRiskPnl: money(risk!),
+                          retentionFraction: shadow.retentionFraction,
+                          hypotheticalGrossFloor: shadow.protectedFloorPnl,
+                          hypotheticalNetFloor:
+                            fees && Number.isFinite(protectedGrossFloor)
+                              ? money(protectedGrossFloor - fees.estimatedCost)
+                              : null,
+                          estimatedBrokerCosts: fees?.estimatedCost ?? null,
+                          feeSampleCount: fees?.sampleCount ?? 0,
+                          feeEvidence: fees ? 'CAUSAL_ACCOUNT_SYMBOL_FEES' : 'INSUFFICIENT',
+                          hypotheticalAction: 'WOULD_CLOSE',
+                          actualAction: 'HOLD_BROKER_TP_SL',
+                          noTradeAuthority: true,
+                          modifiesExecution: false,
+                        },
+                      });
+                    } catch (error) {
+                      this.logger.warn(
+                        'Alternative DEMO profit-lock shadow observation deferred; broker TP/SL unchanged: ' +
+                          (error as Error).message,
+                      );
+                    }
+                  }
+                  // Distinguish a late, confirmed peak-to-loss reversal from the
+                  // much earlier ordinary 0.395R profit lock. The latter would
+                  // harvest some Pepperstone trades that ultimately reach TP.
+                  // This narrower rescue is RESEARCH ONLY: no feature flag,
+                  // execution path or broker-side stop mutation can promote it.
+                  if (snapshot.connection.brokerId === 'pepperstone-ctrader') {
+                    const observedAtPeak = finite(trade.max_favorable_pnl) ?? 0;
+                    // The active early-net-profit lock intentionally stops at
+                    // 0.50R. Capture the separate >1R-to-positive-deep-giveback
+                    // research case so TP runners are NOT prematurely harvested
+                    // by an unvalidated broad trailing stop. All broker actions
+                    // remain owned by the original active DEMO policy.
+                    const highPeakPositiveGivebackWindow =
+                      risk !== null &&
+                      risk > 0 &&
+                      observedAtPeak >= risk &&
+                      currentPnl > 0 &&
+                      currentPnl <= Math.min(risk * 0.4, observedAtPeak * 0.35) &&
+                      Number(trade.path_observation_count) >= 12;
+                    if (highPeakPositiveGivebackWindow) {
+                      try {
+                        const [causalCost, m1] = await Promise.all([
+                          this.loadCausalPepperstoneDemoCostEstimate(trade, observedAt),
+                          this.loadCausalM1Evidence(trade, observedAt),
+                        ]);
+                        const highPeak = evaluatePepperstoneHighPeakGivebackShadow({
+                          brokerId: snapshot.connection.brokerId,
+                          accountType: String(snapshot.connection.accountType),
+                          accountCurrency: trade.account_currency,
+                          tradeInstrument: trade.instrument,
+                          brokerInstrument: position.instrument,
+                          tradeDirection: trade.direction,
+                          brokerDirection: position.direction,
+                          tradeLotSize: finite(trade.lot_size) ?? Number.NaN,
+                          brokerLotSize: finite(position.lotSize) ?? Number.NaN,
+                          strategyRoute,
+                          isM1Strategy: trade.is_m1_strategy,
+                          initialRiskPnl: risk,
+                          previousPeakPnl: observedAtPeak,
+                          previousObservedPnl:
+                            observedAtPeak - (finite(trade.profit_giveback) ?? 0),
+                          currentBrokerNetPnl: currentPnl,
+                          previousObservationCount: Math.max(
+                            0,
+                            Number(trade.path_observation_count) || 0,
+                          ),
+                          elapsedMinutes: trade.opened_at
+                            ? (observedAt.getTime() - new Date(trade.opened_at).getTime()) / 60_000
+                            : Number.NaN,
+                          openedAt: trade.opened_at ? new Date(trade.opened_at) : null,
+                          observedAt,
+                          previousObservationAt: trade.path_last_observed_at
+                            ? new Date(trade.path_last_observed_at)
+                            : null,
+                          brokerEntryPrice: finite(position.openPrice),
+                          currentPrice: finite(position.currentPrice),
+                          authoritativeStop: finite(trade.stop_loss),
+                          brokerStop: finite(position.stopLoss),
+                          authoritativeTakeProfit: finite(trade.take_profit),
+                          brokerTakeProfit: finite(position.takeProfit),
+                          conservativeExtraExitCost: causalCost?.estimatedCost ?? null,
+                          causalFeeSampleCount: causalCost?.sampleCount ?? 0,
+                          m1: m1
+                            ? {
+                                completedBars: m1.completedBars,
+                                adverseBars: m1.adverseBars,
+                                liveQuoteBars: m1.liveQuoteBars ?? 0,
+                                consecutiveLiveQuoteBars: m1.consecutiveLiveQuoteBars ?? 0,
+                                alignedLatestBodyPressure: m1.alignedLatestBodyPressure,
+                                alignedMomentum3: m1.alignedMomentum3,
+                                latestAgeSeconds: m1.latestAgeSeconds,
+                              }
+                            : null,
+                        });
+                        if (highPeak.wouldProtectIfIndependentlyQualified && this.auditService) {
+                          const existing = (await this.dataSource.query(
+                            `
                           SELECT id FROM audit.audit_logs
                           WHERE actor_user_id=$1 AND action=$2 AND resource_type='Trade'
                             AND resource_id=$3 AND metadata->>'artifact'=$4
                           LIMIT 1
                         `,
-                        [
-                          trade.user_id,
-                          AuditAction.DEMO_ALTERNATIVE_PROFIT_LOCK_SHADOW,
-                          trade.trade_id,
-                          highPeak.artifact,
-                        ],
-                      )) as unknown;
-                      if (Array.isArray(existing) && existing.length === 0) {
-                        await this.auditService.log({
-                          actorUserId: trade.user_id,
-                          action: AuditAction.DEMO_ALTERNATIVE_PROFIT_LOCK_SHADOW,
-                          resourceType: 'Trade',
-                          resourceId: trade.trade_id,
-                          metadata: {
-                            ...highPeak,
-                            observedAt: observedAt.toISOString(),
-                            instrument: trade.instrument,
-                            direction: trade.direction,
-                            hypotheticalAction: 'WOULD_CLOSE_HIGH_PEAK_REVERSAL_AFTER_COSTS',
-                            actualAction: 'HOLD_BROKER_TP_SL',
-                            brokerNativeM1Confirmation: true,
-                            brokerExtraFeeReserve: causalCost?.estimatedCost ?? null,
-                            noTradeAuthority: true,
-                            modifiesExecution: false,
-                          },
-                        });
+                            [
+                              trade.user_id,
+                              AuditAction.DEMO_ALTERNATIVE_PROFIT_LOCK_SHADOW,
+                              trade.trade_id,
+                              highPeak.artifact,
+                            ],
+                          )) as unknown;
+                          if (Array.isArray(existing) && existing.length === 0) {
+                            await this.auditService.log({
+                              actorUserId: trade.user_id,
+                              action: AuditAction.DEMO_ALTERNATIVE_PROFIT_LOCK_SHADOW,
+                              resourceType: 'Trade',
+                              resourceId: trade.trade_id,
+                              metadata: {
+                                ...highPeak,
+                                observedAt: observedAt.toISOString(),
+                                instrument: trade.instrument,
+                                direction: trade.direction,
+                                hypotheticalAction: 'WOULD_CLOSE_HIGH_PEAK_REVERSAL_AFTER_COSTS',
+                                actualAction: 'HOLD_BROKER_TP_SL',
+                                brokerNativeM1Confirmation: true,
+                                brokerExtraFeeReserve: causalCost?.estimatedCost ?? null,
+                                noTradeAuthority: true,
+                                modifiesExecution: false,
+                              },
+                            });
+                          }
+                        }
+                      } catch (error) {
+                        this.logger.warn(
+                          'Pepperstone DEMO high-peak reversal research deferred; broker TP/SL unchanged: ' +
+                            (error as Error).message,
+                        );
                       }
                     }
-                  } catch (error) {
-                    this.logger.warn(
-                      'Pepperstone DEMO high-peak reversal research deferred; broker TP/SL unchanged: ' +
-                        (error as Error).message,
-                    );
-                  }
-                }
-                const eligibleForRescueResearch =
-                  risk !== null &&
-                  risk > 0 &&
-                  observedAtPeak >= 0.5 * risk &&
-                  currentPnl <= -0.25 * risk &&
-                  currentPnl > -0.85 * risk;
-                if (eligibleForRescueResearch) {
-                  try {
-                    const openedAt = trade.opened_at ? new Date(trade.opened_at) : null;
-                    const m1 = await this.loadCausalM1Evidence(trade, observedAt);
-                    const rescue = evaluatePepperstonePeakLossRescue({
-                      brokerId: snapshot.connection.brokerId,
-                      accountType: String(snapshot.connection.accountType).toUpperCase(),
-                      tradeInstrument: trade.instrument,
-                      brokerInstrument: position.instrument,
-                      tradeDirection: trade.direction,
-                      brokerDirection: position.direction,
-                      tradeLotSize: finite(trade.lot_size) ?? Number.NaN,
-                      brokerLotSize: finite(position.lotSize) ?? Number.NaN,
-                      strategyRoute,
-                      isM1Strategy: trade.is_m1_strategy,
-                      initialRiskPnl: risk,
-                      previousPeakPnl: observedAtPeak,
-                      currentPnl,
-                      previousObservationCount: Math.max(
-                        0,
-                        Number(trade.path_observation_count) || 0,
-                      ),
-                      elapsedMinutes:
-                        openedAt && Number.isFinite(openedAt.getTime())
-                          ? (observedAt.getTime() - openedAt.getTime()) / 60_000
-                          : Number.NaN,
-                      authoritativeStop: finite(trade.stop_loss),
-                      brokerStop: finite(position.stopLoss),
-                      currentPrice: finite(position.currentPrice),
-                      brokerEntryPrice: finite(position.openPrice),
-                      m1: m1
-                        ? {
-                            completedBars: m1.completedBars,
-                            adverseBars: m1.adverseBars,
-                            liveQuoteBars: m1.liveQuoteBars ?? 0,
-                            consecutiveLiveQuoteBars: m1.consecutiveLiveQuoteBars ?? 0,
-                            alignedLatestBodyPressure: m1.alignedLatestBodyPressure,
-                            alignedMomentum3: m1.alignedMomentum3,
-                            latestAgeSeconds: m1.latestAgeSeconds,
-                          }
-                        : null,
-                    });
-                    // The M1 confirmation requires two completed adverse bars.
-                    // It may arrive AFTER the first loss-band crossing, so a
-                    // crossing-only audit silently misses the first *confirmed*
-                    // rescue. Deduplicate by trade+artifact in durable audit
-                    // history instead; this branch can NEVER close a position.
-                    if (rescue.wouldReduceDrawdown && this.auditService) {
-                      const logged = (await this.dataSource.query(
-                        `
+                    const eligibleForRescueResearch =
+                      risk !== null &&
+                      risk > 0 &&
+                      observedAtPeak >= 0.5 * risk &&
+                      currentPnl <= -0.25 * risk &&
+                      currentPnl > -0.85 * risk;
+                    if (eligibleForRescueResearch) {
+                      try {
+                        const openedAt = trade.opened_at ? new Date(trade.opened_at) : null;
+                        const m1 = await this.loadCausalM1Evidence(trade, observedAt);
+                        const rescue = evaluatePepperstonePeakLossRescue({
+                          brokerId: snapshot.connection.brokerId,
+                          accountType: String(snapshot.connection.accountType).toUpperCase(),
+                          tradeInstrument: trade.instrument,
+                          brokerInstrument: position.instrument,
+                          tradeDirection: trade.direction,
+                          brokerDirection: position.direction,
+                          tradeLotSize: finite(trade.lot_size) ?? Number.NaN,
+                          brokerLotSize: finite(position.lotSize) ?? Number.NaN,
+                          strategyRoute,
+                          isM1Strategy: trade.is_m1_strategy,
+                          initialRiskPnl: risk,
+                          previousPeakPnl: observedAtPeak,
+                          currentPnl,
+                          previousObservationCount: Math.max(
+                            0,
+                            Number(trade.path_observation_count) || 0,
+                          ),
+                          elapsedMinutes:
+                            openedAt && Number.isFinite(openedAt.getTime())
+                              ? (observedAt.getTime() - openedAt.getTime()) / 60_000
+                              : Number.NaN,
+                          authoritativeStop: finite(trade.stop_loss),
+                          brokerStop: finite(position.stopLoss),
+                          currentPrice: finite(position.currentPrice),
+                          brokerEntryPrice: finite(position.openPrice),
+                          m1: m1
+                            ? {
+                                completedBars: m1.completedBars,
+                                adverseBars: m1.adverseBars,
+                                liveQuoteBars: m1.liveQuoteBars ?? 0,
+                                consecutiveLiveQuoteBars: m1.consecutiveLiveQuoteBars ?? 0,
+                                alignedLatestBodyPressure: m1.alignedLatestBodyPressure,
+                                alignedMomentum3: m1.alignedMomentum3,
+                                latestAgeSeconds: m1.latestAgeSeconds,
+                              }
+                            : null,
+                        });
+                        // The M1 confirmation requires two completed adverse bars.
+                        // It may arrive AFTER the first loss-band crossing, so a
+                        // crossing-only audit silently misses the first *confirmed*
+                        // rescue. Deduplicate by trade+artifact in durable audit
+                        // history instead; this branch can NEVER close a position.
+                        if (rescue.wouldReduceDrawdown && this.auditService) {
+                          const logged = (await this.dataSource.query(
+                            `
                           SELECT id FROM audit.audit_logs
                           WHERE actor_user_id=$1
                             AND action=$2 AND resource_type='Trade'
                             AND resource_id=$3 AND metadata->>'artifact'=$4
                           LIMIT 1
                         `,
-                        [
-                          trade.user_id,
-                          AuditAction.DEMO_ALTERNATIVE_PROFIT_LOCK_SHADOW,
-                          trade.trade_id,
-                          rescue.artifact,
-                        ],
-                      )) as unknown;
-                      // A failed/invalid idempotence lookup never authorizes
-                      // an audit or changes the broker TP/SL. A restarted
-                      // scanner must not log the same confirmed case again.
-                      if (Array.isArray(logged) && logged.length === 0) {
-                        await this.auditService.log({
-                          actorUserId: trade.user_id,
-                          action: AuditAction.DEMO_ALTERNATIVE_PROFIT_LOCK_SHADOW,
-                          resourceType: 'Trade',
-                          resourceId: trade.trade_id,
-                          metadata: {
-                            ...rescue,
-                            observedAt: observedAt.toISOString(),
-                            instrument: trade.instrument,
-                            direction: trade.direction,
-                            peakGrossPnl: money(observedAtPeak),
-                            currentGrossPnl: money(currentPnl),
-                            initialRiskPnl: money(risk),
-                            hypotheticalAction: 'WOULD_CLOSE_PEAK_TO_LOSS_RESCUE',
-                            actualAction: 'HOLD_BROKER_TP_SL',
-                            noTradeAuthority: true,
-                            modifiesExecution: false,
-                          },
-                        });
+                            [
+                              trade.user_id,
+                              AuditAction.DEMO_ALTERNATIVE_PROFIT_LOCK_SHADOW,
+                              trade.trade_id,
+                              rescue.artifact,
+                            ],
+                          )) as unknown;
+                          // A failed/invalid idempotence lookup never authorizes
+                          // an audit or changes the broker TP/SL. A restarted
+                          // scanner must not log the same confirmed case again.
+                          if (Array.isArray(logged) && logged.length === 0) {
+                            await this.auditService.log({
+                              actorUserId: trade.user_id,
+                              action: AuditAction.DEMO_ALTERNATIVE_PROFIT_LOCK_SHADOW,
+                              resourceType: 'Trade',
+                              resourceId: trade.trade_id,
+                              metadata: {
+                                ...rescue,
+                                observedAt: observedAt.toISOString(),
+                                instrument: trade.instrument,
+                                direction: trade.direction,
+                                peakGrossPnl: money(observedAtPeak),
+                                currentGrossPnl: money(currentPnl),
+                                initialRiskPnl: money(risk),
+                                hypotheticalAction: 'WOULD_CLOSE_PEAK_TO_LOSS_RESCUE',
+                                actualAction: 'HOLD_BROKER_TP_SL',
+                                noTradeAuthority: true,
+                                modifiesExecution: false,
+                              },
+                            });
+                          }
+                        }
+                      } catch (error) {
+                        // No research query or audit failure can suppress the
+                        // broker's existing TP/SL or affect other positions.
+                        this.logger.warn(
+                          'Pepperstone DEMO peak-loss research unavailable; broker TP/SL unchanged: ' +
+                            (error as Error).message,
+                        );
                       }
                     }
-                  } catch (error) {
-                    // No research query or audit failure can suppress the
-                    // broker's existing TP/SL or affect other positions.
+                  }
+                  // Narrow owner Pepperstone USD DEMO rescue for the exact
+                  // 0.30-0.50R CONFIRMED_REVERSAL protection gap that allowed
+                  // a +$30.26 peak to close at -$113.92 net. This never changes
+                  // new-entry authorization, the broker SL/TP, or LIVE trades.
+                  // Only 3 independently adverse M1 bars and >=2 consecutive
+                  // live-quoted bars permit a loss-limiting close. A stale quote,
+                  // recovered winner, mismatch or failed close cannot fabricate
+                  // a rescue; the existing broker SL stays authoritative.
+                  if (
+                    process.env.IREXPRO_PEPPERSTONE_DEMO_POST_PEAK_ADVERSE_RESCUE === 'enabled' &&
+                    snapshot.connection.brokerId === 'pepperstone-ctrader' &&
+                    !!process.env.VPS_FOREX_SCANNER_USER_ID &&
+                    trade.user_id === process.env.VPS_FOREX_SCANNER_USER_ID &&
+                    trade.account_currency === 'USD' &&
+                    trade.is_m1_strategy &&
+                    strategyRoute === 'CONFIRMED_REVERSAL' &&
+                    risk !== null &&
+                    risk > 0 &&
+                    maxFavorablePnl >= risk * 0.3 &&
+                    maxFavorablePnl < risk * 0.5 &&
+                    currentPnl <= 0 &&
+                    currentPnl > -risk * 0.7
+                  ) {
+                    try {
+                      const m1 = await this.loadCausalM1Evidence(trade, observedAt);
+                      const openedAt = trade.opened_at ? new Date(trade.opened_at) : null;
+                      const verdict = evaluatePepperstoneDemoPostPeakAdverseRescue({
+                        enabled: true,
+                        brokerId: snapshot.connection.brokerId,
+                        accountType: String(snapshot.connection.accountType).toUpperCase(),
+                        accountCurrency: trade.account_currency,
+                        ownerUserId: process.env.VPS_FOREX_SCANNER_USER_ID,
+                        userId: trade.user_id,
+                        strategyRoute,
+                        isM1Strategy: trade.is_m1_strategy,
+                        tradeInstrument: trade.instrument,
+                        brokerInstrument: position.instrument,
+                        tradeDirection: trade.direction,
+                        brokerDirection: position.direction,
+                        tradeLots: finite(trade.lot_size),
+                        brokerLots: finite(position.lotSize),
+                        entryPrice: finite(position.openPrice),
+                        currentPrice: finite(position.currentPrice),
+                        originalStop: finite(trade.stop_loss),
+                        brokerStop: finite(position.stopLoss),
+                        originalTakeProfit: finite(trade.take_profit),
+                        brokerTakeProfit: finite(position.takeProfit),
+                        initialRiskPnl: risk,
+                        peakBrokerNetPnl: maxFavorablePnl,
+                        currentBrokerNetPnl: currentPnl,
+                        previousObservationCount: Number(trade.path_observation_count),
+                        elapsedMinutes:
+                          openedAt && Number.isFinite(openedAt.getTime())
+                            ? (observedAt.getTime() - openedAt.getTime()) / 60_000
+                            : Number.NaN,
+                        m1: m1
+                          ? {
+                              completedBars: m1.completedBars,
+                              adverseBars: m1.adverseBars,
+                              liveQuoteBars: m1.liveQuoteBars ?? 0,
+                              consecutiveLiveQuoteBars: m1.consecutiveLiveQuoteBars ?? 0,
+                              alignedLatestBodyPressure: m1.alignedLatestBodyPressure,
+                              alignedMomentum3: m1.alignedMomentum3,
+                              latestAgeSeconds: m1.latestAgeSeconds,
+                              latestLiveSpreadPrice: m1.latestLiveSpreadPrice ?? null,
+                            }
+                          : null,
+                      });
+                      if (verdict.shouldClose) {
+                        this.logger.warn(
+                          'Pepperstone DEMO POST_PEAK_ADVERSE_RESCUE trade=' +
+                            trade.trade_id +
+                            ' ' +
+                            trade.instrument +
+                            ' ' +
+                            trade.direction +
+                            ' route=' +
+                            strategyRoute +
+                            ' peakBrokerNet=' +
+                            money(maxFavorablePnl) +
+                            ' currentBrokerNet=' +
+                            money(currentPnl) +
+                            ' initialRisk=' +
+                            money(risk) +
+                            ' 3_ADVERSE_M1_BARS brokerSL_TP=UNCHANGED LIVE=false',
+                        );
+                        await this.executionService.closeTrade(
+                          trade.trade_id,
+                          trade.user_id,
+                          TradeCloseReason.AI_CLOSE_SIGNAL,
+                          {
+                            source: 'BROKER_ADVERSE_PROTECTION',
+                            reasonCode: PEPPERSTONE_DEMO_POST_PEAK_ADVERSE_RESCUE_ARTIFACT,
+                          },
+                        );
+                        continue;
+                      }
+                    } catch (error) {
+                      this.logger.warn(
+                        'Pepperstone DEMO post-peak rescue unavailable trade=' +
+                          trade.trade_id +
+                          ': ' +
+                          (error as Error).message,
+                      );
+                    }
+                  }
+
+                  // The historical Pepperstone branch was shadow-only for losses:
+                  // it continued before the generic cTrader thesis/adverse rules.
+                  // This independent, owner-verified USD DEMO pilot can now cut
+                  // a materially losing alternate-route trade ONLY when two
+                  // consecutive completed broker-native M1 candles independently
+                  // confirm persistent adverse price action and spread remains
+                  // within the original broker stop geometry. Existing winners,
+                  // pending broker stops, other tenants and LIVE stay untouched.
+                  if (
+                    snapshot.connection.brokerId === 'pepperstone-ctrader' &&
+                    process.env.IREXPRO_PEPPERSTONE_DEMO_PERSISTENT_ADVERSE_CUT === 'enabled' &&
+                    !!process.env.VPS_FOREX_SCANNER_USER_ID &&
+                    trade.user_id === process.env.VPS_FOREX_SCANNER_USER_ID &&
+                    trade.account_currency === 'USD' &&
+                    trade.is_m1_strategy &&
+                    (strategyRoute === 'EARLY_TRANSITION' ||
+                      strategyRoute === 'CONFIRMED_REVERSAL') &&
+                    currentPnl < 0
+                  ) {
+                    try {
+                      // No candle or feed lookup failure can fabricate a signal.
+                      const adverseM1 = await this.loadCausalM1Evidence(trade, observedAt);
+                      const openDate = trade.opened_at ? new Date(trade.opened_at) : null;
+                      const verdict = evaluatePepperstoneDemoAdverseCut({
+                        enabled: true,
+                        brokerId: snapshot.connection.brokerId,
+                        accountType: String(snapshot.connection.accountType).toUpperCase(),
+                        accountCurrency: trade.account_currency,
+                        ownerUserId: process.env.VPS_FOREX_SCANNER_USER_ID,
+                        userId: trade.user_id,
+                        isM1Strategy: trade.is_m1_strategy,
+                        strategyRoute,
+                        tradeInstrument: trade.instrument,
+                        brokerInstrument: position.instrument,
+                        tradeDirection: trade.direction,
+                        brokerDirection: position.direction,
+                        tradeLotSize: finite(trade.lot_size),
+                        brokerLotSize: finite(position.lotSize),
+                        entryPrice: finite(position.openPrice),
+                        currentPrice: finite(position.currentPrice),
+                        authoritativeStop: finite(trade.stop_loss),
+                        brokerStop: finite(position.stopLoss),
+                        initialRiskPnl: finite(trade.initial_risk_pnl),
+                        currentBrokerNetPnl: currentPnl,
+                        maxFavorableBrokerNetPnl: maxFavorablePnl,
+                        elapsedMinutes:
+                          openDate && Number.isFinite(openDate.getTime())
+                            ? (observedAt.getTime() - openDate.getTime()) / 60_000
+                            : Number.NaN,
+                        priorObservationCount: Number(trade.path_observation_count),
+                        m1: adverseM1,
+                      });
+                      if (verdict.shouldClose) {
+                        this.logger.warn(
+                          'Pepperstone DEMO PERSISTENT_ADVERSE_CUT trade=' +
+                            trade.trade_id +
+                            ' instrument=' +
+                            trade.instrument +
+                            ' route=' +
+                            strategyRoute +
+                            ' currentBrokerNet=' +
+                            money(currentPnl) +
+                            ' initialRisk=' +
+                            money(finite(trade.initial_risk_pnl)!) +
+                            ' currentR=' +
+                            verdict.currentRiskMultiple?.toFixed(3) +
+                            ' evidence=TWO_COMPLETED_BROKER_NATIVE_ADVERSE_M1' +
+                            ' brokerSL_TP=UNCHANGED live=false',
+                        );
+                        // ExecutionService owns the durable close-intent and
+                        // broker reconciliation; a dispatch may fail or slip.
+                        await this.executionService.closeTrade(
+                          trade.trade_id,
+                          trade.user_id,
+                          TradeCloseReason.AI_CLOSE_SIGNAL,
+                          {
+                            source: 'BROKER_ADVERSE_PROTECTION',
+                            reasonCode: PEPPERSTONE_DEMO_ADVERSE_CUT_ARTIFACT,
+                          },
+                        );
+                      }
+                    } catch (error) {
+                      // No unverified provider data can justify a new exit;
+                      // the original broker-side SL remains authoritative.
+                      this.logger.warn(
+                        'Pepperstone DEMO persistent adverse review deferred trade=' +
+                          trade.trade_id +
+                          ': ' +
+                          (error as Error).message,
+                      );
+                    }
+                  }
+                  continue;
+                }
+                const initialRisk = finite(trade.initial_risk_pnl);
+                if (initialRisk === null || initialRisk <= 0) continue;
+
+                const authoritativeStop = finite(trade.stop_loss);
+                const currentPrice = finite(position.currentPrice);
+                const stopBreached =
+                  authoritativeStop !== null &&
+                  authoritativeStop > 0 &&
+                  currentPrice !== null &&
+                  ((trade.direction === 'BUY' && currentPrice <= authoritativeStop) ||
+                    (trade.direction === 'SELL' && currentPrice >= authoritativeStop));
+                if (stopBreached) {
+                  this.logger.warn(
+                    `cTrader DEMO STOP_LOSS_CATCHUP trade=${trade.trade_id} ${trade.instrument} ${trade.direction} ` +
+                      `current=${currentPrice} authorityStop=${authoritativeStop}`,
+                  );
+                  await this.executionService.closeTrade(
+                    trade.trade_id,
+                    trade.user_id,
+                    TradeCloseReason.STOP_LOSS_HIT,
+                  );
+                  continue;
+                }
+
+                const strategyRoute =
+                  trade.strategy_route === 'TREND_CONTINUATION' ||
+                  trade.strategy_route === 'CONFIRMED_REVERSAL' ||
+                  trade.strategy_route === 'EARLY_TRANSITION'
+                    ? trade.strategy_route
+                    : null;
+                const decision = evaluatePaperProfitLock({
+                  maxFavorablePnl: money(maxFavorablePnl),
+                  currentPnl: money(currentPnl),
+                  initialRiskPnl: money(initialRisk),
+                  isM1Strategy: trade.is_m1_strategy,
+                  strategyRoute,
+                });
+                if (decision.shouldClose) {
+                  this.logger.warn(
+                    `cTrader DEMO PROFIT_PROTECTION trade=${trade.trade_id} ${trade.instrument} ${trade.direction} ` +
+                      `peak=${money(maxFavorablePnl)} current=${money(currentPnl)} risk=${money(initialRisk)} ` +
+                      `giveback=${money(profitGiveback)} floor=${decision.protectedFloorPnl} retain=${decision.retentionFraction}`,
+                  );
+                  // The real profit lock still closes immediately. Reconstruct
+                  // a causal as-of-decision trend check AFTER dispatch for
+                  // prospective research; a shadow HOLD never creates exposure.
+                  await this.executionService.closeTrade(
+                    trade.trade_id,
+                    trade.user_id,
+                    TradeCloseReason.PROFIT_PROTECTION,
+                  );
+                  await this.recordProfitLockTrendRecheck(
+                    trade,
+                    observedAt,
+                    currentPnl,
+                    initialRisk,
+                    {
+                      entryPrice: position.openPrice,
+                      currentPrice: position.currentPrice,
+                      takeProfitPrice: position.takeProfit,
+                      stopLossPrice: position.stopLoss,
+                      brokerInstrument: position.instrument,
+                      brokerDirection: position.direction,
+                      brokerLots: position.lotSize,
+                    },
+                  );
+                  continue;
+                }
+
+                const latestThesis = await this.loadLatestAiThesis(trade, observedAt);
+                const thesisDecision = evaluateLiveDemoThesisProtection({
+                  tradeDirection: trade.direction,
+                  currentPnl,
+                  initialRiskPnl: initialRisk,
+                  observedAt,
+                  latestThesis,
+                });
+                if (thesisDecision.shouldClose) {
+                  this.logger.warn(
+                    `cTrader DEMO AI_CLOSE_SIGNAL trade=${trade.trade_id} ${trade.instrument} ${trade.direction} ` +
+                      `reason=${thesisDecision.reason} currentR=${thesisDecision.currentR?.toFixed(3) ?? 'n/a'} ` +
+                      `peak=${money(maxFavorablePnl)} current=${money(currentPnl)} risk=${money(initialRisk)}`,
+                  );
+                  await this.executionService.closeTrade(
+                    trade.trade_id,
+                    trade.user_id,
+                    TradeCloseReason.AI_CLOSE_SIGNAL,
+                    { source: 'BROKER_THESIS_PROTECTION', reasonCode: thesisDecision.reason },
+                  );
+                  continue;
+                }
+
+                if (currentPnl >= 0 || !trade.opened_at) continue;
+                const openedAt = new Date(trade.opened_at);
+                if (!Number.isFinite(openedAt.getTime())) continue;
+                const m1Evidence = await this.loadCausalM1Evidence(trade, observedAt);
+                const adverseDecision = evaluateLiveDemoAdverseProtection({
+                  elapsedMinutes: Math.max(0, (observedAt.getTime() - openedAt.getTime()) / 60_000),
+                  currentPnl,
+                  initialRiskPnl: initialRisk,
+                  maxFavorablePnl,
+                  profitLockArmed: decision.armed,
+                  m1Evidence,
+                });
+                if (!adverseDecision.shouldClose) continue;
+
+                // Only ordinary, moderate adverse-thesis continuation cuts can
+                // receive a bounded re-evaluation. All emergency, broker stop,
+                // qualified opposite-reversal and protective exits already ran.
+                // A failed/slow research-context read must NOT prevent closing.
+                if (
+                  adverseDecision.reason === 'ADVERSE_THESIS_FAILED' &&
+                  trade.is_m1_strategy &&
+                  strategyRoute === 'TREND_CONTINUATION'
+                ) {
+                  let alignedContext: {
+                    m5Aligned: number | null;
+                    m15Aligned: number | null;
+                    observedAt: Date;
+                  } | null = null;
+                  try {
+                    alignedContext = await this.loadPositionSideAlignmentWithinDeadline(
+                      trade,
+                      observedAt,
+                    );
+                  } catch {
                     this.logger.warn(
-                      'Pepperstone DEMO peak-loss research unavailable; broker TP/SL unchanged: ' +
-                        (error as Error).message,
+                      'cTrader adverse grace context unavailable; normal close remains eligible',
                     );
                   }
-                }
-              }
-              // Narrow owner Pepperstone USD DEMO rescue for the exact
-              // 0.30-0.50R CONFIRMED_REVERSAL protection gap that allowed
-              // a +$30.26 peak to close at -$113.92 net. This never changes
-              // new-entry authorization, the broker SL/TP, or LIVE trades.
-              // Only 3 independently adverse M1 bars and >=2 consecutive
-              // live-quoted bars permit a loss-limiting close. A stale quote,
-              // recovered winner, mismatch or failed close cannot fabricate
-              // a rescue; the existing broker SL stays authoritative.
-              if (
-                process.env.IREXPRO_PEPPERSTONE_DEMO_POST_PEAK_ADVERSE_RESCUE === 'enabled' &&
-                snapshot.connection.brokerId === 'pepperstone-ctrader' &&
-                !!process.env.VPS_FOREX_SCANNER_USER_ID &&
-                trade.user_id === process.env.VPS_FOREX_SCANNER_USER_ID &&
-                trade.account_currency === 'USD' &&
-                trade.is_m1_strategy &&
-                strategyRoute === 'CONFIRMED_REVERSAL' &&
-                risk !== null &&
-                risk > 0 &&
-                maxFavorablePnl >= risk * 0.3 &&
-                maxFavorablePnl < risk * 0.5 &&
-                currentPnl <= 0 &&
-                currentPnl > -risk * 0.7
-              ) {
-                try {
-                  const m1 = await this.loadCausalM1Evidence(trade, observedAt);
-                  const openedAt = trade.opened_at ? new Date(trade.opened_at) : null;
-                  const verdict = evaluatePepperstoneDemoPostPeakAdverseRescue({
-                    enabled: true,
-                    brokerId: snapshot.connection.brokerId,
-                    accountType: String(snapshot.connection.accountType).toUpperCase(),
-                    accountCurrency: trade.account_currency,
-                    ownerUserId: process.env.VPS_FOREX_SCANNER_USER_ID,
-                    userId: trade.user_id,
-                    strategyRoute,
-                    isM1Strategy: trade.is_m1_strategy,
-                    tradeInstrument: trade.instrument,
-                    brokerInstrument: position.instrument,
-                    tradeDirection: trade.direction,
-                    brokerDirection: position.direction,
-                    tradeLots: finite(trade.lot_size),
-                    brokerLots: finite(position.lotSize),
-                    entryPrice: finite(position.openPrice),
-                    currentPrice: finite(position.currentPrice),
-                    originalStop: finite(trade.stop_loss),
-                    brokerStop: finite(position.stopLoss),
-                    originalTakeProfit: finite(trade.take_profit),
-                    brokerTakeProfit: finite(position.takeProfit),
-                    initialRiskPnl: risk,
-                    peakBrokerNetPnl: maxFavorablePnl,
-                    currentBrokerNetPnl: currentPnl,
-                    previousObservationCount: Number(trade.path_observation_count),
-                    elapsedMinutes:
-                      openedAt && Number.isFinite(openedAt.getTime())
-                        ? (observedAt.getTime() - openedAt.getTime()) / 60_000
-                        : Number.NaN,
-                    m1: m1
-                      ? {
-                          completedBars: m1.completedBars,
-                          adverseBars: m1.adverseBars,
-                          liveQuoteBars: m1.liveQuoteBars ?? 0,
-                          consecutiveLiveQuoteBars: m1.consecutiveLiveQuoteBars ?? 0,
-                          alignedLatestBodyPressure: m1.alignedLatestBodyPressure,
-                          alignedMomentum3: m1.alignedMomentum3,
-                          latestAgeSeconds: m1.latestAgeSeconds,
-                          latestLiveSpreadPrice: m1.latestLiveSpreadPrice ?? null,
-                        }
-                      : null,
-                  });
-                  if (verdict.shouldClose) {
-                    this.logger.warn(
-                      'Pepperstone DEMO POST_PEAK_ADVERSE_RESCUE trade=' +
-                        trade.trade_id +
-                        ' ' +
-                        trade.instrument +
-                        ' ' +
-                        trade.direction +
-                        ' route=' +
-                        strategyRoute +
-                        ' peakBrokerNet=' +
-                        money(maxFavorablePnl) +
-                        ' currentBrokerNet=' +
-                        money(currentPnl) +
-                        ' initialRisk=' +
-                        money(risk) +
-                        ' 3_ADVERSE_M1_BARS brokerSL_TP=UNCHANGED LIVE=false',
-                    );
-                    await this.executionService.closeTrade(
-                      trade.trade_id,
-                      trade.user_id,
-                      TradeCloseReason.AI_CLOSE_SIGNAL,
-                      {
-                        source: 'BROKER_ADVERSE_PROTECTION',
-                        reasonCode: PEPPERSTONE_DEMO_POST_PEAK_ADVERSE_RESCUE_ARTIFACT,
-                      },
-                    );
+                  const elapsedMinutes = (observedAt.getTime() - openedAt.getTime()) / 60_000;
+                  if (
+                    evaluateContinuationRecoveryGrace({
+                      tradeDirection: trade.direction,
+                      strategyRoute,
+                      elapsedMinutes,
+                      currentR: adverseDecision.currentR,
+                      adverseReason: adverseDecision.reason,
+                      m1Evidence,
+                      m5Aligned: alignedContext?.m5Aligned ?? null,
+                      m15Aligned: alignedContext?.m15Aligned ?? null,
+                      alignmentObservedAt: alignedContext?.observedAt ?? null,
+                      observedAt,
+                      authoritativeStop,
+                      brokerStop: finite(position.stopLoss),
+                      currentPrice,
+                    })
+                  ) {
+                    // Avoid logging the same trade twelve times per minute.
+                    if (Math.floor(observedAt.getTime() / 5_000) % 12 === 0) {
+                      this.logger.log(
+                        `cTrader adverse recovery grace trade=${trade.trade_id} ${trade.instrument} ${trade.direction} ` +
+                          `elapsedMin=${elapsedMinutes.toFixed(2)} currentR=${adverseDecision.currentR?.toFixed(3) ?? 'n/a'} ` +
+                          `M5M15=ALIGNED stop=UNCHANGED hardExit=ACTIVE`,
+                      );
+                    }
                     continue;
                   }
-                } catch (error) {
-                  this.logger.warn(
-                    'Pepperstone DEMO post-peak rescue unavailable trade=' +
-                      trade.trade_id +
-                      ': ' +
-                      (error as Error).message,
-                  );
                 }
-              }
 
-              // The historical Pepperstone branch was shadow-only for losses:
-              // it continued before the generic cTrader thesis/adverse rules.
-              // This independent, owner-verified USD DEMO pilot can now cut
-              // a materially losing alternate-route trade ONLY when two
-              // consecutive completed broker-native M1 candles independently
-              // confirm persistent adverse price action and spread remains
-              // within the original broker stop geometry. Existing winners,
-              // pending broker stops, other tenants and LIVE stay untouched.
-              if (
-                snapshot.connection.brokerId === 'pepperstone-ctrader' &&
-                process.env.IREXPRO_PEPPERSTONE_DEMO_PERSISTENT_ADVERSE_CUT === 'enabled' &&
-                !!process.env.VPS_FOREX_SCANNER_USER_ID &&
-                trade.user_id === process.env.VPS_FOREX_SCANNER_USER_ID &&
-                trade.account_currency === 'USD' &&
-                trade.is_m1_strategy &&
-                (strategyRoute === 'EARLY_TRANSITION' || strategyRoute === 'CONFIRMED_REVERSAL') &&
-                currentPnl < 0
-              ) {
-                try {
-                  // No candle or feed lookup failure can fabricate a signal.
-                  const adverseM1 = await this.loadCausalM1Evidence(trade, observedAt);
-                  const openDate = trade.opened_at ? new Date(trade.opened_at) : null;
-                  const verdict = evaluatePepperstoneDemoAdverseCut({
-                    enabled: true,
-                    brokerId: snapshot.connection.brokerId,
-                    accountType: String(snapshot.connection.accountType).toUpperCase(),
-                    accountCurrency: trade.account_currency,
-                    ownerUserId: process.env.VPS_FOREX_SCANNER_USER_ID,
-                    userId: trade.user_id,
-                    isM1Strategy: trade.is_m1_strategy,
-                    strategyRoute,
-                    tradeInstrument: trade.instrument,
-                    brokerInstrument: position.instrument,
-                    tradeDirection: trade.direction,
-                    brokerDirection: position.direction,
-                    tradeLotSize: finite(trade.lot_size),
-                    brokerLotSize: finite(position.lotSize),
-                    entryPrice: finite(position.openPrice),
-                    currentPrice: finite(position.currentPrice),
-                    authoritativeStop: finite(trade.stop_loss),
-                    brokerStop: finite(position.stopLoss),
-                    initialRiskPnl: finite(trade.initial_risk_pnl),
-                    currentBrokerNetPnl: currentPnl,
-                    maxFavorableBrokerNetPnl: maxFavorablePnl,
-                    elapsedMinutes:
-                      openDate && Number.isFinite(openDate.getTime())
-                        ? (observedAt.getTime() - openDate.getTime()) / 60_000
-                        : Number.NaN,
-                    priorObservationCount: Number(trade.path_observation_count),
-                    m1: adverseM1,
-                  });
-                  if (verdict.shouldClose) {
-                    this.logger.warn(
-                      'Pepperstone DEMO PERSISTENT_ADVERSE_CUT trade=' +
-                        trade.trade_id +
-                        ' instrument=' +
-                        trade.instrument +
-                        ' route=' +
-                        strategyRoute +
-                        ' currentBrokerNet=' +
-                        money(currentPnl) +
-                        ' initialRisk=' +
-                        money(finite(trade.initial_risk_pnl)!) +
-                        ' currentR=' +
-                        verdict.currentRiskMultiple?.toFixed(3) +
-                        ' evidence=TWO_COMPLETED_BROKER_NATIVE_ADVERSE_M1' +
-                        ' brokerSL_TP=UNCHANGED live=false',
-                    );
-                    // ExecutionService owns the durable close-intent and
-                    // broker reconciliation; a dispatch may fail or slip.
-                    await this.executionService.closeTrade(
-                      trade.trade_id,
-                      trade.user_id,
-                      TradeCloseReason.AI_CLOSE_SIGNAL,
-                      {
-                        source: 'BROKER_ADVERSE_PROTECTION',
-                        reasonCode: PEPPERSTONE_DEMO_ADVERSE_CUT_ARTIFACT,
-                      },
-                    );
-                  }
-                } catch (error) {
-                  // No unverified provider data can justify a new exit;
-                  // the original broker-side SL remains authoritative.
-                  this.logger.warn(
-                    'Pepperstone DEMO persistent adverse review deferred trade=' +
-                      trade.trade_id +
-                      ': ' +
-                      (error as Error).message,
-                  );
-                }
-              }
-              continue;
-            }
-            const initialRisk = finite(trade.initial_risk_pnl);
-            if (initialRisk === null || initialRisk <= 0) continue;
-
-            const authoritativeStop = finite(trade.stop_loss);
-            const currentPrice = finite(position.currentPrice);
-            const stopBreached =
-              authoritativeStop !== null &&
-              authoritativeStop > 0 &&
-              currentPrice !== null &&
-              ((trade.direction === 'BUY' && currentPrice <= authoritativeStop) ||
-                (trade.direction === 'SELL' && currentPrice >= authoritativeStop));
-            if (stopBreached) {
-              this.logger.warn(
-                `cTrader DEMO STOP_LOSS_CATCHUP trade=${trade.trade_id} ${trade.instrument} ${trade.direction} ` +
-                  `current=${currentPrice} authorityStop=${authoritativeStop}`,
-              );
-              await this.executionService.closeTrade(
-                trade.trade_id,
-                trade.user_id,
-                TradeCloseReason.STOP_LOSS_HIT,
-              );
-              continue;
-            }
-
-            const strategyRoute =
-              trade.strategy_route === 'TREND_CONTINUATION' ||
-              trade.strategy_route === 'CONFIRMED_REVERSAL' ||
-              trade.strategy_route === 'EARLY_TRANSITION'
-                ? trade.strategy_route
-                : null;
-            const decision = evaluatePaperProfitLock({
-              maxFavorablePnl: money(maxFavorablePnl),
-              currentPnl: money(currentPnl),
-              initialRiskPnl: money(initialRisk),
-              isM1Strategy: trade.is_m1_strategy,
-              strategyRoute,
-            });
-            if (decision.shouldClose) {
-              this.logger.warn(
-                `cTrader DEMO PROFIT_PROTECTION trade=${trade.trade_id} ${trade.instrument} ${trade.direction} ` +
-                  `peak=${money(maxFavorablePnl)} current=${money(currentPnl)} risk=${money(initialRisk)} ` +
-                  `giveback=${money(profitGiveback)} floor=${decision.protectedFloorPnl} retain=${decision.retentionFraction}`,
-              );
-              // The real profit lock still closes immediately. Reconstruct
-              // a causal as-of-decision trend check AFTER dispatch for
-              // prospective research; a shadow HOLD never creates exposure.
-              await this.executionService.closeTrade(
-                trade.trade_id,
-                trade.user_id,
-                TradeCloseReason.PROFIT_PROTECTION,
-              );
-              await this.recordProfitLockTrendRecheck(trade, observedAt, currentPnl, initialRisk, {
-                entryPrice: position.openPrice,
-                currentPrice: position.currentPrice,
-                takeProfitPrice: position.takeProfit,
-                stopLossPrice: position.stopLoss,
-                brokerInstrument: position.instrument,
-                brokerDirection: position.direction,
-                brokerLots: position.lotSize,
-              });
-              continue;
-            }
-
-            const latestThesis = await this.loadLatestAiThesis(trade, observedAt);
-            const thesisDecision = evaluateLiveDemoThesisProtection({
-              tradeDirection: trade.direction,
-              currentPnl,
-              initialRiskPnl: initialRisk,
-              observedAt,
-              latestThesis,
-            });
-            if (thesisDecision.shouldClose) {
-              this.logger.warn(
-                `cTrader DEMO AI_CLOSE_SIGNAL trade=${trade.trade_id} ${trade.instrument} ${trade.direction} ` +
-                  `reason=${thesisDecision.reason} currentR=${thesisDecision.currentR?.toFixed(3) ?? 'n/a'} ` +
-                  `peak=${money(maxFavorablePnl)} current=${money(currentPnl)} risk=${money(initialRisk)}`,
-              );
-              await this.executionService.closeTrade(
-                trade.trade_id,
-                trade.user_id,
-                TradeCloseReason.AI_CLOSE_SIGNAL,
-                { source: 'BROKER_THESIS_PROTECTION', reasonCode: thesisDecision.reason },
-              );
-              continue;
-            }
-
-            if (currentPnl >= 0 || !trade.opened_at) continue;
-            const openedAt = new Date(trade.opened_at);
-            if (!Number.isFinite(openedAt.getTime())) continue;
-            const m1Evidence = await this.loadCausalM1Evidence(trade, observedAt);
-            const adverseDecision = evaluateLiveDemoAdverseProtection({
-              elapsedMinutes: Math.max(0, (observedAt.getTime() - openedAt.getTime()) / 60_000),
-              currentPnl,
-              initialRiskPnl: initialRisk,
-              maxFavorablePnl,
-              profitLockArmed: decision.armed,
-              m1Evidence,
-            });
-            if (!adverseDecision.shouldClose) continue;
-
-            // Only ordinary, moderate adverse-thesis continuation cuts can
-            // receive a bounded re-evaluation. All emergency, broker stop,
-            // qualified opposite-reversal and protective exits already ran.
-            // A failed/slow research-context read must NOT prevent closing.
-            if (
-              adverseDecision.reason === 'ADVERSE_THESIS_FAILED' &&
-              trade.is_m1_strategy &&
-              strategyRoute === 'TREND_CONTINUATION'
-            ) {
-              let alignedContext: {
-                m5Aligned: number | null;
-                m15Aligned: number | null;
-                observedAt: Date;
-              } | null = null;
-              try {
-                alignedContext = await this.loadPositionSideAlignmentWithinDeadline(
-                  trade,
-                  observedAt,
-                );
-              } catch {
                 this.logger.warn(
-                  'cTrader adverse grace context unavailable; normal close remains eligible',
+                  `cTrader DEMO AI_CLOSE_SIGNAL trade=${trade.trade_id} ${trade.instrument} ${trade.direction} ` +
+                    `reason=${adverseDecision.reason} currentR=${adverseDecision.currentR?.toFixed(3) ?? 'n/a'} ` +
+                    `peak=${money(maxFavorablePnl)} current=${money(currentPnl)} risk=${money(initialRisk)}`,
+                );
+                await this.executionService.closeTrade(
+                  trade.trade_id,
+                  trade.user_id,
+                  TradeCloseReason.AI_CLOSE_SIGNAL,
+                  { source: 'BROKER_ADVERSE_PROTECTION', reasonCode: adverseDecision.reason },
                 );
               }
-              const elapsedMinutes = (observedAt.getTime() - openedAt.getTime()) / 60_000;
-              if (
-                evaluateContinuationRecoveryGrace({
-                  tradeDirection: trade.direction,
-                  strategyRoute,
-                  elapsedMinutes,
-                  currentR: adverseDecision.currentR,
-                  adverseReason: adverseDecision.reason,
-                  m1Evidence,
-                  m5Aligned: alignedContext?.m5Aligned ?? null,
-                  m15Aligned: alignedContext?.m15Aligned ?? null,
-                  alignmentObservedAt: alignedContext?.observedAt ?? null,
-                  observedAt,
-                  authoritativeStop,
-                  brokerStop: finite(position.stopLoss),
-                  currentPrice,
-                })
-              ) {
-                // Avoid logging the same trade twelve times per minute.
-                if (Math.floor(observedAt.getTime() / 5_000) % 12 === 0) {
-                  this.logger.log(
-                    `cTrader adverse recovery grace trade=${trade.trade_id} ${trade.instrument} ${trade.direction} ` +
-                      `elapsedMin=${elapsedMinutes.toFixed(2)} currentR=${adverseDecision.currentR?.toFixed(3) ?? 'n/a'} ` +
-                      `M5M15=ALIGNED stop=UNCHANGED hardExit=ACTIVE`,
-                  );
-                }
-                continue;
-              }
+            } finally {
+              if (runtimeClaim) await Promise.allSettled(pending);
             }
-
-            this.logger.warn(
-              `cTrader DEMO AI_CLOSE_SIGNAL trade=${trade.trade_id} ${trade.instrument} ${trade.direction} ` +
-                `reason=${adverseDecision.reason} currentR=${adverseDecision.currentR?.toFixed(3) ?? 'n/a'} ` +
-                `peak=${money(maxFavorablePnl)} current=${money(currentPnl)} risk=${money(initialRisk)}`,
-            );
-            await this.executionService.closeTrade(
-              trade.trade_id,
-              trade.user_id,
-              TradeCloseReason.AI_CLOSE_SIGNAL,
-              { source: 'BROKER_ADVERSE_PROTECTION', reasonCode: adverseDecision.reason },
-            );
-          }
+          };
+          if (runtimeClaim && this.runtimeOrderOperations)
+            await this.runtimeOrderOperations.runClaimedAccountWork(runtimeClaim, run);
+          else await run();
         } catch (error) {
           this.logger.warn(
             `cTrader DEMO profit-protection cycle deferred connection=${first.broker_connection_id}: ${(error as Error).message}`,
           );
+        } finally {
+          if (runtimeClaim) await this.runtimeOrderOperations?.finishAccountWork(runtimeClaim);
         }
       }
     } finally {

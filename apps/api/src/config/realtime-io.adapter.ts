@@ -1,6 +1,6 @@
 import type { INestApplicationContext } from '@nestjs/common';
 import { IoAdapter } from '@nestjs/platform-socket.io';
-import type { ServerOptions } from 'socket.io';
+import type { Server, ServerOptions } from 'socket.io';
 
 /**
  * Realtime client control messages are intentionally small. Keep a generous
@@ -45,14 +45,49 @@ export function createRealtimeSocketOptions(
  * constrained to the canonical configured allowlist.
  */
 export class RealtimeIoAdapter extends IoAdapter {
+  private readonly managedServers = new Set<Server>();
   constructor(
     app: INestApplicationContext,
     private readonly corsOrigins: readonly string[],
+    private readonly managedAdmission?: () => boolean,
   ) {
     super(app);
   }
 
   createIOServer(port: number, options?: Partial<ServerOptions>) {
-    return super.createIOServer(port, createRealtimeSocketOptions(this.corsOrigins, options));
+    const configured = createRealtimeSocketOptions(this.corsOrigins, options);
+    if (this.managedAdmission) {
+      const prior = configured.allowRequest;
+      configured.allowRequest = (req, callback) => {
+        if (!this.managedAdmission?.()) {
+          callback('Runtime ingress unavailable', false);
+          return;
+        }
+        if (prior)
+          prior(req, (error, allowed) => {
+            if (!this.managedAdmission?.()) callback('Runtime ingress unavailable', false);
+            else callback(error, allowed);
+          });
+        else callback(null, true);
+      };
+    }
+    const server = super.createIOServer(port, configured) as Server;
+    if (this.managedAdmission) this.managedServers.add(server);
+    return server;
+  }
+
+  /** Stop local Engine.IO transports (client transport-close reconnect),
+   * not the HTTP/Nest server or remote sockets. The managed admission gate
+   * must already be closed before calling this. */
+  async drainLocalConnections(): Promise<void> {
+    if (!this.managedAdmission || this.managedAdmission())
+      throw Error('Realtime ingress drain refused');
+    for (const server of this.managedServers) {
+      server.engine.close();
+      for (let attempt = 0; attempt < 100 && server.engine.clientsCount !== 0; attempt++)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      if (server.engine.clientsCount !== 0)
+        throw Error('Realtime local transport drain unconfirmed');
+    }
   }
 }

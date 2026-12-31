@@ -1,5 +1,6 @@
-import { Controller, Get, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Post, Optional } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ManagedOwnerCommandService } from './runtime-handover/managed-owner-command.service';
 import { CurrentUserId } from '../../common/decorators/current-user.decorator';
 import {
   ExecutionConfirmationResult,
@@ -24,7 +25,10 @@ import {
 @ApiTags('Execution')
 @Controller('execution/confirmations')
 export class ExecutionConfirmationController {
-  constructor(private readonly confirmationService: ExecutionConfirmationService) {}
+  constructor(
+    private readonly confirmationService: ExecutionConfirmationService,
+    @Optional() private readonly managedOwnerCommands?: ManagedOwnerCommandService,
+  ) {}
 
   @Get('pending')
   @ApiOperation({
@@ -48,6 +52,8 @@ export class ExecutionConfirmationController {
     @CurrentUserId() userId: string,
     @Param('id', ParseUUIDPipe) confirmationId: string,
   ): Promise<ExecutionConfirmationResult> {
+    if (this.managedOwnerCommands?.enabled)
+      return this.managedOwnerCommands.confirm(userId, confirmationId);
     return this.confirmationService.confirm(userId, confirmationId);
   }
 }
