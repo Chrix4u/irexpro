@@ -200,7 +200,17 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           FROM broker.broker_connections b JOIN broker.paper_broker_states s ON s.connection_id=b.id
           WHERE b.id=account AND b.deleted_at IS NULL AND b.broker_id='paper-broker'
             AND b.account_id='paper-account-001' AND b.account_type::text='DEMO' FOR SHARE OF b,s;
-        IF NOT FOUND OR snapshot_version IS DISTINCT FROM 1 OR snapshot->'version' IS DISTINCT FROM '1'::jsonb
+        IF NOT FOUND THEN
+          SELECT b.user_id,b.account_id INTO account_user,native_account
+            FROM broker.broker_connections b WHERE b.id=account AND b.deleted_at IS NULL AND b.broker_id='paper-broker'
+              AND b.account_type::text='DEMO' AND b.account_id='paper-account-001' AND b.status::text='DISCONNECTED' FOR SHARE;
+          IF NOT FOUND OR NOT trading.is_uninitialized_new_paper_account(account) THEN
+            RAISE EXCEPTION 'PAPER state proof refused' USING ERRCODE='PHO01';
+          END IF;
+          RETURN QUERY SELECT encode(sha256(convert_to(jsonb_build_object('kind','PAPER_NEW_UNINITIALIZED_V1','connectionId',account::text,'providerAccountId',native_account,'userId',account_user::text)::text,'UTF8')),'hex'),0;
+          RETURN;
+        END IF;
+        IF snapshot_version IS DISTINCT FROM 1 OR snapshot->'version' IS DISTINCT FROM '1'::jsonb
           OR coalesce(snapshot->>'orderCounter','') !~ '^[0-9]{1,16}$'
           OR coalesce(snapshot->>'marketTickCounter','') !~ '^[0-9]{1,16}$'
           OR coalesce(snapshot->>'balance','') !~ '^[+-]?[0-9]+([.][0-9]+)?$'
@@ -321,6 +331,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         global_generation bigint,
         credential_generation integer,
         proof_kind text CHECK(proof_kind IN ('NATIVE_FLAT','PAPER_UNINITIALIZED')),
+        paper_initialized_at timestamptz CHECK(paper_initialized_at IS NULL OR proof_kind='PAPER_UNINITIALIZED'),
         native_digest text CHECK(native_digest ~ '^[a-f0-9]{64}$'),
         native_observed_at timestamptz,
         CHECK ((admitted_at IS NULL AND admitted_worker IS NULL AND admitted_source_sha IS NULL AND global_generation IS NULL AND credential_generation IS NULL AND proof_kind IS NULL AND native_digest IS NULL AND native_observed_at IS NULL)
@@ -348,6 +359,22 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
     await q.query(`
       CREATE TRIGGER stage_managed_new_account AFTER INSERT ON broker.broker_connections
         FOR EACH ROW EXECUTE FUNCTION trading.stage_managed_new_account()
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.is_uninitialized_new_paper_account(account uuid)
+      RETURNS boolean LANGUAGE plpgsql STABLE AS $$
+      BEGIN
+        -- The marker is proof of a newly admitted, never-initialized simulator.
+        -- Missing state on any formerly initialized or legacy account is NOT flat.
+        IF NOT EXISTS(SELECT 1 FROM trading.account_runtime_new_accounts n JOIN broker.broker_connections b ON b.id=n.broker_connection_id
+          WHERE n.broker_connection_id=account AND n.proof_kind='PAPER_UNINITIALIZED' AND n.admitted_at IS NOT NULL AND n.paper_initialized_at IS NULL
+            AND b.user_id=n.user_id AND b.account_id=n.account_id AND b.account_id='paper-account-001' AND b.broker_id='paper-broker'
+            AND b.account_type::text='DEMO' AND b.deleted_at IS NULL AND b.status::text IN ('DISCONNECTED','CONNECTING')) THEN RETURN false; END IF;
+        RETURN NOT EXISTS(SELECT 1 FROM broker.paper_broker_states s WHERE s.connection_id=account)
+          AND NOT EXISTS(SELECT 1 FROM trading.trading_sessions s WHERE s.broker_connection_id=account)
+          AND NOT EXISTS(SELECT 1 FROM trading.trades t WHERE t.broker_connection_id=account)
+          AND NOT EXISTS(SELECT 1 FROM trading.orders o WHERE o.broker_connection_id=account);
+      END $$
     `);
     await q.query(`
       CREATE FUNCTION trading.claim_managed_new_accounts(worker uuid, source text, global_gen bigint)

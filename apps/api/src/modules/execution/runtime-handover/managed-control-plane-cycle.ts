@@ -24,8 +24,7 @@ function requireCondition(value: unknown): asserts value {
   if (!value) throw new Error('MANAGED_CONTROL_PLANE_CYCLE_REFUSED');
 }
 /** Independent non-trading maintenance scheduling. Dedicated PostgreSQL
- * session, never an account ownership lease. Only existing guarded DB-only
- * expiry/outbox jobs are eligible. It prevents overlapping healthy workers;
+ * session, never an account ownership lease. Only guarded expiry, outbox, research and new-account proof jobs are eligible. It prevents overlapping healthy workers;
  * connection failure can release a lock before a callback finishes, so the
  * underlying jobs must retain their own CAS/at-least-once semantics. Never
  * use this as broker dispatch or ownership authority. */

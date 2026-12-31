@@ -10,7 +10,7 @@ type Claim = {
   kind: 'PAPER' | 'CTRADER';
   credential_gen: number;
 };
-const UUID = /^[a-f0-9-]{36}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Only the explicit global job runs this. The database marks rows on their
  * original insertion after managed activation; never discover or adopt an

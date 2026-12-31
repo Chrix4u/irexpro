@@ -37,7 +37,34 @@ export class PaperDurableExposureProofService {
          AND b.account_id='paper-account-001' AND b.account_type::text='DEMO'`,
       [connectionId, userId],
     );
-    requireProof(Array.isArray(rows) && rows.length === 1);
+    requireProof(Array.isArray(rows));
+    if (rows.length === 0) {
+      const initial = await this.db.query(
+        `SELECT b.credential_generation,clock_timestamp() AS observed_at,
+          encode(sha256(convert_to(jsonb_build_object('kind','PAPER_NEW_UNINITIALIZED_V1','connectionId',b.id::text,'providerAccountId',b.account_id,'userId',b.user_id::text)::text,'UTF8')),'hex') AS digest
+          FROM broker.broker_connections b WHERE b.id=$1 AND b.user_id=$2 AND b.deleted_at IS NULL AND b.broker_id='paper-broker'
+            AND b.account_id='paper-account-001' AND b.account_type::text='DEMO' AND b.status::text='DISCONNECTED'
+            AND trading.is_uninitialized_new_paper_account(b.id)`,
+        [connectionId, userId],
+      );
+      requireProof(
+        Array.isArray(initial) &&
+          initial.length === 1 &&
+          Number.isSafeInteger(initial[0].credential_generation) &&
+          initial[0].credential_generation >= 0 &&
+          typeof initial[0].digest === 'string' &&
+          /^[a-f0-9]{64}$/.test(initial[0].digest) &&
+          initial[0].observed_at instanceof Date &&
+          Number.isFinite(initial[0].observed_at.getTime()),
+      );
+      return {
+        digest: initial[0].digest,
+        credentialGeneration: initial[0].credential_generation,
+        positionCount: 0,
+        observedAt: initial[0].observed_at,
+      };
+    }
+    requireProof(rows.length === 1);
     const row = rows[0],
       state = row?.state;
     requireProof(

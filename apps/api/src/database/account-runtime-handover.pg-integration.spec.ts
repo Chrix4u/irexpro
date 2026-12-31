@@ -1020,7 +1020,7 @@ describe('account runtime handover — real PostgreSQL', () => {
       'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,broker_connection_id uuid)',
     );
     await query(
-      'CREATE TABLE broker.paper_broker_states(connection_id uuid PRIMARY KEY,state_version integer,state jsonb)',
+      'CREATE TABLE broker.paper_broker_states(connection_id uuid PRIMARY KEY,state_version integer,state jsonb,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now())',
     );
     const legacy = randomUUID(),
       duringFence = randomUUID(),
@@ -1121,9 +1121,10 @@ describe('account runtime handover — real PostgreSQL', () => {
     await expect(admitNative()).rejects.toMatchObject({ code: 'PHO01' });
     const admitPaper = (id: string) =>
       fn(a, 'admit_managed_new_account', [id, fixtureUser, owner, oldSha, 1, 0, null, null, 0]);
-    await query("INSERT INTO broker.paper_broker_states VALUES($1,1,'{}'::jsonb)", [
-      paperWithState,
-    ]);
+    await query(
+      "INSERT INTO broker.paper_broker_states(connection_id,state_version,state) VALUES($1,1,'{}'::jsonb)",
+      [paperWithState],
+    );
     await expect(admitPaper(paperWithState)).rejects.toMatchObject({ code: 'PHO01' });
     await expect(admitPaper(paper)).resolves.toEqual([{ result: true }]);
     expect(
@@ -1141,13 +1142,65 @@ describe('account runtime handover — real PostgreSQL', () => {
     expect(
       await query('SELECT * FROM broker.paper_broker_states WHERE connection_id=$1', [paper]),
     ).toEqual([]);
+    const paperReader = new PaperDurableExposureProofService({ query });
+    const oldProof = await paperReader.read(paper, fixtureUser);
+    expect(oldProof.positionCount).toBe(0);
+    const moved = await new AccountHandoverCoordinator(dedicatedStore()).handover({
+      connectionId: paper,
+      predecessor: owner,
+      generation: 1,
+      candidate,
+      candidateSourceSha: newSha,
+      readPredecessor: async () => {
+        await new Promise((r) => setTimeout(r, 8));
+        return paperReader.read(paper, fixtureUser);
+      },
+      readCandidate: async () => {
+        await new Promise((r) => setTimeout(r, 8));
+        return paperReader.read(paper, fixtureUser);
+      },
+    });
+    expect(moved).toEqual({ status: 'OWNERSHIP_TRANSFERRED', generation: 2 });
+    const newOps = new OrderRuntimeOperationService(candidate, { query });
+    const stateService = new PaperBrokerStateService({ query } as never, newOps);
+    const initial = {
+      version: 1,
+      orderCounter: 0,
+      marketTickCounter: 0,
+      balance: '10000.00',
+      working: [],
+      positions: [],
+      closedTrades: [],
+      orderStates: [],
+      resultsByDedupeKey: [],
+    };
+    await expect(
+      newOps.withAccountWork(paper, () =>
+        stateService.save(paper, { ...initial, orderCounter: 1 }),
+      ),
+    ).rejects.toThrow(RuntimeOrderAdmissionError);
+    await newOps.withAccountWork(paper, () => stateService.save(paper, initial));
+    expect((await paperReader.read(paper, fixtureUser)).digest).not.toBe(oldProof.digest);
+    expect(
+      await query(
+        'SELECT paper_initialized_at IS NOT NULL AS initialized FROM trading.account_runtime_new_accounts WHERE broker_connection_id=$1',
+        [paper],
+      ),
+    ).toEqual([{ initialized: true }]);
+    // Missing state after initialization is not a valid fresh simulator, nor can a
+    // regular managed save recreate an account after someone removes its state.
+    await query('DELETE FROM broker.paper_broker_states WHERE connection_id=$1', [paper]);
+    await expect(paperReader.read(paper, fixtureUser)).rejects.toThrow();
+    await expect(
+      newOps.withAccountWork(paper, () => stateService.save(paper, initial)),
+    ).rejects.toThrow(RuntimeOrderAdmissionError);
   });
   it('refuses delayed new-account admission after global ownership moves', async () => {
     await query(
       'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,broker_connection_id uuid)',
     );
     await query(
-      'CREATE TABLE broker.paper_broker_states(connection_id uuid PRIMARY KEY,state_version integer,state jsonb)',
+      'CREATE TABLE broker.paper_broker_states(connection_id uuid PRIMARY KEY,state_version integer,state jsonb,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now())',
     );
     await fn(a, 'enable_managed_control_plane', [owner, oldSha, 2, bootstrapToken]);
     await query('UPDATE trading.maintenance_admission SET operator_token=NULL WHERE id=1');
@@ -1676,6 +1729,22 @@ describe('account runtime handover — real PostgreSQL', () => {
     await query(
       'CREATE TABLE broker.paper_broker_states (connection_id uuid PRIMARY KEY,state_version integer NOT NULL,state jsonb NOT NULL,created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL)',
     );
+    // This fixture represents an already-bootstrapped legacy PAPER account;
+    // it must have its committed flat simulator snapshot before managed writes.
+    await query('INSERT INTO broker.paper_broker_states VALUES($1,1,$2::jsonb,now(),now())', [
+      account,
+      JSON.stringify({
+        version: 1,
+        orderCounter: 0,
+        marketTickCounter: 0,
+        balance: '10000.00',
+        working: [],
+        positions: [],
+        closedTrades: [],
+        orderStates: [],
+        resultsByDedupeKey: [],
+      }),
+    ]);
     const runtime = new OrderRuntimeOperationService(owner, { query });
     let loseAck = false;
     const store = new PaperBrokerStateService(
@@ -2631,6 +2700,13 @@ describe('account runtime handover — real PostgreSQL', () => {
       orderStates: [],
       resultsByDedupeKey: [],
     });
+    await expect(
+      own.withAccountWork(account, () => paper.save(account, snapshot(0))),
+    ).rejects.toThrow(RuntimeOrderAdmissionError);
+    await query('INSERT INTO broker.paper_broker_states VALUES($1,1,$2::jsonb,now(),now())', [
+      account,
+      JSON.stringify(snapshot(0)),
+    ]);
     await expect(paper.save(account, snapshot(1))).rejects.toThrow();
     await expect(paper.resetForQualification(account)).rejects.toThrow();
     await expect(

@@ -181,10 +181,13 @@ export class PaperBrokerStateService {
            AND o.phase IN ('ACTIVE','PREPARED') AND o.active_work_count>0
            AND w.owner_instance=$3 AND w.generation=$4 AND w.work_id=$5 AND w.status='OPEN'
            AND b.broker_id='paper-broker' AND b.account_id='paper-account-001' AND b.account_type::text='DEMO' AND b.deleted_at IS NULL AND o.provider_kind='PAPER'
+           AND (EXISTS(SELECT 1 FROM broker.paper_broker_states ps WHERE ps.connection_id=$1) OR (trading.is_uninitialized_new_paper_account($1)
+             AND $2::jsonb='{"version":1,"orderCounter":0,"marketTickCounter":0,"balance":"10000.00","working":[],"positions":[],"closedTrades":[],"orderStates":[],"resultsByDedupeKey":[]}'::jsonb))
          FOR SHARE OF o,w,b`
       : 'VALUES ($1, 1, $2::jsonb, now(), now())';
     const result = await this.repository.query(
       `
+        ${authority ? 'WITH saved AS (' : ''}
         INSERT INTO broker.paper_broker_states
           (connection_id, state_version, state, created_at, updated_at)
         ${source}
@@ -211,7 +214,16 @@ export class PaperBrokerStateService {
             >= COALESCE(jsonb_array_length(paper_broker_states.state -> 'orderStates'), 0)
           AND COALESCE(jsonb_array_length(EXCLUDED.state -> 'resultsByDedupeKey'), 0)
             >= COALESCE(jsonb_array_length(paper_broker_states.state -> 'resultsByDedupeKey'), 0)
-        ${authority ? 'RETURNING connection_id' : ''}
+        ${
+          authority
+            ? `RETURNING connection_id
+        ), initialized AS (
+          UPDATE trading.account_runtime_new_accounts n SET paper_initialized_at=clock_timestamp() FROM saved s
+            WHERE n.broker_connection_id=s.connection_id AND n.proof_kind='PAPER_UNINITIALIZED' AND n.paper_initialized_at IS NULL
+            RETURNING n.broker_connection_id
+        ) SELECT connection_id FROM saved`
+            : ''
+        }
       `,
       [
         connectionId,
