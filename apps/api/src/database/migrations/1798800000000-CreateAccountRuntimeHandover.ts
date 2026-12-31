@@ -58,8 +58,9 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         owner_source_sha text NOT NULL CHECK (owner_source_sha ~ '^[0-9a-f]{40}$'),
         generation bigint NOT NULL DEFAULT 1 CHECK (generation >= 1),
         provider_kind text NOT NULL DEFAULT 'CTRADER' CHECK (provider_kind IN ('CTRADER','PAPER')),
-        phase text NOT NULL DEFAULT 'ACTIVE' CHECK (phase IN ('ACTIVE','PREPARED','DRAINING')),
+        phase text NOT NULL DEFAULT 'ACTIVE' CHECK (phase IN ('ACTIVE','PREPARED','DRAINING','RETIRED')),
         operation_id uuid,
+        lifecycle_work_id uuid,
         active_work_count bigint NOT NULL DEFAULT 0 CHECK (active_work_count >= 0),
         candidate_instance uuid,
         candidate_source_sha text CHECK (candidate_source_sha ~ '^[0-9a-f]{40}$'),
@@ -71,7 +72,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         FOREIGN KEY (owner_instance,owner_source_sha) REFERENCES trading.account_runtime_workers(instance_id,source_sha),
         FOREIGN KEY (candidate_instance,candidate_source_sha) REFERENCES trading.account_runtime_workers(instance_id,source_sha),
         CHECK (candidate_instance IS NULL OR candidate_instance <> owner_instance),
-        CHECK ((phase = 'ACTIVE' AND candidate_instance IS NULL AND candidate_source_sha IS NULL
+        CHECK ((phase IN ('ACTIVE','RETIRED') AND candidate_instance IS NULL AND candidate_source_sha IS NULL
                   AND candidate_proof IS NULL AND candidate_observed_at IS NULL AND candidate_credential_generation IS NULL AND drain_started_at IS NULL)
           OR (phase IN ('PREPARED','DRAINING') AND candidate_instance IS NOT NULL AND candidate_source_sha IS NOT NULL
                   AND candidate_proof IS NOT NULL AND candidate_observed_at IS NOT NULL AND candidate_credential_generation IS NOT NULL
@@ -165,7 +166,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         PERFORM 1 FROM trading.account_runtime_workers
           WHERE instance_id=worker AND source_sha=source AND state='READ_READY' FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime worker retirement refused' USING ERRCODE='PHO01'; END IF;
-        IF EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE o.owner_instance=worker OR o.candidate_instance=worker)
+        IF EXISTS(SELECT 1 FROM trading.account_runtime_ownership o WHERE (o.owner_instance=worker AND o.phase<>'RETIRED') OR o.candidate_instance=worker)
           OR EXISTS(SELECT 1 FROM trading.account_runtime_control_plane c WHERE c.owner_instance=worker) THEN
           RAISE EXCEPTION 'Runtime worker still assigned' USING ERRCODE='PHO01';
         END IF;
@@ -182,7 +183,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         FROM trading.account_runtime_ownership o
         JOIN broker.broker_connections b ON b.id=o.broker_connection_id AND b.user_id=account_user AND b.deleted_at IS NULL
         JOIN trading.account_runtime_workers w ON w.instance_id=o.owner_instance AND w.source_sha=o.owner_source_sha
-        WHERE o.broker_connection_id=account AND o.phase IN ('ACTIVE','PREPARED')
+        WHERE o.broker_connection_id=account AND o.phase IN ('ACTIVE','PREPARED') AND o.lifecycle_work_id IS NULL
           AND w.state='READ_READY' AND w.heartbeat_at BETWEEN statement_timestamp()-interval '30 seconds' AND statement_timestamp()
       $$
     `);
@@ -571,7 +572,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         -- PostgreSQL rechecks this counter after a concurrent row update.
         UPDATE trading.account_runtime_ownership SET active_work_count=active_work_count+1,changed_at=clock_timestamp()
           WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation
-            AND phase IN ('ACTIVE','PREPARED') AND work IS NOT NULL;
+            AND phase IN ('ACTIVE','PREPARED') AND lifecycle_work_id IS NULL AND work IS NOT NULL;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime work admission refused' USING ERRCODE='PHO01'; END IF;
         INSERT INTO trading.account_runtime_work_claims (broker_connection_id,work_id,owner_instance,generation)
           VALUES(account,work,worker,expected_generation) ON CONFLICT(broker_connection_id,work_id) DO NOTHING;
@@ -586,7 +587,9 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       BEGIN
         -- Finishing orchestration is NOT provider settlement. Order/other
         -- receipts remain untouched; a crashed scope never expires open.
-        UPDATE trading.account_runtime_ownership SET active_work_count=active_work_count-1,changed_at=clock_timestamp()
+        UPDATE trading.account_runtime_ownership SET active_work_count=active_work_count-1,
+          phase=CASE WHEN active_work_count=1 AND EXISTS(SELECT 1 FROM trading.account_runtime_lifecycle_receipts l WHERE l.broker_connection_id=account AND l.action='DELETE_BROKER' AND l.status='COMPLETED') THEN 'RETIRED' ELSE phase END,
+          changed_at=clock_timestamp()
           WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation AND active_work_count>0;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime work completion refused' USING ERRCODE='PHO01'; END IF;
         UPDATE trading.account_runtime_work_claims SET status='FINISHED',finished_at=clock_timestamp()
@@ -644,7 +647,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           JOIN broker.broker_connections b ON b.id=o.broker_connection_id AND b.user_id=account_user AND b.deleted_at IS NULL
           JOIN trading.trades t ON t.broker_connection_id=b.id AND t.user_id=b.user_id
           WHERE o.broker_connection_id=account AND o.owner_instance=recipient AND o.owner_source_sha=recipient_sha
-            AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED')
+            AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED') AND o.lifecycle_work_id IS NULL
             AND t.id=trade_ref AND t.status::text='OPEN'
             AND (require_ai IS FALSE OR (require_ai IS TRUE AND (t.trading_session_id IS NOT NULL OR t.trade_intent_id IS NOT NULL OR t.signal_id IS NOT NULL))) FOR SHARE OF o,b,t;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command route refused' USING ERRCODE='PHO01'; END IF;
@@ -675,7 +678,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
           ON b.id=o.broker_connection_id AND b.user_id=c.user_id AND b.deleted_at IS NULL
           JOIN trading.trades t ON t.broker_connection_id=b.id AND t.user_id=b.user_id
           WHERE o.broker_connection_id=c.broker_connection_id AND o.owner_instance=worker AND o.owner_source_sha=source
-            AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED')
+            AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED') AND o.lifecycle_work_id IS NULL
             AND t.id=c.trade_id AND t.status::text='OPEN'
             AND (c.ai_only IS FALSE OR (t.trading_session_id IS NOT NULL OR t.trade_intent_id IS NOT NULL OR t.signal_id IS NOT NULL)) FOR UPDATE OF o;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime command ownership changed' USING ERRCODE='PHO01'; END IF;
@@ -763,7 +766,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         PERFORM 1 FROM trading.account_runtime_ownership o
           JOIN broker.broker_connections b ON b.id=o.broker_connection_id AND b.user_id=account_user AND b.deleted_at IS NULL
           WHERE o.broker_connection_id=account AND o.owner_instance=recipient AND o.owner_source_sha=recipient_sha
-            AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED')
+            AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED') AND o.lifecycle_work_id IS NULL
             AND ((command_action='START_SESSION' AND subject=account AND mode IN ('PAPER_ONLY','SEMI_AUTO','FULL_AUTO'))
               OR (command_action='CONNECT_BROKER' AND subject=account AND mode IS NULL)
               OR (command_action='CONFIRM_EXECUTION' AND mode IS NULL AND EXISTS(SELECT 1 FROM trading.execution_confirmations f
@@ -795,7 +798,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         PERFORM 1 FROM trading.account_runtime_ownership o JOIN broker.broker_connections b
           ON b.id=o.broker_connection_id AND b.user_id=c.user_id AND b.deleted_at IS NULL
           WHERE o.broker_connection_id=c.broker_connection_id AND o.owner_instance=worker AND o.owner_source_sha=source
-            AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED')
+            AND o.generation=expected_generation AND o.phase IN ('ACTIVE','PREPARED') AND o.lifecycle_work_id IS NULL
             AND ((c.action='START_SESSION' AND c.subject_id=c.broker_connection_id AND c.execution_mode IN ('PAPER_ONLY','SEMI_AUTO','FULL_AUTO'))
               OR (c.action='CONNECT_BROKER' AND c.subject_id=c.broker_connection_id AND c.execution_mode IS NULL)
               OR (c.action='CONFIRM_EXECUTION' AND c.execution_mode IS NULL AND EXISTS(SELECT 1 FROM trading.execution_confirmations f
@@ -880,7 +883,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
            SET operation_id = operation, changed_at = clock_timestamp()
          WHERE broker_connection_id = account AND owner_instance = worker
             AND generation = expected_generation AND phase IN ('ACTIVE','PREPARED')
-            AND operation_id IS NULL AND operation IS NOT NULL;
+            AND lifecycle_work_id IS NULL AND operation_id IS NULL AND operation IS NOT NULL;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime operation admission refused' USING ERRCODE = 'PHO01'; END IF;
         INSERT INTO trading.account_runtime_operation_receipts
           (broker_connection_id, operation_id, owner_instance, generation)
@@ -939,7 +942,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         PERFORM 1 FROM trading.account_runtime_ownership
           WHERE broker_connection_id = account AND owner_instance = worker
             AND generation = expected_generation AND phase IN ('ACTIVE','PREPARED')
-            AND provider_kind='CTRADER' AND operation_id IS NULL FOR UPDATE;
+            AND lifecycle_work_id IS NULL AND provider_kind='CTRADER' AND operation_id IS NULL FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Order runtime ownership refused' USING ERRCODE = 'PHO01'; END IF;
         PERFORM 1 FROM trading.orders o JOIN trading.trades t ON t.id = o.trade_id
           JOIN broker.broker_connections b ON b.id=o.broker_connection_id AND b.user_id=o.user_id AND b.deleted_at IS NULL
@@ -1032,7 +1035,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         -- IDs and no accidental settlement through the native order path.
         PERFORM 1 FROM trading.account_runtime_ownership
           WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation
-            AND provider_kind='PAPER' AND phase IN ('ACTIVE','PREPARED') AND operation_id IS NULL FOR UPDATE;
+            AND provider_kind='PAPER' AND phase IN ('ACTIVE','PREPARED') AND lifecycle_work_id IS NULL AND operation_id IS NULL FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'PAPER order ownership refused' USING ERRCODE='PHO01'; END IF;
         PERFORM 1 FROM trading.orders o JOIN trading.trades t ON t.id=o.trade_id
           JOIN broker.broker_connections b ON b.id=account AND b.user_id=o.user_id AND b.deleted_at IS NULL
@@ -1365,7 +1368,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
       BEGIN
         PERFORM 1 FROM trading.account_runtime_ownership
           WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation
-            AND phase IN ('ACTIVE','PREPARED') AND provider_kind='CTRADER' AND operation_id IS NULL FOR UPDATE;
+            AND phase IN ('ACTIVE','PREPARED') AND lifecycle_work_id IS NULL AND provider_kind='CTRADER' AND operation_id IS NULL FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Protection repair ownership refused' USING ERRCODE='PHO01'; END IF;
         PERFORM 1 FROM trading.trades t JOIN broker.broker_connections b ON b.id=account AND b.user_id=t.user_id AND b.deleted_at IS NULL
           WHERE t.id=trade_ref AND t.broker_connection_id=account AND t.status::text='OPEN'
@@ -1750,7 +1753,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
                candidate_proof = exposure_proof, candidate_observed_at = observed_at, candidate_credential_generation=proof_credential_generation,
                changed_at = clock_timestamp()
          WHERE broker_connection_id = account AND owner_instance = predecessor
-            AND generation = expected_generation AND candidate IS NOT NULL AND candidate <> predecessor
+            AND generation = expected_generation AND lifecycle_work_id IS NULL AND candidate IS NOT NULL AND candidate <> predecessor
             AND source_sha ~ '^[0-9a-f]{40}$' AND exposure_proof ~ '^[0-9a-f]{64}$'
             AND observed_at BETWEEN clock_timestamp() - interval '15 seconds' AND clock_timestamp()
             AND (phase = 'ACTIVE' OR (candidate_instance = candidate AND candidate_source_sha = source_sha))
@@ -1774,7 +1777,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
            SET phase = 'DRAINING', drain_started_at = clock_timestamp(), changed_at = clock_timestamp()
          WHERE broker_connection_id = account AND owner_instance = predecessor
             AND generation = expected_generation AND phase = 'PREPARED' AND candidate_instance = candidate
-            AND active_work_count = 0 AND NOT EXISTS (SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.status='OPEN')
+            AND lifecycle_work_id IS NULL AND active_work_count = 0 AND NOT EXISTS (SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.status='OPEN')
             AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_emergency_targets e WHERE e.broker_connection_id=account AND e.status<>'SETTLED')
             AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_manual_close_commands c WHERE c.broker_connection_id=account AND c.status='PENDING' AND c.expires_at>=clock_timestamp())
             AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_owner_commands c WHERE c.broker_connection_id=account AND c.status='PENDING' AND c.expires_at>=clock_timestamp())
@@ -1835,6 +1838,111 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
          WHERE broker_connection_id = account AND owner_instance = predecessor
             AND generation = expected_generation AND phase IN ('PREPARED','DRAINING') AND candidate_instance = candidate;
         IF NOT FOUND THEN RAISE EXCEPTION 'Runtime handover abort refused' USING ERRCODE = 'PHO01'; END IF;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE TABLE trading.account_runtime_lifecycle_receipts (
+        broker_connection_id uuid NOT NULL REFERENCES trading.account_runtime_ownership(broker_connection_id),
+        work_id uuid NOT NULL,
+        owner_instance uuid NOT NULL,
+        generation bigint NOT NULL,
+        user_id uuid NOT NULL,
+        outer_work_id uuid,
+        action text NOT NULL CHECK(action IN ('DISCONNECT_BROKER','DELETE_BROKER')),
+        status text NOT NULL DEFAULT 'PREPARING' CHECK(status IN ('PREPARING','DISPATCH_READY','ABORTED','COMPLETED')),
+        credential_generation integer NOT NULL CHECK(credential_generation>=0),
+        proof_digest text CHECK(proof_digest~'^[0-9a-f]{64}$'),
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        completed_at timestamptz,
+        PRIMARY KEY(broker_connection_id,work_id),
+        FOREIGN KEY(broker_connection_id,work_id) REFERENCES trading.account_runtime_work_claims(broker_connection_id,work_id),
+        CHECK((status IN ('COMPLETED','ABORTED'))=(completed_at IS NOT NULL))
+      )
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.assert_account_runtime_lifecycle_flat_ledger(account uuid)
+      RETURNS void LANGUAGE plpgsql AS $$
+      BEGIN
+        IF EXISTS(SELECT 1 FROM trading.trading_sessions s WHERE s.broker_connection_id=account AND s.status::text<>'ENDED')
+          OR EXISTS(SELECT 1 FROM trading.trades t WHERE t.broker_connection_id=account AND t.status::text IN ('OPEN','PENDING','RECONCILIATION_PENDING'))
+          OR EXISTS(SELECT 1 FROM trading.orders o WHERE o.broker_connection_id=account AND o.status::text IN ('CREATED','SUBMITTED','DISPATCH_COMMITTED','ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING'))
+          OR EXISTS(SELECT 1 FROM trading.account_runtime_operation_receipts r WHERE r.broker_connection_id=account AND r.status<>'SETTLED')
+          OR EXISTS(SELECT 1 FROM trading.account_runtime_emergency_targets e WHERE e.broker_connection_id=account AND e.status<>'SETTLED')
+          OR EXISTS(SELECT 1 FROM trading.account_runtime_manual_close_commands c WHERE c.broker_connection_id=account AND (c.status IN ('CLAIMED','UNKNOWN') OR (c.status='PENDING' AND c.expires_at>=clock_timestamp())))
+        THEN RAISE EXCEPTION 'Runtime lifecycle requires settled flat ledger' USING ERRCODE='PHO01'; END IF;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.begin_account_runtime_lifecycle(account uuid,account_user uuid,worker uuid,expected_generation bigint,work uuid,outer_work uuid,command_action text)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE cred integer;
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.owner_instance=worker AND o.generation=expected_generation
+          AND o.phase='ACTIVE' AND o.lifecycle_work_id IS NULL AND o.operation_id IS NULL
+          AND o.active_work_count=CASE WHEN outer_work IS NULL THEN 1 ELSE 2 END FOR UPDATE;
+        IF NOT FOUND OR work IS NULL OR work=outer_work OR command_action NOT IN ('DISCONNECT_BROKER','DELETE_BROKER')
+          OR NOT EXISTS(SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.work_id=work AND w.owner_instance=worker AND w.generation=expected_generation AND w.status='OPEN')
+          OR (outer_work IS NOT NULL AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_work_claims w JOIN trading.account_runtime_owner_commands c ON c.request_id=w.work_id
+            WHERE w.broker_connection_id=account AND w.work_id=outer_work AND w.owner_instance=worker AND w.generation=expected_generation AND w.status='OPEN'
+              AND c.broker_connection_id=account AND c.user_id=account_user AND c.recipient_instance=worker AND c.generation=expected_generation AND c.action=command_action AND c.status='CLAIMED'))
+          OR EXISTS(SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.status='OPEN' AND w.work_id<>work AND w.work_id IS DISTINCT FROM outer_work)
+          OR EXISTS(SELECT 1 FROM trading.account_runtime_owner_commands c WHERE c.broker_connection_id=account AND c.request_id IS DISTINCT FROM outer_work AND (c.status IN ('CLAIMED','UNKNOWN') OR (c.status='PENDING' AND c.expires_at>=clock_timestamp())))
+        THEN RAISE EXCEPTION 'Runtime lifecycle claim refused' USING ERRCODE='PHO01'; END IF;
+        SELECT b.credential_generation INTO cred FROM broker.broker_connections b WHERE b.id=account AND b.user_id=account_user AND b.deleted_at IS NULL FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime lifecycle account refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM trading.assert_account_runtime_lifecycle_flat_ledger(account);
+        INSERT INTO trading.account_runtime_lifecycle_receipts(broker_connection_id,work_id,owner_instance,generation,user_id,outer_work_id,action,credential_generation)
+          VALUES(account,work,worker,expected_generation,account_user,outer_work,command_action,cred);
+        UPDATE trading.account_runtime_ownership SET lifecycle_work_id=work,changed_at=clock_timestamp() WHERE broker_connection_id=account;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.confirm_account_runtime_lifecycle_flat(account uuid,worker uuid,expected_generation bigint,work uuid,proof text,observed_at timestamptz,position_count integer,proof_credential_generation integer)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE kind text;
+      DECLARE r trading.account_runtime_lifecycle_receipts%ROWTYPE;
+      DECLARE b broker.broker_connections%ROWTYPE;
+      DECLARE canonical_empty text;
+      BEGIN
+        SELECT o.provider_kind INTO kind FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.owner_instance=worker AND o.generation=expected_generation AND o.phase='ACTIVE' AND o.lifecycle_work_id=work FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime lifecycle fence unavailable' USING ERRCODE='PHO01'; END IF;
+        SELECT * INTO r FROM trading.account_runtime_lifecycle_receipts l WHERE l.broker_connection_id=account AND l.work_id=work AND l.status='PREPARING' FOR UPDATE;
+        IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.work_id=work AND w.status='OPEN') THEN RAISE EXCEPTION 'Runtime lifecycle already confirmed' USING ERRCODE='PHO01'; END IF;
+        SELECT * INTO b FROM broker.broker_connections c WHERE c.id=account AND c.user_id=r.user_id AND c.deleted_at IS NULL AND c.credential_generation=r.credential_generation AND c.credential_generation=proof_credential_generation FOR UPDATE;
+        IF NOT FOUND OR position_count IS DISTINCT FROM 0 OR observed_at IS NULL OR observed_at<r.created_at OR observed_at NOT BETWEEN clock_timestamp()-interval '15 seconds' AND clock_timestamp() OR proof IS NULL THEN
+          RAISE EXCEPTION 'Runtime lifecycle native flat proof refused' USING ERRCODE='PHO01'; END IF;
+        IF kind='PAPER' THEN
+          IF NOT EXISTS(SELECT 1 FROM trading.lock_paper_runtime_proof(account) p WHERE p.digest=proof AND p.position_count=0) THEN
+            RAISE EXCEPTION 'Runtime lifecycle PAPER proof refused' USING ERRCODE='PHO01'; END IF;
+        ELSIF kind='CTRADER' AND b.broker_id IN ('ctrader','pepperstone-ctrader','icmarkets-ctrader') AND b.account_id~'^[1-9][0-9]*$' AND b.account_type::text IN ('LIVE','DEMO') AND b.credential_status::text IN ('CREATED','VERIFIED','ROTATED') THEN
+          canonical_empty='{"version":1,"connectionId":'||to_json(account::text)::text||',"providerAccountId":'||to_json(b.account_id)::text||',"accountMode":'||to_json(b.account_type::text)::text||',"positions":[],"orders":[]}';
+          IF proof IS DISTINCT FROM encode(sha256(convert_to(canonical_empty,'UTF8')),'hex') THEN RAISE EXCEPTION 'Runtime lifecycle native digest refused' USING ERRCODE='PHO01'; END IF;
+        ELSE RAISE EXCEPTION 'Runtime lifecycle provider refused' USING ERRCODE='PHO01'; END IF;
+        PERFORM trading.assert_account_runtime_lifecycle_flat_ledger(account);
+        UPDATE trading.account_runtime_lifecycle_receipts SET status='DISPATCH_READY',proof_digest=proof WHERE broker_connection_id=account AND work_id=work;
+        RETURN true;
+      END $$
+    `);
+    await q.query(`
+      CREATE FUNCTION trading.finish_account_runtime_lifecycle(account uuid,worker uuid,expected_generation bigint,work uuid,outcome text)
+      RETURNS boolean LANGUAGE plpgsql AS $$
+      DECLARE r trading.account_runtime_lifecycle_receipts%ROWTYPE;
+      BEGIN
+        PERFORM 1 FROM trading.account_runtime_ownership o WHERE o.broker_connection_id=account AND o.owner_instance=worker AND o.generation=expected_generation AND o.phase='ACTIVE' AND o.lifecycle_work_id=work FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Runtime lifecycle completion fence refused' USING ERRCODE='PHO01'; END IF;
+        SELECT * INTO r FROM trading.account_runtime_lifecycle_receipts l WHERE l.broker_connection_id=account AND l.work_id=work FOR UPDATE;
+        IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM trading.account_runtime_work_claims w WHERE w.broker_connection_id=account AND w.work_id=work AND w.status='OPEN') OR outcome IS NULL OR NOT ((outcome='ABORTED' AND r.status='PREPARING') OR (outcome='COMPLETED' AND r.status='DISPATCH_READY'
+          AND EXISTS(SELECT 1 FROM broker.broker_connections b WHERE b.id=account AND b.user_id=r.user_id AND b.credential_generation=r.credential_generation
+            AND b.status::text='DISCONNECTED' AND ((r.action='DELETE_BROKER')=(b.deleted_at IS NOT NULL))))) THEN
+          RAISE EXCEPTION 'Runtime lifecycle completion evidence refused' USING ERRCODE='PHO01'; END IF;
+        UPDATE trading.account_runtime_lifecycle_receipts SET status=outcome,completed_at=clock_timestamp() WHERE broker_connection_id=account AND work_id=work;
+        -- Keep a successful soft-delete fenced permanently; the final work
+        -- completion retires the account without removing durable history.
+        IF outcome='ABORTED' OR r.action='DISCONNECT_BROKER' THEN
+          UPDATE trading.account_runtime_ownership SET lifecycle_work_id=NULL,changed_at=clock_timestamp() WHERE broker_connection_id=account;
+        END IF;
         RETURN true;
       END $$
     `);

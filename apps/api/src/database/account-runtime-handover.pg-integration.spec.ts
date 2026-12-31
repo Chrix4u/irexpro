@@ -180,6 +180,168 @@ describe('account runtime handover — real PostgreSQL', () => {
     if (db?.isInitialized) await db.destroy();
   });
 
+  it('fences flat-only broker lifecycle work, refuses exposure and verifies terminal deletion', async () => {
+    await query("UPDATE broker.broker_connections SET account_id='123456' WHERE id=$1", [account]);
+    await query(
+      'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,broker_connection_id uuid,status text)',
+    );
+    const work = randomUUID();
+    const begin = () =>
+      fn(a, 'begin_account_runtime_lifecycle', [
+        account,
+        fixtureUser,
+        owner,
+        1,
+        work,
+        null,
+        'DELETE_BROKER',
+      ]);
+    const confirm = async (digest: string, count = 0, credential = 0) =>
+      fn(a, 'confirm_account_runtime_lifecycle_flat', [
+        account,
+        owner,
+        1,
+        work,
+        digest,
+        new Date(),
+        count,
+        credential,
+      ]);
+    const finish = (outcome: string) =>
+      fn(a, 'finish_account_runtime_lifecycle', [account, owner, 1, work, outcome]);
+    const empty = createNativeExposureProof(
+      { connectionId: account, providerAccountId: '123456', accountMode: 'LIVE' },
+      {
+        connectionId: account,
+        providerAccountId: '123456',
+        accountMode: 'LIVE',
+        observedAt: new Date(),
+        positions: [],
+        orders: [],
+        complete: true,
+      },
+      new Date(),
+    ).digest;
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, work]);
+    const session = randomUUID();
+    await query("INSERT INTO trading.trading_sessions VALUES($1,$2,'PAUSED')", [session, account]);
+    await expect(begin()).rejects.toMatchObject({ code: 'PHO01' });
+    await query("UPDATE trading.trading_sessions SET status='ENDED' WHERE id=$1", [session]);
+    const competing = randomUUID();
+    await fn(b, 'begin_account_runtime_work', [account, owner, 1, competing]);
+    await expect(begin()).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(b, 'finish_account_runtime_work', [account, owner, 1, competing]);
+    await begin();
+    await expect(
+      fn(b, 'begin_account_runtime_work', [account, owner, 1, randomUUID()]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(prepare()).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(confirm(empty, 1)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(confirm(mismatch)).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(confirm(empty, 0, 1)).rejects.toMatchObject({ code: 'PHO01' });
+    await confirm(empty);
+    await expect(finish('ABORTED')).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(finish('COMPLETED')).rejects.toMatchObject({ code: 'PHO01' });
+    await query(
+      "UPDATE broker.broker_connections SET status='DISCONNECTED',deleted_at=clock_timestamp() WHERE id=$1",
+      [account],
+    );
+    await finish('COMPLETED');
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
+    expect(
+      await query(
+        'SELECT phase,active_work_count FROM trading.account_runtime_ownership WHERE broker_connection_id=$1',
+        [account],
+      ),
+    ).toEqual([{ phase: 'RETIRED', active_work_count: '0' }]);
+    await expect(
+      fn(a, 'begin_account_runtime_work', [account, owner, 1, randomUUID()]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    expect(
+      await query(
+        'SELECT status FROM trading.account_runtime_lifecycle_receipts WHERE broker_connection_id=$1',
+        [account],
+      ),
+    ).toEqual([{ status: 'COMPLETED' }]);
+  });
+
+  it('aborts before dispatch but keeps an ambiguous lifecycle fence after work completion', async () => {
+    await query("UPDATE broker.broker_connections SET account_id='123456' WHERE id=$1", [account]);
+    await query(
+      'CREATE TABLE trading.trading_sessions(id uuid PRIMARY KEY,broker_connection_id uuid,status text)',
+    );
+    const first = randomUUID(),
+      second = randomUUID();
+    const begin = (work: string) =>
+      fn(a, 'begin_account_runtime_lifecycle', [
+        account,
+        fixtureUser,
+        owner,
+        1,
+        work,
+        null,
+        'DISCONNECT_BROKER',
+      ]);
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, first]);
+    await begin(first);
+    await expect(reserve(b, owner, 1, randomUUID())).rejects.toMatchObject({ code: 'PHO01' });
+    await fn(a, 'finish_account_runtime_lifecycle', [account, owner, 1, first, 'ABORTED']);
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, first]);
+    await fn(a, 'begin_account_runtime_work', [account, owner, 1, second]);
+    await begin(second);
+    const observedAt = new Date(Date.now() - 1000);
+    const empty = createNativeExposureProof(
+      { connectionId: account, providerAccountId: '123456', accountMode: 'LIVE' },
+      {
+        connectionId: account,
+        providerAccountId: '123456',
+        accountMode: 'LIVE',
+        observedAt,
+        positions: [],
+        orders: [],
+        complete: true,
+      },
+      new Date(),
+    ).digest;
+    await expect(
+      fn(a, 'confirm_account_runtime_lifecycle_flat', [
+        account,
+        owner,
+        1,
+        second,
+        empty,
+        observedAt,
+        0,
+        0,
+      ]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await new Promise((r) => setTimeout(r, 10));
+    await fn(a, 'confirm_account_runtime_lifecycle_flat', [
+      account,
+      owner,
+      1,
+      second,
+      empty,
+      new Date(),
+      0,
+      0,
+    ]);
+    await fn(a, 'finish_account_runtime_work', [account, owner, 1, second]);
+    await expect(
+      fn(a, 'finish_account_runtime_lifecycle', [account, owner, 1, second, 'ABORTED']),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(
+      fn(b, 'begin_account_runtime_work', [account, owner, 1, randomUUID()]),
+    ).rejects.toMatchObject({ code: 'PHO01' });
+    await expect(prepare()).rejects.toMatchObject({ code: 'PHO01' });
+    expect(
+      await query(
+        'SELECT status FROM trading.account_runtime_lifecycle_receipts WHERE work_id=$1',
+        [second],
+      ),
+    ).toEqual([{ status: 'DISPATCH_READY' }]);
+  });
+
   it('rolling compatibility reads actual PostgreSQL fingerprints and never advances a shared policy', async () => {
     await db.query(
       `CREATE TABLE ${schema}.trading_policy_state(id integer PRIMARY KEY, policy_fingerprint text, current_revision integer)`,

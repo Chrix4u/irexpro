@@ -938,6 +938,10 @@ async function main() {
       SELECT (SELECT count(*)::int FROM trading.account_runtime_ownership) AS ownership_rows,
              (SELECT count(*)::int FROM trading.account_runtime_operation_receipts) AS operation_rows,
              (SELECT count(*)::int FROM trading.account_runtime_work_claims) AS work_rows,
+             (SELECT count(*)::int FROM trading.account_runtime_lifecycle_receipts) AS lifecycle_rows,
+             to_regprocedure('trading.begin_account_runtime_lifecycle(uuid,uuid,uuid,bigint,uuid,uuid,text)') IS NOT NULL AS lifecycle_begin_present,
+             to_regprocedure('trading.confirm_account_runtime_lifecycle_flat(uuid,uuid,bigint,uuid,text,timestamp with time zone,integer,integer)') IS NOT NULL AS lifecycle_confirm_present,
+             to_regprocedure('trading.finish_account_runtime_lifecycle(uuid,uuid,bigint,uuid,text)') IS NOT NULL AS lifecycle_finish_present,
              (SELECT count(*)::int FROM trading.account_runtime_workers) AS worker_rows,
              (SELECT count(*)::int FROM trading.account_runtime_bootstrap_receipts) AS bootstrap_rows,
              (SELECT count(*)::int FROM trading.account_runtime_emergency_targets) AS emergency_target_rows,
@@ -997,6 +1001,10 @@ async function main() {
       runtimeHandover.rows[0].ownership_rows === 0 &&
         runtimeHandover.rows[0].operation_rows === 0 &&
         runtimeHandover.rows[0].work_rows === 0 &&
+        runtimeHandover.rows[0].lifecycle_rows === 0 &&
+        runtimeHandover.rows[0].lifecycle_begin_present === true &&
+        runtimeHandover.rows[0].lifecycle_confirm_present === true &&
+        runtimeHandover.rows[0].lifecycle_finish_present === true &&
         runtimeHandover.rows[0].worker_rows === 0 &&
         runtimeHandover.rows[0].bootstrap_rows === 0 &&
         runtimeHandover.rows[0].emergency_target_rows === 0 &&
