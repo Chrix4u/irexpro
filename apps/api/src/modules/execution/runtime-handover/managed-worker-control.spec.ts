@@ -19,6 +19,12 @@ describe('private managed worker control', () => {
         credentialGeneration: 2,
         positionCount: 1,
       }),
+      readOwnedExposure: jest.fn().mockResolvedValue({
+        digest: 'b'.repeat(64),
+        observedAt: new Date(),
+        credentialGeneration: 2,
+        positionCount: 1,
+      }),
       startPaperStreams: jest.fn().mockResolvedValue(undefined),
       stopPaperStreams: jest.fn().mockResolvedValue(undefined),
       retireAndStop: jest.fn().mockResolvedValue(undefined),
@@ -54,6 +60,21 @@ describe('private managed worker control', () => {
     });
     expect(f.runtime.readExposureProof).toHaveBeenCalledWith(connectionId, userId);
     expect(f.runtime.readExposureProof).toHaveBeenCalledTimes(1);
+  });
+  it('only returns owner-scoped proof for the exact generation and reports a safe read failure', async () => {
+    const f = fixture();
+    await f.c.start();
+    const request = command({ action: 'READ_OWNED_EXPOSURE', connectionId, userId, generation: 4 });
+    expect(await f.c.handle(request)).toMatchObject({ ok: true, result: { positionCount: 1 } });
+    expect(f.runtime.readOwnedExposure).toHaveBeenCalledWith(connectionId, userId, 4);
+    f.runtime.readOwnedExposure.mockRejectedValueOnce(Error('ownership changed'));
+    expect(await f.c.handle(request)).toMatchObject({
+      ok: false,
+      code: 'CONTROL_READ_UNAVAILABLE',
+    });
+    expect(
+      await f.c.handle(command({ action: 'READ_EXPOSURE', connectionId, userId })),
+    ).toMatchObject({ ok: true });
   });
   it('keeps the worker alive on retirement refusal, then closes only after DB-backed retirement', async () => {
     const f = fixture();

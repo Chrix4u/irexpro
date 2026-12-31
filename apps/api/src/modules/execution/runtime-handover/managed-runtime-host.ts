@@ -53,6 +53,34 @@ export class ManagedRuntimeHost {
     return this.broker.readRuntimeHandoverProof(connectionId, userId);
   }
 
+  /** Candidate post-transfer proof runs in its exact durable account scope.
+   * An ordinary read proof by a retired/nonowner worker is not this evidence. */
+  async readOwnedExposure(connectionId: string, userId: string, generation: number) {
+    const self = this.runtime.directory.identity;
+    const check = async () => {
+      const route = await this.runtime.directory.route(userId, connectionId);
+      if (
+        route?.instanceId !== self.instanceId ||
+        route.sourceSha !== self.sourceSha ||
+        route.generation !== generation
+      )
+        throw Error('Managed account observation ownership unavailable');
+    };
+    await check();
+    const claim = await this.runtime.operations.beginAccountWork(connectionId, generation);
+    let proof;
+    try {
+      proof = await this.runtime.operations.runClaimedAccountWork(claim, () =>
+        this.broker.readRuntimeHandoverProof(connectionId, userId),
+      );
+    } finally {
+      await this.runtime.operations.finishAccountWork(claim);
+    }
+    await this.runtime.operations.requireCompletedAccountWork(claim);
+    await check();
+    return proof;
+  }
+
   async startReadReady(): Promise<void> {
     const paper = this.paper.getManagedCycles();
     const quotes = this.ctraderQuotes.getManagedCycles();

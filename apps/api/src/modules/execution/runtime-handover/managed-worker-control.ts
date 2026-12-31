@@ -16,6 +16,11 @@ function generation(value: unknown): value is number {
 type RuntimePort = {
   startReadReady(): Promise<void>;
   readExposureProof(account: string, user: string): Promise<BrokerBoundExposureProof>;
+  readOwnedExposure(
+    account: string,
+    user: string,
+    generation: number,
+  ): Promise<BrokerBoundExposureProof>;
   startPaperStreams(account: string, generation: number): Promise<void>;
   stopPaperStreams(): Promise<void>;
   retireAndStop(): Promise<void>;
@@ -29,7 +34,8 @@ type RefusalCode =
   | 'CONTROL_BUSY'
   | 'CONTROL_REPLAY'
   | 'CONTROL_INVALID'
-  | 'CONTROL_NOT_READY';
+  | 'CONTROL_NOT_READY'
+  | 'CONTROL_READ_UNAVAILABLE';
 export type WorkerControlResponse = RuntimeWorkerIdentity & { requestId: string | null } & (
     | { ok: true; result: Readonly<Record<string, unknown>> }
     | { ok: false; code: RefusalCode }
@@ -43,6 +49,7 @@ type Command = {
 };
 const actionKeys: Readonly<Record<string, readonly string[]>> = Object.freeze({
   READ_EXPOSURE: ['connectionId', 'userId'],
+  READ_OWNED_EXPOSURE: ['connectionId', 'userId', 'generation'],
   START_GLOBAL: [],
   TRANSFER_GLOBAL: ['candidateInstanceId', 'candidateSourceSha'],
   START_PAPER: ['connectionId', 'generation'],
@@ -141,7 +148,8 @@ export class ManagedWorkerControl {
     if (this.busy) return failed('CONTROL_BUSY');
     const cmd = input;
     if (this.mutations.has(cmd.requestId)) return failed('CONTROL_REPLAY');
-    if (cmd.action !== 'READ_EXPOSURE') {
+    const readOnly = cmd.action === 'READ_EXPOSURE' || cmd.action === 'READ_OWNED_EXPOSURE';
+    if (!readOnly) {
       if (this.mutations.size >= MAX_MUTATING_REQUESTS) return failed('CONTROL_HELD');
       this.mutations.add(cmd.requestId);
     }
@@ -152,6 +160,14 @@ export class ManagedWorkerControl {
           if (!uuid(cmd.connectionId) || !uuid(cmd.userId)) return failed('CONTROL_INVALID');
           return success(
             safeProof(await this.runtime.readExposureProof(cmd.connectionId, cmd.userId)),
+          );
+        case 'READ_OWNED_EXPOSURE':
+          if (!uuid(cmd.connectionId) || !uuid(cmd.userId) || !generation(cmd.generation))
+            return failed('CONTROL_INVALID');
+          return success(
+            safeProof(
+              await this.runtime.readOwnedExposure(cmd.connectionId, cmd.userId, cmd.generation),
+            ),
           );
         case 'START_GLOBAL':
           await this.global.startOwned();
@@ -188,7 +204,7 @@ export class ManagedWorkerControl {
           return failed('CONTROL_INVALID');
       }
     } catch {
-      return failed('CONTROL_HELD');
+      return failed(readOnly ? 'CONTROL_READ_UNAVAILABLE' : 'CONTROL_HELD');
     } finally {
       this.busy = false;
     }

@@ -44,6 +44,7 @@ function proof(value: Record<string, unknown>): BrokerBoundExposureProof {
 }
 type Pending = {
   requestId: string;
+  readOnly: boolean;
   resolve: (value: Record<string, unknown>) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -121,6 +122,17 @@ export class ManagedWorkerClient {
       return;
     }
     if (
+      current.readOnly &&
+      message.ok === false &&
+      keys(message, ['requestId', 'instanceId', 'sourceSha', 'ok', 'code']) &&
+      ['CONTROL_READ_UNAVAILABLE', 'CONTROL_BUSY', 'CONTROL_INVALID'].includes(String(message.code))
+    ) {
+      clearTimeout(current.timer);
+      this.pending = undefined;
+      current.reject(new Error('CONTROL_READ_UNAVAILABLE'));
+      return;
+    }
+    if (
       message.ok !== true ||
       !keys(message, ['requestId', 'instanceId', 'sourceSha', 'ok', 'result']) ||
       !object(message.result)
@@ -138,7 +150,13 @@ export class ManagedWorkerClient {
     return new Promise((resolve, reject) => {
       const requestId = randomUUID();
       const timer = setTimeout(() => this.hold(), this.timeoutMs);
-      this.pending = { requestId, resolve, reject, timer };
+      this.pending = {
+        requestId,
+        resolve,
+        reject,
+        timer,
+        readOnly: command.action === 'READ_EXPOSURE' || command.action === 'READ_OWNED_EXPOSURE',
+      };
       try {
         this.child.send({ ...command, ...this.identity, requestId }, (error) => {
           if (error) this.hold();
@@ -157,6 +175,24 @@ export class ManagedWorkerClient {
   }
   async readExposure(connectionId: string, userId: string): Promise<BrokerBoundExposureProof> {
     const result = await this.command({ action: 'READ_EXPOSURE', connectionId, userId });
+    try {
+      return proof(result);
+    } catch {
+      this.hold();
+      throw unknown();
+    }
+  }
+  async readOwnedExposure(
+    connectionId: string,
+    userId: string,
+    generation: number,
+  ): Promise<BrokerBoundExposureProof> {
+    const result = await this.command({
+      action: 'READ_OWNED_EXPOSURE',
+      connectionId,
+      userId,
+      generation,
+    });
     try {
       return proof(result);
     } catch {

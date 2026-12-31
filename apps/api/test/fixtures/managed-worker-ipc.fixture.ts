@@ -12,6 +12,12 @@ const control = new ManagedWorkerControl(
       credentialGeneration: 0,
       observedAt: new Date(),
     }),
+    readOwnedExposure: async () => ({
+      digest: 'a'.repeat(64),
+      positionCount: 1,
+      credentialGeneration: 0,
+      observedAt: new Date(),
+    }),
     startPaperStreams: async () => {},
     stopPaperStreams: async () => {},
     retireAndStop: async () => {

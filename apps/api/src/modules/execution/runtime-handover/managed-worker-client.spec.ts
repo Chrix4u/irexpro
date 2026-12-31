@@ -46,6 +46,35 @@ describe('supervisor private IPC client', () => {
     });
     expect(f.child.kill).not.toHaveBeenCalled();
   });
+  it('does not poison other accounts when an exact read-only proof is refused', async () => {
+    const f = fixture();
+    const ready = f.client.waitReadReady();
+    f.child.emit('message', { event: 'READ_READY', ...identity });
+    await ready;
+    const read = f.client.readOwnedExposure(randomUUID(), randomUUID(), 4);
+    const request = f.child.send.mock.calls[0][0];
+    f.child.emit('message', {
+      requestId: request.requestId,
+      ...identity,
+      ok: false,
+      code: 'CONTROL_READ_UNAVAILABLE',
+    });
+    await expect(read).rejects.toThrow('CONTROL_READ_UNAVAILABLE');
+    const next = f.client.readExposure(randomUUID(), randomUUID());
+    const second = f.child.send.mock.calls[1][0];
+    f.child.emit('message', {
+      requestId: second.requestId,
+      ...identity,
+      ok: true,
+      result: {
+        digest: 'b'.repeat(64),
+        positionCount: 1,
+        credentialGeneration: 0,
+        observedAt: new Date().toISOString(),
+      },
+    });
+    expect(await next).toMatchObject({ positionCount: 1 });
+  });
   it('never kills or retries when a critical response is lost', async () => {
     const f = fixture();
     const ready = f.client.waitReadReady();

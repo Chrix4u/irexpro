@@ -215,6 +215,21 @@ export class OrderRuntimeOperationService {
     return Object.freeze({ ...scope.claim, ownerInstance: this.worker });
   }
 
+  /** A supervisory post-transfer observation must confirm its exact claim
+   * actually finished; a logged SQL error is insufficient certification. */
+  async requireCompletedAccountWork(claim: RuntimeWorkClaim): Promise<void> {
+    const result = rows(
+      await this.db.query(
+        `SELECT work_id FROM trading.account_runtime_work_claims
+        WHERE broker_connection_id=$1 AND work_id=$2 AND owner_instance=$3
+          AND generation=$4 AND status='FINISHED' AND finished_at IS NOT NULL`,
+        [claim.connectionId, claim.workId, this.worker, claim.generation],
+      ),
+    );
+    if (result.length !== 1 || result[0].work_id !== claim.workId)
+      throw new RuntimeOrderAdmissionError();
+  }
+
   async withAccountWork<T>(connectionId: string, run: () => Promise<T>): Promise<T> {
     const claim = await this.beginAccountWork(connectionId);
     try {
