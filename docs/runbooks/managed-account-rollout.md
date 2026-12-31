@@ -84,3 +84,47 @@ apply migrations, modify proxy files, change release pointers, contact a provide
 to place/close trades, authorize initial legacy admission, or retire an owner.
 These deployment steps have their own explicit gated evidence and should not
 be treated as certified merely because the batch reports TRANSFERRED.
+
+### First installation: atomic commissioning and session preservation
+
+For the one-time protected initial rollout, use the explicit
+`managedInitialCommissioning: true`, `preserveSessions: true`,
+`subsequentRelease: true` operator context, exact
+`migration.expectedPending: ["CreateAccountRuntimeHandover1798800000000"]`, and
+`runtime.managedInstanceId` from the planned new process. This named additive
+migration alone may use the preserved-session maintenance phases. The
+existing workflow still requires natural flat exposure, exact prior migration
+prefix, fresh backup/restore proof, protected approval and old process/ingress
+drain. Other migrations remain prohibited in this path.
+
+After old processes are stopped and the migration is applied under the held
+fence, the root operator issues a separate protected initial approval file
+(`InitialOperatorApproval`) with the exact fence revision/token, candidate
+worker identity/release, predecessor digest/release/port, complete nondeleted
+account mapping, backup, settings, migration ledger, protected run identities,
+and independently verified legacy-drain evidence digest. Run
+`node <candidate>/api/dist/managed-initial-operator.js --commission <root-approval> <control-dir>`.
+It checks the old release process working directories and old loopback listener,
+independently reads all native flat exposures twice (all before admission,
+each again immediately before its claim), and atomically assigns all accounts
+and the global role. The fence stays held. If any proof is uncertain, stop and
+inspect, never retry a potentially committed transition. The original legacy
+rollback is refused after managed ownership is created.
+
+The protected maintenance fence-release phase additionally checks exact
+managed API entrypoint, managed instance and candidate SHA, generation-one
+bootstrap receipts for every nondeleted account in the exact fence window,
+fresh worker heartbeat and global ownership. Start the verified global and
+PAPER stream roles and private API listener explicitly; certify the external
+health probes and active-session authority before the protected fence release.
+Do not release the fence manually to bypass that gate.
+
+For the public proxy, the bundled `managed-proxy-render.py` generates a private
+review-only candidate against the exact old custom-config SHA-256, expected
+old API port and reference count (two current API locations, three after adding
+explicit Socket.IO). It refuses overwriting the live file and preserves existing
+web routing, TLS/forwarded headers and the TradingView security boundary.
+A separately approved operator must review the diff, verify the new local
+listener, install only that verified file, test/reload Nginx, verify HTTPS
+API and realtime, and then drain the old HTTP listener. Do not auto-reload
+or reverse to an unverified listener.

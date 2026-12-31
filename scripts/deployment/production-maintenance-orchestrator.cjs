@@ -59,6 +59,16 @@ const SERVICE_NAMES = ["api", "web", "admin", "ai"];
 const MIGRATIONS_TABLE = "migrations";
 const HOLD_EXIT = 12;
 const USAGE_EXIT = 64;
+// The only additive schema exception to the preserved-session cutover is
+// the independently reviewed, initially inactive managed authority migration.
+const MANAGED_INITIAL_MIGRATION = "CreateAccountRuntimeHandover1798800000000";
+const isUuid = (v) => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
+const managedInitialPlanAllowed = (ctx) =>
+  ctx.managedInitialCommissioning === true &&
+  ctx.preserveSessions === true && ctx.subsequentRelease === true &&
+  isUuid(ctx.runtime?.managedInstanceId) &&
+  JSON.stringify(ctx.migration?.expectedPending) === JSON.stringify([MANAGED_INITIAL_MIGRATION]);
+
 
 // ---------------------------------------------------------------------------
 // canonical JSON + digest helpers
@@ -326,10 +336,14 @@ function validateContext(ctx) {
     problems.push("HEALTH_PROBE_FILE_INVALID");
   if (ctx.preserveSessions !== undefined && typeof ctx.preserveSessions !== "boolean")
     problems.push("PRESERVE_SESSIONS_MODE_INVALID");
+  if (ctx.managedInitialCommissioning !== undefined && typeof ctx.managedInitialCommissioning !== "boolean")
+    problems.push("MANAGED_INITIAL_MODE_INVALID");
+  if (ctx.managedInitialCommissioning === true && !managedInitialPlanAllowed(ctx))
+    problems.push("MANAGED_INITIAL_REQUIRES_EXACT_ADDITIVE_MIGRATION_AND_PRESERVED_SESSIONS");
   if (ctx.preserveSessions === true &&
       (ctx.subsequentRelease !== true ||
        !Array.isArray(ctx.migration?.expectedPending) ||
-       ctx.migration.expectedPending.length !== 0))
+       (ctx.migration.expectedPending.length !== 0 && !managedInitialPlanAllowed(ctx))))
     problems.push("PRESERVE_SESSIONS_REQUIRES_SUBSEQUENT_NO_SCHEMA_CHANGE");
   const migration = ctx.migration ?? null;
   if (
@@ -784,9 +798,15 @@ async function runFenceAcquire(ctx, roots) {
     const predecessorBlockers = verifyPredecessorRuntime(ctx);
     if (predecessorBlockers.length) return {status:"HOLD",blockers:predecessorBlockers};
     const ledger = await readMigrationLedger(roots.apiRoot);
-    const { assertLedger } = require("./migration-ledger-contract.cjs");
-    try { assertLedger(loadCompiledMigrationInventory(roots.distRoot), ledger); }
-    catch { return {status:"HOLD",blockers:["PRESERVE_SESSIONS_REQUIRES_EXACT_NO_PENDING_MIGRATION_LEDGER"]}; }
+    const { assertLedger, planUpgrade } = require("./migration-ledger-contract.cjs");
+    try {
+      const inventory = loadCompiledMigrationInventory(roots.distRoot);
+      if (managedInitialPlanAllowed(ctx)) {
+        if (JSON.stringify(planUpgrade(inventory, ledger).map(m => m.name)) !== JSON.stringify([MANAGED_INITIAL_MIGRATION]))
+          throw new Error("MANAGED_INITIAL_MIGRATION_PREFIX_MISMATCH");
+      } else assertLedger(inventory, ledger);
+    }
+    catch { return {status:"HOLD",blockers:[managedInitialPlanAllowed(ctx) ? "MANAGED_INITIAL_MIGRATION_PREFIX_MISMATCH" : "PRESERVE_SESSIONS_REQUIRES_EXACT_NO_PENDING_MIGRATION_LEDGER"]}; }
   }
   const existing = ctx.existingFenceTokenFile ? loadExistingFence(ctx) : null;
   const token = existing?.token ?? crypto.randomUUID();
@@ -1441,6 +1461,7 @@ function verifyMaintenanceBundle(releaseDir) {
     "plan-historical-settlement-repair.cjs",
     "measure-service-probes.cjs",
     "verify-hosted-maintenance-layout.py",
+    "managed-proxy-render.py",
   ]);
   const listed = manifest.files.map((entry) => entry?.name);
   for (const name of required)
@@ -1555,6 +1576,12 @@ function runDeliverRuntime(ctx, roots) {
     if (fs.existsSync(target) && !fs.lstatSync(target).isSymbolicLink())
       continue;
     blockers.push("STAGED_RELEASE_LAYOUT_INCOMPLETE:" + probe);
+  }
+  if (ctx.managedInitialCommissioning === true) {
+    for (const name of ["managed-worker.js","managed-initial-operator.js","managed-rollout-operator.js"]) {
+      try { readBoundFile(path.join(releaseDir,"api","dist",name)); }
+      catch { blockers.push("MANAGED_INITIAL_ENTRYPOINT_MISSING:"+name); }
+    }
   }
   if (ctx.mode === "production" || ctx.runtime.predecessorSha)
     blockers.push(...verifyPredecessorRuntime(ctx));
@@ -1727,6 +1754,9 @@ function verifyActivationEvidence(record, ctx, receipts) {
             blockers.push(
               "ACTIVATION_SERVICE_EXEC_NOT_APPROVED_INTERPRETER:" + name,
             );
+        } else if (name === "api" && ctx.managedInitialCommissioning === true &&
+            resolved !== path.join(expected[name].cwd, "dist", "managed-worker.js")) {
+          blockers.push("MANAGED_INITIAL_API_ENTRYPOINT_NOT_MANAGED");
         } else if (!resolved.startsWith(expected[name].cwd + path.sep)) {
           // Release-executable service: unchanged strict release binding.
           blockers.push("ACTIVATION_SERVICE_EXEC_OUTSIDE_RELEASE:" + name);
@@ -1828,6 +1858,29 @@ async function runFenceRelease(ctx, roots) {
         blockers.push(...preservedSessionBlockers(drain?.evidence?.sessionAuthority, current));
         preservedActiveSessions = current.count;
       }
+      if (ctx.managedInitialCommissioning === true) {
+        // No fence release to a legacy executable, partial commissioning, or
+        // mismatched global owner. The bootstrap receipt is per exact account
+        // and this exact maintenance window; no synthetic counts or flag.
+        const managed = await client.query(`
+          SELECT
+            (SELECT count(*)::int FROM broker.broker_connections WHERE deleted_at IS NULL) accounts,
+            (SELECT count(*)::int FROM broker.broker_connections b
+              JOIN trading.account_runtime_ownership o ON o.broker_connection_id=b.id
+              JOIN trading.account_runtime_bootstrap_receipts r ON r.broker_connection_id=b.id
+              JOIN trading.account_runtime_workers w ON w.instance_id=o.owner_instance AND w.source_sha=o.owner_source_sha
+              WHERE b.deleted_at IS NULL AND o.owner_instance=$1 AND o.owner_source_sha=$2
+                AND o.generation=1 AND o.phase='ACTIVE'
+                AND r.initial_worker=$1 AND r.initial_source_sha=$2 AND r.fence_revision=$3
+                AND w.state='READ_READY' AND w.heartbeat_at BETWEEN clock_timestamp()-interval '30 seconds' AND clock_timestamp()) verified,
+            EXISTS(SELECT 1 FROM trading.account_runtime_control_plane c WHERE c.id=1 AND c.owner_instance=$1
+              AND c.owner_source_sha=$2 AND c.generation=1 AND c.initial_fence_revision=$3) global_verified
+        `, [ctx.runtime.managedInstanceId, ctx.approvedSha, tokenRecord.revision]);
+        const proof=managed.rows[0];
+        if (managed.rows.length !== 1 || !Number.isSafeInteger(proof?.accounts) || proof.accounts < 1 ||
+            proof.verified !== proof.accounts || proof.global_verified !== true)
+          blockers.push("MANAGED_INITIAL_COMMISSIONING_UNVERIFIED");
+      }
       if (evidence.unresolvedOrders !== ctx.adjudication.expectedExceptions)
         blockers.push("PRE_RELEASE_EXCEPTION_RESIDUE_CHANGED");
       if (
@@ -1887,7 +1940,7 @@ async function runFenceRelease(ctx, roots) {
   });
 }
 
-function runRollbackVerify(ctx, roots) {
+async function runRollbackVerify(ctx, roots) {
   const verify = require("./maintenance-verify.cjs");
   const blockers = [];
   const manifests = fs
@@ -1929,6 +1982,15 @@ function runRollbackVerify(ctx, roots) {
   const { receipts } = loadReceipts(ctx.auditDir);
   const chainProblems = verifyAuditChain(receipts);
   if (chainProblems.length) blockers.push("AUDIT_CHAIN_BROKEN");
+  if (ctx.managedInitialCommissioning === true) {
+    const managed = await withClient(roots.apiRoot, async client => {
+      const installed=(await client.query("SELECT to_regclass('trading.account_runtime_ownership') IS NOT NULL AS installed")).rows[0];
+      if (!installed?.installed) return false;
+      return (await client.query("SELECT EXISTS(SELECT 1 FROM trading.account_runtime_ownership) OR EXISTS(SELECT 1 FROM trading.account_runtime_control_plane) AS active")).rows[0]?.active === true;
+    });
+    if (managed) blockers.push("MANAGED_OWNERSHIP_PRESENT_LEGACY_ROLLBACK_REFUSED");
+  }
+
   return blockers.length
     ? { status: "HOLD", blockers: [...new Set(blockers)] }
     : {
@@ -1974,6 +2036,23 @@ function selfTest() {
   subsequentCtx.backup.maxAgeMinutes = 240;
   subsequentCtx.backup.expectedDatabase = "irexpro_maintenance_rehearsal";
   assert.deepEqual(validateContext(subsequentCtx), []);
+  const managedCtx = {...structuredClone(subsequentCtx), preserveSessions:true,
+    managedInitialCommissioning:true,
+    migration:{expectedPending:[MANAGED_INITIAL_MIGRATION]},
+    runtime:{...subsequentCtx.runtime,managedInstanceId:"12345678-1234-4234-8234-123456789abc"}};
+  assert.deepEqual(validateContext(managedCtx),[]);
+  assert.equal(managedInitialPlanAllowed(managedCtx),true);
+  for (const bad of [
+    {...managedCtx,managedInitialCommissioning:false},
+    {...managedCtx,preserveSessions:false},
+    {...managedCtx,migration:{expectedPending:["OtherMigration1798800000001"]}},
+    {...managedCtx,migration:{expectedPending:[]}},
+    {...managedCtx,runtime:{...managedCtx.runtime,managedInstanceId:"invalid"}},
+  ]) {
+    assert.equal(managedInitialPlanAllowed(bad),false);
+    assert.ok(validateContext(bad).length>0);
+  }
+
   assert.ok(validateContext({...subsequentCtx, backup: {...subsequentCtx.backup, maxAgeMinutes: 241}}).includes("SUBSEQUENT_BACKUP_POLICY_INVALID"));
   assert.ok(validateContext({...subsequentCtx, adjudication: {...subsequentCtx.adjudication, expectedCandidates: 0}}).includes("HISTORICAL_RECONCILIATION_BASELINE_REQUIRED"));
   const passedPhases = (...phases) => phases.map((phase) => ({receipt: {phase, status: "PASS"}}));
@@ -2298,6 +2377,7 @@ async function main() {
 }
 
 module.exports = {
+  managedInitialPlanAllowed,
   PHASE_ORDER,
   SUBSEQUENT_PHASE_ORDER,
   PRESERVING_PHASE_ORDER,

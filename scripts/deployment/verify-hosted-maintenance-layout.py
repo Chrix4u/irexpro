@@ -49,6 +49,7 @@ MAINTENANCE_REQUIRED = (
     "plan-historical-settlement-repair.cjs",
     "measure-service-probes.cjs",
     "verify-hosted-maintenance-layout.py",
+    "managed-proxy-render.py",
 )
 
 

@@ -148,10 +148,7 @@ export function verifyApprovedReleaseLocations(a: ManagedRolloutApproval) {
 /** No untrusted symlink or writable ancestor may substitute a root-approved
  * file. Owner root; group may read but never write. The trusted operator
  * must create the private parent outside the deployment directories. */
-export function readRootManagedRolloutApproval(
-  path: string,
-  now = new Date(),
-): ManagedRolloutApproval {
+export function readRootApprovalJson(path: string): unknown {
   if (!canonicalPath(path) || realpathSync(path) !== path)
     throw Error('Root rollout approval path refused');
   for (let parent = dirname(path); ; parent = dirname(parent)) {
@@ -172,10 +169,16 @@ export function readRootManagedRolloutApproval(
       st.size > 512 * 1024
     )
       throw Error('Root rollout approval file refused');
-    return parseManagedRolloutApproval(JSON.parse(readFileSync(fd, 'utf8')), now);
+    return JSON.parse(readFileSync(fd, 'utf8')) as unknown;
   } finally {
     closeSync(fd);
   }
+}
+export function readRootManagedRolloutApproval(
+  path: string,
+  now = new Date(),
+): ManagedRolloutApproval {
+  return parseManagedRolloutApproval(readRootApprovalJson(path), now);
 }
 export function migrationLedgerDigest(rows: unknown): string {
   if (!Array.isArray(rows) || !rows.length || rows.length > 10000)

@@ -27,7 +27,7 @@ function one(rows: Record<string, unknown>[]): Record<string, unknown> {
  * discovery, password in arguments, or automatic credential refresh. */
 export function rolloutDatabaseConfig(
   env: NodeJS.ProcessEnv,
-  approval: ManagedRolloutApproval,
+  approval: Pick<ManagedRolloutApproval, 'databaseName'>,
 ): ClientConfig {
   if (
     !env.DB_HOST ||

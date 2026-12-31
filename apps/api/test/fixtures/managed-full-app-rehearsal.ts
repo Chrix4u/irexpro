@@ -55,6 +55,7 @@ import {
   type ManagedRolloutApproval,
 } from '../../src/modules/execution/runtime-handover/managed-rollout-approval';
 import { CredentialEncryptionService } from '../../src/modules/broker/services/credential-encryption.service';
+import { commissionManagedRuntime } from '../../src/modules/execution/runtime-handover/managed-initial-commissioning';
 import { DeterministicPaperClock } from '../../src/modules/broker/adapters/paper-broker.adapter';
 
 const sha = process.env.CANDIDATE_SHA;
@@ -436,13 +437,23 @@ async function run() {
     // This fixture has no predecessor legacy process, so flat initial admission
     // is independently known. Both actual worker processes authenticate and
     // read the committed PAPER state; exact DB CAS verifies the proof.
-    for (const account of accounts) {
-      const flat = await clients[0].readExposure(account.id, account.user);
-      assert.equal(flat.positionCount, 0);
-      await directory.bootstrapFlatAccount(account.id, { revision: fence, token }, () =>
-        clients[0].readExposure(account.id, account.user),
-      );
-    }
+    const initialPlan = {
+      identity: identities[0],
+      fence: { revision: fence, token },
+      accounts: accounts.map((account) => ({ connectionId: account.id, userId: account.user })),
+    };
+    const initial = await commissionManagedRuntime(initialPlan, db, clients[0], async () => {
+      // Disposable-only independent fact: this fixture launched no legacy API.
+      assert.equal(process.env.DB_NAME, 'irexpro_managed_boot_fixture');
+      assert.ok(children.every((child) => child.exitCode === null && child.signalCode === null));
+    });
+    assert.deepEqual(initial, { status: 'COMMISSIONED_FENCE_RETAINED', accounts: 2 });
+    assert.equal(
+      (await db.query('SELECT count(*)::int n FROM trading.account_runtime_bootstrap_receipts'))
+        .rows[0].n,
+      2,
+    );
+    console.log('MANAGED_FULL_NEST_INITIAL_ATOMIC_COMMISSIONING_FENCE_RETAINED_OK');
     assert.equal(
       Number(
         (
@@ -957,18 +968,21 @@ async function run() {
         () => clients[0].readExposure(account.id, account.user),
       );
     }
-    // Protected commissioning: no legacy process exists in this disposable
-    // fixture, and global ownership is intentionally not inferred from boot.
-    assert.equal(
+    // The earlier atomic commissioning assigned global ownership; this
+    // second synthetic-only native cohort must not replace or restart it.
+    assert.deepEqual(
       (
-        await db.query('SELECT trading.enable_managed_control_plane($1,$2,$3,$4) AS result', [
-          identities[0].instanceId,
-          identities[0].sourceSha,
-          nativeFence,
-          nativeFenceToken,
-        ])
-      ).rows[0].result,
-      true,
+        await db.query(
+          'SELECT owner_instance,owner_source_sha,generation::text FROM trading.account_runtime_control_plane WHERE id=1',
+        )
+      ).rows,
+      [
+        {
+          owner_instance: identities[0].instanceId,
+          owner_source_sha: identities[0].sourceSha,
+          generation: '1',
+        },
+      ],
     );
     assert.equal(
       Number(

@@ -130,6 +130,7 @@ const MAINTENANCE_BUNDLE = [
   "historical-settlement-planner-contract.cjs",
   "measure-service-probes.cjs",
   "verify-hosted-maintenance-layout.py",
+  "managed-proxy-render.py",
 ];
 const MIGRATIONS = MIGRATION_NAMES.map((name) => {
   const module = require(

@@ -95,6 +95,7 @@ jobs:
         run: |
           node --test scripts/deployment/test-plan-release-review.mjs
           python3 scripts/deployment/test-review-backup-retention.py
+          python3 scripts/deployment/test-managed-proxy-render.py
 
       - name: Test exact-main staging release gate policy
         run: node scripts/deployment/main-staging-release-gate.mjs --self-test
