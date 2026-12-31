@@ -805,15 +805,35 @@ describe('account runtime handover — real PostgreSQL', () => {
     await prepare();
     await drain();
     await freshCandidateProof();
+    const transferPid = (await a.query('SELECT pg_backend_pid() AS pid'))[0].pid;
+    const rotationPid = (await b.query('SELECT pg_backend_pid() AS pid'))[0].pid;
     await b.startTransaction();
     await b.query(`UPDATE ${schema}.broker_connections SET credential_generation=1 WHERE id=$1`, [
       account,
     ]);
-    const pending = transfer();
+    // Attach rejection handling BEFORE releasing the lock. PostgreSQL can
+    // signal the refusal before commitTransaction() resolves on the other
+    // connection, and an unobserved rejection made this test CI-flaky.
+    const pending = transfer().then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error }),
+    );
     try {
-      await new Promise((r) => setTimeout(r, 20));
+      let blocked = false;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const result = await db.query(
+          'SELECT $2::int = ANY(pg_blocking_pids($1::int)) AS blocked',
+          [transferPid, rotationPid],
+        );
+        if (result[0].blocked === true) {
+          blocked = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(blocked).toBe(true);
       await b.commitTransaction();
-      await expect(pending).rejects.toMatchObject({ code: 'PHO01' });
+      expect(await pending).toMatchObject({ error: { code: 'PHO01' } });
       expect(
         await query(
           'SELECT owner_instance,generation FROM trading.account_runtime_ownership WHERE broker_connection_id=$1',
@@ -822,6 +842,7 @@ describe('account runtime handover — real PostgreSQL', () => {
       ).toEqual([{ owner_instance: owner, generation: '1' }]);
     } finally {
       if (b.isTransactionActive) await b.rollbackTransaction();
+      await pending;
     }
   });
 
