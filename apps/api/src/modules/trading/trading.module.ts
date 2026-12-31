@@ -21,6 +21,14 @@ import { DailyLossProtectionService } from './daily-loss-protection.service';
 
 import { AiEngineClientModule } from '../ai-engine-client/ai-engine-client.module';
 import { ApgModule } from './apg/apg.module';
+import { EngineRuntimeConfigEntity } from './engines/entities/engine-runtime-config.entity';
+import { ExitArbitrationDecisionEntity } from './engines/entities/exit-arbitration-decision.entity';
+import { EngineSlotReservationEntity } from './engines/entities/engine-slot-reservation.entity';
+import { EngineRuntimeController } from './engines/engine-runtime.controller';
+import { EngineRegistryService } from './engines/engine-registry.service';
+import { EngineConcurrencyService } from './engines/engine-concurrency.service';
+import { ExitArbitrationService } from './engines/exit-arbitration.service';
+import { EngineOwnershipGuard } from './engines/engine-ownership.guard';
 
 /**
  * TradingModule — Trading session lifecycle management.
@@ -44,7 +52,14 @@ import { ApgModule } from './apg/apg.module';
 @Module({
   imports: [
     ApgModule,
-    TypeOrmModule.forFeature([AiRuntimePreference, RiskProfile, DailyRiskPeriod]),
+    TypeOrmModule.forFeature([
+      AiRuntimePreference,
+      RiskProfile,
+      DailyRiskPeriod,
+      EngineRuntimeConfigEntity,
+      ExitArbitrationDecisionEntity,
+      EngineSlotReservationEntity,
+    ]),
     AuthModule,
     BrokerModule,
     RiskModule,
@@ -59,13 +74,24 @@ import { ApgModule } from './apg/apg.module';
     TradingReportsController,
     AccountPerformanceReportingPeriodController,
     DailyLossProtectionController,
+    EngineRuntimeController,
   ],
   providers: [
     TradingService,
     ProfitProtectionExitQualityService,
     AccountPerformanceReportingPeriodService,
     DailyLossProtectionService,
+    EngineRegistryService,
+    EngineConcurrencyService,
+    ExitArbitrationService,
+    EngineOwnershipGuard,
   ],
-  exports: [TradingService],
+  exports: [
+    TradingService,
+    EngineRegistryService,
+    EngineConcurrencyService,
+    ExitArbitrationService,
+    EngineOwnershipGuard,
+  ],
 })
 export class TradingModule {}
