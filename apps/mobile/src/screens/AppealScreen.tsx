@@ -1,3 +1,4 @@
+import { useThemedStyles } from "../lib/use-native-theme";
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 import { ApiClientError } from '@irexpro/api-client';
@@ -33,6 +34,8 @@ const APPEAL_RECEIVED_COPY =
  *   a submitted appeal cannot be re-submitted accidentally.
  */
 export default function AppealScreen({ onBack }: { onBack: () => void }) {
+  const styles = useThemedStyles(baseStyles);
+
   const [identifier, setIdentifier] = useState('');
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -172,7 +175,7 @@ export default function AppealScreen({ onBack }: { onBack: () => void }) {
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: palette.bg },
   scrollView: { flex: 1 },
   content: { padding: 20, paddingBottom: 40 },

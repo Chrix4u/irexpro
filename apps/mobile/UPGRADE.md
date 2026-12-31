@@ -63,7 +63,7 @@ Current Expo-aligned mobile runtime for this checkpoint:
 Additional SDK 55 rules:
 
 1. `newArchEnabled` must remain absent because SDK 55 no longer supports a Legacy Architecture switch.
-2. `expo-system-ui` is installed and registered as a config plugin so the app's global dark `userInterfaceStyle` is applied on Android.
+2. `expo-system-ui` is installed and registered as a config plugin so the app's global automatic `userInterfaceStyle` is applied on Android.
 3. Hermes remains the normal Expo/React Native JavaScript engine, but the separate Hermes v1 opt-in is deliberately not enabled in this SDK 55 checkpoint.
 4. The Expo default Metro configuration and pnpm isolated workspace layout proven in Sprint 53 remain unchanged.
 5. Expo Doctor must pass or every warning must be explicitly dispositioned.

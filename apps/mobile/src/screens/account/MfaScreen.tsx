@@ -1,3 +1,4 @@
+import { useThemedStyles } from "../../lib/use-native-theme";
 import { useReducer, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -79,6 +80,8 @@ export default function MfaScreen({
   onBack: () => void;
   clearSession: () => void;
 }) {
+  const styles = useThemedStyles(baseStyles);
+
   const { user } = useAuth();
   const mfaEnabled = user?.mfaEnabled === true;
 
@@ -587,7 +590,7 @@ export default function MfaScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: palette.bg },
   scrollView: { flex: 1 },
   content: { padding: 20, paddingBottom: 40 },

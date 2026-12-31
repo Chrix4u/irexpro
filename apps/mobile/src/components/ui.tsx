@@ -1,3 +1,5 @@
+import { useNativeTheme, useThemedStyles } from "../lib/use-native-theme";
+import { themeColor } from "../lib/native-theme";
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 import {
@@ -70,6 +72,8 @@ export function Card({
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
+  const styles = useThemedStyles(baseStyles);
+
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
@@ -86,6 +90,8 @@ export function SectionHeader({
   description?: string;
   right?: ReactNode;
 }) {
+  const styles = useThemedStyles(baseStyles);
+
   return (
     <View style={styles.sectionHeader}>
       <View style={styles.sectionHeadingCopy}>
@@ -116,6 +122,8 @@ export function ActionButton({
   secondary?: boolean;
   danger?: boolean;
 }) {
+  const styles = useThemedStyles(baseStyles);
+
   const effectiveDisabled = disabled || busy;
   return (
     <Pressable
@@ -146,6 +154,8 @@ export function ActionButton({
 
 /** Full-width hairline separator between card rows. */
 export function Divider() {
+  const styles = useThemedStyles(baseStyles);
+
   return <View style={styles.divider} />;
 }
 
@@ -165,6 +175,9 @@ export function LabeledInput({
   /** Field-level validation copy rendered under the input. */
   error?: string | null;
 } & ComponentProps<typeof TextInput>) {
+  const styles = useThemedStyles(baseStyles);
+  const theme = useNativeTheme();
+
   const [revealed, setRevealed] = useState(false);
   const hidden = secureTextEntry === true && !revealed;
 
@@ -174,7 +187,7 @@ export function LabeledInput({
       <View style={styles.inputRow}>
         <TextInput
           accessibilityLabel={label}
-          placeholderTextColor={palette.placeholder}
+          placeholderTextColor={themeColor(palette.placeholder, "text", theme)}
           style={[styles.input, styles.inputFlexible]}
           secureTextEntry={hidden}
           {...props}
@@ -200,17 +213,20 @@ export function LabeledInput({
  * replacing underscores with spaces; the tone picks the color family.
  */
 export function StatusPill({ status, tone = 'neutral' }: { status: string; tone?: PillTone }) {
+  const styles = useThemedStyles(baseStyles);
+  const theme = useNativeTheme();
+
   const label = String(status).replaceAll('_', ' ');
   const colors = palette.pill[tone];
   return (
     <View
       style={[
         styles.pill,
-        { backgroundColor: colors.background, borderColor: colors.border },
+        { backgroundColor: themeColor(colors.background, "background", theme), borderColor: themeColor(colors.border, "border", theme) },
       ]}
       accessibilityLabel={`${label} status`}
     >
-      <Text style={[styles.pillText, { color: colors.text }]}>{label}</Text>
+      <Text style={[styles.pillText, { color: themeColor(colors.text, "text", theme) }]}>{label}</Text>
     </View>
   );
 }
@@ -223,6 +239,9 @@ export function Banner({
   variant: BannerVariant;
   children: ReactNode;
 }) {
+  const styles = useThemedStyles(baseStyles);
+  const theme = useNativeTheme();
+
   const colors =
     variant === 'error'
       ? palette.error
@@ -234,12 +253,12 @@ export function Banner({
     <View
       style={[
         styles.banner,
-        { backgroundColor: colors.background, borderColor: colors.border },
+        { backgroundColor: themeColor(colors.background, "background", theme), borderColor: themeColor(colors.border, "border", theme) },
       ]}
       accessibilityRole="alert"
       accessibilityLiveRegion={liveRegion}
     >
-      <Text style={[styles.bannerText, { color: colors.text }]}>{children}</Text>
+      <Text style={[styles.bannerText, { color: themeColor(colors.text, "text", theme) }]}>{children}</Text>
     </View>
   );
 }
@@ -272,6 +291,9 @@ export function ActionDialog({
   danger?: boolean;
   status?: { tone: 'success' | 'error' | 'info'; message: string } | null;
 }) {
+  const styles = useThemedStyles(baseStyles);
+  const theme = useNativeTheme();
+
   const progress = useRef(new Animated.Value(0)).current;
   const [reduceMotion, setReduceMotion] = useState(true);
 
@@ -416,7 +438,7 @@ export function ActionDialog({
               {busy ? (
                 <ActivityIndicator
                   size="small"
-                  color={danger ? palette.danger.text : palette.accentText}
+                  color={themeColor(danger ? palette.danger.text : palette.accentText, "text", theme)}
                 />
               ) : (
                 <Text
@@ -447,10 +469,12 @@ export function SkeletonBlock({
   height?: number;
   style?: StyleProp<ViewStyle>;
 }) {
+  const styles = useThemedStyles(baseStyles);
+
   return <View style={[styles.skeletonBlock, { height }, style]} />;
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   card: {
     backgroundColor: palette.card,
     borderColor: palette.cardBorder,

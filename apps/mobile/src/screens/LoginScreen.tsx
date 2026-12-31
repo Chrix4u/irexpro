@@ -1,3 +1,5 @@
+import { useNativeTheme, useThemedStyles } from "../lib/use-native-theme";
+import { themeColor } from "../lib/native-theme";
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -20,6 +22,9 @@ export default function LoginScreen({
   /** Opens the pre-auth account-appeal flow (restricted/locked accounts). */
   onCantAccessAccount?: () => void;
 }) {
+  const styles = useThemedStyles(baseStyles);
+  const theme = useNativeTheme();
+
   const { setSession } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -53,7 +58,7 @@ export default function LoginScreen({
       <TextInput
         style={styles.input}
         placeholder="Email or international phone (+233...)"
-        placeholderTextColor="#6b7494"
+        placeholderTextColor={themeColor("#6b7494", "text", theme)}
         value={email}
         onChangeText={setEmail}
         autoCapitalize="none"
@@ -61,7 +66,7 @@ export default function LoginScreen({
       <TextInput
         style={styles.input}
         placeholder="Password"
-        placeholderTextColor="#6b7494"
+        placeholderTextColor={themeColor("#6b7494", "text", theme)}
         value={password}
         onChangeText={setPassword}
         secureTextEntry
@@ -91,7 +96,7 @@ export default function LoginScreen({
 
       <Pressable style={styles.button} onPress={handleLogin} disabled={loading}>
         {loading ? (
-          <ActivityIndicator color="#06231f" />
+          <ActivityIndicator color={themeColor("#06231f", "text", theme)} />
         ) : (
           <Text style={styles.buttonText}>Log in</Text>
         )}
@@ -105,7 +110,7 @@ export default function LoginScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#0b1020',
