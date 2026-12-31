@@ -4,12 +4,26 @@ import { ProviderDispatchCertainty } from '../../broker/interfaces/provider-disp
 
 export const RUNTIME_MUTATION_GUARD = Symbol('RUNTIME_MUTATION_GUARD');
 export interface RuntimeMutationAuthorizer {
-  authorize(connectionId: string | null, method: string, args: readonly unknown[]): Promise<void>;
+  authorize(
+    connectionId: string | null,
+    method: string,
+    args: readonly unknown[],
+    paperWork?: RuntimePaperWork,
+  ): Promise<void>;
+}
+export interface RuntimePaperWork {
+  readonly generation: number;
+  readonly workId: string;
+}
+export interface RuntimePaperDispatch extends RuntimePaperWork {
+  readonly operationId: string;
+  readonly method: 'placeOrder' | 'closeOrder';
 }
 export interface RuntimeOperationPermit {
   connectionId: string;
   generation: number;
   operationId: string;
+  providerKind?: 'PAPER';
 }
 interface RuntimeQuery {
   query(sql: string, parameters: unknown[]): Promise<unknown>;
@@ -17,6 +31,7 @@ interface RuntimeQuery {
 interface RuntimePermitScope {
   readonly permit: Readonly<RuntimeOperationPermit>;
   active: boolean;
+  paperDispatch?: Readonly<RuntimePaperDispatch>;
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function denied(): BrokerAdapterError {
@@ -69,9 +84,17 @@ export class RuntimeMutationGuard implements RuntimeMutationAuthorizer {
     connectionId: string | null,
     method: string,
     args: readonly unknown[],
+    paperWork?: RuntimePaperWork,
   ): Promise<void> {
     const scope = this.scopes.getStore();
     if (!scope?.active || !connectionId || connectionId !== scope.permit.connectionId)
+      throw denied();
+    if (
+      paperWork &&
+      (!UUID.test(paperWork.workId) ||
+        paperWork.generation !== scope.permit.generation ||
+        !['placeOrder', 'closeOrder'].includes(method))
+    )
       throw denied();
     // Send only persisted-order terms and the already-recorded native account
     // identity needed for exact DB comparison; never decrypted credentials.
@@ -214,7 +237,13 @@ export class RuntimeMutationGuard implements RuntimeMutationAuthorizer {
     } else {
       throw denied();
     }
-    if (terms) parameters = [...common, method, JSON.stringify(terms)];
+    if (terms) {
+      if (paperWork) {
+        query =
+          'SELECT trading.claim_paper_order_runtime_dispatch($1,$2,$3,$4,$5,$6,$7::jsonb) AS result';
+        parameters = [...common, paperWork.workId, method, JSON.stringify(terms)];
+      } else parameters = [...common, method, JSON.stringify(terms)];
+    }
     try {
       const result = await this.database.query(query, parameters!);
       if (
@@ -224,10 +253,37 @@ export class RuntimeMutationGuard implements RuntimeMutationAuthorizer {
         result[0]?.result !== true
       )
         throw denied();
+      if (paperWork)
+        scope.paperDispatch = Object.freeze({
+          workId: paperWork.workId,
+          generation: paperWork.generation,
+          operationId: scope.permit.operationId,
+          method: method as 'placeOrder' | 'closeOrder',
+        });
     } catch {
       // No provider mutation was called by this guard. Never expose SQL or
       // credentials; a lost database ACK still retains the durable hold.
       throw denied();
     }
+  }
+  /** The durable simulator write is valid only inside the actual successful
+   * one-shot claim and the same active high-level work. */
+  requireCurrentPaperDispatch(
+    connectionId: string,
+    work: RuntimePaperWork,
+    method: 'placeOrder' | 'closeOrder',
+  ): Readonly<RuntimePaperDispatch> {
+    const scope = this.scopes.getStore();
+    const dispatch = scope?.paperDispatch;
+    if (
+      !scope?.active ||
+      scope.permit.connectionId !== connectionId ||
+      !dispatch ||
+      dispatch.workId !== work.workId ||
+      dispatch.generation !== work.generation ||
+      dispatch.method !== method
+    )
+      throw denied();
+    return dispatch;
   }
 }

@@ -735,10 +735,32 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
               AND f.quantity=e.quantity AND f.price=e.price AND f.provider_order_id=e.position_id
               AND f.provider_position_id IS NULL AND f.provider_deal_id IS NULL AND f.evidence_class='PROVIDER_RESPONSE')
           FOR SHARE OF e,r,o,t,b;
-        IF NOT FOUND THEN RAISE EXCEPTION 'PAPER booked settlement proof unavailable' USING ERRCODE='PHO01'; END IF;
+        IF NOT FOUND THEN
+          -- A final zero-fill rejection before any dispatch claim has never
+          -- invoked the simulated mutation. Wait for exact trade bookkeeping.
+          PERFORM 1 FROM trading.account_runtime_operation_receipts r
+            JOIN trading.orders o ON o.id=r.bound_order_id JOIN trading.trades t ON t.id=o.trade_id
+            JOIN broker.broker_connections b ON b.id=account AND b.user_id=o.user_id AND b.deleted_at IS NULL
+            WHERE r.broker_connection_id=account AND r.operation_id=order_ref AND r.owner_instance=worker
+              AND r.generation=expected_generation AND r.dispatch_claimed_at IS NULL
+              AND ((r.status='RESERVED' AND current_operation=order_ref) OR r.status='UNRESOLVED')
+              AND b.broker_id='paper-broker' AND b.account_id='paper-account-001' AND b.account_type::text='DEMO'
+              AND t.broker_connection_id=account AND o.broker_connection_id=account AND t.user_id=o.user_id
+              AND o.status::text IN ('REJECTED','CANCELLED','EXPIRED') AND o.finalized_at IS NOT NULL
+              AND o.filled_quantity=0 AND o.avg_fill_price IS NULL AND o.provider_order_id IS NULL
+              AND o.provider_position_id IS NULL AND o.provider_deal_id IS NULL
+              AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_paper_dispatches d WHERE d.broker_connection_id=account AND d.operation_id=order_ref)
+              AND NOT EXISTS(SELECT 1 FROM trading.order_fill_evidence f WHERE f.order_id=o.id)
+              AND ((r.resource_kind='PAPER_ENTRY' AND t.status::text IN ('REJECTED','CANCELLED')
+                  AND (t.order_id IS NULL OR t.order_id=o.id) AND t.direction::text=o.direction::text)
+                OR (r.resource_kind='PAPER_CLOSE' AND t.status::text IN ('OPEN','CLOSED')
+                  AND ((o.direction::text='BUY' AND t.direction::text='SELL') OR (o.direction::text='SELL' AND t.direction::text='BUY'))))
+            FOR SHARE OF r,o,t,b;
+          IF NOT FOUND THEN RAISE EXCEPTION 'PAPER booked settlement proof unavailable' USING ERRCODE='PHO01'; END IF;
+        END IF;
         UPDATE trading.account_runtime_operation_receipts SET status='SETTLED',settled_at=clock_timestamp()
           WHERE broker_connection_id=account AND operation_id=order_ref AND owner_instance=worker AND generation=expected_generation
-            AND status IN ('DISPATCHING','UNRESOLVED');
+            AND status IN ('RESERVED','DISPATCHING','UNRESOLVED');
         IF NOT FOUND THEN RAISE EXCEPTION 'PAPER settlement transition refused' USING ERRCODE='PHO01'; END IF;
         UPDATE trading.account_runtime_ownership SET operation_id=NULL,changed_at=clock_timestamp()
           WHERE broker_connection_id=account AND owner_instance=worker AND generation=expected_generation AND operation_id=order_ref;
@@ -935,7 +957,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
         UPDATE trading.account_runtime_operation_receipts SET status='UNRESOLVED'
           WHERE broker_connection_id=account AND operation_id=order_ref AND bound_order_id=order_ref
             AND owner_instance=worker AND generation=expected_generation
-            AND resource_kind IN ('ORDER_ENTRY','ORDER_CLOSE') AND (
+            AND resource_kind IN ('ORDER_ENTRY','ORDER_CLOSE','PAPER_ENTRY','PAPER_CLOSE') AND (
               (status='DISPATCHING' AND dispatch_claimed_at IS NOT NULL)
               OR (status='RESERVED' AND dispatch_claimed_at IS NULL AND EXISTS (
                 SELECT 1 FROM trading.orders o WHERE o.id=order_ref AND o.broker_connection_id=account
@@ -1080,7 +1102,7 @@ export class CreateAccountRuntimeHandover1798800000000 implements MigrationInter
             AND NOT EXISTS(SELECT 1 FROM trading.orders o WHERE o.trade_id=t.id AND o.direction::text<>t.direction::text AND o.status::text IN
               ('CREATED','SUBMITTED','DISPATCH_COMMITTED','ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING'))
             AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_operation_receipts r JOIN trading.orders o ON o.id=r.bound_order_id
-              WHERE o.trade_id=t.id AND r.resource_kind='ORDER_CLOSE' AND r.status<>'SETTLED');
+              WHERE o.trade_id=t.id AND r.resource_kind IN ('ORDER_CLOSE','PAPER_CLOSE') AND r.status<>'SETTLED');
         IF NOT FOUND THEN RAISE EXCEPTION 'Emergency target not claimable' USING ERRCODE='PHO01'; END IF;
         RETURN true;
       END $$

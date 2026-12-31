@@ -14,6 +14,7 @@ import { SharedControlRevisionService } from '../modules/execution-authority/sha
 import { PostgresHandoverStore } from '../modules/execution/runtime-handover/postgres-handover-store';
 import { AccountHandoverCoordinator } from '../modules/execution/runtime-handover/account-handover-coordinator';
 import { BrokerAdapterRegistry } from '../modules/broker/adapters/broker-adapter.registry';
+import { PaperBrokerAdapter } from '../modules/broker/adapters/paper-broker.adapter';
 import type {
   IBrokerAdapter,
   BrokerPosition,
@@ -1236,6 +1237,193 @@ describe('account runtime handover — real PostgreSQL', () => {
       ),
     ).toEqual([{ status: 'SETTLED' }]);
     await fn(a, 'finish_account_runtime_work', [account, owner, 1, work]);
+  });
+  it('runs actual PAPER adapter entry and full close through the guarded atomic sink, recovering a lost commit response', async () => {
+    const f = await orderFixture();
+    await query(
+      "UPDATE broker.broker_connections SET broker_id='paper-broker',account_type='DEMO',account_id='paper-account-001' WHERE id=$1",
+      [account],
+    );
+    await query(
+      "UPDATE trading.account_runtime_ownership SET provider_kind='PAPER' WHERE broker_connection_id=$1",
+      [account],
+    );
+    await query(
+      'CREATE TABLE broker.paper_broker_states (connection_id uuid PRIMARY KEY,state_version integer NOT NULL,state jsonb NOT NULL,created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL)',
+    );
+    const runtime = new OrderRuntimeOperationService(owner, { query });
+    let loseAck = false;
+    const store = new PaperBrokerStateService(
+      {
+        findOne: async ({ where }: { where: { connectionId: string } }) =>
+          (
+            await query('SELECT state FROM broker.paper_broker_states WHERE connection_id=$1', [
+              where.connectionId,
+            ])
+          )[0] ?? null,
+        query: async (sql: string, params: unknown[]) => {
+          const result = await query(sql, params);
+          if (loseAck && sql.includes('commit_paper_runtime_outcome')) {
+            loseAck = false;
+            throw Error('fixture: committed response unavailable');
+          }
+          return result;
+        },
+      } as never,
+      runtime,
+    );
+    const registry = new BrokerAdapterRegistry(runtime.guard, runtime);
+    registry.register(
+      new PaperBrokerAdapter(),
+      (_broker, id) => new PaperBrokerAdapter(undefined, undefined, store, id),
+    );
+    const identity = {
+      connectionId: account,
+      providerAccountId: 'paper-account-001',
+      accountMode: 'DEMO' as const,
+    };
+    const permit = (operationId: string) => ({ connectionId: account, generation: 1, operationId });
+    await runtime.withAccountWork(account, async () => {
+      const adapter = registry.getAdapterForConnection(account, 'paper-broker');
+      await adapter.connect({ accountId: 'paper-account-001' });
+      const request = {
+        ...entryRequest(f.order),
+        connectionReference: 'paper-account-001',
+        direction: 'BUY' as const,
+        orderKind: OrderKind.MARKET,
+        timeInForce: OrderTimeInForce.GTC,
+      };
+      const result = await runtime.withOrderOperation(
+        { connectionId: account, orderId: f.order, action: 'ENTRY' },
+        async () => {
+          const filled = await adapter.placeOrder(request, identity);
+          await query(
+            "UPDATE trading.orders SET status='FILLED',filled_quantity=0.05,avg_fill_price=$2,provider_order_id=$3,finalized_at=now() WHERE id=$1",
+            [f.order, filled.filledPrice, filled.externalOrderId],
+          );
+          await query(
+            "INSERT INTO trading.order_fill_evidence VALUES($1,$2,0.05,$3,$4,NULL,NULL,'PROVIDER_RESPONSE')",
+            [f.order, account, filled.filledPrice, filled.externalOrderId],
+          );
+          return filled;
+        },
+      );
+      expect(
+        await query(
+          'SELECT status FROM trading.account_runtime_operation_receipts WHERE operation_id=$1',
+          [f.order],
+        ),
+      ).toEqual([{ status: 'UNRESOLVED' }]);
+      expect(result.status).toBe('FILLED');
+      expect(
+        await query(
+          'SELECT position_id FROM trading.account_runtime_paper_outcomes WHERE operation_id=$1',
+          [f.order],
+        ),
+      ).toEqual([{ position_id: result.externalOrderId }]);
+      await expect(
+        runtime.guard.withPermit(permit(f.order), () => adapter.placeOrder(request, identity)),
+      ).rejects.toThrow();
+      await query(
+        "UPDATE trading.trades SET status='OPEN',external_order_id=$2,fill_price=$3 WHERE id=$1",
+        [f.trade, result.externalOrderId, result.filledPrice],
+      );
+      expect(await runtime.settleAfterBooking(account, f.order)).toBe(true);
+      const close = randomUUID();
+      await query(
+        "INSERT INTO trading.orders (id,user_id,broker_connection_id,trade_id,direction,status,requested_quantity,client_order_id,idempotency_key,instrument,order_kind,time_in_force) VALUES($1,$2,$3,$4,'SELL','SUBMITTED',0.05,$1::uuid::text,$1::uuid::text,'EURUSD','MARKET','GTC')",
+        [close, fixtureUser, account, f.trade],
+      );
+      loseAck = true;
+      const closeIdentity = {
+        ...identity,
+        positionId: result.externalOrderId!,
+        instrument: 'EURUSD',
+        direction: 'BUY' as const,
+        lotSize: '0.05',
+      };
+      await expect(
+        runtime.withOrderOperation(
+          { connectionId: account, orderId: close, action: 'CLOSE' },
+          async () => {
+            try {
+              return await adapter.closeOrder(result.externalOrderId!, '0.05', closeIdentity);
+            } catch (err) {
+              await query("UPDATE trading.orders SET status='RECONCILIATION_PENDING' WHERE id=$1", [
+                close,
+              ]);
+              throw err;
+            }
+          },
+        ),
+      ).rejects.toMatchObject({
+        dispatchCertainty: 'MAY_HAVE_REACHED_PROVIDER',
+        isRetryable: false,
+      });
+      const outcome = await query(
+        'SELECT position_id,price::text,realised_pnl::text FROM trading.account_runtime_paper_outcomes WHERE operation_id=$1',
+        [close],
+      );
+      expect(outcome).toHaveLength(1);
+      expect(outcome[0].position_id).toBe(result.externalOrderId);
+      expect(
+        (
+          await query(
+            "SELECT jsonb_array_length(state->'positions') AS positions,jsonb_array_length(state->'closedTrades') AS closes FROM broker.paper_broker_states WHERE connection_id=$1",
+            [account],
+          )
+        )[0],
+      ).toEqual({ positions: 0, closes: 1 });
+      await expect(
+        runtime.guard.withPermit(permit(close), () =>
+          adapter.closeOrder(result.externalOrderId!, '0.05', closeIdentity),
+        ),
+      ).rejects.toThrow();
+      expect(adapter.isConnected()).toBe(false);
+      await query(
+        "UPDATE trading.orders SET status='FILLED',filled_quantity=0.05,avg_fill_price=$2,provider_order_id=$3,finalized_at=now() WHERE id=$1",
+        [close, outcome[0].price, result.externalOrderId],
+      );
+      await query(
+        "UPDATE trading.trades SET status='CLOSED',exit_price=$2,realised_pnl=$3,commission=0,swap=0 WHERE id=$1",
+        [f.trade, outcome[0].price, outcome[0].realised_pnl],
+      );
+      await query(
+        "INSERT INTO trading.order_fill_evidence VALUES($1,$2,0.05,$3,$4,NULL,NULL,'PROVIDER_RESPONSE')",
+        [close, account, outcome[0].price, result.externalOrderId],
+      );
+      expect(await runtime.settleAfterBooking(account, close)).toBe(true);
+      registry.releaseAdapterForConnection(account);
+      const recovered = registry.getAdapterForConnection(account, 'paper-broker');
+      await recovered.connect({ accountId: 'paper-account-001' });
+      expect(await recovered.getOpenPositions()).toEqual([]);
+    });
+  });
+  it('settles a managed PAPER unclaimed terminal rejection only after booked rejection', async () => {
+    const f = await orderFixture();
+    await query(
+      "UPDATE broker.broker_connections SET broker_id='paper-broker',account_type='DEMO',account_id='paper-account-001' WHERE id=$1",
+      [account],
+    );
+    await query(
+      "UPDATE trading.account_runtime_ownership SET provider_kind='PAPER' WHERE broker_connection_id=$1",
+      [account],
+    );
+    const runtime = new OrderRuntimeOperationService(owner, { query });
+    await runtime.withAccountWork(account, async () => {
+      await runtime.withOrderOperation(
+        { connectionId: account, orderId: f.order, action: 'ENTRY' },
+        async () => {
+          await query(
+            "UPDATE trading.orders SET status='REJECTED',finalized_at=now() WHERE id=$1",
+            [f.order],
+          );
+        },
+      );
+      expect(await runtime.settleAfterBooking(account, f.order)).toBe(false);
+      await query("UPDATE trading.trades SET status='REJECTED' WHERE id=$1", [f.trade]);
+      expect(await runtime.settleAfterBooking(account, f.order)).toBe(true);
+    });
   });
   const nativeRepairObservation = (changes: Record<string, unknown> = {}) => ({
     connectionId: account,

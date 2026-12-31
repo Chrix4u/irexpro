@@ -177,7 +177,11 @@ export class BrokerAdapterRegistry {
       this.resolveCanonicalBrokerId(brokerId) === 'paper-broker';
     let paperGeneration: number | undefined;
     if (managedPaper) {
-      if (!this.mutationGuard || !this.runtimeOrderOperations)
+      if (
+        !this.mutationGuard ||
+        !this.runtimeOrderOperations ||
+        this.mutationGuard !== this.runtimeOrderOperations.guard
+      )
         throw new RuntimeOrderAdmissionError();
       paperGeneration =
         this.runtimeOrderOperations.requireCurrentAccountWork(connectionId).generation;
@@ -277,7 +281,15 @@ export class BrokerAdapterRegistry {
               return Object.freeze(copy);
             });
             assertPaperScope();
-            await guard.authorize(connectionId, property, captured);
+            if (paperGeneration !== undefined) {
+              if (!connectionId || !operations) throw new RuntimeOrderAdmissionError();
+              await guard.authorize(
+                connectionId,
+                property,
+                captured,
+                operations.requireCurrentAccountWork(connectionId),
+              );
+            } else await guard.authorize(connectionId, property, captured);
             assertPaperScope();
             return Reflect.apply(value, target, captured);
           };

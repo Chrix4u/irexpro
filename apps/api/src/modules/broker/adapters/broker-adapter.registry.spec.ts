@@ -589,16 +589,15 @@ describe('BrokerModule — connection-scoped cTrader adapter factory wiring', ()
 describe('managed PAPER adapter cache generation', () => {
   it('blocks unowned and stale cached reads before simulator mutation, creates a fresh cache on generation advance', async () => {
     let generation: number | null = null;
+    const guard = { authorize: jest.fn() };
     const operation = {
+      guard,
       requireCurrentAccountWork: jest.fn((id: string) => {
         if (generation === null || id !== 'paper-connection') throw new Error('not owner');
         return { connectionId: id, generation };
       }),
     };
-    const registry = new BrokerAdapterRegistry(
-      { authorize: jest.fn() } as never,
-      operation as never,
-    );
+    const registry = new BrokerAdapterRegistry(guard as never, operation as never);
     const readA = jest.fn().mockResolvedValue([]);
     const readB = jest.fn().mockResolvedValue([]);
     const make = jest
@@ -615,6 +614,13 @@ describe('managed PAPER adapter cache generation', () => {
     expect(() => registry.getAdapterForConnection('paper-connection', 'paper-broker')).toThrow();
     expect(make).not.toHaveBeenCalled();
     generation = 1;
+    const wrongGuard = new BrokerAdapterRegistry(
+      { authorize: jest.fn() } as never,
+      operation as never,
+    );
+    wrongGuard.register(makeAdapter('paper-broker', 'PAPER'), make);
+    expect(() => wrongGuard.getAdapterForConnection('paper-connection', 'paper-broker')).toThrow();
+    expect(make).not.toHaveBeenCalled();
     const first = registry.getAdapterForConnection('paper-connection', 'paper-broker');
     await first.getOpenPositions();
     expect(readA).toHaveBeenCalledTimes(1);

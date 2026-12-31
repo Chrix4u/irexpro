@@ -85,7 +85,7 @@ export class ManagedEmergencyTargetService {
             AND (t.status::text<>'OPEN' OR p.direction::text<>t.direction::text)
             AND p.status::text IN ('CREATED','SUBMITTED','DISPATCH_COMMITTED','ACKNOWLEDGED','PARTIALLY_FILLED','RECONCILIATION_PENDING'))
           AND NOT EXISTS(SELECT 1 FROM trading.account_runtime_operation_receipts r JOIN trading.orders p ON p.id=r.bound_order_id
-            WHERE p.trade_id=t.id AND r.status<>'SETTLED' AND (t.status::text<>'OPEN' OR r.resource_kind='ORDER_CLOSE'))
+            WHERE p.trade_id=t.id AND r.status<>'SETTLED' AND (t.status::text<>'OPEN' OR r.resource_kind IN ('ORDER_CLOSE','PAPER_CLOSE')))
         ORDER BY e.available_at,e.created_at,e.target_id LIMIT 100
       `,
         [this.worker],

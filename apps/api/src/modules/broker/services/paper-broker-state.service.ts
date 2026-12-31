@@ -140,6 +140,33 @@ export class PaperBrokerStateService {
     );
   }
 
+  /** Persist the simulator's exact entry or full-close result with the
+   * operation-scoped receipt in a single database statement. No fallback to
+   * the generic mark/protection snapshot upsert when managed authority fails. */
+  async saveOrderOutcome(
+    connectionId: string,
+    state: Record<string, unknown>,
+    method: 'placeOrder' | 'closeOrder',
+  ): Promise<void> {
+    const runtime = this.runtimeOrderOperations;
+    if (!runtime) throw new RuntimeOrderAdmissionError();
+    const work = runtime.requireCurrentAccountWork(connectionId);
+    const dispatch = runtime.guard.requireCurrentPaperDispatch(connectionId, work, method);
+    const result = await this.repository.query(
+      'SELECT trading.commit_paper_runtime_outcome($1,$2,$3,$4,$5,$6::jsonb) AS result',
+      [
+        connectionId,
+        work.ownerInstance,
+        work.generation,
+        dispatch.operationId,
+        work.workId,
+        JSON.stringify(state),
+      ],
+    );
+    if (!Array.isArray(result) || result.length !== 1 || result[0]?.result !== true)
+      throw new RuntimeOrderAdmissionError();
+  }
+
   async save(connectionId: string, state: Record<string, unknown>): Promise<void> {
     // A PAPER "read" can settle simulated positions and persist state. A
     // process-local generation check is not enough: atomically require its

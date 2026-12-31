@@ -42,10 +42,8 @@ describe('PaperBrokerAdapter durable restart state', () => {
     const store = {
       isManagedRuntime: () => true,
       load: jest.fn().mockResolvedValue(null),
-      save: jest
-        .fn()
-        .mockResolvedValueOnce(undefined)
-        .mockRejectedValueOnce(new Error('commit response lost')),
+      save: jest.fn().mockResolvedValue(undefined),
+      saveOrderOutcome: jest.fn().mockRejectedValueOnce(new Error('commit response lost')),
     };
     const adapter = new PaperBrokerAdapter(undefined, undefined, store as never, CONNECTION_ID);
     await adapter.connect(CREDENTIALS);

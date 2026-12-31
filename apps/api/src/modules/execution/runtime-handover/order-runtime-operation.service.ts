@@ -220,6 +220,7 @@ export class OrderRuntimeOperationService {
     request: OrderRuntimeRequest,
   ): Promise<RuntimeOperationPermit> {
     let generation: number;
+    let paper = false;
     try {
       if (
         !UUID.test(request.connectionId) ||
@@ -229,17 +230,24 @@ export class OrderRuntimeOperationService {
         throw new RuntimeOrderAdmissionError();
       const state = rows(
         await database.query(
-          "SELECT generation::text FROM trading.account_runtime_ownership WHERE broker_connection_id=$1 AND owner_instance=$2 AND phase IN ('ACTIVE','PREPARED')",
+          "SELECT generation::text,provider_kind FROM trading.account_runtime_ownership WHERE broker_connection_id=$1 AND owner_instance=$2 AND phase IN ('ACTIVE','PREPARED')",
           [request.connectionId, this.worker],
         ),
       );
       generation = Number(state[0]?.generation);
       if (state.length !== 1 || !Number.isSafeInteger(generation) || generation < 1)
         throw new RuntimeOrderAdmissionError();
+      if (state[0].provider_kind !== 'PAPER' && state[0].provider_kind !== 'CTRADER')
+        throw new RuntimeOrderAdmissionError();
+      paper = state[0].provider_kind === 'PAPER';
+      if (paper && this.requireCurrentAccountWork(request.connectionId).generation !== generation)
+        throw new RuntimeOrderAdmissionError();
       if (
         !confirmed(
           await database.query(
-            'SELECT trading.reserve_order_runtime_operation($1,$2,$3,$4,$5) AS result',
+            paper
+              ? 'SELECT trading.reserve_paper_order_runtime_operation($1,$2,$3,$4,$5) AS result'
+              : 'SELECT trading.reserve_order_runtime_operation($1,$2,$3,$4,$5) AS result',
             [request.connectionId, this.worker, generation, request.orderId, request.action],
           ),
         )
@@ -253,6 +261,7 @@ export class OrderRuntimeOperationService {
       connectionId: request.connectionId,
       generation,
       operationId: request.orderId,
+      ...(paper ? { providerKind: 'PAPER' as const } : {}),
     });
   }
 
@@ -271,7 +280,7 @@ export class OrderRuntimeOperationService {
       // Try durable settlement first. Otherwise only a recorded terminal or
       // ambiguous order outcome can detach the slot; the receipt still
       // fences handover. Do not mask a broker/ledger error or retry the call.
-      if (!(await this.trySettle(connectionId, orderId, generation))) {
+      if (!(await this.trySettle(connectionId, orderId, generation, permit.providerKind))) {
         try {
           if (
             !confirmed(
@@ -466,11 +475,14 @@ export class OrderRuntimeOperationService {
     connectionId: string,
     orderId: string,
     generation: number,
+    providerKind?: 'PAPER',
   ): Promise<boolean> {
     try {
       return confirmed(
         await this.db.query(
-          'SELECT trading.settle_order_runtime_operation($1,$2,$3,$4) AS result',
+          providerKind === 'PAPER'
+            ? 'SELECT trading.settle_paper_order_runtime_operation($1,$2,$3,$4) AS result'
+            : 'SELECT trading.settle_order_runtime_operation($1,$2,$3,$4) AS result',
           [connectionId, this.worker, generation, orderId],
         ),
       );
@@ -484,14 +496,22 @@ export class OrderRuntimeOperationService {
       if (!UUID.test(connectionId) || !UUID.test(orderId)) return false;
       const found = rows(
         await this.db.query(
-          "SELECT r.generation::text FROM trading.account_runtime_operation_receipts r JOIN trading.account_runtime_ownership o ON o.broker_connection_id=r.broker_connection_id AND o.owner_instance=r.owner_instance AND o.generation=r.generation WHERE r.broker_connection_id=$1 AND r.bound_order_id=$2 AND r.owner_instance=$3 AND r.status='UNRESOLVED'",
+          "SELECT r.generation::text,r.resource_kind FROM trading.account_runtime_operation_receipts r JOIN trading.account_runtime_ownership o ON o.broker_connection_id=r.broker_connection_id AND o.owner_instance=r.owner_instance AND o.generation=r.generation WHERE r.broker_connection_id=$1 AND r.bound_order_id=$2 AND r.owner_instance=$3 AND r.status='UNRESOLVED'",
           [connectionId, orderId, this.worker],
         ),
       );
       if (found.length !== 1) return false;
       const generation = Number(found[0].generation);
       if (!Number.isSafeInteger(generation) || generation < 1) return false;
-      return await this.trySettle(connectionId, orderId, generation);
+      const kind = found[0].resource_kind;
+      if (!['ORDER_ENTRY', 'ORDER_CLOSE', 'PAPER_ENTRY', 'PAPER_CLOSE'].includes(String(kind)))
+        return false;
+      return await this.trySettle(
+        connectionId,
+        orderId,
+        generation,
+        kind === 'PAPER_ENTRY' || kind === 'PAPER_CLOSE' ? 'PAPER' : undefined,
+      );
     } catch {
       this.notifyHold();
       return false;

@@ -1937,7 +1937,7 @@ export class PaperBrokerAdapter implements IBrokerAdapter {
       }
 
       this._resultsByDedupeKey.set(dedupeKey, result);
-      await this.persistDurableState();
+      await this.persistDurableState('placeOrder');
       this.logger.log(
         `PaperBrokerAdapter: simulated order placed id=${orderId} ` +
           `instrument=${instrument} dir=${order.direction} lot=${order.lotSize} ` +
@@ -2193,7 +2193,7 @@ export class PaperBrokerAdapter implements IBrokerAdapter {
         closePrice,
         'MANUAL',
       );
-      await this.persistDurableState();
+      await this.persistDurableState('closeOrder');
       return {
         success: true,
         externalOrderId,
@@ -3076,14 +3076,16 @@ export class PaperBrokerAdapter implements IBrokerAdapter {
     }
   }
 
-  private async persistDurableState(): Promise<void> {
+  private async persistDurableState(orderMutation?: 'placeOrder' | 'closeOrder'): Promise<void> {
     if (!this._stateStore || !this._connectionId) return;
     const snapshot = this.durableSnapshot() as unknown as Record<string, unknown>;
     const write = this._persistQueue.then(async () => {
       if (this._durableStateFaulted)
         throw new Error('Managed PAPER adapter requires fresh durable reconciliation');
       try {
-        await this._stateStore!.save(this._connectionId!, snapshot);
+        if (orderMutation && this._stateStore!.isManagedRuntime?.())
+          await this._stateStore!.saveOrderOutcome(this._connectionId!, snapshot, orderMutation);
+        else await this._stateStore!.save(this._connectionId!, snapshot);
       } catch (error) {
         this.poisonManagedDurableState();
         throw error;

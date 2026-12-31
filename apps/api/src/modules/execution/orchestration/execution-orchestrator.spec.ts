@@ -620,6 +620,34 @@ describe('ExecutionOrchestrator', () => {
       });
       expect(adapter.placeOrder).not.toHaveBeenCalled();
     });
+    it('routes only the exact managed PAPER DEMO identity through the existing provider scope', async () => {
+      const runtime = managed();
+      const paper = { ...connection, accountId: 'paper-account-001' } as BrokerConnection;
+      encryptionService.decrypt.mockReturnValueOnce({ accountId: 'paper-account-001' });
+      orderService.submitOrder.mockImplementationOnce(async (_input, reserve) => {
+        await reserve({ query: jest.fn() }, baseOrder);
+        return { status: 'RESERVED_NEW', order: baseOrder };
+      });
+      expect(
+        (await orchestrator.dispatchOrder(intent, paper, { grantId: 'grant-1' })).outcome,
+      ).toBe('FILLED');
+      expect(runtime.reserveWithinTransaction).toHaveBeenCalledWith(expect.anything(), {
+        connectionId: paper.id,
+        orderId: baseOrder.id,
+        action: 'ENTRY',
+      });
+      expect(adapter.placeOrder).toHaveBeenCalledWith(
+        expect.objectContaining({ connectionReference: 'paper-account-001' }),
+        { connectionId: paper.id, providerAccountId: 'paper-account-001', accountMode: 'DEMO' },
+      );
+      await expect(
+        orchestrator.dispatchOrder(intent, {
+          ...paper,
+          accountType: BrokerMode.LIVE,
+        } as BrokerConnection),
+      ).rejects.toMatchObject({ code: 'MAINTENANCE_ADMISSION_CLOSED' });
+      expect(adapter.placeOrder).toHaveBeenCalledTimes(1);
+    });
     it('does not reserve managed dispatch for a legacy unsupported broker', async () => {
       const runtime = managed();
       await expect(

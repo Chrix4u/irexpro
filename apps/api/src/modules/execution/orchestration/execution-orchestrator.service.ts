@@ -903,7 +903,12 @@ export class ExecutionOrchestrator {
    */
   private managedNativeIdentity(connection: BrokerConnection): NativeExposureIdentity | null {
     if (
-      !CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId) ||
+      (!CTRADER_FAMILY_BROKER_IDS.includes(connection.brokerId) &&
+        !(
+          connection.brokerId === 'paper-broker' &&
+          connection.accountId === 'paper-account-001' &&
+          connection.accountType === 'DEMO'
+        )) ||
       !connection.accountId ||
       (connection.accountType !== 'LIVE' && connection.accountType !== 'DEMO')
     )
