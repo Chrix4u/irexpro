@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Image,
   Linking,
   Modal,
   Platform,
@@ -46,6 +47,7 @@ import {
   keyCapabilityChips,
   routeLabel,
   statusPresentation,
+  showInNewBrokerCatalog,
   verificationLabelColor,
   verificationLabelForConnection,
   verificationLabelForEntry,
@@ -72,6 +74,7 @@ export default function BrokerScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
 
   const [connectTarget, setConnectTarget] =
     useState<BrokerRegistryEntry | null>(null);
@@ -283,7 +286,7 @@ export default function BrokerScreen() {
         <Text style={styles.eyebrow}>EXECUTION CONNECTIVITY</Text>
         <Text style={styles.title}>Broker connections</Text>
         <Text style={styles.screenSubtitle}>
-          Connect, verify, disconnect or reconnect broker accounts without bypassing server trading gates.
+          A broker holds your trading account. cTrader is the platform developed by Spotware. Connect an existing cTrader account or learn how to open one.
         </Text>
 
         {notice ? <Banner variant="success">{notice}</Banner> : null}
@@ -306,6 +309,13 @@ export default function BrokerScreen() {
           </View>
         ) : null}
 
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>New to trading?</Text>
+          <Text style={styles.muted}>Choose a cTrader broker, register on its official site and select a DEMO account to practise. If you already have an account, choose your broker in the catalog below. Paper Broker is an in-app simulation.</Text>
+          <Pressable accessibilityRole="button" style={styles.primaryButton} onPress={() => setDirectoryOpen(true)}>
+            <Text style={styles.primaryButtonText}>Find a cTrader broker</Text>
+          </Pressable>
+        </View>
         <Text style={styles.sectionTitle}>Your connections</Text>
         {connections.length === 0 ? (
           <View style={styles.card}>
@@ -451,8 +461,9 @@ export default function BrokerScreen() {
           })
         )}
 
-        <Text style={styles.sectionTitle}>Broker catalog</Text>
-        {registry.map((entry) => {
+        <Text style={styles.sectionTitle}>Connect an existing account</Text>
+        <Text style={styles.muted}>Select Pepperstone, IC Markets or cTrader for another compatible broker. On the official consent screen, choose your account. DEMO uses virtual funds; LIVE uses real money and is subject to certification and risk checks.</Text>
+        {registry.filter(showInNewBrokerCatalog).map((entry) => {
           const presentation = statusPresentation(entry.status);
           const connectable = isConnectableEntry(entry);
           const mobileReadiness = mobileConnectionReadiness(entry);
@@ -542,6 +553,7 @@ export default function BrokerScreen() {
         })}
       </ScrollView>
 
+      {directoryOpen ? <MobileBrokerDirectory onClose={() => setDirectoryOpen(false)} /> : null}
       <ActionDialog
         visible={Boolean(actionTarget && actionIntent !== "WAIT")}
         kicker={actionIntent === "DISCONNECT" ? "BROKER SAFETY" : "BROKER CONNECTION"}
@@ -602,6 +614,47 @@ export default function BrokerScreen() {
       ) : null}
     </KeyboardAvoidingView>
   );
+}
+
+// Informational links and official brand icons; no provider credential or
+// trading action is initiated by opening the directory.
+const BROKER_DIRECTORY = [
+  {name:"Pepperstone", href:"https://ctrader.com/brokers/pepperstone", icon:require("../../assets/brokers/pepperstone.png")},
+  {name:"IC Markets", href:"https://ctrader.com/brokers/icmarkets", icon:require("../../assets/brokers/icmarkets.png")},
+  {name:"FxPro", href:"https://ctrader.com/brokers/FxPro", icon:require("../../assets/brokers/fxpro.png")},
+] as const;
+function MobileBrokerDirectory({onClose}:{onClose:()=>void}) {
+  const [query,setQuery] = useState("");
+  const [error,setError] = useState<string|null>(null);
+  async function open(url:string) {
+    setError(null);
+    try { await Linking.openURL(url); } catch { setError("Could not open the official website. Please check your connection and try again."); }
+  }
+  return <Modal visible animationType="slide" onRequestClose={onClose} presentationStyle="pageSheet">
+    <View style={[styles.flex, {paddingTop:24,paddingHorizontal:18}]}>
+      <View style={styles.rowBetween}>
+        <Text style={[styles.title,{flex:1}]}>Choose a cTrader broker</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close broker directory" style={[styles.secondaryButton,{minWidth:80,minHeight:44}]} onPress={onClose}><Text style={styles.secondaryButtonText}>Close</Text></Pressable>
+      </View>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{paddingBottom:36,gap:12}}>
+        <Text style={styles.muted}>Check your country eligibility, fees and broker terms. This list is informational; cTrader compatibility does not establish iRexPro LIVE certification.</Text>
+        <TextInput accessibilityLabel="Search brokers" placeholder="Search brokers" placeholderTextColor={palette.muted} value={query} onChangeText={setQuery} style={styles.input} />
+        {error ? <Banner variant="error">{error}</Banner> : null}
+        {BROKER_DIRECTORY.filter(b => b.name.toLowerCase().includes(query.trim().toLowerCase())).map(b => <View key={b.name} style={styles.card}>
+          <View style={{flexDirection:"row",gap:12,alignItems:"center"}}><Image source={b.icon} style={{width:52,height:52,borderRadius:10}} accessible={false}/><Text style={[styles.cardTitle,{flex:1}]}>{b.name}</Text></View>
+          <Pressable accessibilityRole="link" accessibilityLabel={`View ${b.name} on cTrader`} style={styles.secondaryButton} onPress={()=>void open(b.href)}><Text style={styles.secondaryButtonText}>View broker ↗</Text></Pressable>
+        </View>)}
+        <Pressable accessibilityRole="link" onPress={()=>void open("https://ctrader.com/en/brokers")} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>All cTrader brokers ↗</Text></Pressable>
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>What to do next</Text>
+          <Text style={styles.muted}>1. Register on the official broker page and choose cTrader. Start with DEMO to practise.</Text>
+          <Text style={styles.muted}>2. Complete verification with the broker and use the cTrader ID associated with your account.</Text>
+          <Text style={styles.muted}>3. Return to iRexPro, select your broker (or cTrader for another provider), authorize and choose the account.</Text>
+          <Text style={styles.muted}>4. Verify connection and finish the account and risk checks. LIVE uses real funds and losses are possible.</Text>
+        </View>
+      </ScrollView>
+    </View>
+  </Modal>;
 }
 
 /** Test → create → connect flow (§AE). Secrets are cleared after submit. */
