@@ -24,14 +24,6 @@ assert.match(workflow, /cmake.*--version|--version.*cmake/s, 'APK workflow must 
 
 console.log('mobile-apk workflow native-toolchain guard: PASS');
 
-const publication = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/publish-android-qa.yml'), 'utf8');
-assert.match(publication, /\n  workflow_dispatch:\n/);
-assert.doesNotMatch(publication, /\n  (?:push|pull_request|schedule):/);
-assert.match(publication, /confirm_public_qa == 'PUBLISH QA'/);
-assert.match(publication, /exact-main check/);
-assert.match(publication, /gh release create "\$TAG"[\s\S]*?--draft --prerelease/);
-assert.match(publication, /cmp release-assets\/verified.json release-assets\/irexpro-android-update.json/);
-assert.match(publication, /gh release edit "\$TAG"[\s\S]*?--draft=false/);
 assert.match(workflow, /EXPO_PUBLIC_ANDROID_UPDATE_CHANNEL: 'github-qa'/);
 assert.match(workflow, /node apps\/mobile\/scripts\/android-update-manifest.cjs/);
-console.log('Android QA publication and update manifest guard: PASS');
+console.log('Android QA update manifest guard: PASS');

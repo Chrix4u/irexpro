@@ -121,11 +121,13 @@ ignored. The user can choose Later. Download opens the official APK asset;
 Android—not the app—confirms and verifies the installed package/signature.
 No account tokens or identifiers go to GitHub.
 
-Before an **explicitly authorized** public QA publication, use the manual
-**Publish Android QA update** workflow with the exact tested main SHA and
-explicit public-QA confirmation. It verifies CI, artifact checksum, Android
-package/version/signer, increasing build code and draft asset digests before
-publishing both standalone assets. Do not replace
+Before an **explicitly authorized** public QA publication, use the successful
+exact-main Mobile APK Preview artifact and the existing authorized release
+procedure. Verify CI, the APK version is higher than published builds, package,
+signer, checksum and generated manifest; create a draft prerelease containing
+the two exact standalone assets and verify GitHub asset digests before publishing.
+No GitHub Actions token write permissions are added by this mobile change.
+Do not replace
 assets on an already-published build or publish a QA/debug-signed package as
 commercial. The previous APK without this checker needs one manual installation
 of the updater-enabled APK. Production Play/App Store releases use their
