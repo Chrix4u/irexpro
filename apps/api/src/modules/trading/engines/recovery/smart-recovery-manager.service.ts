@@ -15,6 +15,7 @@ import { ExecutionService } from '../../../execution/execution.service';
 import { TradeCloseReason } from '../../../execution/entities/trade.entity';
 import { EngineRegistryService } from '../engine-registry.service';
 import { ExitArbitrationService } from '../exit-arbitration.service';
+import { arbitrationDecisionId } from '../exit-arbitration-core';
 import { EngineOwnershipGuard } from '../engine-ownership.guard';
 import {
   assessRecovery,
@@ -79,6 +80,11 @@ export class SmartRecoveryManagerService {
    * One management pass over a registered position. `limits` come from the
    * owning engine's recovery config; the engine's fresh entry-policy
    * verdict supplies the thesis assessment (§5 continuous reassessment).
+   *
+   * Terminal recovery states are applied ONLY after a broker-confirmed
+   * close (P0-5): the exit-arbitration coordinator owns the closeTrade
+   * dispatch and reports CONFIRMED; until then the state stays
+   * RECOVERY_MONITORING and the next pass safely retries.
    */
   async manage(
     position: RecoveryManagedPosition,
@@ -91,11 +97,23 @@ export class SmartRecoveryManagerService {
         : this.registry.operatingMode('EXTENDED_SCALPING');
     if (engineMode === 'DISABLED') return 'NOOP';
 
-    // Ownership: recovery acts only for the OWNING engine's positions.
-    const openTrade = await this.execution.findTradeById(position.tradeId);
-    if (openTrade && openTrade.engineCode && openTrade.engineCode !== position.engine) {
+    // P0-3 DEMO/LIVE isolation: the engines have no LIVE authority (I5) —
+    // recovery never acts on a LIVE account's position.
+    if (position.accountType !== 'DEMO') {
+      this.stats.containedErrors += 1;
       this.logger.warn(
-        `recovery refused cross-engine trade ${position.tradeId} (${openTrade.engineCode} != ${position.engine})`,
+        `recovery refused LIVE position ${position.tradeId} (I5: no LIVE authority)`,
+      );
+      return 'NOOP';
+    }
+
+    // Ownership: recovery acts only for the OWNING engine's positions —
+    // including a strict refusal of legacy NULL-ownership rows (the
+    // coordinator would reject the dispatch anyway; refuse early).
+    const openTrade = await this.execution.findTradeById(position.tradeId);
+    if (!openTrade || openTrade.engineCode !== position.engine) {
+      this.logger.warn(
+        `recovery refused trade ${position.tradeId} (missing or not owned by ${position.engine})`,
       );
       return 'NOOP';
     }
@@ -119,7 +137,7 @@ export class SmartRecoveryManagerService {
 
     if (decision.action === 'HARVEST_RECOVERED') {
       this.stats.harvested += 1;
-      const arbitration = await this.arbitration.arbitrateAndRecord(
+      const arbitration = await this.arbitration.arbitrateAndClose(
         {
           tradeId: position.tradeId,
           userId: position.userId,
@@ -133,23 +151,27 @@ export class SmartRecoveryManagerService {
             rationale: `recovery harvest: ${decision.rationale}`,
           },
         ],
-      );
-      if (arbitration.newlyRecorded && engineMode === 'DEMO_ACTIVE') {
-        await this.execution.closeTrade(
-          position.tradeId,
-          position.userId,
-          TradeCloseReason.AI_CLOSE_SIGNAL,
-          {
+        {
+          dispatchEnabled: engineMode === 'DEMO_ACTIVE',
+          closeReason: TradeCloseReason.AI_CLOSE_SIGNAL,
+          trigger: {
             source: 'AI_EXIT_ORCHESTRATOR' as const,
             reasonCode: 'RECOVERY_HARVEST_NET_TARGET',
-            decisionSignalId: arbitration.decisionId,
+            decisionSignalId: arbitrationDecisionId(position.tradeId, nowMs),
             decisionAt: new Date(nowMs).toISOString(),
           },
-        );
+          nowMs,
+        },
+      );
+      // P0-5: HARVESTED only after a broker-confirmed close; otherwise keep
+      // monitoring — the coordinator safely retries (idempotent attempts).
+      if (arbitration.closeIntent.state === 'CONFIRMED') {
+        state.state = 'HARVESTED';
+        await this.states.save(state);
+        return 'HARVEST_RECOVERED';
       }
-      state.state = 'HARVESTED';
       await this.states.save(state);
-      return 'HARVEST_RECOVERED';
+      return 'CONTINUE_MONITORING';
     }
 
     // Protective closes (thesis invalid / protective limit / timeout / capacity).
@@ -166,7 +188,7 @@ export class SmartRecoveryManagerService {
     else if (decision.action === 'CLOSE_RECOVERY_TIMEOUT') this.stats.closedTimeout += 1;
     else this.stats.closedCapacity += 1;
 
-    const arbitration = await this.arbitration.arbitrateAndRecord(
+    const arbitration = await this.arbitration.arbitrateAndClose(
       {
         tradeId: position.tradeId,
         userId: position.userId,
@@ -180,24 +202,24 @@ export class SmartRecoveryManagerService {
           rationale: decision.rationale,
         },
       ],
+      {
+        dispatchEnabled: engineMode === 'DEMO_ACTIVE',
+        closeReason: TradeCloseReason.PROFIT_PROTECTION,
+        trigger: {
+          source: 'BROKER_THESIS_PROTECTION' as const,
+          reasonCode: decision.action,
+          decisionSignalId: arbitrationDecisionId(position.tradeId, nowMs),
+          decisionAt: new Date(nowMs).toISOString(),
+        },
+        nowMs,
+      },
     );
-    if (arbitration.newlyRecorded && engineMode === 'DEMO_ACTIVE') {
-      try {
-        await this.execution.closeTrade(
-          position.tradeId,
-          position.userId,
-          TradeCloseReason.PROFIT_PROTECTION,
-          {
-            source: 'BROKER_THESIS_PROTECTION' as const,
-            reasonCode: decision.action,
-            decisionSignalId: arbitration.decisionId,
-            decisionAt: new Date(nowMs).toISOString(),
-          },
-        );
-      } catch (error) {
-        this.stats.containedErrors += 1;
-        this.logger.warn(`recovery close contained: ${String(error)}`);
-      }
+    // P0-5: the terminal recovery state is applied ONLY after a
+    // broker-confirmed close — never on aspiration. Until CONFIRMED the
+    // state stays RECOVERY_MONITORING and the next pass retries safely.
+    if (arbitration.closeIntent.state !== 'CONFIRMED') {
+      await this.states.save(state);
+      return 'CONTINUE_MONITORING';
     }
     state.state = terminalState;
     await this.states.save(state);

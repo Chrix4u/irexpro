@@ -1,3 +1,5 @@
+import { useNativeTheme, useThemedStyles } from "../../lib/use-native-theme";
+import { themeColor } from "../../lib/native-theme";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -43,6 +45,9 @@ const TONE_COLORS: Record<'neutral' | 'warning' | 'danger', string> = {
  *   message is never rendered.
  */
 export default function SecurityActivityScreen({ onBack }: { onBack: () => void }) {
+  const styles = useThemedStyles(baseStyles);
+  const theme = useNativeTheme();
+
   const [events, setEvents] = useState<SecurityEventView[]>([]);
   const [phase, setPhase] = useState<ActivityPhase>('loading');
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -120,12 +125,12 @@ export default function SecurityActivityScreen({ onBack }: { onBack: () => void 
         style={[
           styles.eventRow,
           index === 0 ? styles.firstEventRow : null,
-          { borderLeftColor: TONE_COLORS[tone] },
+          { borderLeftColor: themeColor(TONE_COLORS[tone], "border", theme) },
         ]}
         accessible
         accessibilityLabel={`${label}, ${time}`}
       >
-        <View style={[styles.toneDot, { backgroundColor: TONE_COLORS[tone] }]} />
+        <View style={[styles.toneDot, { backgroundColor: themeColor(TONE_COLORS[tone], "background", theme) }]} />
         <View style={styles.eventCopy}>
           <Text style={styles.eventLabel}>{label}</Text>
           <Text style={styles.eventTime}>{time}</Text>
@@ -230,7 +235,7 @@ export default function SecurityActivityScreen({ onBack }: { onBack: () => void 
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: palette.bg },
   content: { padding: 20, paddingBottom: 40 },
   backButton: {

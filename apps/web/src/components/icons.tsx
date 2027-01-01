@@ -155,3 +155,13 @@ export function CloseIcon(props: IconProps) {
     </Svg>
   );
 }
+
+/** Help and user documentation. */
+export function GuideIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12 5c-2.8-2-5.8-2.3-9-1v15c3.2-1.3 6.2-1 9 1 2.8-2 5.8-2.3 9-1V4c-3.2-1.3-6.2-1-9 1Z" />
+      <path d="M12 5v15M6 8h3M6 11h3M15 8h3M15 11h3" />
+    </Svg>
+  );
+}

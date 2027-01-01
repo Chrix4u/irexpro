@@ -62,6 +62,7 @@ export class ApgDecisionEvidenceService {
       givebackFloorR: decision.givebackFloorR?.toFixed(4) ?? null,
       selectedAction: decision.selectedAction,
       reasonCodes: decision.reasonCodes,
+      enginePolicy: (decision.enginePolicy ?? null) as Record<string, unknown> | null,
       operatingMode: decision.mode,
       executionStatus: decision.executionStatus,
       executionDetail: input.executionDetail ?? null,

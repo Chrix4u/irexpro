@@ -17,3 +17,21 @@
 .dashboard-setup-summary__steps strong { font-size: .9rem; color: #f4f7ff; }
 .dashboard-setup-summary__steps strong[data-complete="true"] { color: #74e5b5; }
 .dashboard-setup-summary .dashboard-setup-summary__note { font-size: .78rem; }
+
+.dashboard-setup-summary__help {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 12px; padding: 14px 16px; border: 1px solid #486788; border-radius: 12px;
+  background: #15283e;
+}
+.dashboard-setup-summary__help > div { flex: 1 1 240px; min-width: 0; }
+.dashboard-setup-summary__help strong { display: block; font-size: .95rem; margin-bottom: 4px; }
+.dashboard-setup-summary__help-link {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; border-radius: 8px; padding: 8px 14px; background: #b9dcff;
+  color: #102338; font-weight: 700; text-decoration: none; font-size: .85rem;
+}
+.dashboard-setup-summary__help-link:hover { background: #e1efff; text-decoration: underline; }
+.dashboard-setup-summary__help-link:focus-visible { outline: 3px solid #f4f7ff; outline-offset: 3px; }
+@media (max-width: 480px) {
+  .dashboard-setup-summary__help-link { width: 100%; }
+}

@@ -69,6 +69,14 @@
     "./statement-consistency": {
       "types": "./src/statement-consistency.d.cts",
       "default": "./src/statement-consistency.cjs"
+    },
+    "./trading-help": {
+      "types": "./src/trading-help.ts",
+      "default": "./src/trading-help.ts"
+    },
+    "./trading-readiness": {
+      "types": "./src/trading-readiness.ts",
+      "default": "./src/trading-readiness.ts"
     }
   },
   "scripts": {

@@ -4,6 +4,7 @@ import { useState, type ComponentType } from 'react';
 import Link from 'next/link';
 import {
   DashboardIcon,
+  GuideIcon,
   LogoutIcon,
   PaymentsIcon,
   PlugIcon,
@@ -47,6 +48,7 @@ const WORKSPACE_NAV: WorkspaceNavGroup[] = [
       { href: '/onboarding/broker', label: 'Broker Account', Icon: PlugIcon },
       { href: '/security', label: 'Security', Icon: ShieldIcon },
       { href: '/payments', label: 'Fees & Payments', Icon: PaymentsIcon, matchPrefix: true },
+      { href: '/help', label: 'Help & guides', Icon: GuideIcon },
     ],
   },
 ];

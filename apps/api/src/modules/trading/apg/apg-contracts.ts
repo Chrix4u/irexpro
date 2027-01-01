@@ -285,6 +285,19 @@ export interface ApgDecision {
   tickObservedAt: string;
   featureSchemaVersion: string;
   mode: ApgOperatingMode;
+  /**
+   * Multi-engine runtime (§6.1, P0-6): the strategy-aware profile this
+   * decision was resolved under, and whether that profile is qualified
+   * for the guardian's current operating mode (MICRO/EXTENDED are
+   * SHADOW-only until separately qualified — frozen C15 STANDARD behavior
+   * is unchanged for standard positions).
+   */
+  enginePolicy?: {
+    profile: 'STANDARD' | 'MICRO' | 'EXTENDED';
+    featureSource: 'FINALIZED_CANDLES' | 'TICK_WINDOW' | 'FINALIZED_CANDLES_PLUS_TICKS';
+    resolvedFrom: { engineCode: string | null; strategyRoute: ApgPositionFacts['strategyRoute'] };
+    executionAllowed: boolean;
+  };
   situationClass: ApgSituationClass;
   detectorConfidence: number;
   /** APG-002: evidence grade + uncertainty of the situation classification. */

@@ -78,12 +78,13 @@ export class EngineRegistryService {
     const byEngine = new Map(rows.map((r) => [r.engine, r]));
     return ENGINE_CODES.map((engine) => {
       const row = byEngine.get(engine) ?? null;
-      return this.resolveOne(engine, row, sessionFacts, openPositionsByEngine[engine] ?? 0);
+      return this.resolveOne(engine, accountType, row, sessionFacts, openPositionsByEngine[engine] ?? 0);
     });
   }
 
   resolveOne(
     engine: EngineCode,
+    accountType: EngineAccountType,
     row: EngineRuntimeConfigEntity | null,
     sessionFacts: EngineSessionFacts,
     activePositions: number,
@@ -121,7 +122,9 @@ export class EngineRegistryService {
 
     return {
       engine,
-      accountType: row?.accountType ?? 'DEMO',
+      // Missing-row account handling (P1-1): the requested account type is
+      // echoed — never a hardcoded 'DEMO' default for absent rows.
+      accountType,
       userEnabled,
       operatingMode: mode,
       effectiveStatus,

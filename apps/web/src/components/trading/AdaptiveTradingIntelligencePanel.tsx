@@ -15,6 +15,7 @@
  *    Extended Trading) with INDEPENDENT DEMO and LIVE preference sets —
  *    the preference only narrows what the selector may choose.
  */
+import { TradingHelp } from "./TradingHelp";
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { RiskSettingsDialog } from './RiskSettingsDialog';
 import './research-panels.css';
@@ -245,7 +246,7 @@ export function AdaptiveTradingIntelligencePanel({
       data-testid="ati-status-panel"
       className="research-panel ati-panel"
     >
-      <h3 id={headingId} className="research-panel__heading">Adaptive Trading Intelligence</h3>
+      <div className="trade-help-line"><h3 id={headingId} className="research-panel__heading">Adaptive Trading Intelligence</h3><TradingHelp topic="ati" /></div>
 
       {error && (
         <p data-testid="ati-status-error" className="research-panel__error">

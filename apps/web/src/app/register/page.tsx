@@ -66,11 +66,15 @@ export default function RegisterPage() {
         <Input
           label="Phone (optional if email provided)"
           type="tel"
-          placeholder={`${callingCode} 24 123 4567`}
+          placeholder="24 123 4567"
+          aria-describedby="register-phone-help"
           value={phone}
           onChange={(e) => { setPhone(e.target.value); clearError(); }}
           disabled={loading}
         />
+        <p id="register-phone-help" className="muted text-sm" style={{ marginTop: '-0.5rem', marginBottom: '1rem' }}>
+          Enter the national number without {callingCode}. The country calling code is added automatically.
+        </p>
         <Input label="Password" type="password" placeholder="••••••••" value={password} onChange={(e) => { setPassword(e.target.value); clearError(); }} disabled={loading} required minLength={8} autoComplete="new-password" />
         <p className="muted text-sm" style={{ marginBottom: '1rem' }}>
           8+ chars with uppercase, lowercase, number, and special char (@$!%*?&).
@@ -89,6 +93,11 @@ export default function RegisterPage() {
           {loading ? 'Creating account…' : 'Create account'}
         </Button>
       </form>
+      <div className="mt-4">
+        <p className="text-sm"><strong>Creating an account does not start trading.</strong></p>
+        <p className="muted text-sm">After signing in, complete your profile, disclosures and broker setup. The in-app user guide explains how to practise with a paper or demo account.</p>
+        <div className="auth-links" style={{ textAlign: 'left', marginTop: '0.5rem' }}><Link href="/help" prefetch={false}>Read the user guide</Link></div>
+      </div>
       <div className="auth-divider">or</div>
       <div className="auth-links">
         Already have an account? <Link href="/login">Log in</Link>

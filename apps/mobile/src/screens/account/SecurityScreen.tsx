@@ -1,3 +1,4 @@
+import { useThemedStyles } from "../../lib/use-native-theme";
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '@/context/auth-context';
@@ -44,6 +45,8 @@ export default function SecurityScreen({
   refreshIdentity: () => Promise<void>;
   clearSession: () => void;
 }) {
+  const styles = useThemedStyles(baseStyles);
+
   const [panel, setPanel] = useState<SecurityPanel>('overview');
   const { user } = useAuth();
 
@@ -185,7 +188,7 @@ export default function SecurityScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: palette.bg },
   content: { padding: 20, paddingBottom: 40 },
   backButton: {

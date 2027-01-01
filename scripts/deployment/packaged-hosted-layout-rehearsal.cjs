@@ -810,10 +810,12 @@ async function main() {
       // Multi-engine runtime foundation (PR #1114): per-user per-account-type
       // engine configs; additive nullable engine-ownership columns on
       // trading.trades (+ partial indexes); append-only exit-arbitration
-      // evidence (SHADOW-safe trigger); engine-slot reservations with TTL.
+      // evidence (SHADOW-safe trigger); durable trade-level close
+      // coordination intents (P0-5); engine-slot reservations with TTL.
       // All additive; down() restores prior schema (spec-verified).
       "CreateEngineRuntimeFoundation1799000000000",
       "CreateExitArbitrationEvidence1799000001000",
+      "CreateEngineCloseIntents1799000001500",
       "CreateEngineSlotReservations1799000002000",
       // Scalping engines + Smart Recovery Manager (PR #1115): append-only
       // RSE decision evidence, durable restart-safe recovery states,
@@ -825,6 +827,7 @@ async function main() {
       // SHADOW-only evidence ledger (operating_mode CHECK-constrained to
       // SHADOW; append-only trigger). Research line, no execution surface.
       "CreateApgMicroShadowEvidence1799000006000",
+      "AddApgEnginePolicyEvidence1799000006500",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),

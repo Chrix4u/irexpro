@@ -75,18 +75,27 @@ describe('exit arbitration core (deterministic, single-winner)', () => {
   });
 
   it('decision id is stable within one second bucket — repeat raises are idempotent, not duplicate orders', () => {
-    const a = arbitrationDecisionId(tradeId, 'ENGINE_HARVEST', 10_500);
-    const b = arbitrationDecisionId(tradeId, 'ENGINE_HARVEST', 10_900);
-    const c = arbitrationDecisionId(tradeId, 'ENGINE_HARVEST', 11_100);
+    const a = arbitrationDecisionId(tradeId, 10_500);
+    const b = arbitrationDecisionId(tradeId, 10_900);
+    const c = arbitrationDecisionId(tradeId, 11_100);
     expect(a).toBe(b);
     expect(a).not.toBe(c);
     expect(a).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it('different winners produce different decision ids', () => {
-    expect(arbitrationDecisionId(tradeId, 'APG_PROTECTIVE', 10_000)).not.toBe(
-      arbitrationDecisionId(tradeId, 'ENGINE_HARVEST', 10_000),
+  it('decision ids are SOURCE-FREE (P0-5): competing sources in the same bucket share ONE decision id', () => {
+    // The previous scheme hashed the winning source into the id, so two
+    // competing sources in the same second minted two DIFFERENT ids and
+    // both believed they owned the authoritative close (duplicate-dispatch
+    // window). Source-free ids make the second raise an idempotent no-op.
+    expect(arbitrationDecisionId(tradeId, 10_000)).toBe(
+      arbitrationDecisionId(tradeId, 10_400),
     );
+    const harvest = arbitrateExits(tradeId, [candidate('ENGINE_HARVEST', 10_000, 'harvest')]);
+    const protective = arbitrateExits(tradeId, [
+      candidate('APG_PROTECTIVE', 10_200, 'protective'),
+    ]);
+    expect(harvest.decisionId).toBe(protective.decisionId);
   });
 
   it('requires at least one candidate', () => {

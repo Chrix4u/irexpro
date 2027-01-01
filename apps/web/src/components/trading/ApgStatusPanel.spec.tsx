@@ -72,8 +72,12 @@ describe('ApgStatusPanel', () => {
     });
     render(<ApgStatusPanel />);
     await waitFor(() => expect(screen.getByTestId('apg-status-mode')).toHaveTextContent('DEMO active'));
-    // The panel has no buttons at all — a read-only projection.
-    expect(document.querySelectorAll('button')).toHaveLength(0);
-    void fireEvent;
+    // Only a local explanation is interactive — never an execution surface.
+    const help = screen.getByRole('button', { name: 'Explain Adaptive Profit Guardian' });
+    expect(screen.getAllByRole('button')).toEqual([help]);
+    const requestCount = (globalThis.fetch as jest.Mock).mock.calls.length;
+    fireEvent.click(help);
+    expect(screen.getByText(/Research and monitoring status do not guarantee profit/)).toBeVisible();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(requestCount);
   });
 });
