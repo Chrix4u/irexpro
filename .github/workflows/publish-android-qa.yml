@@ -1,0 +1,116 @@
+name: Publish Android QA update
+
+# Public QA publication is an explicit operator action, never a push trigger.
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact tested main commit SHA
+        type: string
+        required: true
+      confirm_public_qa:
+        description: Type PUBLISH QA to authorize public test-only APK distribution
+        type: string
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: publish-android-qa
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_public_qa == 'PUBLISH QA'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+
+      - name: Validate successful exact-main workflows
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$REPO" = 'Chrix4u/irexpro'
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" = "$CANDIDATE_SHA"
+          gh api "repos/$REPO/actions/runs?head_sha=$CANDIDATE_SHA&event=push&per_page=100" > /tmp/update-runs.json
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const runs = JSON.parse(fs.readFileSync('/tmp/update-runs.json')).workflow_runs;
+          const expected = ['Mobile APK Preview','Mobile CI','Release Security','Hosted Runtime Build Candidate','Main Staging Release Gate','Production Maintenance Rehearsal'];
+          for (const name of expected) {
+            const exact = runs.filter(r => r.name === name && r.head_sha === process.env.CANDIDATE_SHA && r.head_branch === 'main' && r.event === 'push');
+            assert(exact.length === 1 && exact[0].status === 'completed' && exact[0].conclusion === 'success', 'Missing successful exact-main check: ' + name);
+          }
+          const run = runs.find(r => r.name === 'Mobile APK Preview');
+          fs.appendFileSync(process.env.GITHUB_ENV, 'APK_RUN_ID=' + run.id + '\n');
+          NODE
+
+      - name: Download and inspect APK evidence
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir release-assets
+          gh run download "$APK_RUN_ID" --repo "$REPO" --name "irexpro-android-preview-$CANDIDATE_SHA" --dir release-assets
+          prefix="irexpro-android-preview-${CANDIDATE_SHA:0:7}"
+          mv "release-assets/$prefix.apk" release-assets/app-release.apk
+          expected="$(awk '{print $1}' "release-assets/$prefix.apk.sha256")"
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+          echo "$expected  release-assets/app-release.apk" | sha256sum -c -
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          node apps/mobile/scripts/android-update-manifest.cjs release-assets/app-release.apk "$build_tools" release-assets/verified.json
+          cmp release-assets/verified.json release-assets/irexpro-android-update.json
+          unzip -p release-assets/app-release.apk assets/index.android.bundle > /tmp/update-release.hbc
+          node apps/mobile/scripts/verify-native-workspace-bundle.cjs /tmp/update-release.hbc
+          node <<'NODE'
+          const fs = require('node:fs');
+          const m = require('./release-assets/verified.json');
+          fs.appendFileSync(process.env.GITHUB_ENV, 'TAG=irexpro-android-qa-v' + m.versionName + '-build' + m.versionCode + '\n');
+          NODE
+
+      - name: Verify increasing build code and publish exact standalone assets
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          gh api --paginate "repos/$REPO/releases?per_page=100" --jq '.[].tag_name' > /tmp/update-tags.txt
+          node <<'NODE'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const m = require('./release-assets/verified.json');
+          for (const tag of fs.readFileSync('/tmp/update-tags.txt','utf8').split('\n')) {
+            const matched = /^irexpro-android-qa-v\d+\.\d+\.\d+-build(\d+)$/.exec(tag);
+            if (matched) assert(m.versionCode > Number(matched[1]), 'Publication must use a strictly higher Android build code');
+          }
+          NODE
+          test "$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')" = "$CANDIDATE_SHA"
+          gh release create "$TAG" --repo "$REPO" --target "$CANDIDATE_SHA" --draft --prerelease \
+            --title "iRexPro Android QA $TAG" --notes "Test-only sideload APK. QA/debug signing; not a commercial release. Install over a compatible QA build. Exact tested commit: $CANDIDATE_SHA." \
+            release-assets/app-release.apk release-assets/irexpro-android-update.json
+          gh api --paginate "repos/$REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\")" > /tmp/update-draft.json
+          node <<'NODE'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const {createHash} = require('node:crypto');
+          const draft = JSON.parse(fs.readFileSync('/tmp/update-draft.json'));
+          assert(draft.draft && draft.prerelease);
+          for (const name of ['app-release.apk','irexpro-android-update.json']) {
+            const asset = draft.assets.find(x => x.name === name);
+            const bytes = fs.readFileSync('release-assets/' + name);
+            assert(asset && asset.size === bytes.length && asset.digest === 'sha256:' + createHash('sha256').update(bytes).digest('hex'));
+          }
+          NODE
+          gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease=true
+          gh release view "$TAG" --repo "$REPO" --json isDraft,isPrerelease,url,assets

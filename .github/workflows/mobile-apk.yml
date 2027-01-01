@@ -35,6 +35,7 @@ env:
   PNPM_VERSION: '10.34.5'
   CI: '1'
   EXPO_NO_TELEMETRY: '1'
+  EXPO_PUBLIC_ANDROID_UPDATE_CHANNEL: 'github-qa'
   EXPO_PUBLIC_API_BASE_URL: 'https://irexpro.lightworldtech.com/api/v1'
 
 jobs:
@@ -159,6 +160,12 @@ jobs:
           out="apps/mobile/irexpro-android-preview-${short_sha}.apk"
           cp "$src" "$out"
           sha256sum "$out" | tee "${out}.sha256"
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          test -x "$build_tools/aapt"
+          test -x "$build_tools/apksigner"
+          manifest="apps/mobile/irexpro-android-update.json"
+          node apps/mobile/scripts/android-update-manifest.cjs "$out" "$build_tools" "$manifest"
+          echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
           echo "apk=$out" >> "$GITHUB_OUTPUT"
           echo "checksum=${out}.sha256" >> "$GITHUB_OUTPUT"
 
@@ -169,5 +176,6 @@ jobs:
           path: |
             ${{ steps.artifact.outputs.apk }}
             ${{ steps.artifact.outputs.checksum }}
+            ${{ steps.artifact.outputs.manifest }}
           if-no-files-found: error
           retention-days: 14

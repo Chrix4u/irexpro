@@ -22,7 +22,8 @@ test("a phone keeps a drawer and a wide layout keeps its sidebar", () => {
 });
 test("navigation makes reports and account features native and labels web-only routes", () => {
   const items = workspaceNavigation.flatMap(group => group.items);
-  expect(items.map(item => item.label)).toEqual(["Dashboard", "AI Trading", "Portfolio", "Portfolio & Risk", "Advanced AI Controls", "Positions & Activity", "Reports", "My Profile", "Broker Account", "Security", "Fees & Payments"]);
+  expect(items.map(item => item.label)).toEqual(["Dashboard", "AI Trading", "Portfolio", "Portfolio & Risk", "Advanced AI Controls", "Positions & Activity", "Reports", "My Profile", "Contact verification", "Broker Account", "Security", "Fees & Payments"]);
+  expect(items.find(item => item.label === "Contact verification")).toMatchObject({ tab: "contact-onboarding" });
   expect(items.find(item => item.label === "Reports")).toMatchObject({ tab: "reports" });
   expect(items.filter(item => "href" in item).map(item => item.label)).toEqual(["Portfolio", "Portfolio & Risk", "Advanced AI Controls"]);
 });
