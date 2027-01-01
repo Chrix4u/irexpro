@@ -88,13 +88,9 @@ describe('exit arbitration core (deterministic, single-winner)', () => {
     // competing sources in the same second minted two DIFFERENT ids and
     // both believed they owned the authoritative close (duplicate-dispatch
     // window). Source-free ids make the second raise an idempotent no-op.
-    expect(arbitrationDecisionId(tradeId, 10_000)).toBe(
-      arbitrationDecisionId(tradeId, 10_400),
-    );
+    expect(arbitrationDecisionId(tradeId, 10_000)).toBe(arbitrationDecisionId(tradeId, 10_400));
     const harvest = arbitrateExits(tradeId, [candidate('ENGINE_HARVEST', 10_000, 'harvest')]);
-    const protective = arbitrateExits(tradeId, [
-      candidate('APG_PROTECTIVE', 10_200, 'protective'),
-    ]);
+    const protective = arbitrateExits(tradeId, [candidate('APG_PROTECTIVE', 10_200, 'protective')]);
     expect(harvest.decisionId).toBe(protective.decisionId);
   });
 

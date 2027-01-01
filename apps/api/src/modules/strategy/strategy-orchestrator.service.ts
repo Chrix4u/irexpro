@@ -455,9 +455,7 @@ export class StrategyOrchestratorService {
       );
       const gateAccountType = gateConnection?.accountType;
       if (gateAccountType !== BrokerMode.DEMO && gateAccountType !== BrokerMode.LIVE) {
-        throw new Error(
-          `unprovable account type for connection ${session.brokerConnectionId}`,
-        );
+        throw new Error(`unprovable account type for connection ${session.brokerConnectionId}`);
       }
       const metadataEngineCode = candidate.metadata?.engineCode;
       const engineCode: EngineCode = isEngineCode(metadataEngineCode)

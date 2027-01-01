@@ -37,17 +37,12 @@ function makeConfigsRepo(rows: EngineRuntimeConfigEntity[]) {
   return {
     find: jest.fn(async ({ where }: { where: Record<string, string> }) =>
       rows.filter((r) =>
-        Object.entries(where).every(
-          ([k, v]) => (r as unknown as Record<string, string>)[k] === v,
-        ),
+        Object.entries(where).every(([k, v]) => (r as unknown as Record<string, string>)[k] === v),
       ),
     ),
     findOne: jest.fn(async ({ where }: { where: Record<string, string> }) => {
-      const hit = rows.find(
-        (r) =>
-          Object.entries(where).every(
-            ([k, v]) => (r as unknown as Record<string, string>)[k] === v,
-          ),
+      const hit = rows.find((r) =>
+        Object.entries(where).every(([k, v]) => (r as unknown as Record<string, string>)[k] === v),
       );
       // Detached copy: the guarded UPDATE must not alias the read snapshot.
       return hit ? ({ ...hit } as EngineRuntimeConfigEntity) : null;
@@ -56,10 +51,7 @@ function makeConfigsRepo(rows: EngineRuntimeConfigEntity[]) {
     save: jest.fn(async (x: Partial<EngineRuntimeConfigEntity>) => {
       if (!x.id) {
         const dupe = rows.some(
-          (r) =>
-            r.userId === x.userId &&
-            r.accountType === x.accountType &&
-            r.engine === x.engine,
+          (r) => r.userId === x.userId && r.accountType === x.accountType && r.engine === x.engine,
         );
         if (dupe) {
           const err = new Error('duplicate key') as Error & { code?: string };
@@ -93,7 +85,12 @@ function makeConfigsRepo(rows: EngineRuntimeConfigEntity[]) {
           return b;
         },
         execute: async () => {
-          const p = b.params as { userId: string; accountType: string; engine: string; revision: number };
+          const p = b.params as {
+            userId: string;
+            accountType: string;
+            engine: string;
+            revision: number;
+          };
           const row = store().find(
             (r) =>
               r.userId === p.userId &&
@@ -131,7 +128,10 @@ function makeDataSource(overrides: Record<string, unknown[]> = {}) {
 }
 
 describe('engine runtime controller (P1-1: atomic writes + authoritative status)', () => {
-  async function makeController(rows: EngineRuntimeConfigEntity[], dsOverrides: Record<string, unknown[]> = {}) {
+  async function makeController(
+    rows: EngineRuntimeConfigEntity[],
+    dsOverrides: Record<string, unknown[]> = {},
+  ) {
     const configs = makeConfigsRepo(rows);
     const dataSource = makeDataSource(dsOverrides);
     const moduleRef = await Test.createTestingModule({

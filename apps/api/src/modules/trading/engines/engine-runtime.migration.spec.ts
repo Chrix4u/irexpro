@@ -89,7 +89,9 @@ describe('engine runtime foundation migrations', () => {
       sql.find((s) => s.includes('CREATE UNIQUE INDEX engine_close_intents_trade_id_idx')),
     ).toBeDefined();
     // Partial index over unresolved intents (coordination sweeps).
-    expect(sql.find((s) => s.includes('CREATE INDEX engine_close_intents_state_idx'))).toBeDefined();
+    expect(
+      sql.find((s) => s.includes('CREATE INDEX engine_close_intents_state_idx')),
+    ).toBeDefined();
     // Rollback contract.
     const down = recorder();
     await new CreateEngineCloseIntents1799000001500().down(down.queryRunner);
