@@ -817,6 +817,12 @@ async function main() {
       "CreateExitArbitrationEvidence1799000001000",
       "CreateEngineCloseIntents1799000001500",
       "CreateEngineSlotReservations1799000002000",
+      // Scalping engines + Smart Recovery Manager (PR #1115): append-only
+      // RSE decision evidence, durable restart-safe recovery states,
+      // append-only ESE decision evidence. All new tables; additive only.
+      "CreateRseEvidence1799000003000",
+      "CreateSmartRecoveryStates1799000004000",
+      "CreateEseEvidence1799000005000",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),
