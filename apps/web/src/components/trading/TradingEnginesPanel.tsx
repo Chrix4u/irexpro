@@ -22,6 +22,7 @@ interface EngineConfigView {
   window: { allowedHarvestWindowSeconds: number[]; harvestWindowSeconds: number };
   batch: { requestedConcurrentPositions: number };
   profitTarget: { mode: string; fixedNetTarget: string; riskFraction: number; adaptiveGivebackMultiple: number };
+  lotSizing: { preference: string; fixedLots: string };
   apg: { profile: string; enabled: boolean };
   recovery: { enabled: boolean; maxRecoverySeconds: number; maxConcurrentRecovery: number };
   risk: { maxConcurrentPositions: number };
