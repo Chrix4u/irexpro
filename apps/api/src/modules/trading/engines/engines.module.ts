@@ -13,6 +13,7 @@ import { AiModule } from '../../ai/ai.module';
 import { ExecutionModule } from '../../execution/execution.module';
 import { BrokerModule } from '../../broker/broker.module';
 import { MarketDataModule } from '../../market-data/market-data.module';
+import { ApgModule } from '../apg/apg.module';
 import { RseDecisionEvidenceEntity } from './rse/rse-evidence.entity';
 import { RseEngineService } from './rse/rse-engine.service';
 import { EseDecisionEvidenceEntity } from './ese/ese-evidence.entity';
@@ -36,6 +37,7 @@ import { EngineOwnershipGuard } from './engine-ownership.guard';
     forwardRef(() => ExecutionModule),
     BrokerModule,
     MarketDataModule,
+    ApgModule,
     TypeOrmModule.forFeature([
       RseDecisionEvidenceEntity,
       EseDecisionEvidenceEntity,

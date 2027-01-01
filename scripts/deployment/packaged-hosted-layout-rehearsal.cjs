@@ -827,6 +827,7 @@ async function main() {
       // SHADOW-only evidence ledger (operating_mode CHECK-constrained to
       // SHADOW; append-only trigger). Research line, no execution surface.
       "CreateApgMicroShadowEvidence1799000006000",
+      "AddApgEnginePolicyEvidence1799000006500",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),

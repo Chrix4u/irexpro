@@ -35,7 +35,7 @@ import { EngineConcurrencyService } from '../engine-concurrency.service';
 import { ExitArbitrationService } from '../exit-arbitration.service';
 import { arbitrationDecisionId } from '../exit-arbitration-core';
 import { EngineOwnershipGuard } from '../engine-ownership.guard';
-import { RseTickWindow } from './rse-tick-window';
+import { RseTickWindow, type Tick } from './rse-tick-window';
 import { computeRseFeatures } from './rse-features';
 import {
   evaluateRseEntry,
@@ -161,6 +161,15 @@ export class RseEngineService {
       this.runtimes.set(key, rt);
     }
     return rt;
+  }
+
+  /**
+   * Recent live ticks for an owner-scoped runtime (APG micro-horizon study,
+   * §6.2 — read-only access to the window the engine actually trades on).
+   */
+  recentTicks(userId: string, accountType: 'DEMO' | 'LIVE', instrument: string): Tick[] {
+    const rt = this.runtimes.get(runtimeKey(userId, accountType, instrument));
+    return rt ? rt.window.recent(Date.now(), RSE_FEATURE_WINDOW_MS) : [];
   }
 
   status(): RseRuntimeStatus {

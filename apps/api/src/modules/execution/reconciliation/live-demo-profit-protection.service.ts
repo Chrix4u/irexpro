@@ -520,6 +520,8 @@ interface OpenAiTradeRow {
   opened_at: Date | string | null;
   is_m1_strategy: boolean;
   strategy_route: string | null;
+  /** Durable engine attribution (multi-engine runtime §7; NULL = legacy standard). */
+  engine_code: string | null;
   guarded_pullback_continuation?: boolean;
 }
 
@@ -822,6 +824,9 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
                             ? trade.strategy_route
                             : null,
                         isM1Strategy: trade.is_m1_strategy,
+                        // Multi-engine runtime (P0-6 §6.1): durable engine
+                        // attribution drives the strategy-aware APG profile.
+                        engineCode: trade.engine_code ?? null,
                         positionId: providerPositionId,
                         mark: {
                           observedAt: markTime,
@@ -877,6 +882,9 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
                             ? trade.strategy_route
                             : null,
                         isM1Strategy: trade.is_m1_strategy,
+                        // Multi-engine runtime (P0-6 §6.1): durable engine
+                        // attribution drives the strategy-aware APG profile.
+                        engineCode: trade.engine_code ?? null,
                         positionId: providerPositionId,
                         mark: {
                           observedAt: markTime,
@@ -3602,6 +3610,7 @@ export class LiveDemoProfitProtectionService implements OnModuleInit, OnModuleDe
         t.user_id,
         t.broker_connection_id,
         t.external_order_id,
+        t.engine_code,
         t.external_position_id,
         CASE
           WHEN t.external_position_id IS NULL

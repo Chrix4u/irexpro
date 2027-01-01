@@ -35,6 +35,7 @@ import { DataSource, Repository } from 'typeorm';
 import { BrokerService } from '../../broker/broker.service';
 import type { BrokerPrice } from '../../broker/interfaces/broker-adapter.interface';
 import { ProviderQuoteCandleStoreService } from '../../market-data/services/provider-quote-candle-store.service';
+import { MicroApgShadowObserverService } from '../apg/micro/micro-apg-shadow-observer.service';
 import { EngineRegistryService } from './engine-registry.service';
 import { EngineConcurrencyService } from './engine-concurrency.service';
 import { parseEngineConfig } from './engine-config-parser';
@@ -103,6 +104,8 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
   private readonly htfCache = new Map<string, RseHtfContext>();
   /** Per-session failure back-off (sessionKey → retry-not-before ms). */
   private readonly sessionBackoff = new Map<string, number>();
+  /** Peak-net tracking for the APG micro-horizon study (per tradeId). */
+  private readonly peakNetByTrade = new Map<string, string>();
 
   private readonly stats: EngineDriverStatus = {
     ticksFed: 0,
@@ -126,6 +129,7 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     private readonly rse: RseEngineService,
     private readonly ese: EseEngineService,
     private readonly recovery: SmartRecoveryManagerService,
+    private readonly microApgShadow: MicroApgShadowObserverService,
     @InjectRepository(SmartRecoveryStateEntity)
     private readonly recoveryStates: Repository<SmartRecoveryStateEntity>,
     @InjectRepository(EngineRuntimeConfigEntity)
@@ -528,6 +532,51 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
             if (action === 'HANDOFF_RECOVERY') {
               await this.registerAndManageRecovery(row, quote, parsed, nowMs);
               this.stats.handoffsRegistered += 1;
+            }
+            // P0-6 (§6.2): real tick-driven APG micro-horizon SHADOW evidence
+            // with peak-net tracking (pre-registered SPH-002 study — research
+            // only, no execution surface; the observer self-gates on
+            // IREXPRO_APG_MICRO_MODE=SHADOW and RSE ownership).
+            if (quote) {
+              const net = projectNetProfit({
+                direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
+                entryPrice: String(row.entry_price ?? '0'),
+                units: String(row.lot_size ?? '0'),
+                currentBid: quote.bid,
+                currentAsk: quote.ask,
+                commissionOpen: String(row.commission ?? '0'),
+                commissionCloseEstimate: String(row.commission ?? '0'),
+                slippageEstimate: '0',
+                financingEstimate: String(row.swap ?? '0'),
+              }).netPnl;
+              const seededPeak = this.peakNetByTrade.get(row.id) ?? String(row.max_favorable_pnl ?? '0');
+              const peak = Number(net) > Number(seededPeak) ? net : seededPeak;
+              this.peakNetByTrade.set(row.id, peak);
+              if (this.peakNetByTrade.size > 1_000) this.peakNetByTrade.clear(); // bounded
+              await this.microApgShadow
+                .observe(
+                  {
+                    tradeId: row.id,
+                    userId: row.user_id,
+                    instrument: row.instrument,
+                    engineCode: row.engine_code,
+                    direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
+                    entryPrice: String(row.entry_price ?? '0'),
+                    units: String(row.lot_size ?? '0'),
+                    stopLoss: String(row.stop_loss ?? '0'),
+                    commission: String(row.commission ?? '0'),
+                    swap: String(row.swap ?? '0'),
+                    peakNetPnl: peak,
+                    openedAt: new Date(row.opened_at),
+                  },
+                  {
+                    accountType: 'DEMO',
+                    quote: { bid: quote.bid, ask: quote.ask },
+                    ticks: this.rse.recentTicks(row.user_id, 'DEMO', row.instrument),
+                    nowMs,
+                  },
+                )
+                .catch(() => undefined);
             }
           } else {
             const candles = await this.store.getCandles(

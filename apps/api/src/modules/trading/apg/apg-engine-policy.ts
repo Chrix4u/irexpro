@@ -104,7 +104,9 @@ export function resolveApgEnginePolicy(
 /** Mode gate: a profile may only observe/execute in its allowed modes. */
 export function apgEnginePolicyModeAllowed(
   tuning: ApgEnginePolicyTuning,
-  mode: 'DISABLED' | 'SHADOW' | 'DEMO_ACTIVE',
+  mode: 'DISABLED' | 'SHADOW' | 'DEMO_ACTIVE' | 'LIVE_REVIEW_REQUIRED' | string,
 ): boolean {
+  // LIVE_REVIEW_REQUIRED (and any unknown mode) is never an execution mode —
+  // fail closed to evidence-only.
   return (tuning.allowedModes as readonly string[]).includes(mode);
 }
