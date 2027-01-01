@@ -101,7 +101,10 @@ export class EngineRuntimeController {
       researchStatus: string;
       /** Derived (P1-1): STANDARD_AI reflects the user's LIVE authorization facts; new engines are structurally LIVE-unreachable. */
       liveExecutionPossible: boolean;
-      liveExecutionBasis: 'LIVE_BROKER_AUTHORIZED' | 'NO_AUTHORIZED_LIVE_CONNECTION' | 'STRUCTURALLY_UNREACHABLE';
+      liveExecutionBasis:
+        | 'LIVE_BROKER_AUTHORIZED'
+        | 'NO_AUTHORIZED_LIVE_CONNECTION'
+        | 'STRUCTURALLY_UNREACHABLE';
       configs: Record<EngineAccountType, { enabled: boolean; config: unknown; revision: number }>;
     }>;
   }> {
@@ -234,10 +237,13 @@ export class EngineRuntimeController {
         config: nextConfig,
         revision: existing.revision + 1,
       } as QueryDeepPartialEntity<EngineRuntimeConfigEntity>)
-      .where('user_id = :userId AND account_type = :accountType AND engine = :engine AND revision = :revision', {
-        ...scope,
-        revision: existing.revision,
-      })
+      .where(
+        'user_id = :userId AND account_type = :accountType AND engine = :engine AND revision = :revision',
+        {
+          ...scope,
+          revision: existing.revision,
+        },
+      )
       .execute();
     if ((update.affected ?? 0) === 0) {
       throw new ConflictException({
@@ -303,7 +309,9 @@ export class EngineRuntimeController {
     const operatingModes = Object.fromEntries(
       ENGINE_CODES.map((c) => [c, this.registry.operatingMode(c)]),
     ) as Record<EngineCode, string>;
-    const newEngineLivePossible = (NEW_ENGINE_OPERATING_MODES as readonly string[]).includes('LIVE');
+    const newEngineLivePossible = (NEW_ENGINE_OPERATING_MODES as readonly string[]).includes(
+      'LIVE',
+    );
     return {
       accountType,
       operatingModes,
@@ -388,16 +396,17 @@ export class EngineRuntimeController {
 
     // Open-position census scoped to (user, account type) — legacy NULL rows
     // count as STANDARD_AI (engine-concurrency precedent).
-    const censusRows: Array<{ engine_code: string | null; n: string }> = await this.dataSource.query(
-      `SELECT t.engine_code, COUNT(*)::text AS n
+    const censusRows: Array<{ engine_code: string | null; n: string }> =
+      await this.dataSource.query(
+        `SELECT t.engine_code, COUNT(*)::text AS n
          FROM trading.trades t
          JOIN broker.broker_connections bc ON bc.id = t.broker_connection_id
         WHERE t.user_id = $1
           AND bc.account_type = $2
           AND t.status IN ('PENDING', 'OPEN', 'RECONCILIATION_PENDING')
         GROUP BY t.engine_code`,
-      [userId, accountType],
-    );
+        [userId, accountType],
+      );
     const openPositionsByEngine: Partial<Record<EngineCode, number>> = {};
     for (const row of censusRows) {
       const engine = (row.engine_code ?? 'STANDARD_AI') as EngineCode;

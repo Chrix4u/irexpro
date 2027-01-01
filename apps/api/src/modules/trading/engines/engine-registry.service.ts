@@ -78,7 +78,13 @@ export class EngineRegistryService {
     const byEngine = new Map(rows.map((r) => [r.engine, r]));
     return ENGINE_CODES.map((engine) => {
       const row = byEngine.get(engine) ?? null;
-      return this.resolveOne(engine, accountType, row, sessionFacts, openPositionsByEngine[engine] ?? 0);
+      return this.resolveOne(
+        engine,
+        accountType,
+        row,
+        sessionFacts,
+        openPositionsByEngine[engine] ?? 0,
+      );
     });
   }
 
