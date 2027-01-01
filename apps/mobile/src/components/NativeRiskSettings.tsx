@@ -5,6 +5,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { BrokerConnectionView } from "@irexpro/types";
+import { TradingHelp } from "./TradingHelp";
 import { api } from "../lib/api";
 import { readDailyLossMode, readLivePolicyLimits } from "./native-risk-settings.logic";
 
@@ -66,7 +67,7 @@ function RiskSettings({ broker }: { broker: BrokerConnectionView }) {
 
   return (
     <View style={styles.section} testID="native-risk-settings">
-      <Text accessibilityRole="header" style={styles.title}>Risk settings</Text>
+      <TradingHelp topic="risk" title="Risk settings" />
       <RiskRow title="Daily-loss protection" summary={lossText} onPress={() => open("loss")} />
       {live && <RiskRow title="LIVE trading policy" summary={policyText} onPress={() => open("live")} />}
       <Modal animationType="slide" transparent visible={dialog !== null} onRequestClose={close}>
@@ -74,7 +75,7 @@ function RiskSettings({ broker }: { broker: BrokerConnectionView }) {
           <View style={styles.sheet}>
             <ScrollView contentContainerStyle={styles.sheetContent}>
               <View style={styles.row}>
-                <Text accessibilityRole="header" style={[styles.title, styles.copy]}>{label}</Text>
+                <View style={styles.copy}><TradingHelp topic={dialog === "loss" ? "protection" : "livePolicy"} title={label}/></View>
                 <Button label="Close" onPress={close} />
               </View>
               <Text style={styles.summary}>{dialog === "loss" ? lossText : policyText}</Text>

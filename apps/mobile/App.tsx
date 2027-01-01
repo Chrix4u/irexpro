@@ -258,7 +258,7 @@ function AppShell() {
                 onBack={() => navigateTab('dashboard')}
               />
             )}
-            {tab === 'ai' && <AiTradingScreen />}
+            {tab === 'ai' && <AiTradingScreen onOpenReports={() => navigateTab('reports')} />}
             {tab === 'brokers' && <BrokerScreen />}
             {tab === 'live' && <LiveAccountScreen />}
             {tab === 'reports' && <ReportsScreen />}
