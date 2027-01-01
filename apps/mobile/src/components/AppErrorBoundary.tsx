@@ -1,3 +1,4 @@
+import { useThemedStyles } from "../lib/use-native-theme";
 import { Component, Fragment, type ErrorInfo, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -46,7 +47,16 @@ export default class AppErrorBoundary extends Component<
 
   render() {
     if (this.state.hasError) {
-      return (
+      return <ErrorFallback onRetry={this.retry} />;
+    }
+
+    return <Fragment key={this.state.recoveryKey}>{this.props.children}</Fragment>;
+  }
+}
+
+function ErrorFallback({onRetry}: {onRetry: () => void}) {
+  const styles = useThemedStyles(baseStyles);
+  return (
         <SafeAreaView
           style={styles.container}
           accessibilityRole="alert"
@@ -60,19 +70,15 @@ export default class AppErrorBoundary extends Component<
             accessibilityRole="button"
             accessibilityLabel="Retry iRexPro"
             style={styles.button}
-            onPress={this.retry}
+            onPress={onRetry}
           >
             <Text style={styles.buttonText}>Try again</Text>
           </Pressable>
         </SafeAreaView>
       );
-    }
-
-    return <Fragment key={this.state.recoveryKey}>{this.props.children}</Fragment>;
-  }
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
     justifyContent: 'center',

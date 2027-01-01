@@ -31,3 +31,24 @@
 .broker-overview__status { padding-top: 7px; border-top: 1px solid #34465e; }
 .broker-overview .broker-overview__note { font-size: .78rem; }
 .broker-overview .broker-overview__unavailable { padding: 14px; border: 1px solid #63748d; border-radius: 12px; }
+
+.broker-start { display: grid; gap: 1rem; }
+.broker-start__choices { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(min(100%,250px),1fr)); }
+.broker-start__choices > div { border: 1px solid var(--border-soft); border-radius: var(--radius-md); padding: 1rem; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.broker-start__choices p { margin: 0; flex: 1; }
+.broker-start__choices .btn { max-width: 100%; white-space: normal; min-height: 44px; }
+.broker-directory-overlay { padding: 12px; overscroll-behavior: contain; }
+.broker-directory.confirm-dialog { max-width: min(680px, 100%); width: 100%; max-height: min(86vh, 740px); display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.broker-directory__header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px; border-bottom: 1px solid var(--border-soft); }
+.broker-directory__header h2 { margin: 0 0 4px; font-size: 1.15rem; }
+.broker-directory__header p { margin: 0; font-size: .85rem; }
+.broker-directory__body { overflow-y: auto; overscroll-behavior: contain; padding: 18px; min-height: 0; display: grid; gap: 12px; }
+.broker-directory__list { display: grid; gap: 10px; }
+.broker-directory__row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--border-soft); border-radius: var(--radius-md); }
+.broker-directory__row img { border-radius: 12px; flex: 0 0 52px; object-fit: contain; }
+.broker-directory__row > div { flex: 1 1 150px; min-width: 0; }
+.broker-directory__row h3 { margin: 0 0 4px; font-size: 1rem; }
+.broker-directory__row p { margin: 0; overflow-wrap: anywhere; }
+.broker-directory__row a { min-height: 44px; }
+.broker-directory__steps { padding: 12px; background: var(--surface-tint); border-radius: var(--radius-md); }
+.broker-directory__steps ol { padding-inline-start: 1.25rem; line-height: 1.65; font-size: .88rem; margin-bottom: 0; }

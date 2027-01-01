@@ -1,3 +1,4 @@
+import { useThemedStyles } from "../../lib/use-native-theme";
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '@/context/auth-context';
 import { Card, SectionHeader, StatusPill, palette } from '@/components/ui';
@@ -24,6 +25,8 @@ import {
  *   or fabricated here.
  */
 export default function AccountAccessScreen({ onBack }: { onBack: () => void }) {
+  const styles = useThemedStyles(baseStyles);
+
   const { user } = useAuth();
 
   if (!user) {
@@ -109,7 +112,7 @@ export default function AccountAccessScreen({ onBack }: { onBack: () => void }) 
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: palette.bg },
   content: { padding: 20, paddingBottom: 40 },
   emptyShell: { flex: 1, backgroundColor: palette.bg, alignItems: 'center', justifyContent: 'center' },

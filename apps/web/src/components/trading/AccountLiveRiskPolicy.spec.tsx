@@ -89,10 +89,10 @@ describe("Account LIVE risk policy", () => {
     let resolve!: (value: unknown) => void;
     request.mockReturnValue(new Promise(r => { resolve = r; }));
     const { rerender } = render(<AccountLiveRiskPolicy brokerConnectionId="old" />);
-    fireEvent.click(screen.getByRole("button"));
+    fireEvent.click(screen.getByRole("button",{name:"Edit LIVE risk policy settings"}));
     rerender(<AccountLiveRiskPolicy brokerConnectionId="new" />);
     await act(async () => { resolve(view); });
-    await waitFor(() => expect(screen.getByRole("button")).toHaveAccessibleName("Edit LIVE risk policy settings"));
+    await waitFor(() => expect(screen.getByRole("button",{name:"Edit LIVE risk policy settings"})).toBeVisible());
     expect(screen.queryByLabelText("Preferred lot size")).not.toBeInTheDocument();
   });
 });

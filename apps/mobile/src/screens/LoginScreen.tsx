@@ -1,9 +1,12 @@
+import { useNativeTheme, useThemedStyles } from "../lib/use-native-theme";
+import { themeColor } from "../lib/native-theme";
 import { useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -15,11 +18,16 @@ import { useAuth } from '@/context/auth-context';
 export default function LoginScreen({
   onForgotPassword,
   onCantAccessAccount,
+  onCreateAccount,
 }: {
   onForgotPassword?: () => void;
+  onCreateAccount?: () => void;
   /** Opens the pre-auth account-appeal flow (restricted/locked accounts). */
   onCantAccessAccount?: () => void;
 }) {
+  const styles = useThemedStyles(baseStyles);
+  const theme = useNativeTheme();
+
   const { setSession } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -47,13 +55,14 @@ export default function LoginScreen({
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <Text style={styles.title}>iRexPro</Text>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+      <Text accessibilityRole="header" style={styles.title}>iRexPro</Text>
       <Text style={styles.subtitle}>Log in to your account</Text>
 
       <TextInput
         style={styles.input}
         placeholder="Email or international phone (+233...)"
-        placeholderTextColor="#6b7494"
+        placeholderTextColor={themeColor("#6b7494", "text", theme)}
         value={email}
         onChangeText={setEmail}
         autoCapitalize="none"
@@ -61,7 +70,7 @@ export default function LoginScreen({
       <TextInput
         style={styles.input}
         placeholder="Password"
-        placeholderTextColor="#6b7494"
+        placeholderTextColor={themeColor("#6b7494", "text", theme)}
         value={password}
         onChangeText={setPassword}
         secureTextEntry
@@ -91,27 +100,35 @@ export default function LoginScreen({
 
       <Pressable style={styles.button} onPress={handleLogin} disabled={loading}>
         {loading ? (
-          <ActivityIndicator color="#06231f" />
+          <ActivityIndicator color={themeColor("#06231f", "text", theme)} />
         ) : (
           <Text style={styles.buttonText}>Log in</Text>
         )}
       </Pressable>
 
+      {onCreateAccount ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Create account" accessibilityState={{disabled:loading}}
+          onPress={onCreateAccount} disabled={loading} style={styles.createAccount}>
+          <Text style={styles.createAccountText}>New to iRexPro? Create account</Text>
+        </Pressable>
+      ) : null}
       <Text style={styles.muted}>
         Your session tokens are stored with Expo SecureStore using the iOS Keychain or Android
         Keystore. They are never stored in AsyncStorage.
       </Text>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#0b1020',
-    padding: 24,
-    justifyContent: 'center',
   },
+  content: { flexGrow:1, padding:24, justifyContent:'center', width:'100%', maxWidth:650, alignSelf:'center' },
+  createAccount: { minHeight:46, alignItems:'center', justifyContent:'center', marginBottom:12, borderWidth:1, borderColor:'#14b8a6', borderRadius:10, padding:12 },
+  createAccountText: { color:'#14b8a6', fontWeight:'700', fontSize:15 },
   title: { fontSize: 28, fontWeight: '700', color: '#e8edff', marginBottom: 4 },
   subtitle: { fontSize: 15, color: '#9aa7c7', marginBottom: 24 },
   input: {

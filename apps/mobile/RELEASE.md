@@ -101,3 +101,34 @@ The `production` profile uses remote platform version management and auto-increm
 - A missing EAS project ID is represented by absence, not an empty string.
 - A malformed or placeholder project ID fails validation.
 - Actual cloud build/signing remains impossible until an authorized operator links the project and configures EAS-managed platform credentials.
+
+## GitHub Android QA update channel
+
+The GitHub **Mobile APK Preview** workflow embeds the `github-qa` update channel
+and generates `irexpro-android-update.json` from the actual, signature-verified
+APK, with the package, Android build code, version, signer, SHA-256 and size.
+Store/EAS builds do not enable this sideload channel. QA uses the existing test
+signing lineage; it is not commercial distribution.
+
+On startup and foreground return, QA checks the official repository's releases.
+Only newer published prereleases with an exact tag
+`irexpro-android-qa-v<VERSION>-build<CODE>` are eligible. The release must contain
+the exact standalone `app-release.apk` (rename the tested artifact without
+modifying bytes) and its matching `irexpro-android-update.json` from the same
+successful exact-main build. GitHub's recorded asset size and SHA-256 must match.
+A mismatch, offline response, unrelated release, draft, ZIP or older build is
+ignored. The user can choose Later. Download opens the official APK asset;
+Android—not the app—confirms and verifies the installed package/signature.
+No account tokens or identifiers go to GitHub.
+
+Before an **explicitly authorized** public QA publication, use the successful
+exact-main Mobile APK Preview artifact and the existing authorized release
+procedure. Verify CI, the APK version is higher than published builds, package,
+signer, checksum and generated manifest; create a draft prerelease containing
+the two exact standalone assets and verify GitHub asset digests before publishing.
+No GitHub Actions token write permissions are added by this mobile change.
+Do not replace
+assets on an already-published build or publish a QA/debug-signed package as
+commercial. The previous APK without this checker needs one manual installation
+of the updater-enabled APK. Production Play/App Store releases use their
+respective store mechanisms, not the QA feed.

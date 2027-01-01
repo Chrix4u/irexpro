@@ -12,7 +12,7 @@ export class CreateEngineRuntimeFoundation1799000000000 implements MigrationInte
 
   async up(q: QueryRunner): Promise<void> {
     await q.query(`CREATE TABLE trading.engine_runtime_configs (
-      id uuid PRIMARY KEY,
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id uuid NOT NULL,
       account_type varchar(8) NOT NULL CHECK (account_type IN ('DEMO', 'LIVE')),
       engine varchar(24) NOT NULL CHECK (engine IN ('STANDARD_AI', 'RAPID_SCALPING', 'EXTENDED_SCALPING')),

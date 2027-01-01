@@ -23,3 +23,7 @@ assert.match(workflow, /"\$sdkmanager" --install "cmake;\$version"/, 'Pinned CMa
 assert.match(workflow, /cmake.*--version|--version.*cmake/s, 'APK workflow must verify installed CMake binaries');
 
 console.log('mobile-apk workflow native-toolchain guard: PASS');
+
+assert.match(workflow, /EXPO_PUBLIC_ANDROID_UPDATE_CHANNEL: 'github-qa'/);
+assert.match(workflow, /node apps\/mobile\/scripts\/android-update-manifest.cjs/);
+console.log('Android QA update manifest guard: PASS');

@@ -1,3 +1,5 @@
+import { useNativeTheme, useThemedStyles } from "../lib/use-native-theme";
+import { themeColor } from "../lib/native-theme";
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Linking,
@@ -67,6 +69,9 @@ function invoiceTone(status: PerformanceFeeInvoiceView['status']) {
 }
 
 export default function PaymentsScreen() {
+  const styles = useThemedStyles(baseStyles);
+  const theme = useNativeTheme();
+
   const [summary, setSummary] = useState<PerformanceFeeSummaryView | null>(null);
   const [invoices, setInvoices] = useState<PerformanceFeeInvoiceView[]>([]);
   const [providers, setProviders] = useState<PaymentProviderInfo[]>([]);
@@ -162,7 +167,7 @@ export default function PaymentsScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void load(true)}
-            tintColor={palette.accent}
+            tintColor={themeColor(palette.accent, "text", theme)}
           />
         }
       >
@@ -422,7 +427,7 @@ export default function PaymentsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: palette.bg },
   content: { padding: 18, paddingBottom: 32 },
   hero: { marginTop: 6, marginBottom: 16 },

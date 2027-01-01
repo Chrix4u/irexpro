@@ -16,14 +16,15 @@ import type {
   AiSignalCandidate,
   StrategyResult,
 } from '../../../strategy/interfaces/strategy.interface';
-import type { AiSignalService } from '../../../ai/ai-signal.service';
-import type { ExecutionService } from '../../../execution/execution.service';
+import { AiSignalService } from '../../../ai/ai-signal.service';
+import { ExecutionService } from '../../../execution/execution.service';
 import { TradeCloseReason } from '../../../execution/entities/trade.entity';
 import { ENGINE_VERSIONS, type EngineCode } from '../engine-contracts';
-import type { EngineRegistryService } from '../engine-registry.service';
-import type { EngineConcurrencyService } from '../engine-concurrency.service';
-import type { ExitArbitrationService } from '../exit-arbitration.service';
-import type { EngineOwnershipGuard } from '../engine-ownership.guard';
+import { EngineRegistryService } from '../engine-registry.service';
+import { EngineConcurrencyService } from '../engine-concurrency.service';
+import { ExitArbitrationService } from '../exit-arbitration.service';
+import { arbitrationDecisionId } from '../exit-arbitration-core';
+import { EngineOwnershipGuard } from '../engine-ownership.guard';
 import { evaluateEseEntry, type EseCandle } from './ese-entry-policy';
 import { evaluateEseExit } from './ese-exit-policy';
 import { EseDecisionEvidenceEntity, type EseEvidenceKind } from './ese-evidence.entity';
@@ -45,6 +46,17 @@ export interface EseOpenPosition {
   engineCode: string | null;
   accountType: 'DEMO' | 'LIVE';
   windowSeconds: number;
+}
+
+function decisionIdLiveRefusal(
+  context: { userId: string; instrument: string },
+  _mode: string,
+): string {
+  return createHash('sha256')
+    .update(
+      `ese-live-refused:${context.userId}:${context.instrument}:${Math.floor(Date.now() / 1000)}`,
+    )
+    .digest('hex');
 }
 
 @Injectable()
@@ -107,8 +119,22 @@ export class EseEngineService {
   ): Promise<void> {
     const mode = this.registry.operatingMode('EXTENDED_SCALPING');
     if (mode === 'DISABLED') return;
+    // The user's preference is honored in EVERY mode (P0-2): a disabled
+    // engine observes nothing — not even SHADOW evidence.
+    if (!context.userEnabled) return;
     this.stats.entryEvaluations += 1;
     if (context.hasOpenEsePositionOnInstrument) return;
+
+    // P0-3 DEMO/LIVE isolation: ESE's authority type space has no LIVE
+    // value (I5). A LIVE account context is structurally refused — evidence
+    // only, never a dispatch — regardless of operating mode.
+    if (context.accountType !== 'DEMO') {
+      await this.record(context, decisionIdLiveRefusal(context, mode), 'ENTRY_REJECTED', {
+        failureCode: 'LIVE_ACCOUNT_STRUCTURALLY_REFUSED',
+        reason: 'ESE has no LIVE operating mode (I5): LIVE accounts never receive engine entries',
+      });
+      return;
+    }
 
     const decision = evaluateEseEntry(history);
     if (decision.outcome === 'NO_TRADE') return;
@@ -120,7 +146,6 @@ export class EseEngineService {
         `ese-entry:${context.userId}:${context.instrument}:${decision.direction}:${last.openTimeMs}`,
       )
       .digest('hex');
-
     if (mode === 'SHADOW') {
       await this.record(context, decisionId, 'ENTRY_QUALIFIED', {
         direction: decision.direction,
@@ -191,15 +216,32 @@ export class EseEngineService {
         signalId: candidate.signalId,
         outcome: result.outcome,
       });
+      // P0-4 reservation conversion/release semantics: released only on
+      // definitive pre-dispatch rejection; converted against the
+      // census-visible stamped trade when opened; RETAINED (TTL-bounded) on
+      // uncertain execution — the same-instrument admission-race check
+      // prevents double admission in the meantime.
+      const opened =
+        result.outcome === 'EXECUTION_SUCCEEDED' ||
+        result.outcome === 'EXECUTION_PENDING_CONFIRMATION';
+      if (opened) {
+        await this.concurrency
+          .convertReservationToTrade(reservation.reservationKey, context.userId, decisionId)
+          .catch(() => undefined);
+      } else {
+        await this.concurrency
+          .releaseSlot(reservation.reservationKey)
+          .catch(() => undefined);
+      }
     } catch (error) {
+      // Uncertain execution: RETAIN the reservation (fail-closed; TTL bound).
       this.stats.containedErrors += 1;
       this.logger.warn(`ESE entry dispatch contained: ${String(error)}`);
       await this.record(context, decisionId, 'CONTAINED_ERROR', {
         stage: 'DISPATCH',
         error: String(error),
+        reservationRetained: true,
       });
-    } finally {
-      await this.concurrency.releaseSlot(reservation.reservationKey).catch(() => undefined);
     }
   }
 
@@ -214,6 +256,15 @@ export class EseEngineService {
       id: position.tradeId,
       engineCode: position.engineCode,
     });
+    // P0-3 DEMO/LIVE isolation: the engine never acts on a LIVE account's
+    // position (I5 — no LIVE authority; defence in depth).
+    if (position.accountType !== 'DEMO') {
+      this.stats.containedErrors += 1;
+      this.logger.warn(
+        `ESE monitor refused LIVE position ${position.tradeId} (I5: no LIVE authority)`,
+      );
+      return 'HOLD';
+    }
 
     const evaluation = evaluateEseExit({
       direction: position.direction,
@@ -263,9 +314,10 @@ export class EseEngineService {
       });
       return 'HANDOFF_RECOVERY';
     }
-    // HARVEST
+    // HARVEST — the SINGLE durable close coordinator owns the dispatch (P0-5).
     this.stats.harvests += 1;
-    const arbitration = await this.arbitration.arbitrateAndRecord(
+    const harvestDecisionId = arbitrationDecisionId(position.tradeId, nowMs);
+    const arbitration = await this.arbitration.arbitrateAndClose(
       {
         tradeId: position.tradeId,
         userId: position.userId,
@@ -279,27 +331,32 @@ export class EseEngineService {
           rationale: evaluation.rationale,
         },
       ],
-    );
-    if (!arbitration.newlyRecorded) return 'HARVEST';
-    if (mode === 'DEMO_ACTIVE') {
-      await this.execution.closeTrade(
-        position.tradeId,
-        position.userId,
-        TradeCloseReason.AI_CLOSE_SIGNAL,
-        {
+      {
+        dispatchEnabled: mode === 'DEMO_ACTIVE',
+        closeReason: TradeCloseReason.AI_CLOSE_SIGNAL,
+        trigger: {
           source: 'AI_EXIT_ORCHESTRATOR' as const,
           reasonCode: 'ESE_HARVEST_ADAPTIVE_TARGET',
-          decisionSignalId: arbitration.decisionId,
+          decisionSignalId: harvestDecisionId,
           strategyCode: ESE_STRATEGY_CODE,
           modelVersion: ENGINE_VERSIONS.EXTENDED_SCALPING,
           decisionAt: new Date(nowMs).toISOString(),
         },
-      );
-    }
+        nowMs,
+      },
+    );
     await this.record(ctx, arbitration.decisionId, 'HARVEST', {
       tradeId: position.tradeId,
-      action: mode === 'DEMO_ACTIVE' ? 'CLOSE_DISPATCHED' : 'RECORDED_ONLY_NO_ORDER',
+      action:
+        arbitration.closeIntent.state === 'CONFIRMED'
+          ? 'CLOSE_CONFIRMED'
+          : arbitration.closeIntent.dispatched
+            ? 'CLOSE_DISPATCHED'
+            : arbitration.closeIntent.suppressedByPriority
+              ? 'SUPPRESSED_BY_PRIORITY'
+              : 'RECORDED_ONLY_NO_ORDER',
       rationale: evaluation.rationale,
+      closeIntent: arbitration.closeIntent,
     });
     return 'HARVEST';
   }
@@ -309,7 +366,9 @@ export class EseEngineService {
     nowMs: number,
     rationale: string,
   ): Promise<'HARVEST'> {
-    const arbitration = await this.arbitration.arbitrateAndRecord(
+    const mode = this.registry.operatingMode('EXTENDED_SCALPING');
+    const protectiveDecisionId = arbitrationDecisionId(position.tradeId, nowMs);
+    const arbitration = await this.arbitration.arbitrateAndClose(
       {
         tradeId: position.tradeId,
         userId: position.userId,
@@ -317,34 +376,40 @@ export class EseEngineService {
         engineCode: 'EXTENDED_SCALPING',
       },
       [{ source: 'RECOVERY_MANAGER_PROTECTIVE', raisedAtMs: nowMs, rationale }],
-    );
-    if (arbitration.newlyRecorded) {
-      const mode = this.registry.operatingMode('EXTENDED_SCALPING');
-      if (mode === 'DEMO_ACTIVE') {
-        await this.execution.closeTrade(
-          position.tradeId,
-          position.userId,
-          TradeCloseReason.PROFIT_PROTECTION,
-          {
-            source: 'BROKER_ADVERSE_PROTECTION' as const,
-            reasonCode: 'ESE_VIRTUAL_STOP_BREACH',
-            decisionSignalId: arbitration.decisionId,
-            strategyCode: ESE_STRATEGY_CODE,
-            decisionAt: new Date(nowMs).toISOString(),
-          },
-        );
-      }
-      await this.record(
-        {
-          userId: position.userId,
-          accountType: position.accountType,
-          instrument: position.instrument,
+      {
+        dispatchEnabled: mode === 'DEMO_ACTIVE',
+        closeReason: TradeCloseReason.PROFIT_PROTECTION,
+        trigger: {
+          source: 'BROKER_ADVERSE_PROTECTION' as const,
+          reasonCode: 'ESE_VIRTUAL_STOP_BREACH',
+          decisionSignalId: protectiveDecisionId,
+          strategyCode: ESE_STRATEGY_CODE,
+          decisionAt: new Date(nowMs).toISOString(),
         },
-        arbitration.decisionId,
-        'HARVEST',
-        { tradeId: position.tradeId, action: 'PROTECTIVE_CLOSE', rationale },
-      );
-    }
+        nowMs,
+      },
+    );
+    await this.record(
+      {
+        userId: position.userId,
+        accountType: position.accountType,
+        instrument: position.instrument,
+      },
+      arbitration.decisionId,
+      'HARVEST',
+      {
+        tradeId: position.tradeId,
+        action:
+          arbitration.closeIntent.state === 'CONFIRMED'
+            ? 'PROTECTIVE_CLOSE_CONFIRMED'
+            : arbitration.closeIntent.dispatched
+              ? 'PROTECTIVE_CLOSE_DISPATCHED'
+              : arbitration.closeIntent.suppressedByPriority
+                ? 'SUPPRESSED_BY_PRIORITY'
+                : 'PROTECTIVE_CLOSE_RECORDED_ONLY',
+        rationale,
+      },
+    );
     return 'HARVEST';
   }
 

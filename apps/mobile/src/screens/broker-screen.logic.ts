@@ -281,3 +281,10 @@ export function buildConnectionRequest(
     ...(apiKey.trim().length > 0 ? { apiKey: apiKey.trim() } : {}),
   };
 }
+
+/** New-customer UI visibility only. Existing saved connections and server
+ * readiness/certification are deliberately independent of this filter. */
+export function showInNewBrokerCatalog(entry: BrokerRegistryEntry): boolean {
+  return entry.id === "paper-broker" ||
+    (entry.authenticationType === "OAUTH" && entry.connectionRoutes.includes("CTRADER"));
+}

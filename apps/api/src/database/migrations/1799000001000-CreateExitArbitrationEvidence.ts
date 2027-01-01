@@ -6,7 +6,7 @@ export class CreateExitArbitrationEvidence1799000001000 implements MigrationInte
 
   async up(q: QueryRunner): Promise<void> {
     await q.query(`CREATE TABLE trading.exit_arbitration_decisions (
-      id uuid PRIMARY KEY,
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       decision_id varchar(128) NOT NULL,
       trade_id uuid NOT NULL,
       user_id uuid NOT NULL,

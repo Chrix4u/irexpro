@@ -37,3 +37,17 @@ describe('dashboard setup summary', () => {
     expect(dashboardReadiness({ ...complete, canStartTrading: false }, false)).toEqual({ label: 'Setup in progress', tone: 'info', completed: 3 });
   });
 });
+
+describe('first-time user help', () => {
+  it('makes the user guide accessible even before setup is complete', () => {
+    const partial = { ...complete, brokerConnected: false, canStartTrading: false, nextStep: 'BROKER_CONNECTION' as const };
+    render(<DashboardReadinessOverview status={partial} loading={false} />);
+    const guide = screen.getByRole('link', { name: /read the user guide/i });
+    expect(guide.getAttribute('href')).toBe('/help');
+    expect(screen.getByText(/practice with a paper or demo account/i)).toBeTruthy();
+  });
+  it('keeps help visible when setup status is unavailable', () => {
+    render(<DashboardReadinessOverview status={null} loading={false} />);
+    expect(screen.getByRole('link', { name: /read the user guide/i }).getAttribute('href')).toBe('/help');
+  });
+});

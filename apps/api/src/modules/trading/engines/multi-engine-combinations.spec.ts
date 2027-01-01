@@ -56,10 +56,11 @@ describe('all 8 engine enable/disable combinations operate concurrently without 
         fakeRepoFor({ STANDARD_AI: std, RAPID_SCALPING: rse, EXTENDED_SCALPING: ese }),
       );
       const states = svc.resolveOne;
-      const standard = svc.resolveOne('STANDARD_AI', row('STANDARD_AI', std), SESSION_OK, 1);
-      const rapid = svc.resolveOne('RAPID_SCALPING', row('RAPID_SCALPING', rse), SESSION_OK, 2);
+      const standard = svc.resolveOne('STANDARD_AI', 'DEMO', row('STANDARD_AI', std), SESSION_OK, 1);
+      const rapid = svc.resolveOne('RAPID_SCALPING', 'DEMO', row('RAPID_SCALPING', rse), SESSION_OK, 2);
       const extended = svc.resolveOne(
         'EXTENDED_SCALPING',
+        'DEMO',
         row('EXTENDED_SCALPING', ese),
         SESSION_OK,
         3,
@@ -99,6 +100,7 @@ describe('all 8 engine enable/disable combinations operate concurrently without 
         accountConcurrentCeiling: 10,
         engineConcurrentCap: 3,
         nettingInstrumentConflict: false,
+        sameInstrumentReservationConflict: false,
       });
       expect(d.allowed).toBe(true);
     }
@@ -116,6 +118,7 @@ describe('all 8 engine enable/disable combinations operate concurrently without 
         accountConcurrentCeiling: 10,
         engineConcurrentCap: 3,
         nettingInstrumentConflict: false,
+        sameInstrumentReservationConflict: false,
       });
       expect(d.allowed).toBe(false);
       expect(d.failureCode).toBe('ENGINE_CONCURRENCY_ACCOUNT_LIMIT');
@@ -137,9 +140,10 @@ describe('toggle changes during active positions (drain semantics, §10)', () =>
     const svc = new EngineRegistryService(
       fakeRepoFor({ STANDARD_AI: true, RAPID_SCALPING: false, EXTENDED_SCALPING: true }),
     );
-    const rapid = svc.resolveOne('RAPID_SCALPING', row('RAPID_SCALPING', false), SESSION_OK, 2);
+    const rapid = svc.resolveOne('RAPID_SCALPING', 'DEMO', row('RAPID_SCALPING', false), SESSION_OK, 2);
     const extended = svc.resolveOne(
       'EXTENDED_SCALPING',
+      'DEMO',
       row('EXTENDED_SCALPING', true),
       SESSION_OK,
       1,
@@ -166,6 +170,7 @@ describe('toggle changes during active positions (drain semantics, §10)', () =>
       accountConcurrentCeiling: 10,
       engineConcurrentCap: 3,
       nettingInstrumentConflict: false,
+      sameInstrumentReservationConflict: false,
     });
     expect(d.allowed).toBe(false);
     expect(d.failureCode).toBe('ENGINE_CONCURRENCY_ENGINE_DISABLED');
@@ -176,7 +181,7 @@ describe('toggle changes during active positions (drain semantics, §10)', () =>
       fakeRepoFor({ STANDARD_AI: false, RAPID_SCALPING: false, EXTENDED_SCALPING: false }),
     );
     for (const engine of ['STANDARD_AI', 'RAPID_SCALPING', 'EXTENDED_SCALPING'] as const) {
-      const state = svc.resolveOne(engine, row(engine, false), SESSION_OK, 1);
+      const state = svc.resolveOne(engine, 'DEMO', row(engine, false), SESSION_OK, 1);
       expect(state.effectiveStatus).toBe('DRAINING');
       expect(svc.newEntriesAllowed(state)).toBe(false);
     }
