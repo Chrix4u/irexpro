@@ -807,6 +807,16 @@ async function main() {
       // account is authorized for overlapping workers by this migration.
       "CreateAccountRuntimeHandover1798800000000",
       "PreserveLegacyDemoBootstrapExceptions1798800001000",
+      // Multi-engine runtime foundation (PR #1114): per-user per-account-type
+      // engine configs; additive nullable engine-ownership columns on
+      // trading.trades (+ partial indexes); append-only exit-arbitration
+      // evidence (SHADOW-safe trigger); durable trade-level close
+      // coordination intents (P0-5); engine-slot reservations with TTL.
+      // All additive; down() restores prior schema (spec-verified).
+      "CreateEngineRuntimeFoundation1799000000000",
+      "CreateExitArbitrationEvidence1799000001000",
+      "CreateEngineCloseIntents1799000001500",
+      "CreateEngineSlotReservations1799000002000",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),

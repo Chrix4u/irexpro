@@ -25,6 +25,8 @@ import { TradingSession, TradingSessionStatus } from '../execution/entities/trad
 import { AiSignalCandidate } from './interfaces/strategy.interface';
 import { Trade, TradeStatus } from '../execution/entities/trade.entity';
 import { AuditAction } from '../../common/enums/audit-action.enum';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { EngineRuntimeConfigEntity } from '../trading/engines/entities/engine-runtime-config.entity';
 
 const validCandidate = (overrides: Partial<AiSignalCandidate> = {}): AiSignalCandidate => ({
   signalId: 'sig-001',
@@ -139,11 +141,12 @@ describe('StrategyOrchestratorService', () => {
       hasActiveConnection: jest.fn().mockResolvedValue(true),
       isProductionLiveEligible: jest.fn().mockReturnValue(false),
       // Round 6 §2: best-effort logical-account-key read at intent intake.
-      // (The default connection carries NO accountType — every existing
-      // test is a DEMO-class signal, so the Round 7.1 sizing-freshness gate
-      // is never entered without an explicit per-test LIVE override.)
+      // (Multi-engine P0-2: the default connection now carries the DEMO
+      // account type the engine entry gate resolves — every existing test
+      // is a DEMO-class signal, so the gate passes with default prefs.)
       findConnectionById: jest.fn().mockResolvedValue({
         id: 'conn-1',
+        accountType: BrokerMode.DEMO,
         logicalAccountKey: 'paper-broker::demo::acct-1',
       }),
       // Round 7.1 (P1 — sizing input freshness): the ONE bounded synchronous
@@ -281,6 +284,14 @@ describe('StrategyOrchestratorService', () => {
         // authority at the seam (its own matrix lives in
         // broker-account-snapshot.service.spec.ts).
         { provide: BrokerAccountSnapshotService, useValue: snapshotMock },
+        // Multi-engine entry gate (P0-2): the engine-config repository at
+        // the seam — default resolves NO row, i.e. descriptor defaults
+        // (STANDARD_AI enabled), matching pre-gate behaviour for every
+        // existing test.
+        {
+          provide: getRepositoryToken(EngineRuntimeConfigEntity),
+          useValue: { findOne: jest.fn().mockResolvedValue(null) },
+        },
       ],
     }).compile();
 
@@ -1837,6 +1848,68 @@ describe('StrategyOrchestratorService', () => {
         'user-1',
         expect.objectContaining({ signalId: 'sig-001' }),
       );
+    });
+  });
+  // ═══════════════════════════════════════════════════════════════════════
+  // Multi-engine entry gate (P0-2) — the per-engine toggle gates the REAL
+  // entry path: disabled engines produce NO new trades (drain semantics),
+  // enabled engines flow through to sizing/risk/execution unchanged.
+  // ═══════════════════════════════════════════════════════════════════════
+  describe('multi-engine entry gate (P0-2)', () => {
+    it('rejects a STANDARD_AI signal when the user disabled Standard AI for the resolved account type', async () => {
+      const engineRepo = module.get(getRepositoryToken(EngineRuntimeConfigEntity));
+      (engineRepo.findOne as jest.Mock).mockResolvedValue({
+        userId: 'user-1',
+        accountType: 'DEMO',
+        engine: 'STANDARD_AI',
+        enabled: false,
+      });
+      const result = await service.processSignal(validCandidate());
+      expect(result.outcome).toBe('ENGINE_DISABLED');
+      expect(result.reason).toContain('STANDARD_AI');
+      expect(riskService.validateProposedTrade).not.toHaveBeenCalled();
+      expect(executionService.executeTrade).not.toHaveBeenCalled();
+    });
+
+    it('rejects an RSE signal when RAPID_SCALPING is disabled, without disturbing STANDARD_AI signals', async () => {
+      const engineRepo = module.get(getRepositoryToken(EngineRuntimeConfigEntity));
+      (engineRepo.findOne as jest.Mock).mockImplementation(
+        async ({ where }: { where: { engine: string } }) =>
+          where.engine === 'RAPID_SCALPING' ? { ...where, enabled: false } : null,
+      );
+      const rse = await service.processSignal(
+        validCandidate({
+          signalId: 'sig-rse-1',
+          strategyCode: 'external-irexpro-rse-v1',
+          metadata: { engineCode: 'RAPID_SCALPING' },
+        }),
+      );
+      expect(rse.outcome).toBe('ENGINE_DISABLED');
+      expect(riskService.validateProposedTrade).not.toHaveBeenCalled();
+
+      // STANDARD_AI default (missing row) still flows to risk.
+      (engineRepo.findOne as jest.Mock).mockResolvedValue(null);
+      const std = await service.processSignal(validCandidate());
+      expect(std.outcome).not.toBe('ENGINE_DISABLED');
+      expect(riskService.validateProposedTrade).toHaveBeenCalled();
+    });
+
+    it('fail-closes when the account type is unprovable', async () => {
+      (brokerService.findConnectionById as jest.Mock).mockResolvedValue({
+        id: 'conn-1',
+        logicalAccountKey: 'paper-broker::demo::acct-1',
+      });
+      const result = await service.processSignal(validCandidate());
+      expect(result.outcome).toBe('ENGINE_DISABLED');
+      expect(executionService.executeTrade).not.toHaveBeenCalled();
+    });
+
+    it('fail-closes when the engine-config read fails (fail-closed, never fail-open)', async () => {
+      const engineRepo = module.get(getRepositoryToken(EngineRuntimeConfigEntity));
+      (engineRepo.findOne as jest.Mock).mockRejectedValue(new Error('db down'));
+      const result = await service.processSignal(validCandidate());
+      expect(result.outcome).toBe('ENGINE_DISABLED');
+      expect(executionService.executeTrade).not.toHaveBeenCalled();
     });
   });
 });

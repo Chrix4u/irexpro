@@ -56,6 +56,18 @@ import { SharedControlRevisionService } from '../execution-authority/shared-cont
 // can never affect pipeline control flow.
 import { MetricsService } from '../metrics/metrics.service';
 import { METRIC_NAMES } from '../metrics/metric-names';
+// Multi-engine runtime (P0-2): the per-engine entry gate reads the user's
+// engine preference rows. Types/constants only — no service dependency, no
+// import cycle (the repository is resolved lazily via ModuleRef, following
+// the MetricsService precedent documented below).
+import {
+  ENGINE_DESCRIPTORS,
+  isEngineCode,
+  type EngineCode,
+} from '../trading/engines/engine-contracts';
+import { EngineRuntimeConfigEntity } from '../trading/engines/entities/engine-runtime-config.entity';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import type { Repository } from 'typeorm';
 import {
   AiSignalCandidate,
   StrategyDuplicateOfTrade,
@@ -142,6 +154,24 @@ export class StrategyOrchestratorService {
      * injection — see the metrics getter for the DI decision). */
     private readonly moduleRef: ModuleRef,
   ) {}
+
+  /**
+   * Multi-engine entry gate (P0-2): lazily resolved EngineRuntimeConfig
+   * repository. Returns null ONLY when the token is genuinely unresolvable
+   * in this context — the caller then falls back to descriptor defaults
+   * (STANDARD_AI defaults enabled, new engines default disabled: fail-closed
+   * for every engine whose authority is not explicitly provable).
+   */
+  private async resolveEngineConfigRow(): Promise<Repository<EngineRuntimeConfigEntity> | null> {
+    try {
+      return this.moduleRef.get<Repository<EngineRuntimeConfigEntity>>(
+        getRepositoryToken(EngineRuntimeConfigEntity),
+        { strict: false },
+      );
+    } catch {
+      return null;
+    }
+  }
 
   /**
    * Round 7 (P1 metrics — audit R7-audit-C A6): lazy metrics seam. Resolved
@@ -406,6 +436,57 @@ export class StrategyOrchestratorService {
     // the compiler enforces the binding completeness below).
     if (!session) {
       return { outcome: 'SESSION_INACTIVE', signalId, reason: 'No active trading session' };
+    }
+
+    // ── Gate 4.7: Multi-engine entry gate (engine registry I2/I3, P0-2) ──
+    // The per-user, per-account-type engine toggle gates NEW ENTRIES on the
+    // REAL entry path: every signal — standard pipeline AND RSE/ESE — is
+    // attributed to its engine (metadata.engineCode when legal, else
+    // STANDARD_AI) and must pass the user's preference for the RESOLVED
+    // account type before sizing, risk and dispatch. A disabled engine
+    // produces NO new trades while its existing positions keep being
+    // managed to completion by the monitoring loops (drain semantics —
+    // this gate never runs on close/modify paths). Fail-closed: an
+    // unprovable preference or account type never dispatches.
+    try {
+      const gateConnection = await this.brokerService.findConnectionById(
+        session.brokerConnectionId,
+        userId,
+      );
+      const gateAccountType = gateConnection?.accountType;
+      if (gateAccountType !== BrokerMode.DEMO && gateAccountType !== BrokerMode.LIVE) {
+        throw new Error(`unprovable account type for connection ${session.brokerConnectionId}`);
+      }
+      const metadataEngineCode = candidate.metadata?.engineCode;
+      const engineCode: EngineCode = isEngineCode(metadataEngineCode)
+        ? metadataEngineCode
+        : 'STANDARD_AI';
+      const engineConfigRow = await this.resolveEngineConfigRow().then((repo) =>
+        repo
+          ? repo.findOne({ where: { userId, accountType: gateAccountType, engine: engineCode } })
+          : null,
+      );
+      const engineUserEnabled = engineConfigRow
+        ? engineConfigRow.enabled
+        : ENGINE_DESCRIPTORS[engineCode].defaultEnabled;
+      if (!engineUserEnabled) {
+        const reason =
+          `Engine ${engineCode} is disabled by the user (${gateAccountType}) — ` +
+          'draining existing positions, no new entries';
+        this.logger.log(`Signal ${signalId} ignored: ${reason}`);
+        await this.recordIgnored(candidate, 'ENGINE_DISABLED', 'ENGINE_DISABLED_BY_USER', reason, {
+          engineCode,
+          accountType: gateAccountType,
+          drain: true,
+        });
+        return { outcome: 'ENGINE_DISABLED', signalId, reason };
+      }
+    } catch (error) {
+      // Fail closed: an unprovable engine-preference state never dispatches.
+      const reason = 'Engine entry gate could not be evaluated (fail-closed)';
+      this.logger.error(`Signal ${signalId}: engine gate error`, (error as Error).message);
+      await this.recordIgnored(candidate, 'ENGINE_DISABLED', 'ENGINE_GATE_CHECK_FAILED', reason);
+      return { outcome: 'ENGINE_DISABLED', signalId, reason };
     }
 
     let executionCandidate = candidate;
@@ -1287,6 +1368,14 @@ export class StrategyOrchestratorService {
           candidate.suggestedEntryPrice ??
           null,
         ...(candidate.metadata ?? {}),
+        // Multi-engine runtime (P0-2, §7): durable engine attribution is
+        // stamped SERVER-SIDE at intent creation — a legal metadata code
+        // passes through, everything else (including absent metadata)
+        // attributes to STANDARD_AI so every new trade is engine-attributed
+        // (per-strategy reporting truth; legacy rows stay NULL).
+        engineCode: isEngineCode(candidate.metadata?.engineCode)
+          ? (candidate.metadata!.engineCode as EngineCode)
+          : 'STANDARD_AI',
       },
       authorityGeneration,
       tradingPolicyRevision,
