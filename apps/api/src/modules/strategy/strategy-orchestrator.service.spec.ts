@@ -1850,68 +1850,66 @@ describe('StrategyOrchestratorService', () => {
       );
     });
   });
-// ═══════════════════════════════════════════════════════════════════════
-// Multi-engine entry gate (P0-2) — the per-engine toggle gates the REAL
-// entry path: disabled engines produce NO new trades (drain semantics),
-// enabled engines flow through to sizing/risk/execution unchanged.
-// ═══════════════════════════════════════════════════════════════════════
-describe('multi-engine entry gate (P0-2)', () => {
-  it('rejects a STANDARD_AI signal when the user disabled Standard AI for the resolved account type', async () => {
-    const engineRepo = module.get(getRepositoryToken(EngineRuntimeConfigEntity));
-    (engineRepo.findOne as jest.Mock).mockResolvedValue({
-      userId: 'user-1',
-      accountType: 'DEMO',
-      engine: 'STANDARD_AI',
-      enabled: false,
+  // ═══════════════════════════════════════════════════════════════════════
+  // Multi-engine entry gate (P0-2) — the per-engine toggle gates the REAL
+  // entry path: disabled engines produce NO new trades (drain semantics),
+  // enabled engines flow through to sizing/risk/execution unchanged.
+  // ═══════════════════════════════════════════════════════════════════════
+  describe('multi-engine entry gate (P0-2)', () => {
+    it('rejects a STANDARD_AI signal when the user disabled Standard AI for the resolved account type', async () => {
+      const engineRepo = module.get(getRepositoryToken(EngineRuntimeConfigEntity));
+      (engineRepo.findOne as jest.Mock).mockResolvedValue({
+        userId: 'user-1',
+        accountType: 'DEMO',
+        engine: 'STANDARD_AI',
+        enabled: false,
+      });
+      const result = await service.processSignal(validCandidate());
+      expect(result.outcome).toBe('ENGINE_DISABLED');
+      expect(result.reason).toContain('STANDARD_AI');
+      expect(riskService.validateProposedTrade).not.toHaveBeenCalled();
+      expect(executionService.executeTrade).not.toHaveBeenCalled();
     });
-    const result = await service.processSignal(validCandidate());
-    expect(result.outcome).toBe('ENGINE_DISABLED');
-    expect(result.reason).toContain('STANDARD_AI');
-    expect(riskService.validateProposedTrade).not.toHaveBeenCalled();
-    expect(executionService.executeTrade).not.toHaveBeenCalled();
-  });
 
-  it('rejects an RSE signal when RAPID_SCALPING is disabled, without disturbing STANDARD_AI signals', async () => {
-    const engineRepo = module.get(getRepositoryToken(EngineRuntimeConfigEntity));
-    (engineRepo.findOne as jest.Mock).mockImplementation(
-      async ({ where }: { where: { engine: string } }) =>
-        where.engine === 'RAPID_SCALPING'
-          ? { ...where, enabled: false }
-          : null,
-    );
-    const rse = await service.processSignal(
-      validCandidate({
-        signalId: 'sig-rse-1',
-        strategyCode: 'external-irexpro-rse-v1',
-        metadata: { engineCode: 'RAPID_SCALPING' },
-      }),
-    );
-    expect(rse.outcome).toBe('ENGINE_DISABLED');
-    expect(riskService.validateProposedTrade).not.toHaveBeenCalled();
+    it('rejects an RSE signal when RAPID_SCALPING is disabled, without disturbing STANDARD_AI signals', async () => {
+      const engineRepo = module.get(getRepositoryToken(EngineRuntimeConfigEntity));
+      (engineRepo.findOne as jest.Mock).mockImplementation(
+        async ({ where }: { where: { engine: string } }) =>
+          where.engine === 'RAPID_SCALPING' ? { ...where, enabled: false } : null,
+      );
+      const rse = await service.processSignal(
+        validCandidate({
+          signalId: 'sig-rse-1',
+          strategyCode: 'external-irexpro-rse-v1',
+          metadata: { engineCode: 'RAPID_SCALPING' },
+        }),
+      );
+      expect(rse.outcome).toBe('ENGINE_DISABLED');
+      expect(riskService.validateProposedTrade).not.toHaveBeenCalled();
 
-    // STANDARD_AI default (missing row) still flows to risk.
-    (engineRepo.findOne as jest.Mock).mockResolvedValue(null);
-    const std = await service.processSignal(validCandidate());
-    expect(std.outcome).not.toBe('ENGINE_DISABLED');
-    expect(riskService.validateProposedTrade).toHaveBeenCalled();
-  });
-
-  it('fail-closes when the account type is unprovable', async () => {
-    (brokerService.findConnectionById as jest.Mock).mockResolvedValue({
-      id: 'conn-1',
-      logicalAccountKey: 'paper-broker::demo::acct-1',
+      // STANDARD_AI default (missing row) still flows to risk.
+      (engineRepo.findOne as jest.Mock).mockResolvedValue(null);
+      const std = await service.processSignal(validCandidate());
+      expect(std.outcome).not.toBe('ENGINE_DISABLED');
+      expect(riskService.validateProposedTrade).toHaveBeenCalled();
     });
-    const result = await service.processSignal(validCandidate());
-    expect(result.outcome).toBe('ENGINE_DISABLED');
-    expect(executionService.executeTrade).not.toHaveBeenCalled();
-  });
 
-  it('fail-closes when the engine-config read fails (fail-closed, never fail-open)', async () => {
-    const engineRepo = module.get(getRepositoryToken(EngineRuntimeConfigEntity));
-    (engineRepo.findOne as jest.Mock).mockRejectedValue(new Error('db down'));
-    const result = await service.processSignal(validCandidate());
-    expect(result.outcome).toBe('ENGINE_DISABLED');
-    expect(executionService.executeTrade).not.toHaveBeenCalled();
+    it('fail-closes when the account type is unprovable', async () => {
+      (brokerService.findConnectionById as jest.Mock).mockResolvedValue({
+        id: 'conn-1',
+        logicalAccountKey: 'paper-broker::demo::acct-1',
+      });
+      const result = await service.processSignal(validCandidate());
+      expect(result.outcome).toBe('ENGINE_DISABLED');
+      expect(executionService.executeTrade).not.toHaveBeenCalled();
+    });
+
+    it('fail-closes when the engine-config read fails (fail-closed, never fail-open)', async () => {
+      const engineRepo = module.get(getRepositoryToken(EngineRuntimeConfigEntity));
+      (engineRepo.findOne as jest.Mock).mockRejectedValue(new Error('db down'));
+      const result = await service.processSignal(validCandidate());
+      expect(result.outcome).toBe('ENGINE_DISABLED');
+      expect(executionService.executeTrade).not.toHaveBeenCalled();
+    });
   });
-});
 });

@@ -33,7 +33,6 @@ class MemoryDb {
   }
 
   intentRepo() {
-    const db = this;
     return {
       create: (x: Partial<EngineCloseIntentEntity>) => x as EngineCloseIntentEntity,
       createQueryBuilder: () => {
@@ -45,33 +44,32 @@ class MemoryDb {
             return b;
           },
           getOne: async () =>
-            b.lockedTradeId ? (db.intents.get(b.lockedTradeId) ?? null) : null,
+            b.lockedTradeId ? (this.intents.get(b.lockedTradeId) ?? null) : null,
         };
         return b;
       },
       save: async (e: Partial<EngineCloseIntentEntity>) => {
         if (!e.id) {
-          if (db.intents.has(e.tradeId as string)) db.uniqueIfDuplicate();
-          e.id = 'intent-' + ++db.seq;
+          if (this.intents.has(e.tradeId as string)) this.uniqueIfDuplicate();
+          e.id = 'intent-' + ++this.seq;
           e.createdAt = new Date();
         }
         e.updatedAt = new Date();
-        db.intents.set(e.tradeId as string, e as EngineCloseIntentEntity);
+        this.intents.set(e.tradeId as string, e as EngineCloseIntentEntity);
         return e as EngineCloseIntentEntity;
       },
     };
   }
 
   decisionsRepo() {
-    const db = this;
     return {
       create: (x: Partial<ExitArbitrationDecisionEntity>) => x as ExitArbitrationDecisionEntity,
       save: async (e: Partial<ExitArbitrationDecisionEntity>) => {
-        for (const d of db.decisions.values()) {
-          if (d.decisionId === e.decisionId) db.uniqueIfDuplicate();
+        for (const d of this.decisions.values()) {
+          if (d.decisionId === e.decisionId) this.uniqueIfDuplicate();
         }
-        e.id = 'decision-' + ++db.seq;
-        db.decisions.set(e.id, e as ExitArbitrationDecisionEntity);
+        e.id = 'decision-' + ++this.seq;
+        this.decisions.set(e.id, e as ExitArbitrationDecisionEntity);
         return e as ExitArbitrationDecisionEntity;
       },
       createQueryBuilder: () => {
@@ -88,10 +86,9 @@ class MemoryDb {
   }
 
   closeIntentsRepo() {
-    const db = this;
     return {
       save: async (e: Partial<EngineCloseIntentEntity>) => {
-        db.intents.set(e.tradeId as string, e as EngineCloseIntentEntity);
+        this.intents.set(e.tradeId as string, e as EngineCloseIntentEntity);
         return e as EngineCloseIntentEntity;
       },
       createQueryBuilder: () => {
@@ -108,7 +105,7 @@ class MemoryDb {
             return b;
           },
           execute: async () => {
-            const row = b.params?.tradeId ? db.intents.get(b.params.tradeId) : undefined;
+            const row = b.params?.tradeId ? this.intents.get(b.params.tradeId) : undefined;
             if (!row || row.state === 'CONFIRMED') return { affected: 0 };
             Object.assign(row, b.patch);
             return { affected: 1 };
@@ -138,8 +135,18 @@ function makeService(db: MemoryDb, trade: Record<string, unknown>, closeBehavior
   return { service, execution };
 }
 
-const CTX = { tradeId: 'trade-1', userId: 'user-1', accountType: 'DEMO' as const, engineCode: 'RAPID_SCALPING' };
-const OPEN_RSE_TRADE = { id: 'trade-1', userId: 'user-1', status: TradeStatus.OPEN, engineCode: 'RAPID_SCALPING' };
+const CTX = {
+  tradeId: 'trade-1',
+  userId: 'user-1',
+  accountType: 'DEMO' as const,
+  engineCode: 'RAPID_SCALPING',
+};
+const OPEN_RSE_TRADE = {
+  id: 'trade-1',
+  userId: 'user-1',
+  status: TradeStatus.OPEN,
+  engineCode: 'RAPID_SCALPING',
+};
 const BASE_REQUEST = {
   dispatchEnabled: true,
   closeReason: TradeCloseReason.AI_CLOSE_SIGNAL,

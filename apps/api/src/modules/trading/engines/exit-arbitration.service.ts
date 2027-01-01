@@ -27,7 +27,13 @@
  *     the intent converges to CONFIRMED only when the trade reaches the
  *     terminal CLOSED state.
  */
-import { ConflictException, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { DomainEventBus } from '../../events/event-bus.service';
@@ -102,17 +108,14 @@ export class ExitArbitrationService implements OnModuleInit, OnModuleDestroy {
   onModuleInit(): void {
     // Broker-confirmed terminal state from ANY path (reconciliation resolves
     // a provider-observed close) converges the intent to CONFIRMED.
-    this.unsubscribeClosed = this.eventBus.subscribe(
-      DomainEventType.TRADE_CLOSED,
-      (event) => {
-        const tradeId = (event.payload as { tradeId?: unknown } | undefined)?.tradeId;
-        if (typeof tradeId === 'string' && tradeId.length > 0) {
-          void this.markConfirmed(tradeId).catch((error) => {
-            this.logger.warn(`close-intent confirm on trade.closed contained: ${String(error)}`);
-          });
-        }
-      },
-    );
+    this.unsubscribeClosed = this.eventBus.subscribe(DomainEventType.TRADE_CLOSED, (event) => {
+      const tradeId = (event.payload as { tradeId?: unknown } | undefined)?.tradeId;
+      if (typeof tradeId === 'string' && tradeId.length > 0) {
+        void this.markConfirmed(tradeId).catch((error) => {
+          this.logger.warn(`close-intent confirm on trade.closed contained: ${String(error)}`);
+        });
+      }
+    });
   }
 
   onModuleDestroy(): void {
