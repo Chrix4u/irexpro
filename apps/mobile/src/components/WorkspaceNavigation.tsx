@@ -1,7 +1,8 @@
+import appConfig from "../../app.json";
 import { useThemePreference } from "../lib/theme-preference";
 import { useThemedStyles } from "../lib/use-native-theme";
 import { useState } from "react";
-import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { darkWorkspace as c, workspaceNavigation, type WorkspaceTab } from "../lib/native-workspace";
 
@@ -64,6 +65,7 @@ export function WorkspaceNavigation({ active, wide, open, onClose, onNavigate }:
           onPress={() => { onNavigate("account"); onClose(); }}>
           <Text style={s.label}>Account & sign out</Text>
         </Pressable>
+        <Text style={s.web}>Version {appConfig.expo.version}{Platform.OS === "android" && process.env.EXPO_PUBLIC_ANDROID_UPDATE_CHANNEL === "github-qa" ? ` · QA build ${appConfig.expo.android.versionCode}` : ""}</Text>
         {linkFailed && <Text accessibilityRole="alert" style={s.error}>Could not open the browser.</Text>}
       </ScrollView>
     </View>

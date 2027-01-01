@@ -15,6 +15,11 @@ for (const label of [
   'Follow device',
   'Light mode',
   'Dark mode',
+  'iRexPro update available',
+  'Download update',
+  'Create your account',
+  'Continue to trader profile',
+  'Contact verification',
 ]) {
   assert(bundle.includes(Buffer.from(label)) || bundle.includes(Buffer.from(label, 'utf16le')),
     'Native workspace bundle missing: ' + label);

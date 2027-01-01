@@ -23,10 +23,12 @@ import {
 } from '../components/ui';
 
 export default function DashboardScreen({
+  onOpenContactVerification,
   onOpenProfile,
   onOpenEligibility,
   onOpenBroker,
 }: {
+  onOpenContactVerification: () => void;
   onOpenProfile: () => void;
   onOpenEligibility: () => void;
   onOpenBroker: () => void;
@@ -266,10 +268,16 @@ export default function DashboardScreen({
 
       <SectionHeader
         title="Account setup"
-        description="Profile, eligibility and broker connection."
+        description="Contact verification, profile, eligibility and broker connection."
       />
 
       <View style={styles.actionGrid}>
+        <QuickAction
+          kicker="VERIFY"
+          title="Contact verification"
+          description="Verify your email or phone number."
+          onPress={onOpenContactVerification}
+        />
         <QuickAction
           kicker="IDENTITY"
           title="Trader profile"

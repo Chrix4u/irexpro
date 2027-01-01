@@ -6,6 +6,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -17,8 +18,10 @@ import { useAuth } from '@/context/auth-context';
 export default function LoginScreen({
   onForgotPassword,
   onCantAccessAccount,
+  onCreateAccount,
 }: {
   onForgotPassword?: () => void;
+  onCreateAccount?: () => void;
   /** Opens the pre-auth account-appeal flow (restricted/locked accounts). */
   onCantAccessAccount?: () => void;
 }) {
@@ -52,7 +55,8 @@ export default function LoginScreen({
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <Text style={styles.title}>iRexPro</Text>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+      <Text accessibilityRole="header" style={styles.title}>iRexPro</Text>
       <Text style={styles.subtitle}>Log in to your account</Text>
 
       <TextInput
@@ -102,10 +106,17 @@ export default function LoginScreen({
         )}
       </Pressable>
 
+      {onCreateAccount ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Create account" accessibilityState={{disabled:loading}}
+          onPress={onCreateAccount} disabled={loading} style={styles.createAccount}>
+          <Text style={styles.createAccountText}>New to iRexPro? Create account</Text>
+        </Pressable>
+      ) : null}
       <Text style={styles.muted}>
         Your session tokens are stored with Expo SecureStore using the iOS Keychain or Android
         Keystore. They are never stored in AsyncStorage.
       </Text>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
@@ -114,9 +125,10 @@ const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#0b1020',
-    padding: 24,
-    justifyContent: 'center',
   },
+  content: { flexGrow:1, padding:24, justifyContent:'center', width:'100%', maxWidth:650, alignSelf:'center' },
+  createAccount: { minHeight:46, alignItems:'center', justifyContent:'center', marginBottom:12, borderWidth:1, borderColor:'#14b8a6', borderRadius:10, padding:12 },
+  createAccountText: { color:'#14b8a6', fontWeight:'700', fontSize:15 },
   title: { fontSize: 28, fontWeight: '700', color: '#e8edff', marginBottom: 4 },
   subtitle: { fontSize: 15, color: '#9aa7c7', marginBottom: 24 },
   input: {

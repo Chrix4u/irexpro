@@ -1,3 +1,4 @@
+import { AndroidUpdatePrompt } from "./src/components/AndroidUpdatePrompt";
 import { AppearanceProvider } from "./src/lib/theme-preference";
 import { useNativeTheme, useThemedStyles } from "./src/lib/use-native-theme";
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -7,6 +8,9 @@ import { AuthProvider, useAuth } from '@/context/auth-context';
 import { RealtimeProvider } from '@/context/realtime-context';
 import AppErrorBoundary from '@/components/AppErrorBoundary';
 import LoginScreen from './src/screens/LoginScreen';
+import RegisterScreen from './src/screens/RegisterScreen';
+import VerificationScreen from './src/screens/account/VerificationScreen';
+import { api } from './src/lib/api';
 import ForgotPasswordScreen from './src/screens/ForgotPasswordScreen';
 import ResetPasswordScreen from './src/screens/ResetPasswordScreen';
 import AppealScreen from './src/screens/AppealScreen';
@@ -45,7 +49,7 @@ import { parseBrokerOAuthHandoffLink } from './src/screens/broker-screen-oauth.l
  */
 
 /** Unauthenticated stack: login, forgot-password, and the pre-auth appeal. */
-type AuthScreen = 'login' | 'forgot-password' | 'appeal';
+type AuthScreen = 'login' | 'register' | 'forgot-password' | 'appeal';
 
 export default function App() {
   return <AppearanceProvider><AppContent /></AppearanceProvider>;
@@ -60,6 +64,7 @@ function AppContent() {
       <AppErrorBoundary>
         <AuthProvider>
           <AppShell />
+          <AndroidUpdatePrompt />
         </AuthProvider>
       </AppErrorBoundary>
     </SafeAreaProvider>
@@ -69,7 +74,7 @@ function AppContent() {
 function AppShell() {
   const styles = useThemedStyles(baseStyles);
 
-  const { user, loading, error, restoreSession, clearSession } = useAuth();
+  const { user, accessToken, loading, error, restoreSession, clearSession, setSession } = useAuth();
   const { width, fontScale } = useWindowDimensions();
   const wide = isWideWorkspace(width, fontScale);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -163,7 +168,16 @@ function AppShell() {
             </Pressable>
           </View>
         ) : null}
-        {authScreen === 'forgot-password' ? (
+        {authScreen === 'register' ? (
+          <RegisterScreen
+            onBack={() => setAuthScreen('login')}
+            onRegistered={(registeredUser, token) => {
+              setAuthScreen('login');
+              setTab('contact-onboarding');
+              setSession(registeredUser, token);
+            }}
+          />
+        ) : authScreen === 'forgot-password' ? (
           <ForgotPasswordScreen
             onBack={() => setAuthScreen('login')}
             onUseSmsCode={(identifier) => setPhoneResetIdentifier(identifier)}
@@ -172,6 +186,7 @@ function AppShell() {
           <AppealScreen onBack={() => setAuthScreen('login')} />
         ) : (
           <LoginScreen
+            onCreateAccount={() => setAuthScreen('register')}
             onForgotPassword={() => setAuthScreen('forgot-password')}
             onCantAccessAccount={() => setAuthScreen('appeal')}
           />
@@ -213,9 +228,21 @@ function AppShell() {
           >
             {tab === 'dashboard' && (
               <DashboardScreen
+                onOpenContactVerification={() => navigateTab('contact-onboarding')}
                 onOpenProfile={() => navigateTab('profile-onboarding')}
                 onOpenEligibility={() => navigateTab('eligibility-onboarding')}
                 onOpenBroker={() => navigateTab('brokers')}
+              />
+            )}
+            {tab === 'contact-onboarding' && (
+              <VerificationScreen
+                onBack={() => navigateTab('dashboard')}
+                backLabel="Dashboard"
+                onContinue={() => navigateTab('profile-onboarding')}
+                refreshIdentity={async () => {
+                  if (!accessToken) throw new Error('Authenticated access token is unavailable');
+                  setSession(await api.me(), accessToken);
+                }}
               />
             )}
             {tab === 'profile-onboarding' && (

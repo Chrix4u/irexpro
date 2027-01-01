@@ -14,7 +14,7 @@ export const darkWorkspace = {
 } as const;
 
 export type WorkspaceTab =
-  | "dashboard" | "profile-onboarding" | "eligibility-onboarding" | "ai"
+  | "dashboard" | "contact-onboarding" | "profile-onboarding" | "eligibility-onboarding" | "ai"
   | "brokers" | "live" | "account" | "payments" | "reports" | "profile" | "security";
 type Entry = { label: string } & (
   { tab: WorkspaceTab; href?: never } | { href: string; tab?: never }
@@ -32,6 +32,7 @@ export const workspaceNavigation: { label: string; items: Entry[] }[] = [
   ] },
   { label: "Account", items: [
     { label: "My Profile", tab: "profile" },
+    { label: "Contact verification", tab: "contact-onboarding" },
     { label: "Broker Account", tab: "brokers" },
     { label: "Security", tab: "security" },
     { label: "Fees & Payments", tab: "payments" },
@@ -39,6 +40,6 @@ export const workspaceNavigation: { label: string; items: Entry[] }[] = [
 ];
 
 export const workspaceTitle = (tab: WorkspaceTab) =>
-  workspaceNavigation.flatMap(group => group.items).find(item => item.tab === tab)?.label ?? "Account";
+  tab === "contact-onboarding" ? "Verify contact" : workspaceNavigation.flatMap(group => group.items).find(item => item.tab === tab)?.label ?? "Account";
 
 export const isWideWorkspace = (width: number, fontScale: number) => width >= 768 && fontScale <= 1.3;
