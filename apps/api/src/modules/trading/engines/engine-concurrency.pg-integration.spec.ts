@@ -21,10 +21,7 @@ describe('engine concurrency coordinator (real PostgreSQL, P0-4)', () => {
   let reservations: Repository<EngineSlotReservationEntity>;
 
   beforeAll(async () => {
-    if (
-      process.env.NODE_ENV !== 'test' ||
-      process.env.DB_NAME !== 'irexpro_risk_concurrency'
-    ) {
+    if (process.env.NODE_ENV !== 'test' || process.env.DB_NAME !== 'irexpro_risk_concurrency') {
       throw new Error('Engine concurrency integration requires the disposable CI database');
     }
     db = new DataSource({
@@ -80,14 +77,16 @@ describe('engine concurrency coordinator (real PostgreSQL, P0-4)', () => {
   const USER = randomUUID();
   const LAK = 'broker::demo::acct-concurrency';
 
-  async function insertOpenTrade(overrides: Partial<{
-    user_id: string;
-    logical_account_key: string;
-    instrument: string;
-    engine_code: string | null;
-    status: string;
-    entry_decision_id: string;
-  }> = {}) {
+  async function insertOpenTrade(
+    overrides: Partial<{
+      user_id: string;
+      logical_account_key: string;
+      instrument: string;
+      engine_code: string | null;
+      status: string;
+      entry_decision_id: string;
+    }> = {},
+  ) {
     await db.query(
       `INSERT INTO trading.trades (id, user_id, logical_account_key, instrument, status, entry_decision_id, engine_code)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
@@ -103,7 +102,9 @@ describe('engine concurrency coordinator (real PostgreSQL, P0-4)', () => {
     );
   }
 
-  function reserveRequest(overrides: Partial<Parameters<EngineConcurrencyService['reserveSlot']>[0]> = {}) {
+  function reserveRequest(
+    overrides: Partial<Parameters<EngineConcurrencyService['reserveSlot']>[0]> = {},
+  ) {
     return {
       userId: USER,
       logicalAccountKey: LAK,
@@ -149,9 +150,7 @@ describe('engine concurrency coordinator (real PostgreSQL, P0-4)', () => {
     );
     const [a, b] = await Promise.all([
       service.reserveSlot(reserveRequest()),
-      service.reserveSlot(
-        reserveRequest({ userId: userB, logicalAccountKey: lakB }),
-      ),
+      service.reserveSlot(reserveRequest({ userId: userB, logicalAccountKey: lakB })),
     ]);
     expect(a.decision.allowed).toBe(true);
     expect(b.decision.allowed).toBe(true);
@@ -159,13 +158,9 @@ describe('engine concurrency coordinator (real PostgreSQL, P0-4)', () => {
 
   it('netting accounts: a LEGACY NULL-ownership position on the instrument blocks a new engine (fail-closed)', async () => {
     await insertOpenTrade({ engine_code: null, instrument: 'EURUSD' });
-    const denied = await service.reserveSlot(
-      reserveRequest({ positionAccountingMode: 'NETTING' }),
-    );
+    const denied = await service.reserveSlot(reserveRequest({ positionAccountingMode: 'NETTING' }));
     expect(denied.decision.allowed).toBe(false);
-    expect(denied.decision.failureCode).toBe(
-      'ENGINE_CONCURRENCY_NETTING_INSTRUMENT_CONFLICT',
-    );
+    expect(denied.decision.failureCode).toBe('ENGINE_CONCURRENCY_NETTING_INSTRUMENT_CONFLICT');
     // HEDGING accounts admit it (positions independently controllable).
     const hedging = await service.reserveSlot(reserveRequest());
     expect(hedging.decision.allowed).toBe(true);
@@ -173,13 +168,9 @@ describe('engine concurrency coordinator (real PostgreSQL, P0-4)', () => {
 
   it('UNKNOWN position-accounting mode is treated as netting (fail-closed)', async () => {
     await insertOpenTrade({ engine_code: null, instrument: 'EURUSD' });
-    const denied = await service.reserveSlot(
-      reserveRequest({ positionAccountingMode: 'UNKNOWN' }),
-    );
+    const denied = await service.reserveSlot(reserveRequest({ positionAccountingMode: 'UNKNOWN' }));
     expect(denied.decision.allowed).toBe(false);
-    expect(denied.decision.failureCode).toBe(
-      'ENGINE_CONCURRENCY_NETTING_INSTRUMENT_CONFLICT',
-    );
+    expect(denied.decision.failureCode).toBe('ENGINE_CONCURRENCY_NETTING_INSTRUMENT_CONFLICT');
   });
 
   it('engine cap (default 3) enforced against real open-position census', async () => {

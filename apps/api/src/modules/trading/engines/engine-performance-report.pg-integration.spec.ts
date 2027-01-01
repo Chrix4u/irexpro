@@ -17,10 +17,7 @@ describe('engine performance report (real PostgreSQL, P1-2)', () => {
   let user: string;
 
   beforeAll(async () => {
-    if (
-      process.env.NODE_ENV !== 'test' ||
-      process.env.DB_NAME !== 'irexpro_risk_concurrency'
-    ) {
+    if (process.env.NODE_ENV !== 'test' || process.env.DB_NAME !== 'irexpro_risk_concurrency') {
       throw new Error('Report integration requires the disposable CI database');
     }
     db = new DataSource({
@@ -144,10 +141,38 @@ describe('engine performance report (real PostgreSQL, P1-2)', () => {
   it('TRUE equity-curve max drawdown: +100, −30, +10, −80 → drawdown 100 (not the worst trade 80)', async () => {
     const conn = await seedConnection('DEMO');
     const t = (n: number, d: string) => new Date(`2026-12-01T10:${d}:00Z`);
-    await seedTrade({ connectionId: conn, engineCode: 'RAPID_SCALPING', status: 'CLOSED', pnl: 100, commission: 1, closedAt: t(0, '00') });
-    await seedTrade({ connectionId: conn, engineCode: 'RAPID_SCALPING', status: 'CLOSED', pnl: -30, commission: 1, closedAt: t(0, '01') });
-    await seedTrade({ connectionId: conn, engineCode: 'RAPID_SCALPING', status: 'CLOSED', pnl: 10, commission: 1, closedAt: t(0, '02') });
-    await seedTrade({ connectionId: conn, engineCode: 'RAPID_SCALPING', status: 'CLOSED', pnl: -80, commission: 1, closedAt: t(0, '03') });
+    await seedTrade({
+      connectionId: conn,
+      engineCode: 'RAPID_SCALPING',
+      status: 'CLOSED',
+      pnl: 100,
+      commission: 1,
+      closedAt: t(0, '00'),
+    });
+    await seedTrade({
+      connectionId: conn,
+      engineCode: 'RAPID_SCALPING',
+      status: 'CLOSED',
+      pnl: -30,
+      commission: 1,
+      closedAt: t(0, '01'),
+    });
+    await seedTrade({
+      connectionId: conn,
+      engineCode: 'RAPID_SCALPING',
+      status: 'CLOSED',
+      pnl: 10,
+      commission: 1,
+      closedAt: t(0, '02'),
+    });
+    await seedTrade({
+      connectionId: conn,
+      engineCode: 'RAPID_SCALPING',
+      status: 'CLOSED',
+      pnl: -80,
+      commission: 1,
+      closedAt: t(0, '03'),
+    });
     // Curve: 100 → 70 → 80 → 0. Peak 100, trough 0 → true max drawdown 100.
     // (The old MIN(pnl) metric would have reported 80.)
     const report = (await service.report({ userId: user, accountType: 'DEMO' })) as {
@@ -161,7 +186,11 @@ describe('engine performance report (real PostgreSQL, P1-2)', () => {
   it('floating P&L is UNKNOWN (null) without live marks — never zero; counts still reported', async () => {
     const conn = await seedConnection('DEMO');
     await seedTrade({ connectionId: conn, engineCode: 'RAPID_SCALPING', status: 'OPEN' });
-    await seedTrade({ connectionId: conn, engineCode: 'EXTENDED_SCALPING', status: 'RECONCILIATION_PENDING' });
+    await seedTrade({
+      connectionId: conn,
+      engineCode: 'EXTENDED_SCALPING',
+      status: 'RECONCILIATION_PENDING',
+    });
     const report = (await service.report({ userId: user })) as {
       rows: Array<{
         engine: string;
@@ -188,8 +217,16 @@ describe('engine performance report (real PostgreSQL, P1-2)', () => {
 
   it('floating P&L is reported when live marks exist for every open trade', async () => {
     const conn = await seedConnection('DEMO');
-    const t1 = await seedTrade({ connectionId: conn, engineCode: 'RAPID_SCALPING', status: 'OPEN' });
-    const t2 = await seedTrade({ connectionId: conn, engineCode: 'RAPID_SCALPING', status: 'OPEN' });
+    const t1 = await seedTrade({
+      connectionId: conn,
+      engineCode: 'RAPID_SCALPING',
+      status: 'OPEN',
+    });
+    const t2 = await seedTrade({
+      connectionId: conn,
+      engineCode: 'RAPID_SCALPING',
+      status: 'OPEN',
+    });
     const report = (await service.report({
       userId: user,
       liveNetByTradeId: new Map([
@@ -206,9 +243,29 @@ describe('engine performance report (real PostgreSQL, P1-2)', () => {
     const demoUsd = await seedConnection('DEMO');
     const demoEur = await seedConnection('DEMO');
     const liveUsd = await seedConnection('LIVE');
-    await seedTrade({ connectionId: demoUsd, engineCode: 'STANDARD_AI', status: 'CLOSED', pnl: 100, commission: 2, swap: 1 });
-    await seedTrade({ connectionId: demoEur, engineCode: 'STANDARD_AI', status: 'CLOSED', pnl: 50, commission: 1, currency: 'EUR' });
-    await seedTrade({ connectionId: liveUsd, engineCode: 'STANDARD_AI', status: 'CLOSED', pnl: 200, commission: 5 });
+    await seedTrade({
+      connectionId: demoUsd,
+      engineCode: 'STANDARD_AI',
+      status: 'CLOSED',
+      pnl: 100,
+      commission: 2,
+      swap: 1,
+    });
+    await seedTrade({
+      connectionId: demoEur,
+      engineCode: 'STANDARD_AI',
+      status: 'CLOSED',
+      pnl: 50,
+      commission: 1,
+      currency: 'EUR',
+    });
+    await seedTrade({
+      connectionId: liveUsd,
+      engineCode: 'STANDARD_AI',
+      status: 'CLOSED',
+      pnl: 200,
+      commission: 5,
+    });
     const report = (await service.report({ userId: user })) as {
       rows: Array<{
         engine: string;
@@ -233,8 +290,17 @@ describe('engine performance report (real PostgreSQL, P1-2)', () => {
 
   it('recovery stats reconcile to CONFIRMED executions only', async () => {
     const conn = await seedConnection('DEMO');
-    const closedHarvest = await seedTrade({ connectionId: conn, engineCode: 'RAPID_SCALPING', status: 'CLOSED', pnl: 4 });
-    const stillOpenHarvest = await seedTrade({ connectionId: conn, engineCode: 'RAPID_SCALPING', status: 'OPEN' });
+    const closedHarvest = await seedTrade({
+      connectionId: conn,
+      engineCode: 'RAPID_SCALPING',
+      status: 'CLOSED',
+      pnl: 4,
+    });
+    const stillOpenHarvest = await seedTrade({
+      connectionId: conn,
+      engineCode: 'RAPID_SCALPING',
+      status: 'OPEN',
+    });
     for (const [tradeId, state] of [
       [closedHarvest, 'HARVESTED'],
       [stillOpenHarvest, 'HARVESTED'],

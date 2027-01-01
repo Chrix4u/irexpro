@@ -10,14 +10,10 @@ export class AddApgEnginePolicyEvidence1799000006500 implements MigrationInterfa
   name = 'AddApgEnginePolicyEvidence1799000006500';
 
   async up(q: QueryRunner): Promise<void> {
-    await q.query(
-      `ALTER TABLE trading.apg_decision_evidence ADD COLUMN engine_policy jsonb NULL`,
-    );
+    await q.query(`ALTER TABLE trading.apg_decision_evidence ADD COLUMN engine_policy jsonb NULL`);
   }
 
   async down(q: QueryRunner): Promise<void> {
-    await q.query(
-      `ALTER TABLE trading.apg_decision_evidence DROP COLUMN IF EXISTS engine_policy`,
-    );
+    await q.query(`ALTER TABLE trading.apg_decision_evidence DROP COLUMN IF EXISTS engine_policy`);
   }
 }

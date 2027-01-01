@@ -56,8 +56,20 @@ describe('all 8 engine enable/disable combinations operate concurrently without 
         fakeRepoFor({ STANDARD_AI: std, RAPID_SCALPING: rse, EXTENDED_SCALPING: ese }),
       );
       const states = svc.resolveOne;
-      const standard = svc.resolveOne('STANDARD_AI', 'DEMO', row('STANDARD_AI', std), SESSION_OK, 1);
-      const rapid = svc.resolveOne('RAPID_SCALPING', 'DEMO', row('RAPID_SCALPING', rse), SESSION_OK, 2);
+      const standard = svc.resolveOne(
+        'STANDARD_AI',
+        'DEMO',
+        row('STANDARD_AI', std),
+        SESSION_OK,
+        1,
+      );
+      const rapid = svc.resolveOne(
+        'RAPID_SCALPING',
+        'DEMO',
+        row('RAPID_SCALPING', rse),
+        SESSION_OK,
+        2,
+      );
       const extended = svc.resolveOne(
         'EXTENDED_SCALPING',
         'DEMO',
@@ -140,7 +152,13 @@ describe('toggle changes during active positions (drain semantics, §10)', () =>
     const svc = new EngineRegistryService(
       fakeRepoFor({ STANDARD_AI: true, RAPID_SCALPING: false, EXTENDED_SCALPING: true }),
     );
-    const rapid = svc.resolveOne('RAPID_SCALPING', 'DEMO', row('RAPID_SCALPING', false), SESSION_OK, 2);
+    const rapid = svc.resolveOne(
+      'RAPID_SCALPING',
+      'DEMO',
+      row('RAPID_SCALPING', false),
+      SESSION_OK,
+      2,
+    );
     const extended = svc.resolveOne(
       'EXTENDED_SCALPING',
       'DEMO',

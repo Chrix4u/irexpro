@@ -41,13 +41,16 @@ import { EngineConcurrencyService } from './engine-concurrency.service';
 import { parseEngineConfig } from './engine-config-parser';
 import type { EngineCode } from './engine-contracts';
 import { RseEngineService } from './rse/rse-engine.service';
-import type { RseOpenPosition, RseQuote } from './rse/rse-engine.service';
+import type { RseOpenPosition } from './rse/rse-engine.service';
 import type { RseHtfContext } from './rse/rse-entry-policy';
-import { evaluateRseEntry, RSE_ENTRY_POLICY_DEFAULTS, RSE_NEUTRAL_HTF } from './rse/rse-entry-policy';
+import {
+  evaluateRseEntry,
+  RSE_ENTRY_POLICY_DEFAULTS,
+  RSE_NEUTRAL_HTF,
+} from './rse/rse-entry-policy';
 import { computeRseFeatures } from './rse/rse-features';
 import { projectNetProfit } from './net-profit-cost-model';
 import { EseEngineService } from './ese/ese-engine.service';
-import type { EseOpenPosition } from './ese/ese-engine.service';
 import type { EseCandle } from './ese/ese-entry-policy';
 import { SmartRecoveryManagerService } from './recovery/smart-recovery-manager.service';
 import type { RecoveryManagedPosition } from './recovery/smart-recovery-manager.service';
@@ -163,7 +166,10 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
   }
 
   status(): EngineDriverStatus {
-    return { ...this.stats, activeSessions: this.sessionBackoff.size >= 0 ? this.stats.activeSessions : 0 };
+    return {
+      ...this.stats,
+      activeSessions: this.sessionBackoff.size >= 0 ? this.stats.activeSessions : 0,
+    };
   }
 
   // ── session discovery (authoritative, account-typed) ─────────────────────
@@ -494,12 +500,13 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
         try {
           const quote = await this.freshQuote(session, row.instrument);
           const configRow = await this.engineConfigs.findOne({
-            where: { userId: row.user_id, accountType: 'DEMO', engine: row.engine_code as EngineCode },
+            where: {
+              userId: row.user_id,
+              accountType: 'DEMO',
+              engine: row.engine_code as EngineCode,
+            },
           });
-          const parsed = parseEngineConfig(
-            row.engine_code as EngineCode,
-            configRow?.config ?? {},
-          );
+          const parsed = parseEngineConfig(row.engine_code as EngineCode, configRow?.config ?? {});
           if (row.engine_code === 'RAPID_SCALPING') {
             const action = await this.rse.monitorPosition(
               {
@@ -549,7 +556,8 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
                 slippageEstimate: '0',
                 financingEstimate: String(row.swap ?? '0'),
               }).netPnl;
-              const seededPeak = this.peakNetByTrade.get(row.id) ?? String(row.max_favorable_pnl ?? '0');
+              const seededPeak =
+                this.peakNetByTrade.get(row.id) ?? String(row.max_favorable_pnl ?? '0');
               const peak = Number(net) > Number(seededPeak) ? net : seededPeak;
               this.peakNetByTrade.set(row.id, peak);
               if (this.peakNetByTrade.size > 1_000) this.peakNetByTrade.clear(); // bounded
@@ -653,7 +661,11 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
           row.instrument as string,
         );
         const configRow = await this.engineConfigs.findOne({
-          where: { userId: row.user_id as string, accountType: 'DEMO', engine: state.engine as EngineCode },
+          where: {
+            userId: row.user_id as string,
+            accountType: 'DEMO',
+            engine: state.engine as EngineCode,
+          },
         });
         const parsed = parseEngineConfig(state.engine as EngineCode, configRow?.config ?? {});
         await this.registerAndManageRecovery(
@@ -667,9 +679,7 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
         this.stats.recoveryManaged += 1;
       } catch (error) {
         this.stats.containedErrors += 1;
-        this.logger.warn(
-          `recovery sweep contained for trade ${state.tradeId}: ${String(error)}`,
-        );
+        this.logger.warn(`recovery sweep contained for trade ${state.tradeId}: ${String(error)}`);
       }
     }
   }
@@ -697,7 +707,8 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     windowElapsedAt?: Date,
   ): Promise<void> {
     const openedAtMs = new Date(row.opened_at).getTime();
-    const elapsed = windowElapsedAt ?? new Date(openedAtMs + parsed.window.harvestWindowSeconds * 1000);
+    const elapsed =
+      windowElapsedAt ?? new Date(openedAtMs + parsed.window.harvestWindowSeconds * 1000);
     const netPnl = quote
       ? projectNetProfit({
           direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
@@ -756,7 +767,11 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     maxAdversePnl: number,
   ): 'STILL_VALID' | 'WEAKENED' | 'INVALIDATED' {
     // Deep adverse excursion beyond a protective multiple invalidates.
-    if (maxAdversePnl < 0 && Math.abs(maxAdversePnl) > 3 * Math.abs(Number(row.entry_price ?? 0) - Number(row.stop_loss ?? 0))) {
+    if (
+      maxAdversePnl < 0 &&
+      Math.abs(maxAdversePnl) >
+        3 * Math.abs(Number(row.entry_price ?? 0) - Number(row.stop_loss ?? 0))
+    ) {
       return 'INVALIDATED';
     }
     return 'WEAKENED';

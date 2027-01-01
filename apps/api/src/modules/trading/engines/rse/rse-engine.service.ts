@@ -183,10 +183,7 @@ export class RseEngineService {
           .map(([, rt]) => rt);
         const ticks = rts.reduce((n, rt) => n + rt.window.size, 0);
         const stale = rts.length > 0 && rts.every((rt) => rt.window.isStale(Date.now()));
-        const cooldownUntilMs = rts.reduce(
-          (n, rt) => Math.max(n, rt.cooldownUntilMs),
-          0,
-        );
+        const cooldownUntilMs = rts.reduce((n, rt) => Math.max(n, rt.cooldownUntilMs), 0);
         return { instrument, ticks, stale, cooldownUntilMs };
       }),
       stats: { ...this.stats },
@@ -415,9 +412,7 @@ export class RseEngineService {
           .convertReservationToTrade(reservation.reservationKey, context.userId, decisionId)
           .catch(() => undefined); // retained on failure: TTL backstop
       } else {
-        await this.concurrency
-          .releaseSlot(reservation.reservationKey)
-          .catch(() => undefined);
+        await this.concurrency.releaseSlot(reservation.reservationKey).catch(() => undefined);
       }
     } catch (error) {
       // Uncertain execution (the pipeline may have dispatched): RETAIN the

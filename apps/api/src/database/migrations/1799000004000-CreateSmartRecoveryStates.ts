@@ -20,8 +20,12 @@ export class CreateSmartRecoveryStates1799000004000 implements MigrationInterfac
       created_at timestamptz NOT NULL DEFAULT now(),
       updated_at timestamptz NOT NULL DEFAULT now()
     )`);
-    await q.query(`CREATE UNIQUE INDEX recovery_state_trade_idx ON trading.smart_recovery_states (trade_id)`);
-    await q.query(`CREATE INDEX recovery_state_engine_idx ON trading.smart_recovery_states (engine, state)`);
+    await q.query(
+      `CREATE UNIQUE INDEX recovery_state_trade_idx ON trading.smart_recovery_states (trade_id)`,
+    );
+    await q.query(
+      `CREATE INDEX recovery_state_engine_idx ON trading.smart_recovery_states (engine, state)`,
+    );
   }
 
   async down(q: QueryRunner): Promise<void> {
