@@ -1906,6 +1906,59 @@ describe('multi-engine entry gate (P0-2)', () => {
     expect(executionService.executeTrade).not.toHaveBeenCalled();
   });
 
+  // P0-2: ALL EIGHT engine enable/disable combinations proven through the
+  // REAL runtime entry path (processSignal) — one standard signal, one RSE
+  // signal and one ESE signal per combination, each gated exactly by its
+  // own engine's preference, independently of the others.
+  it.each([
+    [false, false, false],
+    [true, false, false],
+    [false, true, false],
+    [false, false, true],
+    [true, true, false],
+    [true, false, true],
+    [false, true, true],
+    [true, true, true],
+  ])(
+    'real-path gate matrix STANDARD=%s RSE=%s ESE=%s',
+    async (std, rse, ese) => {
+      const engineRepo = module.get(getRepositoryToken(EngineRuntimeConfigEntity));
+      (engineRepo.findOne as jest.Mock).mockImplementation(
+        async ({ where }: { where: { engine: string } }) => ({
+          ...where,
+          enabled:
+            where.engine === 'STANDARD_AI'
+              ? std
+              : where.engine === 'RAPID_SCALPING'
+                ? rse
+                : ese,
+        }),
+      );
+      const stdSignal = await service.processSignal(validCandidate({ signalId: 'sig-m-std' }));
+      expect(stdSignal.outcome === 'ENGINE_DISABLED').toBe(!std);
+      const rseSignal = await service.processSignal(
+        validCandidate({
+          signalId: 'sig-m-rse',
+          strategyCode: 'external-irexpro-rse-v1',
+          metadata: { engineCode: 'RAPID_SCALPING' },
+        }),
+      );
+      expect(rseSignal.outcome === 'ENGINE_DISABLED').toBe(!rse);
+      const eseSignal = await service.processSignal(
+        validCandidate({
+          signalId: 'sig-m-ese',
+          strategyCode: 'external-irexpro-ese-v1',
+          metadata: { engineCode: 'EXTENDED_SCALPING' },
+        }),
+      );
+      expect(eseSignal.outcome === 'ENGINE_DISABLED').toBe(!ese);
+      // Independence: exactly the disabled engines are gated.
+      expect(stdSignal.outcome === 'ENGINE_DISABLED').toBe(false === std);
+      expect(rseSignal.outcome === 'ENGINE_DISABLED').toBe(false === rse);
+      expect(eseSignal.outcome === 'ENGINE_DISABLED').toBe(false === ese);
+    },
+  );
+
   it('fail-closes when the engine-config read fails (fail-closed, never fail-open)', async () => {
     const engineRepo = module.get(getRepositoryToken(EngineRuntimeConfigEntity));
     (engineRepo.findOne as jest.Mock).mockRejectedValue(new Error('db down'));

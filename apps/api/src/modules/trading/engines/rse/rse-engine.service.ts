@@ -26,14 +26,15 @@ import type {
   AiSignalCandidate,
   StrategyResult,
 } from '../../../strategy/interfaces/strategy.interface';
-import type { AiSignalService } from '../../../ai/ai-signal.service';
-import type { ExecutionService } from '../../../execution/execution.service';
+import { AiSignalService } from '../../../ai/ai-signal.service';
+import { ExecutionService } from '../../../execution/execution.service';
 import { TradeCloseReason } from '../../../execution/entities/trade.entity';
 import { ENGINE_VERSIONS, type EngineCode } from '../engine-contracts';
-import type { EngineRegistryService } from '../engine-registry.service';
-import type { EngineConcurrencyService } from '../engine-concurrency.service';
-import type { ExitArbitrationService } from '../exit-arbitration.service';
-import type { EngineOwnershipGuard } from '../engine-ownership.guard';
+import { EngineRegistryService } from '../engine-registry.service';
+import { EngineConcurrencyService } from '../engine-concurrency.service';
+import { ExitArbitrationService } from '../exit-arbitration.service';
+import { arbitrationDecisionId } from '../exit-arbitration-core';
+import { EngineOwnershipGuard } from '../engine-ownership.guard';
 import { RseTickWindow } from './rse-tick-window';
 import { computeRseFeatures } from './rse-features';
 import {
@@ -84,6 +85,16 @@ interface InstrumentRuntime {
   lastEvalMs: number;
   cooldownUntilMs: number;
   lastDecisionId: string | null;
+}
+
+/**
+ * Owner-scoped runtime key (P0-4): tick windows, evaluation cadence and
+ * cooldowns are per (user, account type, instrument) — never shared across
+ * accounts. The previous instrument-only keying let two accounts' ticks
+ * contaminate each other's windows and cooldowns.
+ */
+function runtimeKey(userId: string, accountType: string, instrument: string): string {
+  return `${userId}:${accountType}:${instrument}`;
 }
 
 export interface RseRuntimeStatus {
@@ -138,8 +149,8 @@ export class RseEngineService {
       .slice(0, 8);
   }
 
-  private runtime(instrument: string): InstrumentRuntime {
-    let rt = this.runtimes.get(instrument);
+  private runtime(key: string): InstrumentRuntime {
+    let rt = this.runtimes.get(key);
     if (!rt) {
       rt = {
         window: new RseTickWindow(RSE_TICK_CAPACITY, RSE_STALE_FEED_MS),
@@ -147,7 +158,7 @@ export class RseEngineService {
         cooldownUntilMs: 0,
         lastDecisionId: null,
       };
-      this.runtimes.set(instrument, rt);
+      this.runtimes.set(key, rt);
     }
     return rt;
   }
@@ -157,13 +168,17 @@ export class RseEngineService {
       engine: 'RAPID_SCALPING',
       operatingMode: this.registry.operatingMode('RAPID_SCALPING'),
       instruments: this.instruments().map((instrument) => {
-        const rt = this.runtime(instrument);
-        return {
-          instrument,
-          ticks: rt.window.size,
-          stale: rt.window.isStale(Date.now()),
-          cooldownUntilMs: rt.cooldownUntilMs,
-        };
+        // Aggregate across every owner-scoped runtime for the instrument.
+        const rts = [...this.runtimes.entries()]
+          .filter(([key]) => key.endsWith(`:${instrument}`))
+          .map(([, rt]) => rt);
+        const ticks = rts.reduce((n, rt) => n + rt.window.size, 0);
+        const stale = rts.length > 0 && rts.every((rt) => rt.window.isStale(Date.now()));
+        const cooldownUntilMs = rts.reduce(
+          (n, rt) => Math.max(n, rt.cooldownUntilMs),
+          0,
+        );
+        return { instrument, ticks, stale, cooldownUntilMs };
       }),
       stats: { ...this.stats },
     };
@@ -190,8 +205,13 @@ export class RseEngineService {
   ): Promise<void> {
     const mode = this.registry.operatingMode('RAPID_SCALPING');
     if (mode === 'DISABLED') return;
-    const rt = this.runtime(instrument);
+    // Owner-scoped runtime (P0-4): windows/cooldowns never cross accounts.
+    const rt = this.runtime(runtimeKey(context.userId, context.accountType, instrument));
     rt.window.push(bid, ask, tsMs);
+
+    // The user's preference is honored in EVERY mode (P0-2): a disabled
+    // engine observes nothing — not even SHADOW evidence.
+    if (!context.userEnabled) return;
 
     // One evaluation per cooldown per instrument (bounded CPU + broker budget).
     if (tsMs - rt.lastEvalMs < RSE_ENTRY_EVAL_COOLDOWN_SEC * 1000) return;
@@ -200,6 +220,28 @@ export class RseEngineService {
 
     if (rt.window.isStale(tsMs)) return; // stale feed never trades
     if (tsMs < rt.cooldownUntilMs) return;
+
+    // P0-3 DEMO/LIVE isolation: RSE's authority type space has no LIVE
+    // value (I5). A LIVE account context is structurally refused — evidence
+    // only, never a dispatch — regardless of operating mode.
+    if (context.accountType !== 'DEMO') {
+      await this.recordEvidence({
+        decisionId: createHash('sha256')
+          .update(`rse-live-refused:${context.userId}:${instrument}:${Math.floor(tsMs / 1000)}`)
+          .digest('hex'),
+        userId: context.userId,
+        accountType: context.accountType,
+        operatingMode: mode,
+        instrument,
+        kind: 'ENTRY_REJECTED',
+        payload: {
+          failureCode: 'LIVE_ACCOUNT_STRUCTURALLY_REFUSED',
+          reason: 'RSE has no LIVE operating mode (I5): LIVE accounts never receive engine entries',
+        },
+        createdAt: new Date(tsMs),
+      });
+      return;
+    }
 
     const features = computeRseFeatures(
       rt.window.recent(tsMs, RSE_FEATURE_WINDOW_MS),
@@ -350,7 +392,27 @@ export class RseEngineService {
         },
         createdAt: new Date(tsMs),
       });
+      // P0-4 reservation conversion/release semantics: the reservation is
+      // released ONLY on definitive pre-dispatch rejection, and converted
+      // (released against the census-visible stamped trade) when the
+      // pipeline opened the position. Uncertain outcomes RETAIN the
+      // reservation — the 60s TTL bounds it, and the same-instrument
+      // admission-race check prevents double admission in the meantime.
+      const opened =
+        result.outcome === 'EXECUTION_SUCCEEDED' ||
+        result.outcome === 'EXECUTION_PENDING_CONFIRMATION';
+      if (opened) {
+        await this.concurrency
+          .convertReservationToTrade(reservation.reservationKey, context.userId, decisionId)
+          .catch(() => undefined); // retained on failure: TTL backstop
+      } else {
+        await this.concurrency
+          .releaseSlot(reservation.reservationKey)
+          .catch(() => undefined);
+      }
     } catch (error) {
+      // Uncertain execution (the pipeline may have dispatched): RETAIN the
+      // reservation (fail-closed; TTL sweep owns the bound).
       this.stats.containedErrors += 1;
       this.logger.warn(`RSE entry dispatch contained: ${String(error)}`);
       await this.recordEvidence({
@@ -360,13 +422,13 @@ export class RseEngineService {
         operatingMode: mode,
         instrument,
         kind: 'CONTAINED_ERROR',
-        payload: { stage: 'DISPATCH', error: String(error) },
+        payload: {
+          stage: 'DISPATCH',
+          error: String(error),
+          reservationRetained: true,
+        },
         createdAt: new Date(tsMs),
       });
-    } finally {
-      // Reservation converts when the pipeline opens the trade; release on
-      // any failure path so a dead intent never pins a slot (TTL backstop).
-      await this.concurrency.releaseSlot(reservation.reservationKey).catch(() => undefined);
     }
   }
 
@@ -397,6 +459,16 @@ export class RseEngineService {
       id: position.tradeId,
       engineCode: position.engineCode,
     });
+    // P0-3 DEMO/LIVE isolation: the engine never closes a LIVE account's
+    // position (defence in depth — the entry path already refuses LIVE, and
+    // the exit arbitration coordinator enforces ownership at dispatch).
+    if (config.accountType !== 'DEMO') {
+      this.stats.containedErrors += 1;
+      this.logger.warn(
+        `RSE monitor refused LIVE position ${position.tradeId} (I5: no LIVE authority)`,
+      );
+      return 'HOLD';
+    }
     if (!quote) return 'HOLD';
 
     const evaluation = evaluateRseHarvest(
@@ -439,9 +511,12 @@ export class RseEngineService {
       return 'HANDOFF_RECOVERY';
     }
 
-    // HARVEST — arbitrate, then close through the standard risk-reducing path.
+    // HARVEST — arbitrate + coordinate the close through the SINGLE durable
+    // close coordinator (P0-5): the coordinator owns the closeTrade dispatch
+    // (idempotent, priority-arbitrated, broker-confirmed terminal state).
     this.stats.harvestDecisions += 1;
-    const arbitration = await this.arbitration.arbitrateAndRecord(
+    const harvestDecisionId = arbitrationDecisionId(position.tradeId, nowMs);
+    const arbitration = await this.arbitration.arbitrateAndClose(
       {
         tradeId: position.tradeId,
         userId: position.userId,
@@ -456,43 +531,25 @@ export class RseEngineService {
           netProfitBasis: evaluation.netBasis as unknown as Record<string, unknown>,
         },
       ],
-    );
-    if (!arbitration.newlyRecorded) {
-      return 'HARVEST'; // same-second duplicate suppressed — no second order
-    }
-    if (mode !== 'DEMO_ACTIVE') {
-      await this.recordEvidence({
-        decisionId: arbitration.decisionId,
-        userId: position.userId,
-        accountType: config.accountType,
-        operatingMode: mode,
-        instrument: position.instrument,
-        kind: 'HARVEST',
-        payload: {
-          tradeId: position.tradeId,
-          action: 'RECORDED_ONLY_NO_ORDER',
-          rationale: evaluation.rationale,
-        },
-        createdAt: new Date(nowMs),
-      });
-      return 'HARVEST';
-    }
-    await this.execution.closeTrade(
-      position.tradeId,
-      position.userId,
-      TradeCloseReason.AI_CLOSE_SIGNAL,
       {
-        source: 'AI_EXIT_ORCHESTRATOR' as const,
-        reasonCode: 'RSE_HARVEST_NET_TARGET',
-        decisionSignalId: arbitration.decisionId,
-        strategyCode: RSE_STRATEGY_CODE,
-        modelVersion: ENGINE_VERSIONS.RAPID_SCALPING,
-        confidenceScore: 1,
-        decisionAt: new Date(nowMs).toISOString(),
+        dispatchEnabled: mode === 'DEMO_ACTIVE',
+        closeReason: TradeCloseReason.AI_CLOSE_SIGNAL,
+        trigger: {
+          source: 'AI_EXIT_ORCHESTRATOR' as const,
+          reasonCode: 'RSE_HARVEST_NET_TARGET',
+          decisionSignalId: harvestDecisionId,
+          strategyCode: RSE_STRATEGY_CODE,
+          modelVersion: ENGINE_VERSIONS.RAPID_SCALPING,
+          confidenceScore: 1,
+          decisionAt: new Date(nowMs).toISOString(),
+        },
+        nowMs,
       },
     );
-    const rt = this.runtime(position.instrument);
-    rt.cooldownUntilMs = nowMs + RSE_INSTRUMENT_COOLDOWN_SEC * 1000;
+    const rt = this.runtime(runtimeKey(position.userId, config.accountType, position.instrument));
+    if (arbitration.closeIntent.dispatched || arbitration.closeIntent.state === 'CONFIRMED') {
+      rt.cooldownUntilMs = nowMs + RSE_INSTRUMENT_COOLDOWN_SEC * 1000;
+    }
     await this.recordEvidence({
       decisionId: arbitration.decisionId,
       userId: position.userId,
@@ -502,8 +559,16 @@ export class RseEngineService {
       kind: 'HARVEST',
       payload: {
         tradeId: position.tradeId,
-        action: 'CLOSE_DISPATCHED',
+        action:
+          arbitration.closeIntent.state === 'CONFIRMED'
+            ? 'CLOSE_CONFIRMED'
+            : arbitration.closeIntent.dispatched
+              ? 'CLOSE_DISPATCHED'
+              : arbitration.closeIntent.suppressedByPriority
+                ? 'SUPPRESSED_BY_PRIORITY'
+                : 'RECORDED_ONLY_NO_ORDER',
         rationale: evaluation.rationale,
+        closeIntent: arbitration.closeIntent,
       },
       createdAt: new Date(nowMs),
     });

@@ -11,6 +11,8 @@ import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AiModule } from '../../ai/ai.module';
 import { ExecutionModule } from '../../execution/execution.module';
+import { BrokerModule } from '../../broker/broker.module';
+import { MarketDataModule } from '../../market-data/market-data.module';
 import { RseDecisionEvidenceEntity } from './rse/rse-evidence.entity';
 import { RseEngineService } from './rse/rse-engine.service';
 import { EseDecisionEvidenceEntity } from './ese/ese-evidence.entity';
@@ -22,6 +24,7 @@ import { ExitArbitrationDecisionEntity } from './entities/exit-arbitration-decis
 import { EngineCloseIntentEntity } from './entities/engine-close-intent.entity';
 import { EngineSlotReservationEntity } from './entities/engine-slot-reservation.entity';
 import { EngineRuntimeController } from './engine-runtime.controller';
+import { EngineRuntimeDriverService } from './engine-runtime-driver.service';
 import { EngineRegistryService } from './engine-registry.service';
 import { EngineConcurrencyService } from './engine-concurrency.service';
 import { ExitArbitrationService } from './exit-arbitration.service';
@@ -31,6 +34,8 @@ import { EngineOwnershipGuard } from './engine-ownership.guard';
   imports: [
     AiModule,
     forwardRef(() => ExecutionModule),
+    BrokerModule,
+    MarketDataModule,
     TypeOrmModule.forFeature([
       RseDecisionEvidenceEntity,
       EseDecisionEvidenceEntity,
@@ -50,6 +55,7 @@ import { EngineOwnershipGuard } from './engine-ownership.guard';
     RseEngineService,
     EseEngineService,
     SmartRecoveryManagerService,
+    EngineRuntimeDriverService,
   ],
   exports: [
     EngineRegistryService,
@@ -59,6 +65,7 @@ import { EngineOwnershipGuard } from './engine-ownership.guard';
     RseEngineService,
     EseEngineService,
     SmartRecoveryManagerService,
+    EngineRuntimeDriverService,
   ],
 })
 export class EnginesModule {}
