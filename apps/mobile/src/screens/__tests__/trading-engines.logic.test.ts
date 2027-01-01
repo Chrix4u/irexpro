@@ -95,3 +95,93 @@ describe("Trading Engines mobile logic (three independent switches, §10)", () =
     expect(engineAccountTypeFor(undefined)).toBe("DEMO");
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════
+// Full configuration parity (P1-3)
+// ═══════════════════════════════════════════════════════════════════════
+import {
+  buildEngineConfigPayload,
+  configInputFromPayload,
+  harvestWindowOptions,
+  summarizeEngineConfig,
+} from "../trading-engines.logic";
+
+describe("mobile configuration parity (P1-3)", () => {
+  it("harvest windows include the 3-minute window for ESE; RSE keeps 30/60s", () => {
+    expect(harvestWindowOptions("EXTENDED_SCALPING")).toEqual([60, 120, 180, 300]);
+    expect(harvestWindowOptions("RAPID_SCALPING")).toEqual([30, 60]);
+    expect(harvestWindowOptions("STANDARD_AI")).toEqual([]);
+  });
+
+  it("buildEngineConfigPayload emits EVERY schema field (no silent default resets)", () => {
+    const payload = buildEngineConfigPayload({
+      harvestWindowSeconds: 180,
+      requestedConcurrentPositions: 4,
+      profitTargetMode: "FIXED_MONETARY",
+      fixedNetTarget: "7.50",
+      riskFraction: 0.8,
+      adaptiveGivebackMultiple: 1.5,
+      lotSizingPreference: "FIXED_LOTS",
+      fixedLots: "0.02",
+      apgEnabled: true,
+      recoveryEnabled: true,
+      maxRecoverySeconds: 900,
+      maxConcurrentRecovery: 2,
+      maxConcurrentPositions: 5,
+    });
+    expect(payload).toEqual({
+      window: { harvestWindowSeconds: 180 },
+      batch: { requestedConcurrentPositions: 4 },
+      profitTarget: {
+        mode: "FIXED_MONETARY",
+        fixedNetTarget: "7.50",
+        riskFraction: 0.8,
+        adaptiveGivebackMultiple: 1.5,
+      },
+      lotSizing: { preference: "FIXED_LOTS", fixedLots: "0.02" },
+      apg: { enabled: true },
+      recovery: { enabled: true, maxRecoverySeconds: 900, maxConcurrentRecovery: 2 },
+      risk: { maxConcurrentPositions: 5 },
+    });
+  });
+
+  it("configInputFromPayload seeds stored values and fails closed to legal defaults", () => {
+    const seeded = configInputFromPayload("EXTENDED_SCALPING", {
+      window: { harvestWindowSeconds: 180 },
+      profitTarget: { mode: "ADAPTIVE", adaptiveGivebackMultiple: 2.0 },
+      recovery: { enabled: true, maxRecoverySeconds: 3600, maxConcurrentRecovery: 3 },
+    });
+    expect(seeded.harvestWindowSeconds).toBe(180);
+    expect(seeded.profitTargetMode).toBe("ADAPTIVE");
+    expect(seeded.adaptiveGivebackMultiple).toBe(2.0);
+    expect(seeded.maxRecoverySeconds).toBe(3600);
+
+    // Illegal stored window fails closed to the first legal window.
+    const illegal = configInputFromPayload("RAPID_SCALPING", { window: { harvestWindowSeconds: 999 } });
+    expect(illegal.harvestWindowSeconds).toBe(30);
+
+    // Null payload → defaults.
+    const defaults = configInputFromPayload("STANDARD_AI", null);
+    expect(defaults.lotSizingPreference).toBe("RISK_BASED");
+    expect(defaults.apgEnabled).toBe(true);
+  });
+
+  it("summarizeEngineConfig renders window, target, lots, APG, recovery and limits", () => {
+    const summary = summarizeEngineConfig(
+      "EXTENDED_SCALPING",
+      configInputFromPayload("EXTENDED_SCALPING", {
+        window: { harvestWindowSeconds: 180 },
+        profitTarget: { mode: "FIXED_MONETARY", fixedNetTarget: "5.00" },
+        lotSizing: { preference: "FIXED_LOTS", fixedLots: "0.02" },
+        recovery: { enabled: true, maxRecoverySeconds: 1800, maxConcurrentRecovery: 2 },
+        risk: { maxConcurrentPositions: 3 },
+      }),
+    );
+    expect(summary).toContain("window 180s");
+    expect(summary).toContain("target 5.00 net");
+    expect(summary).toContain("lots 0.02");
+    expect(summary).toContain("APG on");
+    expect(summary).toContain("recovery ≤30min/2");
+    expect(summary).toContain("max 3 concurrent");
+  });
+});

@@ -386,33 +386,74 @@ function EngineConfigDialog({
   const [batch, setBatch] = useState(initial?.config?.batch?.requestedConcurrentPositions ?? 3);
   const [targetMode, setTargetMode] = useState(initial?.config?.profitTarget?.mode ?? 'RISK_ADJUSTED');
   const [riskFraction, setRiskFraction] = useState(initial?.config?.profitTarget?.riskFraction ?? 0.6);
+  const [fixedNetTarget, setFixedNetTarget] = useState(
+    initial?.config?.profitTarget?.fixedNetTarget ?? '5.00',
+  );
+  const [adaptiveGiveback, setAdaptiveGiveback] = useState(
+    initial?.config?.profitTarget?.adaptiveGivebackMultiple ?? 1.0,
+  );
+  const [lotPreference, setLotPreference] = useState(
+    initial?.config?.lotSizing?.preference ?? 'RISK_BASED',
+  );
+  const [fixedLots, setFixedLots] = useState(initial?.config?.lotSizing?.fixedLots ?? '0.01');
+  const [apgEnabled, setApgEnabled] = useState(initial?.config?.apg?.enabled ?? true);
   const [recoveryEnabled, setRecoveryEnabled] = useState(initial?.config?.recovery?.enabled ?? true);
+  const [maxRecoverySeconds, setMaxRecoverySeconds] = useState(
+    initial?.config?.recovery?.maxRecoverySeconds ?? 1800,
+  );
+  const [maxConcurrentRecovery, setMaxConcurrentRecovery] = useState(
+    initial?.config?.recovery?.maxConcurrentRecovery ?? 2,
+  );
   const [maxConcurrent, setMaxConcurrent] = useState(initial?.config?.risk?.maxConcurrentPositions ?? 3);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [revisionConflict, setRevisionConflict] = useState(false);
 
   const save = async () => {
     setSaving(true);
     setSaveError(null);
+    setRevisionConflict(false);
     try {
+      // COMPLETE config payload (P1-3): every field the engine config
+      // schema defines, so a save never silently resets unspecified parts
+      // to parser defaults. expectedRevision gives optimistic concurrency.
       await api.request('/trading/engines', {
         method: 'PUT',
         body: JSON.stringify({
           accountType,
           engine: engineCode,
           enabled,
+          expectedRevision: initial?.revision,
           config: {
             window: { harvestWindowSeconds: windowSeconds },
             batch: { requestedConcurrentPositions: batch },
-            profitTarget: { mode: targetMode, riskFraction },
-            recovery: { enabled: recoveryEnabled },
+            profitTarget: {
+              mode: targetMode,
+              riskFraction,
+              fixedNetTarget,
+              adaptiveGivebackMultiple: adaptiveGiveback,
+            },
+            lotSizing: { preference: lotPreference, fixedLots },
+            apg: { enabled: apgEnabled },
+            recovery: {
+              enabled: recoveryEnabled,
+              maxRecoverySeconds,
+              maxConcurrentRecovery,
+            },
             risk: { maxConcurrentPositions: maxConcurrent },
           },
         }),
       });
       onSaved();
     } catch (err) {
-      setSaveError(err instanceof Error && err.message ? err.message : 'Save failed');
+      const message = err instanceof Error && err.message ? err.message : 'Save failed';
+      if (/409|conflict|concurrent/i.test(message)) {
+        setRevisionConflict(true);
+        setSaveError('Settings changed elsewhere — reloading latest values; review and save again.');
+        await onSaved(); // reload latest list so the dialog re-opens with fresh values
+      } else {
+        setSaveError(message);
+      }
     } finally {
       setSaving(false);
     }
@@ -467,11 +508,71 @@ function EngineConfigDialog({
             />
           </label>
         ) : null}
+        {targetMode === 'FIXED_MONETARY' ? (
+          <label className="trading-engine-field">
+            <span>Fixed net target per position (account currency)</span>
+            <input
+              type="number" min="0.1" step="0.1" value={fixedNetTarget}
+              onChange={(e) => setFixedNetTarget(e.target.value)}
+            />
+          </label>
+        ) : null}
+        {targetMode === 'ADAPTIVE' ? (
+          <label className="trading-engine-field">
+            <span>Adaptive giveback multiple ({adaptiveGiveback.toFixed(1)}×)</span>
+            <input
+              type="range" min="0.5" max="3" step="0.1" value={adaptiveGiveback}
+              onChange={(e) => setAdaptiveGiveback(Number(e.target.value))}
+            />
+          </label>
+        ) : null}
+
+        <label className="trading-engine-field">
+          <span>Lot sizing preference</span>
+          <select value={lotPreference} onChange={(e) => setLotPreference(e.target.value)}>
+            <option value="RISK_BASED">Risk-based (existing Risk Engine sizing)</option>
+            <option value="FIXED_LOTS">Fixed lots</option>
+          </select>
+        </label>
+        {lotPreference === 'FIXED_LOTS' ? (
+          <label className="trading-engine-field">
+            <span>Fixed lot size (preference — Risk Engine still enforces account limits)</span>
+            <input
+              type="number" min="0.01" step="0.01" value={fixedLots}
+              onChange={(e) => setFixedLots(e.target.value)}
+            />
+          </label>
+        ) : null}
+
+        <label className="trading-engine-field">
+          <input type="checkbox" role="switch" checked={apgEnabled} onChange={(e) => setApgEnabled(e.target.checked)} />
+          <span>Strategy-aware APG profit protection for this engine</span>
+        </label>
 
         <label className="trading-engine-field">
           <input type="checkbox" role="switch" checked={recoveryEnabled} onChange={(e) => setRecoveryEnabled(e.target.checked)} />
           <span>Smart Recovery Manager (bounded extended monitoring — never hold-until-profit)</span>
         </label>
+        {recoveryEnabled ? (
+          <>
+            <label className="trading-engine-field">
+              <span>Recovery duration cap (minutes, bounded)</span>
+              <select value={maxRecoverySeconds} onChange={(e) => setMaxRecoverySeconds(Number(e.target.value))}>
+                {[300, 900, 1800, 3600, 14400].map((sec) => (
+                  <option key={sec} value={sec}>{sec / 60} minutes</option>
+                ))}
+              </select>
+            </label>
+            <label className="trading-engine-field">
+              <span>Max positions simultaneously in recovery</span>
+              <select value={maxConcurrentRecovery} onChange={(e) => setMaxConcurrentRecovery(Number(e.target.value))}>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <option key={n} value={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+          </>
+        ) : null}
 
         <label className="trading-engine-field">
           <span>Engine concurrent-position limit</span>
@@ -483,8 +584,8 @@ function EngineConfigDialog({
         </label>
 
         <p className="trading-engine-dialog-note">
-          Lot sizing, APG profile and full risk limits flow through the existing Risk Engine —
-          this dialog only narrows engine behaviour.
+          Preferences only — never execution authority. Sizing always flows through the existing
+          Risk Engine; concurrent limits apply on top of account ceilings.
         </p>
 
         <div className="trading-engine-dialog-actions">

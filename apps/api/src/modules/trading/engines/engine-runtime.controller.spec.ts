@@ -11,6 +11,7 @@ import { Test } from '@nestjs/testing';
 import { EngineRuntimeController } from './engine-runtime.controller';
 import { EngineRegistryService } from './engine-registry.service';
 import { ExitArbitrationService } from './exit-arbitration.service';
+import { EnginePerformanceReportService } from './engine-performance-report.service';
 import { EngineRuntimeConfigEntity } from './entities/engine-runtime-config.entity';
 import type { AuthenticatedPrincipal } from '../../../common/interfaces/authenticated-principal.interface';
 
@@ -151,6 +152,11 @@ describe('engine runtime controller (P1-1: atomic writes + authoritative status)
             decisionCounts: jest.fn(async () => ({ RAPID_SCALPING: 2 })),
             closeIntentCounts: jest.fn(async () => ({ CONFIRMED: 1 })),
           },
+        },
+        // PR #1117: the per-strategy performance report service at the seam.
+        {
+          provide: EnginePerformanceReportService,
+          useValue: { report: jest.fn(async () => ({ rows: [], instruments: [] })) },
         },
         { provide: DataSource, useValue: dataSource },
       ],

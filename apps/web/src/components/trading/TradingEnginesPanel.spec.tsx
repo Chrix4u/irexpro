@@ -150,6 +150,38 @@ describe('TradingEnginesPanel (three INDEPENDENT toggles, §10)', () => {
     expect(dialog.textContent).toContain('concurrent-position limit');
   });
 
+  it('saving the dialog sends the COMPLETE config payload with expectedRevision (P1-3 parity)', async () => {
+    render(<TradingEnginesPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Configure Rapid AI Scalping' }));
+    await screen.findByRole('dialog');
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      const calls = (api.request as jest.Mock).mock.calls.filter(
+        ([path, init]: [string, { method?: string }]) =>
+          init?.method === 'PUT' && path === '/trading/engines',
+      );
+      expect(calls.length).toBeGreaterThan(0);
+      const body = JSON.parse((calls[calls.length - 1][1] as { body: string }).body);
+      // Every schema field present — a save never resets unspecified parts.
+      expect(Object.keys(body.config)).toEqual(
+        expect.arrayContaining([
+          'window', 'batch', 'profitTarget', 'lotSizing', 'apg', 'recovery', 'risk',
+        ]),
+      );
+      expect(Object.keys(body.config.profitTarget)).toEqual(
+        expect.arrayContaining(['mode', 'fixedNetTarget', 'riskFraction', 'adaptiveGivebackMultiple']),
+      );
+      expect(Object.keys(body.config.recovery)).toEqual(
+        expect.arrayContaining(['enabled', 'maxRecoverySeconds', 'maxConcurrentRecovery']),
+      );
+      expect(Object.keys(body.config.lotSizing)).toEqual(
+        expect.arrayContaining(['preference', 'fixedLots']),
+      );
+      // Optimistic concurrency travels with the write.
+      expect(body).toHaveProperty('expectedRevision');
+    });
+  });
+
   it('renders per-engine performance with realized AND floating AND combined (losers never hidden)', async () => {
     render(<TradingEnginesPanel />);
     const table = await screen.findByTestId('trading-engines-performance');
