@@ -23,6 +23,7 @@ import { AiEngineClientModule } from '../ai-engine-client/ai-engine-client.modul
 import { ApgModule } from './apg/apg.module';
 import { EngineRuntimeConfigEntity } from './engines/entities/engine-runtime-config.entity';
 import { ExitArbitrationDecisionEntity } from './engines/entities/exit-arbitration-decision.entity';
+import { EngineCloseIntentEntity } from './engines/entities/engine-close-intent.entity';
 import { EngineSlotReservationEntity } from './engines/entities/engine-slot-reservation.entity';
 import { EngineRuntimeController } from './engines/engine-runtime.controller';
 import { EngineRegistryService } from './engines/engine-registry.service';
@@ -58,6 +59,7 @@ import { EngineOwnershipGuard } from './engines/engine-ownership.guard';
       DailyRiskPeriod,
       EngineRuntimeConfigEntity,
       ExitArbitrationDecisionEntity,
+      EngineCloseIntentEntity,
       EngineSlotReservationEntity,
     ]),
     AuthModule,

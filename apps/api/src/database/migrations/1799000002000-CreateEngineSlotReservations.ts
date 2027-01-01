@@ -6,7 +6,7 @@ export class CreateEngineSlotReservations1799000002000 implements MigrationInter
 
   async up(q: QueryRunner): Promise<void> {
     await q.query(`CREATE TABLE trading.engine_slot_reservations (
-      id uuid PRIMARY KEY,
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       reservation_key varchar(128) NOT NULL,
       user_id uuid NOT NULL,
       logical_account_key varchar(255) NOT NULL,

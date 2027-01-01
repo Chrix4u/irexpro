@@ -14,8 +14,20 @@
  *   6. TAKE_PROFIT              — original TP order
  *
  * Ties inside one source (should not happen — sources are distinct) break
- * lexicographically; the decision id is stable per (trade, winner, second),
- * which makes repeated arbitration idempotent within one second bucket.
+ * lexicographically.
+ *
+ * Decision identity (architect-review P0-5 fix): the decision id is derived
+ * from (tradeId, second) ONLY — never from the winning source. The previous
+ * scheme hashed the winner into the id, so two competing sources raising in
+ * the same second produced two DIFFERENT ids and both believed they owned
+ * the authoritative close (duplicate-dispatch window). With a source-free
+ * id there is exactly ONE decision row per (trade, second): the first
+ * arbitration to persist owns the bucket, and every later raise in the same
+ * bucket — regardless of its source — resolves to the SAME id and is
+ * treated as an idempotent re-raise. Priority upgrades between competing
+ * sources are coordinated durably by the close-intent table (one
+ * authoritative intent per trade, see exit-arbitration.service.ts), not by
+ * minting a second decision id.
  */
 import { createHash } from 'node:crypto';
 import { EXIT_ARBITRATION_SOURCES, type ExitArbitrationSource } from './engine-contracts';
@@ -45,18 +57,15 @@ export function sourcePriority(source: ExitArbitrationSource): number {
 }
 
 /**
- * Stable arbitration decision id: identical inputs within the same second
- * produce the SAME id, so persisting the decision is idempotent (unique
- * index on trading.exit_arbitration_decisions.decision_id) and a re-raise
- * in the same bucket is a no-op, not a duplicate order.
+ * Stable arbitration decision id: SOURCE-FREE. Identical (trade, second)
+ * buckets always produce the SAME id, so persisting the decision is
+ * idempotent (unique index on trading.exit_arbitration_decisions.decision_id)
+ * and a re-raise in the same bucket by ANY source is a no-op, never a
+ * duplicate authoritative close.
  */
-export function arbitrationDecisionId(
-  tradeId: string,
-  winnerSource: ExitArbitrationSource,
-  raisedAtMs: number,
-): string {
+export function arbitrationDecisionId(tradeId: string, raisedAtMs: number): string {
   const bucketSecond = Math.floor(raisedAtMs / 1000);
-  return createHash('sha256').update(`${tradeId}:${winnerSource}:${bucketSecond}`).digest('hex');
+  return createHash('sha256').update(`${tradeId}:${bucketSecond}`).digest('hex');
 }
 
 export function arbitrateExits(
@@ -74,6 +83,6 @@ export function arbitrateExits(
   return {
     winner,
     suppressed,
-    decisionId: arbitrationDecisionId(tradeId, winner.source, winner.raisedAtMs),
+    decisionId: arbitrationDecisionId(tradeId, winner.raisedAtMs),
   };
 }
