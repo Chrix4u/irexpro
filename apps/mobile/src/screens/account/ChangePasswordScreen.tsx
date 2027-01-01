@@ -1,3 +1,4 @@
+import { useThemedStyles } from "../../lib/use-native-theme";
 import { useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -41,6 +42,8 @@ export default function ChangePasswordScreen({
   onBack: () => void;
   clearSession: () => void;
 }) {
+  const styles = useThemedStyles(baseStyles);
+
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -259,7 +262,7 @@ export default function ChangePasswordScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: palette.bg },
   scrollView: { flex: 1 },
   content: { padding: 20, paddingBottom: 40 },

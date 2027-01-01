@@ -1,3 +1,5 @@
+import { useNativeTheme, useThemedStyles } from "../lib/use-native-theme";
+import { themeColor } from "../lib/native-theme";
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -27,6 +29,9 @@ export default function ResetPasswordScreen({
   onBack,
   onCompleted,
 }: Props) {
+  const styles = useThemedStyles(baseStyles);
+  const theme = useNativeTheme();
+
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -96,7 +101,7 @@ export default function ResetPasswordScreen({
             accessibilityLabel="Password reset code"
             style={styles.input}
             placeholder="6-digit code"
-            placeholderTextColor="#6b7494"
+            placeholderTextColor={themeColor("#6b7494", "text", theme)}
             value={code}
             onChangeText={setCode}
             keyboardType="number-pad"
@@ -107,7 +112,7 @@ export default function ResetPasswordScreen({
             accessibilityLabel="New password"
             style={styles.input}
             placeholder="New password"
-            placeholderTextColor="#6b7494"
+            placeholderTextColor={themeColor("#6b7494", "text", theme)}
             value={password}
             onChangeText={setPassword}
             secureTextEntry
@@ -117,7 +122,7 @@ export default function ResetPasswordScreen({
             accessibilityLabel="Confirm new password"
             style={styles.input}
             placeholder="Confirm new password"
-            placeholderTextColor="#6b7494"
+            placeholderTextColor={themeColor("#6b7494", "text", theme)}
             value={confirmPassword}
             onChangeText={setConfirmPassword}
             secureTextEntry
@@ -141,7 +146,7 @@ export default function ResetPasswordScreen({
             onPress={() => void submit()}
           >
             {loading ? (
-              <ActivityIndicator color="#06231f" />
+              <ActivityIndicator color={themeColor("#06231f", "text", theme)} />
             ) : (
               <Text style={styles.buttonText}>Reset password</Text>
             )}
@@ -156,7 +161,7 @@ export default function ResetPasswordScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#0b1020',

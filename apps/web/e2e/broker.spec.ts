@@ -26,6 +26,7 @@ test.describe('Onboarding / Broker', () => {
     // The broker page briefly shows "Loading broker data…" while the supported
     // brokers + connections fetch. Wait for the form to render.
     await expect(page.getByRole('heading', { level: 2, name: /connect a new broker/i })).toBeVisible();
+    await page.locator("#broker-select").selectOption("paper-broker");
   });
 
   // ── Page-load invariants ──────────────────────────────────────────────────
@@ -80,6 +81,22 @@ test.describe('Onboarding / Broker', () => {
     const options = brokerSelect.locator('option');
     const count = await options.count();
     expect(count).toBeGreaterThanOrEqual(2);
+  });
+
+  test('cTrader account onboarding directory is searchable and MT5 stays hidden', async ({ page }) => {
+    await expect(page.locator('#broker-select option[value="metatrader5"]')).toHaveCount(0);
+    await expect(page.locator('#broker-select option[value="direct-mt5"]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Find a cTrader broker' }).click();
+    const directory = page.getByRole('dialog', { name: 'Choose a cTrader broker' });
+    await expect(directory).toBeVisible();
+    await expect(directory.getByRole('link', { name: 'View Pepperstone on cTrader' })).toHaveAttribute('href', 'https://ctrader.com/brokers/pepperstone');
+    await directory.getByRole('textbox', { name: 'Search brokers' }).fill('FxPro');
+    await expect(directory.getByRole('link', { name: 'View FxPro on cTrader' })).toBeVisible();
+    await expect(directory.getByRole('link', { name: 'View Pepperstone on cTrader' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(directory).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Find a cTrader broker' })).toBeFocused();
+    await assertNoHorizontalOverflow(page);
   });
 
   test('credential input fields exist as password type', async ({ page }) => {

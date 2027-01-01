@@ -1,3 +1,4 @@
+import { useThemedStyles } from "../../lib/use-native-theme";
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ApiClientError } from '@irexpro/api-client';
@@ -48,6 +49,8 @@ const REVOKE_STORAGE_ERROR =
  *   rendered — an honest limitation note explains the all-or-others model.
  */
 export default function SessionsScreen({ onBack }: { onBack: () => void }) {
+  const styles = useThemedStyles(baseStyles);
+
   const { user, accessToken, error: authError, setSession, clearSession, logout } = useAuth();
 
   const [busy, setBusy] = useState<SessionBusyAction>(null);
@@ -334,7 +337,7 @@ export default function SessionsScreen({ onBack }: { onBack: () => void }) {
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: palette.bg },
   content: { padding: 20, paddingBottom: 40 },
   backButton: {

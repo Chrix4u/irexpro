@@ -18,3 +18,13 @@ describe('workspace report navigation', () => {
     expect(workspaceRouteTitle('/trade/history')).toBe('Reports');
   });
 });
+
+describe('help navigation', () => {
+  it('exposes Help & guides and keeps it active on the help route', () => {
+    render(<WorkspaceSidebar user={{ email: 'trader@example.com' }} onLogout={jest.fn()} activeRoute="/help" />);
+    const help = screen.getByRole('link', { name: 'Help & guides' });
+    expect(help.getAttribute('href')).toBe('/help');
+    expect(help.getAttribute('aria-current')).toBe('page');
+    expect(workspaceRouteTitle('/help')).toBe('Help & guides');
+  });
+});

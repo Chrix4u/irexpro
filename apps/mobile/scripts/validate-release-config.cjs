@@ -119,7 +119,7 @@ expect(
   !Object.prototype.hasOwnProperty.call(expo, 'newArchEnabled'),
   'Expo SDK 55 removed the newArchEnabled app-config option; New Architecture is mandatory and this field must remain absent',
 );
-expect(expo.userInterfaceStyle === 'dark', 'app.json expo.userInterfaceStyle must remain dark');
+expect(expo.userInterfaceStyle === 'automatic', 'app.json expo.userInterfaceStyle must follow device appearance');
 expect(pluginNames.includes('expo-secure-store'), 'app.json must retain the expo-secure-store config plugin');
 expect(pluginNames.includes('expo-system-ui'), 'app.json must include expo-system-ui so the global interface style is applied on Android');
 

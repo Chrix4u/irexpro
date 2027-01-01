@@ -1,3 +1,5 @@
+import { useNativeTheme, useThemedStyles } from "../lib/use-native-theme";
+import { themeColor } from "../lib/native-theme";
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -21,14 +23,19 @@ import {
 } from '../components/ui';
 
 export default function DashboardScreen({
+  onOpenContactVerification,
   onOpenProfile,
   onOpenEligibility,
   onOpenBroker,
 }: {
+  onOpenContactVerification: () => void;
   onOpenProfile: () => void;
   onOpenEligibility: () => void;
   onOpenBroker: () => void;
 }) {
+  const styles = useThemedStyles(baseStyles);
+  const theme = useNativeTheme();
+
   const { width } = useWindowDimensions();
   const compact = width < 390;
   const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null);
@@ -128,9 +135,9 @@ export default function DashboardScreen({
         <RefreshControl
           refreshing={refreshing}
           onRefresh={onRefresh}
-          tintColor={palette.accent}
-          colors={[palette.accent]}
-          progressBackgroundColor={palette.card}
+          tintColor={themeColor(palette.accent, "text", theme)}
+          colors={([palette.accent]).map(color => themeColor(color, "text", theme))}
+          progressBackgroundColor={themeColor(palette.card, "background", theme)}
         />
       }
     >
@@ -206,7 +213,7 @@ export default function DashboardScreen({
 
         {loading ? (
           <View style={styles.loadingRow}>
-            <ActivityIndicator color={palette.accent} />
+            <ActivityIndicator color={themeColor(palette.accent, "text", theme)} />
             <Text style={styles.muted}>Checking readiness…</Text>
           </View>
         ) : onboarding ? (
@@ -261,10 +268,16 @@ export default function DashboardScreen({
 
       <SectionHeader
         title="Account setup"
-        description="Profile, eligibility and broker connection."
+        description="Contact verification, profile, eligibility and broker connection."
       />
 
       <View style={styles.actionGrid}>
+        <QuickAction
+          kicker="VERIFY"
+          title="Contact verification"
+          description="Verify your email or phone number."
+          onPress={onOpenContactVerification}
+        />
         <QuickAction
           kicker="IDENTITY"
           title="Trader profile"
@@ -303,6 +316,8 @@ function ReadinessRow({
   compact?: boolean;
   last?: boolean;
 }) {
+  const styles = useThemedStyles(baseStyles);
+
   return (
     <View
       style={[
@@ -338,6 +353,8 @@ function QuickAction({
   description: string;
   onPress: () => void;
 }) {
+  const styles = useThemedStyles(baseStyles);
+
   return (
     <View style={styles.quickCard}>
       <Text style={styles.quickKicker}>{kicker}</Text>
@@ -348,7 +365,7 @@ function QuickAction({
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.bg },
   container: {
     paddingHorizontal: 18,

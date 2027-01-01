@@ -1,10 +1,16 @@
+import { AndroidUpdatePrompt } from "./src/components/AndroidUpdatePrompt";
+import { AppearanceProvider } from "./src/lib/theme-preference";
+import { useNativeTheme, useThemedStyles } from "./src/lib/use-native-theme";
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Linking, Pressable, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '@/context/auth-context';
 import { RealtimeProvider } from '@/context/realtime-context';
 import AppErrorBoundary from '@/components/AppErrorBoundary';
 import LoginScreen from './src/screens/LoginScreen';
+import RegisterScreen from './src/screens/RegisterScreen';
+import VerificationScreen from './src/screens/account/VerificationScreen';
+import { api } from './src/lib/api';
 import ForgotPasswordScreen from './src/screens/ForgotPasswordScreen';
 import ResetPasswordScreen from './src/screens/ResetPasswordScreen';
 import AppealScreen from './src/screens/AppealScreen';
@@ -12,6 +18,9 @@ import DashboardScreen from './src/screens/DashboardScreen';
 import AccountScreen from './src/screens/account/AccountScreen';
 import PaymentsScreen from './src/screens/PaymentsScreen';
 import BrokerScreen from './src/screens/BrokerScreen';
+import ReportsScreen from './src/screens/ReportsScreen';
+import { WorkspaceNavigation } from './src/components/WorkspaceNavigation';
+import { darkWorkspace, isWideWorkspace, workspaceTitle, type WorkspaceTab as Tab } from './src/lib/native-workspace';
 import LiveAccountScreen from './src/screens/LiveAccountScreen';
 import AiTradingScreen from './src/screens/AiTradingScreen';
 import OnboardingProfileScreen from './src/screens/OnboardingProfileScreen';
@@ -39,25 +48,23 @@ import { parseBrokerOAuthHandoffLink } from './src/screens/broker-screen-oauth.l
  * realtime socket so no authenticated channel outlives the session.
  */
 
-type Tab =
-  | 'dashboard'
-  | 'profile-onboarding'
-  | 'eligibility-onboarding'
-  | 'ai'
-  | 'brokers'
-  | 'live'
-  | 'account'
-  | 'payments';
-
 /** Unauthenticated stack: login, forgot-password, and the pre-auth appeal. */
-type AuthScreen = 'login' | 'forgot-password' | 'appeal';
+type AuthScreen = 'login' | 'register' | 'forgot-password' | 'appeal';
 
 export default function App() {
+  return <AppearanceProvider><AppContent /></AppearanceProvider>;
+}
+
+function AppContent() {
+  const theme = useNativeTheme();
+
   return (
     <SafeAreaProvider>
+      <StatusBar barStyle={theme === "light" ? "dark-content" : "light-content"} />
       <AppErrorBoundary>
         <AuthProvider>
           <AppShell />
+          <AndroidUpdatePrompt />
         </AuthProvider>
       </AppErrorBoundary>
     </SafeAreaProvider>
@@ -65,7 +72,13 @@ export default function App() {
 }
 
 function AppShell() {
-  const { user, loading, error, restoreSession, clearSession } = useAuth();
+  const styles = useThemedStyles(baseStyles);
+
+  const { user, accessToken, loading, error, restoreSession, clearSession, setSession } = useAuth();
+  const { width, fontScale } = useWindowDimensions();
+  const wide = isWideWorkspace(width, fontScale);
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => setMenuOpen(false), [wide, user?.id]);
   const [tab, setTab] = useState<Tab>('dashboard');
   const screenProgress = useRef(new Animated.Value(1)).current;
   const navigationBusy = useRef(false);
@@ -155,7 +168,16 @@ function AppShell() {
             </Pressable>
           </View>
         ) : null}
-        {authScreen === 'forgot-password' ? (
+        {authScreen === 'register' ? (
+          <RegisterScreen
+            onBack={() => setAuthScreen('login')}
+            onRegistered={(registeredUser, token) => {
+              setAuthScreen('login');
+              setTab('contact-onboarding');
+              setSession(registeredUser, token);
+            }}
+          />
+        ) : authScreen === 'forgot-password' ? (
           <ForgotPasswordScreen
             onBack={() => setAuthScreen('login')}
             onUseSmsCode={(identifier) => setPhoneResetIdentifier(identifier)}
@@ -164,6 +186,7 @@ function AppShell() {
           <AppealScreen onBack={() => setAuthScreen('login')} />
         ) : (
           <LoginScreen
+            onCreateAccount={() => setAuthScreen('register')}
             onForgotPassword={() => setAuthScreen('forgot-password')}
             onCantAccessAccount={() => setAuthScreen('appeal')}
           />
@@ -176,6 +199,17 @@ function AppShell() {
     <RealtimeProvider>
       <View style={styles.shell}>
         <SafeAreaView style={styles.content} edges={['top', 'left', 'right']}>
+          {!wide && <View style={styles.topBar}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Open navigation menu"
+              accessibilityState={{ expanded: menuOpen }} style={styles.menuButton}
+              onPress={() => setMenuOpen(true)}>
+              <Text style={styles.menuText}>☰  Menu</Text>
+            </Pressable>
+            <Text accessibilityRole="header" style={styles.pageTitle}>{workspaceTitle(tab)}</Text>
+          </View>}
+          <View style={styles.workspace}>
+            <WorkspaceNavigation active={tab} wide={wide} open={menuOpen}
+              onClose={() => setMenuOpen(false)} onNavigate={navigateTab} />
           <Animated.View
             style={[
               styles.screenStage,
@@ -194,9 +228,21 @@ function AppShell() {
           >
             {tab === 'dashboard' && (
               <DashboardScreen
+                onOpenContactVerification={() => navigateTab('contact-onboarding')}
                 onOpenProfile={() => navigateTab('profile-onboarding')}
                 onOpenEligibility={() => navigateTab('eligibility-onboarding')}
                 onOpenBroker={() => navigateTab('brokers')}
+              />
+            )}
+            {tab === 'contact-onboarding' && (
+              <VerificationScreen
+                onBack={() => navigateTab('dashboard')}
+                backLabel="Dashboard"
+                onContinue={() => navigateTab('profile-onboarding')}
+                refreshIdentity={async () => {
+                  if (!accessToken) throw new Error('Authenticated access token is unavailable');
+                  setSession(await api.me(), accessToken);
+                }}
               />
             )}
             {tab === 'profile-onboarding' && (
@@ -212,16 +258,20 @@ function AppShell() {
                 onBack={() => navigateTab('dashboard')}
               />
             )}
-            {tab === 'ai' && <AiTradingScreen />}
+            {tab === 'ai' && <AiTradingScreen onOpenReports={() => navigateTab('reports')} />}
             {tab === 'brokers' && <BrokerScreen />}
             {tab === 'live' && <LiveAccountScreen />}
+            {tab === 'reports' && <ReportsScreen />}
+            {tab === 'profile' && <AccountScreen key="profile" initialScreen="personal" onBackToAccount={() => navigateTab('account')} />}
+            {tab === 'security' && <AccountScreen key="security" initialScreen="security" onBackToAccount={() => navigateTab('account')} />}
             {tab === 'account' && (
               <AccountScreen onOpenPayments={() => navigateTab('payments')} />
             )}
             {tab === 'payments' && <PaymentsScreen />}
           </Animated.View>
+          </View>
         </SafeAreaView>
-        <SafeAreaView
+        {!wide && <SafeAreaView
           style={styles.tabBar}
           edges={['bottom', 'left', 'right']}
           accessibilityRole="tablist"
@@ -248,10 +298,10 @@ function AppShell() {
           />
           <TabButton
             label="Account"
-            active={tab === 'account' || tab === 'payments'}
+            active={tab === 'account' || tab === 'payments' || tab === 'profile' || tab === 'security'}
             onPress={() => navigateTab('account')}
           />
-        </SafeAreaView>
+        </SafeAreaView>}
       </View>
     </RealtimeProvider>
   );
@@ -266,6 +316,8 @@ function TabButton({
   active: boolean;
   onPress: () => void;
 }) {
+  const styles = useThemedStyles(baseStyles);
+
   return (
     <Pressable
       accessibilityRole="tab"
@@ -279,8 +331,13 @@ function TabButton({
   );
 }
 
-const styles = StyleSheet.create({
-  shell: { flex: 1, backgroundColor: '#0b1020' },
+const baseStyles = StyleSheet.create({
+  shell: { flex: 1, backgroundColor: darkWorkspace.page },
+  workspace: { flex: 1, flexDirection: 'row' },
+  topBar: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, borderBottomWidth: 1, borderColor: darkWorkspace.border, backgroundColor: darkWorkspace.surface },
+  menuButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 5 },
+  menuText: { color: darkWorkspace.accent, fontSize: 14, fontWeight: '700' },
+  pageTitle: { color: darkWorkspace.text, fontSize: 16, fontWeight: '700', flex: 1 },
   content: { flex: 1 },
   screenStage: { flex: 1 },
   loading: { flex: 1, justifyContent: 'center', alignItems: 'center' },
@@ -320,6 +377,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#155e75',
   },
-  tabLabel: { color: '#6b7494', fontSize: 10, fontWeight: '700' },
+  tabLabel: { color: darkWorkspace.muted, fontSize: 10, fontWeight: '700' },
   tabLabelActive: { color: '#5eead4', fontWeight: '900' },
 });
