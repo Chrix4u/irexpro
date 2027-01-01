@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   DashboardIcon,
+  GuideIcon,
   PaymentsIcon,
   MoreIcon,
   PortfolioIcon,
@@ -47,6 +48,7 @@ const SECONDARY_NAV: NavDestination[] = [
   { href: '/onboarding/broker', label: 'Broker Account', Icon: PlugIcon },
   { href: '/security', label: 'Security', Icon: ShieldIcon },
   { href: '/payments', label: 'Fees & Payments', Icon: PaymentsIcon, matchPrefix: true },
+  { href: '/help', label: 'Help & guides', Icon: GuideIcon },
 ];
 
 function isActive(pathname: string | null, dest: NavDestination): boolean {

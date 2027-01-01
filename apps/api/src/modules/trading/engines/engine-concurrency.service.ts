@@ -135,17 +135,38 @@ export class EngineConcurrencyService {
         accountOpenPositions += n;
       }
 
-      // Netting conflict: another engine (or legacy attribution) on the same instrument
-      // on a NETTING (or UNKNOWN — fail-closed) account.
+      // Netting conflict: ANY other engine attribution (including legacy
+      // NULL rows, which are STANDARD_AI positions) on the same instrument
+      // on a NETTING (or UNKNOWN — fail-closed) account. Merged broker
+      // positions are not independently controllable, so legacy positions
+      // conflict too (architect-review P0-4: the previous check excluded
+      // NULL rows, letting a new engine stack onto a legacy net position).
       const treatAsNetting = request.positionAccountingMode !== 'HEDGING';
       const nettingInstrumentConflict =
         treatAsNetting &&
         openRows.some(
-          (row) =>
-            row.instrument === request.instrument &&
-            row.engine_code !== request.engine &&
-            row.engine_code !== null,
+          (row) => row.instrument === request.instrument && row.engine_code !== request.engine,
         );
+
+      // Same-instrument admission race (P0-4): an unexpired reservation on
+      // the SAME instrument by the SAME engine means a dispatch is already
+      // in flight for it (the open-position census cannot see it yet) — the
+      // single-position-per-instrument discipline would be violated by a
+      // second admission. On netting accounts ANY engine's reservation on
+      // the instrument conflicts.
+      const sameInstrumentRows: Array<{ engine: string; reservation_key: string }> =
+        await manager.query(
+          `SELECT r.engine, r.reservation_key
+             FROM trading.engine_slot_reservations r
+            WHERE r.user_id = $1 AND r.logical_account_key = $2
+              AND r.instrument = $3 AND r.expires_at > now()`,
+          [request.userId, request.logicalAccountKey, request.instrument],
+        );
+      const sameInstrumentReservationConflict = sameInstrumentRows.some(
+        (row) =>
+          row.reservation_key !== reservationKey &&
+          (row.engine === request.engine || treatAsNetting),
+      );
 
       // Engine config (user cap) — missing row → descriptor default.
       const configRow = await manager.getRepository(EngineRuntimeConfigEntity).findOne({
@@ -183,6 +204,7 @@ export class EngineConcurrencyService {
         accountConcurrentCeiling: ceiling,
         engineConcurrentCap,
         nettingInstrumentConflict,
+        sameInstrumentReservationConflict,
       });
 
       if (!decision.allowed) {
@@ -207,6 +229,37 @@ export class EngineConcurrencyService {
   /** Release a reservation when its trade has opened (or its intent died). */
   async releaseSlot(reservationKey: string): Promise<void> {
     await this.reservations.delete({ reservationKey });
+  }
+
+  /**
+   * Convert a reservation into its durable open trade (P0-4: conversion /
+   * release on uncertain execution). The reservation is released ONLY after
+   * a PENDING/OPEN/RECONCILIATION_PENDING trade stamped with the entry
+   * decision id is visible in the census scope — the open-position census
+   * then owns the slot accounting. When the trade is NOT yet visible
+   * (uncertain/deferred execution) the reservation is RETAINED and the TTL
+   * sweep bounds it: a dead intent can pin a slot for at most 60 s, and an
+   * uncertain one is never double-admitted.
+   */
+  async convertReservationToTrade(
+    reservationKey: string,
+    userId: string,
+    entryDecisionId: string,
+  ): Promise<boolean> {
+    if (!entryDecisionId) return false;
+    const rows: Array<{ n: string }> = await this.dataSource.query(
+      `SELECT COUNT(*)::text AS n
+         FROM trading.trades t
+        WHERE t.user_id = $1
+          AND t.entry_decision_id = $2
+          AND t.status IN ('PENDING', 'OPEN', 'RECONCILIATION_PENDING')`,
+      [userId, entryDecisionId],
+    );
+    if (Number(rows[0]?.n ?? 0) > 0) {
+      await this.reservations.delete({ reservationKey });
+      return true;
+    }
+    return false;
   }
 
   /** TTL sweep — called by the engine runtime loop; unconverted reservations expire. */

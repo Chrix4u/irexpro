@@ -51,10 +51,10 @@ describe('engine registry (effective status + drain semantics)', () => {
 
   it('defaults: STANDARD_AI enabled (existing behaviour preserved), new engines disabled', () => {
     const svc = new EngineRegistryService(fakeRepo([]));
-    const states = svc.resolveOne('STANDARD_AI', null, SESSION_OK, 2);
+    const states = svc.resolveOne('STANDARD_AI', 'DEMO', null, SESSION_OK, 2);
     expect(states.userEnabled).toBe(true);
     expect(states.effectiveStatus).toBe('ACTIVE');
-    const rse = svc.resolveOne('RAPID_SCALPING', null, SESSION_OK, 0);
+    const rse = svc.resolveOne('RAPID_SCALPING', 'DEMO', null, SESSION_OK, 0);
     expect(rse.userEnabled).toBe(false);
     expect(rse.effectiveStatus).toBe('INACTIVE');
     expect(rse.inactivityReasons).toContain('ENGINE_DISABLED_BY_USER');
@@ -66,6 +66,7 @@ describe('engine registry (effective status + drain semantics)', () => {
     process.env.IREXPRO_RSE_MODE = 'DEMO_ACTIVE';
     const state = svc.resolveOne(
       'RAPID_SCALPING',
+      'DEMO',
       configRow('RAPID_SCALPING', false),
       SESSION_OK,
       4,
@@ -80,6 +81,7 @@ describe('engine registry (effective status + drain semantics)', () => {
     process.env.IREXPRO_ESE_MODE = 'SHADOW';
     const state = svc.resolveOne(
       'EXTENDED_SCALPING',
+      'DEMO',
       configRow('EXTENDED_SCALPING', true),
       SESSION_OK,
       0,
@@ -94,6 +96,7 @@ describe('engine registry (effective status + drain semantics)', () => {
     process.env.IREXPRO_RSE_MODE = 'DEMO_ACTIVE';
     const state = svc.resolveOne(
       'RAPID_SCALPING',
+      'DEMO',
       configRow('RAPID_SCALPING', true),
       SESSION_OK,
       0,
@@ -107,6 +110,7 @@ describe('engine registry (effective status + drain semantics)', () => {
     process.env.IREXPRO_RSE_MODE = 'DEMO_ACTIVE';
     const state = svc.resolveOne(
       'RAPID_SCALPING',
+      'DEMO',
       configRow('RAPID_SCALPING', true),
       {
         hasActiveFullAutoSession: false,
@@ -122,8 +126,15 @@ describe('engine registry (effective status + drain semantics)', () => {
     const svc = new EngineRegistryService(fakeRepo([]));
     expect(svc.operatingMode('STANDARD_AI')).toBe('INHERITED');
     // Even with no env vars anywhere, STANDARD_AI stays ACTIVE with a session.
-    const state = svc.resolveOne('STANDARD_AI', null, SESSION_OK, 0);
+    const state = svc.resolveOne('STANDARD_AI', 'DEMO', null, SESSION_OK, 0);
     expect(state.effectiveStatus).toBe('ACTIVE');
+  });
+
+  it('missing-row account handling: the requested account type is echoed, never defaulted (P1-1)', () => {
+    const svc = new EngineRegistryService(fakeRepo([]));
+    const live = svc.resolveOne('STANDARD_AI', 'LIVE', null, SESSION_OK, 0);
+    expect(live.accountType).toBe('LIVE');
+    expect(live.effectiveStatus).toBe('ACTIVE');
   });
 
   it('operating modes are fail-closed for garbage env values', () => {

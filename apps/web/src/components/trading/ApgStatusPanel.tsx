@@ -7,6 +7,7 @@
  * default), evidence counts, model registry. Never an execution surface.
  * The LIVE mode is displayed as structurally unreachable, matching the API.
  */
+import { TradingHelp } from "./TradingHelp";
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import './research-panels.css';
@@ -82,9 +83,9 @@ export function ApgStatusPanel({ brokerConnectionId }: { brokerConnectionId?: st
       data-testid="apg-status-panel"
       className="research-panel apg-panel"
     >
-      <h3 id="apg-status-heading" className="research-panel__heading">
+      <div className="trade-help-line"><h3 id="apg-status-heading" className="research-panel__heading">
         Adaptive Profit Guardian
-      </h3>
+      </h3><TradingHelp topic="apg" /></div>
       {error && (
         <p data-testid="apg-status-error" className="research-panel__error">
           Status unavailable ({error}). The guardian&apos;s trading behavior is unaffected —

@@ -47,6 +47,13 @@ export function evaluateEngineConcurrency(
       reason: `another engine holds ${input.instrument} on a netting account; merged broker positions are not independently controllable`,
     };
   }
+  if (input.sameInstrumentReservationConflict) {
+    return {
+      allowed: false,
+      failureCode: 'ENGINE_CONCURRENCY_INSTRUMENT_RESERVATION_CONFLICT',
+      reason: `an in-flight reservation already holds ${input.instrument} for this engine (single-position-per-instrument admission race closed)`,
+    };
+  }
   if (
     !Number.isFinite(input.accountOpenPositions) ||
     !Number.isFinite(input.accountConcurrentCeiling)

@@ -1,6 +1,7 @@
 import type { QueryRunner } from 'typeorm';
 import { CreateEngineRuntimeFoundation1799000000000 } from '../../../database/migrations/1799000000000-CreateEngineRuntimeFoundation';
 import { CreateExitArbitrationEvidence1799000001000 } from '../../../database/migrations/1799000001000-CreateExitArbitrationEvidence';
+import { CreateEngineCloseIntents1799000001500 } from '../../../database/migrations/1799000001500-CreateEngineCloseIntents';
 import { CreateEngineSlotReservations1799000002000 } from '../../../database/migrations/1799000002000-CreateEngineSlotReservations';
 
 /**
@@ -76,5 +77,24 @@ describe('engine runtime foundation migrations', () => {
     const create = sql.find((s) => s.includes('CREATE TABLE trading.engine_slot_reservations'));
     expect(create).toContain('CONSTRAINT engine_slot_res_key_unique UNIQUE (reservation_key)');
     expect(sql.find((s) => s.includes('CREATE INDEX engine_slot_res_expires_idx'))).toBeDefined();
+  });
+
+  it('close intents: ONE authoritative intent per trade with a lifecycle state machine (P0-5)', async () => {
+    const { sql, queryRunner } = recorder();
+    await new CreateEngineCloseIntents1799000001500().up(queryRunner);
+    const create = sql.find((s) => s.includes('CREATE TABLE trading.engine_close_intents'));
+    expect(create).toBeDefined();
+    expect(create).toContain("CHECK (state IN ('RAISED', 'DISPATCHED', 'CONFIRMED', 'ABANDONED'))");
+    expect(
+      sql.find((s) => s.includes('CREATE UNIQUE INDEX engine_close_intents_trade_id_idx')),
+    ).toBeDefined();
+    // Partial index over unresolved intents (coordination sweeps).
+    expect(sql.find((s) => s.includes('CREATE INDEX engine_close_intents_state_idx'))).toBeDefined();
+    // Rollback contract.
+    const down = recorder();
+    await new CreateEngineCloseIntents1799000001500().down(down.queryRunner);
+    expect(
+      down.sql.some((s) => s.includes('DROP TABLE IF EXISTS trading.engine_close_intents')),
+    ).toBe(true);
   });
 });

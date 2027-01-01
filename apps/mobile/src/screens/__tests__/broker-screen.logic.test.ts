@@ -4,6 +4,7 @@
 import type { BrokerRegistryEntry } from "@irexpro/types";
 import {
   brokerConnectionAction,
+  showInNewBrokerCatalog,
   buildConnectionRequest,
   credentialFields,
   isConnectableEntry,
@@ -423,5 +424,17 @@ describe("verificationLabelForConnection (registry join, fail-closed)", () => {
     for (const label of labels) {
       expect(verificationLabelColor(label)).toMatch(/^#[0-9a-f]{6}$/);
     }
+  });
+});
+
+
+describe("cTrader-first onboarding visibility", () => {
+  it("hides new MT5, MetaAPI and other non-cTrader routes while retaining Paper and cTrader", () => {
+    expect(showInNewBrokerCatalog(entry({id:"direct-mt5", connectionRoutes:["METATRADER"]}))).toBe(false);
+    expect(showInNewBrokerCatalog(entry({id:"metatrader5", connectionRoutes:["METATRADER"]}))).toBe(false);
+    expect(showInNewBrokerCatalog(entry({id:"oanda"}))).toBe(false);
+    expect(showInNewBrokerCatalog(entry({id:"paper-broker",connectionRoutes:["PAPER"]}))).toBe(true);
+    expect(showInNewBrokerCatalog(entry({id:"ctrader",authenticationType:"OAUTH",connectionRoutes:["CTRADER"]}))).toBe(true);
+    expect(showInNewBrokerCatalog(entry({id:"pepperstone-ctrader",authenticationType:"OAUTH",connectionRoutes:["CTRADER"],adapterAvailable:false}))).toBe(true);
   });
 });

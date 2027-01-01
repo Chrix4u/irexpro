@@ -3676,3 +3676,50 @@ body:has(.live-policy-modal[open]) { overflow: hidden; }
   border-radius: 0;
   box-shadow: none;
 }
+
+/* First-time guidance and non-obstructive contextual help. */
+.trade-help-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem;
+  min-width: 0;
+}
+.ai-getting-started {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  gap: .65rem 1rem;
+  padding: .85rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-card);
+}
+.ai-getting-started > div { flex: 1 1 260px; min-width: 0; }
+.ai-getting-started strong { color: var(--text); font-size: .95rem; }
+.ai-getting-started p, .market-closed-state__preparation p {
+  color: var(--text-secondary);
+  font-size: .84rem;
+  line-height: 1.55;
+  margin: .3rem 0 0;
+}
+.ai-getting-started a { flex-shrink: 0; max-width: 100%; white-space: normal; }
+.market-closed-state__preparation {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+  padding: .9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-card);
+}
+.market-closed-state__preparation h2 { font-size: 1rem; margin: 0; }
+.market-closed-state__links { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .65rem; }
+.market-closed-state__links a { min-width: 0; white-space: normal; }
+@media (max-width: 480px) {
+ .ai-getting-started a, .market-closed-state__links a { flex: 1 1 100%; }
+}

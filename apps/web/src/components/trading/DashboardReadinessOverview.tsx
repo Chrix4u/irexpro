@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import type { OnboardingStatus } from '@irexpro/types';
 
 export function dashboardReadiness(status: OnboardingStatus | null, loading: boolean) {
@@ -48,6 +49,13 @@ export function DashboardReadinessOverview({ status, loading }: {
             </strong>
           </div>
         ))}
+      </div>
+      <div className="dashboard-setup-summary__help">
+        <div>
+          <strong>New to iRexPro?</strong>
+          <p>Learn the setup process, understand the AI Trading controls, and practice with a paper or demo account before considering real-money trading.</p>
+        </div>
+        <Link href="/help" className="dashboard-setup-summary__help-link">Read the user guide <span aria-hidden="true">→</span></Link>
       </div>
       <p className="dashboard-setup-summary__note">Setup completion is not proof of an active trading session or approval to place LIVE orders.</p>
     </section>

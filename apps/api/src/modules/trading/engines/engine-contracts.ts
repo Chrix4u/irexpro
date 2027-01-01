@@ -192,6 +192,7 @@ export type EngineConcurrencyFailureCode =
   | 'ENGINE_CONCURRENCY_ENGINE_LIMIT'
   | 'ENGINE_CONCURRENCY_ACCOUNT_LIMIT'
   | 'ENGINE_CONCURRENCY_NETTING_INSTRUMENT_CONFLICT'
+  | 'ENGINE_CONCURRENCY_INSTRUMENT_RESERVATION_CONFLICT'
   | 'ENGINE_CONCURRENCY_STATE_UNPROVABLE';
 
 export interface EngineConcurrencyInput {
@@ -215,6 +216,13 @@ export interface EngineConcurrencyInput {
    * (merged broker positions are not independently controllable — fail closed).
    */
   nettingInstrumentConflict: boolean;
+  /**
+   * true when an unexpired reservation already holds `instrument` for this
+   * engine (or any engine, on netting accounts) — closes the admission race
+   * where two ticks for the same instrument both pass the open-position
+   * census before either trade is visible (architect-review P0-4).
+   */
+  sameInstrumentReservationConflict: boolean;
 }
 
 export interface EngineConcurrencyDecision {

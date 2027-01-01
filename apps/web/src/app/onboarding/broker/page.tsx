@@ -14,6 +14,7 @@ import { deriveProviderCertificationState, formatEnumLabel, isBrokerConnectionRu
 import { connectionVerificationLabel } from '@/lib/trader-session';
 import { BrokerConnectionOverview } from '@/components/trading/BrokerConnectionOverview';
 import './broker-overview.css';
+import { BrokerDirectory } from './BrokerDirectory';
 import type {
   SupportedBroker,
   BrokerConnectionView,
@@ -62,6 +63,15 @@ const IREXPRO_ANDROID_PREVIEW_URL =
 /** Connectable statuses per the registry's status-honesty rules (§AB). */
 const REGISTRY_CONNECTABLE_STATUSES: readonly string[] = ['SUPPORTED', 'BETA'];
 
+function selectableBroker(entry: BrokerRegistryEntry, legacyMt5: boolean): boolean {
+  return entry.adapterAvailable &&
+    REGISTRY_CONNECTABLE_STATUSES.includes(entry.status) &&
+    entry.environments.includes('DEMO') &&
+    (entry.id === 'paper-broker' ||
+      (entry.authenticationType === 'OAUTH' && entry.connectionRoutes.includes('CTRADER')) ||
+      (legacyMt5 && entry.id === 'direct-mt5'));
+}
+
 export default function OnboardingBrokerPage() {
   const router = useRouter();
   const { user, logout, restoring } = useAuth();
@@ -94,6 +104,9 @@ export default function OnboardingBrokerPage() {
   const [connectionsSnapshotOwnerId, setConnectionsSnapshotOwnerId] = useState<string | null>(null);
 
   const [selectedBrokerId, setSelectedBrokerId] = useState('');
+  const [directoryOpen, setDirectoryOpen] = useState(false);
+  // Paused commercial onboarding only; existing saved MT5 connections remain manageable.
+  const legacyMt5 = process.env.NEXT_PUBLIC_ENABLE_LEGACY_MT5_ONBOARDING === 'true';
   const [accountId, setAccountId] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [apiSecret, setApiSecret] = useState('');
@@ -128,20 +141,20 @@ export default function OnboardingBrokerPage() {
         setConnectionsSnapshotOwnerId(userId);
         if (registry) {
           setRegistryEntries(registry.brokers);
-          const selectable = registry.brokers.filter(
-            (e) => e.adapterAvailable && e.id !== 'metatrader5',
-          );
-          const preferred = selectable.find((e) => e.id === 'direct-mt5') ?? selectable[0];
+          const selectable = registry.brokers.filter(e => selectableBroker(e, legacyMt5));
+          const preferred = (legacyMt5 ? selectable.find((e) => e.id === 'direct-mt5') : selectable.find((e) => e.id === 'ctrader')) ?? selectable[0];
+          setSelectedBrokerId(preferred?.id ?? '');
           if (preferred) {
-            setSelectedBrokerId(preferred.id);
             if (preferred.id === 'direct-mt5') {
               setMt5ConnectionMethod(
                 preferred.hostedMt5Readiness?.ready === true ? 'HOSTED' : 'DIRECT',
               );
             }
           }
-        } else if (brokers.length > 0) {
-          setSelectedBrokerId(brokers[0].brokerId);
+        } else {
+          setRegistryEntries([]);
+          // No OAuth route may be inferred from an unavailable server registry.
+          setSelectedBrokerId(brokers.find(b => b.brokerId === 'paper-broker')?.brokerId ?? '');
         }
       } catch (err) {
         if (!cancelled) {
@@ -155,7 +168,7 @@ export default function OnboardingBrokerPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, [notify, restoring, userId]);
+  }, [notify, restoring, userId, legacyMt5]);
 
   useEffect(() => {
     if (!user || !directMt5ConnectionId) return;
@@ -615,7 +628,7 @@ export default function OnboardingBrokerPage() {
   const hostedMt5Readiness = directMt5RegistryEntry?.hostedMt5Readiness ?? null;
   const hostedMt5Ready = hostedMt5Readiness?.ready === true;
   const selectedIsOAuth = selectedRegistryEntry?.authenticationType === 'OAUTH';
-  const selectedIsDirectMt5 = selectedBrokerId === 'direct-mt5';
+  const selectedIsDirectMt5 = legacyMt5 && selectedBrokerId === 'direct-mt5';
   const selectedConnectionReadiness = selectedRegistryEntry?.connectionReadiness;
   const selectedConnectionReady = isBrokerConnectionRuntimeReady(selectedRegistryEntry);
 
@@ -675,13 +688,7 @@ export default function OnboardingBrokerPage() {
     return 'CONNECTED_NOT_READY';
   }
 
-  const selectableEntries = registryEntries.filter(
-    (e) =>
-      e.id !== 'metatrader5' &&
-      e.adapterAvailable &&
-      REGISTRY_CONNECTABLE_STATUSES.includes(e.status) &&
-      e.environments.includes('DEMO'),
-  );
+  const selectableEntries = registryEntries.filter(e => selectableBroker(e, legacyMt5));
 
   return (
     <DashboardShell user={user} onLogout={logout} activeRoute="/onboarding/broker">
@@ -693,8 +700,7 @@ export default function OnboardingBrokerPage() {
         </div>
         <h1 style={{ marginBottom: 'var(--space-2)' }}>Broker connection</h1>
         <p className="muted" style={{ maxWidth: '640px', lineHeight: 1.6 }}>
-          Securely link your broker account to enable trading. Credentials are encrypted
-          with AES-256-GCM before storage and are never returned in API responses or logs.
+          A broker holds your trading account. cTrader is a trading platform developed by Spotware, not a brokerage firm. Link a cTrader account securely, or practise in iRexPro without real funds.
         </p>
       </div>
 
@@ -714,6 +720,21 @@ export default function OnboardingBrokerPage() {
       )}
 
       {error && <Alert variant="error">{error}</Alert>}
+
+      <Card>
+        <div className="broker-start">
+          <div>
+            <h2 className="card__title">Get started with cTrader</h2>
+            <p className="muted text-sm">Choose the path that fits you. You do not need to deposit money to practise.</p>
+          </div>
+          <div className="broker-start__choices">
+            <div><strong>I already have an account</strong><p className="muted text-sm">Choose your broker below, sign in on cTrader and grant access to your DEMO or LIVE account.</p><a className="btn btn--primary" href="#broker-connection-form">Connect existing account</a></div>
+            <div><strong>I am new to trading</strong><p className="muted text-sm">Browse cTrader brokers and learn how to open a practice or real-money account on their official sites.</p><Button type="button" variant="secondary" onClick={() => setDirectoryOpen(true)}>Find a cTrader broker</Button></div>
+          </div>
+          <p className="text-sm muted">Prefer to learn inside iRexPro first? Choose Paper Broker below. <Link href="/help#broker">Read the broker connection guide →</Link></p>
+        </div>
+      </Card>
+      {directoryOpen && <BrokerDirectory registry={registryEntries} onClose={() => setDirectoryOpen(false)} />}
 
       <BrokerConnectionOverview connections={connections} ownerId={user.id}
         loadedForUserId={connectionsSnapshotOwnerId} />
@@ -851,7 +872,7 @@ export default function OnboardingBrokerPage() {
                     </Button>
                   )}
                   {conn.status !== 'CONNECTED' &&
-                    registryEntries.some((entry) => entry.id === conn.brokerId && entry.authenticationType === 'OAUTH') && (
+                    selectableEntries.some((entry) => entry.id === conn.brokerId && entry.authenticationType === 'OAUTH') && (
                     <Button
                       variant="secondary"
                       size="sm"
@@ -882,9 +903,9 @@ export default function OnboardingBrokerPage() {
 
       {/* ── Connect a new broker ──────────────────────────────────────────── */}
       <Card>
-        <h2 className="card__title">Connect a new broker</h2>
+        <h2 className="card__title" id="broker-connection-form">Connect a new broker</h2>
         <p className="card__subtitle">
-          Paper Broker is recommended for your first connection — it is simulated and safest.
+          Choose your cTrader broker. If it is not named here, choose Other cTrader broker. Paper Broker is a separate simulated practice option.
         </p>
 
         <form onSubmit={selectedIsDirectMt5 ? handleDirectMt5Pairing : handleCreate} className="onboarding-form">
@@ -911,15 +932,16 @@ export default function OnboardingBrokerPage() {
               }}
               disabled={loading}
             >
+              {!selectedBrokerId && <option value="">No connection route available</option>}
               {selectableEntries.length > 0
                 ? selectableEntries.map((e) => (
                     <option key={e.id} value={e.id}>
-                      {e.name}
+                      {e.id === 'ctrader' ? 'Other cTrader broker / cTrader ID' : e.id === 'pepperstone-ctrader' ? 'Pepperstone (cTrader)' : e.id === 'icmarkets-ctrader' ? 'IC Markets (cTrader)' : e.name}
                       {e.status === 'BETA' ? ' (Beta)' : ''}
                       {!isBrokerConnectionRuntimeReady(e) ? ' — Setup required' : ''}
                     </option>
                   ))
-                : supportedBrokers.filter((b) => b.brokerId !== 'metatrader5').map((b) => (
+                : (registryEntries.length === 0 ? supportedBrokers : []).filter((b) => b.brokerId === 'paper-broker').map((b) => (
                     <option key={b.brokerId} value={b.brokerId}>{b.brokerName}</option>
                   ))}
             </select>
@@ -932,7 +954,7 @@ export default function OnboardingBrokerPage() {
             </p>
           </div>
 
-          {selectedIsOAuth ? (
+          {!selectedBrokerId ? <Alert variant="warning">The broker catalog has no available connection route. Refresh the page or contact support. You can browse providers above.</Alert> : selectedIsOAuth ? (
             /* ── cTrader OAuth connection flow (Sprint 56 correction — audit
              * point 6): external consent, server-side code exchange, account
              * discovery + linking. No cTrader password is ever captured. ── */
@@ -942,14 +964,14 @@ export default function OnboardingBrokerPage() {
                   🔐 You will be redirected to the official cTrader ID consent screen to
                   authorize iRexPro. We never see your cTrader password — the connection is
                   authorized with a one-time code, and your trading accounts are discovered
-                  automatically. Tokens are encrypted (AES-256-GCM) on our servers.
+                  automatically. Select the DEMO account to practise or the LIVE account if eligible.
+                  Linking is not trading permission: verify the connection and complete the required account and risk checks. Tokens are encrypted on our servers.
                 </span>
               </Alert>
-              {selectedRegistryEntry?.status === 'BETA' && (
+              {selectedRegistryEntry?.status === 'BETA' && (selectedRegistryEntry.certificationState ?? deriveProviderCertificationState(selectedRegistryEntry.productionLiveVerification)) !== 'CERTIFIED' && (
                 <Alert variant="warning">
                   <span style={{ flex: 1 }}>
-                    Beta integration — platform compatibility is contract-tested; production-LIVE
-                    verification is pending operator evidence (DEMO accounts only for now).
+                    You can link authorized accounts, but production LIVE execution for this provider is not certified. Use DEMO to practise; a linked LIVE account is not permission to place real-money orders.
                   </span>
                 </Alert>
               )}

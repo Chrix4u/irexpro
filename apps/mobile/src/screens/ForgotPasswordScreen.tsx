@@ -1,3 +1,5 @@
+import { useNativeTheme, useThemedStyles } from "../lib/use-native-theme";
+import { themeColor } from "../lib/native-theme";
 import { useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -32,6 +34,9 @@ export default function ForgotPasswordScreen({
   onBack: () => void;
   onUseSmsCode: (identifier: string) => void;
 }) {
+  const styles = useThemedStyles(baseStyles);
+  const theme = useNativeTheme();
+
   const [identifier, setIdentifier] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -79,14 +84,14 @@ export default function ForgotPasswordScreen({
           <TextInput
             style={styles.input}
             placeholder="Email or +233241234567"
-            placeholderTextColor="#6b7494"
+            placeholderTextColor={themeColor("#6b7494", "text", theme)}
             value={identifier}
             onChangeText={setIdentifier}
             autoCapitalize="none"
           />
           <Pressable style={styles.button} onPress={handleSubmit} disabled={loading}>
             {loading ? (
-              <ActivityIndicator color="#06231f" />
+              <ActivityIndicator color={themeColor("#06231f", "text", theme)} />
             ) : (
               <Text style={styles.buttonText}>Send reset instructions</Text>
             )}
@@ -101,7 +106,7 @@ export default function ForgotPasswordScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#0b1020', padding: 24, justifyContent: 'center' },
   title: { fontSize: 24, fontWeight: '700', color: '#e8edff', marginBottom: 4 },
   subtitle: { fontSize: 15, color: '#9aa7c7', marginBottom: 24 },

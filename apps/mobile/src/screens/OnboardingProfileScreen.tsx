@@ -1,3 +1,4 @@
+import { useThemedStyles } from "../lib/use-native-theme";
 import { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text } from 'react-native';
 import { api } from '../lib/api';
@@ -10,6 +11,8 @@ export default function OnboardingProfileScreen({
   onContinue: () => void;
   onBack: () => void;
 }) {
+  const styles = useThemedStyles(baseStyles);
+
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [dateOfBirth, setDateOfBirth] = useState('');
@@ -139,7 +142,7 @@ export default function OnboardingProfileScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: palette.bg },
   content: { padding: 18, paddingBottom: 40 },
   eyebrow: { color: palette.accent, fontSize: 11, fontWeight: '800', letterSpacing: 1.1, marginTop: 8 },

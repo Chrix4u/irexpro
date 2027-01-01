@@ -19,6 +19,7 @@ import { SmartRecoveryStateEntity } from './recovery/smart-recovery-state.entity
 import { SmartRecoveryManagerService } from './recovery/smart-recovery-manager.service';
 import { EngineRuntimeConfigEntity } from './entities/engine-runtime-config.entity';
 import { ExitArbitrationDecisionEntity } from './entities/exit-arbitration-decision.entity';
+import { EngineCloseIntentEntity } from './entities/engine-close-intent.entity';
 import { EngineSlotReservationEntity } from './entities/engine-slot-reservation.entity';
 import { EngineRuntimeController } from './engine-runtime.controller';
 import { EngineRegistryService } from './engine-registry.service';
@@ -36,6 +37,7 @@ import { EngineOwnershipGuard } from './engine-ownership.guard';
       SmartRecoveryStateEntity,
       EngineRuntimeConfigEntity,
       ExitArbitrationDecisionEntity,
+      EngineCloseIntentEntity,
       EngineSlotReservationEntity,
     ]),
   ],

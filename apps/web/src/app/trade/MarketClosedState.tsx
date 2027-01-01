@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 
 interface MarketClosedStateProps {
   nextEligibleScanAt: string;
@@ -97,6 +98,16 @@ export function MarketClosedState({ nextEligibleScanAt }: MarketClosedStateProps
           OPEN. Existing broker-side risk and protection controls continue on the server; no action
           is required from you.
         </p>
+      </div>
+
+      <div className="market-closed-state__preparation">
+        <h2>Get ready while the market is closed</h2>
+        <p>You can read the user guide, prepare your broker connection and review your protection settings now. No new AI entries are available until the market returns.</p>
+        <div className="market-closed-state__links">
+          <Link href="/help" prefetch={false} className="btn btn--secondary btn--sm">Open user guide</Link>
+          <Link href="/onboarding/broker" prefetch={false} className="btn btn--secondary btn--sm">Connect or review a broker</Link>
+          <Link href="/onboarding/risk" prefetch={false} className="btn btn--secondary btn--sm">Review protection settings</Link>
+        </div>
       </div>
     </section>
   );

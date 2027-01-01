@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useThemedStyles } from "../../lib/use-native-theme";
+import { useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -29,7 +30,7 @@ import {
   verificationExpiryHint,
 } from '@/lib/account-security-logic';
 
-type VerificationBusy = 'email-request' | 'phone-request' | 'phone-confirm' | null;
+type VerificationBusy = 'email-request' | 'phone-request' | 'phone-confirm' | 'refresh-status' | null;
 
 /**
  * Email & phone verification sub-screen of the Security hub (Sprint 55
@@ -56,10 +57,16 @@ type VerificationBusy = 'email-request' | 'phone-request' | 'phone-confirm' | nu
 export default function VerificationScreen({
   onBack,
   refreshIdentity,
+  backLabel = 'Security',
+  onContinue,
 }: {
   onBack: () => void;
   refreshIdentity: () => Promise<void>;
+  backLabel?: string;
+  onContinue?: () => void;
 }) {
+  const styles = useThemedStyles(baseStyles);
+
   const { user } = useAuth();
   const email = user?.email ?? null;
   const phone = user?.phone ?? null;
@@ -67,6 +74,7 @@ export default function VerificationScreen({
   const phoneVerified = user?.phoneVerified === true;
 
   const [busy, setBusy] = useState<VerificationBusy>(null);
+  const inFlight = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [emailNotice, setEmailNotice] = useState<string | null>(null);
   const [phoneNotice, setPhoneNotice] = useState<string | null>(null);
@@ -94,7 +102,8 @@ export default function VerificationScreen({
   }, [cooldownActive]);
 
   function startAction(action: Exclude<VerificationBusy, null>): boolean {
-    if (busy) return false;
+    if (inFlight.current) return false;
+    inFlight.current = true;
     setBusy(action);
     setActionError(null);
     return true;
@@ -112,6 +121,7 @@ export default function VerificationScreen({
     } catch (error) {
       setActionError(accountSecurityError(error));
     } finally {
+      inFlight.current = false;
       setBusy(null);
     }
   }
@@ -128,6 +138,7 @@ export default function VerificationScreen({
     } catch (error) {
       setActionError(accountSecurityError(error));
     } finally {
+      inFlight.current = false;
       setBusy(null);
     }
   }
@@ -150,6 +161,19 @@ export default function VerificationScreen({
     } catch (error) {
       setActionError(verificationCodeError(error));
     } finally {
+      inFlight.current = false;
+      setBusy(null);
+    }
+  }
+
+  async function handleRefreshStatus(): Promise<void> {
+    if (!startAction('refresh-status')) return;
+    try {
+      await refreshIdentity();
+    } catch (error) {
+      setActionError(accountSecurityError(error));
+    } finally {
+      inFlight.current = false;
       setBusy(null);
     }
   }
@@ -183,18 +207,17 @@ export default function VerificationScreen({
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Back to security"
+          accessibilityLabel={`Back to ${backLabel}`}
           onPress={onBack}
           style={styles.backButton}
           disabled={busy !== null}
         >
-          <Text style={styles.backButtonText}>‹ Security</Text>
+          <Text style={styles.backButtonText}>‹ {backLabel}</Text>
         </Pressable>
 
         <Text style={styles.title}>Email &amp; Phone Verification</Text>
         <Text style={styles.subtitle}>
-          Verification status is loaded from your authenticated identity and is never inferred on
-          the device.
+          {onContinue ? 'Verify the contact details you used to create your account. Verification is required where applicable and is checked by the server.' : 'Verification status is loaded from your authenticated identity and is never inferred on the device.'}
         </Text>
 
         {actionError ? <Banner variant="error">{actionError}</Banner> : null}
@@ -205,7 +228,7 @@ export default function VerificationScreen({
             description="Single-use link sent to your address"
             right={
               <StatusPill
-                status={emailVerified ? 'Verified' : 'Unverified'}
+                status={emailVerified ? 'Verified' : email ? 'Unverified' : 'Not provided'}
                 tone={emailVerified ? 'positive' : 'neutral'}
               />
             }
@@ -224,7 +247,7 @@ export default function VerificationScreen({
           {!emailVerified && email ? (
             <>
               <Text style={styles.helper}>
-                Open the link on your device to finish verification. The link is single-use.
+                Open the single-use link in your browser to finish verification, then return here and refresh your status.
               </Text>
               <ActionButton
                 label={emailButtonLabel}
@@ -259,7 +282,7 @@ export default function VerificationScreen({
             description="Six-digit code sent by SMS"
             right={
               <StatusPill
-                status={phoneVerified ? 'Verified' : 'Unverified'}
+                status={phoneVerified ? 'Verified' : phone ? 'Unverified' : 'Not provided'}
                 tone={phoneVerified ? 'positive' : 'neutral'}
               />
             }
@@ -318,12 +341,23 @@ export default function VerificationScreen({
             </Text>
           )}
         </Card>
+        <ActionButton
+          label="Refresh verification status"
+          busyLabel="Checking…"
+          busy={busy === 'refresh-status'}
+          disabled={busy !== null}
+          onPress={() => void handleRefreshStatus()}
+          secondary
+        />
+        {onContinue ? (
+          <ActionButton label="Continue to trader profile" disabled={busy !== null} onPress={onContinue} />
+        ) : null}
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: palette.bg },
   scrollView: { flex: 1 },
   content: { padding: 20, paddingBottom: 40 },

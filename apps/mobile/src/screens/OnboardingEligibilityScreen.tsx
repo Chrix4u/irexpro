@@ -1,3 +1,4 @@
+import { useThemedStyles } from "../lib/use-native-theme";
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { createEligibilityApi } from '@irexpro/api-client/eligibility';
@@ -30,6 +31,8 @@ export default function OnboardingEligibilityScreen({
   onEditProfile: () => void;
   onBack: () => void;
 }) {
+  const styles = useThemedStyles(baseStyles);
+
   const [status, setStatus] = useState<EligibilityStatusView | null>(null);
   const [selected, setSelected] = useState<Set<EligibilityDisclosureKey>>(new Set());
   const [loading, setLoading] = useState(true);
@@ -237,7 +240,7 @@ export default function OnboardingEligibilityScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: palette.bg },
   content: { padding: 18, paddingBottom: 44 },
   eyebrow: { color: palette.accent, fontSize: 11, fontWeight: '800', letterSpacing: 1.1, marginTop: 8 },

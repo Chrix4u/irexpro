@@ -14,6 +14,7 @@ function baseInput(overrides: Partial<EngineConcurrencyInput> = {}): EngineConcu
     accountConcurrentCeiling: 10,
     engineConcurrentCap: 5,
     nettingInstrumentConflict: false,
+    sameInstrumentReservationConflict: false,
     ...overrides,
   };
 }
@@ -27,6 +28,12 @@ describe('engine concurrency evaluator (typed, fail-closed, ordered)', () => {
     const d = evaluateEngineConcurrency(baseInput({ userEnabled: false }));
     expect(d.allowed).toBe(false);
     expect(d.failureCode).toBe('ENGINE_CONCURRENCY_ENGINE_DISABLED');
+  });
+
+  it('rejects an in-flight same-instrument reservation (admission-race closure, P0-4)', () => {
+    const d = evaluateEngineConcurrency(baseInput({ sameInstrumentReservationConflict: true }));
+    expect(d.allowed).toBe(false);
+    expect(d.failureCode).toBe('ENGINE_CONCURRENCY_INSTRUMENT_RESERVATION_CONFLICT');
   });
 
   it('rejects a new engine whose operating mode is not DEMO_ACTIVE (SHADOW/DISABLED)', () => {
