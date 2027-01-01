@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   RefreshControl,
@@ -23,6 +24,9 @@ import type {
 import { api } from "../lib/api";
 import { ActionDialog, Banner } from "../components/ui";
 import { SimpleTraderOverview } from "../components/SimpleTraderOverview";
+import { NativeResearchPanels } from "../components/NativeResearchPanels";
+import { NativeAiDashboard } from "../components/NativeAiDashboard";
+import { TradingHelp } from "../components/TradingHelp";
 import { NativeRiskSettings } from "../components/NativeRiskSettings";
 import { projectAccountSnapshot } from "./trade-web-parity.logic";
 import { useTradeAccountSnapshot } from "./use-trade-account-snapshot";
@@ -121,7 +125,7 @@ function runtimeReasonLabel(value: string | null | undefined): string {
   return labels[value] ?? value.replaceAll("_", " ");
 }
 
-export default function AiTradingScreen() {
+export default function AiTradingScreen({onOpenReports}:{onOpenReports?:()=>void} = {}) {
   const styles = useThemedStyles(baseStyles);
   const theme = useNativeTheme();
 
@@ -162,7 +166,7 @@ export default function AiTradingScreen() {
 
   const [snapshotRefresh, refreshSnapshot] = useState(0);
   const snapshot = useTradeAccountSnapshot(
-    selectedBroker?.id ?? null, traderView === "simple", snapshotRefresh,
+    selectedBroker?.id ?? null, true, snapshotRefresh,
   );
   const scopedAllocation = selectedBroker && allocation?.brokerConnectionId === selectedBroker.id ? allocation : null;
   const financials = projectAccountSnapshot({
@@ -639,57 +643,6 @@ export default function AiTradingScreen() {
     );
   }
 
-  if (marketClosed && marketSchedule) {
-    return (
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
-        <ScrollView
-          style={styles.flex}
-          contentContainerStyle={[styles.scrollContent, styles.marketClosedContent]}
-          keyboardShouldPersistTaps="handled"
-        refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={refresh}
-              tintColor={themeColor("#14b8a6", "text", theme)}
-            />
-          }
-        >
-          <View style={styles.marketClosedHero}>
-            <Text style={styles.marketClosedEyebrow}>FOREX WEEKLY SESSION</Text>
-            <Text style={styles.marketClosedIcon}>◷</Text>
-            <Text style={styles.marketClosedTitle}>Forex market is closed</Text>
-            <Text style={styles.marketClosedSubtitle}>
-              AI scanning and new trade entry are safely paused for the weekly market closure.
-            </Text>
-          </View>
-
-          <View
-            style={styles.marketClosedCard}
-            accessibilityRole="summary"
-            accessibilityLabel="Forex market closed"
-          >
-            <Text style={styles.marketClosedLabel}>EXPECTED REOPEN</Text>
-            <Text style={styles.marketClosedTime}>
-              {formatRuntimeTime(marketSchedule.nextEligibleScanAt)}
-            </Text>
-            <View style={styles.marketCountdownPill}>
-              <Text style={styles.marketCountdownLabel}>Reopens in</Text>
-              <Text style={styles.marketCountdownValue}>
-                {formatMarketReopenCountdown(marketSchedule, marketClockNowMs)}
-              </Text>
-            </View>
-            <Text style={styles.marketClosedNote}>
-              iRexPro will re-check the authoritative server schedule automatically. The full AI Trading workspace returns as soon as the market is reported open—no app restart is required.
-            </Text>
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    );
-  }
-
   return (
     <>
       <KeyboardAvoidingView
@@ -734,6 +687,21 @@ export default function AiTradingScreen() {
           </View>
         </View>
 
+        {marketClosed && marketSchedule && (
+          <View style={styles.marketClosedCard} accessibilityRole="summary">
+            <Text style={styles.marketClosedTitle}>Forex market is closed</Text>
+            <Text style={styles.marketClosedNote}>New entries are paused. Account results and tracked positions remain visible.</Text>
+            <Text style={styles.marketClosedLabel}>EXPECTED REOPEN</Text>
+            <Text style={styles.marketClosedTime}>{formatRuntimeTime(marketSchedule.nextEligibleScanAt)}</Text>
+            <Text style={styles.marketClosedNote}>Reopens in {formatMarketReopenCountdown(marketSchedule, marketClockNowMs)}</Text>
+          </View>
+        )}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>New to AI Trading?</Text>
+          <Text style={styles.muted}>Select your broker, review capital and risk, and practice with a DEMO or PAPER account.</Text>
+          <Pressable accessibilityRole="link" style={styles.retryButton} onPress={()=>void Linking.openURL("https://irexpro.lightworldtech.com/help").catch(()=>setNotice({variant:"info",message:"Open iRexPro Help in your browser."}))}><Text style={styles.retryButtonText}>Open user guide</Text></Pressable>
+        </View>
+        <TradingHelp topic="view" title="Choose trader view" compact />
         <View style={styles.viewSelector} accessibilityRole="tablist">
           {(["simple", "professional"] as const).map((mode) => (
             <Pressable key={mode} accessibilityRole="tab"
@@ -790,7 +758,7 @@ export default function AiTradingScreen() {
 
         <NativeRiskSettings broker={selectedBroker} />
         <View style={styles.card}>
-          <Text style={styles.cardKicker}>1 · BROKER ACCOUNT</Text>
+          <TradingHelp topic="account" title="Broker account" />
           {selectableConnections.length === 0 ? (
             <>
               <Text style={styles.cardTitle}>No connected broker</Text>
@@ -887,7 +855,7 @@ export default function AiTradingScreen() {
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.cardKicker}>2 · AI CAPITAL ALLOCATION</Text>
+          <TradingHelp topic="allocation" title="AI capital allocation" />
           <View style={styles.inputRow}>
             <TextInput
               accessibilityLabel="AI capital allocation amount"
@@ -919,13 +887,13 @@ export default function AiTradingScreen() {
 
           <View style={styles.moneyGrid}>
             <View style={styles.moneyCell}>
-              <Text style={styles.detailLabel}>Broker equity</Text>
+              <TradingHelp topic="equity" title="Broker equity" compact />
               <Text style={styles.moneyValue}>
                 {money(allocation?.brokerEquity, allocation?.accountCurrency)}
               </Text>
             </View>
             <View style={styles.moneyCell}>
-              <Text style={styles.detailLabel}>Allocated</Text>
+              <TradingHelp topic="allocationMetric" title="Allocated" compact />
               <Text style={styles.moneyValue}>
                 {money(allocation?.allocatedCapital, allocation?.accountCurrency)}
               </Text>
@@ -950,7 +918,7 @@ export default function AiTradingScreen() {
         </View>
 
         <View style={[styles.card, automationOn && styles.runningCard]}>
-          <Text style={styles.cardKicker}>3 · AI TRADING</Text>
+          <TradingHelp topic="session" title="AI Trading controls" />
           <View style={styles.rowBetween}>
             <View style={styles.actionCopy}>
               <Text style={styles.cardTitle}>
@@ -967,12 +935,12 @@ export default function AiTradingScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={automationOn ? "Stop AI Trading" : "Start AI Trading"}
-            disabled={busy !== null || (!automationOn && !selectedBroker)}
+            disabled={busy !== null || (!automationOn && (!selectedBroker || marketClosed || accountSessions === null || accountSessions.length > 1))}
             onPress={requestAutomationAction}
             style={[
               styles.actionButton,
               automationOn ? styles.stopButton : styles.startButton,
-              (busy !== null || (!automationOn && !selectedBroker)) && styles.disabled,
+              (busy !== null || (!automationOn && (!selectedBroker || marketClosed || accountSessions === null || accountSessions.length > 1))) && styles.disabled,
             ]}
           >
             {busy === "START" || busy === "STOP" ? (
@@ -990,6 +958,14 @@ export default function AiTradingScreen() {
             </Text>
           ) : null}
         </View>
+
+        {traderView === "professional" && <NativeAiDashboard
+          key={selectedBroker?.id ?? "no-account"} broker={selectedBroker} connections={connections} sessions={accountSessions}
+          financials={financials} summary={snapshot?.summary ?? null}
+          closed={snapshot?.closed ?? null} recent={snapshot?.recent ?? null}
+          marketClosed={marketClosed} onRefresh={refresh} onOpenReports={onOpenReports}
+        />}
+        {traderView === "professional" && selectedBroker?.brokerId === "pepperstone-ctrader" && <NativeResearchPanels key={selectedBroker.id} broker={selectedBroker} />}
 
         {session?.executionMode === "SEMI_AUTO" ? (
           <View style={[styles.card, styles.confirmationCard]}>

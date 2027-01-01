@@ -20,6 +20,15 @@ for (const label of [
   'Create your account',
   'Continue to trader profile',
   'Contact verification',
+  'Trade Readiness',
+  'Recent Performance',
+  'Open Positions',
+  'Closed Trades',
+  'Current AI view',
+  'Recent AI Activity',
+  'Show multi-horizon forecasts',
+  'Explain ',
+  'Close displayed',
 ]) {
   assert(bundle.includes(Buffer.from(label)) || bundle.includes(Buffer.from(label, 'utf16le')),
     'Native workspace bundle missing: ' + label);
