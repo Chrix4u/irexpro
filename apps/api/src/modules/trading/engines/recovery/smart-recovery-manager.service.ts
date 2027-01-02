@@ -10,7 +10,7 @@
  */
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { ExecutionService } from '../../../execution/execution.service';
 import { TradeCloseReason } from '../../../execution/entities/trade.entity';
 import { EngineRegistryService } from '../engine-registry.service';
@@ -31,6 +31,35 @@ export interface RecoveryManagedPosition extends RecoveryPositionFacts {
   logicalAccountKey?: string | null;
 }
 
+/**
+ * Admission outcome for a handoff (final-review regression 3). Existing
+ * recoveries are always re-admitted (they continue at cap); a NEW handoff is
+ * admitted only while the account scope is below maxConcurrentRecovery.
+ */
+export type RecoveryAdmission =
+  | {
+      admitted: true;
+      state: SmartRecoveryStateEntity;
+      /** true when the position already had a recovery state (re-admission). */
+      existing: boolean;
+    }
+  | {
+      admitted: false;
+      reason: 'CAPACITY_FULL';
+      currentRecoveryCount: number;
+      maxConcurrentRecovery: number;
+    };
+
+export type RecoveryManageOutcome =
+  | 'HARVEST_RECOVERED'
+  | 'CLOSED'
+  | 'CONTINUE_MONITORING'
+  | 'NOOP'
+  /** A NEW handoff was refused at the account capacity bound and its bounded-accumulation protective close was broker-confirmed. */
+  | 'CAPACITY_CLOSE_CONFIRMED'
+  /** A NEW handoff was refused at the account capacity bound; its protective close is dispatched but not yet confirmed. */
+  | 'CAPACITY_CLOSE_PENDING';
+
 @Injectable()
 export class SmartRecoveryManagerService {
   private readonly logger = new Logger(SmartRecoveryManagerService.name);
@@ -42,6 +71,7 @@ export class SmartRecoveryManagerService {
     closedTimeout: 0,
     closedCapacity: 0,
     continued: 0,
+    capacityRefusals: 0,
     containedErrors: 0,
   };
 
@@ -52,32 +82,134 @@ export class SmartRecoveryManagerService {
     private readonly ownership: EngineOwnershipGuard,
     @InjectRepository(SmartRecoveryStateEntity)
     private readonly states: Repository<SmartRecoveryStateEntity>,
+    private readonly dataSource: DataSource,
   ) {}
 
-  /** Register a fresh window-elapsed handoff (idempotent per trade). */
+  /**
+   * ATOMIC, IDEMPOTENT admission (final-review regression 3): executed inside
+   * one transaction that first takes the account-scope advisory lock, so
+   * competing NEW handoffs for the same (user, account type, logical account,
+   * engine) serialize — exactly `maxConcurrentRecovery` of them can be
+   * admitted, never one more. A position that already has a recovery state is
+   * always re-admitted (existing recoveries continue at cap).
+   */
+  async admitHandoff(
+    position: RecoveryManagedPosition,
+    windowElapsedAt: Date,
+    limits: Pick<RecoveryLimits, 'maxConcurrentRecovery'>,
+  ): Promise<RecoveryAdmission> {
+    return this.dataSource.transaction(async (manager) => {
+      const scopeKey = [
+        'engine-recovery-capacity',
+        position.userId,
+        position.accountType,
+        position.engine,
+        position.logicalAccountKey ?? '',
+      ].join(':');
+      await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [scopeKey]);
+      const repo = manager.getRepository(SmartRecoveryStateEntity);
+      const existing = await repo.findOne({ where: { tradeId: position.tradeId } });
+      if (existing) return { admitted: true as const, state: existing, existing: true };
+
+      const countRows: Array<{ n: string }> = await manager.query(
+        `SELECT COUNT(*)::text AS n
+           FROM trading.smart_recovery_states s
+          WHERE s.user_id = $1 AND s.account_type = $2 AND s.engine = $3
+            AND s.logical_account_key IS NOT DISTINCT FROM $4
+            AND s.state = 'RECOVERY_MONITORING'`,
+        [
+          position.userId,
+          position.accountType,
+          position.engine,
+          position.logicalAccountKey ?? null,
+        ],
+      );
+      const currentRecoveryCount = Number(countRows[0]?.n ?? 0);
+      if (currentRecoveryCount >= limits.maxConcurrentRecovery) {
+        this.stats.capacityRefusals += 1;
+        return {
+          admitted: false as const,
+          reason: 'CAPACITY_FULL' as const,
+          currentRecoveryCount,
+          maxConcurrentRecovery: limits.maxConcurrentRecovery,
+        };
+      }
+      const now = new Date();
+      const created = await repo.save(
+        repo.create({
+          tradeId: position.tradeId,
+          userId: position.userId,
+          engine: position.engine,
+          accountType: position.accountType,
+          logicalAccountKey: position.logicalAccountKey ?? null,
+          instrument: position.instrument,
+          state: 'RECOVERY_MONITORING' as RecoveryState,
+          windowElapsedAt,
+          decisions: 0,
+          lastRationale: null,
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+      return { admitted: true as const, state: created, existing: false };
+    });
+  }
+
+  /**
+   * Bounded-accumulation protective close for a NEW handoff refused at the
+   * capacity bound (the pre-declared B2 semantics: losing positions cannot
+   * accumulate unbounded). Coordinated through exit arbitration exactly like
+   * every other recovery close; no recovery state row is created.
+   */
+  async closeForCapacity(
+    position: RecoveryManagedPosition,
+    nowMs: number,
+    refusal: Extract<RecoveryAdmission, { admitted: false }>,
+  ): Promise<'CAPACITY_CLOSE_CONFIRMED' | 'CAPACITY_CLOSE_PENDING'> {
+    this.stats.closedCapacity += 1;
+    const arbitration = await this.arbitration.arbitrateAndClose(
+      {
+        tradeId: position.tradeId,
+        userId: position.userId,
+        accountType: position.accountType,
+        engineCode: position.engine,
+      },
+      [
+        {
+          source: 'RECOVERY_MANAGER_PROTECTIVE',
+          raisedAtMs: nowMs,
+          rationale: `recovery capacity ${refusal.currentRecoveryCount} >= ${refusal.maxConcurrentRecovery} for this account scope — bounded accumulation`,
+        },
+      ],
+      {
+        dispatchEnabled: this.registry.operatingMode(position.engine) === 'DEMO_ACTIVE',
+        closeReason: TradeCloseReason.PROFIT_PROTECTION,
+        trigger: {
+          source: 'BROKER_THESIS_PROTECTION' as const,
+          reasonCode: 'CLOSE_RECOVERY_CAPACITY',
+          decisionSignalId: arbitrationDecisionId(position.tradeId, nowMs),
+          decisionAt: new Date(nowMs).toISOString(),
+        },
+        nowMs,
+      },
+    );
+    return arbitration.closeIntent.state === 'CONFIRMED'
+      ? 'CAPACITY_CLOSE_CONFIRMED'
+      : 'CAPACITY_CLOSE_PENDING';
+  }
+
+  /**
+   * Backward-compatible idempotent registration WITH the capacity gate:
+   * existing recoveries are re-admitted; a new handoff at the account cap is
+   * refused (see admitHandoff). Returns the state only when admitted.
+   */
   async registerHandoff(
     position: RecoveryManagedPosition,
     windowElapsedAt: Date,
-  ): Promise<SmartRecoveryStateEntity> {
-    const existing = await this.states.findOne({ where: { tradeId: position.tradeId } });
-    if (existing) return existing;
-    const now = new Date();
-    return this.states.save(
-      this.states.create({
-        tradeId: position.tradeId,
-        userId: position.userId,
-        engine: position.engine,
-        accountType: position.accountType,
-        logicalAccountKey: position.logicalAccountKey ?? null,
-        instrument: position.instrument,
-        state: 'RECOVERY_MONITORING' as RecoveryState,
-        windowElapsedAt,
-        decisions: 0,
-        lastRationale: null,
-        createdAt: now,
-        updatedAt: now,
-      }),
-    );
+    limits: Pick<RecoveryLimits, 'maxConcurrentRecovery'>,
+  ): Promise<SmartRecoveryStateEntity | null> {
+    const admission = await this.admitHandoff(position, windowElapsedAt, limits);
+    return admission.admitted ? admission.state : null;
   }
 
   /**
@@ -177,7 +309,7 @@ export class SmartRecoveryManagerService {
     position: RecoveryManagedPosition,
     limits: RecoveryLimits,
     nowMs: number,
-  ): Promise<'HARVEST_RECOVERED' | 'CLOSED' | 'CONTINUE_MONITORING' | 'NOOP'> {
+  ): Promise<RecoveryManageOutcome> {
     const engineMode =
       position.engine === 'RAPID_SCALPING'
         ? this.registry.operatingMode('RAPID_SCALPING')
@@ -205,7 +337,19 @@ export class SmartRecoveryManagerService {
       return 'NOOP';
     }
 
-    const state = await this.registerHandoff(position, new Date(position.windowElapsedAtMs));
+    // ATOMIC admission (final-review regression 3): existing recoveries are
+    // re-admitted and continue even at the account cap; a NEW handoff beyond
+    // maxConcurrentRecovery is refused and closed protectively (B2 bounded
+    // accumulation) instead of silently exceeding the cap.
+    const admission = await this.admitHandoff(
+      position,
+      new Date(position.windowElapsedAtMs),
+      limits,
+    );
+    if (!admission.admitted) {
+      return this.closeForCapacity(position, nowMs, admission);
+    }
+    const state = admission.state;
     if (!state.state.startsWith('RECOVERY_MONITORING')) {
       return 'NOOP'; // terminal state already applied
     }

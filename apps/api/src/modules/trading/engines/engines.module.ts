@@ -25,7 +25,7 @@ import { ExitArbitrationDecisionEntity } from './entities/exit-arbitration-decis
 import { EngineCloseIntentEntity } from './entities/engine-close-intent.entity';
 import { EngineSlotReservationEntity } from './entities/engine-slot-reservation.entity';
 import { EngineRuntimeController } from './engine-runtime.controller';
-import { EngineRuntimeDriverService } from './engine-runtime-driver.service';
+import { EngineRuntimeDriverService, ENGINE_RECEIPT_CLOCK } from './engine-runtime-driver.service';
 import { EngineRegistryService } from './engine-registry.service';
 import { EngineConcurrencyService } from './engine-concurrency.service';
 import { ExitArbitrationService } from './exit-arbitration.service';
@@ -66,6 +66,9 @@ import { EngineShadowCounterfactualService } from './shadow/engine-shadow-counte
     SmartRecoveryManagerService,
     EnginePerformanceReportService,
     EngineRuntimeDriverService,
+    // Real receipt clock for quote freshness (Date.now()); injectable so tests
+    // can advance time while I/O is pending (final-review regression 1).
+    { provide: ENGINE_RECEIPT_CLOCK, useValue: () => Date.now() },
   ],
   exports: [
     EngineRegistryService,

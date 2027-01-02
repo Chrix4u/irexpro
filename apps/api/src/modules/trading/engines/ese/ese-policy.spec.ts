@@ -106,10 +106,95 @@ describe('ESE exit policy (adaptive target + dynamic protective exits)', () => {
     atr: 0.0008,
   };
 
-  it('HARVEST when adaptive target reached', () => {
+  it('HARVEST when the adaptive price target is reached AND the cost-aware net criterion is met', () => {
     const target = eseAdaptiveTargetDistance(base.atr, 1.0); // ≥ 1×ATR
-    const decision = evaluateEseExit({ ...base, currentPrice: base.entryPrice + target + 0.0001 });
+    const decision = evaluateEseExit({
+      ...base,
+      currentPrice: base.entryPrice + target + 0.0001,
+      costAwareTargetReached: true,
+    });
     expect(decision.action).toBe('HARVEST');
+  });
+
+  // ── final-review regression 2: cost-aware profit harvest ──────────────────
+
+  it('price target reached WITHOUT the cost-aware net criterion (costs exceed gross profit) → NO profit harvest for BUY and SELL', () => {
+    const target = eseAdaptiveTargetDistance(base.atr, 1.0);
+    // BUY: price target reached, verified net negative (costs > gross).
+    const buy = evaluateEseExit({
+      ...base,
+      direction: 'BUY',
+      currentPrice: base.entryPrice + target + 0.0001,
+      costAwareTargetReached: false,
+    });
+    expect(buy.action).not.toBe('HARVEST');
+    expect(buy).toEqual(
+      expect.objectContaining({ action: expect.stringMatching(/^(HOLD|TIGHTEN_STOP)$/) }),
+    );
+    // SELL: price target reached (price fell by the target), net negative.
+    const sell = evaluateEseExit({
+      ...base,
+      direction: 'SELL',
+      currentStop: base.entryPrice + 0.004,
+      currentPrice: base.entryPrice - target - 0.0001,
+      costAwareTargetReached: false,
+    });
+    expect(sell.action).not.toBe('HARVEST');
+    // The HOLD rationale records the cost-aware refusal.
+    for (const d of [buy, sell]) {
+      if (d.action === 'HOLD') {
+        expect(d.priceTargetReachedWithoutNet).toBe(true);
+        expect(d.rationale).toContain('cost-aware net target NOT met');
+      }
+    }
+  });
+
+  it('positive net BELOW the configured target at the price target → NO profit harvest (HOLD / protective only)', () => {
+    const target = eseAdaptiveTargetDistance(base.atr, 1.0);
+    const decision = evaluateEseExit({
+      ...base,
+      currentPrice: base.entryPrice + target + 0.0001,
+      costAwareTargetReached: false, // e.g. net +0.21 < target 0.50
+    });
+    expect(decision.action).not.toBe('HARVEST');
+  });
+
+  it('actual net target reached → HARVEST for both directions (cost-aware criterion satisfied)', () => {
+    const target = eseAdaptiveTargetDistance(base.atr, 1.0);
+    expect(
+      evaluateEseExit({
+        ...base,
+        direction: 'BUY',
+        currentPrice: base.entryPrice + target + 0.0001,
+        costAwareTargetReached: true,
+      }).action,
+    ).toBe('HARVEST');
+    expect(
+      evaluateEseExit({
+        ...base,
+        direction: 'SELL',
+        currentStop: base.entryPrice + 0.004,
+        currentPrice: base.entryPrice - target - 0.0001,
+        costAwareTargetReached: true,
+      }).action,
+    ).toBe('HARVEST');
+  });
+
+  it('no verified valuation (criterion absent) is fail-closed: no profit harvest even at the price target', () => {
+    const target = eseAdaptiveTargetDistance(base.atr, 1.0);
+    const decision = evaluateEseExit({ ...base, currentPrice: base.entryPrice + target + 0.0001 });
+    expect(decision.action).not.toBe('HARVEST');
+  });
+
+  it('protective exits are INDEPENDENT of the cost-aware gate: a breached tightened stop still closes', () => {
+    // 1.5×ATR favorable → trail stop tightened; the price target is NOT
+    // reached (so no harvest question) and the tightened stop is respected.
+    const tighten = evaluateEseExit({
+      ...base,
+      currentPrice: base.entryPrice + base.atr * 1.6,
+      costAwareTargetReached: false,
+    });
+    expect(tighten.action).toBe('TIGHTEN_STOP');
   });
 
   it('TIGHTEN_STOP to breakeven after 1×ATR favorable (never widens)', () => {

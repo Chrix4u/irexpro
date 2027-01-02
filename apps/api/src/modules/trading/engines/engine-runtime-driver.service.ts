@@ -43,7 +43,14 @@
  * unprovable valuations never decide; per-session failure back-off; every
  * error contained and observable.
  */
-import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { BrokerService } from '../../broker/broker.service';
@@ -97,6 +104,19 @@ const SPREAD_BASELINE_MIN_SAMPLES = 5;
 
 /** Statuses in which a trade still represents open exposure. */
 const OPEN_LIKE_TRADE_STATUSES = ['PENDING', 'OPEN', 'RECONCILIATION_PENDING'] as const;
+
+/**
+ * Injectable REAL receipt clock (final-review regression 1). Production
+ * binds Date.now(); tests bind a controllable clock so that time advancing
+ * while I/O is pending is reproducible.
+ */
+export const ENGINE_RECEIPT_CLOCK = Symbol('ENGINE_RECEIPT_CLOCK');
+
+/** A quote plus the receipt-clock reading taken immediately after it was received. */
+export interface ReceivedQuote {
+  price: BrokerPrice;
+  receivedAtMs: number;
+}
 
 interface DrivenSession {
   sessionId: string;
@@ -155,8 +175,10 @@ export interface EngineDriverStatus {
   staleQuoteRefusals: number;
   /** Window-elapsed positions not handed off because recovery is disabled in config. */
   recoveryDisabledSkips: number;
-  /** Recovery states reconciled to CLOSED_EXTERNAL (trade closed by another path). */
+  /** Recovery states reconciled to a terminal state (trade closed by another path / pending decision confirmed). */
   recoveryReconciled: number;
+  /** NEW handoffs refused at the account recovery capacity bound (bounded-accumulation protective close). */
+  recoveryCapacityRefusals: number;
   /** SHADOW counterfactual lifecycle marks from real quotes. */
   counterfactualMarks: number;
   /** Last contained top-level pass failure (observable, retried next interval). */
@@ -176,7 +198,10 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
   private monitoring = false;
 
   /** Shared quote budget: one in-flight quote fetch per (connection, instrument). */
-  private readonly quoteInFlight = new Map<string, Promise<BrokerPrice | null>>();
+  private readonly quoteInFlight = new Map<string, Promise<ReceivedQuote | null>>();
+
+  /** Injectable REAL receipt clock (Date.now() in production; controllable in tests). */
+  private readonly receiptClock: () => number;
   /** Minute-boundary tracking for ESE candle-close detection. */
   private readonly lastCandleBucket = new Map<string, number>();
   /** Finalized-candle HTF context cache per (connection, instrument, minute). */
@@ -201,6 +226,7 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     staleQuoteRefusals: 0,
     recoveryDisabledSkips: 0,
     recoveryReconciled: 0,
+    recoveryCapacityRefusals: 0,
     counterfactualMarks: 0,
     lastPassFailure: null,
   };
@@ -221,7 +247,12 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     private readonly recoveryStates: Repository<SmartRecoveryStateEntity>,
     @InjectRepository(EngineRuntimeConfigEntity)
     private readonly engineConfigs: Repository<EngineRuntimeConfigEntity>,
-  ) {}
+    @Optional()
+    @Inject(ENGINE_RECEIPT_CLOCK)
+    receiptClock?: () => number,
+  ) {
+    this.receiptClock = receiptClock ?? (() => Date.now());
+  }
 
   onModuleInit(): void {
     if (process.env.NODE_ENV === 'test') return;
@@ -400,10 +431,11 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
   // ── shared-budget quote source (store-first, broker fallback, receipt-validated) ──
 
   /**
-   * Receipt-clock validation (re-review P0 "data integrity"): the provider
-   * timestamp is compared against the clock at which iRexPro RECEIVED the
-   * quote. An invalid/future/too-old timestamp refuses the quote — there is
-   * no "fall back to now" that would make a stale quote look fresh.
+   * Receipt-clock validation (re-review P0 "data integrity" + final-review
+   * regression 1): the provider timestamp is compared against the REAL clock
+   * read immediately after the quote was received — never a pass-start
+   * timestamp captured before awaited I/O. An invalid/future/too-old
+   * timestamp refuses the quote; there is no "fall back to now".
    */
   private quoteIsReceiptValid(
     providerTimestamp: Date | string | undefined,
@@ -416,35 +448,64 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     return skew >= -ENGINE_QUOTE_MAX_FUTURE_SKEW_MS && skew <= ENGINE_QUOTE_FRESH_MS;
   }
 
+  /**
+   * Decision/dispatch boundary revalidation (final-review regression 1):
+   * a quote accepted at receipt may have aged while later awaits (valuation,
+   * ATR, other sessions, a SHARED in-flight fetch) ran. The consumer must
+   * re-check freshness against the receipt clock at the moment it decides.
+   * Returns the price when still fresh, null (and counted) otherwise.
+   */
+  quoteStillFreshAtDecision(received: ReceivedQuote | null): BrokerPrice | null {
+    if (!received) return null;
+    if (!this.quoteIsReceiptValid(received.price.timestamp, this.receiptClock())) {
+      this.stats.staleQuoteRefusals += 1;
+      return null;
+    }
+    return received.price;
+  }
+
+  /** Freshness predicate handed to engines for the final pre-dispatch check. */
+  dispatchFreshnessCheck(received: ReceivedQuote | null): () => boolean {
+    return () => {
+      if (!received) return false;
+      if (this.quoteIsReceiptValid(received.price.timestamp, this.receiptClock())) return true;
+      this.stats.staleQuoteRefusals += 1;
+      return false;
+    };
+  }
+
   private async freshQuote(
     session: DrivenSession,
     instrument: string,
-    nowMs: number,
-  ): Promise<BrokerPrice | null> {
+  ): Promise<ReceivedQuote | null> {
     const key = `${session.brokerConnectionId}:${instrument}`;
     const existing = this.quoteInFlight.get(key);
-    if (existing) return existing;
-    const fetch = (async () => {
+    if (existing) return existing; // shared budget — consumer revalidates at its decision boundary
+    const fetch = (async (): Promise<ReceivedQuote | null> => {
       // Store-first: reuse the deployed collectors' latest persisted quote
-      // when its sample is fresh against the receipt clock (shared budget —
-      // no duplicate broker polling).
+      // when its sample is fresh against the receipt clock READ NOW (shared
+      // budget — no duplicate broker polling).
       const stored = await this.store
         .getLatestQuote(session.brokerConnectionId, instrument)
         .catch(() => null);
-      if (stored && this.quoteIsReceiptValid(stored.timestamp, nowMs)) {
-        return stored;
+      if (stored) {
+        const receivedAtMs = this.receiptClock();
+        if (this.quoteIsReceiptValid(stored.timestamp, receivedAtMs)) {
+          return { price: stored, receivedAtMs };
+        }
       }
       // Broker fallback (stateless adapter call; reconnect is the adapter's
-      // concern — cTrader heartbeat / MetaApi cloud keep-alive). The pass
-      // clock is the receipt clock (Date.now() in production).
+      // concern — cTrader heartbeat / MetaApi cloud keep-alive). The receipt
+      // clock is read IMMEDIATELY after the awaited provider call returns.
       const live = await this.broker
         .getCurrentPriceForConnection(session.userId, session.brokerConnectionId, instrument)
         .catch(() => null);
-      if (!live || !this.quoteIsReceiptValid(live.timestamp, nowMs)) {
+      const receivedAtMs = this.receiptClock();
+      if (!live || !this.quoteIsReceiptValid(live.timestamp, receivedAtMs)) {
         this.stats.staleQuoteRefusals += 1;
         return null;
       }
-      return live;
+      return { price: live, receivedAtMs };
     })();
     this.quoteInFlight.set(key, fetch);
     try {
@@ -565,7 +626,12 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
           );
           const accountCurrency = await this.sessionAccountCurrency(session);
           for (const instrument of this.rse.instruments()) {
-            const quote = await this.freshQuote(session, instrument, nowMs);
+            const received = await this.freshQuote(session, instrument);
+            if (!received) continue;
+            // Decision boundary: the HTF context may have taken time — the
+            // quote must still be fresh NOW (receipt clock), not at pass start.
+            const htfContext = await this.htfContext(session, instrument, nowMs);
+            const quote = this.quoteStillFreshAtDecision(received);
             if (!quote) continue;
             const bid = Number(quote.bid);
             const ask = Number(quote.ask);
@@ -584,9 +650,12 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
                 tradingSessionId: session.sessionId,
                 brokerConnectionId: session.brokerConnectionId,
               },
-              htfContext: await this.htfContext(session, instrument, nowMs),
+              htfContext,
               config: parsed,
               accountCurrency,
+              // Final pre-dispatch revalidation inside the engine (reservation +
+              // signal intake may await further I/O).
+              dispatchFreshnessCheck: this.dispatchFreshnessCheck(received),
             });
             this.stats.ticksFed += 1;
           }
@@ -717,7 +786,7 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
             parsed = (await this.engineConfig(row.user_id, row.engine_code as EngineCode)).parsed;
             configCache.set(configKey, parsed);
           }
-          const quote = await this.freshQuote(
+          const received = await this.freshQuote(
             {
               sessionId: '',
               userId: row.user_id,
@@ -726,9 +795,9 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
               brokerId: '',
             },
             row.instrument,
-            nowMs,
           );
-          if (!quote) continue;
+          if (!received) continue;
+          const quote = received.price;
 
           // P0-1: authoritative confirmed fill / size / open timestamp. A
           // position without them is UNMONITORABLE — skipped and counted,
@@ -762,10 +831,15 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
             continue;
           }
 
+          // Decision boundary (final-review regression 1): valuation awaited
+          // I/O — the quote must still be fresh NOW or no decision is made.
+          const decisionQuote = this.quoteStillFreshAtDecision(received);
+          if (!decisionQuote) continue;
+
           if (row.engine_code === 'RAPID_SCALPING') {
             const action = await this.rse.monitorPosition(
               this.rsePosition(row, valuation),
-              { bid: quote.bid, ask: quote.ask },
+              { bid: decisionQuote.bid, ask: decisionQuote.ask },
               valuation.costs,
               {
                 profitTarget: parsed.profitTarget,
@@ -775,25 +849,55 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
               nowMs,
             );
             if (action === 'HANDOFF_RECOVERY') {
-              await this.handoffToRecovery(row, valuation, quote, parsed, nowMs, undefined, true);
+              await this.handoffToRecovery(
+                row,
+                valuation,
+                decisionQuote,
+                parsed,
+                nowMs,
+                undefined,
+                true,
+              );
             }
             // P0-6 (§6.2): real tick-driven APG micro-horizon SHADOW evidence
             // with peak-net tracking (pre-registered SPH-002 study — research
             // only, no execution surface; the observer self-gates on
             // IREXPRO_APG_MICRO_MODE=SHADOW and RSE ownership).
-            await this.observeMicroApg(row, valuation, quote, nowMs);
+            await this.observeMicroApg(row, valuation, decisionQuote, nowMs);
           } else {
             const atr = await this.finalizedAtr(row.broker_connection_id, row.instrument, nowMs);
+            // Final-review regression 2: the ESE profit harvest requires the
+            // CONFIGURED cost-aware net-profit criterion (verified valuation
+            // net ≥ configured net target). Price movement alone never harvests.
+            // Protective exits (virtual stop) stay independent of this gate.
+            const eseQuote = this.quoteStillFreshAtDecision(received);
+            if (!eseQuote) continue;
+            const direction = row.direction === 'SELL' ? 'SELL' : 'BUY';
+            const targetNet = resolveRseNetTarget(
+              parsed.profitTarget,
+              {
+                tradeId: row.id,
+                direction,
+                entryPrice: String(row.fill_price),
+                units: valuation.units,
+                stopLoss: String(row.stop_loss ?? '0'),
+                openedAtMs: new Date(row.opened_at!).getTime(),
+              },
+              valuation.costs,
+            );
+            const costAwareTargetReached = ExactDecimal.parse(valuation.basis.netPnl).gte(
+              ExactDecimal.parse(targetNet),
+            );
             // Executable exit side for the virtual stop: bid for BUY exits,
             // ask for SELL exits (the previous bid-for-both was wrong for
             // SELL positions — re-review P0 "monetary valuation").
-            const exitPrice = Number(row.direction === 'SELL' ? quote.ask : quote.bid);
+            const exitPrice = Number(row.direction === 'SELL' ? eseQuote.ask : eseQuote.bid);
             const action = await this.ese.monitorPosition(
               {
                 tradeId: row.id,
                 userId: row.user_id,
                 instrument: row.instrument,
-                direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
+                direction,
                 entryPrice: String(row.fill_price),
                 units: valuation.units,
                 stopLoss: String(row.stop_loss ?? '0'),
@@ -803,11 +907,26 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
                 engineCode: row.engine_code,
                 accountType: 'DEMO',
                 windowSeconds: parsed.window.harvestWindowSeconds,
+                costAwareTargetReached,
+                netProfitBasis: {
+                  netPnl: valuation.basis.netPnl,
+                  targetNet,
+                  totalCosts: valuation.basis.totalCosts,
+                  grossPnl: valuation.basis.grossPnl,
+                },
               },
               nowMs,
             );
             if (action === 'HANDOFF_RECOVERY') {
-              await this.handoffToRecovery(row, valuation, quote, parsed, nowMs, undefined, true);
+              await this.handoffToRecovery(
+                row,
+                valuation,
+                eseQuote,
+                parsed,
+                nowMs,
+                undefined,
+                true,
+              );
             }
           }
         } catch (error) {
@@ -949,7 +1068,7 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
           continue;
         }
         if (!this.isMonitorable(row, nowMs)) continue; // nothing to value yet
-        const quote = await this.freshQuote(
+        const received = await this.freshQuote(
           {
             sessionId: '',
             userId: row.user_id,
@@ -958,9 +1077,9 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
             brokerId: '',
           },
           row.instrument,
-          nowMs,
         );
-        if (!quote) continue;
+        if (!received) continue;
+        const quote = received.price;
         const valuation = await this.valuation.valuePosition({
           userId: row.user_id,
           brokerConnectionId: row.broker_connection_id,
@@ -979,11 +1098,14 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
           this.stats.valuationRefusals += 1;
           continue;
         }
+        // Decision boundary: valuation awaited I/O — revalidate freshness.
+        const sweepQuote = this.quoteStillFreshAtDecision(received);
+        if (!sweepQuote) continue;
         const parsed = (await this.engineConfig(row.user_id, state.engine as EngineCode)).parsed;
         await this.handoffToRecovery(
           row,
           valuation,
-          quote,
+          sweepQuote,
           parsed,
           nowMs,
           new Date(state.windowElapsedAt),
@@ -1057,14 +1179,20 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
       spreadRatio,
       riskHeadroomOk: headroom.ok,
     };
-    const currentRecoveryCount = await this.recovery.accountRecoveryCount(position);
+    // Final-review regression 3: admission + capacity are enforced ATOMICALLY
+    // inside the manager (account-scope advisory lock, idempotent per trade).
+    // The driver no longer pre-counts states (a pre-count could let a new
+    // handoff at the cap slip through); it only reports the outcome.
     const limits: RecoveryLimits = {
       maxRecoverySeconds: parsed.recovery.maxRecoverySeconds,
       maxConcurrentRecovery: parsed.recovery.maxConcurrentRecovery,
-      currentRecoveryCount,
+      currentRecoveryCount: await this.recovery.accountRecoveryCount(position),
     };
-    await this.recovery.registerHandoff(position, elapsed);
-    await this.recovery.manage(position, limits, nowMs);
+    const outcome = await this.recovery.manage(position, limits, nowMs);
+    if (outcome === 'CAPACITY_CLOSE_CONFIRMED' || outcome === 'CAPACITY_CLOSE_PENDING') {
+      this.stats.recoveryCapacityRefusals += 1;
+      return;
+    }
     if (countAsHandoff) this.stats.handoffsRegistered += 1;
   }
 
@@ -1172,7 +1300,10 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
           byInstrument.set(row.instrument, list);
         }
         for (const [instrument, rows] of byInstrument) {
-          const quote = await this.freshQuote(session, instrument, nowMs);
+          const received = await this.freshQuote(session, instrument);
+          if (!received) continue;
+          // Decision boundary for every counterfactual mark on this quote.
+          const quote = this.quoteStillFreshAtDecision(received);
           if (!quote) continue;
           for (const row of rows) {
             const result = await this.shadowCounterfactual.mark(row, quote, nowMs);

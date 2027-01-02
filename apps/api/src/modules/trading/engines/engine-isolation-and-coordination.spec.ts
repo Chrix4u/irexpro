@@ -352,8 +352,12 @@ describe('Smart Recovery Manager terminal-state discipline (P0-5)', () => {
     rseMode?: string;
     trade?: { engineCode: string | null; status: string } | null;
     closeIntentState?: string;
+    /** Existing RECOVERY_MONITORING states in the account scope (capacity gate). */
+    capacityCount?: number;
+    maxConcurrentRecovery?: number;
   }) {
     const rseMode = opts.rseMode ?? 'DEMO_ACTIVE';
+    const capacityCount = opts.capacityCount ?? 0;
     process.env.IREXPRO_RSE_MODE = rseMode;
     const execution = {
       closeTrade: jest.fn(),
@@ -392,12 +396,24 @@ describe('Smart Recovery Manager terminal-state discipline (P0-5)', () => {
       find: jest.fn().mockResolvedValue([]),
       count: jest.fn().mockResolvedValue(0),
     };
+    // Final-review regression 3: admission runs inside a transaction with the
+    // account-scope advisory lock — model the serialized transaction + the
+    // manager's repository/query surface over the fake states repo.
+    const dataSource = {
+      transaction: async (cb: (manager: unknown) => unknown) =>
+        cb({
+          getRepository: () => states,
+          query: async (sql: string) =>
+            sql.includes('COUNT(*)') ? [{ n: String(capacityCount) }] : [],
+        }),
+    };
     const svc = new SmartRecoveryManagerService(
       execution as never,
       fakeRegistry(rseMode),
       arbitration as never,
       new EngineOwnershipGuard(),
       states as never,
+      dataSource as never,
     );
     return { svc, execution, arbitration, states };
   }
@@ -437,6 +453,69 @@ describe('Smart Recovery Manager terminal-state discipline (P0-5)', () => {
     expect(await nullOwner.svc.manage(POSITION, LIMITS, Date.now())).toBe('NOOP');
     const otherEngine = makeSrm({ trade: { engineCode: 'EXTENDED_SCALPING', status: 'OPEN' } });
     expect(await otherEngine.svc.manage(POSITION, LIMITS, Date.now())).toBe('NOOP');
+  });
+
+  // ── final-review regression 3: atomic account-scoped recovery capacity ────
+
+  it('capacity cap-1: a NEW handoff is admitted below the account cap', async () => {
+    const { svc, arbitration } = makeSrm({ capacityCount: 1 }); // max 2 → 1 existing
+    const out = await svc.manage(POSITION, { ...LIMITS, currentRecoveryCount: 1 }, Date.now());
+    expect(out).not.toBe('CAPACITY_CLOSE_CONFIRMED');
+    expect(out).not.toBe('CAPACITY_CLOSE_PENDING');
+    expect(arbitration.arbitrateAndClose).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        trigger: expect.objectContaining({ reasonCode: 'CLOSE_RECOVERY_CAPACITY' }),
+      }),
+    );
+  });
+
+  it('capacity cap: a NEW handoff at the cap is REFUSED and closed protectively through the coordinator (no state row)', async () => {
+    const { svc, arbitration, states } = makeSrm({ capacityCount: 2 }); // max 2 → full
+    const out = await svc.manage(POSITION, { ...LIMITS, currentRecoveryCount: 2 }, Date.now());
+    expect(out).toBe('CAPACITY_CLOSE_CONFIRMED');
+    expect(states.save).not.toHaveBeenCalled(); // no recovery state created
+    expect(arbitration.arbitrateAndClose).toHaveBeenCalledTimes(1);
+    expect(arbitration.arbitrateAndClose).toHaveBeenCalledWith(
+      expect.objectContaining({ tradeId: 't1', accountType: 'DEMO' }),
+      [expect.objectContaining({ source: 'RECOVERY_MANAGER_PROTECTIVE' })],
+      expect.objectContaining({
+        closeReason: 'PROFIT_PROTECTION',
+        trigger: expect.objectContaining({ reasonCode: 'CLOSE_RECOVERY_CAPACITY' }),
+      }),
+    );
+  });
+
+  it('capacity cap+1: an EXISTING recovery is re-admitted and continues at the cap', async () => {
+    const { svc, states, arbitration } = makeSrm({ capacityCount: 2 });
+    states.findOne.mockResolvedValue({
+      tradeId: 't1',
+      state: 'RECOVERY_MONITORING',
+      decisions: 0,
+      windowElapsedAt: new Date(Date.now() - 60_000),
+    });
+    const out = await svc.manage(
+      { ...POSITION, thesis: 'STILL_VALID', netPnl: '-0.1' },
+      { ...LIMITS, currentRecoveryCount: 2 },
+      Date.now(),
+    );
+    expect(out).toBe('CONTINUE_MONITORING'); // existing recovery keeps managing at cap
+    expect(states.save).toHaveBeenCalled();
+    expect(arbitration.arbitrateAndClose).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        trigger: expect.objectContaining({ reasonCode: 'CLOSE_RECOVERY_CAPACITY' }),
+      }),
+    );
+  });
+
+  it('capacity: an unconfirmed protective close reports CAPACITY_CLOSE_PENDING (retried next pass, never a state row)', async () => {
+    const { svc, states } = makeSrm({ capacityCount: 2, closeIntentState: 'DISPATCHED' });
+    const out = await svc.manage(POSITION, { ...LIMITS, currentRecoveryCount: 2 }, Date.now());
+    expect(out).toBe('CAPACITY_CLOSE_PENDING');
+    expect(states.save).not.toHaveBeenCalled();
   });
 
   it('P0-5: protective close applies the terminal state ONLY after broker-confirmed CONFIRMED', async () => {

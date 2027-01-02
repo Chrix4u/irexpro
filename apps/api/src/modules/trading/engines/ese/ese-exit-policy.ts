@@ -22,10 +22,18 @@ export interface EseExitState {
   nowMs: number;
   /** Trend strength captured at entry — parameterizes the adaptive target. */
   trendStrengthAtEntry?: number;
+  /**
+   * Final-review regression 2: the CONFIGURED cost-aware net-profit criterion
+   * (verified valuation net ≥ configured net target). The profit HARVEST
+   * requires this to be true — price movement alone never harvests. Absent
+   * (no verified valuation) is fail-closed: no profit harvest. Protective
+   * exits (virtual stop tightening / breach) are independent of this gate.
+   */
+  costAwareTargetReached?: boolean;
 }
 
 export type EseExitOutcome =
-  | { action: 'HOLD'; rationale: string }
+  | { action: 'HOLD'; rationale: string; priceTargetReachedWithoutNet?: boolean }
   | {
       action: 'TIGHTEN_STOP';
       newStop: number;
@@ -49,12 +57,19 @@ export function evaluateEseExit(state: EseExitState): EseExitOutcome {
     state.atr,
   );
 
-  if (favorable >= targetDistance) {
+  const priceTargetReached = favorable >= targetDistance;
+  if (priceTargetReached && state.costAwareTargetReached === true) {
     return {
       action: 'HARVEST',
-      rationale: `adaptive target ${targetDistance.toFixed(5)} reached (${favorable.toFixed(5)} favorable)`,
+      rationale: `adaptive target ${targetDistance.toFixed(5)} reached (${favorable.toFixed(5)} favorable) and cost-aware net target met`,
     };
   }
+  // Price target reached WITHOUT the configured net criterion: no profit
+  // harvest — fall through to the protective logic below (stops still
+  // tighten; a breach still closes) and report the fact in the HOLD rationale.
+  const priceOnlyNote = priceTargetReached
+    ? ' — price target reached but cost-aware net target NOT met (no profit harvest)'
+    : '';
 
   // Dynamic protective exits — stop only ever tightens (never widens).
   const breakeven = state.entryPrice;
@@ -85,11 +100,12 @@ export function evaluateEseExit(state: EseExitState): EseExitOutcome {
   if (elapsedSec >= state.windowSeconds) {
     return {
       action: 'HANDOFF_RECOVERY',
-      rationale: `window ${state.windowSeconds}s elapsed at ${favorable.toFixed(5)} favorable < target ${targetDistance.toFixed(5)} — Smart Recovery Manager assumes management`,
+      rationale: `window ${state.windowSeconds}s elapsed at ${favorable.toFixed(5)} favorable < target ${targetDistance.toFixed(5)}${priceOnlyNote} — Smart Recovery Manager assumes management`,
     };
   }
   return {
     action: 'HOLD',
-    rationale: `${Math.round(elapsedSec)}s/${state.windowSeconds}s, favorable ${favorable.toFixed(5)}`,
+    rationale: `${Math.round(elapsedSec)}s/${state.windowSeconds}s, favorable ${favorable.toFixed(5)}${priceOnlyNote}`,
+    ...(priceTargetReached ? { priceTargetReachedWithoutNet: true } : {}),
   };
 }

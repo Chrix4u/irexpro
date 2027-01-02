@@ -53,6 +53,14 @@ export interface EseOpenPosition {
   engineCode: string | null;
   accountType: 'DEMO' | 'LIVE';
   windowSeconds: number;
+  /**
+   * Final-review regression 2: verified cost-aware net criterion (net ≥ the
+   * configured net target). Undefined = no verified valuation → the profit
+   * harvest is fail-closed OFF; protective exits still apply.
+   */
+  costAwareTargetReached?: boolean;
+  /** Verified valuation facts recorded with the harvest evidence. */
+  netProfitBasis?: { netPnl: string; targetNet: string; totalCosts: string; grossPnl: string };
 }
 
 function decisionIdLiveRefusal(
@@ -333,6 +341,7 @@ export class EseEngineService {
       windowSeconds: position.windowSeconds,
       openedAtMs: position.openedAt.getTime(),
       nowMs,
+      costAwareTargetReached: position.costAwareTargetReached,
     });
     const ctx = {
       userId: position.userId,
@@ -414,6 +423,8 @@ export class EseEngineService {
               ? 'SUPPRESSED_BY_PRIORITY'
               : 'RECORDED_ONLY_NO_ORDER',
       rationale: evaluation.rationale,
+      netProfitBasis: position.netProfitBasis ?? null,
+      costAwareTargetReached: position.costAwareTargetReached === true,
       closeIntent: arbitration.closeIntent,
     });
     return 'HARVEST';

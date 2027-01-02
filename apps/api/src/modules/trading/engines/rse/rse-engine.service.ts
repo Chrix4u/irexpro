@@ -220,6 +220,13 @@ export class RseEngineService {
       config?: EngineRuntimeConfigPayload;
       /** Account currency of the session's connection (SHADOW counterfactual valuation). */
       accountCurrency?: string | null;
+      /**
+       * Final pre-dispatch quote freshness predicate (final-review regression
+       * 1): consulted immediately before the entry signal is dispatched, after
+       * the reservation and any other awaits. False → the dispatch is
+       * abandoned (reservation released, evidence recorded).
+       */
+      dispatchFreshnessCheck?: () => boolean;
     },
   ): Promise<void> {
     const mode = this.registry.operatingMode('RAPID_SCALPING');
@@ -438,6 +445,28 @@ export class RseEngineService {
     };
 
     try {
+      // Decision/dispatch boundary (final-review regression 1): the quote
+      // that qualified this entry may have aged while the reservation and
+      // other awaits ran. A stale quote never dispatches.
+      if (context.dispatchFreshnessCheck && !context.dispatchFreshnessCheck()) {
+        await this.concurrency.releaseSlot(reservation.reservationKey).catch(() => undefined);
+        await this.recordEvidence({
+          decisionId,
+          userId: context.userId,
+          accountType: context.accountType,
+          operatingMode: mode,
+          instrument,
+          kind: 'ENTRY_REJECTED',
+          payload: {
+            direction: decision.direction,
+            failureCode: 'QUOTE_STALE_AT_DISPATCH',
+            reason:
+              'qualifying quote aged past the freshness bound before dispatch — abandoned (fail-closed)',
+          },
+          createdAt: new Date(tsMs),
+        });
+        return;
+      }
       const result: StrategyResult = await this.signals.receiveSignal(candidate);
       this.stats.entriesDispatched += 1;
       rt.cooldownUntilMs = tsMs + RSE_INSTRUMENT_COOLDOWN_SEC * 1000;
