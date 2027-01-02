@@ -31,6 +31,9 @@ import { EngineConcurrencyService } from './engine-concurrency.service';
 import { ExitArbitrationService } from './exit-arbitration.service';
 import { EngineOwnershipGuard } from './engine-ownership.guard';
 import { EnginePerformanceReportService } from './engine-performance-report.service';
+import { EngineValuationService } from './engine-valuation.service';
+import { EngineShadowCounterfactualEntity } from './shadow/engine-shadow-counterfactual.entity';
+import { EngineShadowCounterfactualService } from './shadow/engine-shadow-counterfactual.service';
 
 @Module({
   imports: [
@@ -47,6 +50,7 @@ import { EnginePerformanceReportService } from './engine-performance-report.serv
       ExitArbitrationDecisionEntity,
       EngineCloseIntentEntity,
       EngineSlotReservationEntity,
+      EngineShadowCounterfactualEntity,
     ]),
   ],
   controllers: [EngineRuntimeController],
@@ -55,6 +59,8 @@ import { EnginePerformanceReportService } from './engine-performance-report.serv
     EngineConcurrencyService,
     ExitArbitrationService,
     EngineOwnershipGuard,
+    EngineValuationService,
+    EngineShadowCounterfactualService,
     RseEngineService,
     EseEngineService,
     SmartRecoveryManagerService,
@@ -70,6 +76,8 @@ import { EnginePerformanceReportService } from './engine-performance-report.serv
     EseEngineService,
     SmartRecoveryManagerService,
     EngineRuntimeDriverService,
+    EngineValuationService,
+    EngineShadowCounterfactualService,
   ],
 })
 export class EnginesModule {}

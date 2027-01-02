@@ -1,45 +1,63 @@
 /**
  * Engine runtime driver (P0-1) — the PRODUCTION wiring that drives the
  * scalping engines from REAL market data, REAL sessions and REAL broker
- * quotes. Before this service the engines' hooks (onTick,
- * evaluateOnCandle, monitorPosition, registerHandoff, manage) had zero
- * production callers — they were spec-only surfaces.
+ * quotes.
  *
  * Three bounded loops (setTimeout-style setInterval, unref'd, disabled in
- * tests — LiveDemoProfitProtectionService precedent):
+ * tests — LiveDemoProfitProtectionService precedent). Every loop is
+ * CONTAINED at the top level (re-review P0 "runtime DB contract"): a
+ * rejected pass promise is caught by the scheduler, counted in
+ * `containedErrors`, surfaced in `lastPassFailure` and retried on the next
+ * interval — never an unhandled rejection that silently kills the loop.
  *
  *   1. TICK PASS (1s, RSE): for every ACTIVE FULL_AUTO session bound to a
  *      CONNECTED DEMO connection (new engines are DEMO-scoped, I5) and
  *      every configured instrument, obtain a REAL quote (store-first when
  *      fresh — SHARED quote budget with the deployed collectors — broker
- *      fallback otherwise) and feed RseEngineService.onTick with the full
- *      authoritative context (user preference, census, ceilings, session).
+ *      fallback otherwise; receipt-clock validated, P0-5) and feed
+ *      RseEngineService.onTick with the full authoritative context.
  *
  *   2. CANDLE PASS (5s, ESE): minute-boundary tracking per
- *      (connection, instrument); when a bucket has CLOSED, load the
- *      FINALIZED M1 candles from the provider quote store and feed
- *      EseEngineService.evaluateOnCandle.
+ *      (connection, instrument); a bucket is evaluated ONLY once the
+ *      broker-native FINALIZED candles for it exist (historical_finalized_at
+ *      provenance) and the recent history is CONTIGUOUS; otherwise the pass
+ *      waits and retries (never evaluates provisional midpoint bars).
  *
- *   3. MONITOR PASS (5s): every open engine-attributed trade gets a fresh
- *      quote and flows through its owning engine's monitorPosition
- *      (harvest/virtual-stop/handoff) and the Smart Recovery Manager for
- *      window-elapsed positions. All closes are coordinated by
- *      ExitArbitrationService (P0-5) — this driver never dispatches.
+ *   3. MONITOR PASS (5s): every open engine-attributed trade with an
+ *      authoritative confirmed fill is valued through the VERIFIED monetary
+ *      model (lots × contract size, proven conversion, signed costs) and
+ *      flows through its owning engine's monitorPosition and the Smart
+ *      Recovery Manager (complete facts, account-scoped capacity). All
+ *      closes are coordinated by ExitArbitrationService (P0-5) — this
+ *      driver never dispatches. Open SHADOW counterfactuals are marked from
+ *      the same real quotes (order-free cohort).
  *
- * Fail-closed discipline: stale quotes never trade (window staleness +
- * quote-age checks); per-session failure back-off; every error contained.
+ * Real schema contract (re-review P0 "runtime DB contract"): the census,
+ * monitoring and recovery queries read trading.trades.fill_price (the
+ * authoritative confirmed fill), lot_size, opened_at, account_currency,
+ * commission, swap and the excursion columns. A position without a
+ * confirmed fill, a positive size or an open timestamp is UNMONITORABLE —
+ * counted and skipped, never valued with a zero substitute.
+ *
+ * Fail-closed discipline: stale or receipt-invalid quotes never trade;
+ * unprovable valuations never decide; per-session failure back-off; every
+ * error contained and observable.
  */
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { BrokerService } from '../../broker/broker.service';
 import type { BrokerPrice } from '../../broker/interfaces/broker-adapter.interface';
-import { ProviderQuoteCandleStoreService } from '../../market-data/services/provider-quote-candle-store.service';
+import {
+  ProviderQuoteCandleStoreService,
+  type ProviderQuoteCandle,
+} from '../../market-data/services/provider-quote-candle-store.service';
 import { MicroApgShadowObserverService } from '../apg/micro/micro-apg-shadow-observer.service';
 import { EngineRegistryService } from './engine-registry.service';
 import { EngineConcurrencyService } from './engine-concurrency.service';
 import { parseEngineConfig } from './engine-config-parser';
-import type { EngineCode } from './engine-contracts';
+import type { EngineCode, EngineLotSizingConfig } from './engine-contracts';
+import { EngineValuationService, type VerifiedEngineValuation } from './engine-valuation.service';
 import { RseEngineService } from './rse/rse-engine.service';
 import type { RseOpenPosition } from './rse/rse-engine.service';
 import type { RseHtfContext } from './rse/rse-entry-policy';
@@ -49,24 +67,36 @@ import {
   RSE_NEUTRAL_HTF,
 } from './rse/rse-entry-policy';
 import { computeRseFeatures } from './rse/rse-features';
-import { projectNetProfit } from './net-profit-cost-model';
+import { resolveRseNetTarget } from './rse/rse-harvest-policy';
 import { EseEngineService } from './ese/ese-engine.service';
-import type { EseCandle } from './ese/ese-entry-policy';
+import { evaluateEseEntry, type EseCandle } from './ese/ese-entry-policy';
 import { SmartRecoveryManagerService } from './recovery/smart-recovery-manager.service';
 import type { RecoveryManagedPosition } from './recovery/smart-recovery-manager.service';
-import type { RecoveryLimits } from './recovery/smart-recovery-core';
+import type { RecoveryLimits, RecoveryThesisAssessment } from './recovery/smart-recovery-core';
 import { SmartRecoveryStateEntity } from './recovery/smart-recovery-state.entity';
 import { EngineRuntimeConfigEntity } from './entities/engine-runtime-config.entity';
+import { EngineShadowCounterfactualService } from './shadow/engine-shadow-counterfactual.service';
+import type { EngineShadowCounterfactualEntity } from './shadow/engine-shadow-counterfactual.entity';
+import { ExactDecimal } from '../../../common/utils/exact-decimal';
 
 export const ENGINE_TICK_POLL_MS = 1_000;
 export const ENGINE_CANDLE_POLL_MS = 5_000;
 export const ENGINE_MONITOR_POLL_MS = 5_000;
-/** Quotes older than this are stale for engine decisions (fail-closed). */
+/** Quotes older than this (provider timestamp vs receipt clock) are stale for engine decisions. */
 export const ENGINE_QUOTE_FRESH_MS = 2_500;
+/** Provider timestamps further in the future than this are invalid (clock skew tolerance). */
+export const ENGINE_QUOTE_MAX_FUTURE_SKEW_MS = 5_000;
 /** Max sessions driven per pass (bounded blast radius). */
 export const ENGINE_MAX_SESSIONS_PER_PASS = 50;
 /** Per-session failure back-off (skip a session this long after an error). */
 export const ENGINE_SESSION_BACKOFF_MS = 30_000;
+/** Minimum contiguous broker-finalized M1 candles the ESE requires before evaluating. */
+export const ESE_MIN_FINALIZED_CANDLES = 5;
+/** Minimum baseline samples before a spread-expansion ratio is trusted. */
+const SPREAD_BASELINE_MIN_SAMPLES = 5;
+
+/** Statuses in which a trade still represents open exposure. */
+const OPEN_LIKE_TRADE_STATUSES = ['PENDING', 'OPEN', 'RECONCILIATION_PENDING'] as const;
 
 interface DrivenSession {
   sessionId: string;
@@ -75,6 +105,34 @@ interface DrivenSession {
   logicalAccountKey: string | null;
   brokerId: string;
 }
+
+/** Authoritative trade row shape shared by the monitor and recovery paths. */
+interface MonitoredTradeRow {
+  id: string;
+  user_id: string;
+  broker_connection_id: string;
+  logical_account_key: string | null;
+  instrument: string;
+  direction: string;
+  status: string;
+  fill_price: string | null;
+  lot_size: string | null;
+  stop_loss: string | null;
+  take_profit: string | null;
+  opened_at: Date | null;
+  closed_at: Date | null;
+  engine_code: string;
+  account_currency: string | null;
+  commission: string | null;
+  swap: string | null;
+  max_adverse_pnl: string | null;
+  max_favorable_pnl: string | null;
+}
+
+const MONITORED_TRADE_COLUMNS = `t.id, t.user_id, t.broker_connection_id, t.logical_account_key,
+       t.instrument, t.direction, t.status, t.fill_price, t.lot_size, t.stop_loss,
+       t.take_profit, t.opened_at, t.closed_at, t.engine_code, t.account_currency,
+       t.commission, t.swap, t.max_adverse_pnl, t.max_favorable_pnl`;
 
 export interface EngineDriverStatus {
   ticksFed: number;
@@ -87,7 +145,25 @@ export interface EngineDriverStatus {
   lastCandlePassAt: string | null;
   lastMonitorPassAt: string | null;
   activeSessions: number;
+  /** Positions skipped because fill/size/openedAt were not authoritative (never zero-substituted). */
+  unmonitorablePositions: number;
+  /** Money decisions abstained because the verified valuation was unprovable. */
+  valuationRefusals: number;
+  /** Candle evaluations deferred until broker-native finalization exists. */
+  candleFinalizationWaits: number;
+  /** Quotes refused by receipt-clock validation. */
+  staleQuoteRefusals: number;
+  /** Window-elapsed positions not handed off because recovery is disabled in config. */
+  recoveryDisabledSkips: number;
+  /** Recovery states reconciled to CLOSED_EXTERNAL (trade closed by another path). */
+  recoveryReconciled: number;
+  /** SHADOW counterfactual lifecycle marks from real quotes. */
+  counterfactualMarks: number;
+  /** Last contained top-level pass failure (observable, retried next interval). */
+  lastPassFailure: { pass: string; at: string; error: string } | null;
 }
+
+export type parsedEngineConfig = ReturnType<typeof parseEngineConfig>;
 
 @Injectable()
 export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy {
@@ -103,12 +179,10 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
   private readonly quoteInFlight = new Map<string, Promise<BrokerPrice | null>>();
   /** Minute-boundary tracking for ESE candle-close detection. */
   private readonly lastCandleBucket = new Map<string, number>();
-  /** HTF context cache per (connection, instrument, minute). */
+  /** Finalized-candle HTF context cache per (connection, instrument, minute). */
   private readonly htfCache = new Map<string, RseHtfContext>();
   /** Per-session failure back-off (sessionKey → retry-not-before ms). */
   private readonly sessionBackoff = new Map<string, number>();
-  /** Peak-net tracking for the APG micro-horizon study (per tradeId). */
-  private readonly peakNetByTrade = new Map<string, string>();
 
   private readonly stats: EngineDriverStatus = {
     ticksFed: 0,
@@ -121,6 +195,14 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     lastCandlePassAt: null,
     lastMonitorPassAt: null,
     activeSessions: 0,
+    unmonitorablePositions: 0,
+    valuationRefusals: 0,
+    candleFinalizationWaits: 0,
+    staleQuoteRefusals: 0,
+    recoveryDisabledSkips: 0,
+    recoveryReconciled: 0,
+    counterfactualMarks: 0,
+    lastPassFailure: null,
   };
 
   constructor(
@@ -129,10 +211,12 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     private readonly store: ProviderQuoteCandleStoreService,
     private readonly registry: EngineRegistryService,
     private readonly concurrency: EngineConcurrencyService,
+    private readonly valuation: EngineValuationService,
     private readonly rse: RseEngineService,
     private readonly ese: EseEngineService,
     private readonly recovery: SmartRecoveryManagerService,
     private readonly microApgShadow: MicroApgShadowObserverService,
+    private readonly shadowCounterfactual: EngineShadowCounterfactualService,
     @InjectRepository(SmartRecoveryStateEntity)
     private readonly recoveryStates: Repository<SmartRecoveryStateEntity>,
     @InjectRepository(EngineRuntimeConfigEntity)
@@ -144,18 +228,23 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     const rseLive = this.registry.operatingMode('RAPID_SCALPING') !== 'DISABLED';
     const eseLive = this.registry.operatingMode('EXTENDED_SCALPING') !== 'DISABLED';
     if (rseLive) {
-      this.tickTimer = setInterval(() => void this.tickPass(), ENGINE_TICK_POLL_MS);
-      this.tickTimer.unref();
+      this.tickTimer = this.scheduleContained('tick', () => this.tickPass(), ENGINE_TICK_POLL_MS);
     }
     if (eseLive) {
-      this.candleTimer = setInterval(() => void this.candlePass(), ENGINE_CANDLE_POLL_MS);
-      this.candleTimer.unref();
+      this.candleTimer = this.scheduleContained(
+        'candle',
+        () => this.candlePass(),
+        ENGINE_CANDLE_POLL_MS,
+      );
     }
     // Position monitoring runs whenever any engine has authority: open
     // engine positions must never be orphaned, even in SHADOW (evidence).
     if (rseLive || eseLive) {
-      this.monitorTimer = setInterval(() => void this.monitorPass(), ENGINE_MONITOR_POLL_MS);
-      this.monitorTimer.unref();
+      this.monitorTimer = this.scheduleContained(
+        'monitor',
+        () => this.monitorPass(),
+        ENGINE_MONITOR_POLL_MS,
+      );
     }
   }
 
@@ -165,11 +254,32 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     if (this.monitorTimer) clearInterval(this.monitorTimer);
   }
 
+  /**
+   * Contained scheduler (re-review P0): a rejected pass is caught here,
+   * counted, surfaced in `lastPassFailure` and retried on the next tick.
+   */
+  private scheduleContained(
+    name: string,
+    pass: () => Promise<void>,
+    intervalMs: number,
+  ): ReturnType<typeof setInterval> {
+    const timer = setInterval(() => {
+      pass().catch((error) => {
+        this.stats.containedErrors += 1;
+        this.stats.lastPassFailure = {
+          pass: name,
+          at: new Date().toISOString(),
+          error: String(error),
+        };
+        this.logger.error(`engine ${name} pass failed (contained, retrying): ${String(error)}`);
+      });
+    }, intervalMs);
+    timer.unref();
+    return timer;
+  }
+
   status(): EngineDriverStatus {
-    return {
-      ...this.stats,
-      activeSessions: this.sessionBackoff.size >= 0 ? this.stats.activeSessions : 0,
-    };
+    return { ...this.stats, lastPassFailure: this.stats.lastPassFailure ?? null };
   }
 
   // ── session discovery (authoritative, account-typed) ─────────────────────
@@ -221,7 +331,12 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     );
   }
 
-  /** Open positions for the account scope (census for engine contexts). */
+  /**
+   * Open positions for the account scope (census for engine contexts). The
+   * real schema exposes fill_price / lot_size — never entry_price. Positions
+   * without a confirmed fill still count as exposure for admission, but
+   * carry no valuation inputs (units stay '0' and are never used for money).
+   */
   private async openPositionsFor(
     userId: string,
     logicalAccountKey: string | null,
@@ -231,15 +346,16 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
       id: string;
       instrument: string;
       direction: string;
-      entry_price: string | null;
+      fill_price: string | null;
       lot_size: string | null;
       stop_loss: string | null;
       take_profit: string | null;
-      opened_at: Date;
+      opened_at: Date | null;
       engine_code: string | null;
+      broker_connection_id: string;
     }> = await this.dataSource.query(
-      `SELECT t.id, t.instrument, t.direction, t.entry_price, t.lot_size,
-              t.stop_loss, t.take_profit, t.opened_at, t.engine_code
+      `SELECT t.id, t.instrument, t.direction, t.fill_price, t.lot_size,
+              t.stop_loss, t.take_profit, t.opened_at, t.engine_code, t.broker_connection_id
          FROM trading.trades t
         WHERE t.user_id = $1
           AND t.logical_account_key = $2
@@ -251,47 +367,84 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
       userId,
       instrument: r.instrument,
       direction: r.direction === 'SELL' ? 'SELL' : 'BUY',
-      entryPrice: String(r.entry_price ?? '0'),
-      units: String(r.lot_size ?? '0'),
-      stopLoss: String(r.stop_loss ?? '0'),
-      takeProfit: String(r.take_profit ?? '0'),
-      openedAt: new Date(r.opened_at),
+      entryPrice: String(r.fill_price ?? ''),
+      units: '0',
+      stopLoss: String(r.stop_loss ?? ''),
+      takeProfit: String(r.take_profit ?? ''),
+      openedAt: new Date(r.opened_at ?? 0),
       engineCode: r.engine_code,
-      brokerConnectionId: '',
+      brokerConnectionId: r.broker_connection_id,
     }));
   }
 
-  private async engineEnabled(userId: string, engine: EngineCode): Promise<boolean> {
+  private async engineConfig(
+    userId: string,
+    engine: EngineCode,
+  ): Promise<{ enabled: boolean; parsed: parsedEngineConfig }> {
     const row = await this.engineConfigs.findOne({
       where: { userId, accountType: 'DEMO', engine },
     });
-    return row ? row.enabled : engine === 'STANDARD_AI';
+    return {
+      enabled: row ? row.enabled : engine === 'STANDARD_AI',
+      parsed: parseEngineConfig(engine, row?.config ?? {}),
+    };
   }
 
-  // ── shared-budget quote source (store-first, broker fallback) ────────────
+  /** Account currency for a session's connection (valuation input). */
+  private async sessionAccountCurrency(session: DrivenSession): Promise<string | null> {
+    return this.valuation
+      .resolveAccountCurrency(session.brokerConnectionId, null)
+      .catch(() => null);
+  }
+
+  // ── shared-budget quote source (store-first, broker fallback, receipt-validated) ──
+
+  /**
+   * Receipt-clock validation (re-review P0 "data integrity"): the provider
+   * timestamp is compared against the clock at which iRexPro RECEIVED the
+   * quote. An invalid/future/too-old timestamp refuses the quote — there is
+   * no "fall back to now" that would make a stale quote look fresh.
+   */
+  private quoteIsReceiptValid(
+    providerTimestamp: Date | string | undefined,
+    receivedAtMs: number,
+  ): boolean {
+    if (providerTimestamp === undefined || providerTimestamp === null) return false;
+    const tsMs = new Date(providerTimestamp).getTime();
+    if (!Number.isFinite(tsMs)) return false;
+    const skew = receivedAtMs - tsMs;
+    return skew >= -ENGINE_QUOTE_MAX_FUTURE_SKEW_MS && skew <= ENGINE_QUOTE_FRESH_MS;
+  }
 
   private async freshQuote(
     session: DrivenSession,
     instrument: string,
+    nowMs: number,
   ): Promise<BrokerPrice | null> {
     const key = `${session.brokerConnectionId}:${instrument}`;
     const existing = this.quoteInFlight.get(key);
     if (existing) return existing;
     const fetch = (async () => {
       // Store-first: reuse the deployed collectors' latest persisted quote
-      // when fresh (shared budget — no duplicate broker polling).
-      const stored = await this.store.getLatestQuote(session.brokerConnectionId, instrument);
-      if (stored) {
-        const ageMs = Date.now() - new Date(stored.timestamp).getTime();
-        if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= ENGINE_QUOTE_FRESH_MS) {
-          return stored;
-        }
+      // when its sample is fresh against the receipt clock (shared budget —
+      // no duplicate broker polling).
+      const stored = await this.store
+        .getLatestQuote(session.brokerConnectionId, instrument)
+        .catch(() => null);
+      if (stored && this.quoteIsReceiptValid(stored.timestamp, nowMs)) {
+        return stored;
       }
       // Broker fallback (stateless adapter call; reconnect is the adapter's
-      // concern — cTrader heartbeat / MetaApi cloud keep-alive).
-      return this.broker
+      // concern — cTrader heartbeat / MetaApi cloud keep-alive). The pass
+      // clock is the receipt clock (Date.now() in production).
+      const live = await this.broker
         .getCurrentPriceForConnection(session.userId, session.brokerConnectionId, instrument)
         .catch(() => null);
+      if (!live || !this.quoteIsReceiptValid(live.timestamp, nowMs)) {
+        this.stats.staleQuoteRefusals += 1;
+        return null;
+      }
+      return live;
     })();
     this.quoteInFlight.set(key, fetch);
     try {
@@ -301,17 +454,81 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     }
   }
 
+  // ── authoritative finalized candles (P0-5) ────────────────────────────────
+
+  /**
+   * Contiguous, broker-FINALIZED M1 history ending at the newest finalized
+   * bucket. Rows without historical_finalized_at provenance are provisional
+   * (quote-midpoint evidence) and are never evaluated. Returns null when
+   * fewer than ESE_MIN_FINALIZED_CANDLES contiguous finalized bars exist.
+   */
+  private async finalizedM1History(
+    connectionId: string,
+    instrument: string,
+    count: number,
+    nowMs: number,
+  ): Promise<{ rows: ProviderQuoteCandle[]; newestBucketMs: number } | null> {
+    let stored: ProviderQuoteCandle[] = [];
+    try {
+      stored = await this.store.getStoredCandles(
+        connectionId,
+        instrument,
+        'M1',
+        Math.max(count * 2, count + 2),
+        new Date(nowMs),
+      );
+    } catch {
+      return null;
+    }
+    const finalized = stored.filter((row) => row.historicalFinalizedAt != null);
+    // Walk backwards from the newest finalized row, requiring exact
+    // one-minute contiguity; stop at the first gap.
+    const contiguous: ProviderQuoteCandle[] = [];
+    for (let i = finalized.length - 1; i >= 0; i -= 1) {
+      const row = finalized[i]!;
+      if (contiguous.length === 0) {
+        contiguous.push(row);
+        continue;
+      }
+      const previous = contiguous[contiguous.length - 1]!;
+      const gap = new Date(previous.timestamp).getTime() - new Date(row.timestamp).getTime();
+      if (gap !== 60_000) break;
+      contiguous.push(row);
+    }
+    if (contiguous.length < Math.min(count, ESE_MIN_FINALIZED_CANDLES)) return null;
+    const rows = contiguous.slice(0, count).reverse();
+    return { rows, newestBucketMs: new Date(rows[rows.length - 1]!.timestamp).getTime() };
+  }
+
   /** Finalized-candle HTF context (M1/M5 trend veto) — cached per minute. */
-  private async htfContext(session: DrivenSession, instrument: string): Promise<RseHtfContext> {
-    const minute = Math.floor(Date.now() / 60_000);
+  private async htfContext(
+    session: DrivenSession,
+    instrument: string,
+    nowMs: number,
+  ): Promise<RseHtfContext> {
+    const minute = Math.floor(nowMs / 60_000);
     const key = `${session.brokerConnectionId}:${instrument}:${minute}`;
     const cached = this.htfCache.get(key);
     if (cached) return cached;
     try {
-      const [m1, m5] = await Promise.all([
-        this.store.getCandles(session.brokerConnectionId, instrument, 'M1', 20),
-        this.store.getCandles(session.brokerConnectionId, instrument, 'M5', 12),
+      const [m1Raw, m5Raw] = await Promise.all([
+        this.store.getStoredCandles(
+          session.brokerConnectionId,
+          instrument,
+          'M1',
+          20,
+          new Date(nowMs),
+        ),
+        this.store.getStoredCandles(
+          session.brokerConnectionId,
+          instrument,
+          'M5',
+          12,
+          new Date(nowMs),
+        ),
       ]);
+      const m1 = m1Raw.filter((c) => c.historicalFinalizedAt != null);
+      const m5 = m5Raw.filter((c) => c.historicalFinalizedAt != null);
       const ctx: RseHtfContext = {
         m1Trend: trendOf(m1),
         m5Trend: trendOf(m5),
@@ -342,14 +559,18 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
             session.userId,
             session.logicalAccountKey,
           );
-          const userEnabled = await this.engineEnabled(session.userId, 'RAPID_SCALPING');
+          const { enabled: userEnabled, parsed } = await this.engineConfig(
+            session.userId,
+            'RAPID_SCALPING',
+          );
+          const accountCurrency = await this.sessionAccountCurrency(session);
           for (const instrument of this.rse.instruments()) {
-            const quote = await this.freshQuote(session, instrument);
+            const quote = await this.freshQuote(session, instrument, nowMs);
             if (!quote) continue;
             const bid = Number(quote.bid);
             const ask = Number(quote.ask);
             if (!Number.isFinite(bid) || !Number.isFinite(ask) || ask < bid) continue;
-            const tsMs = new Date(quote.timestamp).getTime() || nowMs;
+            const tsMs = new Date(quote.timestamp).getTime();
             await this.rse.onTick(instrument, bid, ask, tsMs, {
               userId: session.userId,
               accountType: 'DEMO',
@@ -363,7 +584,9 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
                 tradingSessionId: session.sessionId,
                 brokerConnectionId: session.brokerConnectionId,
               },
-              htfContext: await this.htfContext(session, instrument),
+              htfContext: await this.htfContext(session, instrument, nowMs),
+              config: parsed,
+              accountCurrency,
             });
             this.stats.ticksFed += 1;
           }
@@ -389,9 +612,13 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     try {
       const sessions = await this.activeEngineSessions();
       const nowMs = now.getTime();
-      // A bucket is evaluable once it has fully closed (+2s settlement,
-      // mirroring the collector's minute-aligned finalization pass).
-      const evaluableBucket = Math.floor((nowMs - 2_000) / 60_000);
+      // Cursor semantics (mirrors the collector's minute-aligned pass): the
+      // pass evaluates once per minute, shortly after a bucket has CLOSED
+      // (+2s settlement). The newest bucket that must be broker-FINALIZED
+      // before evaluating is the one that closed at the start of the current
+      // minute — never the still-forming bucket.
+      const cursorBucketMs = Math.floor((nowMs - 2_000) / 60_000) * 60_000;
+      const newestClosedBucketMs = cursorBucketMs - 60_000;
       for (const session of sessions) {
         if (!this.sessionEligible(session, nowMs)) continue;
         try {
@@ -399,20 +626,30 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
             session.userId,
             session.logicalAccountKey,
           );
-          const userEnabled = await this.engineEnabled(session.userId, 'EXTENDED_SCALPING');
+          const { enabled: userEnabled, parsed } = await this.engineConfig(
+            session.userId,
+            'EXTENDED_SCALPING',
+          );
+          const accountCurrency = await this.sessionAccountCurrency(session);
           for (const instrument of this.ese.instruments()) {
             const key = `${session.brokerConnectionId}:${instrument}`;
             const lastBucket = this.lastCandleBucket.get(key) ?? 0;
-            if (evaluableBucket <= lastBucket) continue;
-            this.lastCandleBucket.set(key, evaluableBucket);
-            const rows = await this.store.getCandles(
+            if (cursorBucketMs <= lastBucket) continue;
+            // Authoritative finalization + contiguity: wait and retry when
+            // the just-closed bucket is not yet broker-finalized.
+            const history = await this.finalizedM1History(
               session.brokerConnectionId,
               instrument,
-              'M1',
               60,
+              nowMs,
             );
-            if (rows.length < 5) continue;
-            const history: EseCandle[] = rows.map((c) => ({
+            if (!history || history.newestBucketMs < newestClosedBucketMs) {
+              this.lastCandleBucket.delete(key);
+              this.stats.candleFinalizationWaits += 1;
+              continue;
+            }
+            this.lastCandleBucket.set(key, cursorBucketMs);
+            const candles: EseCandle[] = history.rows.map((c) => ({
               openTimeMs: new Date(c.timestamp).getTime(),
               open: Number(c.open),
               high: Number(c.high),
@@ -420,7 +657,7 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
               close: Number(c.close),
               finalized: true,
             }));
-            await this.ese.evaluateOnCandle(history, {
+            await this.ese.evaluateOnCandle(candles, {
               userId: session.userId,
               accountType: 'DEMO',
               instrument,
@@ -436,6 +673,8 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
                 tradingSessionId: session.sessionId,
                 brokerConnectionId: session.brokerConnectionId,
               },
+              config: parsed,
+              accountCurrency,
             });
             this.stats.candleEvaluations += 1;
           }
@@ -460,28 +699,8 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     this.monitoring = true;
     try {
       const nowMs = now.getTime();
-      const rows: Array<{
-        id: string;
-        user_id: string;
-        broker_connection_id: string;
-        instrument: string;
-        direction: string;
-        entry_price: string | null;
-        lot_size: string | null;
-        stop_loss: string | null;
-        take_profit: string | null;
-        opened_at: Date;
-        engine_code: string;
-        commission: string | null;
-        swap: string | null;
-        logical_account_key: string | null;
-        max_adverse_pnl: string | null;
-        max_favorable_pnl: string | null;
-      }> = await this.dataSource.query(
-        `SELECT t.id, t.user_id, t.broker_connection_id, t.instrument, t.direction,
-                t.entry_price, t.lot_size, t.stop_loss, t.take_profit, t.opened_at,
-                t.engine_code, t.commission, t.swap, t.logical_account_key,
-                t.max_adverse_pnl, t.max_favorable_pnl
+      const rows: MonitoredTradeRow[] = await this.dataSource.query(
+        `SELECT ${MONITORED_TRADE_COLUMNS}
            FROM trading.trades t
            JOIN broker.broker_connections bc ON bc.id = t.broker_connection_id
           WHERE t.engine_code IN ('RAPID_SCALPING', 'EXTENDED_SCALPING')
@@ -489,46 +708,65 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
             AND bc.account_type = 'DEMO'
           LIMIT 200`,
       );
+      const configCache = new Map<string, parsedEngineConfig>();
       for (const row of rows) {
-        const session: DrivenSession = {
-          sessionId: '',
-          userId: row.user_id,
-          brokerConnectionId: row.broker_connection_id,
-          logicalAccountKey: row.logical_account_key,
-          brokerId: '',
-        };
         try {
-          const quote = await this.freshQuote(session, row.instrument);
-          const configRow = await this.engineConfigs.findOne({
-            where: {
+          const configKey = `${row.user_id}:${row.engine_code}`;
+          let parsed = configCache.get(configKey);
+          if (!parsed) {
+            parsed = (await this.engineConfig(row.user_id, row.engine_code as EngineCode)).parsed;
+            configCache.set(configKey, parsed);
+          }
+          const quote = await this.freshQuote(
+            {
+              sessionId: '',
               userId: row.user_id,
-              accountType: 'DEMO',
-              engine: row.engine_code as EngineCode,
+              brokerConnectionId: row.broker_connection_id,
+              logicalAccountKey: row.logical_account_key,
+              brokerId: '',
             },
+            row.instrument,
+            nowMs,
+          );
+          if (!quote) continue;
+
+          // P0-1: authoritative confirmed fill / size / open timestamp. A
+          // position without them is UNMONITORABLE — skipped and counted,
+          // never valued with a zero substitute.
+          if (!this.isMonitorable(row, nowMs)) {
+            this.stats.unmonitorablePositions += 1;
+            continue;
+          }
+
+          // P0-2: verified monetary valuation (lots × contract size, proven
+          // conversion, signed costs, spread-fraction slippage).
+          const valuation = await this.valuation.valuePosition({
+            userId: row.user_id,
+            brokerConnectionId: row.broker_connection_id,
+            instrument: row.instrument,
+            direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
+            entryPrice: row.fill_price,
+            lots: row.lot_size,
+            bid: quote.bid,
+            ask: quote.ask,
+            commission: row.commission,
+            swap: row.swap,
+            accountCurrency: row.account_currency,
+            nowMs,
           });
-          const parsed = parseEngineConfig(row.engine_code as EngineCode, configRow?.config ?? {});
+          if (!valuation.verifiable) {
+            this.stats.valuationRefusals += 1;
+            this.logger.debug(
+              `valuation refused for trade ${row.id}: ${valuation.code} (${valuation.reason})`,
+            );
+            continue;
+          }
+
           if (row.engine_code === 'RAPID_SCALPING') {
             const action = await this.rse.monitorPosition(
-              {
-                tradeId: row.id,
-                userId: row.user_id,
-                instrument: row.instrument,
-                direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
-                entryPrice: String(row.entry_price ?? '0'),
-                units: String(row.lot_size ?? '0'),
-                stopLoss: String(row.stop_loss ?? '0'),
-                takeProfit: String(row.take_profit ?? '0'),
-                openedAt: new Date(row.opened_at),
-                engineCode: row.engine_code,
-                brokerConnectionId: row.broker_connection_id,
-              },
-              quote ? { bid: quote.bid, ask: quote.ask } : null,
-              {
-                commissionOpen: String(row.commission ?? '0'),
-                commissionCloseEstimate: String(row.commission ?? '0'),
-                slippageEstimate: '0',
-                financingEstimate: String(row.swap ?? '0'),
-              },
+              this.rsePosition(row, valuation),
+              { bid: quote.bid, ask: quote.ask },
+              valuation.costs,
               {
                 profitTarget: parsed.profitTarget,
                 harvestWindowSeconds: parsed.window.harvestWindowSeconds,
@@ -537,75 +775,31 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
               nowMs,
             );
             if (action === 'HANDOFF_RECOVERY') {
-              await this.registerAndManageRecovery(row, quote, parsed, nowMs);
-              this.stats.handoffsRegistered += 1;
+              await this.handoffToRecovery(row, valuation, quote, parsed, nowMs, undefined, true);
             }
             // P0-6 (§6.2): real tick-driven APG micro-horizon SHADOW evidence
             // with peak-net tracking (pre-registered SPH-002 study — research
             // only, no execution surface; the observer self-gates on
             // IREXPRO_APG_MICRO_MODE=SHADOW and RSE ownership).
-            if (quote) {
-              const net = projectNetProfit({
-                direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
-                entryPrice: String(row.entry_price ?? '0'),
-                units: String(row.lot_size ?? '0'),
-                currentBid: quote.bid,
-                currentAsk: quote.ask,
-                commissionOpen: String(row.commission ?? '0'),
-                commissionCloseEstimate: String(row.commission ?? '0'),
-                slippageEstimate: '0',
-                financingEstimate: String(row.swap ?? '0'),
-              }).netPnl;
-              const seededPeak =
-                this.peakNetByTrade.get(row.id) ?? String(row.max_favorable_pnl ?? '0');
-              const peak = Number(net) > Number(seededPeak) ? net : seededPeak;
-              this.peakNetByTrade.set(row.id, peak);
-              if (this.peakNetByTrade.size > 1_000) this.peakNetByTrade.clear(); // bounded
-              await this.microApgShadow
-                .observe(
-                  {
-                    tradeId: row.id,
-                    userId: row.user_id,
-                    instrument: row.instrument,
-                    engineCode: row.engine_code,
-                    direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
-                    entryPrice: String(row.entry_price ?? '0'),
-                    units: String(row.lot_size ?? '0'),
-                    stopLoss: String(row.stop_loss ?? '0'),
-                    commission: String(row.commission ?? '0'),
-                    swap: String(row.swap ?? '0'),
-                    peakNetPnl: peak,
-                    openedAt: new Date(row.opened_at),
-                  },
-                  {
-                    accountType: 'DEMO',
-                    quote: { bid: quote.bid, ask: quote.ask },
-                    ticks: this.rse.recentTicks(row.user_id, 'DEMO', row.instrument),
-                    nowMs,
-                  },
-                )
-                .catch(() => undefined);
-            }
+            await this.observeMicroApg(row, valuation, quote, nowMs);
           } else {
-            const candles = await this.store.getCandles(
-              row.broker_connection_id,
-              row.instrument,
-              'M1',
-              15,
-            );
-            const atr = atrFromCandles(candles);
+            const atr = await this.finalizedAtr(row.broker_connection_id, row.instrument, nowMs);
+            // Executable exit side for the virtual stop: bid for BUY exits,
+            // ask for SELL exits (the previous bid-for-both was wrong for
+            // SELL positions — re-review P0 "monetary valuation").
+            const exitPrice = Number(row.direction === 'SELL' ? quote.ask : quote.bid);
             const action = await this.ese.monitorPosition(
               {
                 tradeId: row.id,
                 userId: row.user_id,
                 instrument: row.instrument,
                 direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
-                entryPrice: String(row.entry_price ?? '0'),
-                units: String(row.lot_size ?? '0'),
+                entryPrice: String(row.fill_price),
+                units: valuation.units,
                 stopLoss: String(row.stop_loss ?? '0'),
-                currentPrice: quote ? Number(quote.bid) : Number(row.entry_price ?? 0),
+                currentPrice: exitPrice,
                 atr,
-                openedAt: new Date(row.opened_at),
+                openedAt: new Date(row.opened_at!),
                 engineCode: row.engine_code,
                 accountType: 'DEMO',
                 windowSeconds: parsed.window.harvestWindowSeconds,
@@ -613,8 +807,7 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
               nowMs,
             );
             if (action === 'HANDOFF_RECOVERY') {
-              await this.registerAndManageRecovery(row, quote, parsed, nowMs);
-              this.stats.handoffsRegistered += 1;
+              await this.handoffToRecovery(row, valuation, quote, parsed, nowMs, undefined, true);
             }
           }
         } catch (error) {
@@ -623,13 +816,104 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
         }
       }
 
-      // Recovery: continue managing registered RECOVERY_MONITORING positions.
+      // Recovery: continue managing registered RECOVERY_MONITORING positions
+      // and reconcile states whose trade closed through another path.
       await this.recoverySweep(nowMs);
+      // Order-free SHADOW cohort: mark counterfactual lifecycles from the
+      // same real quotes (a SHADOW-only deployment has no real cohort).
+      await this.markShadowCounterfactuals(nowMs);
       this.stats.monitorPasses += 1;
       this.stats.lastMonitorPassAt = new Date().toISOString();
     } finally {
       this.monitoring = false;
     }
+  }
+
+  private isMonitorable(row: MonitoredTradeRow, nowMs: number): boolean {
+    const fill = ExactDecimal.tryParse(row.fill_price ?? '');
+    const lots = ExactDecimal.tryParse(row.lot_size ?? '');
+    const openedAtMs = row.opened_at ? new Date(row.opened_at).getTime() : Number.NaN;
+    return Boolean(
+      fill &&
+      fill.isPositive() &&
+      lots &&
+      lots.isPositive() &&
+      Number.isFinite(openedAtMs) &&
+      this.isOpenedAtTrusted(openedAtMs, nowMs),
+    );
+  }
+
+  /**
+   * Open-timestamp sanity against the receipt clock: an opened_at in the
+   * future (beyond skew tolerance) cannot be trusted for window arithmetic.
+   */
+  private isOpenedAtTrusted(openedAtMs: number, nowMs: number): boolean {
+    if (!Number.isFinite(openedAtMs)) return false;
+    return nowMs - openedAtMs >= -ENGINE_QUOTE_MAX_FUTURE_SKEW_MS;
+  }
+
+  private rsePosition(row: MonitoredTradeRow, valuation: VerifiedEngineValuation): RseOpenPosition {
+    return {
+      tradeId: row.id,
+      userId: row.user_id,
+      instrument: row.instrument,
+      direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
+      entryPrice: String(row.fill_price),
+      units: valuation.units,
+      stopLoss: String(row.stop_loss ?? '0'),
+      takeProfit: String(row.take_profit ?? '0'),
+      openedAt: new Date(row.opened_at!),
+      engineCode: row.engine_code,
+      brokerConnectionId: row.broker_connection_id,
+    };
+  }
+
+  /** ATR(14) over broker-finalized M1 candles (ESE virtual-stop scaling). */
+  private async finalizedAtr(
+    connectionId: string,
+    instrument: string,
+    nowMs: number,
+  ): Promise<number> {
+    const history = await this.finalizedM1History(connectionId, instrument, 15, nowMs);
+    return atrFromCandles(history?.rows ?? []);
+  }
+
+  /** Micro-APG SHADOW observation for a real RSE position (verified units). */
+  private async observeMicroApg(
+    row: MonitoredTradeRow,
+    valuation: VerifiedEngineValuation,
+    quote: BrokerPrice,
+    nowMs: number,
+  ): Promise<void> {
+    if (!this.microApgShadow.enabled()) return;
+    const net = valuation.basis.netPnl;
+    const seededPeak = String(row.max_favorable_pnl ?? '0');
+    const peak = ExactDecimal.parse(net).gt(ExactDecimal.parse(seededPeak)) ? net : seededPeak;
+    await this.microApgShadow
+      .observe(
+        {
+          tradeId: row.id,
+          userId: row.user_id,
+          instrument: row.instrument,
+          engineCode: row.engine_code,
+          direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
+          entryPrice: String(row.fill_price),
+          units: valuation.units,
+          stopLoss: String(row.stop_loss ?? '0'),
+          commission: valuation.costs.commissionOpen,
+          swap: valuation.costs.financingEstimate,
+          peakNetPnl: peak,
+          openedAt: new Date(row.opened_at!),
+          cohort: 'LIVE_POSITION',
+        },
+        {
+          accountType: 'DEMO',
+          quote: { bid: quote.bid, ask: quote.ask },
+          ticks: this.rse.recentTicks(row.user_id, 'DEMO', row.instrument),
+          nowMs,
+        },
+      )
+      .catch(() => undefined);
   }
 
   /** Continue passes for positions already handed off to recovery. */
@@ -640,41 +924,70 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     });
     for (const state of states) {
       try {
-        const rows: Array<Record<string, string | null>> = await this.dataSource.query(
-          `SELECT t.id, t.user_id, t.broker_connection_id, t.instrument, t.direction,
-                  t.entry_price, t.lot_size, t.stop_loss, t.take_profit, t.opened_at,
-                  t.engine_code, t.commission, t.swap, t.max_adverse_pnl, t.max_favorable_pnl
+        const rows: MonitoredTradeRow[] = await this.dataSource.query(
+          `SELECT ${MONITORED_TRADE_COLUMNS}
              FROM trading.trades t
-            WHERE t.id = $1 AND t.status IN ('PENDING', 'OPEN', 'RECONCILIATION_PENDING')`,
+            WHERE t.id = $1`,
           [state.tradeId],
         );
         const row = rows[0];
-        if (!row) continue; // closed — the next state sweep marks terminal via manage()
+        // Reconcile: the trade closed (or never opened). A manager-decided
+        // close the broker confirmed applies ITS terminal state; anything
+        // else closed outside the recovery manager → CLOSED_EXTERNAL.
+        if (!row || !(OPEN_LIKE_TRADE_STATUSES as readonly string[]).includes(row.status)) {
+          if (await this.recovery.applyPendingTerminalIfTradeClosed(state)) {
+            this.stats.recoveryReconciled += 1;
+            continue;
+          }
+          state.state = 'CLOSED_EXTERNAL';
+          state.lastRationale = row
+            ? `trade reached ${row.status} outside the recovery manager`
+            : 'trade row absent — recovery state reconciled';
+          state.updatedAt = new Date();
+          await this.recoveryStates.save(state);
+          this.stats.recoveryReconciled += 1;
+          continue;
+        }
+        if (!this.isMonitorable(row, nowMs)) continue; // nothing to value yet
         const quote = await this.freshQuote(
           {
             sessionId: '',
-            userId: row.user_id as string,
-            brokerConnectionId: row.broker_connection_id as string,
-            logicalAccountKey: null,
+            userId: row.user_id,
+            brokerConnectionId: row.broker_connection_id,
+            logicalAccountKey: row.logical_account_key,
             brokerId: '',
           },
-          row.instrument as string,
+          row.instrument,
+          nowMs,
         );
-        const configRow = await this.engineConfigs.findOne({
-          where: {
-            userId: row.user_id as string,
-            accountType: 'DEMO',
-            engine: state.engine as EngineCode,
-          },
+        if (!quote) continue;
+        const valuation = await this.valuation.valuePosition({
+          userId: row.user_id,
+          brokerConnectionId: row.broker_connection_id,
+          instrument: row.instrument,
+          direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
+          entryPrice: row.fill_price,
+          lots: row.lot_size,
+          bid: quote.bid,
+          ask: quote.ask,
+          commission: row.commission,
+          swap: row.swap,
+          accountCurrency: row.account_currency,
+          nowMs,
         });
-        const parsed = parseEngineConfig(state.engine as EngineCode, configRow?.config ?? {});
-        await this.registerAndManageRecovery(
-          row as never,
+        if (!valuation.verifiable) {
+          this.stats.valuationRefusals += 1;
+          continue;
+        }
+        const parsed = (await this.engineConfig(row.user_id, state.engine as EngineCode)).parsed;
+        await this.handoffToRecovery(
+          row,
+          valuation,
           quote,
           parsed,
           nowMs,
-          // Already registered — manage() reuses the existing state row.
           new Date(state.windowElapsedAt),
+          false,
         );
         this.stats.recoveryManaged += 1;
       } catch (error) {
@@ -684,110 +997,252 @@ export class EngineRuntimeDriverService implements OnModuleInit, OnModuleDestroy
     }
   }
 
-  /** Assemble recovery facts and hand the position to the SRM (idempotent). */
-  private async registerAndManageRecovery(
-    row: {
-      id: string;
-      user_id: string;
-      instrument: string;
-      direction: string;
-      entry_price: string | null;
-      lot_size: string | null;
-      stop_loss: string | null;
-      engine_code: string;
-      commission: string | null;
-      swap: string | null;
-      opened_at: Date | string;
-      max_adverse_pnl?: string | null;
-      max_favorable_pnl?: string | null;
-    },
-    quote: BrokerPrice | null,
-    parsed: ReturnType<typeof parseEngineConfig>,
+  /**
+   * Hand a window-elapsed position to the Smart Recovery Manager with
+   * COMPLETE facts (re-review P0 "recovery facts"): the verified net, the
+   * engine's net target, real spread expansion, real margin headroom and the
+   * account-scoped recovery count. Honors `recovery.enabled` (no handoff
+   * when the user disabled recovery) and the DEMO-only authority (I5).
+   */
+  private async handoffToRecovery(
+    row: MonitoredTradeRow,
+    valuation: VerifiedEngineValuation,
+    quote: BrokerPrice,
+    parsed: parsedEngineConfig,
     nowMs: number,
     windowElapsedAt?: Date,
+    countAsHandoff = true,
   ): Promise<void> {
-    const openedAtMs = new Date(row.opened_at).getTime();
+    if (!parsed.recovery.enabled) {
+      this.stats.recoveryDisabledSkips += 1;
+      return; // recovery disabled: the engine keeps managing (broker SL/TP protect)
+    }
+    const openedAtMs = new Date(row.opened_at!).getTime();
     const elapsed =
       windowElapsedAt ?? new Date(openedAtMs + parsed.window.harvestWindowSeconds * 1000);
-    const netPnl = quote
-      ? projectNetProfit({
-          direction: row.direction === 'SELL' ? 'SELL' : 'BUY',
-          entryPrice: String(row.entry_price ?? '0'),
-          units: String(row.lot_size ?? '0'),
-          currentBid: quote.bid,
-          currentAsk: quote.ask,
-          commissionOpen: String(row.commission ?? '0'),
-          commissionCloseEstimate: String(row.commission ?? '0'),
-          slippageEstimate: '0',
-          financingEstimate: String(row.swap ?? '0'),
-        }).netPnl
-      : '0';
-    // Thesis: the owning engine's CURRENT entry policy verdict on the live
-    // window (still-in-trade → STILL_VALID; no-trade → WEAKENED; deep
-    // adverse → INVALIDATED).
-    const thesis = this.assessThesis(row, Number(row.max_adverse_pnl ?? 0));
+    const direction = row.direction === 'SELL' ? 'SELL' : 'BUY';
+    const targetNet = resolveRseNetTarget(
+      parsed.profitTarget,
+      {
+        tradeId: row.id,
+        direction,
+        entryPrice: String(row.fill_price),
+        units: valuation.units,
+        stopLoss: String(row.stop_loss ?? '0'),
+        openedAtMs,
+      },
+      valuation.costs,
+    );
+    const thesis = await this.assessThesis(row, direction, nowMs);
+    const spreadRatio = await this.spreadRatio(row, quote, nowMs);
+    const headroom = await this.valuation.assessRiskHeadroom(row.broker_connection_id);
+
+    // Complete RecoveryPositionFacts — no partial object cast: every
+    // required field is computed (riskHeadroomOk and spreadRatio were
+    // previously missing / fabricated as 1).
     const position: RecoveryManagedPosition = {
       tradeId: row.id,
+      userId: row.user_id,
+      accountType: 'DEMO',
+      logicalAccountKey: row.logical_account_key,
       engine: row.engine_code === 'EXTENDED_SCALPING' ? 'EXTENDED_SCALPING' : 'RAPID_SCALPING',
       instrument: row.instrument,
       openedAtMs,
       windowElapsedAtMs: elapsed.getTime(),
       thesis,
-      netPnl,
-      targetNet: parsed.profitTarget.fixedNetTarget,
+      netPnl: valuation.basis.netPnl,
+      targetNet,
       maxAdverseExcursion: String(row.max_adverse_pnl ?? '0'),
       maxFavorableExcursion: String(row.max_favorable_pnl ?? '0'),
-      spreadExpansionRatio: '1',
-    } as unknown as RecoveryManagedPosition;
-    const recoveryCount = await this.recoveryStates.count({
-      where: { state: 'RECOVERY_MONITORING' as never },
-    });
+      spreadRatio,
+      riskHeadroomOk: headroom.ok,
+    };
+    const currentRecoveryCount = await this.recovery.accountRecoveryCount(position);
     const limits: RecoveryLimits = {
       maxRecoverySeconds: parsed.recovery.maxRecoverySeconds,
       maxConcurrentRecovery: parsed.recovery.maxConcurrentRecovery,
-      currentRecoveryCount: recoveryCount,
+      currentRecoveryCount,
     };
-    await this.recovery.registerHandoff(
-      { ...position, userId: row.user_id, accountType: 'DEMO' },
-      elapsed,
-    );
-    await this.recovery.manage(
-      { ...position, userId: row.user_id, accountType: 'DEMO' },
-      limits,
-      nowMs,
-    );
+    await this.recovery.registerHandoff(position, elapsed);
+    await this.recovery.manage(position, limits, nowMs);
+    if (countAsHandoff) this.stats.handoffsRegistered += 1;
   }
 
   /**
-   * Thesis assessment from the owning engine's own entry policy on the
-   * CURRENT tick window (fresh verdict, §5 continuous reassessment).
+   * Causal owning-engine thesis (re-review P0 "recovery facts"): the owning
+   * engine's OWN entry policy re-evaluated on current evidence — RSE on the
+   * live tick window, ESE on broker-finalized candles. A qualifying signal in
+   * the position's direction = STILL_VALID; in the opposite direction =
+   * INVALIDATED; none = WEAKENED. Monetary MAE escalation happens inside the
+   * recovery core in consistent account-currency units.
    */
-  private assessThesis(
-    row: { direction: string; entry_price: string | null; stop_loss: string | null },
-    maxAdversePnl: number,
-  ): 'STILL_VALID' | 'WEAKENED' | 'INVALIDATED' {
-    // Deep adverse excursion beyond a protective multiple invalidates.
-    if (
-      maxAdversePnl < 0 &&
-      Math.abs(maxAdversePnl) >
-        3 * Math.abs(Number(row.entry_price ?? 0) - Number(row.stop_loss ?? 0))
-    ) {
-      return 'INVALIDATED';
+  private async assessThesis(
+    row: MonitoredTradeRow,
+    direction: 'BUY' | 'SELL',
+    nowMs: number,
+  ): Promise<RecoveryThesisAssessment> {
+    try {
+      if (row.engine_code === 'RAPID_SCALPING') {
+        const ticks = this.rse.recentTicks(row.user_id, 'DEMO', row.instrument);
+        const features = computeRseFeatures(ticks, 20_000);
+        if (!features) return 'WEAKENED';
+        const decision = evaluateRseEntry(features, RSE_ENTRY_POLICY_DEFAULTS, RSE_NEUTRAL_HTF);
+        if (decision.outcome === 'NO_TRADE') return 'WEAKENED';
+        return decision.direction === direction ? 'STILL_VALID' : 'INVALIDATED';
+      }
+      const history = await this.finalizedM1History(
+        row.broker_connection_id,
+        row.instrument,
+        15,
+        nowMs,
+      );
+      if (!history) return 'WEAKENED';
+      const decision = evaluateEseEntry(
+        history.rows.map((c) => ({
+          openTimeMs: new Date(c.timestamp).getTime(),
+          open: Number(c.open),
+          high: Number(c.high),
+          low: Number(c.low),
+          close: Number(c.close),
+          finalized: true,
+        })),
+      );
+      if (decision.outcome === 'NO_TRADE') return 'WEAKENED';
+      return decision.direction === direction ? 'STILL_VALID' : 'INVALIDATED';
+    } catch {
+      return 'WEAKENED';
     }
-    return 'WEAKENED';
+  }
+
+  /**
+   * Spread expansion ratio: current spread vs the median of the recent
+   * baseline (RSE: live tick window; ESE: broker-finalized M1 spread_close).
+   * Unverifiable baselines report 1 (not blown out) — never a fabricated
+   * constant when evidence exists.
+   */
+  private async spreadRatio(
+    row: MonitoredTradeRow,
+    quote: BrokerPrice,
+    nowMs: number,
+  ): Promise<number> {
+    const current = Number(quote.ask) - Number(quote.bid);
+    if (!Number.isFinite(current) || current <= 0) return 1;
+    let baseline: number[] = [];
+    if (row.engine_code === 'RAPID_SCALPING') {
+      baseline = this.rse
+        .recentTicks(row.user_id, 'DEMO', row.instrument)
+        .map((t) => t.ask - t.bid)
+        .filter((s) => Number.isFinite(s) && s > 0);
+    } else {
+      const history = await this.finalizedM1History(
+        row.broker_connection_id,
+        row.instrument,
+        15,
+        nowMs,
+      );
+      baseline = (history?.rows ?? [])
+        .map((c) => Number(c.spreadClose ?? 'NaN'))
+        .filter((s) => Number.isFinite(s) && s > 0);
+    }
+    if (baseline.length < SPREAD_BASELINE_MIN_SAMPLES) return 1;
+    const sorted = [...baseline].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)]!;
+    if (!(median > 0)) return 1;
+    return current / median;
+  }
+
+  /** Mark open SHADOW counterfactuals from real quotes (order-free cohort). */
+  private async markShadowCounterfactuals(nowMs: number): Promise<void> {
+    if (
+      this.registry.operatingMode('RAPID_SCALPING') !== 'SHADOW' &&
+      this.registry.operatingMode('EXTENDED_SCALPING') !== 'SHADOW'
+    ) {
+      return;
+    }
+    const sessions = await this.activeEngineSessions();
+    for (const session of sessions) {
+      try {
+        const open = await this.shadowCounterfactual.openRowsForConnection(
+          session.brokerConnectionId,
+        );
+        const byInstrument = new Map<string, EngineShadowCounterfactualEntity[]>();
+        for (const row of open) {
+          const list = byInstrument.get(row.instrument) ?? [];
+          list.push(row);
+          byInstrument.set(row.instrument, list);
+        }
+        for (const [instrument, rows] of byInstrument) {
+          const quote = await this.freshQuote(session, instrument, nowMs);
+          if (!quote) continue;
+          for (const row of rows) {
+            const result = await this.shadowCounterfactual.mark(row, quote, nowMs);
+            this.stats.counterfactualMarks += 1;
+            // The micro-APG observer also sees the counterfactual cohort.
+            if (row.engineCode === 'RAPID_SCALPING' && this.microApgShadow.enabled()) {
+              await this.microApgShadow
+                .observe(
+                  {
+                    tradeId: row.id,
+                    userId: row.userId,
+                    instrument: row.instrument,
+                    engineCode: 'RAPID_SCALPING',
+                    direction: row.direction,
+                    entryPrice: row.entryPrice,
+                    units: row.units ?? '0',
+                    stopLoss: row.stopLoss,
+                    commission: '0',
+                    swap: '0',
+                    peakNetPnl: row.peakNetPnl ?? '0',
+                    openedAt: new Date(row.openedAt),
+                    cohort: 'COUNTERFACTUAL',
+                  },
+                  {
+                    accountType: 'DEMO',
+                    quote: { bid: quote.bid, ask: quote.ask },
+                    ticks: this.rse.recentTicks(row.userId, 'DEMO', row.instrument),
+                    nowMs,
+                  },
+                )
+                .catch(() => undefined);
+            }
+            void result;
+          }
+        }
+      } catch (error) {
+        this.stats.containedErrors += 1;
+        this.logger.warn(
+          `shadow counterfactual mark contained for connection ${session.brokerConnectionId}: ${String(error)}`,
+        );
+      }
+    }
   }
 
   // exposed for specs: RSE entry-policy re-verification helper
   rseThesisFromWindow(
     window: Parameters<typeof computeRseFeatures>[0],
     direction: 'BUY' | 'SELL',
-  ): 'STILL_VALID' | 'WEAKENED' {
+  ): 'STILL_VALID' | 'WEAKENED' | 'INVALIDATED' {
     const features = computeRseFeatures(window, 20_000);
     if (!features) return 'WEAKENED';
     const decision = evaluateRseEntry(features, RSE_ENTRY_POLICY_DEFAULTS, RSE_NEUTRAL_HTF);
-    return decision.outcome !== 'NO_TRADE' && decision.direction === direction
-      ? 'STILL_VALID'
-      : 'WEAKENED';
+    if (decision.outcome === 'NO_TRADE') return 'WEAKENED';
+    return decision.direction === direction ? 'STILL_VALID' : 'INVALIDATED';
+  }
+
+  /**
+   * Requested lot upper bound propagated THROUGH the existing risk sizing
+   * (re-review: "both engines request fixed suggestedVolume 0.01"):
+   * FIXED_LOTS → the user's fixed lots; RISK_BASED → the broker's proven
+   * maximum lot (the Risk Engine's risk budget decides the actual size),
+   * or a conservative fallback when the specification is unprovable.
+   */
+  async requestedLotUpperBound(
+    userId: string,
+    brokerConnectionId: string,
+    instrument: string,
+    lotSizing: EngineLotSizingConfig,
+  ): Promise<{ lots: number; basis: string }> {
+    return this.valuation.requestedLotUpperBound(userId, brokerConnectionId, instrument, lotSizing);
   }
 }
 
