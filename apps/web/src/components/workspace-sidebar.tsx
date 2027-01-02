@@ -36,6 +36,7 @@ const WORKSPACE_NAV: WorkspaceNavGroup[] = [
       { href: '/trade/portfolio', label: 'Portfolio', Icon: PortfolioIcon },
       { href: '/portfolio', label: 'Portfolio & Risk', Icon: ShieldIcon },
       { href: '/settings/advanced-ai', label: 'Advanced AI Controls', Icon: ShieldIcon },
+      { href: '/trade/engines', label: 'Trading Engines', Icon: TradeIcon },
       { href: '/live-account', label: 'Positions & Activity', Icon: PortfolioIcon, matchPrefix: true },
       { href: '/trade/history', label: 'Reports', Icon: PortfolioIcon },
     ],

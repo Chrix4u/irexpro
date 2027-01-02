@@ -74,6 +74,14 @@ export class ApgDecisionEvidenceEntity {
   @Column({ name: 'reason_codes', type: 'jsonb' })
   reasonCodes: string[];
 
+  /**
+   * Multi-engine runtime (§6.1, P0-6): the strategy-aware profile the
+   * decision was resolved under (profile, feature source, resolved-from,
+   * execution qualification). NULL on legacy rows.
+   */
+  @Column({ name: 'engine_policy', type: 'jsonb', nullable: true })
+  enginePolicy: Record<string, unknown> | null;
+
   @Column({ name: 'operating_mode', type: 'varchar', length: 24 })
   operatingMode: string;
 

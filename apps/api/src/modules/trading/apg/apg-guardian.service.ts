@@ -31,6 +31,7 @@ import { predictRecoveryProbabilities } from './recovery-predictor';
 import { computeDynamicGivebackFloor } from './giveback-controller';
 import { evaluateExpectedExitValue } from './expected-exit-value';
 import { decideExit } from './decision-ensemble';
+import { apgEnginePolicyModeAllowed, resolveApgEnginePolicy } from './apg-engine-policy';
 import {
   ApgExecutionSafetyAdapter,
   ApgExecutionDelegate,
@@ -106,6 +107,18 @@ export class ApgGuardianService {
   async tick(input: ApgGuardianTickInput): Promise<ApgDecision> {
     const { facts, mark, telemetry, m1Candles, observedAt } = input;
     this.tickCounter += 1;
+
+    // Multi-engine runtime (§6.1, P0-6): resolve the STRATEGY-AWARE profile
+    // from the position's durable engine attribution. The frozen C15
+    // STANDARD tuning is unchanged; the MICRO/EXTENDED research profiles are
+    // SHADOW-only until separately qualified — an unqualified profile can
+    // never reach execution even if the guardian itself is DEMO_ACTIVE.
+    const enginePolicyResolution = resolveApgEnginePolicy(facts.engineCode, facts.strategyRoute);
+    const profileExecutionAllowed = apgEnginePolicyModeAllowed(
+      enginePolicyResolution.tuning,
+      this.mode,
+    );
+    const effectiveMode: ApgOperatingMode = profileExecutionAllowed ? this.mode : 'SHADOW';
 
     // Lifecycle (resume from telemetry after restart — never resets a peak).
     let lifecycle = this.lifecycles.get(facts.positionId);
@@ -218,15 +231,26 @@ export class ApgGuardianService {
       givebackFloor,
       recovery,
       expectedExitValue: ev,
-      mode: this.mode,
+      mode: effectiveMode,
       observedAt,
       tickIndex: this.tickCounter,
       previousDecision,
       decisionId,
     });
+    decision.enginePolicy = {
+      profile: enginePolicyResolution.tuning.profile,
+      featureSource: enginePolicyResolution.featureSource,
+      resolvedFrom: enginePolicyResolution.resolvedFrom,
+      executionAllowed: profileExecutionAllowed,
+    };
 
-    // Execution (DEMO_ACTIVE only; safety adapter enforces everything).
-    if (decision.selectedAction !== 'HOLD' && this.mode === 'DEMO_ACTIVE') {
+    // Execution (DEMO_ACTIVE only AND the profile must be qualified for it;
+    // safety adapter enforces everything).
+    if (
+      decision.selectedAction !== 'HOLD' &&
+      this.mode === 'DEMO_ACTIVE' &&
+      profileExecutionAllowed
+    ) {
       const proposedStop =
         givebackFloor.floorR !== null && features.pnlR !== null
           ? this.floorToStopPrice(facts, givebackFloor.floorR)

@@ -38,6 +38,8 @@ export interface ApgObserveInput {
   initialRiskPnl: number | null;
   strategyRoute: ApgPositionFacts['strategyRoute'];
   isM1Strategy: boolean;
+  /** Multi-engine runtime (§6.1): owning engine of the position, if any. */
+  engineCode?: string | null;
   positionId: string;
   mark: {
     observedAt: Date;
@@ -144,6 +146,7 @@ export class ApgIntegrationService {
       initialRiskPnl: input.initialRiskPnl,
       strategyRoute: input.strategyRoute,
       isM1Strategy: input.isM1Strategy,
+      engineCode: input.engineCode ?? null,
     };
   }
 

@@ -57,6 +57,10 @@ import { TradeIntentNotUsableError, TradeIntentService } from './services/trade-
 import { MarketSafetyError } from './orchestration/market-safety-gate.service';
 import { EmergencyFlattenProducer } from './jobs/emergency-flatten.producer';
 import { finalizeFreshUnsentEntry } from './reconciliation/proven-unsent-entry';
+import {
+  engineProvenanceFromIntentMetadata,
+  type EngineProvenance,
+} from '../trading/engines/engine-provenance';
 
 /** Invalidation reason stamped on RiskGrants when the session authority
  *  generation advances (mode change / end / suspension — issue #298). */
@@ -347,6 +351,9 @@ export class ExecutionService {
       riskDecision as RiskDecision & { decision: 'APPROVED' },
       connection.id,
       tradeIntent.id,
+      // Multi-engine runtime: durable engine ownership stamped at creation,
+      // derived from the SERVER-SIDE intent metadata (never transport alone).
+      engineProvenanceFromIntentMetadata((tradeIntent.metadata ?? {}) as Record<string, unknown>),
     );
 
     // Handle the three possible outcomes:
@@ -1592,6 +1599,7 @@ export class ExecutionService {
     riskDecision: RiskDecision & { decision: 'APPROVED' },
     connectionId: string,
     tradeIntentId?: string,
+    engineProvenance?: EngineProvenance | null,
   ): Promise<
     { status: 'RESERVED_NEW'; trade: Trade } | { status: 'DUPLICATE_EXISTING'; trade: Trade }
   > {
@@ -1645,8 +1653,9 @@ export class ExecutionService {
              stop_loss, take_profit, trailing_stop_pips, status,
              trading_session_id, logical_account_key, account_currency, risk_period_id,
              trade_intent_id, risk_grant_id,
+             engine_code, engine_version, strategy_version, entry_decision_id,
              created_at, updated_at)
-           VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'PENDING', $12, $13, $14, $15, $16, $17, NOW(), NOW())
+           VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'PENDING', $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, NOW(), NOW())
            RETURNING *`,
           [
             userId,
@@ -1668,6 +1677,13 @@ export class ExecutionService {
             // Round 6 §20: immutable authority provenance — the grant whose
             // atomic consumption at the commitment authorized this exposure.
             riskDecision.grantId ?? null,
+            // Multi-engine runtime: durable engine ownership (§7). Additive,
+            // nullable — legacy pipeline trades carry NULL and stay
+            // attributable read-time via trade_intents.
+            engineProvenance?.engineCode ?? null,
+            engineProvenance?.engineVersion ?? null,
+            engineProvenance?.strategyVersion ?? null,
+            engineProvenance?.entryDecisionId ?? null,
           ],
         );
       } catch (err) {
@@ -2576,6 +2592,11 @@ export class ExecutionService {
       ['stop_loss', 'stopLoss'],
       ['take_profit', 'takeProfit'],
       ['trailing_stop_pips', 'trailingStopPips'],
+      ['engine_code', 'engineCode'],
+      ['engine_version', 'engineVersion'],
+      ['strategy_version', 'strategyVersion'],
+      ['entry_decision_id', 'entryDecisionId'],
+      ['exit_decision_id', 'exitDecisionId'],
       ['external_order_id', 'externalOrderId'],
       ['external_position_id', 'externalPositionId'],
       ['commission', 'commission'],

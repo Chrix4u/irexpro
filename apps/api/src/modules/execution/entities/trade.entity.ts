@@ -131,6 +131,29 @@ export class Trade {
   riskGrantId: string | null;
 
   /**
+   * Multi-engine runtime (§7): durable owning-engine provenance
+   * (STANDARD_AI | RAPID_SCALPING | EXTENDED_SCALPING). NULL = legacy rows
+   * written before engine ownership — attributed read-time via
+   * trade_intents; engine-scoped actions fail closed on NULL.
+   */
+  @Column({ name: 'engine_code', type: 'varchar', length: 24, nullable: true })
+  engineCode: string | null;
+
+  @Column({ name: 'engine_version', type: 'varchar', length: 32, nullable: true })
+  engineVersion: string | null;
+
+  @Column({ name: 'strategy_version', type: 'varchar', length: 64, nullable: true })
+  strategyVersion: string | null;
+
+  /** Owning engine's durable entry-decision id (idempotency anchor). */
+  @Column({ name: 'entry_decision_id', type: 'varchar', length: 128, nullable: true })
+  entryDecisionId: string | null;
+
+  /** Winning exit-arbitration decision id that closed this position. */
+  @Column({ name: 'exit_decision_id', type: 'varchar', length: 128, nullable: true })
+  exitDecisionId: string | null;
+
+  /**
    * Round 6 live-execution completion (§20): the internal Order row that
    * carried the provider lifecycle of this trade (reservation → SUBMITTED →
    * DISPATCH_COMMITTED → outcome). IMMUTABLE lifecycle provenance

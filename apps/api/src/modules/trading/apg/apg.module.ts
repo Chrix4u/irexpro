@@ -21,9 +21,17 @@ import { ApgGuardianService } from './apg-guardian.service';
 import { ApgTrailProtectionService } from './trail-protection';
 import { ApgIntegrationService } from './apg-integration.service';
 import { ApgStatusController } from './apg-status.controller';
+import { ApgMicroShadowEvidenceEntity } from './micro/apg-micro-evidence.entity';
+import { MicroApgShadowObserverService } from './micro/micro-apg-shadow-observer.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([ApgDecisionEvidenceEntity, ApgModelRegistryEntity])],
+  imports: [
+    TypeOrmModule.forFeature([
+      ApgDecisionEvidenceEntity,
+      ApgModelRegistryEntity,
+      ApgMicroShadowEvidenceEntity,
+    ]),
+  ],
   providers: [
     ApgDecisionEvidenceService,
     ApgModelRegistryService,
@@ -45,6 +53,7 @@ import { ApgStatusController } from './apg-status.controller';
       inject: [ApgDecisionEvidenceService],
     },
     ApgIntegrationService,
+    MicroApgShadowObserverService,
   ],
   controllers: [ApgStatusController],
   exports: [
@@ -52,6 +61,7 @@ import { ApgStatusController } from './apg-status.controller';
     ApgModelRegistryService,
     ApgIntegrationService,
     ApgTrailProtectionService,
+    MicroApgShadowObserverService,
   ],
 })
 export class ApgModule {}

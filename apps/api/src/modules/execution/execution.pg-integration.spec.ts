@@ -33,6 +33,7 @@ import { OrderKind, OrderTimeInForce } from './orders/order.enums';
 import { CreateOrderFillEvidenceLedger1795564800000 } from '../../database/migrations/1795564800000-CreateOrderFillEvidenceLedger';
 import { HardenOrderFillEvidenceLedger1795628400000 } from '../../database/migrations/1795628400000-HardenOrderFillEvidenceLedger';
 import { AddMaintenanceAdmissionBarrier1796241600000 } from '../../database/migrations/1796241600000-AddMaintenanceAdmissionBarrier';
+import { CreateEngineRuntimeFoundation1799000000000 } from '../../database/migrations/1799000000000-CreateEngineRuntimeFoundation';
 
 /**
  * Sprint 50 PR-3 — real-PostgreSQL concurrency proof for the execution
@@ -413,6 +414,15 @@ describe('ExecutionService — real PostgreSQL advisory-lock concurrency', () =>
     await new HardenOrderFillEvidenceLedger1795628400000().up({
       query: (sql: string) => dataSource.query(sql),
     } as never);
+    // Multi-engine runtime foundation (PR #1114): ExecutionService stamps
+    // durable engine ownership on every trade it writes (engine_code,
+    // engine_version, strategy_version, entry/exit decision ids). The REAL
+    // migration adds those columns to this fixture's hand-written trades
+    // table — the previous fixture predated them and every trade INSERT
+    // failed on real PostgreSQL (column "engine_code" does not exist).
+    await new CreateEngineRuntimeFoundation1799000000000().up({
+      query: (sql: string) => dataSource.query(sql),
+    } as never);
   });
 
   afterAll(async () => {
@@ -422,6 +432,8 @@ describe('ExecutionService — real PostgreSQL advisory-lock concurrency', () =>
     // the dependency that would block another suite's fixture drop.
     if (dataSource?.isInitialized) {
       await dataSource.query('DROP TABLE IF EXISTS trading.order_fill_evidence');
+      // Added by the engine-runtime foundation migration applied in beforeAll.
+      await dataSource.query('DROP TABLE IF EXISTS trading.engine_runtime_configs');
       await dataSource.destroy();
     }
   });
