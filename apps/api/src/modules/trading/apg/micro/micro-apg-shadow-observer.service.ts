@@ -38,6 +38,8 @@ export interface MicroObservedPosition {
   /** Peak observed net so far (account currency). */
   peakNetPnl: string;
   openedAt: Date;
+  /** Research cohort: a real open position or an order-free counterfactual (SHADOW-only deployments). */
+  cohort?: 'LIVE_POSITION' | 'COUNTERFACTUAL';
 }
 
 export interface MicroObserveContext {
@@ -124,6 +126,7 @@ export class MicroApgShadowObserverService {
             facts,
             market,
             netBasis,
+            cohort: position.cohort ?? 'LIVE_POSITION',
             researchOnly: true,
             executionAuthority: false,
           },
