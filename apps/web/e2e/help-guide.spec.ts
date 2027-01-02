@@ -13,6 +13,9 @@ test('new users can reach and search their user guide from the workspace', async
   await expect(page).toHaveURL(/\/help$/);
   await expect(page.getByRole('heading', { name: 'Help & guides' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Guide topics' })).toBeVisible();
+  await expect(page.locator('.irex-guide__hero').getByText('Start with practice funds.')).toHaveCount(0);
+  await expect(page.getByRole('status')).toHaveText('11 guide topics');
+  await expect(page.locator('#broker').getByText(/LIVE uses real funds at a broker. Losses are possible./i)).toBeVisible();
   await assertNoHorizontalOverflow(page);
 
   const search = page.getByRole('searchbox', { name: 'Search the guide' });
@@ -46,6 +49,7 @@ test('the public guide supports direct topic links without signing in', async ({
   }));
   await page.goto('/help#daily-loss');
   await expect(page.getByRole('link', { name: 'Log in' })).toBeVisible();
+  await expect(page.locator('.irex-guide__risk')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Risk settings and daily-loss protection' })).toBeInViewport();
   await expect(page.getByRole('navigation', { name: 'Primary workspace navigation' })).toHaveCount(0);
   await assertNoHorizontalOverflow(page);
