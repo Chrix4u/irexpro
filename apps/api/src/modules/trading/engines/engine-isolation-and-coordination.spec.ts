@@ -74,9 +74,28 @@ function makeRse(overrides: { rseMode?: string } = {}) {
     concurrency as never,
     arbitration as never,
     new EngineOwnershipGuard(),
+    fakeValuation() as never,
+    { recordEntry: jest.fn().mockResolvedValue(true) } as never,
     evidenceRepo() as never,
   );
   return { svc, signals, execution, concurrency, arbitration, registry };
+}
+
+/** Minimal valuation seam for unit specs: FIXED_LOTS → fixed lots, RISK_BASED → 1.0. */
+function fakeValuation() {
+  return {
+    requestedLotUpperBound: jest.fn(
+      async (
+        _u: string,
+        _c: string,
+        _i: string,
+        lotSizing: { preference: string; fixedLots: string },
+      ) =>
+        lotSizing.preference === 'FIXED_LOTS'
+          ? { lots: Number(lotSizing.fixedLots), basis: 'USER_FIXED_LOTS' }
+          : { lots: 1, basis: 'BROKER_MAX_LOT_RISK_ENGINE_SIZES' },
+    ),
+  };
 }
 
 const RSE_CTX = {
@@ -280,6 +299,8 @@ describe('ESE engine isolation corrections', () => {
       concurrency as never,
       arbitration as never,
       new EngineOwnershipGuard(),
+      fakeValuation() as never,
+      { recordEntry: jest.fn().mockResolvedValue(true) } as never,
       evidenceRepo() as never,
     );
     return { svc, signals, execution, concurrency, arbitration };

@@ -29,12 +29,19 @@ import type {
 import { AiSignalService } from '../../../ai/ai-signal.service';
 import { ExecutionService } from '../../../execution/execution.service';
 import { TradeCloseReason } from '../../../execution/entities/trade.entity';
-import { ENGINE_VERSIONS, type EngineCode } from '../engine-contracts';
+import {
+  ENGINE_VERSIONS,
+  type EngineCode,
+  type EngineRuntimeConfigPayload,
+} from '../engine-contracts';
+import { parseEngineConfig } from '../engine-config-parser';
 import { EngineRegistryService } from '../engine-registry.service';
 import { EngineConcurrencyService } from '../engine-concurrency.service';
 import { ExitArbitrationService } from '../exit-arbitration.service';
 import { arbitrationDecisionId } from '../exit-arbitration-core';
 import { EngineOwnershipGuard } from '../engine-ownership.guard';
+import { EngineValuationService } from '../engine-valuation.service';
+import { EngineShadowCounterfactualService } from '../shadow/engine-shadow-counterfactual.service';
 import { RseTickWindow, type Tick } from './rse-tick-window';
 import { computeRseFeatures } from './rse-features';
 import {
@@ -136,6 +143,8 @@ export class RseEngineService {
     private readonly concurrency: EngineConcurrencyService,
     private readonly arbitration: ExitArbitrationService,
     private readonly ownership: EngineOwnershipGuard,
+    private readonly valuation: EngineValuationService,
+    private readonly shadowCounterfactual: EngineShadowCounterfactualService,
     @InjectRepository(RseDecisionEvidenceEntity)
     private readonly evidence: Repository<RseDecisionEvidenceEntity>,
   ) {}
@@ -207,6 +216,10 @@ export class RseEngineService {
       openPositions: RseOpenPosition[];
       session?: { tradingSessionId: string; brokerConnectionId: string } | null;
       htfContext?: RseHtfContext;
+      /** The user's engine configuration (lot sizing, recovery, window) — consumed, never bypassed. */
+      config?: EngineRuntimeConfigPayload;
+      /** Account currency of the session's connection (SHADOW counterfactual valuation). */
+      accountCurrency?: string | null;
     },
   ): Promise<void> {
     const mode = this.registry.operatingMode('RAPID_SCALPING');
@@ -277,6 +290,19 @@ export class RseEngineService {
       return;
     }
 
+    // Entry geometry (shared by the SHADOW counterfactual and the DEMO dispatch).
+    const tick = rt.window.latest();
+    const mid = tick ? (tick.bid + tick.ask) / 2 : features.mid;
+    // Protective stop: 3 × micro-volatility × sqrt(samples) — the same
+    // micro-volatility unit the momentum is normalized by (bounded, causal).
+    const stopDistance = Math.max(
+      features.microVolatility * 3 * Math.sqrt(features.sampleCount),
+      (tick ? tick.ask - tick.bid : 0) * 3,
+    );
+    const directionSign = decision.direction === 'BUY' ? 1 : -1;
+    const stopLoss = mid - directionSign * stopDistance;
+    const takeProfit = mid + directionSign * stopDistance * 1.5;
+
     if (mode === 'SHADOW') {
       await this.recordEvidence({
         decisionId,
@@ -293,6 +319,39 @@ export class RseEngineService {
         },
         createdAt: new Date(tsMs),
       });
+      // Durable order-free counterfactual (research cohort for SHADOW-only
+      // deployments): the SAME executable entry / stop / target / lot-sizing
+      // preference the DEMO path would request — no broker order exists.
+      if (tick && context.session) {
+        const config = context.config ?? parseEngineConfig('RAPID_SCALPING', {});
+        await this.shadowCounterfactual
+          .recordEntry({
+            decisionId,
+            userId: context.userId,
+            brokerConnectionId: context.session.brokerConnectionId,
+            engineCode: 'RAPID_SCALPING',
+            instrument,
+            direction: decision.direction,
+            // Research assumption: the user's configured fixed lots (the risk
+            // engine's RISK_BASED size is unknowable without an order).
+            lots: config.lotSizing.fixedLots,
+            bid: String(tick.bid),
+            ask: String(tick.ask),
+            stopLoss: String(stopLoss),
+            takeProfit: String(takeProfit),
+            targetNet: null,
+            profitTarget: config.profitTarget,
+            harvestWindowSeconds: config.window.harvestWindowSeconds,
+            maxRecoverySeconds: config.recovery.maxRecoverySeconds,
+            accountCurrency: context.accountCurrency ?? null,
+            sizingBasis:
+              config.lotSizing.preference === 'FIXED_LOTS'
+                ? 'USER_FIXED_LOTS'
+                : 'RISK_BASED_RESEARCH_ASSUMED_FIXED_LOTS',
+            nowMs: tsMs,
+          })
+          .catch(() => false);
+      }
       return;
     }
 
@@ -333,18 +392,17 @@ export class RseEngineService {
       return; // no active session: preference is never authority
     }
 
-    const tick = rt.window.latest();
-    const mid = tick ? (tick.bid + tick.ask) / 2 : features.mid;
-    // Protective stop: 3 × micro-volatility × sqrt(samples) — the same
-    // micro-volatility unit the momentum is normalized by (bounded, causal).
-    const stopDistance = Math.max(
-      features.microVolatility * 3 * Math.sqrt(features.sampleCount),
-      (tick ? tick.ask - tick.bid : 0) * 3,
+    // Lot-sizing preference propagated THROUGH the standard risk sizer:
+    // the requested upper bound is the user's fixed lots (FIXED_LOTS) or the
+    // broker's proven max lot (RISK_BASED — the Risk Engine's own risk budget
+    // decides the actual size). Never a hardcoded 0.01 around the sizer.
+    const config = context.config ?? parseEngineConfig('RAPID_SCALPING', {});
+    const requested = await this.valuation.requestedLotUpperBound(
+      context.userId,
+      context.session.brokerConnectionId,
+      instrument,
+      config.lotSizing,
     );
-    const directionSign = decision.direction === 'BUY' ? 1 : -1;
-    const stopLoss = mid - directionSign * stopDistance;
-    const takeProfit = mid + directionSign * stopDistance * 1.5;
-
     const candidate: AiSignalCandidate = {
       signalId: randomUUID(),
       userId: context.userId,
@@ -356,7 +414,7 @@ export class RseEngineService {
       suggestedEntryPrice: mid,
       suggestedStopLoss: Number(stopLoss.toFixed(5)),
       suggestedTakeProfit: Number(takeProfit.toFixed(5)),
-      suggestedVolume: 0.01, // Risk Engine owns sizing; request the floor.
+      suggestedVolume: requested.lots,
       timeframe: 'TICK',
       strategyCode: RSE_STRATEGY_CODE,
       marketRegime: features.trendAlignment === 0 ? 'ranging' : 'trending',
@@ -374,6 +432,8 @@ export class RseEngineService {
         spreadRatio: decision.evidence.spreadRatio,
         tickRate: decision.evidence.tickRate,
         reservationKey: reservation.reservationKey,
+        lotSizingPreference: config.lotSizing.preference,
+        requestedLotUpperBoundBasis: requested.basis,
       },
     };
 

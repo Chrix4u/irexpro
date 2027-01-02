@@ -19,12 +19,19 @@ import type {
 import { AiSignalService } from '../../../ai/ai-signal.service';
 import { ExecutionService } from '../../../execution/execution.service';
 import { TradeCloseReason } from '../../../execution/entities/trade.entity';
-import { ENGINE_VERSIONS, type EngineCode } from '../engine-contracts';
+import {
+  ENGINE_VERSIONS,
+  type EngineCode,
+  type EngineRuntimeConfigPayload,
+} from '../engine-contracts';
+import { parseEngineConfig } from '../engine-config-parser';
 import { EngineRegistryService } from '../engine-registry.service';
 import { EngineConcurrencyService } from '../engine-concurrency.service';
 import { ExitArbitrationService } from '../exit-arbitration.service';
 import { arbitrationDecisionId } from '../exit-arbitration-core';
 import { EngineOwnershipGuard } from '../engine-ownership.guard';
+import { EngineValuationService } from '../engine-valuation.service';
+import { EngineShadowCounterfactualService } from '../shadow/engine-shadow-counterfactual.service';
 import { evaluateEseEntry, type EseCandle } from './ese-entry-policy';
 import { evaluateEseExit } from './ese-exit-policy';
 import { EseDecisionEvidenceEntity, type EseEvidenceKind } from './ese-evidence.entity';
@@ -79,6 +86,8 @@ export class EseEngineService {
     private readonly concurrency: EngineConcurrencyService,
     private readonly arbitration: ExitArbitrationService,
     private readonly ownership: EngineOwnershipGuard,
+    private readonly valuation: EngineValuationService,
+    private readonly shadowCounterfactual: EngineShadowCounterfactualService,
     @InjectRepository(EseDecisionEvidenceEntity)
     private readonly evidence: Repository<EseDecisionEvidenceEntity>,
   ) {}
@@ -115,6 +124,10 @@ export class EseEngineService {
       positionAccountingMode: 'NETTING' | 'HEDGING' | 'UNKNOWN';
       hasOpenEsePositionOnInstrument: boolean;
       session?: { tradingSessionId: string; brokerConnectionId: string } | null;
+      /** The user's engine configuration (lot sizing, recovery, window) — consumed, never bypassed. */
+      config?: EngineRuntimeConfigPayload;
+      /** Account currency of the session's connection (SHADOW counterfactual valuation). */
+      accountCurrency?: string | null;
     },
   ): Promise<void> {
     const mode = this.registry.operatingMode('EXTENDED_SCALPING');
@@ -146,12 +159,52 @@ export class EseEngineService {
         `ese-entry:${context.userId}:${context.instrument}:${decision.direction}:${last.openTimeMs}`,
       )
       .digest('hex');
+    const config = context.config ?? parseEngineConfig('EXTENDED_SCALPING', {});
+
+    // Entry geometry (shared by the SHADOW counterfactual and the DEMO dispatch).
+    const stopDistance = Math.max(decision.evidence.atr * 1.2, last.close * 0.0002);
+    const sign = decision.direction === 'BUY' ? 1 : -1;
+    const stopLoss = last.close - sign * stopDistance;
+    const takeProfit = last.close + sign * stopDistance * 2;
+
     if (mode === 'SHADOW') {
       await this.record(context, decisionId, 'ENTRY_QUALIFIED', {
         direction: decision.direction,
         confidence: decision.confidence,
         action: 'RECORDED_ONLY_NO_ORDER',
       });
+      // Durable order-free counterfactual (research cohort for SHADOW-only
+      // deployments): the SAME close-anchored entry / stop / target the DEMO
+      // path would request — no broker order exists.
+      if (context.session) {
+        await this.shadowCounterfactual
+          .recordEntry({
+            decisionId,
+            userId: context.userId,
+            brokerConnectionId: context.session.brokerConnectionId,
+            engineCode: 'EXTENDED_SCALPING',
+            instrument: context.instrument,
+            direction: decision.direction,
+            // Research assumption: the user's configured fixed lots (the risk
+            // engine's RISK_BASED size is unknowable without an order).
+            lots: config.lotSizing.fixedLots,
+            bid: String(last.close),
+            ask: String(last.close),
+            stopLoss: String(stopLoss),
+            takeProfit: String(takeProfit),
+            targetNet: null,
+            profitTarget: config.profitTarget,
+            harvestWindowSeconds: config.window.harvestWindowSeconds,
+            maxRecoverySeconds: config.recovery.maxRecoverySeconds,
+            accountCurrency: context.accountCurrency ?? null,
+            sizingBasis:
+              config.lotSizing.preference === 'FIXED_LOTS'
+                ? 'USER_FIXED_LOTS'
+                : 'RISK_BASED_RESEARCH_ASSUMED_FIXED_LOTS',
+            nowMs: last.openTimeMs + 60_000,
+          })
+          .catch(() => false);
+      }
       return;
     }
 
@@ -180,8 +233,13 @@ export class EseEngineService {
       return;
     }
 
-    const stopDistance = Math.max(decision.evidence.atr * 1.2, last.close * 0.0002);
-    const sign = decision.direction === 'BUY' ? 1 : -1;
+    // Lot-sizing preference propagated THROUGH the standard risk sizer.
+    const requested = await this.valuation.requestedLotUpperBound(
+      context.userId,
+      context.session.brokerConnectionId,
+      context.instrument,
+      config.lotSizing,
+    );
     const candidate: AiSignalCandidate = {
       signalId: randomUUID(),
       userId: context.userId,
@@ -191,9 +249,9 @@ export class EseEngineService {
       direction: decision.direction,
       confidenceScore: decision.confidence,
       suggestedEntryPrice: last.close,
-      suggestedStopLoss: Number((last.close - sign * stopDistance).toFixed(5)),
-      suggestedTakeProfit: Number((last.close + sign * stopDistance * 2).toFixed(5)),
-      suggestedVolume: 0.01,
+      suggestedStopLoss: Number(stopLoss.toFixed(5)),
+      suggestedTakeProfit: Number(takeProfit.toFixed(5)),
+      suggestedVolume: requested.lots,
       timeframe: 'M1',
       strategyCode: ESE_STRATEGY_CODE,
       generatedAt: new Date(last.openTimeMs + 60_000),
@@ -206,6 +264,8 @@ export class EseEngineService {
         signal_source: 'ESE_M1_ENGINE',
         trendStrength: decision.evidence.trendStrength,
         confirmed: decision.evidence.confirmed,
+        lotSizingPreference: config.lotSizing.preference,
+        requestedLotUpperBoundBasis: requested.basis,
       },
     };
     try {
