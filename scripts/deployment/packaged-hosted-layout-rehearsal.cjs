@@ -828,6 +828,14 @@ async function main() {
       // SHADOW; append-only trigger). Research line, no execution surface.
       "CreateApgMicroShadowEvidence1799000006000",
       "AddApgEnginePolicyEvidence1799000006500",
+      // Independent re-review corrections (integrated PR #1124): recovery
+      // account scope + pending terminal state + CLOSED_EXTERNAL
+      // reconciliation state (additive columns/index/CHECK on an engine-only
+      // table); durable order-free counterfactual SHADOW store (new
+      // research-only table, DEMO-only CHECK, no execution surface).
+      // Both additive; down() restores prior schema (spec-verified).
+      "AddSmartRecoveryAccountScope1799000007000",
+      "CreateEngineShadowCounterfactuals1799000008000",
     ];
     assert(
       JSON.stringify(pendingNames) === JSON.stringify(reviewedPending),
