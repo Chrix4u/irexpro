@@ -39,6 +39,7 @@ import {
   type EngineAccountType,
 } from './entities/engine-runtime-config.entity';
 import { EngineRegistryService } from './engine-registry.service';
+import { EnginePerformanceReportService } from './engine-performance-report.service';
 import { ExitArbitrationService } from './exit-arbitration.service';
 
 export class UpsertEngineConfigDto {
@@ -86,6 +87,7 @@ export class EngineRuntimeController {
     @InjectRepository(EngineRuntimeConfigEntity)
     private readonly configs: Repository<EngineRuntimeConfigEntity>,
     private readonly registry: EngineRegistryService,
+    private readonly performanceReport: EnginePerformanceReportService,
     private readonly arbitration: ExitArbitrationService,
     private readonly dataSource: DataSource,
   ) {}
@@ -348,6 +350,18 @@ export class EngineRuntimeController {
       arbitration: await this.arbitration.decisionCounts(principal.userId, accountType),
       closeCoordination: await this.arbitration.closeIntentCounts(principal.userId, accountType),
     };
+  }
+  /** Per-strategy performance report (§11): realized, floating, costs, recovery, rejections, instruments. */
+  @Get('performance')
+  async performance(
+    @CurrentUser() principal: AuthenticatedPrincipal,
+    @Query('accountType') accountType?: 'DEMO' | 'LIVE',
+  ) {
+    const scope = accountType === 'DEMO' || accountType === 'LIVE' ? accountType : undefined;
+    return this.performanceReport.report({
+      userId: principal.userId,
+      accountType: scope,
+    });
   }
 
   // ── authoritative facts (P1-1: real broker/session/position truth) ──────

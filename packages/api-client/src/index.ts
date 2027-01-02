@@ -64,6 +64,12 @@ import type {
   TradeExecutionView,
   UserCapitalAllocationView,
 } from "@irexpro/types/execution";
+import type {
+  EngineListView,
+  EngineStatusResponse,
+  EngineUpsertRequest,
+  EnginePerformanceResponse,
+} from "@irexpro/types/engines";
 
 /**
  * Options for the shared API client.
@@ -366,6 +372,16 @@ export interface ApiClient {
     confirmationId: string,
   ): Promise<ConfirmExecutionConfirmationResponse>;
 
+  // ── Multi-engine trading runtime (assignment §10/§11; read + preference writes only) ──
+  /** GET /trading/engines — descriptors + per-account-type configs. */
+  listTradingEngines(): Promise<EngineListView>;
+  /** GET /trading/engines/status?accountType=DEMO|LIVE — effective runtime status. */
+  getTradingEnginesStatus(accountType: 'DEMO' | 'LIVE'): Promise<EngineStatusResponse>;
+  /** PUT /trading/engines — upsert one engine's user preference (never execution authority). */
+  updateTradingEngineConfig(request: EngineUpsertRequest): Promise<{ ok: true; enabled: boolean; config: unknown; revision: number }>;
+  /** GET /trading/engines/performance — per-strategy performance report. */
+  getTradingEnginesPerformance(accountType?: 'DEMO' | 'LIVE'): Promise<EnginePerformanceResponse>;
+
   // Payments
   listProviders(): Promise<PaymentProviderInfo[]>;
   getInvoice(invoiceId: string): Promise<Invoice>;
@@ -524,6 +540,22 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
     logout: () => request<LogoutResponse>("/auth/logout", { method: "POST" }),
 
     me: () => request<AuthUser>("/auth/me"),
+
+    // Multi-engine trading runtime
+    listTradingEngines: () => request<EngineListView>("/trading/engines"),
+    getTradingEnginesStatus: (accountType: 'DEMO' | 'LIVE') =>
+      request<EngineStatusResponse>(
+        `/trading/engines/status?accountType=${encodeURIComponent(accountType)}`,
+      ),
+    updateTradingEngineConfig: (body: EngineUpsertRequest) =>
+      request<{ ok: true; enabled: boolean; config: unknown; revision: number }>(
+        "/trading/engines",
+        { method: "PUT", body: JSON.stringify(body) },
+      ),
+    getTradingEnginesPerformance: (accountType?: 'DEMO' | 'LIVE') =>
+      request<EnginePerformanceResponse>(
+        `/trading/engines/performance${accountType ? `?accountType=${encodeURIComponent(accountType)}` : ''}`,
+      ),
 
     beginMfaSetup: (password) =>
       request<MfaSetupResponse>("/auth/mfa/setup", {

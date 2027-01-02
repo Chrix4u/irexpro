@@ -30,6 +30,7 @@ import { EngineRegistryService } from './engine-registry.service';
 import { EngineConcurrencyService } from './engine-concurrency.service';
 import { ExitArbitrationService } from './exit-arbitration.service';
 import { EngineOwnershipGuard } from './engine-ownership.guard';
+import { EnginePerformanceReportService } from './engine-performance-report.service';
 
 @Module({
   imports: [
@@ -57,6 +58,7 @@ import { EngineOwnershipGuard } from './engine-ownership.guard';
     RseEngineService,
     EseEngineService,
     SmartRecoveryManagerService,
+    EnginePerformanceReportService,
     EngineRuntimeDriverService,
   ],
   exports: [

@@ -1,0 +1,39 @@
+/* Trading Engines panel — theme-aware via CSS custom properties from the
+   existing design system (globals.css). No hardcoded palette. */
+.trading-engines-panel { display: flex; flex-direction: column; gap: 16px; }
+.trading-engines-header { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.trading-engines-header h3 { margin: 0; }
+.trading-engines-subtitle { margin: 4px 0 0; font-size: 13px; opacity: 0.85; max-width: 60ch; }
+.trading-engines-account-tabs { display: inline-flex; border: 1px solid var(--border, #ccc); border-radius: 8px; overflow: hidden; }
+.trading-engines-tab { padding: 6px 14px; background: transparent; border: none; cursor: pointer; font-size: 13px; }
+.trading-engines-tab.active { background: var(--accent-soft, rgba(59,130,246,.15)); font-weight: 600; }
+.trading-engines-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.trading-engine-card { border: 1px solid var(--border, #ccc); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.trading-engine-card.status-active { border-color: var(--ok, #16a34a); }
+.trading-engine-card.status-draining { border-color: var(--warn, #d97706); }
+.trading-engine-card.status-shadow { border-color: var(--info, #2563eb); }
+.trading-engine-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.trading-engine-research { font-size: 12px; opacity: 0.8; }
+.trading-engine-toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.trading-engine-status { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; font-size: 13px; }
+.trading-engine-status dt { opacity: 0.7; font-size: 12px; }
+.trading-engine-status dd { margin: 0; font-weight: 600; }
+.trading-engine-reasons { margin: 0; padding-left: 18px; font-size: 12px; opacity: 0.9; }
+.trading-engine-window { margin: 0; font-size: 12px; opacity: 0.8; }
+.trading-engine-actions { display: flex; justify-content: flex-end; }
+.trading-engines-performance h4 { margin: 0 0 4px; }
+.trading-engines-table-wrap { overflow-x: auto; }
+.trading-engines-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.trading-engines-table th, .trading-engines-table td { padding: 6px 8px; border-bottom: 1px solid var(--border, #eee); text-align: right; }
+.trading-engines-table th:first-child, .trading-engines-table td:first-child { text-align: left; }
+.trading-engines-error { color: var(--danger, #dc2626); font-size: 13px; margin: 0; }
+.trading-engine-dialog-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
+.trading-engine-dialog { background: var(--surface, #fff); color: var(--text, inherit); border-radius: 12px; padding: 20px; max-width: 520px; width: 100%; max-height: 90vh; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.trading-engine-dialog h3 { margin: 0; }
+.trading-engine-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.trading-engine-field select, .trading-engine-field input[type="range"] { padding: 6px; border: 1px solid var(--border, #ccc); border-radius: 6px; background: var(--surface, #fff); color: inherit; }
+.trading-engine-dialog-note { font-size: 12px; opacity: 0.75; margin: 0; }
+.trading-engine-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 640px) {
+  .trading-engines-table th:nth-child(n+8), .trading-engines-table td:nth-child(n+8) { display: none; }
+}

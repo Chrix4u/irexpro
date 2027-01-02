@@ -229,9 +229,7 @@ export class EseEngineService {
           .convertReservationToTrade(reservation.reservationKey, context.userId, decisionId)
           .catch(() => undefined);
       } else {
-        await this.concurrency
-          .releaseSlot(reservation.reservationKey)
-          .catch(() => undefined);
+        await this.concurrency.releaseSlot(reservation.reservationKey).catch(() => undefined);
       }
     } catch (error) {
       // Uncertain execution: RETAIN the reservation (fail-closed; TTL bound).

@@ -37,7 +37,9 @@ export class CreateApgMicroShadowEvidence1799000006000 implements MigrationInter
   }
 
   async down(q: QueryRunner): Promise<void> {
-    await q.query(`DROP TRIGGER IF EXISTS trg_apg_micro_evidence_append_only ON trading.apg_micro_shadow_evidence`);
+    await q.query(
+      `DROP TRIGGER IF EXISTS trg_apg_micro_evidence_append_only ON trading.apg_micro_shadow_evidence`,
+    );
     await q.query(`DROP TABLE IF EXISTS trading.apg_micro_shadow_evidence`);
     await q.query(`DROP FUNCTION IF EXISTS trading.apg_micro_evidence_append_only()`);
   }
