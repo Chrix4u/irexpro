@@ -24,6 +24,20 @@ describe('iRexPro user guide', () => {
     expect(screen.getByText(/does not resume an already paused session/i)).toBeTruthy();
   });
 
+  it('keeps the guide introduction compact and contextual risk guidance available', () => {
+    render(<GuideContent />);
+    const headline = screen.getByRole('heading', { name: 'Help & guides' });
+    const hero = headline.closest('header');
+    expect(hero).not.toBeNull();
+    expect(hero?.textContent).not.toContain('Start with practice funds.');
+    expect(hero?.textContent).not.toContain('Automated forex trading involves risk and never guarantees a profit.');
+    expect(hero?.textContent).not.toContain('LIVE can lose real money.');
+    expect(hero?.textContent).not.toContain('This guide describes app controls and does not recommend real-money trades or risk settings.');
+    expect(screen.getByText(/LIVE uses real funds at a broker. Losses are possible./i)).toBeTruthy();
+    expect(screen.getByText(/iRexPro never guarantees a profit/i)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('11 guide topics');
+  });
+
   it('filters across topic contents and handles no matches and clearing', () => {
     render(<GuideContent />);
     const search = screen.getByRole('searchbox', { name: 'Search the guide' });
