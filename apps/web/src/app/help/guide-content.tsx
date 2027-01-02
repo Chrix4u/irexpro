@@ -23,9 +23,6 @@ export function GuideContent() {
         <div className="irex-guide__eyebrow"><GuideIcon size={22} /> USER GUIDE</div>
         <h1>Help &amp; guides</h1>
         <p>Learn iRexPro from registration to reading your results. Follow the practice walkthrough if this is your first time, or search for a control or a message you see in the app.</p>
-        <div className="irex-guide__risk">
-          <strong>Start with practice funds.</strong> Automated forex trading involves risk and never guarantees a profit. LIVE can lose real money. This guide describes app controls and does not recommend real-money trades or risk settings.
-        </div>
       </header>
 
       <section className="irex-guide__search" aria-label="Find a guide topic">
