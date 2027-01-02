@@ -13,10 +13,6 @@ import { EngineOwnershipGuard } from './engine-ownership.guard';
 import { RseEngineService, type RseOpenPosition } from './rse/rse-engine.service';
 import { EseEngineService } from './ese/ese-engine.service';
 import { SmartRecoveryManagerService } from './recovery/smart-recovery-manager.service';
-import type { EngineConcurrencyService } from './engine-concurrency.service';
-import type { ExitArbitrationService } from './exit-arbitration.service';
-import type { ExecutionService } from '../../execution/execution.service';
-import type { AiSignalService } from '../../ai/ai-signal.service';
 
 function fakeRegistry(rseMode?: string, eseMode?: string): EngineRegistryService {
   if (rseMode) process.env.IREXPRO_RSE_MODE = rseMode;
@@ -35,7 +31,11 @@ function evidenceRepo() {
 }
 
 function makeRse(overrides: { rseMode?: string } = {}) {
-  const signals = { receiveSignal: jest.fn().mockResolvedValue({ outcome: 'EXECUTION_SUCCEEDED', signalId: 'sig-1' }) };
+  const signals = {
+    receiveSignal: jest
+      .fn()
+      .mockResolvedValue({ outcome: 'EXECUTION_SUCCEEDED', signalId: 'sig-1' }),
+  };
   const execution = { closeTrade: jest.fn(), findTradeById: jest.fn() };
   const concurrency = {
     reserveSlot: jest.fn().mockResolvedValue({
@@ -53,7 +53,14 @@ function makeRse(overrides: { rseMode?: string } = {}) {
       suppressed: [],
       decisionId: 'd-1',
       newlyRecorded: true,
-      closeIntent: { state: 'CONFIRMED', winnerSource: 'ENGINE_HARVEST', attempts: 1, dispatched: true, suppressedByPriority: false, tradeTerminal: false },
+      closeIntent: {
+        state: 'CONFIRMED',
+        winnerSource: 'ENGINE_HARVEST',
+        attempts: 1,
+        dispatched: true,
+        suppressedByPriority: false,
+        tradeTerminal: false,
+      },
     }),
     arbitrateAndRecord: jest.fn(),
     decisionCounts: jest.fn(),
@@ -88,7 +95,13 @@ function feedTicks(svc: RseEngineService, count = 30, ctx = RSE_CTX): Promise<un
   const now = Date.now();
   let last: Promise<unknown> = Promise.resolve();
   for (let i = 0; i < count; i++) {
-    last = svc.onTick('EURUSD', 1.1 - i * 0.00001, 1.10002 - i * 0.00001, now - (count - i) * 300, ctx);
+    last = svc.onTick(
+      'EURUSD',
+      1.1 - i * 0.00001,
+      1.10002 - i * 0.00001,
+      now - (count - i) * 300,
+      ctx,
+    );
   }
   return last;
 }
@@ -132,9 +145,19 @@ describe('RSE engine isolation + coordination corrections', () => {
         brokerConnectionId: 'c1',
       },
       { bid: '1.105', ask: '1.1052' },
-      { commissionOpen: '0', commissionCloseEstimate: '0', slippageEstimate: '0', financingEstimate: '0' },
       {
-        profitTarget: { mode: 'FIXED_MONETARY', fixedNetTarget: '5', riskFraction: 0.5, adaptiveGivebackMultiple: 1 },
+        commissionOpen: '0',
+        commissionCloseEstimate: '0',
+        slippageEstimate: '0',
+        financingEstimate: '0',
+      },
+      {
+        profitTarget: {
+          mode: 'FIXED_MONETARY',
+          fixedNetTarget: '5',
+          riskFraction: 0.5,
+          adaptiveGivebackMultiple: 1,
+        },
         harvestWindowSeconds: 30,
         accountType: 'LIVE',
       },
@@ -184,9 +207,19 @@ describe('RSE engine isolation + coordination corrections', () => {
         brokerConnectionId: 'c1',
       },
       { bid: '1.14', ask: '1.1402' },
-      { commissionOpen: '0', commissionCloseEstimate: '0', slippageEstimate: '0', financingEstimate: '0' },
       {
-        profitTarget: { mode: 'FIXED_MONETARY', fixedNetTarget: '0.1', riskFraction: 0.5, adaptiveGivebackMultiple: 1 },
+        commissionOpen: '0',
+        commissionCloseEstimate: '0',
+        slippageEstimate: '0',
+        financingEstimate: '0',
+      },
+      {
+        profitTarget: {
+          mode: 'FIXED_MONETARY',
+          fixedNetTarget: '0.1',
+          riskFraction: 0.5,
+          adaptiveGivebackMultiple: 1,
+        },
         harvestWindowSeconds: 30,
         accountType: 'DEMO',
       },
@@ -208,10 +241,16 @@ describe('ESE engine isolation corrections', () => {
   function makeEse(mode: string) {
     process.env.IREXPRO_ESE_MODE = mode;
     process.env.IREXPRO_ESE_INSTRUMENTS = 'EURUSD';
-    const signals = { receiveSignal: jest.fn().mockResolvedValue({ outcome: 'EXECUTION_SUCCEEDED', signalId: 'sig-1' }) };
+    const signals = {
+      receiveSignal: jest
+        .fn()
+        .mockResolvedValue({ outcome: 'EXECUTION_SUCCEEDED', signalId: 'sig-1' }),
+    };
     const execution = { closeTrade: jest.fn(), findTradeById: jest.fn() };
     const concurrency = {
-      reserveSlot: jest.fn().mockResolvedValue({ reservationKey: 'rk', decision: { allowed: true }, reused: false }),
+      reserveSlot: jest
+        .fn()
+        .mockResolvedValue({ reservationKey: 'rk', decision: { allowed: true }, reused: false }),
       releaseSlot: jest.fn(),
       convertReservationToTrade: jest.fn().mockResolvedValue(true),
       sweepExpired: jest.fn(),
@@ -222,7 +261,14 @@ describe('ESE engine isolation corrections', () => {
         suppressed: [],
         decisionId: 'd',
         newlyRecorded: true,
-        closeIntent: { state: 'CONFIRMED', winnerSource: 'ENGINE_HARVEST', attempts: 1, dispatched: true, suppressedByPriority: false, tradeTerminal: false },
+        closeIntent: {
+          state: 'CONFIRMED',
+          winnerSource: 'ENGINE_HARVEST',
+          attempts: 1,
+          dispatched: true,
+          suppressedByPriority: false,
+          tradeTerminal: false,
+        },
       }),
       decisionCounts: jest.fn(),
       closeIntentCounts: jest.fn(),
@@ -241,7 +287,7 @@ describe('ESE engine isolation corrections', () => {
 
   const candles = (n: number, drift = 0.0004) =>
     Array.from({ length: n }, (_, i) => ({
-      openTimeMs: (Date.now() - (n - i) * 60_000),
+      openTimeMs: Date.now() - (n - i) * 60_000,
       open: 1.1 + i * drift,
       high: 1.1 + i * drift + 0.0002,
       low: 1.1 + i * drift - 0.0001,

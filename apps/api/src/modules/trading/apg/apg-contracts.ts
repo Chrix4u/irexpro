@@ -84,6 +84,13 @@ export interface ApgPositionFacts {
   initialRiskPnl: number | null;
   strategyRoute: 'TREND_CONTINUATION' | 'CONFIRMED_REVERSAL' | 'EARLY_TRANSITION' | null;
   isM1Strategy: boolean;
+  /**
+   * Multi-engine runtime (§6.1, additive): durable owning-engine code when
+   * the position belongs to a new engine (RAPID_SCALPING / EXTENDED_SCALPING).
+   * NULL/absent = standard pipeline position (frozen C15 behaviour).
+   * Consumed by resolveApgEnginePolicy for strategy-aware policy selection.
+   */
+  engineCode?: string | null;
 }
 
 /** Persisted path telemetry from the deployed 5s observer (trade row columns). */
@@ -278,6 +285,19 @@ export interface ApgDecision {
   tickObservedAt: string;
   featureSchemaVersion: string;
   mode: ApgOperatingMode;
+  /**
+   * Multi-engine runtime (§6.1, P0-6): the strategy-aware profile this
+   * decision was resolved under, and whether that profile is qualified
+   * for the guardian's current operating mode (MICRO/EXTENDED are
+   * SHADOW-only until separately qualified — frozen C15 STANDARD behavior
+   * is unchanged for standard positions).
+   */
+  enginePolicy?: {
+    profile: 'STANDARD' | 'MICRO' | 'EXTENDED';
+    featureSource: 'FINALIZED_CANDLES' | 'TICK_WINDOW' | 'FINALIZED_CANDLES_PLUS_TICKS';
+    resolvedFrom: { engineCode: string | null; strategyRoute: ApgPositionFacts['strategyRoute'] };
+    executionAllowed: boolean;
+  };
   situationClass: ApgSituationClass;
   detectorConfidence: number;
   /** APG-002: evidence grade + uncertainty of the situation classification. */

@@ -10,6 +10,10 @@
       "types": "./src/root.ts",
       "default": "./src/root.ts"
     },
+    "./engines": {
+      "types": "./src/engines.ts",
+      "default": "./src/engines.ts"
+    },
     "./execution": {
       "types": "./src/execution.ts",
       "default": "./src/execution.ts"

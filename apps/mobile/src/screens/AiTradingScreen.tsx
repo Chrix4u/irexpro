@@ -31,6 +31,7 @@ import { NativeRiskSettings } from "../components/NativeRiskSettings";
 import { projectAccountSnapshot } from "./trade-web-parity.logic";
 import { useTradeAccountSnapshot } from "./use-trade-account-snapshot";
 import { reportedSessions } from "./simple-trader-overview.logic";
+import { TradingEnginesSection } from "./TradingEnginesSection";
 import {
   describeStopSummary,
   extractForexMarketSchedule,
@@ -661,6 +662,11 @@ export default function AiTradingScreen({onOpenReports}:{onOpenReports?:()=>void
           />
         }
       >
+        <TradingEnginesSection
+          activeConnection={
+            connections.find((c) => c.id === selectedBrokerId) ?? null
+          }
+        />
         <View style={styles.hero}>
           <View style={styles.heroCopy}>
             <Text style={styles.eyebrow}>iRexPro · AI TRADER</Text>

@@ -32,7 +32,9 @@ export class CreateRseEvidence1799000003000 implements MigrationInterface {
   }
 
   async down(q: QueryRunner): Promise<void> {
-    await q.query(`DROP TRIGGER IF EXISTS trg_rse_evidence_append_only ON trading.rse_decision_evidence`);
+    await q.query(
+      `DROP TRIGGER IF EXISTS trg_rse_evidence_append_only ON trading.rse_decision_evidence`,
+    );
     await q.query(`DROP TABLE IF EXISTS trading.rse_decision_evidence`);
     await q.query(`DROP FUNCTION IF EXISTS trading.rse_evidence_append_only()`);
   }

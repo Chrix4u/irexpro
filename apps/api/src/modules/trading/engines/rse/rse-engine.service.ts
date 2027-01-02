@@ -35,7 +35,7 @@ import { EngineConcurrencyService } from '../engine-concurrency.service';
 import { ExitArbitrationService } from '../exit-arbitration.service';
 import { arbitrationDecisionId } from '../exit-arbitration-core';
 import { EngineOwnershipGuard } from '../engine-ownership.guard';
-import { RseTickWindow } from './rse-tick-window';
+import { RseTickWindow, type Tick } from './rse-tick-window';
 import { computeRseFeatures } from './rse-features';
 import {
   evaluateRseEntry,
@@ -163,6 +163,15 @@ export class RseEngineService {
     return rt;
   }
 
+  /**
+   * Recent live ticks for an owner-scoped runtime (APG micro-horizon study,
+   * §6.2 — read-only access to the window the engine actually trades on).
+   */
+  recentTicks(userId: string, accountType: 'DEMO' | 'LIVE', instrument: string): Tick[] {
+    const rt = this.runtimes.get(runtimeKey(userId, accountType, instrument));
+    return rt ? rt.window.recent(Date.now(), RSE_FEATURE_WINDOW_MS) : [];
+  }
+
   status(): RseRuntimeStatus {
     return {
       engine: 'RAPID_SCALPING',
@@ -174,10 +183,7 @@ export class RseEngineService {
           .map(([, rt]) => rt);
         const ticks = rts.reduce((n, rt) => n + rt.window.size, 0);
         const stale = rts.length > 0 && rts.every((rt) => rt.window.isStale(Date.now()));
-        const cooldownUntilMs = rts.reduce(
-          (n, rt) => Math.max(n, rt.cooldownUntilMs),
-          0,
-        );
+        const cooldownUntilMs = rts.reduce((n, rt) => Math.max(n, rt.cooldownUntilMs), 0);
         return { instrument, ticks, stale, cooldownUntilMs };
       }),
       stats: { ...this.stats },
@@ -406,9 +412,7 @@ export class RseEngineService {
           .convertReservationToTrade(reservation.reservationKey, context.userId, decisionId)
           .catch(() => undefined); // retained on failure: TTL backstop
       } else {
-        await this.concurrency
-          .releaseSlot(reservation.reservationKey)
-          .catch(() => undefined);
+        await this.concurrency.releaseSlot(reservation.reservationKey).catch(() => undefined);
       }
     } catch (error) {
       // Uncertain execution (the pipeline may have dispatched): RETAIN the
