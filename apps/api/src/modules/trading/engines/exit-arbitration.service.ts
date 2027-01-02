@@ -1,6 +1,6 @@
 /**
  * Exit-arbitration service — the SINGLE durable close coordinator (§6.4,
- * architect-review P0-5).
+ * architect-review P0-5 + re-review P0 "close coordination").
  *
  * Guarantees:
  *   - exactly ONE decision row per (trade, second): the decision id is
@@ -10,16 +10,29 @@
  *   - ONE authoritative close intent per trade (trading.engine_close_intents,
  *     unique trade_id). Competing sources raise candidates; the fixed
  *     priority decides, upgrades are allowed ONLY toward more protective
- *     sources, and equal-or-lower-priority raises are suppressed.
+ *     sources, and equal-or-lower-priority raises against an in-flight
+ *     dispatch are suppressed.
+ *   - ATOMIC CLAIM: the transition to DISPATCHED (attempts+1, dispatchedAt)
+ *     happens INSIDE the pessimistically locked transaction that read the
+ *     intent. The previous implementation released the lock and then saved
+ *     an unconditional DISPATCHED, so two overlapping callers could both
+ *     observe RAISED and both claim the dispatch. Now exactly one caller
+ *     per intent can hold a fresh dispatch lease; every other caller sees
+ *     DISPATCHED-in-flight and is suppressed (no retry storm).
  *   - the coordinator — not the engines — dispatches the winning close
- *     through the standard risk-reducing closeTrade path (idempotent attempt
- *     ids + OPEN-only CAS + broker confirmation). Engines call
- *     arbitrateAndClose() and never touch ExecutionService for exits.
- *   - ownership is enforced AT THE DISPATCH BOUNDARY (I4): the coordinating
- *     engine must own the trade or the arbitration fails closed.
- *   - CONFIRMED is broker-confirmed only: closeTrade returns CLOSED, the
- *     trade is observed terminal, or the trade.closed reconciliation event
- *     fires. Intents are never confirmed on aspiration.
+ *     through the standard risk-reducing closeTrade path, using the
+ *     PERSISTED winner source and close reason of the intent (never the
+ *     losing caller's reason). Engines never touch ExecutionService for exits.
+ *   - DURABLE AUTHORITY at the dispatch boundary: the trade's durable
+ *     owner (user_id), its broker connection's account type and the engine
+ *     ownership (I4) must all match the coordinating context, or the
+ *     arbitration fails closed.
+ *   - CONFIRMED is broker-confirmed only: closeTrade returns a trade whose
+ *     status is CLOSED, or the trade is observed CLOSED on re-read, or the
+ *     trade.closed reconciliation event fires. A NULL closeTrade result or a
+ *     RECONCILIATION_PENDING outcome never confirms. A REJECTED/CANCELLED
+ *     trade (nothing left to close) converges the intent to ABANDONED —
+ *     never CONFIRMED.
  *   - restart recovery: a DISPATCHED intent whose trade is still open after
  *     the retry grace becomes re-dispatchable (safe retry; closeTrade
  *     attempts are idempotent per attempt id).
@@ -39,7 +52,7 @@ import { DataSource, Repository } from 'typeorm';
 import { DomainEventBus } from '../../events/event-bus.service';
 import { DomainEventType } from '../../events/enums/domain-event-type.enum';
 import { ExecutionService } from '../../execution/execution.service';
-import { TradeCloseReason } from '../../execution/entities/trade.entity';
+import { Trade, TradeCloseReason, TradeStatus } from '../../execution/entities/trade.entity';
 import { ExitArbitrationDecisionEntity } from './entities/exit-arbitration-decision.entity';
 import {
   EngineCloseIntentEntity,
@@ -59,6 +72,13 @@ import { isEngineCode, type EngineCode } from './engine-contracts';
 export const ENGINE_CLOSE_RETRY_GRACE_MS = 15_000;
 /** Bounded raise history per intent (append-only, capped). */
 const MAX_RAISE_HISTORY = 50;
+
+const OPEN_LIKE_STATUSES: readonly string[] = [
+  TradeStatus.PENDING,
+  TradeStatus.OPEN,
+  TradeStatus.RECONCILIATION_PENDING,
+];
+const NOTHING_TO_CLOSE_STATUSES: readonly string[] = [TradeStatus.REJECTED, TradeStatus.CANCELLED];
 
 export interface PersistedArbitration extends ExitArbitrationResult {
   /** true when this call created the decision row; false when it already existed (idempotent re-raise). */
@@ -80,7 +100,7 @@ export interface CoordinatedArbitration extends ExitArbitrationResult {
     state: EngineCloseIntentState;
     winnerSource: string;
     attempts: number;
-    /** true when THIS call dispatched the close (coordinator-owned). */
+    /** true when THIS call claimed the dispatch lease and dispatched the close. */
     dispatched: boolean;
     /** true when an equal-or-more-protective authority already owns this close. */
     suppressedByPriority: boolean;
@@ -88,6 +108,20 @@ export interface CoordinatedArbitration extends ExitArbitrationResult {
     tradeTerminal: boolean;
   };
 }
+
+/** Internal: the claimed lease carries the persisted winner facts into dispatch. */
+interface ClaimedIntent {
+  intent: EngineCloseIntentEntity;
+  claimed: boolean;
+  suppressedByPriority: boolean;
+}
+
+export type ArbitrationContext = {
+  tradeId: string;
+  userId: string;
+  accountType: 'DEMO' | 'LIVE';
+  engineCode: string;
+};
 
 @Injectable()
 export class ExitArbitrationService implements OnModuleInit, OnModuleDestroy {
@@ -125,16 +159,12 @@ export class ExitArbitrationService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Arbitrate + durably record + (when enabled) dispatch the single winning
-   * close. Safe to call repeatedly (tick loops, restarts): same-second
-   * re-raises return the existing decision and never double-dispatch.
+   * close. Safe to call repeatedly (tick loops, restarts, overlapping
+   * sources): same-second re-raises return the existing decision, and the
+   * dispatch lease is claimed atomically so exactly one caller dispatches.
    */
   async arbitrateAndClose(
-    context: {
-      tradeId: string;
-      userId: string;
-      accountType: 'DEMO' | 'LIVE';
-      engineCode: string;
-    },
+    context: ArbitrationContext,
     candidates: ExitCandidate[],
     request: ExitDispatchRequest,
   ): Promise<CoordinatedArbitration> {
@@ -149,35 +179,69 @@ export class ExitArbitrationService implements OnModuleInit, OnModuleDestroy {
         `exit arbitration for trade ${context.tradeId}: trade not found (fail-closed)`,
       );
     }
-    const tradeTerminal = !['PENDING', 'OPEN', 'RECONCILIATION_PENDING'].includes(trade.status);
 
-    // 2. Ownership enforced AT THE DISPATCH BOUNDARY (I4). The engine_code
-    // column is added by this branch's migration; the entity property lands
-    // with the engines PR — read defensively so both states compile.
+    // 2. Durable authority at the dispatch boundary: owner + account type
+    //    read from durable trade/connection truth, never from the caller's
+    //    say-so (a DEMO coordinator can never close a LIVE trade).
+    await this.assertTradeAuthority(context, trade);
+
+    // 3. Engine ownership (I4).
     const tradeEngineCode = (trade as { engineCode?: string | null }).engineCode ?? null;
     this.ownership.assertEngineOwnsTrade(this.asEngineCode(context.engineCode), {
       id: trade.id,
       engineCode: tradeEngineCode,
     });
 
-    // 3. Append-only decision evidence — idempotent per (trade, second).
+    const tradeTerminal = !OPEN_LIKE_STATUSES.includes(trade.status);
+
+    // 4. Append-only decision evidence — idempotent per (trade, second).
     const newlyRecorded = await this.recordDecision(context, result);
 
-    // 4. One authoritative close intent per trade (priority arbitration).
-    let closeIntent = await this.coordinateIntent(
+    // 5. One authoritative close intent per trade + ATOMIC dispatch claim.
+    const outcome = await this.coordinateIntent(
       context,
       result,
       winnerPriority,
-      tradeTerminal,
+      trade,
       request,
       now,
     );
-    // 5. Coordinator-owned close dispatch (outside any DB transaction —
-    //    never hold a transaction across a broker call).
-    if (closeIntent.dispatched) {
-      closeIntent = await this.dispatchWinningClose(context, request, closeIntent);
+
+    // 6. Coordinator-owned close dispatch — only by the caller that won the
+    //    lease, with the PERSISTED winner facts (never a losing caller's).
+    let closeIntent = this.publicIntent(outcome, tradeTerminal);
+    if (outcome.claimed) {
+      closeIntent = await this.dispatchWinningClose(
+        context,
+        trade,
+        outcome.intent,
+        request,
+        tradeTerminal,
+      );
     }
     return { ...result, newlyRecorded, closeIntent };
+  }
+
+  /**
+   * Converge a close intent from an OBSERVED terminal trade state (restart
+   * safety: independent of trade.closed event delivery). CONFIRMED only when
+   * the trade is broker-confirmed CLOSED; ABANDONED when nothing was ever
+   * open; any other state leaves the intent untouched.
+   */
+  async observeTerminalAndConverge(
+    tradeId: string,
+  ): Promise<'CONFIRMED' | 'ABANDONED' | 'UNCHANGED'> {
+    const trade = await this.execution.findTradeById(tradeId).catch(() => null);
+    if (!trade) return 'UNCHANGED';
+    if (trade.status === TradeStatus.CLOSED) {
+      await this.markConfirmed(tradeId);
+      return 'CONFIRMED';
+    }
+    if (NOTHING_TO_CLOSE_STATUSES.includes(trade.status)) {
+      await this.markAbandoned(tradeId);
+      return 'ABANDONED';
+    }
+    return 'UNCHANGED';
   }
 
   /**
@@ -185,12 +249,7 @@ export class ExitArbitrationService implements OnModuleInit, OnModuleDestroy {
    * semantics; never touches the close intent, never dispatches.
    */
   async arbitrateAndRecord(
-    context: {
-      tradeId: string;
-      userId: string;
-      accountType: 'DEMO' | 'LIVE';
-      engineCode: string;
-    },
+    context: ArbitrationContext,
     candidates: ExitCandidate[],
   ): Promise<PersistedArbitration> {
     const result = arbitrateExits(context.tradeId, candidates);
@@ -205,8 +264,31 @@ export class ExitArbitrationService implements OnModuleInit, OnModuleDestroy {
     return isEngineCode(code) ? code : 'STANDARD_AI';
   }
 
+  /**
+   * Durable authority (re-review P0): the trade belongs to the coordinating
+   * user, and the trade's broker connection has the coordinating account
+   * type. Read from the database, never from the request context alone.
+   */
+  private async assertTradeAuthority(context: ArbitrationContext, trade: Trade): Promise<void> {
+    if (trade.userId !== context.userId) {
+      throw new ConflictException(
+        `exit arbitration for trade ${context.tradeId}: trade owner ${trade.userId} does not match coordinating user ${context.userId} (fail-closed)`,
+      );
+    }
+    const rows: Array<{ account_type: string }> = await this.dataSource.query(
+      `SELECT account_type FROM broker.broker_connections WHERE id = $1`,
+      [trade.brokerConnectionId],
+    );
+    const durableAccountType = rows[0]?.account_type;
+    if (durableAccountType !== context.accountType) {
+      throw new ConflictException(
+        `exit arbitration for trade ${context.tradeId}: durable account type ${String(durableAccountType)} does not match coordinating account type ${context.accountType} (DEMO/LIVE isolation, fail-closed)`,
+      );
+    }
+  }
+
   private async recordDecision(
-    context: { tradeId: string; userId: string; accountType: 'DEMO' | 'LIVE'; engineCode: string },
+    context: ArbitrationContext,
     result: ExitArbitrationResult,
   ): Promise<boolean> {
     const basis = result.winner.netProfitBasis ?? result.suppressed[0]?.netProfitBasis ?? {};
@@ -225,6 +307,9 @@ export class ExitArbitrationService implements OnModuleInit, OnModuleDestroy {
             ...basis,
           },
           decidedAt: new Date(result.winner.raisedAtMs),
+          // Durable recording time is set explicitly — never dependent on
+          // an implicit database default (re-review: real-schema contract).
+          recordedAt: new Date(),
         }),
       );
       return Boolean(saved);
@@ -241,19 +326,21 @@ export class ExitArbitrationService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * Locked coordination: read the intent under pessimistic_write, apply the
+   * priority rules, and — when this caller may dispatch — transition the
+   * intent to DISPATCHED inside the SAME transaction. The lease is therefore
+   * atomic: a second overlapping caller blocks on the row lock, then observes
+   * a fresh DISPATCHED intent and is suppressed.
+   */
   private async coordinateIntent(
-    context: {
-      tradeId: string;
-      userId: string;
-      accountType: 'DEMO' | 'LIVE';
-      engineCode: string;
-    },
+    context: ArbitrationContext,
     result: ExitArbitrationResult,
     winnerPriority: number,
-    tradeTerminal: boolean,
+    trade: Trade,
     request: ExitDispatchRequest,
     now: Date,
-  ): Promise<CoordinatedArbitration['closeIntent']> {
+  ): Promise<ClaimedIntent> {
     const raise: EngineCloseIntentRaise = {
       source: result.winner.source,
       priority: winnerPriority,
@@ -261,9 +348,19 @@ export class ExitArbitrationService implements OnModuleInit, OnModuleDestroy {
       rationale: result.winner.rationale,
       decisionId: result.decisionId,
     };
+    const nothingToClose = NOTHING_TO_CLOSE_STATUSES.includes(trade.status);
 
-    const outcome = await this.dataSource.transaction(async (manager) => {
+    return this.dataSource.transaction(async (manager) => {
       const repo = manager.getRepository(EngineCloseIntentEntity);
+      // Serialize concurrent FIRST raisers too: a row lock cannot protect a
+      // row that does not exist yet, so the trade-scoped advisory transaction
+      // lock (engine-concurrency precedent) makes every raiser for this trade
+      // wait its turn. The first creates + claims; the rest then observe the
+      // fresh DISPATCHED intent under the row lock and are suppressed — no
+      // spurious conflicts, no duplicate dispatch.
+      await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+        `engine-close-intent:${context.tradeId}`,
+      ]);
       const intent = await repo
         .createQueryBuilder('i')
         .setLock('pessimistic_write')
@@ -279,19 +376,28 @@ export class ExitArbitrationService implements OnModuleInit, OnModuleDestroy {
           winnerSource: result.winner.source,
           winnerPriority,
           decisionId: result.decisionId,
-          state: tradeTerminal ? 'CONFIRMED' : 'RAISED',
+          state:
+            trade.status === TradeStatus.CLOSED
+              ? 'CONFIRMED'
+              : nothingToClose
+                ? 'ABANDONED'
+                : 'RAISED',
           attempts: 0,
           raiseHistory: [raise],
           lastRaisedAt: now,
           dispatchedAt: null,
-          confirmedAt: tradeTerminal ? now : null,
+          confirmedAt: trade.status === TradeStatus.CLOSED ? now : null,
           closeReason: request.closeReason,
           createdAt: now,
           updatedAt: now,
         });
         try {
           await repo.save(created);
-          return { intent: created, suppressedByPriority: false };
+          // A brand-new RAISED intent may be claimed immediately by its
+          // creator when dispatch is enabled and the trade is still open.
+          const claimed = this.claimLeaseIfPermitted(created, request, now);
+          if (claimed) await repo.save(created);
+          return { intent: created, claimed, suppressedByPriority: false };
         } catch (error) {
           if (this.isUniqueViolation(error)) {
             // Concurrent first-raise won the insert race: fail closed for
@@ -308,147 +414,162 @@ export class ExitArbitrationService implements OnModuleInit, OnModuleDestroy {
       intent.lastRaisedAt = now;
       intent.decisionId = result.decisionId;
 
-      if (tradeTerminal && intent.state !== 'CONFIRMED' && intent.state !== 'ABANDONED') {
+      if (trade.status === TradeStatus.CLOSED && intent.state !== 'CONFIRMED') {
         // Broker-confirmed terminal state observed on a later pass.
         intent.state = 'CONFIRMED';
         intent.confirmedAt = now;
-      } else if (intent.state === 'CONFIRMED' || intent.state === 'ABANDONED') {
-        // Terminal coordination — nothing further to dispatch.
-      } else {
-        const staleDispatch =
-          intent.state === 'DISPATCHED' &&
-          intent.dispatchedAt !== null &&
-          now.getTime() - intent.dispatchedAt.getTime() >= ENGINE_CLOSE_RETRY_GRACE_MS;
-        if (
-          intent.state === 'DISPATCHED' &&
-          !staleDispatch &&
-          intent.winnerPriority <= winnerPriority
-        ) {
+        intent.updatedAt = now;
+        await repo.save(intent);
+        return { intent, claimed: false, suppressedByPriority: false };
+      }
+      if (nothingToClose && intent.state !== 'ABANDONED') {
+        // Rejected/cancelled trade: there is nothing to close — never CONFIRMED.
+        intent.state = 'ABANDONED';
+        intent.updatedAt = now;
+        await repo.save(intent);
+        return { intent, claimed: false, suppressedByPriority: false };
+      }
+
+      let suppressedByPriority = false;
+      if (intent.state !== 'CONFIRMED' && intent.state !== 'ABANDONED') {
+        const inFlight = this.isInFlight(intent, now);
+        if (inFlight && intent.winnerPriority <= winnerPriority) {
           // A FRESH in-flight dispatch already owned by an equal-or-more-
-          // protective authority — this raise is suppressed (no retry storm).
-          await repo.save(intent);
-          return { intent, suppressedByPriority: true };
-        }
-        if (intent.winnerPriority > winnerPriority) {
+          // protective authority — this raise is suppressed (no retry storm,
+          // no duplicate dispatch).
+          suppressedByPriority = true;
+        } else if (intent.winnerPriority > winnerPriority) {
           // Upgrade toward a MORE protective source (e.g. protective stop
-          // raised after a harvest intent).
+          // raised after a harvest intent) — the persisted winner/reason
+          // become what the coordinator dispatches.
           intent.winnerSource = result.winner.source;
           intent.winnerPriority = winnerPriority;
           intent.closeReason = request.closeReason;
+        } else if (intent.state === 'RAISED' && !inFlight) {
+          // Equal-priority re-raise on a never-dispatched intent (SHADOW
+          // raise, or dispatch was disabled at the time): the current
+          // raise's reason is the persisted one.
+          intent.closeReason = request.closeReason;
         }
-        // An equal-priority re-raise on a RAISED intent (dispatch failed
-        // early / mode was SHADOW) or on a STALE DISPATCHED intent is the
-        // coordinated RETRY path — the winner stays the more protective
-        // source and the dispatch step below safely re-attempts.
       }
+
+      const claimed = suppressedByPriority
+        ? false
+        : this.claimLeaseIfPermitted(intent, request, now);
+      intent.updatedAt = now;
       await repo.save(intent);
-      return { intent, suppressedByPriority: false };
+      return { intent, claimed, suppressedByPriority };
     });
+  }
 
-    const intent = outcome.intent;
-    if (tradeTerminal || !request.dispatchEnabled) {
-      return {
-        state: intent.state,
-        winnerSource: intent.winnerSource,
-        attempts: intent.attempts,
-        dispatched: false,
-        suppressedByPriority: outcome.suppressedByPriority,
-        tradeTerminal,
-      };
-    }
-    if (outcome.suppressedByPriority) {
-      return {
-        state: intent.state,
-        winnerSource: intent.winnerSource,
-        attempts: intent.attempts,
-        dispatched: false,
-        suppressedByPriority: true,
-        tradeTerminal,
-      };
-    }
-    if (intent.state === 'CONFIRMED' || intent.state === 'ABANDONED') {
-      return {
-        state: intent.state,
-        winnerSource: intent.winnerSource,
-        attempts: intent.attempts,
-        dispatched: false,
-        suppressedByPriority: false,
-        tradeTerminal,
-      };
-    }
-
-    // A fresh DISPATCHED intent is already in flight — do not retry-storm.
-    const inFlight =
+  private isInFlight(intent: EngineCloseIntentEntity, now: Date): boolean {
+    return (
       intent.state === 'DISPATCHED' &&
       intent.dispatchedAt !== null &&
-      now.getTime() - intent.dispatchedAt.getTime() < ENGINE_CLOSE_RETRY_GRACE_MS;
-    if (inFlight) {
-      return {
-        state: 'DISPATCHED',
-        winnerSource: intent.winnerSource,
-        attempts: intent.attempts,
-        dispatched: false,
-        suppressedByPriority: false,
-        tradeTerminal,
-      };
-    }
+      now.getTime() - intent.dispatchedAt.getTime() < ENGINE_CLOSE_RETRY_GRACE_MS
+    );
+  }
 
-    // Mark DISPATCHED inside its own short transaction (crash-safety: a
-    // crash after this point leaves a stale DISPATCHED intent that the next
-    // pass safely retries after the grace window).
+  /**
+   * ATOMIC LEASE CLAIM — must be called while the intent row is locked.
+   * Returns true when this caller transitioned the intent to DISPATCHED.
+   */
+  private claimLeaseIfPermitted(
+    intent: EngineCloseIntentEntity,
+    request: ExitDispatchRequest,
+    now: Date,
+  ): boolean {
+    if (!request.dispatchEnabled) return false;
+    if (intent.state === 'CONFIRMED' || intent.state === 'ABANDONED') return false;
+    if (this.isInFlight(intent, now)) return false;
+    // RAISED, or a STALE DISPATCHED intent (crash / failed attempt beyond the
+    // grace window): the coordinated RETRY path.
     intent.state = 'DISPATCHED';
     intent.attempts += 1;
     intent.dispatchedAt = now;
     intent.updatedAt = now;
-    await this.closeIntents.save(intent);
+    return true;
+  }
 
+  private publicIntent(
+    outcome: ClaimedIntent,
+    tradeTerminal: boolean,
+  ): CoordinatedArbitration['closeIntent'] {
     return {
-      state: 'DISPATCHED',
+      state: outcome.intent.state,
+      winnerSource: outcome.intent.winnerSource,
+      attempts: outcome.intent.attempts,
+      dispatched: outcome.claimed,
+      suppressedByPriority: outcome.suppressedByPriority,
+      tradeTerminal,
+    };
+  }
+
+  /**
+   * Coordinator-owned dispatch of the winning close (outside any DB tx —
+   * never hold a transaction across a broker call). Uses the PERSISTED
+   * winner source and close reason of the claimed intent.
+   */
+  private async dispatchWinningClose(
+    context: ArbitrationContext,
+    trade: Trade,
+    intent: EngineCloseIntentEntity,
+    request: ExitDispatchRequest,
+    tradeTerminal: boolean,
+  ): Promise<CoordinatedArbitration['closeIntent']> {
+    const closeReason = (intent.closeReason ?? request.closeReason) as TradeCloseReason;
+    const trigger = {
+      ...(request.trigger ?? {}),
+      decisionSignalId: intent.decisionId,
+      winnerSource: intent.winnerSource,
+    } as unknown as Parameters<ExecutionService['closeTrade']>[3];
+
+    const asIntent = (state: EngineCloseIntentState): CoordinatedArbitration['closeIntent'] => ({
+      state,
       winnerSource: intent.winnerSource,
       attempts: intent.attempts,
       dispatched: true,
       suppressedByPriority: false,
       tradeTerminal,
-    };
-  }
+    });
 
-  /** Coordinator-owned dispatch of the winning close (outside any DB tx). */
-  private async dispatchWinningClose(
-    context: { tradeId: string; userId: string },
-    request: ExitDispatchRequest,
-    current: CoordinatedArbitration['closeIntent'],
-  ): Promise<CoordinatedArbitration['closeIntent']> {
     try {
       const closed = await this.execution.closeTrade(
-        context.tradeId,
+        trade.id,
         context.userId,
-        request.closeReason,
-        request.trigger as Parameters<ExecutionService['closeTrade']>[3],
+        closeReason,
+        trigger,
       );
-      if (!closed || closed.status === 'CLOSED') {
+      // CONFIRMED only from an observed CLOSED terminal state. A null
+      // result, an OPEN/RECONCILIATION_PENDING trade or any non-terminal
+      // outcome keeps the intent DISPATCHED (uncertain — next pass re-checks).
+      if (closed && closed.status === TradeStatus.CLOSED) {
         await this.markConfirmed(context.tradeId);
-        return { ...current, state: 'CONFIRMED' };
+        return asIntent('CONFIRMED');
       }
-      // RECONCILIATION_PENDING etc. — the reconciliation loop owns truth;
-      // the intent stays DISPATCHED and the next pass re-checks.
-      return current;
+      if (closed && NOTHING_TO_CLOSE_STATUSES.includes(closed.status)) {
+        await this.markAbandoned(context.tradeId);
+        return asIntent('ABANDONED');
+      }
+      return asIntent('DISPATCHED');
     } catch (error) {
-      if (error instanceof ConflictException) {
-        // Trade already closed/closing via a competing path — verify, then
-        // converge (never confirm without the terminal trade state).
-        const trade = await this.execution.findTradeById(context.tradeId).catch(() => null);
-        if (trade && !['PENDING', 'OPEN', 'RECONCILIATION_PENDING'].includes(trade.status)) {
-          await this.markConfirmed(context.tradeId);
-          return { ...current, state: 'CONFIRMED' };
-        }
-        return current;
+      // Contained: re-read durable trade truth before converging. A competing
+      // path may have closed the trade (→ CONFIRMED) or proven nothing was
+      // ever open (→ ABANDONED); anything else stays DISPATCHED and the next
+      // monitoring pass retries safely after the grace window.
+      const current = await this.execution.findTradeById(context.tradeId).catch(() => null);
+      if (current && current.status === TradeStatus.CLOSED) {
+        await this.markConfirmed(context.tradeId);
+        return asIntent('CONFIRMED');
       }
-      // Contained: keep DISPATCHED; the next monitoring pass retries within
-      // the grace window (closeTrade attempt ids make retries safe).
+      if (current && NOTHING_TO_CLOSE_STATUSES.includes(current.status)) {
+        await this.markAbandoned(context.tradeId);
+        return asIntent('ABANDONED');
+      }
       this.logger.warn(
-        `coordinated close for trade ${context.tradeId} contained: ${String(error)}`,
+        `coordinated close for trade ${context.tradeId} contained (state stays DISPATCHED): ${String(error)}`,
       );
-      return current;
+      return asIntent('DISPATCHED');
     }
   }
 
@@ -460,6 +581,18 @@ export class ExitArbitrationService implements OnModuleInit, OnModuleDestroy {
       .where('trade_id = :tradeId AND state <> :confirmed', {
         tradeId,
         confirmed: 'CONFIRMED',
+      })
+      .execute();
+  }
+
+  private async markAbandoned(tradeId: string): Promise<void> {
+    await this.closeIntents
+      .createQueryBuilder()
+      .update(EngineCloseIntentEntity)
+      .set({ state: 'ABANDONED', updatedAt: new Date() })
+      .where('trade_id = :tradeId AND state NOT IN (:...terminal)', {
+        tradeId,
+        terminal: ['CONFIRMED', 'ABANDONED'],
       })
       .execute();
   }
