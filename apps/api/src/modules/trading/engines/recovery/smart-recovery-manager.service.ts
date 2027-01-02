@@ -27,6 +27,8 @@ import { SmartRecoveryStateEntity, type RecoveryState } from './smart-recovery-s
 export interface RecoveryManagedPosition extends RecoveryPositionFacts {
   userId: string;
   accountType: 'DEMO' | 'LIVE';
+  /** Logical broker-account identity of the position (account-scoped capacity counting). */
+  logicalAccountKey?: string | null;
 }
 
 @Injectable()
@@ -65,6 +67,8 @@ export class SmartRecoveryManagerService {
         tradeId: position.tradeId,
         userId: position.userId,
         engine: position.engine,
+        accountType: position.accountType,
+        logicalAccountKey: position.logicalAccountKey ?? null,
         instrument: position.instrument,
         state: 'RECOVERY_MONITORING' as RecoveryState,
         windowElapsedAt,
@@ -74,6 +78,89 @@ export class SmartRecoveryManagerService {
         updatedAt: now,
       }),
     );
+  }
+
+  /**
+   * B2 capacity bound, ACCOUNT-SCOPED (architect re-review P0 "recovery
+   * facts"): positions of THIS user's account + engine currently in
+   * RECOVERY_MONITORING. The previous implementation counted every user
+   * and engine globally, so one account's recoveries could trip another
+   * account's capacity bound.
+   */
+  async accountRecoveryCount(position: RecoveryManagedPosition): Promise<number> {
+    // Query builder: an IS NOT DISTINCT FROM predicate scopes NULL logical
+    // account keys (legacy rows) exactly like non-null ones.
+    const rows: Array<{ n: string }> = await this.states
+      .createQueryBuilder('s')
+      .select('COUNT(*)', 'n')
+      .where(
+        `s.user_id = :userId AND s.account_type = :accountType AND s.engine = :engine
+           AND s.logical_account_key IS NOT DISTINCT FROM :logicalAccountKey
+           AND s.state = 'RECOVERY_MONITORING'`,
+        {
+          userId: position.userId,
+          accountType: position.accountType,
+          engine: position.engine,
+          logicalAccountKey: position.logicalAccountKey ?? null,
+        },
+      )
+      .getRawMany();
+    return Number(rows[0]?.n ?? 0);
+  }
+
+  /**
+   * Apply a PENDING terminal state once the trade is broker-confirmed CLOSED
+   * (the close may have been confirmed by reconciliation / the trade.closed
+   * event rather than by this manager's own dispatch). Returns true when the
+   * terminal state was applied.
+   */
+  async applyPendingTerminalIfTradeClosed(state: SmartRecoveryStateEntity): Promise<boolean> {
+    if (!state.pendingTerminalState || state.state !== 'RECOVERY_MONITORING') return false;
+    const trade = await this.execution.findTradeById(state.tradeId);
+    if (!trade || trade.status !== 'CLOSED') return false;
+    // The manager-decided close was confirmed by the broker through another
+    // path (reconciliation) — converge its intent too (restart safety).
+    await this.arbitration.observeTerminalAndConverge(state.tradeId).catch(() => undefined);
+    state.state = state.pendingTerminalState;
+    state.pendingTerminalState = null;
+    state.updatedAt = new Date();
+    await this.states.save(state);
+    return true;
+  }
+
+  /**
+   * Reconcile states whose trade reached a terminal state through a path
+   * OUTSIDE the recovery manager (broker stop, manual close, Standard
+   * pipeline, rejected/cancelled). A pending manager-decided close that the
+   * broker confirmed is applied as that decision instead (never mislabelled
+   * as external). Previously such rows lingered in RECOVERY_MONITORING
+   * forever and consumed recovery capacity.
+   */
+  async reconcileTerminalStates(): Promise<number> {
+    const open = await this.states.find({
+      where: { state: 'RECOVERY_MONITORING' as never },
+      take: 500,
+    });
+    let reconciled = 0;
+    for (const state of open) {
+      if (await this.applyPendingTerminalIfTradeClosed(state)) {
+        reconciled += 1;
+        continue;
+      }
+      const trade = await this.execution.findTradeById(state.tradeId);
+      const terminal =
+        !trade || !['PENDING', 'OPEN', 'RECONCILIATION_PENDING'].includes(trade.status);
+      if (!terminal) continue;
+      state.state = 'CLOSED_EXTERNAL';
+      state.pendingTerminalState = null;
+      state.lastRationale = !trade
+        ? 'trade row absent — recovery state reconciled'
+        : `trade reached ${trade.status} outside the recovery manager`;
+      state.updatedAt = new Date();
+      await this.states.save(state);
+      reconciled += 1;
+    }
+    return reconciled;
   }
 
   /**
@@ -137,6 +224,9 @@ export class SmartRecoveryManagerService {
 
     if (decision.action === 'HARVEST_RECOVERED') {
       this.stats.harvested += 1;
+      // The decided terminal state is persisted BEFORE dispatch so a close
+      // confirmed by reconciliation / trade.closed applies the right state.
+      state.pendingTerminalState = 'HARVESTED';
       const arbitration = await this.arbitration.arbitrateAndClose(
         {
           tradeId: position.tradeId,
@@ -167,6 +257,7 @@ export class SmartRecoveryManagerService {
       // monitoring — the coordinator safely retries (idempotent attempts).
       if (arbitration.closeIntent.state === 'CONFIRMED') {
         state.state = 'HARVESTED';
+        state.pendingTerminalState = null;
         await this.states.save(state);
         return 'HARVEST_RECOVERED';
       }
@@ -188,6 +279,8 @@ export class SmartRecoveryManagerService {
     else if (decision.action === 'CLOSE_RECOVERY_TIMEOUT') this.stats.closedTimeout += 1;
     else this.stats.closedCapacity += 1;
 
+    // Decided terminal state persisted BEFORE dispatch (see above).
+    state.pendingTerminalState = terminalState;
     const arbitration = await this.arbitration.arbitrateAndClose(
       {
         tradeId: position.tradeId,
@@ -222,6 +315,7 @@ export class SmartRecoveryManagerService {
       return 'CONTINUE_MONITORING';
     }
     state.state = terminalState;
+    state.pendingTerminalState = null;
     await this.states.save(state);
     return 'CLOSED';
   }
