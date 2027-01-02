@@ -31,10 +31,7 @@ import { predictRecoveryProbabilities } from './recovery-predictor';
 import { computeDynamicGivebackFloor } from './giveback-controller';
 import { evaluateExpectedExitValue } from './expected-exit-value';
 import { decideExit } from './decision-ensemble';
-import {
-  apgEnginePolicyModeAllowed,
-  resolveApgEnginePolicy,
-} from './apg-engine-policy';
+import { apgEnginePolicyModeAllowed, resolveApgEnginePolicy } from './apg-engine-policy';
 import {
   ApgExecutionSafetyAdapter,
   ApgExecutionDelegate,
@@ -116,17 +113,12 @@ export class ApgGuardianService {
     // STANDARD tuning is unchanged; the MICRO/EXTENDED research profiles are
     // SHADOW-only until separately qualified — an unqualified profile can
     // never reach execution even if the guardian itself is DEMO_ACTIVE.
-    const enginePolicyResolution = resolveApgEnginePolicy(
-      facts.engineCode,
-      facts.strategyRoute,
-    );
+    const enginePolicyResolution = resolveApgEnginePolicy(facts.engineCode, facts.strategyRoute);
     const profileExecutionAllowed = apgEnginePolicyModeAllowed(
       enginePolicyResolution.tuning,
       this.mode,
     );
-    const effectiveMode: ApgOperatingMode = profileExecutionAllowed
-      ? this.mode
-      : 'SHADOW';
+    const effectiveMode: ApgOperatingMode = profileExecutionAllowed ? this.mode : 'SHADOW';
 
     // Lifecycle (resume from telemetry after restart — never resets a peak).
     let lifecycle = this.lifecycles.get(facts.positionId);

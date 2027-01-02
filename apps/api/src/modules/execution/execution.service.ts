@@ -353,9 +353,7 @@ export class ExecutionService {
       tradeIntent.id,
       // Multi-engine runtime: durable engine ownership stamped at creation,
       // derived from the SERVER-SIDE intent metadata (never transport alone).
-      engineProvenanceFromIntentMetadata(
-        (tradeIntent.metadata ?? {}) as Record<string, unknown>,
-      ),
+      engineProvenanceFromIntentMetadata((tradeIntent.metadata ?? {}) as Record<string, unknown>),
     );
 
     // Handle the three possible outcomes:

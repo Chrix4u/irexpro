@@ -75,10 +75,27 @@ bench('evaluateRseEntry (qualified path)', 100_000, () => {
 });
 bench('evaluateRseHarvest (net-profit projection)', 100_000, () => {
   evaluateRseHarvest(
-    { tradeId: 't', direction: 'BUY', entryPrice: '1.1000', units: '10000', stopLoss: '1.0990', openedAtMs: 1_700_000_000_000 },
+    {
+      tradeId: 't',
+      direction: 'BUY',
+      entryPrice: '1.1000',
+      units: '10000',
+      stopLoss: '1.0990',
+      openedAtMs: 1_700_000_000_000,
+    },
     { bid: '1.1009', ask: '1.1011' },
-    { commissionOpen: '0.1', commissionCloseEstimate: '0.1', slippageEstimate: '0.05', financingEstimate: '0' },
-    { mode: 'RISK_ADJUSTED', fixedNetTarget: '0.5', riskFraction: 0.5, adaptiveGivebackMultiple: 1 },
+    {
+      commissionOpen: '0.1',
+      commissionCloseEstimate: '0.1',
+      slippageEstimate: '0.05',
+      financingEstimate: '0',
+    },
+    {
+      mode: 'RISK_ADJUSTED',
+      fixedNetTarget: '0.5',
+      riskFraction: 0.5,
+      adaptiveGivebackMultiple: 1,
+    },
     30,
     1_700_000_010_000,
   );
@@ -88,16 +105,31 @@ bench('evaluateEseEntry (14 finalized candles)', 50_000, () => {
 });
 bench('evaluateEseExit (trail path)', 100_000, () => {
   evaluateEseExit({
-    direction: 'BUY', entryPrice: 1.1, currentPrice: 1.1013, atr: 0.0008, currentStop: 1.1,
-    windowSeconds: 120, openedAtMs: 1_700_000_000_000, nowMs: 1_700_000_030_000,
+    direction: 'BUY',
+    entryPrice: 1.1,
+    currentPrice: 1.1013,
+    atr: 0.0008,
+    currentStop: 1.1,
+    windowSeconds: 120,
+    openedAtMs: 1_700_000_000_000,
+    nowMs: 1_700_000_030_000,
   });
 });
 bench('assessRecovery (monitoring path)', 100_000, () => {
   assessRecovery(
     {
-      tradeId: 't', engine: 'RAPID_SCALPING', instrument: 'EURUSD', openedAtMs: 1_700_000_000_000,
-      windowElapsedAtMs: 1_700_000_030_000, thesis: 'STILL_VALID', netPnl: '-0.4', targetNet: '0.5',
-      maxAdverseExcursion: '-0.8', maxFavorableExcursion: '0.2', spreadRatio: 1.1, riskHeadroomOk: true,
+      tradeId: 't',
+      engine: 'RAPID_SCALPING',
+      instrument: 'EURUSD',
+      openedAtMs: 1_700_000_000_000,
+      windowElapsedAtMs: 1_700_000_030_000,
+      thesis: 'STILL_VALID',
+      netPnl: '-0.4',
+      targetNet: '0.5',
+      maxAdverseExcursion: '-0.8',
+      maxFavorableExcursion: '0.2',
+      spreadRatio: 1.1,
+      riskHeadroomOk: true,
     },
     { maxRecoverySeconds: 1800, maxConcurrentRecovery: 3, currentRecoveryCount: 1 },
     1_700_000_100_000,
@@ -115,14 +147,30 @@ bench('arbitrateExits (6 competing candidates)', 100_000, () => {
 });
 bench('evaluateMicroApg (surrender ladder)', 100_000, () => {
   evaluateMicroApg(
-    { tradeId: 't', direction: 'BUY', entryPrice: '1.1000', units: '10000', peakNetPnl: '1.0', currentNetPnl: '0.6', roundTripCostEstimate: '0.3', openedAtMs: 1 },
+    {
+      tradeId: 't',
+      direction: 'BUY',
+      entryPrice: '1.1000',
+      units: '10000',
+      peakNetPnl: '1.0',
+      currentNetPnl: '0.6',
+      roundTripCostEstimate: '0.3',
+      openedAtMs: 1,
+    },
     { momentum: 0.5, acceleration: 0.1, spreadRatio: 1.0, adverseRejection: false },
   );
 });
 bench('projectNetProfit (ExactDecimal)', 100_000, () => {
   projectNetProfit({
-    direction: 'BUY', entryPrice: '1.1000', units: '10000', currentBid: '1.1009', currentAsk: '1.1011',
-    commissionOpen: '0.1', commissionCloseEstimate: '0.1', slippageEstimate: '0.05', financingEstimate: '0',
+    direction: 'BUY',
+    entryPrice: '1.1000',
+    units: '10000',
+    currentBid: '1.1009',
+    currentAsk: '1.1011',
+    commissionOpen: '0.1',
+    commissionCloseEstimate: '0.1',
+    slippageEstimate: '0.05',
+    financingEstimate: '0',
   });
 });
 console.log('\nThroughput note: at 1s evaluation cadence per instrument (8 instruments),');
